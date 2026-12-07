@@ -889,15 +889,16 @@ export function registerWorkspaceExecutors(): void {
           });
         }
 
-        const { getDb, eventRepository, WorkspaceRepository } =
-          await import("@synap/database");
-        const dbConn = await getDb();
-        const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-        await workspaceRepo.setPrimarySurface(
-          targetWorkspaceId,
-          parsedSurface.data,
-          userId
-        );
+        // The workspace's home binding (canonical) and its `primarySurface`
+        // mirror, the same write as the direct door (`workspace-start-page.ts`).
+        const { applyWorkspaceStartPage } =
+          await import("../../../services/workspace-start-page.js");
+        await applyWorkspaceStartPage({
+          workspaceId: targetWorkspaceId,
+          primarySurface: parsedSurface.data,
+          userId,
+          sourceProposalId: input.proposalId,
+        });
 
         await approve();
         return { success: true, primaryId: targetWorkspaceId };

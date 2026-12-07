@@ -66,12 +66,13 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "@heroui/react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2, MousePointerClick } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { Locale } from "@synap-core/types/i18n";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
 import {
@@ -82,6 +83,7 @@ import {
 import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { NotRun, useFullSize } from "./html-frame";
 import { useFillHeight } from "./fill-height";
@@ -122,7 +124,7 @@ export interface ModuleFrameIdentity {
   /** The host's filters on what it shows (`?layer=`), over the context's. */
   filters?: Record<string, unknown>;
   /**
-   * The host's project FILTER (frame contract 15): this space, only what is
+   * The host's project FILTER (frame contract 16): this space, only what is
    * filed in this project (the space's start page, picked by project). The
    * host stamps it on every read, never the cell's params; another project
    * is another frame (the host keys the cell on it).
@@ -322,24 +324,30 @@ export function readsToRefresh(
 
 /**
  * What the frame's status makes the host draw: the cell, the failed state,
- * or (a cell that says it does not draw this object) the page's own content.
+ * (a cell that says it does not draw this object) the page's own content, or
+ * (a cell opened without the record, view or document it draws:
+ * `needs-subject`) "needs input", never a failure with a Retry that cannot
+ * succeed. Any other reason, or none, is a failure.
  */
 export function moduleFrameStatusOf(
   status: CellFrameStatus
-): "ready" | "failed" | "not-drawn" {
+): "ready" | "failed" | "not-drawn" | "needs-input" {
   if (status.state === "ready") return "ready";
-  return status.reason === "not-drawn" ? "not-drawn" : "failed";
+  if (status.reason === "not-drawn") return "not-drawn";
+  if (status.reason === "needs-subject") return "needs-input";
+  return "failed";
 }
 
 /**
- * The cause a frame's own failure carries (`synap:error`, not `not-drawn`):
- * step `stopped`, with the frame's words for Details. Null for any other
- * status.
+ * The cause a frame's own failure carries (`synap:error`, neither
+ * `not-drawn` nor `needs-subject`): step `stopped`, with the frame's words
+ * for Details. Null for any other status.
  */
 export function moduleFrameFailure(
   status: CellFrameStatus
 ): DrawFailure | null {
-  if (status.state !== "error" || status.reason === "not-drawn") return null;
+  if (status.state !== "error" || moduleFrameStatusOf(status) !== "failed")
+    return null;
   return {
     step: "stopped",
     ...(status.message ? { message: status.message } : {}),
@@ -457,7 +465,10 @@ export function DrawFailed({
 /**
  * What a frame that is not running draws. A cell that declines this object
  * (`not-drawn`) is not a failure: the page's own content (`notDrawn`), or,
- * with none, one quiet "doesn't draw this" beside the door. A frame that
+ * with none, one quiet "doesn't draw this" beside the door. A cell opened
+ * without what it draws (`needs-input`) is not a failure either: Display's
+ * NOTHING TO SHOW state (`PreviewState` empty), no Retry, the door beside
+ * it and the page's own content under it. A frame that
  * left, or failed, says so (the failure with its step and cause), the door
  * beside it, and the page's own content under it (`failedContent`) so the
  * way out stays on the page.
@@ -472,7 +483,7 @@ export function ModuleFrameEnd({
   door,
   onRetry,
 }: {
-  end: "not-drawn" | "left" | "failed" | "room";
+  end: "not-drawn" | "needs-input" | "left" | "failed" | "room";
   failure?: DrawFailure | null;
   /** Why the live room ended (`end: "room"`). */
   roomEnd?: FrameRoomRelayEnd | null;
@@ -491,6 +502,19 @@ export function ModuleFrameEnd({
         line={t("renderer.declined.line")}
         action={door}
       />
+    );
+  }
+  if (end === "needs-input") {
+    return (
+      <div className="flex flex-col gap-3">
+        <PreviewState
+          kind="empty"
+          Icon={MousePointerClick}
+          title={t("renderer.needsInput")}
+          door={door}
+        />
+        {failedContent}
+      </div>
     );
   }
   return (
@@ -817,7 +841,7 @@ export function ModuleFrame({
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
   const [status, setStatus] = useState<
-    "starting" | "ready" | "failed" | "not-drawn"
+    "starting" | "ready" | "failed" | "not-drawn" | "needs-input"
   >("starting");
   const [failure, setFailure] = useState<DrawFailure | null>(null);
   // Restarts made by itself after a start that timed out (`afterFrameStall`).
@@ -864,6 +888,8 @@ export function ModuleFrame({
   // is another frame load (it rebuilds the srcdoc below); an equal one is not.
   const proposedKey = proposed ? JSON.stringify(proposed) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
+  // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
+  const hotkeys = useFrameHotkeys();
   const refusal = useMemo(
     () => moduleFrameRefusal(code, hostModules, JSON.parse(depsKey)),
     [code, hostModules, depsKey]
@@ -885,9 +911,11 @@ export function ModuleFrame({
               externalHosts: hostsKey ? hostsKey.split(" ") : [],
               hostModules,
               brandCss,
+              hotkeys,
             }),
     // The theme is read through its ref: a change is posted, not rebuilt.
     [
+      hotkeys,
       code,
       hostsKey,
       hostModules,
@@ -1023,6 +1051,10 @@ export function ModuleFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, run);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
   useFrameModuleDoor(frameRef, live, run);
+  // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
+  // not `on.hotkey` of the bridge host, which a cell in review or a preview
+  // might not have running).
+  useFrameHotkeyDoor(frameRef, live, run);
 
   // The reader switched theme: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).
@@ -1076,10 +1108,23 @@ export function ModuleFrame({
       />
     );
   }
-  if (left || status === "failed" || status === "not-drawn") {
+  if (
+    left ||
+    status === "failed" ||
+    status === "not-drawn" ||
+    status === "needs-input"
+  ) {
     return (
       <ModuleFrameEnd
-        end={left ? "left" : status === "failed" ? "failed" : "not-drawn"}
+        end={
+          left
+            ? "left"
+            : status === "failed"
+              ? "failed"
+              : status === "needs-input"
+                ? "needs-input"
+                : "not-drawn"
+        }
         failure={failure}
         subject={subject}
         notDrawn={notDrawn}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_READ_OP_NAMES,
   CELL_BRIDGE_SDK,
@@ -7,6 +8,7 @@ import {
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_MAX_BYTES,
   CELL_FRAME_SANDBOX,
+  CELL_FRAME_THEMED_BASE,
   FRAME_OPEN_KINDS,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
@@ -14,6 +16,7 @@ import {
   cellFrameHeadBlock,
   frameExternalOrigins,
   frameTokensCss,
+  frameUsesTokens,
   htmlByteLength,
   isCellBridgeReadOp,
   narrowHomeToSpace,
@@ -24,6 +27,11 @@ import {
   projectPillarsAnswer,
   automationsListAnswer,
   automationRunsAnswer,
+  automationGetAnswer,
+  automationRunAnswer,
+  playbookGetAnswer,
+  capabilityGetAnswer,
+  AUTOMATION_FRAME_MAX_NODES,
   playbooksListAnswer,
   surfacesOfAnswer,
   connectionsListAnswer,
@@ -377,6 +385,87 @@ describe("the host's tokens in the frame", () => {
   });
 });
 
+/*
+ * The themed base (diagnosis 906929e9-7620-4ad7-af76-7fca174cc56b, 3a): a
+ * page that draws with the host's tokens gets the reader's surface, text
+ * colour and body font behind it; every other page is framed as before. The
+ * fixtures are the shapes of the real cards and pages on the pod (7 Dec 2026).
+ */
+describe("the themed base: the host owns the frame, the author owns the content", () => {
+  const TOKENS = ":root{--synap-background:#26211c;--synap-color:#f4ecdc}";
+  const BASE = `<style data-synap-base>${CELL_FRAME_THEMED_BASE}</style>`;
+  // A generated card as the skill taught it: transparent body, token text.
+  const CARD =
+    "<!DOCTYPE html><html><head><style>body { background: transparent; color: var(--synap-foreground); }</style></head><body><div class=card>Léa</div></body></html>";
+  // A card that paints its own dark page with no token (code-intelligence-graph).
+  const OWN_DARK =
+    "<!DOCTYPE html><html><head><style>body { background: #0f1117; color: #e2e8f0; }</style></head><body>graph</body></html>";
+  // A report that reads the tokens AND paints its own body (D1 v2 design page).
+  const OWN_BODY =
+    "<!doctype html><html><head><style>html,body{margin:0}body{background:var(--synap-background);color:var(--synap-foreground)}</style></head><body>report</body></html>";
+
+  it("a page that reads the tokens gets the base, after the tokens and before every byte the author wrote", () => {
+    const out = wrapHtmlForFrame(CARD, { tokens: TOKENS });
+    const tokens = out.indexOf("<style data-synap-tokens>");
+    const base = out.indexOf(BASE);
+    expect(tokens).toBeGreaterThan(-1);
+    expect(base).toBeGreaterThan(tokens);
+    expect(base).toBeLessThan(out.indexOf("<script>"));
+    expect(base).toBeLessThan(out.indexOf("body { background: transparent"));
+    expect(out.startsWith("<!DOCTYPE html>")).toBe(true);
+  });
+
+  it("paints the reader's surface, text colour and body font, at zero specificity and never !important", () => {
+    expect(CELL_FRAME_THEMED_BASE).toBe(
+      ":where(html){background:var(--synap-background);color:var(--synap-color);font-family:var(--synap-font-body)}"
+    );
+    // `:where()` has no specificity: any author rule on html, body or a class
+    // outranks it, and it sits before them, so it loses every tie too.
+    expect(CELL_FRAME_THEMED_BASE.startsWith(":where(html){")).toBe(true);
+    expect(CELL_FRAME_THEMED_BASE).not.toContain("!important");
+    expect(CELL_FRAME_THEMED_BASE).not.toMatch(/(^|[,}])\s*(html|body)\s*\{/);
+  });
+
+  it("a page that paints its own background with no token is framed byte for byte as before", () => {
+    expect(wrapHtmlForFrame(OWN_DARK, { tokens: TOKENS })).toBe(
+      "<!DOCTYPE html>" +
+        cellFrameHeadBlock({ tokens: TOKENS }) +
+        OWN_DARK.slice("<!DOCTYPE html>".length)
+    );
+    expect(wrapHtmlForFrame(OWN_DARK, { tokens: TOKENS })).not.toContain(
+      "data-synap-base"
+    );
+  });
+
+  it("a page that reads the tokens and paints its own body keeps every rule it wrote, unchanged and after the base", () => {
+    const out = wrapHtmlForFrame(OWN_BODY, { tokens: TOKENS });
+    const authored = OWN_BODY.slice("<!doctype html>".length);
+    expect(out.endsWith(authored)).toBe(true);
+    expect(out.indexOf(BASE)).toBeLessThan(out.indexOf(authored));
+    // The only bytes added for it are the base itself.
+    expect(out.replace(BASE, "")).toBe(
+      "<!doctype html>" + cellFrameHeadBlock({ tokens: TOKENS }) + authored
+    );
+  });
+
+  it("no tokens handed in: no base, even for a page that reads them (a base with no values paints nothing honest)", () => {
+    expect(wrapHtmlForFrame(CARD)).not.toContain("data-synap-base");
+    expect(wrapHtmlForFrame(CARD, { tokens: "" })).not.toContain(
+      "data-synap-base"
+    );
+  });
+
+  it("frameUsesTokens: a var(--synap-…) read, nothing else", () => {
+    expect(frameUsesTokens(CARD)).toBe(true);
+    expect(
+      frameUsesTokens("<p style='color: var( --synap-color )'>a</p>")
+    ).toBe(true);
+    expect(frameUsesTokens(OWN_DARK)).toBe(false);
+    // Declaring a token of its own is not wearing the host's.
+    expect(frameUsesTokens(":root{--synap-x:red}")).toBe(false);
+  });
+});
+
 describe("the read allowlist", () => {
   it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
@@ -411,6 +500,10 @@ describe("the read allowlist", () => {
         "surfaces.of",
         "connections.list",
         "capabilities.list",
+        "playbooks.get",
+        "automations.get",
+        "automations.run",
+        "capabilities.get",
         "space.health",
         "pod.forecasts",
       ].sort()
@@ -976,6 +1069,130 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
     expect(
       pickBridgeParams("surfaces.of", { kind: "workspace", id: "w1", ...spoof })
     ).toEqual({ kind: "workspace", id: "w1" });
+  });
+});
+
+describe("one object of the machinery: lean answers (the per-object engine reads)", () => {
+  it("each op names one object by its id, nothing else", () => {
+    const spoof = { workspaceId: "w", projectId: "p", limit: 5 };
+    for (const op of [
+      "playbooks.get",
+      "automations.get",
+      "automations.run",
+      "capabilities.get",
+    ] as const)
+      expect(pickBridgeParams(op, { id: "x", ...spoof })).toEqual({ id: "x" });
+  });
+
+  it("none of them reads across a project's spaces: they are reads of one object by its id", () => {
+    for (const op of [
+      "playbooks.get",
+      "automations.get",
+      "automations.run",
+      "capabilities.get",
+    ] as const)
+      expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op)).toBe(false);
+  });
+
+  it("an answer that was not its read throws, never an empty object", () => {
+    expect(() => playbookGetAnswer({})).toThrow();
+    expect(() => automationGetAnswer({}, [])).toThrow();
+    expect(() => automationRunAnswer({ run: {} })).toThrow();
+    expect(() => capabilityGetAnswer({ capability: {} })).toThrow();
+  });
+
+  it("a condition keeps its field and operator and drops its value, and a step keeps only labels", () => {
+    const answer = automationGetAnswer(
+      {
+        id: "a",
+        name: "A",
+        flowDefinition: {
+          nodes: [
+            {
+              id: "c",
+              type: "condition",
+              data: {
+                conditions: [
+                  { field: "amount", operator: "gt", value: "SECRET-VALUE" },
+                  "amount > SECRET-EXPR",
+                ],
+                commandTitle: "Title",
+                apiKey: "SECRET-KEY",
+                config: { token: "SECRET-TOKEN" },
+              },
+            },
+          ],
+          edges: [],
+        },
+      },
+      []
+    );
+    expect(answer.flowDefinition.nodes[0]!.data).toEqual({
+      commandTitle: "Title",
+      conditions: [{ field: "amount", operator: "gt" }],
+    });
+    expect(JSON.stringify(answer)).not.toContain("SECRET");
+  });
+
+  it("playbooks.get keeps who runs a step in its declared names and drops anything else", () => {
+    const answer = playbookGetAnswer({
+      id: "p",
+      name: "P",
+      runner: [
+        "self",
+        { engine: "claude-code", computer: "mac", key: "SECRET" },
+      ],
+      subjectProfile: {
+        activators: [{ on: "manual", webhookSecret: "SECRET" }],
+      },
+      stages: [
+        {
+          key: "s",
+          name: "S",
+          gate: { proposalType: "deploy" },
+          onApproved: "done",
+        },
+      ],
+    });
+    expect(answer.runner).toEqual([
+      "self",
+      { engine: "claude-code", computer: "mac" },
+    ]);
+    expect(answer.activators).toHaveLength(1);
+    expect(answer.activators[0]).toMatchObject({ on: "manual", only: null });
+    expect(answer.stages[0]).toMatchObject({
+      gate: { kind: "awaits", proposalType: "deploy" },
+      onApproved: "done",
+    });
+    expect(JSON.stringify(answer)).not.toContain("SECRET");
+  });
+
+  it("automations.get cuts a flow past the step ceiling and says so, and drops the edges of a cut step", () => {
+    const nodes = Array.from(
+      { length: AUTOMATION_FRAME_MAX_NODES + 3 },
+      (_, i) => ({ id: `n${i}`, type: "command", data: { prompt: "p" } })
+    );
+    const last = nodes[nodes.length - 1]!.id;
+    const answer = automationGetAnswer(
+      {
+        id: "a",
+        name: "A",
+        flowDefinition: {
+          nodes,
+          edges: [
+            { id: "ok", source: "n0", target: "n1" },
+            { id: "cut", source: "n0", target: last },
+          ],
+        },
+      },
+      []
+    );
+    expect(answer.flowDefinition.nodes).toHaveLength(
+      AUTOMATION_FRAME_MAX_NODES
+    );
+    expect(answer.flowDefinition.edges.map((e) => e.id)).toEqual(["ok"]);
+    expect(answer.flowCut).toBe(true);
+    expect(JSON.stringify(answer)).not.toContain('"prompt"');
   });
 });
 

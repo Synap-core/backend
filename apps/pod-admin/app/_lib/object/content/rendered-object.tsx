@@ -497,7 +497,9 @@ export function RenderedObject({
             subject.documentId
             ? { documentId: subject.documentId }
             : {}
-          : { entityId: subject.entityId, profileSlug: subject.profileSlug };
+          : subject.kind === "entity"
+            ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
+            : {};
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">

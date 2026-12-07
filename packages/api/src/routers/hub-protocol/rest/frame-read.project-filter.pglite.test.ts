@@ -1,5 +1,5 @@
 /**
- * The host's PROJECT FILTER on the frame read door (frame contract 15):
+ * The host's PROJECT FILTER on the frame read door (frame contract 16):
  * "this space, only what is filed in this project" (founder, 7 Dec 2026,
  * design dddd1207). Driven through the REAL Hub route `POST /frame/read`, the
  * REAL `frameRead` and the REAL read procedures on PGlite.

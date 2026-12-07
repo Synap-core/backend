@@ -18,8 +18,13 @@
  */
 
 import {
+  AUTOMATION_FRAME_RECENT_RUNS,
+  automationGetAnswer,
+  automationRunAnswer,
   automationRunsAnswer,
   automationsListAnswer,
+  capabilityGetAnswer,
+  playbookGetAnswer,
   capabilitiesListAnswer,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
@@ -149,11 +154,61 @@ export async function runFrameBatch(
 }
 
 /**
+ * The last `AUTOMATION_FRAME_RECENT_RUNS` runs of an automation the caller
+ * has already been shown (its floor is the caller's), newest first, each with
+ * its step statuses: ONE bounded read of runs (named columns, never the
+ * payload or the snapshot) and ONE `IN (...)` read of their steps (node id
+ * and status only, never a step's inputs or output). Constant limit.
+ */
+async function readRecentAutomationRuns(
+  automationId: string
+): Promise<Array<{ run: unknown; steps: unknown }>> {
+  const { getDb, automationRuns, automationStepRuns, eq, desc, inArray } =
+    await import("@synap/database");
+  const database = await getDb();
+  const runs = await database
+    .select({
+      id: automationRuns.id,
+      status: automationRuns.status,
+      startedAt: automationRuns.startedAt,
+      completedAt: automationRuns.completedAt,
+      subjectEntityId: automationRuns.subjectEntityId,
+      triggeredBy: automationRuns.triggeredBy,
+      stopReason: automationRuns.stopReason,
+      errorMessage: automationRuns.errorMessage,
+      stepsCompleted: automationRuns.stepsCompleted,
+      stepsFailed: automationRuns.stepsFailed,
+    })
+    .from(automationRuns)
+    .where(eq(automationRuns.automationId, automationId))
+    .orderBy(desc(automationRuns.startedAt))
+    .limit(AUTOMATION_FRAME_RECENT_RUNS);
+  if (runs.length === 0) return [];
+  const steps = await database
+    .select({
+      runId: automationStepRuns.runId,
+      nodeId: automationStepRuns.nodeId,
+      status: automationStepRuns.status,
+    })
+    .from(automationStepRuns)
+    .where(
+      inArray(
+        automationStepRuns.runId,
+        runs.map((r) => r.id)
+      )
+    );
+  return runs.map((run) => ({
+    run,
+    steps: steps.filter((s) => s.runId === run.id),
+  }));
+}
+
+/**
  * Run `op` as the viewer in `ctx`, in the space `workspaceId` (null: no
  * space). A refusal or a failed read THROWS: the frame gets an error, never
  * an empty answer.
  *
- * `projectFilter` (frame contract 15): "this space, only what is filed in
+ * `projectFilter` (frame contract 16): "this space, only what is filed in
  * this project", already judged by the door (the caller sees the project and
  * it is homed in or used by the space). It needs a space; an op that
  * `CELL_BRIDGE_PROJECT_FILTER_OPS` says `filters` narrows to the INTERSECTION
@@ -535,6 +590,48 @@ export async function runFrameReadOp(
             cursor: str(p.cursor),
           })
         )
+      );
+    }
+    // ── ONE object of the machinery, by its id (wave eb60e1fd). Unlensed like
+    // `sessions.get`: the procedure's own floor decides, and an object the
+    // viewer cannot read is that procedure's NOT_FOUND, whatever the space.
+    case "playbooks.get": {
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      return playbookGetAnswer(
+        await playbooksRouter
+          .createCaller(ctx)
+          .get({ id: required(op, "an id", str(p.id)) })
+      );
+    }
+    case "automations.get": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      // The floor first (`get` finds nothing the viewer may not see); only
+      // then its recent runs, read by the id that floor proved.
+      const automation = await automationsRouter
+        .createCaller(ctx)
+        .get({ id: required(op, "an id", str(p.id)) });
+      return automationGetAnswer(
+        automation,
+        await readRecentAutomationRuns(automation.id)
+      );
+    }
+    case "automations.run": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      return automationRunAnswer(
+        await automationsRouter
+          .createCaller(ctx)
+          .getRun({ runId: required(op, "an id", str(p.id)) })
+      );
+    }
+    case "capabilities.get": {
+      const { capabilityContainersRouter } =
+        await import("../../routers/capability-containers.js");
+      return capabilityGetAnswer(
+        await capabilityContainersRouter
+          .createCaller(ctx)
+          .get({ id: required(op, "an id", str(p.id)) })
       );
     }
     case "surfaces.of": {

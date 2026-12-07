@@ -25,12 +25,20 @@ import {
 } from "../lib/query-persist";
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
+import { CommandBarProvider } from "./_lib/command-bar/command-bar";
+import type { ConsoleRole } from "../lib/route-policy";
 
 export function Providers({
   children,
   identityId,
+  consoleRole,
 }: {
   children: ReactNode;
+  /**
+   * The viewer's role as the proxy found it (`x-pod-console-role`; `member`
+   * on a page where it did not ask). It shapes what the command bar offers.
+   */
+  consoleRole: ConsoleRole;
   /**
    * The signed-in identity, from the proxy's `x-pod-admin-id` (null on the
    * pages the proxy does not gate: sign-in, recovery, setup). Keys the query
@@ -138,7 +146,16 @@ export function Providers({
                 }}
               />
               {/* The person's language, once (rule i18n §4). */}
-              <ConsoleLocaleProvider>{children}</ConsoleLocaleProvider>
+              <ConsoleLocaleProvider>
+                {/* The ONE command bar (⌘K) for every signed-in page, the
+                    console and `/open` alike (`_lib/command-bar`). */}
+                <CommandBarProvider
+                  signedIn={identityId !== null}
+                  role={consoleRole}
+                >
+                  {children}
+                </CommandBarProvider>
+              </ConsoleLocaleProvider>
             </PresenceProvider>
           </QueryClientProvider>
         </trpc.Provider>

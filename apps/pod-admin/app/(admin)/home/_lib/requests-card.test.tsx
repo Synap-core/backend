@@ -3,13 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { RequestsCardView, requestsCount } from "./requests-card";
 
-const draw = (
-  state: Parameters<typeof RequestsCardView>[0]["state"],
-  workLink: React.ReactNode = null
-) =>
-  renderToStaticMarkup(
-    <RequestsCardView state={state} onRetry={() => {}} workLink={workLink} />
-  );
+const draw = (state: Parameters<typeof RequestsCardView>[0]["state"]) =>
+  renderToStaticMarkup(<RequestsCardView state={state} onRetry={() => {}} />);
 
 describe("requestsCount: the count's three facts, never folded", () => {
   it("is loading until the count arrives", () => {
@@ -69,13 +64,15 @@ describe("RequestsCardView", () => {
     expect(out).not.toContain("Nothing waits for you.");
   });
 
-  it("states what the card is for, and draws the work link only when given", () => {
-    expect(draw({ kind: "empty" })).toContain(
-      "Approve or refuse what your AIs want to change."
-    );
-    expect(draw({ kind: "empty" }, <a href="synap://x">Work</a>)).toContain(
-      'href="synap://x"'
-    );
-    expect(draw({ kind: "empty" })).not.toContain("synap://");
+  it("states what the card is for, and sends nobody to another app (founder, 7 Dec 2026)", () => {
+    for (const state of [
+      { kind: "empty" },
+      { kind: "waiting", count: 2, floor: false },
+    ] as const) {
+      const out = draw(state);
+      expect(out).toContain("Approve or refuse what your AIs want to change.");
+      expect(out).not.toContain("synap://");
+      expect(out).not.toMatch(/desktop app|Relay|Synap app/);
+    }
   });
 });

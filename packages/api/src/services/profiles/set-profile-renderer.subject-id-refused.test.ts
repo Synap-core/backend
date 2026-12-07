@@ -72,10 +72,26 @@ describe("the per-object exception: a playbook or a view (renderer-targets.ts)",
         subjectId: "view-1",
       })
     ).rejects.toThrow(/A view has no 'list' renderer slot/);
+    // A space's Home is stored under `workspace`: held to the home target.
+    await expect(
+      setProfileRenderer({
+        ...baseInput,
+        profileSlug: "workspace",
+        slot: "card",
+        subjectId: "workspace-1",
+      })
+    ).rejects.toThrow(/A home has no 'card' renderer slot/);
   });
 
   it("must name its object: no subjectId is refused, before any DB round trip", async () => {
-    for (const profileSlug of ["playbook", "view"] as const) {
+    for (const profileSlug of [
+      "playbook",
+      "view",
+      "automation",
+      "run",
+      "workspace",
+      "project",
+    ] as const) {
       await expect(
         setProfileRenderer({ ...baseInput, profileSlug, subjectId: null })
       ).rejects.toThrow(/pass its id as subjectId/);

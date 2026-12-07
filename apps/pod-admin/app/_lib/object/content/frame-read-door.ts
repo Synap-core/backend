@@ -14,7 +14,7 @@
  * never a `workspaceId` or `projectId` among them.
  *
  * A cell may instead carry the host's project FILTER (`projectFilter`, frame
- * contract 15): the read stays in the one space and answers only what is
+ * contract 16): the read stays in the one space and answers only what is
  * filed in that project. The host stamps it, never the cell's params; it is
  * never sent with a project lens.
  *

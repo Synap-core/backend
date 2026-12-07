@@ -68,10 +68,14 @@
  *      pod-health tick fits, today its disks: value, limit, growth a day,
  *      days left and the history fitted; lean through `podForecastsAnswer`),
  *      a pod admin's pod-wide read
- *  15  the host's PROJECT FILTER (`projectFilter` on the frame read door,
+ *  15  one object of the machinery, by its id: `playbooks.get`,
+ *      `automations.get` (its flow and its recent runs with per-step status),
+ *      `automations.run`, `capabilities.get` (lean answers: `playbookGetAnswer`,
+ *      `automationGetAnswer`, `automationRunAnswer`, `capabilityGetAnswer`)
+ *  16  the host's PROJECT FILTER (`projectFilter` on the frame read door,
  *      beside `workspaceId`, distinct from the project lens `projectId`):
  *      "this space, only what is filed in this project". How each op answers
  *      under it is `CELL_BRIDGE_PROJECT_FILTER_OPS` (filters, unaffected or
- *      refused), which the shape holds from 15.
+ *      refused), which the shape holds from 16.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 15;
+export const CELL_BRIDGE_CONTRACT_VERSION = 16;

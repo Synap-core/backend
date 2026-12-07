@@ -39,7 +39,7 @@ import {
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
  * the ops of a proposed state; from 11 also the formats of a proposed body;
  * from 12 also the module door's messages; from 13 also the most kit layers
- * a bundle may carry; from 15 also how each op answers under the host's
+ * a bundle may carry; from 16 also how each op answers under the host's
  * project filter.
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -56,7 +56,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   12: "f56d1e7dcac4ce907b9869923ef238af2419e6a4daf90d17513137e7d88e9c3e",
   13: "f309e5828c4b552782e6c0efc5b393e27eb0af9a679f71bbbe69d7dcda6d01a7",
   14: "623798f004bba8b2bf3876fd02a48a53d8e54ec276e92357a000b7b1d77d95cc",
-  15: "a5d9fc9f4d8401065e3a30a9d249ff88605ebe47c8e17bfd47bfb43364df93be",
+  15: "0a62a64b8f30a2730867155f73b48897a0a85552f84ed10703e4b27b39e357c6",
+  16: "TO-BE-RECORDED",
 };
 
 describe("the frame contract's version", () => {
@@ -120,8 +121,8 @@ describe("the frame contract's version", () => {
     ]);
   });
 
-  it("is at least 15 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(15);
+  it("is at least 16 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(16);
     // One entry per read op, no more, no fewer.
     expect(Object.keys(CELL_BRIDGE_PROJECT_FILTER_OPS).sort()).toEqual(
       Object.keys(CELL_BRIDGE_READ_OPS).sort()

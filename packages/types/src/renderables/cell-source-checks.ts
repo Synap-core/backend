@@ -41,6 +41,7 @@
  */
 
 import { frameExternalOrigins } from "../cell-bridge/external-origins.js";
+import { unknownFrameTokens } from "../cell-bridge/frame-token-names.js";
 import {
   frameEsmShAt,
   frameMarkupLoads,
@@ -102,7 +103,7 @@ export type CellSourceRefusalCode =
 
 /** What could be better, never a refusal. */
 export type CellSourceAdviceCode =
-  "raw_colour" | "image_without_alt" | "click_without_button";
+  "raw_colour" | "unknown_token" | "image_without_alt" | "click_without_button";
 
 export interface CellSourceFinding<C extends string = string> {
   code: C;
@@ -153,7 +154,9 @@ const FIX: Record<CellSourceRefusalCode, string> = {
 
 const ADVICE_FIX: Record<CellSourceAdviceCode, string> = {
   raw_colour:
-    "Use the host's tokens, e.g. var(--synap-foreground), var(--synap-background), var(--synap-primary): the frame receives them, and they follow the person's theme.",
+    "Use the host's tokens, e.g. var(--synap-color), var(--synap-background), var(--synap-primary): the frame receives them, and they follow the person's theme.",
+  unknown_token:
+    "Use only the token names the host declares (var(--synap-color), var(--synap-muted), var(--synap-background), var(--synap-background-surface), var(--synap-border-color), var(--synap-primary), var(--synap-font-body)…): a name no host declares has no value in any theme.",
   image_without_alt:
     'Give every image an `alt` (a short description, or alt="" when it is decoration).',
   click_without_button:
@@ -412,6 +415,17 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
       "raw_colour",
       firstHex.line,
       `${hexCount} hard-coded colour${hexCount === 1 ? "" : "s"}, first ${firstHex.value} on line ${firstHex.line}.`
+    );
+  }
+
+  // A token name no host declares: its colour falls back (or vanishes) on
+  // every host. One finding per name, the first few names.
+  for (const token of unknownFrameTokens(markup)) {
+    const line = lineAt(token.index);
+    say(
+      "unknown_token",
+      line,
+      `Line ${line} reads var(${token.name}), a token no host declares${token.count > 1 ? ` (${token.count} reads)` : ""}: the nearest real one is var(${token.nearest}).`
     );
   }
 

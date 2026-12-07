@@ -11,7 +11,7 @@
  *   - A space opened with no project shows the WHOLE space. A picker lists the
  *     projects homed in the space or using it; choosing one stamps the
  *     project FILTER on the cell's reads (`identity.projectFilter`, frame
- *     contract 15: this space, only what is filed in the project). The host
+ *     contract 16: this space, only what is filed in the project). The host
  *     stamps it, never the cell's params; the project rides `?project=`.
  *   - The cell missing on this pod (a template declared a cell this pod does
  *     not hold) shows the space map with one quiet line, never a blank or

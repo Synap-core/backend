@@ -9,6 +9,12 @@
  * (Applies to). Changing a part happens in the inspector, step by step
  * (`ChangeLook`); resetting one is in the ⋯ menu, confirmed.
  *
+ * A part Synap's default draws is said as such (founder, 7 Dec 2026): the
+ * app draws it with its default look and pod admin cannot, with ONE action,
+ * Choose a cell (the inspector's Change, opened on that part). A part drawn
+ * by a cell made for a record has nothing to show without one: its invite
+ * is Show on real data. No "create a cell" door: pod admin has none.
+ *
  * Not here yet: drawing a look on sample data (pod admin has no sample
  * records) and the history of a look's changes (no read of it exists).
  */
@@ -16,12 +22,14 @@ import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useState } from "react";
 import { navHref } from "../../../../../lib/console-nav";
+import { useT } from "../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../lib/trpc";
 import { objectMark } from "../../../../_lib/object/kind-icon";
 import { objectPage } from "../../../../_lib/object/content/markdown-model";
 import { RenderedObject } from "../../../../_lib/object/content/rendered-object";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { ResourceRowError } from "../../../components/resource-row";
+import { CATALOGS } from "../copy";
 import { CellPreview } from "../console/cell-preview";
 import { IdentityMark } from "../console/cell-thumb";
 import {
@@ -29,14 +37,18 @@ import {
   InspectorSection,
   ObjectConsole,
   type ConsoleBack,
+  type ConsoleCanvasApi,
   type ConsoleMenuItem,
 } from "../console/object-console";
+import { PreviewState } from "../console/preview-state";
 import { consoleItemHref } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
 import { ChangeLook } from "./change-look";
 import { kindLooksT } from "./copy";
 import {
+  LOOK_PARTS,
   canResetFrom,
+  isDefaultPart,
   resetScopeOf,
   type CellMetaLike,
   type KindLookRow,
@@ -110,7 +122,7 @@ export function LookConsole({
       p.name
     );
 
-  const canvas = (
+  const canvas = ({ openInspector }: ConsoleCanvasApi) => (
     <LookCanvas
       row={row}
       view={view}
@@ -120,6 +132,16 @@ export function LookConsole({
         refetch: () => void records.refetch(),
         latest,
       }}
+      onShowReal={() => setView("real")}
+      // Sent for review: the parts wait on the request, nothing to choose.
+      onChoose={
+        state?.kind === "proposed"
+          ? undefined
+          : (part) => {
+              openInspector("draws");
+              setChanging(part);
+            }
+      }
     />
   );
 
@@ -349,9 +371,15 @@ export function LookCanvas({
   row,
   view,
   records,
+  onShowReal,
+  onChoose,
 }: {
   row: KindLookRow;
   view: LookView;
+  /** A cell made for a record: show it on the kind's latest record. */
+  onShowReal?: () => void;
+  /** A part Synap's default draws: choose a cell for it. */
+  onChoose?: (part: LookPart) => void;
   records: {
     isLoading: boolean;
     isError: boolean;
@@ -364,6 +392,7 @@ export function LookCanvas({
   };
 }) {
   const t = kindLooksT();
+  const shell = useT(CATALOGS);
   const { Icon, color } = objectMark(row.slug);
   const look = row.look;
   const latest = records.latest;
@@ -374,40 +403,31 @@ export function LookCanvas({
   ) : look === "failed" ? (
     <p className="text-[12.5px] text-status-down">{t("row.failed")}</p>
   ) : view === "preview" ? (
-    <div className="mx-auto flex max-w-xl flex-col gap-5">
-      {(["card", "detail"] as const).map((part) => (
-        <figure key={part} className="flex flex-col gap-2">
-          <figcaption className="text-center text-[12px] text-foreground/65">
-            {t("preview.part", {
-              part: partWord(part),
-              name: look[part].name,
-            })}
-          </figcaption>
-          {look[part].cellKey ? (
-            <CellPreview
-              cellKey={look[part].cellKey!}
-              title={look[part].name}
-            />
-          ) : (
-            <div className="h-28">
-              <IdentityMark
-                Icon={Icon}
-                color={color}
-                label={t("preview.default")}
-              />
-            </div>
-          )}
-        </figure>
-      ))}
-    </div>
+    <LookPreview
+      look={look}
+      Icon={Icon}
+      color={color}
+      partWord={partWord}
+      onShowReal={onShowReal}
+      onChoose={onChoose}
+    />
   ) : records.isLoading ? (
     <div className="h-40 shimmer-pulse rounded-xl bg-foreground/[0.04]" />
   ) : records.isError ? (
-    <ResourceRowError message={t("real.failed")} onRetry={records.refetch} />
+    <PreviewState
+      kind="failed"
+      Icon={Icon}
+      title={t("real.failed")}
+      onRetry={records.refetch}
+    />
   ) : !latest ? (
-    <p className="py-10 text-center text-[12.5px] text-foreground/65">
-      {t("real.none", { kind: row.name })}
-    </p>
+    <PreviewState
+      kind="empty"
+      Icon={Icon}
+      color={color}
+      title={shell("state.empty.title")}
+      body={t("real.none", { kind: row.name })}
+    />
   ) : (
     <div className="mx-auto flex max-w-xl flex-col gap-5">
       {(["entity-card", "entity-detail"] as const).map((slot) => (
@@ -436,6 +456,82 @@ export function LookCanvas({
           />
         </figure>
       ))}
+    </div>
+  );
+}
+
+/**
+ * The look's Preview: each part a cell draws, as its own page draws it, and
+ * the parts Synap's default draws said ONCE, with Choose a cell.
+ */
+function LookPreview({
+  look,
+  Icon,
+  color,
+  partWord,
+  onShowReal,
+  onChoose,
+}: {
+  look: { card: PartLook; detail: PartLook };
+  Icon: ReturnType<typeof objectMark>["Icon"];
+  color?: string;
+  partWord: (part: LookPart) => string;
+  onShowReal?: () => void;
+  onChoose?: (part: LookPart) => void;
+}) {
+  const t = kindLooksT();
+  const shell = useT(CATALOGS);
+  const defaults = LOOK_PARTS.filter((p) => isDefaultPart(look[p]));
+  const drawn = LOOK_PARTS.filter((p) => !isDefaultPart(look[p]));
+  return (
+    <div className="mx-auto flex max-w-xl flex-col gap-5">
+      {drawn.map((part) => (
+        <figure key={part} className="flex flex-col gap-2">
+          <figcaption className="text-center text-[12px] text-foreground/65">
+            {t("preview.part", { part: partWord(part), name: look[part].name })}
+          </figcaption>
+          {look[part].cellKey ? (
+            <CellPreview
+              cellKey={look[part].cellKey!}
+              title={look[part].name}
+              invite={
+                onShowReal
+                  ? { label: shell("action.showReal"), onPress: onShowReal }
+                  : null
+              }
+            />
+          ) : (
+            // A renderer that is not a cell (a view, an app's own): the app
+            // draws it.
+            <PreviewState
+              kind="app"
+              Icon={Icon}
+              color={color}
+              title={shell("state.app.title")}
+              body={shell("state.app.body")}
+            />
+          )}
+        </figure>
+      ))}
+      {defaults.length > 0 && (
+        <PreviewState
+          kind="app"
+          Icon={Icon}
+          color={color}
+          title={t("default.title")}
+          body={t("default.body", {
+            parts: defaults.length === 2 ? "both" : defaults[0]!,
+          })}
+          action={
+            onChoose
+              ? {
+                  label: t("default.choose"),
+                  onPress: () => onChoose(defaults[0]!),
+                }
+              : null
+          }
+        />
+      )}
     </div>
   );
 }

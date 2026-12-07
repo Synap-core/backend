@@ -7,8 +7,10 @@
  * A host forwards each `window.synap.query(op, params)` of a frame here with
  * the surface the frame draws (`{kind:"cell", typeKey}`,
  * `{kind:"document", id}`, `{kind:"draft", draftId}` for the caller's own
- * unsaved draft, `{kind:"board", documentId}`, or `{kind:"proposal",
- * proposalId}` for a pending cell proposal run in review) and its lens (`workspaceId`, used for a cell or a draft; a
+ * unsaved draft, `{kind:"board", documentId}`, `{kind:"proposal",
+ * proposalId}` for a pending cell proposal run in review, or
+ * `{kind:"cell-version", cellId, version}` for a kept version of a cell,
+ * previewed) and its lens (`workspaceId`, used for a cell or a draft; a
  * page reads in its own space). A proposal surface reads real data only when
  * the call carries `withMyData: true` (the viewer chose "Run with my data");
  * otherwise FORBIDDEN, `cause.reasonCode: "FRAME_READ_REVIEW_SAMPLE_ONLY"`.
@@ -36,6 +38,15 @@ export const frameReadInput = z.object({
     // A cell someone proposed, run in review: only the reads its pending
     // `cell/define` proposal declares, as the caller, who may see it.
     z.object({ kind: z.literal("proposal"), proposalId: z.string().uuid() }),
+    // A kept version of a cell (a draft, the live one, a superseded one),
+    // previewed under the same review rule: only the reads THAT version
+    // declares, in the cell's own space, sample data unless opted in. No
+    // host uses it yet (the pod admin cell page will).
+    z.object({
+      kind: z.literal("cell-version"),
+      cellId: z.string().uuid(),
+      version: z.number().int().positive(),
+    }),
   ]),
   op: z.string().min(1).max(64),
   params: z.record(z.string(), z.unknown()).optional(),
@@ -48,17 +59,19 @@ export const frameReadInput = z.object({
    */
   projectId: z.string().uuid().nullable().optional(),
   /**
-   * The host's PROJECT FILTER (frame contract 15): "this space, only what is
+   * The host's PROJECT FILTER (frame contract 16): "this space, only what is
    * filed in this project". A CELL with a `workspaceId` only; distinct from
    * `projectId` (which runs a space op in every space of a project): giving
    * both is a 400. How each op answers is `CELL_BRIDGE_PROJECT_FILTER_OPS`.
    */
   projectFilter: z.string().uuid().nullable().optional(),
   /**
-   * A proposal surface only: the viewer chose "Run with my data" after the
-   * permissions card. Absent or false: the pod serves no real row to a review
-   * frame (403, `cause.reasonCode: "FRAME_READ_REVIEW_SAMPLE_ONLY"`) and the
-   * host answers from sample data. Other surfaces ignore it.
+   * A review surface only (a proposal, a cell version): the viewer chose
+   * "Run with my data" after the permissions card. Absent or false: the pod
+   * serves no real row to a review frame (403, `cause.reasonCode:
+   * "FRAME_READ_REVIEW_SAMPLE_ONLY"`) and the host answers from sample data.
+   * Only a person opts in: an agent caller is refused (FORBIDDEN,
+   * `cause.reasonCode: "FRAME_READ_PERSON_ONLY"`). Other surfaces ignore it.
    */
   withMyData: z.boolean().optional(),
 });

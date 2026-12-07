@@ -43,6 +43,7 @@ import {
   frameNetworkCodeRefusal,
   frameNetworkLoads,
   htmlByteLength,
+  unknownFrameTokens,
 } from "@synap-core/types/cell-bridge";
 import {
   ATTENTION_CLASSES,
@@ -117,6 +118,12 @@ export const DOCUMENT_DIAGNOSTIC_CODES = [
    * the page runs and draws without them (system fonts, no picture).
    */
   "network_assets",
+  /**
+   * A stored HTML page that reads a `var(--synap-…)` token no host declares
+   * (`--synap-bg`, `--synap-fg`): that colour or font has no value in any
+   * theme. A warning: the page still runs.
+   */
+  "unknown_token",
 ] as const;
 export type DocumentDiagnosticCode = (typeof DOCUMENT_DIAGNOSTIC_CODES)[number];
 
@@ -257,6 +264,8 @@ export const GRAMMAR_FIX: Record<DocumentDiagnosticCode, string> = {
     "Put the code in the page itself (an inline `<script>`, bundled with its libraries), or build a frame cell that reads React and `@synap/kit` from the host (`synap cell build`).",
   network_assets:
     "Inline the styles (a `<style>` block), embed fonts and images as `data:` URLs, or leave them out: the page draws with the system fonts.",
+  unknown_token:
+    "Use only the token names the host declares (var(--synap-color), var(--synap-muted), var(--synap-background), var(--synap-background-surface), var(--synap-border-color), var(--synap-primary), var(--synap-font-body)…); the skill `system/surfaces/html` lists them.",
 };
 
 const KIND_OF_DIRECTIVE: Record<
@@ -593,5 +602,24 @@ export function diagnoseHtmlPage(html: string): DocumentDiagnostic[] {
       fix: GRAMMAR_FIX.network_assets,
     });
   }
+  for (const token of unknownFrameTokens(html)) {
+    out.push({
+      code: "unknown_token",
+      severity: "warning",
+      message: `This page reads var(${token.name}), a token no host declares${token.count > 1 ? ` (${token.count} reads)` : ""}: the nearest real one is var(${token.nearest}).`,
+      fix: GRAMMAR_FIX.unknown_token,
+      line: lineOfOffset(html, token.index),
+    });
+  }
   return out;
+}
+
+/** 1-based line of an offset in `text`. */
+function lineOfOffset(text: string, offset: number): number {
+  let line = 1;
+  for (let i = text.indexOf("\n"); i !== -1 && i < offset;) {
+    line += 1;
+    i = text.indexOf("\n", i + 1);
+  }
+  return line;
 }
