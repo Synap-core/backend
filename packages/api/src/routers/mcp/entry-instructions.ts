@@ -32,5 +32,5 @@ export const ENTRY_REFLEX_PROSE = [
   // still reads them there.
   `6. **More tools.** Unlock a group with \`${loadSkillCall("load_skill")}\`: ${toolGroupList("`")}, or \`${BUILDER_REF}\` for all. ${callToolNote("call_tool", "`")}`,
   "",
-  "Depth: `load_skill` `system/synap/concepts`, `work-model`, `focus-sessions`, `hand-off`, `from-intent`, `layers`, `writes`, `catalog`.",
+  "Depth: `load_skill` `system/synap/concepts`, `work-model`, `focus-sessions`, `hand-off`, `from-intent`, `writes`, `catalog`.",
 ].join("\n");
