@@ -255,7 +255,11 @@ async function createCareSession(ownerId: string): Promise<string> {
   return res.session.id;
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 interface LockedSession {
+  /** Reads under the lock go through this transaction, never `db`. */
+  tx: Tx;
   userId: string;
   outputs: ExpectedOutput[];
   state: CareState;
@@ -282,6 +286,7 @@ async function withCareLock<T>(
     if (!row) return null;
     const meta = (row.metadata ?? {}) as Record<string, unknown>;
     const { state, result } = await fn({
+      tx,
       userId: row.userId,
       outputs: Array.isArray(row.outputs)
         ? (row.outputs as ExpectedOutput[])
@@ -793,7 +798,7 @@ export async function applyPodCareAnswer(
       return done({ ran: false, reason: "not_the_owner" });
     if (answer.via === "relayed")
       return done({ ran: false, reason: "relayed" });
-    const [who] = await db
+    const [who] = await s.tx
       .select({ userType: users.userType })
       .from(users)
       .where(eq(users.id, by))
