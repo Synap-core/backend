@@ -67,7 +67,6 @@ export async function readDocumentOwner(
     .select({ id: pick.id })
     .from(pick)
     .where(owningEntityWhere(documentId, pick))
-    .orderBy(...owningEntityOrder(pick))
     .limit(1);
   const floor = scopedDb(AccessContext.operator({ userId })).predicate(
     entities
