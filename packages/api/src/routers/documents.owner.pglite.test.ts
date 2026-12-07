@@ -121,14 +121,17 @@ beforeAll(async () => {
     exposurePolicy: {
       version: 1,
       kinds: {
-        document: { guest: { read: "denied" }, link: { read: "denied" } },
+        document: {
+          guest: { read: "denied", create: "denied" },
+          link: { read: "denied", create: "denied" },
+        },
       },
     },
   };
   const pagesPolicy = {
     exposurePolicy: {
       version: 1,
-      kinds: { document: { public: { read: "direct" } } },
+      kinds: { document: { public: { read: "direct", create: "denied" } } },
     },
   };
   await q(
