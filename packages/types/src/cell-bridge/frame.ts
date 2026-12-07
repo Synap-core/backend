@@ -110,16 +110,51 @@ export interface CellFrameOptions {
 }
 
 /**
- * The block injected ahead of everything the author wrote: the policy, the
- * tokens, the reply channel (`frame-channel.ts`: it says hello before any
- * other script runs), the SDK, and the link door when asked.
+ * The page's base when it wears the host's theme: the reader's surface behind
+ * it, the reader's text colour and body font. The host owns the frame, the
+ * author owns the content: `:where()` has no specificity, so ANY rule the
+ * author writes on `html` (or a later `*` rule) wins, and a `body` the author
+ * paints keeps its own colour over this one.
+ *
+ * Until 7 Dec 2026 a page that did as the skill said (`body { background:
+ * transparent; color: var(--synap-…) }`) had nothing behind it: pod admin
+ * painted the frame white, so in the dark console its pale token text sat on
+ * white (diagnosis 906929e9-7620-4ad7-af76-7fca174cc56b, section 3a).
  */
-export function cellFrameHeadBlock(options: CellFrameOptions = {}): string {
+export const CELL_FRAME_THEMED_BASE =
+  ":where(html){background:var(--synap-background);color:var(--synap-color);font-family:var(--synap-font-body)}";
+
+/**
+ * Whether a page draws with the host's tokens (`var(--synap-…)`): the cue
+ * that it was written to wear the reader's theme. A page that reads no token
+ * was written for a browser's plain white page and is framed as it always was.
+ */
+export function frameUsesTokens(html: string): boolean {
+  return /var\(\s*--synap-/i.test(html);
+}
+
+/**
+ * The block injected ahead of everything the author wrote: the policy, the
+ * tokens (and the themed base, `themed`), the reply channel
+ * (`frame-channel.ts`: it says hello before any other script runs), the SDK,
+ * and the link door when asked.
+ *
+ * `themed`: write {@link CELL_FRAME_THEMED_BASE} after the tokens. Only with
+ * tokens: a base with no token values would paint nothing honest.
+ * `wrapHtmlForFrame` sets it for a page that reads the tokens.
+ */
+export function cellFrameHeadBlock(
+  options: CellFrameOptions = {},
+  themed = false
+): string {
   // `<\/` is the same text to CSS, and cannot end the element.
   const tokens = frameTokensWithBrand(options.tokens ?? "", options.brand);
   return (
     `<meta http-equiv="Content-Security-Policy" content="${buildCellFrameCsp()}">` +
     (tokens ? `<style data-synap-tokens>${tokens}</style>` : "") +
+    (tokens && themed
+      ? `<style data-synap-base>${CELL_FRAME_THEMED_BASE}</style>`
+      : "") +
     `<script>${CELL_FRAME_CHANNEL_SCRIPT}</script>` +
     `<script>${CELL_BRIDGE_SDK}</script>` +
     (options.links ? `<script>${CELL_FRAME_LINK_DOOR}</script>` : "")
@@ -208,13 +243,17 @@ const LEADING_DOCTYPE = /^(\uFEFF?\s*<!doctype[^>]*>)/i;
  * A policy cannot be loosened from below: a second CSP the page declares is
  * enforced IN ADDITION (both must allow), and removing our `<meta>` from the
  * DOM does not lift a policy already in force.
+ *
+ * A page that draws with the host's tokens (`frameUsesTokens`) also gets the
+ * themed base (`CELL_FRAME_THEMED_BASE`) when the host hands its tokens in;
+ * any other page is framed byte for byte as before.
  */
 export function wrapHtmlForFrame(
   html: string,
   options: CellFrameOptions = {}
 ): string {
   const doctype = LEADING_DOCTYPE.exec(html);
-  const head = cellFrameHeadBlock(options);
+  const head = cellFrameHeadBlock(options, frameUsesTokens(html));
   if (!doctype) return head + html;
   const lead = doctype[1]!;
   return lead + head + html.slice(lead.length);
