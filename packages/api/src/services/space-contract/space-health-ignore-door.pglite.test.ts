@@ -208,6 +208,7 @@ beforeEach(async () => {
     WS,
     JSON.stringify(SEED),
   ]);
+  await q(`update workspaces set settings = '{}'::jsonb where id = $1`, [WS_B]);
 });
 
 describe("workspaces.setHealthIgnore records and removes one ignore", () => {
