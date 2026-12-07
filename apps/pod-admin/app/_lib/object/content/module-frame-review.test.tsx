@@ -171,7 +171,7 @@ describe("a cell version in review: what it may do", () => {
         <ModuleFrame
           code="export default function Card() { return null; }"
           hostModules={MODULES}
-          externalHosts={["api.example.com"]}
+          externalHosts={["https://api.example.com"]}
           identity={{ typeKey: TYPE }}
           workspaceId="ws-1"
           title="Deal card"
@@ -193,7 +193,7 @@ describe("a cell version in review: what it may do", () => {
         <ModuleFrame
           code="export default function Card() { return null; }"
           hostModules={MODULES}
-          externalHosts={["api.example.com"]}
+          externalHosts={["https://api.example.com"]}
           identity={{ typeKey: TYPE }}
           workspaceId="ws-1"
           title="Deal card"
