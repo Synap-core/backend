@@ -13,8 +13,8 @@
  *  - an owner the reader may not read reaching them (a key without
  *    `entity.read`): its id or kind leaking, or `canShare` saying `true`
  *    about it (the share gate itself would pass for the person);
- *  - a failed owner read turning into `owner: null`, a failed share read
- *    turning into `false`;
+ *  - a failed share read turning into `false` (a failed owner read failing
+ *    the get is pinned at the router seam, documents.get-format.test.ts);
  *  - a viewer offered Share; a policy that denies documents to guests and
  *    links still offering it; an HTML page with no owner never offered its
  *    publication.
@@ -286,16 +286,6 @@ describe("owner: only through the reader's floor", () => {
     const wire = JSON.stringify({ owner: res.owner, canShare: res.canShare });
     expect(wire).not.toContain(E_BODY);
     expect(wire).not.toContain(KIND_SLUG);
-  });
-
-  it("a FAILED owner read fails the get, never reads as no owner", async () => {
-    await q(`alter table profiles rename to profiles_away`);
-    try {
-      await expect(get(PERSON, D_BODY)).rejects.toThrow();
-    } finally {
-      await q(`alter table profiles_away rename to profiles`);
-    }
-    expect((await get(PERSON, D_BODY)).owner?.entityId).toBe(E_BODY);
   });
 });
 
