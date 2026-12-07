@@ -55,6 +55,8 @@ export * from "./reach.js";
 export * from "./requester.js";
 // What an approval landed, and the one answer for the objects a proposal names.
 export * from "./landed.js";
+// Where a request opens: on the object it is about, the change drawn there.
+export * from "./open-target.js";
 // The order a whole session's proposals are approved in (`approveSession`).
 export * from "./session-approval.js";
 // Which proposals one "Approve all" press may sweep in (`bulkEligibility`).
