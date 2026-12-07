@@ -98,6 +98,15 @@ export function isAllowedMimeType(mimeType: string): boolean {
   return ALLOWED_MIME_TYPES.has(mimeType);
 }
 
+/**
+ * THE sentence for a type the store does not accept: every upload door
+ * (multipart, base64, presigned request and finalize, `synap_request_upload`,
+ * the import units) and the one door for outside media say it the same way.
+ */
+export function mimeTypeNotAllowedMessage(mimeType: string): string {
+  return `MIME type not allowed: ${mimeType}`;
+}
+
 /** `brand-asset.asset-kind` for an upload's mime (contract C3). */
 export function brandAssetKindForMimeType(mimeType: string): string {
   if (mimeType.startsWith("image/")) return "image";
@@ -577,7 +586,7 @@ fileUploadApp.post("/upload", async (c) => {
     // Validate MIME type
     const mimeType = file.type || "application/octet-stream";
     if (!isAllowedMimeType(mimeType)) {
-      return c.json({ error: `MIME type not allowed: ${mimeType}` }, 415);
+      return c.json({ error: mimeTypeNotAllowedMessage(mimeType) }, 415);
     }
 
     // Validate file size — this door buffers the body, so it is capped at the

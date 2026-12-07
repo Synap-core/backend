@@ -169,4 +169,20 @@ describe("synap_store_file — the declared slot reaches the gate", () => {
     });
     expect(h.artifacts[0]).toMatchObject({ expectedLabel: SLOT_A });
   });
+
+  // Fails with the fix reverted (attach mode titled by the file name): the
+  // artifact reads "e.txt", not the agent's title.
+  it("attach mode keeps the agent's title on the session artifact", async () => {
+    await store(
+      ctx({
+        filename: "e.txt",
+        title: "Signed contract v2",
+        attachToEntityId: "eeeeeeee-1111-4111-8111-111111111111",
+      })
+    );
+    expect(h.artifacts[0]).toMatchObject({
+      kind: "document",
+      title: "Signed contract v2",
+    });
+  });
 });

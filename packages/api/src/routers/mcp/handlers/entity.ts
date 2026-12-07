@@ -855,7 +855,11 @@ export const entityHandlers = {
       policy: { kinds: MEDIA_KINDS, maxBytes: STORE_FILE_MAX_BYTES },
       deadlineMs: MEDIA_HOLD_DEADLINE_MS,
       as: attachToEntityId
-        ? { kind: "source-of", entityId: attachToEntityId }
+        ? {
+            kind: "source-of",
+            entityId: attachToEntityId,
+            ...(title ? { title } : {}),
+          }
         : { kind: "file", ...(title ? { title } : {}) },
     });
     const item = report.items[0]!;

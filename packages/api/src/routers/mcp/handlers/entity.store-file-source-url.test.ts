@@ -212,19 +212,37 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
     expect(h.stores).toHaveLength(0);
   });
 
-  it("checks the served type: it must match a declared one and be allowed", async () => {
+  // The served and declared types are in the refusal (fails with the
+  // message dropped: the generic "not of the declared type" / "type of file
+  // is not allowed" words come back), in the upload doors' own wording.
+  it("checks the served type: it must match a declared one and be allowed, and says which", async () => {
     await expect(
       store(ctx({ sourceUrl: IMAGE, mimeType: "application/pdf" }))
-    ).rejects.toThrow(/not of the declared type/);
+    ).rejects.toThrow(/serves image\/png, not the declared application\/pdf/);
     h.respond = () =>
       new Response("MZ", {
         status: 200,
         headers: { "content-type": "application/x-msdownload" },
       });
     await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
-      /type of file is not allowed/
+      "MIME type not allowed: application/x-msdownload"
+    );
+    h.respond = () => new Response(Buffer.from("plain bytes"), { status: 200 });
+    await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
+      /serves no content type; pass `mimeType`/
     );
     expect(h.stores).toHaveLength(0);
+    // Never the URL (a signed URL's credential lives in its query).
+    h.respond = () =>
+      new Response(PNG, {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    const refused = await store(
+      ctx({ sourceUrl: IMAGE, mimeType: "application/pdf" })
+    ).catch((e: unknown) => e);
+    expect((refused as Error).message).toMatch(/not the declared/);
+    expect((refused as Error).message).not.toContain("sig=abc");
   });
 
   // One sniff rule (fails with the fix reverted: the generic path trusted the

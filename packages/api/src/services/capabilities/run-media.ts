@@ -16,9 +16,13 @@
  *
  * Called from ONE place, `runResolvedSkill` (execute-capability.ts), before
  * the write-back: both doors that run a capability (a direct run, an approved
- * proposal) go through it. A failure here never turns a delivered run into an
- * error (a retry would make the media twice); it is REPORTED on the run
- * result (`heldMedia`), one item per media.
+ * proposal) go through it. NEVER THROWS: a failure here never turns a
+ * delivered run into an error (a retry would make the media twice); it is
+ * REPORTED on the run result (`heldMedia`), one item per media. The door is
+ * loaded lazily INSIDE that guard (this module itself is light and imported
+ * statically), so even a door that fails to load is a failed item per media,
+ * never a missing report. A declared `linkTo` whose parameter is missing or
+ * not an entity id is a `failed` link on each held item, never silence.
  *
  * BLOCKING, by design in this PR: the run's answer (and an approval's
  * executor) waits for the hold. ONE overall deadline bounds it,
@@ -43,10 +47,9 @@ import {
   type HeldMediaReport,
 } from "@synap-core/types/capability-media";
 import { createLogger } from "@synap-core/core";
-import {
-  holdExternalMedia,
-  type HoldExternalMediaDeps,
-  type HoldExternalMediaInput,
+import type {
+  HoldExternalMediaDeps,
+  HoldExternalMediaInput,
 } from "../media-copy/hold-external-media.js";
 import { declaredMediaOutput } from "./capability-drift.js";
 
@@ -93,10 +96,27 @@ export async function holdDeclaredRunMedia(
     declared.linkTo && typeof target === "string" && UUID.test(target)
       ? [{ entityId: target, relation: declared.linkTo.relation }]
       : [];
+  // The declaration asked for a link the run's parameters cannot name.
+  const unlinkable =
+    declared.linkTo && linkTo.length === 0
+      ? {
+          // No entity id to name (the parameter is what is wrong).
+          target: "",
+          relation: declared.linkTo.relation,
+          state: "failed" as const,
+          error: `the run's \`${declared.linkTo.entityParam}\` parameter is ${
+            target === undefined || target === null || target === ""
+              ? "missing"
+              : "not an entity id"
+          }`,
+        }
+      : null;
 
-  const hold = deps.hold ?? holdExternalMedia;
   let report: HeldMediaReport;
   try {
+    const hold =
+      deps.hold ??
+      (await import("../media-copy/hold-external-media.js")).holdExternalMedia;
     report = await hold({
       sources: items.map((m) => ({
         url: m.url,
@@ -127,11 +147,11 @@ export async function holdDeclaredRunMedia(
       ...(linkTo.length ? { links: { entities: linkTo } } : {}),
     });
   } catch (err) {
-    // The door never throws by contract; if it ever does, every item is
-    // reported failed: never an empty answer for a failure.
+    // The door never throws by contract; if it ever does (or fails to load),
+    // every item is reported failed: never an empty answer for a failure.
     logger.error(
       { err, skill: args.skillName },
-      "run media: the door threw after a delivered run"
+      "run media: the door threw (or did not load) after a delivered run"
     );
     report = {
       items: items.map((_, index) => ({
@@ -144,6 +164,16 @@ export async function holdDeclaredRunMedia(
       reused: 0,
       proposed: 0,
       failed: items.length,
+    };
+  }
+  if (unlinkable) {
+    report = {
+      ...report,
+      items: report.items.map((item) =>
+        item.status === "failed"
+          ? item
+          : { ...item, links: [...item.links, unlinkable] }
+      ),
     };
   }
   return unreadable > 0 ? { ...report, unreadable } : report;

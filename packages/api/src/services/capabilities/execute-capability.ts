@@ -145,6 +145,7 @@ import {
 import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
 import { filingRefusalOf } from "../proposals/can-apply.js";
 import { declaredReadOnly } from "./capability-drift.js";
+import { holdDeclaredRunMedia } from "./run-media.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
 import { meterCapabilityRun } from "./capability-metering.js";
 import {
@@ -2118,28 +2119,18 @@ export async function runResolvedSkill(
     // The outside media the verb DECLARES it hands back (`metadata.media`)
     // are held as pod files through the one door for outside media, here,
     // once, for both doors (run-media.ts). Before the write-back; a failure
-    // is reported on the result (`heldMedia`), never an error of the run.
-    const delivered = outcome.result;
-    const heldMedia = await import("./run-media.js")
-      .then(({ holdDeclaredRunMedia }) =>
-        holdDeclaredRunMedia({
-          skillName: skill.name,
-          metadata: skill.metadata,
-          parameters,
-          result: delivered,
-          userId: ctx.userId,
-          workspaceId: ctx.workspaceId,
-          agentUserId: ctx.agentUserId ?? null,
-          sessionId: ctx.sessionId ?? null,
-        })
-      )
-      .catch((err: unknown) => {
-        logger.error(
-          { err, skillId: skill.id },
-          "run media not held after a delivered run"
-        );
-        return null;
-      });
+    // is reported on the result (`heldMedia`, one failed item per media),
+    // never an error of the run: `holdDeclaredRunMedia` never throws.
+    const heldMedia = await holdDeclaredRunMedia({
+      skillName: skill.name,
+      metadata: skill.metadata,
+      parameters,
+      result: outcome.result,
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+      agentUserId: ctx.agentUserId ?? null,
+      sessionId: ctx.sessionId ?? null,
+    });
     if (heldMedia) extras.heldMedia = heldMedia;
     // Same one place, same reason: both doors (direct run, approved proposal)
     // record the outside id on the object the run named (verb-write-back.ts).

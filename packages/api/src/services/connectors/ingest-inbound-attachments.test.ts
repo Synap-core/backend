@@ -25,6 +25,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { HoldExternalMediaDeps } from "../media-copy/hold-external-media.js";
 import { runInboundAttachmentIngest } from "./ingest-inbound-attachments.js";
+import { jpeg } from "../media-copy/__tests__/fixtures.js";
 
 const h = {
   requested: [] as string[],
@@ -171,6 +172,23 @@ describe("runInboundAttachmentIngest", () => {
     expect(patchedAttachments()).toEqual([
       { type: "document", url, entityId: "file-doc-1" },
     ]);
+  });
+
+  // Fails with the fix reverted (a provider's declared type is a claim):
+  // `image/jpg` against the served and sniffed `image/jpeg` is a
+  // type_mismatch, and the photo is a visible heldFailure.
+  it("a provider's declared type is a hint: image/jpg served as image/jpeg is held as image/jpeg", async () => {
+    const url = "https://files.example.com/photo.jpg";
+    const photo = Buffer.from(jpeg(40, 30));
+    h.responses.set(
+      url,
+      () => new Response(photo, { headers: { "content-type": "image/jpeg" } })
+    );
+    const atts = [{ url, type: "image/jpg" }];
+    expect(
+      await runInboundAttachmentIngest(job(atts) as never, deps(atts))
+    ).toEqual({ stored: 1, skipped: 0 });
+    expect(h.stored.map((s) => s.mimeType)).toEqual(["image/jpeg"]);
   });
 
   it("a private address is refused without a request; an oversized one too, the rest land", async () => {

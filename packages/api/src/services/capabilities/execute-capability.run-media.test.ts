@@ -16,9 +16,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  * block in `runResolvedSkill` and "a declared verb" goes red (no
  * `heldMedia`, the door never called); call the seam outside the
  * `outcomeDidTheWork` branch and "a proposed envelope" goes red (the door is
- * called for a run that did not happen); drop the `.catch` and the
- * door-failure row goes red (the run becomes an exception); read
- * `result.media` instead of the declared `from` and the `from` row goes red.
+ * called for a run that did not happen); drop the try/catch inside
+ * `holdDeclaredRunMedia` (run-media.ts: the ONLY guard; the seam has no
+ * outer `.catch`) and the door-failure row goes red (the run becomes an
+ * exception); read `result.media` instead of the declared `from` and the
+ * `from` row goes red; drop the unlinkable-link report and both `linkTo`
+ * rows go red (the held item carries no link at all: silence).
+ *
+ * NOT covered: the door module failing to LOAD (the lazy import sits inside
+ * the same try, so it takes the door-failure path by construction; a module
+ * that throws at import is not simulated here).
  */
 
 const h = vi.hoisted(() => ({
@@ -212,6 +219,50 @@ describe("runResolvedSkill holds a verb's declared media", () => {
         index: 1,
         status: "failed",
         reason: "store_failed",
+      }),
+    ]);
+  });
+  it("a declared linkTo whose parameter is missing: each held item carries a failed link, never silence", async () => {
+    h.hold.mockResolvedValue(HELD);
+    BUILTIN_VERBS["fal_generate_image"] = vi.fn(async () => ({
+      media: ["https://v3.fal.media/files/a.png"],
+    }));
+    const out = await runResolvedSkill(row(DECLARED), {}, ctx);
+    expect(h.hold.mock.calls[0]![0]).not.toHaveProperty("links");
+    const held = (
+      out as {
+        result: { heldMedia: { items: Array<{ links: unknown[] }> } };
+      }
+    ).result.heldMedia;
+    expect(held.items[0]!.links).toEqual([
+      {
+        target: "",
+        relation: "media_for",
+        state: "failed",
+        error: "the run's `postId` parameter is missing",
+      },
+    ]);
+  });
+
+  it("a declared linkTo whose parameter is not an entity id: a failed link", async () => {
+    h.hold.mockResolvedValue(HELD);
+    BUILTIN_VERBS["fal_generate_image"] = vi.fn(async () => ({
+      media: ["https://v3.fal.media/files/a.png"],
+    }));
+    const out = await runResolvedSkill(
+      row(DECLARED),
+      { postId: "my latest post" },
+      ctx
+    );
+    const held = (
+      out as {
+        result: { heldMedia: { items: Array<{ links: unknown[] }> } };
+      }
+    ).result.heldMedia;
+    expect(held.items[0]!.links).toEqual([
+      expect.objectContaining({
+        state: "failed",
+        error: "the run's `postId` parameter is not an entity id",
       }),
     ]);
   });

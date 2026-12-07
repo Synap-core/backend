@@ -85,6 +85,7 @@ import { isStorageUnconfigured } from "./storage-unavailable.js";
 import { isActiveMimeType } from "@synap/storage/active-types";
 import {
   isAllowedMimeType,
+  mimeTypeNotAllowedMessage,
   storeDocumentFromBuffer,
   type StoredDocument,
 } from "../../routers/file-upload.js";
@@ -126,11 +127,14 @@ export type MediaSource =
 
 /**
  * Which types a call accepts. `store-allowed` (default): the store's
- * allow-list (`isAllowedMimeType`). `any-inert`: any type except one a
+ * allow-list (`isAllowedMimeType`); a declared type is a CLAIM the served
+ * and sniffed types must agree with. `any-inert`: any type except one a
  * browser can run (`isActiveMimeType`, THE list in
- * `@synap/storage/active-types`: a connector's attachments keep their old permissiveness,
- * founder-overridable decision of this PR); a file with no type at all is
- * kept as `application/octet-stream`.
+ * `@synap/storage/active-types`: a connector's attachments keep their old
+ * permissiveness, founder-overridable decision of this PR); a declared type
+ * (a provider's `image/jpg` for an `image/jpeg`) is only a HINT: the served
+ * type, and for an image or a video its bytes, decide; a file with no type
+ * at all is kept as `application/octet-stream`.
  */
 export type AcceptTypes = "store-allowed" | "any-inert";
 
@@ -308,9 +312,31 @@ function mediaFilename(name: string | undefined, url?: string): string {
   return "download";
 }
 
+/** A refusal, with the door's own words when it has more to say than the reason. */
+interface Refusal {
+  reason: MediaIntakeFailure;
+  /** Never a URL: the types involved only. */
+  message?: string;
+}
+
+/** THE refusal of a type the call does not accept (`mimeTypeNotAllowedMessage`). */
+const typeNotAllowed = (mime: string): Refusal => ({
+  reason: "type_not_allowed",
+  message: mimeTypeNotAllowedMessage(mime),
+});
+
+/** The bytes (or the served type) are not the type the caller declared. */
+const notDeclared = (
+  what: "the URL serves" | "the bytes are",
+  actual: string,
+  declared: string
+): Refusal => ({
+  reason: "type_mismatch",
+  message: `${what} ${actual}, not the declared ${declared}`,
+});
+
 type Judged =
-  | { ok: true; mime: string; kind: MediaKind }
-  | { ok: false; reason: MediaIntakeFailure };
+  { ok: true; mime: string; kind: MediaKind } | ({ ok: false } & Refusal);
 
 const isMediaType = (mime: string | null): mime is string =>
   !!mime && (mime.startsWith("image/") || mime.startsWith("video/"));
@@ -327,9 +353,10 @@ function judgeDownloaded(
   declared: string | null,
   accept: AcceptTypes
 ): Judged {
+  const hint = accept === "any-inert";
   const generic = !served || served === "application/octet-stream";
-  if (declared && !generic && served !== declared) {
-    return { ok: false, reason: "type_mismatch" };
+  if (declared && served && !generic && served !== declared && !hint) {
+    return { ok: false, ...notDeclared("the URL serves", served, declared) };
   }
   let mime = generic ? declared : served;
   const head = bytes.subarray(0, VIDEO_SNIFF_HEAD_BYTES);
@@ -337,12 +364,16 @@ function judgeDownloaded(
   const sniffed: string | null = image ?? sniffVideoType(head);
   if (isMediaType(mime)) {
     if (sniffed) {
-      // The bytes decide; a caller that DECLARED another exact type is told.
-      if (declared && declared !== sniffed) {
-        return { ok: false, reason: "type_mismatch" };
+      // The bytes decide; a caller that DECLARED another exact type is told
+      // (a connector's declared type is a hint: the bytes win silently).
+      if (declared && declared !== sniffed && !hint) {
+        return {
+          ok: false,
+          ...notDeclared("the bytes are", sniffed, declared),
+        };
       }
       mime = sniffed;
-    } else if (accept !== "any-inert") {
+    } else if (!hint) {
       return {
         ok: false,
         reason: mime.startsWith("image/") ? "not_image" : "not_video",
@@ -352,18 +383,22 @@ function judgeDownloaded(
     mime = sniffed;
   }
   if (!mime) {
-    if (accept !== "any-inert")
-      return { ok: false, reason: "type_not_allowed" };
+    if (!hint) {
+      return {
+        ok: false,
+        reason: "type_not_allowed",
+        message:
+          "the URL serves no content type; pass `mimeType` to say what the file is",
+      };
+    }
     mime = "application/octet-stream";
   }
-  if (accept === "any-inert") {
+  if (hint) {
     // THE runnable types (`@synap/storage/active-types`, the list the serve
     // path and its tripwire read): a document or a script/style type.
-    if (isActiveMimeType(mime)) {
-      return { ok: false, reason: "type_not_allowed" };
-    }
+    if (isActiveMimeType(mime)) return { ok: false, ...typeNotAllowed(mime) };
   } else if (!isAllowedMimeType(mime)) {
-    return { ok: false, reason: "type_not_allowed" };
+    return { ok: false, ...typeNotAllowed(mime) };
   }
   if (image && image === mime) {
     // The decoder bounds of an image (a tiny header can claim a huge canvas).
@@ -445,6 +480,8 @@ export type AcquireResult =
   | {
       ok: false;
       reason: MediaIntakeFailure;
+      /** The door's own words (the types involved; never a URL). */
+      message?: string;
       attempts: number;
       cause?: unknown;
     };
@@ -454,10 +491,10 @@ function typePolicyRefusal(
   input: AcquireMediaInput,
   kind: MediaKind,
   mime: string
-): MediaIntakeFailure | null {
-  if (!input.kinds.includes(kind)) return "type_not_allowed";
+): Refusal | null {
+  if (!input.kinds.includes(kind)) return typeNotAllowed(mime);
   if (input.mimes && !mimeMatches(mime, input.mimes)) {
-    return "type_not_allowed";
+    return typeNotAllowed(mime);
   }
   return null;
 }
@@ -472,13 +509,15 @@ function bufferedPolicyRefusal(
   kind: MediaKind,
   mime: string,
   size: number
-): MediaIntakeFailure | null {
+): Refusal | null {
   const typeRefused = typePolicyRefusal(input, kind, mime);
   if (typeRefused) return typeRefused;
-  if (size === 0) return "empty";
-  if (size > Math.min(maxBufferedUploadBytes(mime), input.maxBytes ?? Infinity))
-    return "too_large";
-  return null;
+  if (size === 0) return { reason: "empty" };
+  const ceiling = Math.min(
+    maxBufferedUploadBytes(mime),
+    input.maxBytes ?? Infinity
+  );
+  return size > ceiling ? { reason: "too_large" } : null;
 }
 
 /** The milliseconds left before the call's deadline (Infinity without one). */
@@ -580,9 +619,19 @@ export async function acquireMediaBytes(
       baseMimeType(src.mime),
       accept
     );
-    if (!judged.ok) return { ok: false, reason: judged.reason, attempts };
-    if (urlKind && judged.kind !== urlKind) {
-      return { ok: false, reason: "type_mismatch", attempts };
+    if (!judged.ok) {
+      const { ok: _ok, ...refusal } = judged;
+      return { ok: false, ...refusal, attempts };
+    }
+    // The kind the source named (or declared) is a claim, except a
+    // connector's hint.
+    if (urlKind && judged.kind !== urlKind && accept !== "any-inert") {
+      return {
+        ok: false,
+        reason: "type_mismatch",
+        message: `the bytes are ${judged.mime}, not the declared ${urlKind}`,
+        attempts,
+      };
     }
     ({ mime, kind } = judged);
     bytes = result.bytes;
@@ -593,11 +642,11 @@ export async function acquireMediaBytes(
     mime = baseMimeType(src.mime) ?? "";
     kind = src.kind ?? mediaKindOfMime(mime);
     if (!isAllowedMimeType(mime)) {
-      return { ok: false, reason: "type_not_allowed", attempts };
+      return { ok: false, ...typeNotAllowed(mime), attempts };
     }
   }
   const refused = bufferedPolicyRefusal(input, kind, mime, bytes.length);
-  if (refused) return { ok: false, reason: refused, attempts };
+  if (refused) return { ok: false, ...refused, attempts };
 
   const facts: AcquiredFacts = {
     kind,
@@ -674,7 +723,11 @@ async function acquireStreamedVideo(
   left: () => number
 ): Promise<AcquireResult> {
   if (!input.kinds.includes("video")) {
-    return { ok: false, reason: "type_not_allowed", attempts: 0 };
+    return {
+      ok: false,
+      ...typeNotAllowed(baseMimeType(src.mime) ?? "video"),
+      attempts: 0,
+    };
   }
   const asFile = input.as as Extract<AcquireMediaInput["as"], { kind: "file" }>;
   const filename = mediaFilename(src.name, src.url);
@@ -683,20 +736,23 @@ async function acquireStreamedVideo(
   let key = "";
   // What the sniffed head was refused for, before anything was stored (a
   // holder: the sink sets it, the code after the fetch reads it).
-  const head: { refused: MediaIntakeFailure | null } = { refused: null };
+  const head: { refused: Refusal | null } = { refused: null };
   const { result: got, attempts } = await withRetries(
     () =>
       fetchExternalVideoToSink(
         src.url,
         async (body, mime) => {
+          const hint = input.accept === "any-inert";
           head.refused =
-            declared && declared !== mime
-              ? "type_mismatch"
-              : input.accept !== "any-inert" && !isAllowedMimeType(mime)
-                ? "type_not_allowed"
+            declared && declared !== mime && !hint
+              ? notDeclared("the bytes are", mime, declared)
+              : !hint && !isAllowedMimeType(mime)
+                ? typeNotAllowed(mime)
                 : typePolicyRefusal(input, "video", mime);
           if (head.refused) {
-            throw new Error(`video refused before storing: ${head.refused}`);
+            throw new Error(
+              `video refused before storing: ${head.refused.reason}`
+            );
           }
           key = `files/${input.owner.workspaceId}/${randomUUID()}/${filename}`;
           return store.uploadStream(key, body, mime);
@@ -721,7 +777,7 @@ async function acquireStreamedVideo(
     left
   );
   if (!got.ok) {
-    if (head.refused) return { ok: false, reason: head.refused, attempts };
+    if (head.refused) return { ok: false, ...head.refused, attempts };
     if (got.reason === "store_failed") {
       return {
         ok: false,

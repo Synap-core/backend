@@ -164,10 +164,12 @@ export interface HoldExternalMediaInput {
   /**
    * `file` (default): a new pod file per source (`title` names each one,
    * else the source's file name). `source-of`: the bytes become provenance
-   * of an existing entity (store_file `attachToEntityId`); no file, no links.
+   * of an existing entity (store_file `attachToEntityId`); no file, no links
+   * (`title` names the session artifact the attach records).
    */
   as?:
-    { kind: "file"; title?: string } | { kind: "source-of"; entityId: string };
+    | { kind: "file"; title?: string }
+    | { kind: "source-of"; entityId: string; title?: string };
   /**
    * The whole budget of the call, every item and retry included, for a
    * caller that WAITS on it (`MEDIA_HOLD_DEADLINE_MS`): each fetch is cut to
@@ -562,15 +564,14 @@ export async function holdExternalMedia(
           "media-intake: store failed"
         );
       }
-      return failed(acquired.reason);
+      return failed(acquired.reason, acquired.message);
     }
     const facts = {
       kind: acquired.kind,
       mime: acquired.mime,
       bytes: acquired.bytes,
     };
-    const title =
-      (as.kind === "file" ? as.title : undefined) ?? acquired.filename;
+    const title = as.title ?? acquired.filename;
 
     // ── provenance of an existing entity (store_file attachToEntityId) ──
     if (acquired.outcome === "staged") {
