@@ -512,6 +512,8 @@ function resolveObjectPage(
   const bound = typed?.[PAGE_SLOT] as RendererCellRef | null | undefined;
   const source = typed?.sources?.[PAGE_SLOT];
   if (bound && source && source !== "default") {
+    // A bound cell is not checked against `installed`, exactly as the
+    // entity-detail binding path above: the host draws what is bound.
     if (
       bound.kind === "cell" &&
       typeof bound.cellKey === "string" &&
