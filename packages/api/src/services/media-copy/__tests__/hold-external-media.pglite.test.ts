@@ -25,7 +25,10 @@
  *    refused attach (store_file `attachToEntityId`) leaving its staged
  *    document behind: the door's ledger is its own key, never
  *    `intakeSource`;
- *  - the ledger query no longer naming migration 0483's index expression.
+ *  - the ledger query no longer naming migration 0483's index expression;
+ *  - a file held in one space handed back (`reused`) to a call in another,
+ *    or to a key confined elsewhere. `file` is created in its production
+ *    shape (a pod-scope kind: no `workspace_id`, a `home_workspace_id`).
  *
  * UNRUN on the authoring machine (the Mac runs no tests). Revert reasoning,
  * per row: hold a bookmark (skip `acquireMediaBytes`) and the first row goes
@@ -136,6 +139,7 @@ import {
 
 const OWNER = randomUUID();
 const WS = randomUUID();
+const WS_B = randomUUID(); // a second space of the same person
 const POST = randomUUID(); // the object the media is for
 const FILE_PROFILE = randomUUID();
 
@@ -165,13 +169,27 @@ beforeAll(async () => {
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Studio',$2,'{}'::jsonb)`,
     [WS, OWNER]
   );
-  await q(
-    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
-    [randomUUID(), WS, OWNER]
-  );
+  for (const [ws, name] of [
+    [WS, "Studio"],
+    [WS_B, "Team"],
+  ] as const) {
+    if (ws !== WS) {
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,'{}'::jsonb)`,
+        [ws, name, OWNER]
+      );
+    }
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), ws, OWNER]
+    );
+  }
+  // The production shape: `file` is a POD-scope kind (ensure-system-profiles
+  // POD_WIDE_SLUGS), so a held file has no `workspace_id` and names the
+  // space it came from as its HOME (0355).
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
-     values ($1,'file','File','kind','system','workspace',true,'{}'::jsonb,null)`,
+     values ($1,'file','File','kind','system','pod',true,'{}'::jsonb,null)`,
     [FILE_PROFILE]
   );
   await q(
@@ -266,6 +284,9 @@ function deps(): HoldExternalMediaDeps {
       },
     },
     // The governed create's two answers: a `file` entity, or a proposal.
+    // The entity row is the production one of a pod-scope kind created by a
+    // member who may write in the space: no `workspace_id`, the space as its
+    // `home_workspace_id` (create-governed-file-entity.ts).
     createFile: async (stored, params) => {
       if (mode === "proposed") {
         return {
@@ -276,8 +297,8 @@ function deps(): HoldExternalMediaDeps {
       }
       const id = randomUUID();
       await q(
-        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data, document_id)
-         values ($1,$2,$3,$4,'file',$5,$6::jsonb,'{}'::jsonb,$7)`,
+        `insert into entities (id, user_id, workspace_id, home_workspace_id, profile_id, type, title, properties, system_data, document_id)
+         values ($1,$2,null,$3,$4,'file',$5,$6::jsonb,'{}'::jsonb,$7)`,
         [
           id,
           params.userId,
@@ -577,5 +598,55 @@ describe("holdExternalMedia on PGlite", () => {
     ]) {
       expect(readFileSync(join(migrations, file), "utf8")).toContain(indexed);
     }
+  });
+  // Fails with the fix reverted (the ledger floored on the person only): the
+  // call in space B answers `reused` with the file homed in space A.
+  it("the same bytes into another space are a new file there; into the same space, reused", async () => {
+    const bytes = Buffer.from(png(49, 30));
+    const url = "https://v3.fal.media/files/two-spaces.png";
+    web[url] = serve(bytes);
+    const inA = await holdExternalMedia(capabilityCall([url]), deps());
+    const inB = await holdExternalMedia(
+      capabilityCall([url], {
+        actor: { userId: OWNER, workspaceId: WS_B },
+        links: {},
+      }),
+      deps()
+    );
+    const againA = await holdExternalMedia(capabilityCall([url]), deps());
+    expect(inA.items[0]!.status).toBe("held");
+    expect(inB.items[0]!.status).toBe("held");
+    expect(inB.items[0]!.fileEntityId).not.toBe(inA.items[0]!.fileEntityId);
+    expect(againA.items[0]).toMatchObject({
+      status: "reused",
+      fileEntityId: inA.items[0]!.fileEntityId,
+    });
+    const { rows } = await q<{ id: string; home: string }>(
+      `select id, home_workspace_id as home from entities where id = any($1::uuid[])`,
+      [[inA.items[0]!.fileEntityId, inB.items[0]!.fileEntityId]]
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.home]))).toEqual({
+      [inA.items[0]!.fileEntityId!]: WS,
+      [inB.items[0]!.fileEntityId!]: WS_B,
+    });
+  });
+
+  // Fails with the confinement gate removed: the space floor alone answers
+  // `reused` (the call names space A, the file is homed in A), handing a key
+  // confined to B a file id outside its confinement. (The real governed
+  // create refuses that key; this stub does not model confinement, so the
+  // gate's answer here is a new `held` file.)
+  it("a key confined to another space reuses nothing", async () => {
+    const bytes = Buffer.from(png(50, 30));
+    const url = "https://v3.fal.media/files/confined.png";
+    web[url] = serve(bytes);
+    await holdExternalMedia(capabilityCall([url]), deps());
+    const confined = await holdExternalMedia(
+      capabilityCall([url], {
+        actor: { userId: OWNER, workspaceId: WS, keyWorkspaceId: WS_B },
+      }),
+      deps()
+    );
+    expect(confined.items[0]!.status).toBe("held");
   });
 });

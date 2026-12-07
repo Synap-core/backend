@@ -28,8 +28,9 @@
  *   sha256         → the door's own bytes ledger (`metadata.heldMedia`,
  *                    `heldMediaMetadata`: never `intakeSource`, which means
  *                    "a run's capture" to the pod).
- *   ledger reuse   → a live `file` of the same person already holding the
- *                    same bytes and type is REUSED: nothing is stored.
+ *   ledger reuse   → a live `file` of the same person, in the same space,
+ *                    already holding the same bytes and type is REUSED:
+ *                    nothing is stored.
  *   store          → a `documents` row stamped with the sha (a file to be
  *                    minted by the governed create), or a STAGED source blob
  *                    (bytes kept as provenance of an existing entity: no
@@ -161,6 +162,8 @@ interface AcquireStoreDeps {
   /** The ledger: a live file of this person holding these bytes. */
   findHeldFile: (args: {
     userId: string;
+    /** Only a file of THIS space is reused (`findHeldFileBySha256`). */
+    workspaceId: string;
     fileSha256: string;
     mimeType: string;
   }) => Promise<{ fileEntityId: string; documentId: string } | null>;
@@ -579,6 +582,7 @@ export async function acquireMediaBytes(
     if (input.as.reuse) {
       const held = await store.findHeldFile({
         userId: input.owner.userId,
+        workspaceId: input.owner.workspaceId,
         fileSha256: facts.sha256,
         mimeType: mime,
       });
@@ -694,6 +698,7 @@ async function acquireStreamedVideo(
     if (asFile.reuse) {
       const held = await store.findHeldFile({
         userId: input.owner.userId,
+        workspaceId: input.owner.workspaceId,
         fileSha256: sha,
         mimeType: got.mime,
       });

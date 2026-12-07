@@ -524,7 +524,12 @@ export async function holdExternalMedia(
             ? { kind: "source-of", entityId: as.entityId }
             : {
                 kind: "file",
-                reuse: true,
+                // Reuse is floored on the call's space (the ledger lookup);
+                // a key confined to ANOTHER space reuses nothing (its create
+                // is refused anyway, never answered with a file it cannot see).
+                reuse:
+                  actor.keyWorkspaceId == null ||
+                  actor.keyWorkspaceId === actor.workspaceId,
                 ...(as.title ? { title: as.title } : {}),
               },
         owner: {

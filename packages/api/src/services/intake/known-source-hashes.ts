@@ -342,10 +342,20 @@ export const heldFileHashExpr = drizzleSql<
  * BOTH rows (the entity and its document); newest first. A document no live
  * file entity points at (a media copy, a staged intake source, a proposed
  * file not yet approved) does not qualify: it is not a file the person holds.
+ *
+ * Space floor: only a file whose space is the call's space qualifies (its
+ * `workspace_id`, or, for the pod-scope `file` kind, its home space
+ * `home_workspace_id`, 0355). A file held in space A is never handed back to
+ * a call in space B: B's members could not read it, a key confined to B
+ * would get an id outside its confinement (and could probe which bytes the
+ * person holds), and `media_for` would join a file in A to a subject in B.
+ * An un-homed file (owner-only) is never reused.
  */
 export async function findHeldFileBySha256(input: {
   database: typeof DbType;
   userId: string;
+  /** The space the call stores into: the reused file's own space. */
+  workspaceId: string;
   fileSha256: string;
   mimeType: string;
 }): Promise<{ fileEntityId: string; documentId: string; size: number } | null> {
@@ -366,7 +376,8 @@ export async function findHeldFileBySha256(input: {
         eq(documentsTable.mimeType, input.mimeType),
         eq(entitiesTable.userId, input.userId),
         eq(entitiesTable.type, "file"),
-        isNull(entitiesTable.deletedAt)
+        isNull(entitiesTable.deletedAt),
+        drizzleSql`coalesce(${entitiesTable.workspaceId}, ${entitiesTable.homeWorkspaceId}) = ${input.workspaceId}`
       )
     )
     .orderBy(desc(documentsTable.createdAt))
