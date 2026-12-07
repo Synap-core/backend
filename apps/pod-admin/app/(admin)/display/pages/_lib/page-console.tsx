@@ -9,6 +9,12 @@
  * answers nothing else) and Attached to (how many objects carry it, and the
  * door to every attached surface; the list of THIS page's objects needs a
  * read the pod does not have yet).
+ *
+ * An HTML page is most often the visual report of a Markdown document
+ * (reports/markdown-first): Settings opens on its Source document, the
+ * document it links that links it back (`sourceDocumentOf`), or says none is
+ * recorded. Its own page is the small icon at the end of the canvas's switch
+ * row (`/open/document/<id>`, the reader page).
  */
 import Link from "next/link";
 import { useState } from "react";
@@ -16,6 +22,7 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { formatRelative } from "../../../../../lib/format";
 import { trpc } from "../../../../../lib/trpc";
 import { openIn } from "../../../../../lib/open-in";
+import { objectPage } from "../../../../_lib/object/content/markdown-model";
 import { objectMark } from "../../../../_lib/object/kind-icon";
 import {
   DocumentContentSection,
@@ -35,7 +42,12 @@ import {
 import { displayTabHref } from "../../_lib/display-tabs";
 import { FOCUS_OUTLINE } from "../../_lib/focus";
 import { CATALOGS } from "./copy";
-import type { AdminPageRow } from "./pages-model";
+import {
+  sourceCandidates,
+  sourceDocumentOf,
+  type AdminPageRow,
+  type SourceCandidateRead,
+} from "./pages-model";
 
 type PageView = "preview" | "source";
 const PAGE_MARK = objectMark("document");
@@ -112,7 +124,7 @@ export function PageConsole({
             : { kind: "unknown", label: t("attached.no") }
           : null
       }
-      menu={[{ key: "page", label: t("menu.openPage"), href: pageHref }]}
+      pageHref={pageHref}
       views={[
         { key: "preview", label: t("view.preview") },
         ...(source
@@ -132,21 +144,42 @@ export function PageConsole({
           key: "settings",
           label: t("tab.settings"),
           content: (
-            <InspectorSection title={t("settings.about")} defaultOpen>
-              {type && (
-                <InspectorFact label={t("settings.type")}>
-                  {type === "html" ? t("type.html") : t("type.document")}
-                </InspectorFact>
+            <>
+              {type === "html" && (
+                <InspectorSection title={t("source.title")} defaultOpen>
+                  <SourceDocumentFact
+                    pageId={id}
+                    html={
+                      content === null
+                        ? null
+                        : content.kind === "page"
+                          ? content.html
+                          : ""
+                    }
+                    pageFailed={query.isError}
+                    onRetryPage={() => void query.refetch()}
+                  />
+                </InspectorSection>
               )}
-              <InspectorFact label={t("settings.space")}>
-                {spaceWord(workspaceId)}
-              </InspectorFact>
-              {(doc?.updatedAt ?? row?.updatedAt) && (
-                <InspectorFact label={t("settings.changed")}>
-                  {formatRelative(doc?.updatedAt ?? row?.updatedAt ?? null)}
+              <InspectorSection
+                title={t("settings.about")}
+                defaultOpen={type !== "html"}
+              >
+                {type && (
+                  <InspectorFact label={t("settings.type")}>
+                    {type === "html" ? t("type.html") : t("type.document")}
+                  </InspectorFact>
+                )}
+                <InspectorFact label={t("settings.space")}>
+                  {spaceWord(workspaceId)}
                 </InspectorFact>
-              )}
-            </InspectorSection>
+                {(doc?.updatedAt ?? row?.updatedAt) && (
+                  <InspectorFact label={t("settings.changed")}>
+                    {formatRelative(doc?.updatedAt ?? row?.updatedAt ?? null)}
+                  </InspectorFact>
+                )}
+              </InspectorSection>
+            </>
           ),
         },
         {
@@ -201,5 +234,104 @@ export function PageConsole({
         },
       ]}
     />
+  );
+}
+
+/**
+ * The page's source document: a door to it, or what is missing. Reads the
+ * documents the page links (at most `SOURCE_CANDIDATES_MAX`), once the page
+ * itself is read; a candidate that is not a document (a session, a record)
+ * answers "not found" and is not a source.
+ */
+function SourceDocumentFact({
+  pageId,
+  html,
+  pageFailed,
+  onRetryPage,
+}: {
+  pageId: string;
+  /** The page's HTML; null while it is read, or when it is not drawn. */
+  html: string | null;
+  pageFailed: boolean;
+  onRetryPage: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const ids = html ? sourceCandidates(html, pageId) : [];
+  const reads = trpc.useQueries((q) =>
+    ids.map((documentId) =>
+      q.documents.get(
+        { documentId, format: "raw" },
+        { retry: false, staleTime: 60_000 }
+      )
+    )
+  );
+  if (pageFailed) {
+    return (
+      <ResourceRowError message={t("source.failed")} onRetry={onRetryPage} />
+    );
+  }
+  if (html === null) {
+    return (
+      <div className="h-6 rounded-md bg-foreground/[0.04] shimmer-pulse" />
+    );
+  }
+  const candidates = ids.map((cid, i): SourceCandidateRead => {
+    const r = reads[i];
+    if (!r || r.isLoading) return { id: cid, state: "loading" };
+    if (r.isError) {
+      const code = (r.error as { data?: { code?: unknown } } | null)?.data
+        ?.code;
+      return code === "NOT_FOUND" ||
+        code === "FORBIDDEN" ||
+        code === "BAD_REQUEST"
+        ? { id: cid, state: "absent" }
+        : { id: cid, state: "failed" };
+    }
+    const answer = r.data as
+      { document?: { title?: string | null }; content?: unknown } | undefined;
+    return typeof answer?.content === "string"
+      ? {
+          id: cid,
+          state: "ok",
+          title: answer.document?.title ?? null,
+          content: answer.content,
+        }
+      : { id: cid, state: "absent" };
+  });
+  const source = sourceDocumentOf(candidates, pageId);
+  if (source.state === "loading") {
+    return (
+      <div className="h-6 rounded-md bg-foreground/[0.04] shimmer-pulse" />
+    );
+  }
+  if (source.state === "failed") {
+    return (
+      <ResourceRowError
+        message={t("source.failed")}
+        onRetry={() => reads.forEach((r) => r.isError && void r.refetch())}
+      />
+    );
+  }
+  if (source.state === "none") {
+    return (
+      <div className="flex flex-col gap-1 text-[12.5px]">
+        <p className="text-foreground">{t("source.none")}</p>
+        <p className="text-[11.5px] text-foreground/65">
+          {t("source.missing")}
+        </p>
+      </div>
+    );
+  }
+  const href = objectPage("document", source.id);
+  const name = source.title?.trim() || t("source.untitled");
+  return href ? (
+    <Link
+      href={href}
+      className={`rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+    >
+      {name}
+    </Link>
+  ) : (
+    <p className="text-[12.5px] text-foreground">{name}</p>
   );
 }

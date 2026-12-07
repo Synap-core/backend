@@ -14,7 +14,7 @@ export const en = {
   "attached.no": "Not attached",
   "list.title": "Pages",
   "list.hint":
-    "HTML artifacts and documents shown as a surface. A page only reads what it declared.",
+    "A page is a visual report of a document: open its source from its details. A page only reads what it declared.",
   "list.failed":
     "Couldn't read the pages. The pod did not answer. Your pages are not gone, and nothing was changed.",
   "list.empty":
@@ -47,7 +47,12 @@ export const en = {
   "attached.count":
     "{n, plural, =0 {Not attached to any object} one {Attached to # object} other {Attached to # objects}}",
   "attached.open": "See every attached surface",
-  "menu.openPage": "Open its own page",
+  "source.title": "Source document",
+  "source.none": "No source document is recorded for this page.",
+  "source.missing":
+    "A page records its source when it links its document and that document links back to it.",
+  "source.failed": "Couldn’t check this page’s source document.",
+  "source.untitled": "Untitled document",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -59,7 +64,7 @@ export const fr: Catalog<typeof en> = {
   "attached.no": "Non attachée",
   "list.title": "Pages",
   "list.hint":
-    "Les artefacts HTML et les documents affichés comme surface. Une page ne lit que ce qu’elle a déclaré.",
+    "Une page est le rapport visuel d’un document : ouvrez sa source depuis ses détails. Une page ne lit que ce qu’elle a déclaré.",
   "list.failed":
     "Impossible de lire les pages. Le pod n’a pas répondu. Vos pages ne sont pas perdues, et rien n’a été modifié.",
   "list.empty":
@@ -92,7 +97,12 @@ export const fr: Catalog<typeof en> = {
   "attached.count":
     "{n, plural, =0 {Attachée à aucun objet} one {Attachée à # objet} other {Attachée à # objets}}",
   "attached.open": "Voir toutes les surfaces attachées",
-  "menu.openPage": "Ouvrir sa propre page",
+  "source.title": "Document source",
+  "source.none": "Aucun document source n’est enregistré pour cette page.",
+  "source.missing":
+    "Une page enregistre sa source quand elle renvoie à son document et que ce document renvoie vers la page.",
+  "source.failed": "Impossible de vérifier le document source de cette page.",
+  "source.untitled": "Document sans titre",
 };
 
 export const CATALOGS = { en, fr };

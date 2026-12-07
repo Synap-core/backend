@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  LOOK_FILTER_CHOOSERS,
   chosenByOf,
+  hasChosenLook,
+  isDefaultPart,
   kindLookRows,
+  splitLooks,
   lookWriteOutcome,
   pickableCells,
   canResetFrom,
@@ -179,5 +183,62 @@ describe("the write", () => {
     expect(lookWriteOutcome({ status: "applied", proposalId: null })).toEqual({
       kind: "applied",
     });
+  });
+});
+
+describe("the Looks list holds only chosen looks (founder, 7 Dec 2026)", () => {
+  const profiles = ["a", "b", "c", "d", "e"].map((slug) => ({
+    id: slug,
+    slug,
+    displayName: slug.toUpperCase(),
+    workspaceId: null,
+  }));
+  const ok = (card: string, detail: string): KindLookAnswer => ({
+    profileSlug: "",
+    status: "ok",
+    card: { ref: cell("cell:x"), source: card },
+    detail: { ref: cell("cell:y"), source: detail },
+  });
+  const answers = new Map<string, KindLookAnswer | "failed">([
+    // Chosen for the card only: a look of its own.
+    ["a", ok("pod", "default")],
+    // Nobody chose anything: Synap's default.
+    ["b", ok("default", "default")],
+    // Its page failed: never folded into the default.
+    ["c", "failed"],
+    ["d", ok("default", "user")],
+    // "e" is still being read.
+  ]);
+  const rows = kindLookRows(profiles, answers, new Map(), WORDS);
+
+  it("lists a chosen look and a failed one, folds the defaults, waits on the rest", () => {
+    const split = splitLooks(rows);
+    expect(split.listed.map((r) => r.slug)).toEqual(["a", "c", "d"]);
+    expect(split.defaults.map((r) => r.slug)).toEqual(["b"]);
+    expect(split.pending.map((r) => r.slug)).toEqual(["e"]);
+    // Every row lands in exactly one bucket.
+    expect(
+      split.listed.length + split.defaults.length + split.pending.length
+    ).toBe(rows.length);
+  });
+
+  it("calls a look chosen only when someone chose a part of it", () => {
+    const by = new Map(rows.map((r) => [r.slug, r]));
+    expect(hasChosenLook(by.get("a")!)).toBe(true);
+    expect(hasChosenLook(by.get("d")!)).toBe(true);
+    expect(hasChosenLook(by.get("b")!)).toBe(false);
+    expect(hasChosenLook(by.get("c")!)).toBe(false);
+    expect(hasChosenLook(by.get("e")!)).toBe(false);
+  });
+
+  it("says a part with no known source is Synap's default, never a choice", () => {
+    expect(isDefaultPart({ source: "default" })).toBe(true);
+    expect(isDefaultPart({ source: null })).toBe(true);
+    expect(isDefaultPart({ source: "profile" })).toBe(false);
+    expect(isDefaultPart({ source: "user" })).toBe(false);
+  });
+
+  it("offers no 'Synap default' value in the Chosen by filter", () => {
+    expect(LOOK_FILTER_CHOOSERS).toEqual(["you", "space", "pod"]);
   });
 });

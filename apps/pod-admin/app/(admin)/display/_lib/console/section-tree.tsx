@@ -73,13 +73,15 @@ export function useSectionItems(section: ConsoleSectionKey): SectionItemsRead {
   const cells = useCells({ enabled: section === "cells" });
   const pages = usePages({ enabled: section === "pages" });
   if (section === "looks") {
+    // What Looks lists: the kinds with a look of their own (the kinds
+    // Synap's default draws are one line there, not items).
     return {
-      loading: looks.profiles.isLoading,
+      loading: looks.profiles.isLoading || looks.pending.length > 0,
       failed: looks.profiles.isError,
       partial: false,
       retry: () => void looks.profiles.refetch(),
-      total: looks.shown.length,
-      items: looks.shown.map((r): TreeItem => ({
+      total: looks.listed.length,
+      items: looks.listed.map((r): TreeItem => ({
         key: r.slug,
         name: r.name,
         mark: lookBadge(r, states.get(r.slug), looksT),

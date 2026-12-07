@@ -40,6 +40,14 @@ export const CHOSEN_BY_ORDER: readonly ChosenBy[] = [
   "builtIn",
 ];
 
+/**
+ * The "Chosen by" filter's values: who chose a look of its own. Synap's
+ * default is not a value: its kinds are one line under the list, not items.
+ */
+export const LOOK_FILTER_CHOOSERS: readonly ChosenBy[] = CHOSEN_BY_ORDER.filter(
+  (c) => c !== "builtIn"
+);
+
 export function chosenByOf(source: LookSource | null): ChosenBy | null {
   switch (source) {
     case "user":
@@ -235,6 +243,50 @@ export function kindLookRows(
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Whether Synap's default draws this part: nobody chose a renderer for it
+ * (`default`), or the pod answered a source this page does not know (said
+ * as the default rather than guessed as a choice).
+ */
+export function isDefaultPart(part: Pick<PartLook, "source">): boolean {
+  return part.source === "default" || part.source === null;
+}
+
+/**
+ * Whether a kind has a look of its OWN: someone (you, a space, the pod)
+ * chose a cell for its card or its detail. A kind nobody chose for is drawn
+ * by Synap's default look everywhere (founder, 7 Dec 2026: a default look
+ * shows nothing, so it is not listed as an item of its own).
+ */
+export function hasChosenLook(row: Pick<KindLookRow, "look" | "chosenBy">) {
+  return (
+    row.look !== null &&
+    row.look !== "failed" &&
+    row.chosenBy !== null &&
+    row.chosenBy !== "builtIn"
+  );
+}
+
+/**
+ * The Looks list, split (founder, 7 Dec 2026): `listed` are the items (a
+ * chosen look, and a look that could not be read: it is never folded into
+ * the default), `defaults` the kinds Synap's default draws (one quiet line),
+ * `pending` the kinds whose look is still being read. Order is kept.
+ */
+export function splitLooks<R extends Pick<KindLookRow, "look" | "chosenBy">>(
+  rows: readonly R[]
+): { listed: R[]; defaults: R[]; pending: R[] } {
+  const listed: R[] = [];
+  const defaults: R[] = [];
+  const pending: R[] = [];
+  for (const row of rows) {
+    if (row.look === null) pending.push(row);
+    else if (row.look === "failed" || hasChosenLook(row)) listed.push(row);
+    else defaults.push(row);
+  }
+  return { listed, defaults, pending };
 }
 
 /** The slugs `kindLooks` resolves, in pages of `size` (the door's maximum). */

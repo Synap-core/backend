@@ -13,7 +13,8 @@
  *
  * Filters, all from the address: the search (the frame's box), `?space=`
  * (the kind's own space, or pod-wide) and `?chosen=` (who chose its look).
- * Shaping in `kind-looks-model.ts`.
+ * Shaping in `kind-looks-model.ts`. The rows themselves, with no filter
+ * (`useKindLookRows`), are also what the Display sidebar counts.
  */
 import { useMemo } from "react";
 import { trpc } from "../../../../../lib/trpc";
@@ -22,9 +23,10 @@ import { useConsoleQuery } from "../console/use-console-query";
 import { useDisplaySearch } from "../display-shell";
 import { kindLooksT } from "./copy";
 import {
-  CHOSEN_BY_ORDER,
+  LOOK_FILTER_CHOOSERS,
   kindLookRows,
   slugPages,
+  splitLooks,
   type ChosenBy,
   type KindLookAnswer,
   type KindLookRow,
@@ -34,15 +36,17 @@ import {
 export const CHOSEN_PARAM = "chosen";
 
 function chosenOf(raw: string | null): ChosenBy | null {
-  return CHOSEN_BY_ORDER.find((c) => c === raw) ?? null;
+  return LOOK_FILTER_CHOOSERS.find((c) => c === raw) ?? null;
 }
 
-export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
+/**
+ * Every kind's look, unfiltered: the kinds, their looks (all pages at once)
+ * and the cells' names. The Looks list filters it; the sidebar counts it.
+ */
+export function useKindLookRows({
+  enabled = true,
+}: { enabled?: boolean } = {}) {
   const t = kindLooksT();
-  const search = useDisplaySearch();
-  const { space, param } = useConsoleQuery();
-  const chosenBy = chosenOf(param(CHOSEN_PARAM));
-
   const profiles = trpc.profiles.list.useQuery(undefined, {
     staleTime: 60_000,
     enabled,
@@ -92,6 +96,22 @@ export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
       }),
     [profiles.data, answers, cellNames, t]
   );
+  return {
+    rows,
+    profiles,
+    cells,
+    anyPageFailed: pages.some((p) => p.isError),
+    retryPages: () => pages.forEach((p) => p.isError && void p.refetch()),
+  };
+}
+
+export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
+  const search = useDisplaySearch();
+  const { space, param } = useConsoleQuery();
+  const chosenBy = chosenOf(param(CHOSEN_PARAM));
+  const { rows, profiles, cells, anyPageFailed, retryPages } = useKindLookRows({
+    enabled,
+  });
   const needle = search.trim().toLowerCase();
   const shown = useMemo(
     () =>
@@ -105,13 +125,19 @@ export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
       ),
     [rows, needle, space, chosenBy]
   );
+  // The items (a chosen look, or one that could not be read) and the kinds
+  // Synap's default draws, folded into one line (founder, 7 Dec 2026).
+  const split = useMemo(() => splitLooks(shown), [shown]);
   return {
     rows,
     shown,
+    listed: split.listed,
+    defaults: split.defaults,
+    pending: split.pending,
     chosenBy,
     profiles,
     cells,
-    anyPageFailed: pages.some((p) => p.isError),
-    retryPages: () => pages.forEach((p) => p.isError && void p.refetch()),
+    anyPageFailed,
+    retryPages,
   };
 }

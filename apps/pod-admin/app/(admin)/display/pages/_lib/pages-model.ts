@@ -94,3 +94,75 @@ export function pageSpaceWord(
   if (spaces.isLoading) return "…";
   return words.unknown;
 }
+
+/**
+ * A page's source document (reports/markdown-first: "link both ways,
+ * document to document"). The pod records the link only in the two bodies:
+ * the HTML names its source as `/open/<markdownDocumentId>`, and the
+ * Markdown carries `HTML view: /open/<htmlDocumentId>`. There is no relation
+ * or field for it, so the page's source is a document the page links AND
+ * that links the page back; a one-way link is not a source.
+ */
+
+/** The most linked documents read to find the source (one read each). */
+export const SOURCE_CANDIDATES_MAX = 6;
+
+const OPEN_LINK =
+  /\/open\/(?:document\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+
+/** The ids a body links as `/open/<id>` or `/open/document/<id>`, in order. */
+export function openLinkIds(content: string): string[] {
+  const out: string[] = [];
+  for (const m of content.matchAll(OPEN_LINK)) {
+    const id = m[1]!.toLowerCase();
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** The documents a page links that may be its source (never itself). */
+export function sourceCandidates(
+  html: string,
+  pageId: string,
+  max: number = SOURCE_CANDIDATES_MAX
+): string[] {
+  const self = pageId.toLowerCase();
+  return openLinkIds(html)
+    .filter((id) => id !== self)
+    .slice(0, max);
+}
+
+/** One candidate's read: its body when it is a document the viewer can read. */
+export type SourceCandidateRead =
+  | { id: string; state: "loading" }
+  | { id: string; state: "failed" }
+  /** Not a document, or not one the viewer may read: not a source. */
+  | { id: string; state: "absent" }
+  | { id: string; state: "ok"; title: string | null; content: string };
+
+export type SourceDocument =
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "found"; id: string; title: string | null }
+  | { state: "none" };
+
+/**
+ * The page's source, PURE: the first linked document whose body links the
+ * page back. While a candidate is read it is loading; a candidate whose read
+ * failed (not a "not found") makes the answer failed, never "none".
+ */
+export function sourceDocumentOf(
+  candidates: readonly SourceCandidateRead[],
+  pageId: string
+): SourceDocument {
+  const self = pageId.toLowerCase();
+  for (const c of candidates) {
+    if (c.state === "ok" && openLinkIds(c.content).includes(self)) {
+      return { state: "found", id: c.id, title: c.title };
+    }
+  }
+  if (candidates.some((c) => c.state === "loading"))
+    return { state: "loading" };
+  if (candidates.some((c) => c.state === "failed")) return { state: "failed" };
+  return { state: "none" };
+}
