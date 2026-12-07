@@ -324,7 +324,6 @@ export async function callStirling(
   deps: StirlingDeps = {}
 ): Promise<StirlingResult> {
   const base = stirlingBaseUrl();
-  if (!base) throw engineOffRefusal();
 
   let encoded;
   try {

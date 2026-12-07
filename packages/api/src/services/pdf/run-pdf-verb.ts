@@ -250,7 +250,6 @@ export async function runPdfFromDocument(
   deps: StirlingDeps = {}
 ): Promise<PdfVerbResult> {
   const { documentId } = PDF_VERB_PARAMS["pdf.from_document"].parse(params);
-  await assertEngineUp(deps);
 
   const source = await loadSourceDocument(ctx.userId, documentId);
   const bytes = Buffer.from(source.markdown, "utf8");
