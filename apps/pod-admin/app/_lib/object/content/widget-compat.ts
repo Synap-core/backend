@@ -35,6 +35,13 @@
  * a card nobody approved yet draws something real-looking while the host
  * answers no pod read at all.
  *
+ * Without it, `context` is what the page is about: a record's card or detail
+ * (`CellByKey` drawing a kind's HTML card) hands the RECORD's id and its
+ * space, so `onInit`'s `context.entityId` is the record the card asks the
+ * bridge for, as the widget host gave it (founder dogfood, 7 Dec 2026: every
+ * HTML card on a record drew the default look). A page about no record gets
+ * no entity.
+ *
  * It does not widen the sandbox or the policy: it is one inline script and one
  * inline style, both already allowed, and adds no origin.
  */
@@ -83,19 +90,33 @@ function inlineJson(value: unknown): string {
 }
 
 /** The compat block, as markup: one style, one script, no closing-tag text inside. */
+/** What a running page is about, as the widget host's context names it. */
+export interface WidgetContext {
+  /** The record the page draws (its card or detail). */
+  entityId?: string | null;
+  /** The space it reads in. */
+  workspaceId?: string | null;
+}
+
 export function widgetCompatBlock({
   sample,
   themed = false,
+  context,
 }: {
   sample: boolean;
   /** The host hands its own tokens in and the card reads them: no light palette. */
   themed?: boolean;
+  /** Not with `sample` (the sample is the entity then). */
+  context?: WidgetContext | null;
 }): string {
+  const entityId = sample ? null : (context?.entityId ?? null);
+  const workspaceId = sample ? null : (context?.workspaceId ?? null);
   const script = `(function(){
   "use strict";
   if (window.SynapWidget) return;
   var SAMPLE = ${sample ? inlineJson(PREVIEW_SAMPLE_ENTITY) : "null"};
-  var ctx = { workspaceId: "", entityId: SAMPLE ? SAMPLE.id : undefined, sdkVersion: "2", theme: "light" };
+  var ENTITY = ${inlineJson(entityId)};
+  var ctx = { workspaceId: ${inlineJson(workspaceId ?? "")}, entityId: SAMPLE ? SAMPLE.id : (ENTITY || undefined), sdkVersion: "2", theme: "light" };
   var none = function () {};
   window.SynapWidget = {
     onInit: function (fn) {
@@ -123,10 +144,14 @@ const LEADING_DOCTYPE = /^(\uFEFF?\s*<!doctype[^>]*>)/i;
  */
 export function withWidgetCompat(
   html: string,
-  { sample, themed = false }: { sample: boolean; themed?: boolean }
+  {
+    sample,
+    themed = false,
+    context,
+  }: { sample: boolean; themed?: boolean; context?: WidgetContext | null }
 ): string {
   if (!usesWidgetHost(html)) return html;
-  const block = widgetCompatBlock({ sample, themed });
+  const block = widgetCompatBlock({ sample, themed, context });
   const doctype = LEADING_DOCTYPE.exec(html);
   if (!doctype) return block + html;
   const lead = doctype[1]!;

@@ -238,9 +238,11 @@ export function HtmlFrame({
   surface?: FrameSurface | null;
   title: string;
   /**
-   * What the page is about (its document): the page's `window.synap.context()`
-   * and its project's brand, written after the console's tokens. Absent: no
-   * context, the console's tokens only.
+   * What the page is about (its document, or the record a kind's HTML card
+   * draws): the page's `window.synap.context()` and its project's brand,
+   * written after the console's tokens; a record is also the widget host's
+   * `context.entityId` (`widget-compat`). Absent: no context, the console's
+   * tokens only.
    */
   anchor?: FrameAnchor | null;
   /** The door shown beside the reason when the page is not run. */
@@ -305,6 +307,10 @@ export function HtmlFrame({
   // element paints no white under it (`frameBackdrop`).
   // ⌘K inside the page opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
+  // A card written for the widget host asks its context for the record it
+  // draws: the anchor, when the page is about a record (a kind's HTML card on
+  // that record's page, `CellByKey`), with the space it reads in.
+  const widgetEntityId = anchor?.kind === "entity" ? anchor.id : null;
   const { srcDoc, themed } = useMemo(() => {
     // A page's content is read in the browser, never on the server; the
     // guard keeps a server render from touching `document`.
@@ -316,7 +322,11 @@ export function HtmlFrame({
     return {
       themed: wearsTheme,
       srcDoc: wrapHtmlForFrame(
-        withWidgetCompat(html, { sample: !bridge, themed: wearsTheme }),
+        withWidgetCompat(html, {
+          sample: !bridge,
+          themed: wearsTheme,
+          context: { entityId: widgetEntityId, workspaceId },
+        }),
         {
           links: true,
           hotkeys,
@@ -327,7 +337,15 @@ export function HtmlFrame({
       ),
     };
     // `resolvedTheme` is not read here: `getComputedStyle` reads its effect.
-  }, [html, bridge, resolvedTheme, brand, hotkeys]);
+  }, [
+    html,
+    bridge,
+    resolvedTheme,
+    brand,
+    hotkeys,
+    widgetEntityId,
+    workspaceId,
+  ]);
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.

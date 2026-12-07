@@ -5,7 +5,7 @@
  * (`resolveObjectRenderer`, `@synap-core/types/renderer-resolution`), fed
  * with what only this host knows.
  *
- *   installed      the pod's frame cells (`renderers.status`)
+ *   installed      the pod's frame and HTML page cells (`renderers.status`)
  *   effective      the bindings (`profiles.getEffectiveRenderers`): an
  *                  entity slot's kind, an engine object's or a scope's Home
  *                  (`profileSlug` = its stored subject kind, `subjectId` =
@@ -227,18 +227,19 @@ export function resolveForPodAdmin(
 /**
  * Whether any installed cell could draw `subject` here: for a view, a frame
  * cell that declares its type (or the bundle's default for it); for an entity
- * slot, any frame cell (a binding or an override may name any of them); for a
- * document, only the bundle's document cell (nothing binds a document).
- * False → nothing can resolve to a cell pod admin runs, so nothing is read
- * further and nothing waits.
+ * slot, any installed cell (a binding or an override may name any of them,
+ * a kind's HTML card included, which needs no bundle); for a document, only
+ * the bundle's document cell (nothing binds a document). False → nothing can
+ * resolve to a cell pod admin runs, so nothing is read further and nothing
+ * waits.
  */
 export function couldDrawHere(
   status: RenderersStatus,
   subject: RendererSubject
 ): boolean {
+  if (subject.kind === "entity") return status.installed.length > 0;
   const frames = status.installed.filter((c) => c.runtime === "frame");
   if (frames.length === 0) return false;
-  if (subject.kind === "entity") return true;
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
   // An engine object's page or a scope's Home: a binding may name any cell
