@@ -103,14 +103,14 @@ export async function assertProposalVisibleTo(
  * can project it in SQL instead of loading the whole payload (a cell
  * proposal's `data` holds its source, up to 2 MB).
  */
-export interface ProposalVisibilityFields {
+export type ProposalVisibilityFields = Parameters<
+  typeof assertNotForeignLibraryProposal
+>[0] & {
   workspaceId: string | null;
   /** `data.sourceId`, as stored (compared with the caller's id). */
   sourceId: unknown;
   agentUserId: string | null;
-  targetType: string | null;
-  subjectUserId: string | null;
-}
+};
 
 /**
  * THE rule of {@link assertProposalVisibleTo}, on a row the caller already
