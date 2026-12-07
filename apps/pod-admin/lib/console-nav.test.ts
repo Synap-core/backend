@@ -327,7 +327,7 @@ describe("SEARCH_DESTINATION", () => {
 });
 
 describe("Pod section", () => {
-  it("lists health, security, keys, backups, updates, the AI it calls, errors and the audit log last, admin-only", () => {
+  it("lists health, security, keys, storage, backups, updates, the AI it calls, errors and the audit log last, admin-only", () => {
     const pod = navFor("admin")
       .flatMap((g) => g.sections)
       .find((s) => s.section.id === "pod");
@@ -336,6 +336,7 @@ describe("Pod section", () => {
       ["health", "admin"],
       ["security", "admin"],
       ["keys", "admin"],
+      ["storage", "admin"],
       ["backups", "admin"],
       ["updates", "admin"],
       ["intelligence", "admin"],
@@ -346,6 +347,8 @@ describe("Pod section", () => {
     expect(activeNavId("/updates")).toBe("updates");
     expect(navLabel("health")).toBe("Pod health");
     expect(activeNavId("/health")).toBe("health");
+    expect(navLabel("storage")).toBe("Storage");
+    expect(activeNavId("/storage")).toBe("storage");
   });
 
   it("opens a server error on its own page, the path a 5xx body links to", () => {
