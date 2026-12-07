@@ -1247,7 +1247,7 @@
             "type": "string"
           },
           "sourceUrl": {
-            "description": "An https URL the pod downloads (public hosts only, max 10MB). `filename`/`mimeType` are then optional.",
+            "description": "An https URL the pod downloads (public hosts only, max 25MB). `filename`/`mimeType` are then optional.",
             "type": "string"
           },
           "uploadToken": {

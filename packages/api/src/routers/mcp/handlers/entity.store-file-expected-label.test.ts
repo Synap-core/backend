@@ -5,7 +5,7 @@
  * The door recorded `expectedLabel` on the session artifact, but its gates run
  * inside helpers — `createGovernedFileEntityFromBuffer` (→ `entities.create`,
  * which hands `input.expectedLabel` to `checkPermissionOrPropose` rung 0) and
- * `storeEntitySourceBlob` (attach mode, its own gate) — and neither received
+ * the attach gate (attach mode, its own gate) — and neither received
  * the label. The approval then stamped the FIRST open slot of the kind, so two
  * files stored in reverse order swapped slots.
  *
@@ -67,11 +67,27 @@ vi.mock("../../hub-protocol/utils.js", () => ({
 vi.mock("../../../utils/hub-protocol-rate-limit.js", () => ({
   checkHubRateLimit: () => undefined,
 }));
+// Attach mode goes through the one door for outside media: the bytes are
+// STAGED by its byte layer, then the governed attach gate runs on them.
 vi.mock("../../../utils/store-entity-source-blob.js", () => ({
-  storeEntitySourceBlob: async (input: Record<string, unknown>) => {
+  SOURCE_BLOB_MAX_BYTES: 32 * 1024 * 1024,
+  stageSourceBlob: async (input: { filename?: string; mimeType: string }) => ({
+    documentId: "doc-attached",
+    storageKey: "k",
+    storageUrl: "u",
+    size: 4,
+    mimeType: input.mimeType,
+    filename: input.filename,
+  }),
+  gateAndAttachStagedSourceBlob: async (input: Record<string, unknown>) => {
     h.attaches.push(input);
     return { status: "stored", documentId: "doc-attached" };
   },
+}));
+// The per-person bytes ledger (a database read): no file holds these bytes.
+vi.mock("../../../services/intake/known-source-hashes.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  findHeldFileBySha256: async () => null,
 }));
 vi.mock("../../../services/focus-sessions/record-session-artifact.js", () => ({
   recordSessionArtifact: async (input: Record<string, unknown>) => {

@@ -2124,7 +2124,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "An https URL the pod downloads (public hosts only, max 10MB). `filename`/`mimeType` are then optional."
+            "An https URL the pod downloads (public hosts only, max 25MB). `filename`/`mimeType` are then optional."
           ),
         uploadToken: z
           .string()

@@ -179,9 +179,46 @@ export interface HoldExternalMediaDeps extends AcquireDeps {
     userId: string;
     workspaceId: string;
   }) => Promise<void>;
-  recordArtifact?: typeof recordSessionArtifact;
   defaultWorkspace?: (userId: string) => Promise<string | null>;
   rateLimit?: (key: string) => void;
+}
+
+/**
+ * The one sentence per failure a door says to its caller (moved from the
+ * deleted `services/files/fetch-url-file.ts`; the vocabulary is
+ * `MEDIA_INTAKE_FAILURES`). A complete table: a new reason stops the build.
+ */
+const FAILURE_WORDS: Record<MediaIntakeFailure, string> = {
+  blocked:
+    "the URL is not allowed (only public https addresses, also after a redirect)",
+  expired: "the URL no longer serves the file (403, 404 or 410)",
+  http_4xx: "the server refused the request",
+  http_retry_later: "the server asked to try later",
+  http_5xx: "the server failed",
+  too_large: "the file is larger than the store accepts",
+  empty: "the URL served no bytes",
+  timeout: "the download took too long",
+  fetch_failed: "the download failed",
+  not_image: "the bytes are not an image",
+  not_video: "the bytes are not a video",
+  type_mismatch: "the file is not of the declared type",
+  type_not_allowed: "this type of file is not allowed",
+  blocked_host: "the URL's host is not one this call may fetch from",
+  too_many: "more files than this call may hold",
+  rate_limited: "too many files stored this minute (30/min), retry shortly",
+  store_failed: "storing the file failed",
+  store_unavailable: "the pod has no file storage configured",
+  no_workspace: "there is no space to store the file in",
+  denied: "the write was refused",
+};
+
+/** What a failed item tells its caller: its own words, else the reason's. */
+export function heldMediaFailureSentence(item: HeldMediaItem): string {
+  return (
+    item.message ??
+    FAILURE_WORDS[item.reason ?? "store_failed"] ??
+    FAILURE_WORDS.store_failed
+  );
 }
 
 /** The source's host, for the report and the log: never its path or query. */
@@ -291,7 +328,6 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
           })
           .onConflictDoNothing();
       }),
-    recordArtifact: deps.recordArtifact ?? recordSessionArtifact,
     defaultWorkspace:
       deps.defaultWorkspace ??
       ((userId: string) =>
@@ -440,10 +476,7 @@ export async function holdExternalMedia(
       try {
         d.rateLimit(actor.agentUserId ?? actor.userId);
       } catch {
-        return failed(
-          "rate_limited",
-          "Rate limit exceeded for file storage (30/min). Retry shortly."
-        );
+        return failed("rate_limited");
       }
     }
 
@@ -516,7 +549,7 @@ export async function holdExternalMedia(
           reviewUrl: attached.reviewUrl,
         };
       }
-      await d.recordArtifact({
+      await recordSessionArtifact({
         sessionId: actor.sessionId ?? undefined,
         workspaceId: actor.workspaceId,
         userId: actor.userId,
@@ -665,7 +698,7 @@ export async function holdExternalMedia(
 
     // `kind: "entity"`: a held file IS a `file`-profile entity (`artifacts.kind`
     // has no `file` value). Best-effort by contract; no-ops without a session.
-    await d.recordArtifact({
+    await recordSessionArtifact({
       sessionId: actor.sessionId ?? undefined,
       workspaceId: actor.workspaceId,
       userId: actor.userId,

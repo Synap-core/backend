@@ -54,7 +54,7 @@ export const DERIVED_FROM = "derived_from";
  * `entities.create` reads none of them (governance keys on the acting agent and
  * the key grant in the request's ambient context, not on these); the value
  * mirrors the other non-HTTP caller of the door
- * (`connectors/ingest-inbound-attachments.ts`).
+ * (`media-copy/hold-external-media.ts`).
  */
 const FILE_DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
 

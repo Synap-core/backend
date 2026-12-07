@@ -3,12 +3,18 @@
  * (agent report 630ff4f7: a generated image, held only as a URL, could not
  * become a file an agent attaches to a post).
  *
- * Drives the REAL handler through the REAL `fetchUrlFile` and the shared
- * remote-bytes door (`fetchGuardedBytes`); only the socket is faked:
+ * Drives the REAL handler through the REAL one door for outside media
+ * (`holdExternalMedia` → `acquireMediaBytes` → the shared remote-bytes door
+ * `fetchGuardedBytes`); only the socket, the store and the ledger are faked:
  * `safePublicFetch` records what it was asked for. That the door refuses a
  * plain-http hop and every private address is `pinned-fetch.test.ts`'s proof;
  * this proves THIS door asks for it (`httpsOnly`, the redirect budget) and that
  * the downloaded bytes, type and name reach the governed store.
+ *
+ * UNRUN on the authoring machine. Revert reasoning: drop the ledger reuse in
+ * `acquireMediaBytes` (store every time) and "the same bytes stored twice are
+ * ONE file" goes red (two stores, two creates); drop `httpsOnly` from the
+ * door's fetch and the filed case goes red on `deps`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -21,6 +27,9 @@ const h = vi.hoisted(() => ({
   respond: (() => new Response("x")) as (url: string) => Response,
   stores: [] as Array<Record<string, unknown>>,
   creates: [] as Array<Record<string, unknown>>,
+  /** The ledger: fileSha256 -> the file that holds those bytes. */
+  held: new Map<string, { fileEntityId: string; documentId: string }>(),
+  lastSha: "",
 }));
 
 vi.mock("@synap/shared-utils", async (importOriginal) => ({
@@ -46,6 +55,10 @@ vi.mock("../../file-upload.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   storeDocumentFromBuffer: async (p: Record<string, unknown>) => {
     h.stores.push(p);
+    h.lastSha = String(
+      (p.metadata as { intakeSource?: { fileSha256?: string } } | undefined)
+        ?.intakeSource?.fileSha256 ?? ""
+    );
     return {
       documentId: `doc-${String(p.filename)}`,
       storageKey: `files/${String(p.filename)}`,
@@ -60,7 +73,15 @@ vi.mock("../../entities.js", () => ({
     createCaller: () => ({
       create: async (input: Record<string, unknown>) => {
         h.creates.push(input);
-        return { id: "ent-1" };
+        const id = `ent-${h.creates.length}`;
+        // The stored document carries its sha: the ledger now knows the file.
+        if (h.lastSha) {
+          h.held.set(h.lastSha, {
+            fileEntityId: id,
+            documentId: String(input.documentId),
+          });
+        }
+        return { id };
       },
     }),
   },
@@ -70,6 +91,11 @@ vi.mock("../../hub-protocol/utils.js", () => ({
 }));
 vi.mock("../../../utils/hub-protocol-rate-limit.js", () => ({
   checkHubRateLimit: () => undefined,
+}));
+vi.mock("../../../services/intake/known-source-hashes.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  findHeldFileBySha256: async (a: { fileSha256: string }) =>
+    h.held.get(a.fileSha256) ?? null,
 }));
 vi.mock("../../../services/focus-sessions/record-session-artifact.js", () => ({
   recordSessionArtifact: async () => undefined,
@@ -101,6 +127,8 @@ beforeEach(() => {
   h.fetches = [];
   h.stores = [];
   h.creates = [];
+  h.held = new Map();
+  h.lastSha = "";
   h.respond = () =>
     new Response(PNG, {
       status: 200,
@@ -127,7 +155,7 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
   it("refuses a plain-http URL before any request", async () => {
     await expect(
       store(ctx({ sourceUrl: "http://v3.fal.media/files/out.png" }))
-    ).rejects.toThrow(/https URL/);
+    ).rejects.toThrow(/not allowed \(only public https addresses/);
     expect(h.fetches).toHaveLength(0);
     expect(h.stores).toHaveLength(0);
   });
@@ -142,13 +170,13 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
     expect(h.stores).toHaveLength(0);
   });
 
-  it("refuses a file past the 10MB cap from its Content-Length", async () => {
+  it("refuses a file past the 25MB ceiling from its Content-Length (ONE table of ceilings)", async () => {
     h.respond = () =>
       new Response(PNG, {
         status: 200,
         headers: {
           "content-type": "image/png",
-          "content-length": String(11 * 1024 * 1024),
+          "content-length": String(26 * 1024 * 1024),
         },
       });
     await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
@@ -160,14 +188,14 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
   it("checks the served type: it must match a declared one and be allowed", async () => {
     await expect(
       store(ctx({ sourceUrl: IMAGE, mimeType: "application/pdf" }))
-    ).rejects.toThrow(/serves image\/png, not the declared application\/pdf/);
+    ).rejects.toThrow(/not of the declared type/);
     h.respond = () =>
       new Response("MZ", {
         status: 200,
         headers: { "content-type": "application/x-msdownload" },
       });
     await expect(store(ctx({ sourceUrl: IMAGE }))).rejects.toThrow(
-      /MIME type not allowed: application\/x-msdownload/
+      /type of file is not allowed/
     );
     expect(h.stores).toHaveLength(0);
   });
@@ -177,5 +205,32 @@ describe("synap_store_file({sourceUrl}) downloads the URL into a pod file", () =
       store(ctx({ sourceUrl: IMAGE, content: "hi", filename: "a.txt" }))
     ).rejects.toThrow(/exactly one of/);
     expect(h.fetches).toHaveLength(0);
+  });
+
+  it("the same bytes stored twice, from two URLs, are ONE file", async () => {
+    const first = (await store(ctx({ sourceUrl: IMAGE }))) as {
+      content: Array<{ text: string }>;
+    };
+    const second = (await store(
+      ctx({ sourceUrl: "https://cdn.example.com/copy.png" })
+    )) as { content: Array<{ text: string }> };
+    const a = JSON.parse(first.content[0]!.text);
+    const b = JSON.parse(second.content[0]!.text);
+    expect(a.status).toBe("created");
+    expect(b.status).toBe("reused");
+    expect(b.fileEntityId).toBe(a.fileEntityId);
+    // Fetched twice (the bytes are only known once they arrive), stored once.
+    expect(h.fetches).toHaveLength(2);
+    expect(h.stores).toHaveLength(1);
+    expect(h.creates).toHaveLength(1);
+  });
+
+  it("keeps the source's origin on the file, never its query", async () => {
+    await store(ctx({ sourceUrl: IMAGE }));
+    const props = h.creates[0]!.properties as Record<string, unknown>;
+    expect(props["source-url"]).toBe(
+      "https://v3.fal.media/files/zebra/out%20one.png"
+    );
+    expect(JSON.stringify(h.creates[0])).not.toContain("sig=abc");
   });
 });

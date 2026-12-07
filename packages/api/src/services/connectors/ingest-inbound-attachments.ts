@@ -2,193 +2,113 @@
  * Inbound attachment ingest runner (api-side).
  *
  * Fills the `INBOUND_ATTACHMENT_QUEUE` IoC slot (registered by apps/api at boot).
- * For an inbound message that carried attachments, this fetches each url's bytes
- * OFF the sensor path and lands them through the CANONICAL doors — nothing is
- * hand-rolled here:
- *   • fetch      → `fetchGuardedBytes` (media-copy's ONE remote-bytes door:
- *                  `validateExternalUrl` + pinned `safePublicFetch`, a
- *                  Content-Length pre-check, a capped streamed read, 30 s),
- *   • store      → `createGovernedFileEntityFromBuffer` (blob → documents row +
- *                  immutable v1 → GOVERNED `entities.create` for the `file` kind),
- *   • link       → a `channel_context_items` REFERENCED row bound to the channel
- *                  AND the source message, plus the file entity id folded back
- *                  into the message's `metadata.attachments` cache.
+ * For an inbound message that carried attachments, the bytes are held OFF the
+ * sensor path through the ONE door for outside media (`holdExternalMedia`:
+ * guarded fetch, the per-person bytes ledger, the GOVERNED `file` create, and
+ * the REFERENCED `channel_context_items` row bound to the channel AND the
+ * source message). This runner only hands the door the message's attachments
+ * and folds the door's per-item answer back into the message's
+ * `metadata.attachments` cache, so the inbox can render the stored file, and
+ * a failure is VISIBLE there (`heldFailure`, or `proposalId` for a file that
+ * lands on approval) instead of a log line only.
  *
- * Best-effort per attachment: one bad/expired/oversized url is logged and
- * skipped; the rest still land. The message + its {type,url} metadata preview
- * were already recorded synchronously, so a total failure here loses no message.
+ * The message + its {type,url} metadata preview were already recorded
+ * synchronously, so a total failure here loses no message.
  */
 
-import {
-  db,
-  eq,
-  drizzleSql,
-  messages,
-  channelContextItems,
-  ChannelContextObjectType,
-  ChannelContextRelationshipType,
-} from "@synap/database";
+import { db, eq, drizzleSql, messages } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import type { HeldMediaItem } from "@synap-core/types/capability-media";
 import type { InboundAttachmentJobData } from "@synap/jobs/workers/inbound-attachment-worker.js";
-import { fetchGuardedBytes } from "../media-copy/remote-fetch.js";
-import { createGovernedFileEntityFromBuffer } from "../../routers/create-governed-file-entity.js";
-import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
+import {
+  holdExternalMedia,
+  type HoldExternalMediaDeps,
+} from "../media-copy/hold-external-media.js";
 
 const logger = createLogger({ module: "ingest-inbound-attachments" });
-
-/** Refuse to buffer more than this per attachment (defensive; pre-store bound). */
-const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25MB
-/** One attachment's whole download (headers + body). */
-const ATTACHMENT_TIMEOUT_MS = 30_000;
-/** Sensor-side ingest acts as the pod owner (human provenance) via the hub door. */
-const INGEST_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
 
 interface AttachmentIngestResult {
   stored: number;
   skipped: number;
 }
 
-/** Derive a filename from an explicit name or the url path; never empty. */
-function deriveFilename(name: string | undefined, url: string): string {
-  if (name && name.trim()) return name.trim();
-  try {
-    const last = new URL(url).pathname.split("/").filter(Boolean).pop();
-    if (last) return decodeURIComponent(last);
-  } catch {
-    // fall through
+/** What the door said about one attachment, as the message cache keeps it. */
+function cachedFate(item: HeldMediaItem): Record<string, unknown> {
+  if (item.status === "held" || item.status === "reused") {
+    return { entityId: item.fileEntityId };
   }
-  return "attachment";
+  if (item.status === "proposed") {
+    return item.proposalId ? { proposalId: item.proposalId } : {};
+  }
+  return { heldFailure: item.reason ?? "store_failed" };
 }
 
 export async function runInboundAttachmentIngest(
-  input: InboundAttachmentJobData
+  input: InboundAttachmentJobData,
+  deps: HoldExternalMediaDeps = {}
 ): Promise<AttachmentIngestResult> {
-  // The governed `file` door needs a workspace for the storage path + lens even
-  // when the `file` kind is pod-scoped. A pod-wide inbound (null workspace)
-  // falls back to any workspace the owner belongs to; if none, we can't store.
-  let workspaceId = input.workspaceId;
-  if (!workspaceId) {
-    // D7: never the pod-admin console, never archived (the ONE fallback).
-    workspaceId = await findUserDefaultWorkspaceId(db, input.userId);
-  }
-  if (!workspaceId) {
+  const database = deps.database ?? db;
+  const report = await holdExternalMedia(
+    {
+      sources: input.attachments.map((att) => ({
+        url: att.url,
+        // `type` is a mime from some providers and a category ("document")
+        // from others: only a mime is a declared type; the served type and
+        // the sniffed bytes decide the rest.
+        ...(att.type?.includes("/") ? { mime: att.type } : {}),
+        ...(att.name?.trim() ? { name: att.name.trim() } : {}),
+      })),
+      // The pod owner receives it: human provenance, no agent.
+      actor: { userId: input.userId, workspaceId: input.workspaceId },
+      origin: { kind: "connector", provider: input.provider },
+      // Providers have served attachments over plain http: kept as before.
+      // The guarded fetch still refuses every non-public address on every hop.
+      policy: { httpsOnly: false },
+      links: {
+        channel: { channelId: input.channelId, messageId: input.messageId },
+      },
+    },
+    deps
+  );
+
+  // Fold each attachment's fate back into the message's attachments cache,
+  // matched by url. Read-modify-write: this job is the only writer of these
+  // keys and runs once per message.
+  const fateByUrl = new Map<string, Record<string, unknown>>();
+  report.items.forEach((item) => {
+    const url = input.attachments[item.index]?.url;
+    if (url) fateByUrl.set(url, cachedFate(item));
+  });
+  try {
+    const row = await database.query.messages.findFirst({
+      where: eq(messages.id, input.messageId),
+      columns: { metadata: true },
+    });
+    const meta = (row?.metadata ?? {}) as Record<string, unknown>;
+    const existing = Array.isArray(meta.attachments)
+      ? (meta.attachments as Array<Record<string, unknown>>)
+      : [];
+    const patched = existing.map((a) => {
+      const fate = typeof a.url === "string" ? fateByUrl.get(a.url) : undefined;
+      return fate ? { ...a, ...fate } : a;
+    });
+    await database
+      .update(messages)
+      .set({
+        metadata: drizzleSql`COALESCE(${messages.metadata}, '{}'::jsonb) || ${JSON.stringify(
+          { attachments: patched }
+        )}::jsonb`,
+      })
+      .where(eq(messages.id, input.messageId));
+  } catch (err) {
     logger.warn(
-      { userId: input.userId, messageId: input.messageId },
-      "inbound-attachment: no workspace to store attachments — skipping"
+      { err, messageId: input.messageId },
+      "inbound-attachment: message metadata patch failed (files still held)"
     );
-    return { stored: 0, skipped: input.attachments.length };
   }
 
-  let stored = 0;
-  let skipped = 0;
-  // url → freshly-minted file entity id, folded back into message metadata.
-  const linkedByUrl = new Map<string, string>();
-
-  for (const att of input.attachments.slice(0, 8)) {
-    try {
-      // THE guarded remote-bytes door (media-copy `openGuardedMedia`):
-      // validate + pinned `safePublicFetch`, Content-Length pre-check, capped
-      // streamed read, timeout — never `arrayBuffer()` on an unbounded body.
-      const got = await fetchGuardedBytes(att.url, {
-        maxBytes: MAX_ATTACHMENT_BYTES,
-        timeoutMs: ATTACHMENT_TIMEOUT_MS,
-      });
-      if (!got.ok) {
-        logger.warn(
-          { url: att.url, reason: got.reason, messageId: input.messageId },
-          "inbound-attachment: not fetched (blocked, non-2xx, empty, oversized or timed out) — skipping"
-        );
-        skipped++;
-        continue;
-      }
-      const buffer = got.bytes;
-      const mimeType =
-        got.contentType?.split(";")[0]?.trim() ||
-        att.type ||
-        "application/octet-stream";
-
-      // Store through the GOVERNED file door (no agentUserId → owner/human
-      // provenance, auto-applies when `entity.create ∈ DEFAULT_AUTO_APPROVE`).
-      const result = await createGovernedFileEntityFromBuffer({
-        buffer,
-        mimeType,
-        filename: deriveFilename(att.name, att.url),
-        userId: input.userId,
-        workspaceId,
-        scopes: INGEST_SCOPES,
-      });
-
-      if (result.status !== "created") {
-        // Stricter workspace policy filed a proposal — the file lands on
-        // approval but can't be linked to the message now. Rare for `file`.
-        logger.info(
-          { messageId: input.messageId, url: att.url },
-          "inbound-attachment: file create proposed (not linked to message)"
-        );
-        skipped++;
-        continue;
-      }
-
-      // Link the file entity to the channel AND the source message. REFERENCED
-      // is the "this object was attached to a message" relationship; the unique
-      // (channel, object, type, relationship) index makes re-runs idempotent.
-      await db
-        .insert(channelContextItems)
-        .values({
-          channelId: input.channelId,
-          objectType: ChannelContextObjectType.ENTITY,
-          objectId: result.fileEntityId,
-          relationshipType: ChannelContextRelationshipType.REFERENCED,
-          sourceMessageId: input.messageId,
-          userId: input.userId,
-          workspaceId,
-        })
-        .onConflictDoNothing();
-
-      linkedByUrl.set(att.url, result.fileEntityId);
-      stored++;
-    } catch (err) {
-      logger.warn(
-        { err, url: att.url, messageId: input.messageId },
-        "inbound-attachment: ingest of one attachment failed — skipping"
-      );
-      skipped++;
-    }
-  }
-
-  // Fold the minted entity ids back into the message's attachments cache so the
-  // inbox can render the stored file (not just the raw url). Read-modify-write:
-  // this job is the only writer of these entityIds and runs once per message.
-  if (linkedByUrl.size > 0) {
-    try {
-      const row = await db.query.messages.findFirst({
-        where: eq(messages.id, input.messageId),
-        columns: { metadata: true },
-      });
-      const meta = (row?.metadata ?? {}) as Record<string, unknown>;
-      const existing = Array.isArray(meta.attachments)
-        ? (meta.attachments as Array<Record<string, unknown>>)
-        : [];
-      const patched = existing.map((a) => {
-        const url = typeof a.url === "string" ? a.url : undefined;
-        const entityId = url ? linkedByUrl.get(url) : undefined;
-        return entityId ? { ...a, entityId } : a;
-      });
-      await db
-        .update(messages)
-        .set({
-          metadata: drizzleSql`COALESCE(${messages.metadata}, '{}'::jsonb) || ${JSON.stringify(
-            { attachments: patched }
-          )}::jsonb`,
-        })
-        .where(eq(messages.id, input.messageId));
-    } catch (err) {
-      logger.warn(
-        { err, messageId: input.messageId },
-        "inbound-attachment: message metadata patch failed (files still stored+linked)"
-      );
-    }
-  }
-
-  return { stored, skipped };
+  return {
+    stored: report.held + report.reused,
+    skipped: report.proposed + report.failed,
+  };
 }
