@@ -62,8 +62,9 @@ export async function runInboundAttachmentIngest(
       // The pod owner receives it: human provenance, no agent.
       actor: { userId: input.userId, workspaceId: input.workspaceId },
       origin: { kind: "connector", provider: input.provider },
-      // Policy DATA of the one door, not a second path: any inert type, 25
-      // MB, http as before, no source URL kept (CONNECTOR_ATTACHMENT_POLICY).
+      // Policy DATA of the one door, not a second path: any inert type, http
+      // as before, no source URL kept; 25 MB for an MP4/WebM video, 10 MB for
+      // every other file (CONNECTOR_ATTACHMENT_POLICY says why).
       policy: CONNECTOR_ATTACHMENT_POLICY,
       links: {
         channel: { channelId: input.channelId, messageId: input.messageId },

@@ -364,4 +364,29 @@ describe("runInboundAttachmentIngest", () => {
       patchedAttachments().map((a) => a.heldFailure ?? a.entityId)
     ).toEqual(["file-doc-1", "too_large"]);
   });
+
+  // S-C. Fails if the connector's 25 MB is read as the cap of every file:
+  // a 15 MB PDF would be opened and stored.
+  it("a non-video attachment between 10 and 25 MB is a visible too_large, nothing stored", async () => {
+    const pdf = "https://files.example.com/scan-15mb.pdf";
+    h.responses.set(
+      pdf,
+      () =>
+        new Response(PDF, {
+          headers: {
+            "content-type": "application/pdf",
+            "content-length": String(15 * 1024 * 1024),
+          },
+        })
+    );
+    const result = await runInboundAttachmentIngest(
+      job([pdf]) as never,
+      deps([pdf])
+    );
+    expect(result).toEqual({ stored: 0, skipped: 1 });
+    expect(h.stored).toHaveLength(0);
+    expect(patchedAttachments()).toEqual([
+      { type: "document", url: pdf, heldFailure: "too_large" },
+    ]);
+  });
 });

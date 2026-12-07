@@ -136,11 +136,17 @@ export interface MediaPolicy {
 /**
  * A connector's attachments (an inbound message's files): DECISION applied in
  * this PR, founder-overridable: they keep their previous permissiveness (any
- * served type except a script-capable one, `accept: "any-inert"`), the
- * previous 25 MB per attachment (THE per-type table still binds: a buffered
- * file stays under the buffered bound), plain http as before (every hop still
- * refused off public addresses), and NO source URL on the file (a bot's file
- * URL can carry its token in the path).
+ * served type except a runnable one, `accept: "any-inert"`), plain http as
+ * before (every hop still refused off public addresses), and NO source URL
+ * on the file (a bot's file URL can carry its token in the path).
+ *
+ * THE BYTES, precisely: `maxBytes` 25 MB only narrows THE per-type table, so
+ * the effective cap is 25 MB for a video the stream can confirm (MP4 or
+ * WebM, streamed into storage) and 10 MB (the buffered bound;
+ * `maxBufferedUploadBytes`, 5 MB for a font) for EVERY other file, a
+ * QuickTime video included (it is read buffered). The old runner buffered
+ * any attachment up to 25 MB; a non-video attachment between 10 and 25 MB is
+ * now a visible `too_large` on its message.
  */
 export const CONNECTOR_ATTACHMENT_POLICY: MediaPolicy = {
   accept: "any-inert",
