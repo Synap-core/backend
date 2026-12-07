@@ -6483,6 +6483,7 @@ CREATE INDEX IF NOT EXISTS "idx_installations_capability"
 -- 0478: what the person entered for this tool on this computer, checked
 -- against the manifest's settings declaration; `{}` when it declares none.
 ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "settings" jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "locations" jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS "installation_bindings" (
   "id"                     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -6630,6 +6631,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_lifecycle_per_installat
 
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_user_queued"
   ON "host_jobs" ("user_id", "queued_at" DESC);
+
+-- A person's relay files and a computer's folder checks (0486).
+CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"
+  ON "host_jobs" ("user_id", "queued_at")
+  WHERE ("spec" ->> 'relayFile') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "idx_host_jobs_builtin"
+  ON "host_jobs" ("machine_user_id", "finished_at")
+  WHERE ("spec" ->> 'builtin') IS NOT NULL;
 
 -- intent_defaults (0409): retired by 0426 (no code declares it); dropped by a
 -- later contract-step migration once 0426 has shipped (forward-only).
