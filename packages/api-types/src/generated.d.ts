@@ -60391,6 +60391,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				attached: AttachedLooks | null;
+				bindings: {
+					collection: {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-card": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-detail": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-profile": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+				};
 				collection: RendererRef | null;
 				"entity-card": RendererRef | null;
 				"entity-detail": RendererRef | null;
