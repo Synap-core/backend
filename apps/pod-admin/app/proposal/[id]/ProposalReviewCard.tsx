@@ -1534,6 +1534,9 @@ export function ProposalReviewBody({
                 actionable={actionable}
                 regions={docChanges}
                 fallback={<DocumentChanges changes={docChanges} />}
+                // On the page's own page, while it waits: an HTML page is
+                // drawn in its full-size frame there (decided, it folds).
+                fill={place === "object" && !decided}
               />
             )
           ) : move && entityFramed ? (

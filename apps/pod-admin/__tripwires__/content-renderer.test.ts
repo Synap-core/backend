@@ -188,8 +188,9 @@ describe("content is drawn, never injected", () => {
         )
     ).map((f) => f.path);
     // The preview (`html-preview.tsx`, no pod bridge) is the third door, used
-    // by a proposed object's value readers, a proposed document's body and a
-    // document update's pages (Result, Before | After) only.
+    // by a proposed object's value readers and a proposed document's body. A
+    // document update's page (`DocumentUpdateChanges.tsx`) mounts the page's
+    // own frame instead, once, Before / After a toggle on it (asserted below).
     const previewDoor = join(
       "app",
       "_lib",
@@ -231,6 +232,20 @@ describe("content is drawn, never injected", () => {
     expect(connectedBody).toContain("<HtmlPagePreview");
     expect(connectedBody).not.toMatch(
       /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPageBody)\b/
+    );
+    // A document update draws the page in its ONE frame (founder, 7 Dec
+    // 2026), and opens the data door only for the live page (`bridge={live}`).
+    // What `live` excludes (After, a copy kept at approval) is proved by the
+    // rendered tests (`DocumentUpdateChanges.test.tsx`,
+    // `proposed-changes.test.tsx`), not by this scan.
+    const updateBody =
+      FILES.find(
+        (f) => f.path === join(proposalDir, "DocumentUpdateChanges.tsx")
+      )?.body ?? "";
+    expect(updateBody.match(/<HtmlPageBody\b/g)).toHaveLength(1);
+    expect(updateBody).toContain("bridge={live}");
+    expect(updateBody).not.toMatch(
+      /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPagePreview)\b/
     );
     // Non-vacuity: the preview never answers pod reads.
     expect(FILES.find((f) => f.path === previewDoor)?.body).toContain(
