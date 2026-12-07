@@ -146,7 +146,12 @@ export function CellConsole({
   const definition = versioned
     ? (versions.get.data?.definition as CellData | undefined)
     : data;
-  const formReady = versioned ? versions.get.isSuccess : query.isSuccess;
+  // The versions are read first: a form over the row would be swapped for
+  // the selected version's the moment they arrive.
+  const listSettled =
+    cellId === null || versions.list.isSuccess || versions.list.isError;
+  const formReady =
+    listSettled && (versioned ? versions.get.isSuccess : query.isSuccess);
   const baseKey = versioned ? `v${versions.selected}` : "row";
   const base = formOf(formReady ? definition : null);
   const [edits, setEdits] = useState<{
@@ -391,6 +396,11 @@ export function CellConsole({
         >
           {form.source}
         </pre>
+      );
+    }
+    if (!listSettled) {
+      return (
+        <div className="h-40 rounded-xl bg-foreground/[0.04] shimmer-pulse" />
       );
     }
     if (!versioned || !cellId) {

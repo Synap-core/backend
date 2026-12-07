@@ -266,9 +266,18 @@ export type FormProblems = Partial<
   Record<keyof CellDraftForm, "required" | "json" | "object">
 >;
 
+/** What a save may change: the part of `cells.versions.saveDraft`'s changes this page edits. */
+export interface CellDraftChanges {
+  name?: string;
+  description?: string | null;
+  rendererSource?: string;
+  configSchema?: Record<string, unknown>;
+  reads?: unknown;
+}
+
 /** The `saveDraft` changes: only what differs from the base, checked. */
 export type DraftChangesResult =
-  | { ok: true; changes: Record<string, unknown>; changed: boolean }
+  | { ok: true; changes: CellDraftChanges; changed: boolean }
   | { ok: false; problems: FormProblems };
 
 function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
@@ -291,7 +300,7 @@ export function draftChanges(
   base: CellDraftForm
 ): DraftChangesResult {
   const problems: FormProblems = {};
-  const changes: Record<string, unknown> = {};
+  const changes: CellDraftChanges = {};
   if (form.name.trim() === "") problems.name = "required";
   else if (form.name !== base.name) changes.name = form.name.trim();
   if (form.description !== base.description) {
@@ -310,7 +319,8 @@ export function draftChanges(
         Array.isArray(props.value))
     ) {
       problems.props = "object";
-    } else changes.configSchema = props.value ?? {};
+    } else
+      changes.configSchema = (props.value ?? {}) as Record<string, unknown>;
   }
   if (form.reads !== base.reads) {
     const reads = parseJson(form.reads);
