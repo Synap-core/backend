@@ -601,7 +601,7 @@ export const buildHandlers = {
       slot,
       userId,
       workspaceId: scope === "workspace" ? workspaceId : null,
-      projectId: scope === "project" ? projectId : null,
+      ...(scope === "project" && projectId ? { projectId } : {}),
     });
     return ok({ ...result, target, slot, nowBound });
   },
