@@ -36,7 +36,13 @@ import {
   resolveProfileForApply,
   RENDERER_SURFACES,
   withCatalogPresentationStamp,
+  getEffectiveCapabilityRenderer,
 } from "@synap/database";
+import { ANCHOR_KINDS, type AnchorKind } from "@synap-core/types/surfaces";
+import {
+  bindingLensFor,
+  perObjectTargetOfSubjectKind,
+} from "../services/renderers/renderer-targets.js";
 import { ProposedKindFieldSchema } from "../services/profiles/proposed-kind-field.js";
 import type { RendererRef, ProfileRendererSource } from "@synap/database";
 import { TRPCError } from "@trpc/server";
@@ -46,7 +52,10 @@ import {
   proposedMessageFor,
 } from "../utils/permission-check.js";
 import { setProfileRenderer } from "../services/profiles/set-profile-renderer.js";
-import { assertRendererBindingTarget } from "../services/renderers/renderer-target-checks.js";
+import {
+  assertRendererBindingTarget,
+  assertRendererTargetVisible,
+} from "../services/renderers/renderer-target-checks.js";
 import { mergeApplicableKinds } from "../utils/merge-applicable-kinds.js";
 import { parseProfilePresentation } from "@synap-core/types/presentation";
 import { diffDescriptiveProfileFields } from "../services/profiles/profile-descriptive-update.js";
@@ -121,6 +130,97 @@ const PROFILE_CONTENT_KIND_TO_SLOT: Record<ProfileContentKind, RendererSlot> = {
   "entity-card": "card",
   "entity-profile": "dashboard",
 };
+
+/** Which `renderer_bindings` row answered one content kind, or null. */
+type BindingAnswer = { scope: string; subjectId: string | null } | null;
+
+const EMPTY_BINDINGS: Record<ProfileContentKind, BindingAnswer> = {
+  "entity-detail": null,
+  "entity-card": null,
+  "entity-profile": null,
+  collection: null,
+};
+
+/** The row behind a resolution: the object's own (`subjectId`) or the kind's (null). */
+function bindingOf(hit: {
+  binding?: { scope: string; subjectId: string | null };
+}): BindingAnswer {
+  return hit.binding
+    ? { scope: hit.binding.scope, subjectId: hit.binding.subjectId }
+    : null;
+}
+
+/** A surface can be attached to this subject kind (`ANCHOR_KINDS`). */
+function isAnchorKind(kind: string): kind is AnchorKind {
+  return (ANCHOR_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * ONE capability's look in the shape of `getEffectiveRenderers`: its
+ * page-set (`getEffectiveCapabilityRenderer`, the reader the desktop's
+ * capability page and `RENDERER_STORE_READERS.capability_pages` use), its
+ * `detail` page under `entity-detail` and its `dashboard` page under
+ * `entity-profile`. The page-set's own default (`capability`) reads as `pod`:
+ * it is seen in every space. A capability the caller cannot see (the one
+ * prober, `assertRendererTargetVisible`) answers nothing bound.
+ */
+async function readCapabilityLooks(input: {
+  db: Awaited<ReturnType<typeof getDb>>;
+  capabilityId: string;
+  userId: string | null | undefined;
+  workspaceId: string | null;
+  contentKind: ProfileContentKind | undefined;
+}) {
+  const visible = input.userId
+    ? await assertRendererTargetVisible(
+        { kind: "capability", id: input.capabilityId },
+        input.userId
+      ).then(
+        () => true,
+        (err: unknown) => {
+          if (err instanceof TRPCError && err.code === "NOT_FOUND")
+            return false;
+          throw err;
+        }
+      )
+    : false;
+  const { pages, source } = visible
+    ? await getEffectiveCapabilityRenderer(
+        input.db,
+        input.capabilityId,
+        input.workspaceId
+      )
+    : { pages: [], source: "default" as const };
+  const wanted = (kind: ProfileContentKind) =>
+    !input.contentKind || input.contentKind === kind;
+  const page = (slot: "detail" | "dashboard", kind: ProfileContentKind) =>
+    wanted(kind) ? (pages.find((p) => p.slot === slot)?.ref ?? null) : null;
+  const detail = page("detail", "entity-detail");
+  const dashboard = page("dashboard", "entity-profile");
+  const layer: ProfileRendererSource =
+    source === "capability"
+      ? "pod"
+      : source === "workspace"
+        ? "workspace"
+        : "default";
+  const sourceOf = (ref: RendererRef | null, kind: ProfileContentKind) =>
+    !wanted(kind) ? null : ref ? layer : ("default" as const);
+  return {
+    "entity-detail": detail,
+    "entity-card": null,
+    "entity-profile": dashboard,
+    collection: null,
+    sources: {
+      "entity-detail": sourceOf(detail, "entity-detail"),
+      "entity-card": null,
+      "entity-profile": sourceOf(dashboard, "entity-profile"),
+      collection: null,
+    },
+    bindings: EMPTY_BINDINGS,
+    userChoice: null,
+    attached: null,
+  };
+}
 
 export const profilesRouter = router({
   /**
@@ -1814,6 +1914,18 @@ export const profilesRouter = router({
    * carries that entity's own look per slot (its attached surfaces), else
    * null.
    *
+   * ONE READ FOR ANY RENDERER TARGET (wave eb60e1fd): `profileSlug` is the
+   * stored subject kind and `subjectId` the object — `playbook`,
+   * `automation`, `run`, `view`, a home's `workspace` or `project`
+   * (`RENDERER_TARGETS`), or `capability` (answered from its page-set). For
+   * an anchor kind (a playbook, a workspace, a project) `attached` carries
+   * its `detail` look. `bindings` says, per content kind, which
+   * `renderer_bindings` row answered (`scope`, and `subjectId`: the object's
+   * own row, or null for the kind-wide row), null when no binding row did.
+   * The existing door was extended rather than a twin added: the desktop
+   * already reads per-object looks through it (`BoundObjectDetailCell`), and
+   * every host already feeds its answer to the one resolution.
+   *
    * Spec: synap-app/docs/architecture/profile-renderer.md
    */
   getEffectiveRenderers: podProcedure
@@ -1853,6 +1965,13 @@ export const profilesRouter = router({
         lensWorkspaceId
       );
       const profileSlug = resolved?.slug ?? input.profileSlug;
+      // The lens the bindings resolve in: the host's, except that a space's
+      // Home resolves in that space (`bindingLensFor`, `renderer-targets.ts`).
+      const bindingLens = bindingLensFor(
+        profileSlug,
+        input.subjectId,
+        lensWorkspaceId ?? null
+      );
 
       /**
        * The resolution lens. Both fields only ever ADD rungs, so a caller that
@@ -1868,6 +1987,23 @@ export const profilesRouter = router({
         userId: ctx.userId ?? null,
         subjectId: input.subjectId ?? null,
       };
+
+      // ONE capability's page-set (`RENDERER_TARGETS.capability`): its own
+      // store, read here so a host reads the effective look of ANY renderer
+      // target through this one door (`profileSlug` = the target's subject
+      // kind, `subjectId` = the object). `detail` → `entity-detail`,
+      // `dashboard` → `entity-profile` (`SLOT_TO_CONTENT_KIND`); the page-set's
+      // own default (`capability`) is seen in every space, so it reads as
+      // `pod`. A capability the caller cannot see answers nothing bound.
+      if (profileSlug === "capability" && input.subjectId) {
+        return readCapabilityLooks({
+          db,
+          capabilityId: input.subjectId,
+          userId: ctx.userId,
+          workspaceId: lensWorkspaceId ?? null,
+          contentKind: input.contentKind,
+        });
+      }
 
       // Always return the full ContentKind-keyed map; when `contentKind` is
       // given, only that one is resolved (the rest stay null).
@@ -1905,16 +2041,32 @@ export const profilesRouter = router({
       // one the caller sees), and only then is the legacy mirror read.
       // Imported lazily, as `setEntityRenderer` imports it: the surfaces
       // service loads only when an object is named.
-      const attached = input.subjectId
-        ? await (
-            await import("../services/surfaces/attach.js")
-          ).readEntityLooks(AccessContext.from(ctx), input.subjectId)
-        : null;
+      //
+      // A per-object renderer target (`perObjectTargetOfSubjectKind`: a
+      // playbook, an automation, a run, a view, a home's `workspace` or
+      // `project`) is no entity: its own look is the surface attached to it
+      // when it is an anchor kind (a playbook, a workspace, a project:
+      // `readAnchorLooks`), and none otherwise.
+      const objectTarget = perObjectTargetOfSubjectKind(profileSlug);
+      const attached = !input.subjectId
+        ? null
+        : objectTarget === null
+          ? await (
+              await import("../services/surfaces/attach.js")
+            ).readEntityLooks(AccessContext.from(ctx), input.subjectId)
+          : isAnchorKind(profileSlug)
+            ? await (
+                await import("../services/surfaces/attach.js")
+              ).readAnchorLooks(AccessContext.from(ctx), {
+                kind: profileSlug,
+                id: input.subjectId,
+              })
+            : null;
 
       if (input.contentKind) {
         const target = await resolutionService.getEffectiveRendererWithSource(
           profileSlug,
-          lensWorkspaceId,
+          bindingLens,
           input.contentKind,
           scope
         );
@@ -1922,6 +2074,10 @@ export const profilesRouter = router({
           ...base,
           [input.contentKind]: target.ref,
           sources: { ...baseSources, [input.contentKind]: target.source },
+          bindings: {
+            ...EMPTY_BINDINGS,
+            [input.contentKind]: bindingOf(target),
+          },
           userChoice,
           attached,
         };
@@ -1931,25 +2087,25 @@ export const profilesRouter = router({
         await Promise.all([
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "entity-detail",
             scope
           ),
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "entity-card",
             scope
           ),
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "entity-profile",
             scope
           ),
           resolutionService.getEffectiveRendererWithSource(
             profileSlug,
-            lensWorkspaceId,
+            bindingLens,
             "collection",
             scope
           ),
@@ -1964,6 +2120,12 @@ export const profilesRouter = router({
           "entity-card": entityCard.source,
           "entity-profile": entityProfile.source,
           collection: collection.source,
+        },
+        bindings: {
+          "entity-detail": bindingOf(entityDetail),
+          "entity-card": bindingOf(entityCard),
+          "entity-profile": bindingOf(entityProfile),
+          collection: bindingOf(collection),
         },
         userChoice,
         attached,

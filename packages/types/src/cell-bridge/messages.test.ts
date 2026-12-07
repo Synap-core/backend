@@ -69,6 +69,20 @@ describe("the module frame's messages", () => {
     ).toEqual({ type: "synap:error", message: "x" });
   });
 
+  it("an error keeps needs-subject: a renderer opened without the one object it draws", () => {
+    expect(
+      parseCellFrameMessage({
+        type: "synap:error",
+        message: "This renderer was opened without anything to show.",
+        reason: "needs-subject",
+      })
+    ).toEqual({
+      type: "synap:error",
+      message: "This renderer was opened without anything to show.",
+      reason: "needs-subject",
+    });
+  });
+
   it("navigate carries a typed target, nothing else", () => {
     expect(
       parseCellFrameMessage({

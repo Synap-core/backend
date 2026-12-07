@@ -111,6 +111,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_revise_proposal.properties.patch.properties.textEdits": TEXT_EDITS,
   "synap_revise_proposal.properties.patch.required": TEXT_EDITS,
   "synap_get_entities.properties.window": TIME_WINDOW,
+  "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
+    "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
   ...Object.fromEntries(
     [
       "properties.query",

@@ -39,6 +39,7 @@ import {
 import {
   assertCellBindable,
   assertRendererTargetVisible,
+  bindingSubjectKindOf,
   cellRendererRefFor,
   readBoundRenderer,
 } from "../../../services/renderers/renderer-target-checks.js";
@@ -574,7 +575,9 @@ export const buildHandlers = {
       result = await caller.profiles.setRenderer({
         userId,
         workspaceId: workspaceId ?? undefined,
-        profileSlug: target.kind === "profile" ? target.slug : target.kind,
+        // The row's subject kind: the target's own, or (a home) the kind its
+        // id opens as, `workspace` or `project` (`renderer-targets.ts`).
+        profileSlug: await bindingSubjectKindOf(target, userId),
         ...(target.kind === "profile" ? {} : { subjectId: target.id }),
         slot,
         ...(clear ? { clear: true } : { cellKey }),

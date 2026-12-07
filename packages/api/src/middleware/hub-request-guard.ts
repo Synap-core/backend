@@ -163,6 +163,10 @@ function exempt(
 export const HUB_REST_EXEMPT_ROUTES: readonly ExemptRoute[] = [
   // stream — SSE (events.ts)
   exempt("GET", "/events/stream", "stream"),
+  // an app's durable chat turn: the SSE of one model turn, and its replay
+  // (routers/hub-protocol/rest/chat.ts)
+  exempt("POST", "/chat/turns", "stream"),
+  exempt("GET", "/chat/turns/:turnId/events", "stream"),
   // long_poll — bounded wait for the person's answer, up to 90 s
   // (services/focus-sessions/wait-for-answers.ts WAIT_MAX_SECONDS)
   exempt("GET", "/focus-sessions/:id/answers/wait", "long_poll"),

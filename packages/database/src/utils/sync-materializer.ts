@@ -17,6 +17,7 @@ import { events } from "../schema/events.js";
 import { entities } from "../schema/entities.js";
 import { views } from "../schema/views.js";
 import { documents } from "../schema/documents.js";
+import { replicaStorageKey } from "./sync-replica-scope.js";
 import { relations } from "../schema/relations.js";
 import { profiles, ProfileScope } from "../schema/profiles.js";
 import { syncConflicts } from "../schema/sync.js";
@@ -280,7 +281,12 @@ export async function materializeEvent(
           ? "applied"
           : "skipped_unknown";
       case "document":
-        return (await materializeDocument(action, event.subjectId, data))
+        return (await materializeDocument(
+          action,
+          event.subjectId,
+          data,
+          opts.syncPeerId ?? null
+        ))
           ? "applied"
           : "skipped_unknown";
       case "relation":
@@ -539,9 +545,21 @@ async function materializeView(
 async function materializeDocument(
   action: string,
   subjectId: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  syncPeerId: string | null
 ): Promise<boolean> {
   if (action === "create" || action === "update") {
+    // A peer's storage pointer names an object in ITS storage; on this pod the
+    // object lives where `/receive-file` put it, under the peer's namespace
+    // (sync-replica-scope.ts). The same derivation here keeps the row and the
+    // object in step, and a peer can never point a row at an object it did
+    // not write. An unstorable key is not written at all.
+    const remoteKey =
+      typeof data.storageKey === "string" ? data.storageKey : undefined;
+    const storageKey =
+      remoteKey !== undefined && syncPeerId
+        ? (replicaStorageKey(syncPeerId, remoteKey) ?? undefined)
+        : remoteKey;
     await db
       .insert(documents)
       .values({
@@ -552,7 +570,7 @@ async function materializeDocument(
         type: (data.type as string) ?? "text",
         language: data.language as string | undefined,
         storageUrl: data.storageUrl as string | undefined,
-        storageKey: data.storageKey as string | undefined,
+        storageKey,
         size: (data.size as number) ?? 0,
         mimeType: data.mimeType as string | undefined,
         currentVersion: (data.currentVersion as number) ?? 1,
@@ -564,7 +582,7 @@ async function materializeDocument(
           type: data.type as string | undefined,
           language: data.language as string | undefined,
           storageUrl: data.storageUrl as string | undefined,
-          storageKey: data.storageKey as string | undefined,
+          storageKey,
           size: data.size as number | undefined,
           mimeType: data.mimeType as string | undefined,
           currentVersion: data.currentVersion as number | undefined,
