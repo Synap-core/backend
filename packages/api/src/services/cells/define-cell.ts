@@ -17,7 +17,7 @@
  * direct doors ask the governance gate, which asks `manage` of a person for
  * `cell/define`; an approval asks `cellLiveRefusal` of the approver; the
  * install doors (`trustLevel: "installed"`) keep their own gates. A tripwire
- * (`__tripwires__/cell-live-callers.test.ts`) classifies every caller.
+ * (`__tripwires__/widget-definitions-one-writer.test.ts`) classifies every caller.
  */
 
 import {
