@@ -44133,6 +44133,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					documentId: string;
 				} | undefined;
 				expectedLabel?: string | undefined;
+				reads?: unknown;
 				refreshAutomationId?: string | null | undefined;
 				scope?: unknown;
 				title: string;
@@ -44445,6 +44446,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				content: string;
 				language?: string | undefined;
 				mimeType?: string | undefined;
+				reads?: unknown;
 				title?: string | undefined;
 				type: "code" | "docx" | "html" | "markdown" | "pdf" | "text";
 				workspaceId?: string | undefined;
@@ -66178,11 +66180,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				title: string;
 			};
 			meta: object;
-			output: SurfaceWriteProposed | {
+			output: (SurfaceWriteProposed & {
+				warnings?: string[];
+			}) | ({
 				openUrl: string;
 				status: "created";
 				surface: SurfaceRef;
-			};
+			} & {
+				warnings?: string[];
+			});
 		}>;
 		detach: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
