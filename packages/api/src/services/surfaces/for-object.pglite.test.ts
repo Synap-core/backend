@@ -276,11 +276,19 @@ describe("surfaces.forObject", () => {
   it("workspace: its Home is the surface in its detail slot, the start page is no row, boards made for it are candidates (lane H3)", async () => {
     const V_DETAIL = randomUUID();
     const V_AUTO_EMPTY = randomUUID();
+    const V_AUTO_EDITED = randomUUID();
     await q(
       `insert into views (id, workspace_id, user_id, name, type, category, metadata)
        values ($1,$2,$3,'Cockpit','bento','composite','{}'::jsonb),
               ($4,$2,$3,'bento','bento','composite','{"scopedSurface":true}'::jsonb)`,
       [V_DETAIL, W, ALICE, V_AUTO_EMPTY]
+    );
+    // Auto-made too, still empty, but someone edited it after it was made:
+    // the founder kept those (Q3: only empty AND never edited are archived).
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, category, metadata, created_at, updated_at)
+       values ($1,$2,$3,'bento','bento','composite','{"scopedSurface":true}'::jsonb, now() - interval '2 days', now())`,
+      [V_AUTO_EDITED, W, ALICE]
     );
     await q(
       `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
@@ -307,6 +315,12 @@ describe("surfaces.forObject", () => {
     expect(rows.some((r) => r.source === "start-page")).toBe(false);
     // An empty board the desktop app made by itself is not listed (Q3).
     expect(rows.some((r) => r.id === V_AUTO_EMPTY)).toBe(false);
+    // An empty one edited after it was made stays listed.
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: V_AUTO_EDITED, relation: "pinned" }),
+      ])
+    );
   });
 
   it("an object you cannot see is NOT_FOUND, never an empty list", async () => {
