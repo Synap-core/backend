@@ -6,6 +6,9 @@ export * from "./trpc.js";
 // The service-key door lives in @synap/database; re-exported for apps/api.
 export { encryptServiceKey, resolveServiceKey } from "@synap/database";
 export * from "./context.js";
+// The session marks of a privileged act (Cloud-only, signed in within 15 min):
+// apps/api's account-recovery doors and this package's tRPC doors share them.
+export * from "./account-recovery/session-marks.js";
 export { eventsRouter } from "./routers/events.js";
 export { captureRouter } from "./routers/capture.js";
 export { chatRouter } from "./routers/chat.js";
