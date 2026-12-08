@@ -118,6 +118,16 @@ const ACCEPTED: Record<string, string> = {
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
   ...Object.fromEntries(
     [
+      "properties.scope.enum",
+      "properties.scope.description",
+      "properties.projectId",
+    ].map((p) => [
+      `synap_promote_cell_to_renderer.${p}`,
+      "the renderer project scope (0487, founder 7 Dec 2026): RENDERER_SCOPES gains project, with its projectId, after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
       "properties.query",
       "properties.detail.enum",
       "properties.detail.description",

@@ -42,15 +42,13 @@
 
 import { TRPCError } from "@trpc/server";
 import { eq, getDb, projects } from "@synap/database";
+import { isUuid } from "@synap-core/types/property-render";
 
 import { canWrite, userPrincipal } from "../../access/door.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import type { RendererScope } from "./set-profile-renderer.js";
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface ReadableProject {
   id: string;
@@ -67,7 +65,7 @@ async function loadReadableProject(
   access: AccessContext,
   projectId: string
 ): Promise<ReadableProject | null> {
-  if (!UUID_RE.test(projectId)) return null;
+  if (!isUuid(projectId)) return null;
   const row = await scopedDb(access).findFirst<ReadableProject>(projects, {
     where: eq(projects.id, projectId),
     columns: { id: true, workspaceId: true, userId: true },
