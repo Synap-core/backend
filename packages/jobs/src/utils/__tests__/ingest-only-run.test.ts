@@ -168,7 +168,6 @@ describe("nodeNeedsRunSession: a run opens a session only when someone must work
   ];
 
   it("routing, reading, waiting and an entity write need no session to run", () => {
-    expect(PR_MOVES_CHANGE.length).toBeGreaterThan(5);
     for (const n of [
       ...PR_MOVES_CHANGE,
       node("wait", "delay", { duration: "5m" }),

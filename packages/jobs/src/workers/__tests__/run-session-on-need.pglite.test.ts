@@ -308,8 +308,7 @@ describe("a reaction opens a session only when someone must work in it (R9)", ()
     expect(h.sessionsOpened).toEqual([]);
     expect(h.sessionsClosed).toEqual([]);
     // Runs stay listed: the run row is the record.
-    expect(await runStatus(r)).toBeDefined();
-    expect(await runStatus(r)).not.toBe("running");
+    expect(await runStatus(r)).toBe("completed");
   });
 
   it("CONTROL: an event that reaches a node someone works in opens one session", async () => {
