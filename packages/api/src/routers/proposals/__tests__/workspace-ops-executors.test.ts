@@ -91,7 +91,13 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
       select: () => ({
         from: () => ({
-          where: async () => [{ status: h.proposalStatus }],
+          where: () =>
+            Object.assign(Promise.resolve([{ status: h.proposalStatus }]), {
+              // `assertEntityTargetLive` (`entity/update` reads its record
+              // first): the record is live. Its refusal is pinned on PGlite
+              // in `can-apply.pglite.test.ts`.
+              limit: async () => [{ id: "entity-live", deletedAt: null }],
+            }),
         }),
       }),
       update: () => ({

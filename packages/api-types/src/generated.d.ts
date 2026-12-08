@@ -22772,7 +22772,10 @@ export interface AccessRequestView {
 	readonly holder: AccessRequestHolder;
 	/** What it asks, each with its area and level. */
 	readonly lines: readonly RequestLine[];
-	/** What the key still lacks of it now (empty = already allowed). */
+	/**
+	 * What is still refused of it now, every gate together: the key's grant,
+	 * its agent's limit, its computer's limit (empty = already allowed).
+	 */
 	readonly missing: readonly string[];
 	/** Its evidence: the refusals of these permissions on this key. */
 	readonly refusals: {
@@ -22785,7 +22788,7 @@ export interface AccessRequestView {
 	readonly preview: AccessRequestPreview | null;
 }
 export interface AllowAccessRequestResult {
-	/** applied: the key widened; already: it held it all; proposed: nothing changed yet. */
+	/** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
 	readonly status: "already" | "applied" | "proposed";
 	readonly change: AccessChangeResult | null;
 	readonly request: AccessRequestView;
