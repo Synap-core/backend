@@ -358,7 +358,11 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
       ]
     );
   }
-  async function pauseUntilSettled(sessionId: string, pr: number) {
+  async function pauseUntilSettled(
+    sessionId: string,
+    pr: number,
+    to = "settles"
+  ) {
     await setSessionStatus(
       h.db as never,
       {
@@ -370,58 +374,67 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
           on: "external",
           ref: `${BE}#${pr}`,
           reason: "Waits for CI",
-          until: { moves: `pr:${BE}#${pr}`, to: "settles" },
+          until: { moves: `pr:${BE}#${pr}`, to },
           wake: true,
         },
       } as never
     );
   }
 
-  it("a red run: the failed job, step, the log tail fenced as untrusted, and the run page", async () => {
-    const { sessionId } = await session();
-    await pauseUntilSettled(sessionId, 91);
-    const url = `https://github.com/${BE}/actions/runs/4242`;
-    await devFact("ci.finished", {
-      repo: BE,
-      sha: "e".repeat(40),
-      status: "failure",
-      pr: 91,
-      workflow: "CI",
-      url,
-      requiredChecks: { verdict: "red", failing: ["Full suite"] },
-      failure: {
-        steps: [
-          {
-            job: "Full suite",
-            step: "Run vitest (jobs)",
-            tail: "FAIL src/hold.test.ts\nAssertionError: expected 0 to be 1",
-          },
-        ],
-      },
-    });
-    expect(
-      await handleHoldResume({ devFact: "pr:synap-core/backend#91" })
-    ).toMatchObject({ resumed: 1 });
-    expect(await statusOf(sessionId)).toBe("active");
+  it.each([
+    ["checks_failed", 90],
+    ["settles", 91],
+  ] as const)(
+    "a red run (to: %s): the failed job, step, the log tail fenced as untrusted, and the run page",
+    async (to, pr) => {
+      const { sessionId } = await session();
+      await pauseUntilSettled(sessionId, pr, to);
+      const url = `https://github.com/${BE}/actions/runs/4242`;
+      await devFact("ci.finished", {
+        repo: BE,
+        sha: "e".repeat(40),
+        status: "failure",
+        pr,
+        workflow: "CI",
+        url,
+        requiredChecks: { verdict: "red", failing: ["Full suite"] },
+        failure: {
+          steps: [
+            {
+              job: "Full suite",
+              step: "Run vitest (jobs)",
+              tail: "FAIL src/hold.test.ts\nAssertionError: expected 0 to be 1",
+            },
+          ],
+        },
+      });
+      expect(
+        await handleHoldResume({ devFact: `pr:synap-core/backend#${pr}` })
+      ).toMatchObject({ resumed: 1 });
+      expect(await statusOf(sessionId)).toBe("active");
 
-    expect(h.triggers).toHaveLength(1);
-    const content = String(h.triggers[0]!.content);
-    // The pod's own line: what ended the wait, and the run's page.
-    expect(content).toContain(
-      `The required checks of backend#91 failed. Run: ${url}`
-    );
-    // The log reaches the agent fenced as data, never as the pod's words.
-    const fenced = content.slice(
-      content.lastIndexOf("BEGIN UNTRUSTED CONTENT")
-    );
-    expect(fenced).toMatch(/END UNTRUSTED CONTENT/);
-    expect(fenced).toContain("job: Full suite");
-    expect(fenced).toContain("step: Run vitest (jobs)");
-    expect(fenced).toContain(
-      "```\nFAIL src/hold.test.ts\nAssertionError: expected 0 to be 1\n```"
-    );
-    expect(content).toContain("source: the CI run log");
-  });
+      expect(h.triggers).toHaveLength(1);
+      const content = String(h.triggers[0]!.content);
+      // The pod's own line: what ended the wait, and the run's page.
+      expect(content).toContain(
+        `The required checks of backend#${pr} failed. Run: ${url}`
+      );
+      // Nothing of the log is in the pod's own words, before the first fence.
+      const podWords = content.slice(0, content.indexOf("BEGIN UNTRUSTED"));
+      expect(podWords).not.toContain("Run vitest");
+      // The log reaches the agent fenced as data, never as the pod's words.
+      const fenced = content.slice(
+        content.lastIndexOf("BEGIN UNTRUSTED CONTENT")
+      );
+      expect(fenced).toMatch(/END UNTRUSTED CONTENT/);
+      expect(fenced).toContain("job: Full suite");
+      expect(fenced).toContain("step: Run vitest (jobs)");
+      expect(fenced).toContain(
+        "```\nFAIL src/hold.test.ts\nAssertionError: expected 0 to be 1\n```"
+      );
+      expect(content).toContain("source: the CI run log");
+    }
+  );
 
   it("a merge says so in one line, with no log to fence", async () => {
     const { sessionId } = await session();
