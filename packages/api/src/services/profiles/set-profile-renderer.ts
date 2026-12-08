@@ -55,7 +55,10 @@ import type { RendererRef, RendererSurface } from "@synap/database";
 import { OBJECT_KINDS } from "@synap-core/types/vocabulary";
 import { TRPCError } from "@trpc/server";
 
-import { assertMayBindRenderer } from "./renderer-binding-authz.js";
+import {
+  assertMayBindProjectRenderer,
+  assertMayBindRenderer,
+} from "./renderer-binding-authz.js";
 import { isPerObjectBindingKind } from "../renderers/renderer-targets.js";
 import type { ScopeHomeChoice } from "../surfaces/scope-home.js";
 import {
@@ -364,6 +367,20 @@ export async function setProfileRenderer(
         message:
           "A Home is shared by everyone who opens the space or project: there is no personal Home. Set it for the space or project.",
       });
+    }
+    // The Home changes the scope NAMED by the subject, not the caller's own
+    // space or project: authorize against that scope, whatever `scope` and
+    // `workspaceId` the call carried. The check above floors the caller's
+    // context; without this one an editor of W1 who can only SEE W2 replaced
+    // W2's Home (review of wave eb60e1fd, 8 Dec 2026).
+    if (profileSlug === "workspace") {
+      await assertMayBindRenderer({
+        userId,
+        scope: "workspace",
+        workspaceId: subjectId as string,
+      });
+    } else {
+      await assertMayBindProjectRenderer(userId, subjectId);
     }
     await writeHomeThroughOneDoor({
       anchor: {

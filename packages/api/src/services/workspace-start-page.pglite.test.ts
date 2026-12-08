@@ -468,3 +468,90 @@ describe("an engine object's own look is read through the one door", () => {
     });
   });
 });
+
+describe("a Home write is authorized on the scope it changes, not the caller's own", () => {
+  // Carol edits W but only VIEWS W_VIEW. Before the fix, a Home write made
+  // in W's context replaced W_VIEW's Home (the caller's own scope was the
+  // only floor). She is not a pod admin, so nothing lifts her there.
+  const CAROL = randomUUID();
+  const W_VIEW = randomUUID();
+  const P_VIEW = randomUUID();
+  const V_VIEW = randomUUID();
+  const homeOf = async (kind: string, id: string) =>
+    (
+      await q<{ to_id: string }>(
+        `select to_id from links where from_type=$1 and from_id=$2 and link_type='attaches' and metadata->>'slot'='detail'`,
+        [kind, id]
+      )
+    ).rows;
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, 'carol@x.test', 'Carol', 'human')`,
+      [CAROL]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+      [W, CAROL]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Viewed',$2,'{}'::jsonb)`,
+      [W_VIEW, BOB]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'owner'), ($1,$3,'viewer')`,
+      [W_VIEW, BOB, CAROL]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, category) values ($1,$2,$3,'Their board','bento','structured')`,
+      [V_VIEW, W_VIEW, BOB]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Theirs')`,
+      [P_VIEW, BOB, W_VIEW]
+    );
+  });
+
+  it("an editor of another space cannot set this space's Home", async () => {
+    await expect(
+      setProfileRenderer({
+        userId: CAROL,
+        workspaceId: W,
+        profileSlug: "workspace",
+        subjectId: W_VIEW,
+        slot: "detail",
+        ref: { kind: "view", viewId: V_VIEW },
+        scope: "workspace",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await homeOf("workspace", W_VIEW)).toEqual([]);
+  });
+
+  it("a project's Home needs an editor of that project, whatever scope the call carries", async () => {
+    await expect(
+      setProfileRenderer({
+        userId: CAROL,
+        workspaceId: W,
+        profileSlug: "project",
+        subjectId: P_VIEW,
+        slot: "detail",
+        ref: { kind: "view", viewId: V_VIEW },
+        scope: "workspace",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await homeOf("project", P_VIEW)).toEqual([]);
+  });
+
+  it("an editor of the space itself still sets its Home", async () => {
+    await setProfileRenderer({
+      userId: BOB,
+      workspaceId: W_VIEW,
+      profileSlug: "workspace",
+      subjectId: W_VIEW,
+      slot: "detail",
+      ref: { kind: "view", viewId: V_VIEW },
+      scope: "workspace",
+    });
+    expect(await homeOf("workspace", W_VIEW)).toEqual([{ to_id: V_VIEW }]);
+  });
+});
