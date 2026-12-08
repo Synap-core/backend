@@ -115,15 +115,14 @@ const runs = calls.filter((c) => !previews.includes(c));
 describe("pod files reach every run door resolved", () => {
   it("the scan sees the run doors and the previews (non-vacuity)", () => {
     expect(files.length).toBeGreaterThan(500);
-    // execute-capability (provider + code tiers) and the person's own Run.
-    expect(runs.length).toBeGreaterThanOrEqual(3);
+    // execute-capability (provider + code tiers). The person's own Run
+    // (`routers/skills.ts`) reaches them through its `runResolvedSkill` since
+    // the one door for outside media (PR 3), so it is no longer a call here.
+    expect(runs.length).toBeGreaterThanOrEqual(2);
     // The two dry-run doors (tRPC capabilities, Hub skills).
     expect(previews.length).toBeGreaterThanOrEqual(2);
     expect(runs.map((c) => c.file)).toEqual(
-      expect.arrayContaining([
-        "services/capabilities/execute-capability.ts",
-        "routers/skills.ts",
-      ])
+      expect.arrayContaining(["services/capabilities/execute-capability.ts"])
     );
   });
 
