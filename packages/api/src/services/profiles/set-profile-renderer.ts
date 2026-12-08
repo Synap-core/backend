@@ -22,7 +22,8 @@
  * moment this lands. The mirror is gated on ONE named flag,
  * {@link MIRROR_LEGACY_RENDERER_STORES}, so retiring it is a one-line change
  * and not an archaeology exercise. It is deliberately NOT written for
- * `scope: 'user'`, the one shape the legacy stores cannot express — there is
+ * `scope: 'user'` or `scope: 'project'`, shapes the legacy stores cannot
+ * express — there is
  * no legacy key for it, and inventing one would fork the store this table
  * exists to unify. A per-object (`subjectId`) binding is a second such shape
  * in principle: this door REFUSES a non-null `subjectId` (decision
@@ -56,7 +57,10 @@ import { TRPCError } from "@trpc/server";
 
 import { assertMayBindRenderer } from "./renderer-binding-authz.js";
 import { isPerObjectBindingKind } from "../renderers/renderer-targets.js";
-import { assertRendererRefAllowedForScope } from "./renderer-ref-scope.js";
+import {
+  assertRendererRefAllowedForScope,
+  bindingProjectOf,
+} from "./renderer-ref-scope.js";
 import {
   SLOT_TO_CONTENT_KIND,
   type RendererScope,
@@ -168,6 +172,14 @@ export interface SetProfileRendererInput {
   ref: RendererRef | null;
   scope: RendererScope;
   /**
+   * The project a `scope: 'project'` binding belongs to (0487): REQUIRED for
+   * that scope, refused for every other. The caller must be able to edit it
+   * (`assertMayBindRenderer`). A project's Home (`profileSlug` `project`) is
+   * bound for that project itself (`bindingProjectFor`): omitted, it defaults
+   * to the subject; another project is refused.
+   */
+  projectId?: string | null;
+  /**
    * The ONE object a per-object target (a playbook, a view) is bound to:
    * REQUIRED for those kinds, and it must be an object the caller can open.
    * REFUSED for every other kind: renderer bindings are whole-kind only
@@ -210,6 +222,13 @@ export async function setProfileRenderer(
     surface = "app",
   } = input;
 
+  const projectId = bindingProjectOf({
+    scope,
+    profileSlug,
+    subjectId,
+    projectId: input.projectId,
+  });
+
   // WHOLE-KIND ONLY (decision 2026-09-07). Every prior-art system checked —
   // Salesforce Lightning page assignment, ServiceNow view rules, Dynamics
   // forms, VS Code editor associations, Notion, Backstage — stops layout
@@ -248,7 +267,7 @@ export async function setProfileRenderer(
   const contentKind = SLOT_TO_CONTENT_KIND[slot] as
     "collection" | "entity-detail" | "entity-card" | "entity-profile";
 
-  await assertMayBindRenderer({ userId, scope, workspaceId });
+  await assertMayBindRenderer({ userId, scope, workspaceId, projectId });
 
   // SURFACE ↔ RENDERER TYPE. An `mcp-app` cell serves outside AI hosts only; a
   // frame/iframe cell is an in-app React/ESM renderer. Handing either to the
@@ -279,7 +298,7 @@ export async function setProfileRenderer(
   }
 
   // Mirror the legacy stores ONLY for the shape they can express: an in-app,
-  // whole-kind, workspace/pod binding of a PROFILE. A user-scoped or
+  // whole-kind, workspace/pod binding of a PROFILE. A user-, project-scoped or
   // per-object binding never mirrors; an `mcp-app` binding never mirrors (the
   // legacy stores are in-app readers — a mirror would serve an outside-host
   // cell in the browser); and a non-profile object kind (`proposal`, `run`, …)
@@ -287,6 +306,7 @@ export async function setProfileRenderer(
   const willMirrorLegacy =
     MIRROR_LEGACY_RENDERER_STORES &&
     scope !== "user" &&
+    scope !== "project" &&
     subjectId === null &&
     surface === "app" &&
     !isNonProfileObjectKind(profileSlug);
@@ -357,6 +377,7 @@ export async function setProfileRenderer(
     scopeKind: scope,
     userId: scope === "user" ? userId : null,
     workspaceId: scope === "workspace" ? workspaceId : null,
+    projectId,
     subjectKind: profileSlug,
     subjectId,
     contentKind,

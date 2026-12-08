@@ -18,6 +18,12 @@
  * the staging door already owns. Unindexed per-user jsonb scan: add an
  * expression index if volumes grow.
  *
+ * The one door for outside media keeps its OWN ledger key
+ * (`metadata.heldMedia.sha256`, {@link HELD_MEDIA_METADATA_KEY}), never
+ * `intakeSource`: `intakeSource` means "a run's capture" to the pod (the
+ * captures list and `get`, give-to-agent, `knownSourceHashes`, and the
+ * discard of a refused proposal's staged blob all key on it).
+ *
  * Owner floor: every read is `documents.user_id = userId`. A hash another user
  * imported is indistinguishable from an unknown hash — never revealed.
  */
@@ -25,6 +31,7 @@
 import { createHash } from "crypto";
 import {
   documents as documentsTable,
+  entities as entitiesTable,
   proposals as proposalsTable,
   ProposalStatus,
   and,
@@ -299,6 +306,83 @@ export async function findStoredDocumentBySha256(input: {
     .orderBy(desc(documentsTable.createdAt))
     .limit(1);
   return row ? { documentId: row.id, size: row.size } : null;
+}
+
+/**
+ * THE metadata key of the one door for outside media's bytes ledger:
+ * `documents.metadata.heldMedia = { sha256 }` on every document the door
+ * stores for a new file (`acquire-media-bytes.ts`). Its own key, never
+ * `intakeSource` (see the header).
+ */
+export const HELD_MEDIA_METADATA_KEY = "heldMedia";
+
+/** The jsonb path of the ledger's sha, as Postgres reads it. */
+export const HELD_MEDIA_SHA256_PATH = `{${HELD_MEDIA_METADATA_KEY},sha256}`;
+
+/** The metadata a stored held file carries. */
+export function heldMediaMetadata(sha256: string): Record<string, unknown> {
+  return { [HELD_MEDIA_METADATA_KEY]: { sha256 } };
+}
+
+/**
+ * The ledger expression. The path is rendered as a LITERAL (never a bound
+ * parameter): migration 0483's `documents_user_held_media_sha256_idx` is on
+ * this exact expression, and Postgres uses an expression index only when the
+ * query names the same expression (pinned by the door's PGlite test).
+ */
+export const heldFileHashExpr = drizzleSql<
+  string | null
+>`${documentsTable.metadata} #>> ${drizzleSql.raw(`'${HELD_MEDIA_SHA256_PATH}'`)}`;
+
+/**
+ * A live `file` entity of this user whose document ALREADY HOLDS these exact
+ * bytes (the door's own `heldMedia.sha256` key) as a real stored blob of this
+ * exact mime: the one door for outside media (`hold-external-media.ts`)
+ * answers `reused` with it instead of minting a second file. Owner-floored on
+ * BOTH rows (the entity and its document); newest first. A document no live
+ * file entity points at (a media copy, a staged intake source, a proposed
+ * file not yet approved) does not qualify: it is not a file the person holds.
+ *
+ * Space floor: only a file whose space is the call's space qualifies (its
+ * `workspace_id`, or, for the pod-scope `file` kind, its home space
+ * `home_workspace_id`, 0355). A file held in space A is never handed back to
+ * a call in space B: B's members could not read it, a key confined to B
+ * would get an id outside its confinement (and could probe which bytes the
+ * person holds), and `media_for` would join a file in A to a subject in B.
+ * An un-homed file (owner-only) is never reused.
+ */
+export async function findHeldFileBySha256(input: {
+  database: typeof DbType;
+  userId: string;
+  /** The space the call stores into: the reused file's own space. */
+  workspaceId: string;
+  fileSha256: string;
+  mimeType: string;
+}): Promise<{ fileEntityId: string; documentId: string; size: number } | null> {
+  const [row] = await input.database
+    .select({
+      fileEntityId: entitiesTable.id,
+      documentId: documentsTable.id,
+      size: documentsTable.size,
+    })
+    .from(documentsTable)
+    .innerJoin(entitiesTable, eq(entitiesTable.documentId, documentsTable.id))
+    .where(
+      and(
+        eq(documentsTable.userId, input.userId),
+        isNull(documentsTable.deletedAt),
+        drizzleSql`${heldFileHashExpr} = ${input.fileSha256.toLowerCase()}`,
+        drizzleSql`${documentsTable.storageKey} IS NOT NULL`,
+        eq(documentsTable.mimeType, input.mimeType),
+        eq(entitiesTable.userId, input.userId),
+        eq(entitiesTable.type, "file"),
+        isNull(entitiesTable.deletedAt),
+        drizzleSql`coalesce(${entitiesTable.workspaceId}, ${entitiesTable.homeWorkspaceId}) = ${input.workspaceId}`
+      )
+    )
+    .orderBy(desc(documentsTable.createdAt))
+    .limit(1);
+  return row ?? null;
 }
 
 /** The one refusal sentence; clients detect it by the `run_full:` prefix. */

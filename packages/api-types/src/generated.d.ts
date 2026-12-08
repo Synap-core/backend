@@ -5036,8 +5036,8 @@ export interface WorkspaceSidebarItem {
 	documentId?: string;
 	/**
 	 * Profile slug for kind='profile'.
-	 * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds,
-	 * or lazily creates one via ensureProfileBento if not yet set.
+	 * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds
+	 * when the space has one; nothing creates one when it has none (founder, 7 Dec 2026).
 	 */
 	profileSlug?: string;
 	/** URL template for kind='external'. Use __POD_URL__ as a placeholder. */
@@ -5502,7 +5502,9 @@ export interface WorkspaceSettings {
 	 * Each entry is the "home page" view for all entities of that profile type.
 	 * Stored here (not on the profile row) so system/shared profiles can have
 	 * different bento views per workspace.
-	 * Populated on workspace creation and lazily via ensureProfileBento.
+	 * Written at install only, for a profile-scoped bento the template declares;
+	 * nothing writes it lazily (founder, 7 Dec 2026). Pods made before then may
+	 * still hold automatically made entries.
 	 * Example: { "deal": "uuid-deal-bento", "contact": "uuid-contact-bento" }
 	 */
 	profileBentoViewIds?: Record<string, string>;
@@ -7544,23 +7546,39 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"trackId",
 		"limit"
 	];
+	readonly "automations.get": readonly [
+		"id"
+	];
 	readonly "automations.list": readonly [
 		"status",
 		"limit",
 		"offset"
 	];
+	readonly "automations.run": readonly [
+		"id"
+	];
 	readonly "automations.runs": readonly [
 		"automationId",
 		"limit"
+	];
+	readonly "capabilities.get": readonly [
+		"id"
 	];
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
 	readonly "connections.list": readonly [
 	];
+	readonly "data.map": readonly [
+		"kind",
+		"limit",
+		"offset"
+	];
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
+	];
+	readonly "engine.map": readonly [
 	];
 	readonly "entities.get": readonly [
 		"id"
@@ -7586,6 +7604,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"type",
 		"limit",
 		"offset"
+	];
+	readonly "kinds.map": readonly [
 	];
 	readonly "lens.page": readonly [
 		"since"
@@ -7620,6 +7640,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "playbook.scorecard": readonly [
 		"playbookId"
+	];
+	readonly "playbooks.get": readonly [
+		"id"
 	];
 	readonly "playbooks.list": readonly [
 		"status",
@@ -9697,6 +9720,25 @@ declare const installations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: false;
 			tableName: "installations";
 		}, {}, {}>;
+		locations: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgJsonb";
+			data: Record<string, unknown>;
+			dataType: "json";
+			driverParam: unknown;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: true;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "locations";
+			notNull: true;
+			tableName: "installations";
+		}, {}, {
+			$type: Record<string, unknown>;
+		}>;
 		machineUserId: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgText";
@@ -11628,6 +11670,8 @@ export interface EffectiveProperty extends PropertyDef {
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
  *
  *   `"user"`      — a `renderer_bindings` row scoped to the calling user.
+ *   `"project"`   — a `renderer_bindings` row scoped to the project the host
+ *                   passed (0487).
  *   `"pod"`       — a `renderer_bindings` row scoped pod-wide.
  *   `"workspace"` — a workspace binding: a `renderer_bindings` row scoped to a
  *                   workspace, OR the legacy `workspaces.settings
@@ -11641,7 +11685,7 @@ export interface EffectiveProperty extends PropertyDef {
  * `@synap-core/cell-runtime`, whose precedence flip fires on that value alone),
  * so widening the union changes no behaviour.
  */
-export type ProfileRendererSource = "default" | "pod" | "profile" | "user" | "workspace";
+export type ProfileRendererSource = "default" | "pod" | "profile" | "project" | "user" | "workspace";
 /**
  * Capability renderers — the capability-subject analogue of a profile's
  * `defaultRenderers`. A capability is NOT a row in `profiles` (it lives in the
@@ -14118,6 +14162,28 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_KIND: "app";
+declare const APP_TYPES: readonly [
+	"site",
+	"private-app",
+	"landing"
+];
+export type AppType = (typeof APP_TYPES)[number];
+declare const APP_MADE_BY: readonly [
+	"website-factory",
+	"playbook"
+];
+export type AppMadeBy = (typeof APP_MADE_BY)[number];
+declare const APP_READ_SCOPES: readonly [
+	"space",
+	"pod"
+];
+export type AppReadScope = (typeof APP_READ_SCOPES)[number];
+/** One kind the app reads (`reads`): kinds, never entity ids. */
+export interface AppRead {
+	kind: string;
+	scope: AppReadScope;
+}
 /** Why a declared `relation` was not written to `relation_def_id`. */
 export type PropertyRelationRefusedReason = 
 /** The owning profile never entered `profileMap` (kind conflict → skipped). */
@@ -16758,6 +16824,16 @@ export interface Context {
 	 * a request; ignored with an acting agent.
 	 */
 	personRoster?: boolean;
+	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * Hub app chat turn door (`POST /api/hub/chat/turns`) on the person context it
+	 * builds: an app started this turn. The app's grant decided only whether it
+	 * may start it; the turn itself reads under the person's Synap AI ceiling
+	 * (`ceilingRequired` on its IS delegation, founder 2 Dec 2026,
+	 * "chat-turn-grant-model"), and a delegation that cannot be signed refuses
+	 * the turn instead of falling back to the stored key.
+	 */
+	appTurn?: boolean;
 	/**
 	 * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
 	 * its workspace binding, threaded from api-key-auth middleware. They let the
@@ -22697,7 +22773,10 @@ export interface AccessRequestView {
 	readonly holder: AccessRequestHolder;
 	/** What it asks, each with its area and level. */
 	readonly lines: readonly RequestLine[];
-	/** What the key still lacks of it now (empty = already allowed). */
+	/**
+	 * What is still refused of it now, every gate together: the key's grant,
+	 * its agent's limit, its computer's limit (empty = already allowed).
+	 */
 	readonly missing: readonly string[];
 	/** Its evidence: the refusals of these permissions on this key. */
 	readonly refusals: {
@@ -22710,7 +22789,7 @@ export interface AccessRequestView {
 	readonly preview: AccessRequestPreview | null;
 }
 export interface AllowAccessRequestResult {
-	/** applied: the key widened; already: it held it all; proposed: nothing changed yet. */
+	/** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
 	readonly status: "already" | "applied" | "proposed";
 	readonly change: AccessChangeResult | null;
 	readonly request: AccessRequestView;
@@ -22738,6 +22817,70 @@ export interface OpenAccessRequestRow {
 	readonly keyName: string;
 	readonly holderName: string | null;
 	readonly updatedAt: Date;
+}
+export interface MadeAppRow {
+	id: string;
+	title: string;
+	appType: AppType | null;
+	/** The lifecycle status (`appStatus`) and its category, from the columns. */
+	status: string | null;
+	statusCategory: string | null;
+	address: string | null;
+	/** The space it belongs to (the entity's own home). */
+	workspaceId: string | null;
+	reads: AppRead[];
+	madeBy: AppMadeBy | null;
+	siteId: string | null;
+	updatedAt: string;
+	/** The reader owns the record: an app THEY made. */
+	mine: boolean;
+}
+export interface UnrecordedSiteRow {
+	siteId: string;
+	projectId: string;
+	/** The project's name, when the reader may read the project. */
+	name: string | null;
+	workspaceId: string | null;
+	/** The site's own state (`draft` / `published`): its public doors' authority. */
+	state: string | null;
+	updatedAt: string;
+	/** The reader published it. */
+	mine: boolean;
+}
+/**
+ * One of the reader's own app connections no record of theirs names: what
+ * "Record it as yours" offers. `address` is where the app is reached (its
+ * origin), null when the pod does not know it.
+ */
+export interface ClaimableAppRow {
+	publicId: string;
+	/** The app's name without the "(host)" the sign-in door appends. */
+	name: string;
+	address: string | null;
+	/** How it connects: a key app the reader registered, or a pod app they signed in to. */
+	via: "key" | "pod-app";
+	/**
+	 * What "Record it as yours" writes through the entity door (`entities.create`
+	 * input), decided here so the page holds no kind, field or status word: a
+	 * private app, at its address, in the lifecycle's done option (it already
+	 * runs). No space: it is the person's own until they move it to one.
+	 */
+	record: {
+		profileSlug: typeof APP_KIND;
+		properties: Record<string, unknown>;
+		title: string;
+	};
+}
+export type MadeOnPodSection<T> = {
+	rows: T[];
+	status: "ok";
+} | {
+	status: "error";
+};
+export interface MadeOnPod {
+	records: MadeOnPodSection<MadeAppRow>;
+	sites: MadeOnPodSection<UnrecordedSiteRow>;
+	claimable: MadeOnPodSection<ClaimableAppRow>;
 }
 export interface QueueHealth {
 	failed: number;
@@ -22780,6 +22923,12 @@ export interface InboundWebhookSource {
 	inboundPath: string;
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
+}
+/** What `documents.get` says about the entity a document belongs to. */
+export interface DocumentOwner {
+	entityId: string;
+	/** The owning entity's kind (its profile slug; the legacy `type` without one). */
+	profileSlug: string;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -25560,15 +25709,25 @@ export interface AskResult {
 }
 declare const settingsDeclarationSchema: z.ZodObject<{
 	fields: z.ZodArray<z.ZodObject<{
+		boundBy: z.ZodOptional<z.ZodEnum<{
+			freeSpace: "freeSpace";
+		}>>;
 		choicesFrom: z.ZodOptional<z.ZodObject<{
 			recipe: z.ZodString;
 		}, z.core.$strict>>;
 		default: z.ZodOptional<z.ZodUnknown>;
 		description: z.ZodOptional<z.ZodString>;
+		engine: z.ZodOptional<z.ZodObject<{
+			itemKind: z.ZodOptional<z.ZodString>;
+			setting: z.ZodString;
+		}, z.core.$strict>>;
 		integer: z.ZodOptional<z.ZodBoolean>;
 		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
 			z.ZodObject<{
 				type: z.ZodLiteral<"choice">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				type: z.ZodLiteral<"app">;
 			}, z.core.$strict>,
 			z.ZodObject<{
 				fields: z.ZodArray<z.ZodObject<{
@@ -25580,6 +25739,7 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 					max: z.ZodOptional<z.ZodNumber>;
 					min: z.ZodOptional<z.ZodNumber>;
 					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+						icon: z.ZodOptional<z.ZodString>;
 						label: z.ZodOptional<z.ZodString>;
 						value: z.ZodString;
 					}, z.core.$strict>>>;
@@ -25600,18 +25760,31 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 		maxItems: z.ZodOptional<z.ZodNumber>;
 		min: z.ZodOptional<z.ZodNumber>;
 		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			icon: z.ZodOptional<z.ZodString>;
 			label: z.ZodOptional<z.ZodString>;
 			value: z.ZodString;
 		}, z.core.$strict>>>;
 		required: z.ZodOptional<z.ZodBoolean>;
 		type: z.ZodEnum<{
+			app: "app";
 			boolean: "boolean";
 			choice: "choice";
+			duration: "duration";
 			folder: "folder";
 			list: "list";
+			location: "location";
 			number: "number";
+			size: "size";
 			text: "text";
 		}>;
+		unit: z.ZodOptional<z.ZodEnum<{
+			GB: "GB";
+			MB: "MB";
+			TB: "TB";
+			hours: "hours";
+			minutes: "minutes";
+			seconds: "seconds";
+		}>>;
 	}, z.core.$strict>>;
 	version: z.ZodOptional<z.ZodNumber>;
 }, z.core.$strict>;
@@ -27473,6 +27646,13 @@ export interface SyncConnectorConnection {
 	 * of the same provider, never superseded by a reconnect (stale-connections).
 	 */
 	objectScoped?: boolean;
+	/**
+	 * The OAuth scopes the provider granted (`granted-scopes.ts`). Only the
+	 * by-id read (`getConnectionResult`) carries it; a list never does.
+	 * `undefined` = the broker did not say (keep what is stored); `null` = read,
+	 * and the provider reported none.
+	 */
+	grantedScopes?: string[] | null;
 }
 /**
  * ARGUMENT VALIDATION AT THE PROPOSE MOMENT — check the call against the verb's
@@ -28863,6 +29043,38 @@ export type ProposeRetireResult = {
 	reasons: string[];
 	status: "refused";
 };
+export interface AdminKindLifecycleStep {
+	key: string;
+	/** The authored label; null = the vocabulary's (`resolveStatusLabel`). */
+	label: string | null;
+	category: LifecycleCategory;
+}
+export interface AdminKindLink {
+	relationSlug: string;
+	relationName: string;
+	/** `out`: this kind is the relation's source; `in`: its target. */
+	direction: "in" | "out";
+	otherProfileId: string;
+	otherSlug: string;
+	otherName: string;
+}
+export interface AdminKindProcess {
+	id: string;
+	name: string;
+	status: string;
+}
+export interface AdminKindOverview {
+	profileId: string;
+	slug: string;
+	/** The declared lifecycle's steps in order; null = none declared. */
+	lifecycle: AdminKindLifecycleStep[] | null;
+	/** The relations declared between this kind and another, in display order. */
+	links: AdminKindLink[];
+	/** Spaces holding at least one listable, live record of this slug. */
+	spaceIds: string[];
+	/** Processes (playbooks, archived left out) whose subject is this slug. */
+	processes: AdminKindProcess[];
+}
 /**
  * Where a binding was found. `binding` = a `renderer_bindings` row. `entity`
  * (per-entity override) is deferred (v1).
@@ -29341,6 +29553,26 @@ export interface AgentMoveTargets {
 		name: string;
 	}>;
 }
+/** A folder's last known state on one computer, for a form. */
+export interface KnownFolder {
+	computerId: string;
+	path: string;
+	ready: boolean;
+	freeBytes: number | null;
+	totalBytes: number | null;
+	checkedAt: string;
+}
+/** One computer a location (or a size bound by free space) may name, for the form. */
+export interface LocationTarget {
+	id: string;
+	name: string;
+	os: string | null;
+	/** Its host runner leased within the last 10 minutes. */
+	online: boolean;
+	runnerSeenAt: string | null;
+	/** The folders it last reported (`computer-files`), with their free space. */
+	folders: KnownFolder[];
+}
 export type ConsentStep = {
 	kind: "package";
 	/** The package manager that installs it. */
@@ -29652,6 +29884,18 @@ export type RendererHostModulesRead = {
 	notModified: false;
 	setSha256: string;
 };
+/** One module of the set, by name and the sha256 its install recorded. */
+export interface RendererHostModuleManifestEntry {
+	module: string;
+	sha256: string;
+}
+/** The active set without any source: what a host needs to ask for each module by its sha. */
+export interface RendererHostModuleManifest {
+	setSha256: string;
+	kitExports: string[];
+	/** EVERY module of the set, kit layers included, by module name. */
+	modules: RendererHostModuleManifestEntry[];
+}
 /** A column→property routing decision for ONE CSV header. Mirrors the IS plan's
  *  `ColumnMappingProposal` but only the fields ingestion needs. */
 export interface CsvColumnPlan {
@@ -37257,6 +37501,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				revoked_at: Date | null;
 			}[];
 		}>;
+		madeOnPod: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: MadeOnPod;
+		}>;
 		narrow: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				approved: {
@@ -43077,6 +43326,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastSyncedAt: Date | null;
 				providerId: string;
 				registryConnectionId: string;
+				scopes: string[] | null;
+				scopesReadAt: Date | null;
+				scopesSource: string | null;
 				status: string;
 				workspaceId: string | null;
 				workspaceName: string | null;
@@ -43927,6 +44179,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				canEdit: boolean;
+				canShare?: boolean;
 				content: string;
 				contentOmitted?: "binary" | undefined;
 				document: {
@@ -43960,6 +44213,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				editReason: "not_member" | "not_owner" | "pod_shared_read" | "view_only" | null;
 				fileUrlPath?: string | undefined;
 				format: "raw" | "readable";
+				owner?: DocumentOwner | null;
 			};
 		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
@@ -46526,6 +46780,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						recommended?: boolean | undefined;
 						value?: string | undefined;
 					}[];
+					presentation?: "recommendation" | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
@@ -47163,6 +47418,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -48571,6 +48827,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -48924,6 +49181,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -49131,6 +49389,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -49512,6 +49771,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ApplyGovConfigChangeResult;
+		}>;
+		skillHosts: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				skills: {
+					hosts: string[];
+					name: string;
+					skillId: string;
+				}[];
+				truncated: boolean;
+			};
 		}>;
 	}>>;
 	governanceCeilings: import("@trpc/server").TRPCBuiltRouter<{
@@ -51485,19 +51756,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				definitionDigest: string;
 				installations: InstallationView[];
 				kind: "service" | "tool";
+				locationTargets: LocationTarget[] | null;
 				name: string;
 				onPod: boolean;
 				runsOn: ("computer" | "pod")[];
 				settings: {
 					fields: {
+						boundBy?: "freeSpace" | undefined;
 						choicesFrom?: {
 							recipe: string;
 						} | undefined;
 						default?: unknown;
 						description?: string | undefined;
+						engine?: {
+							itemKind?: string | undefined;
+							setting: string;
+						} | undefined;
 						integer?: boolean | undefined;
 						items?: {
 							type: "choice";
+						} | {
+							type: "app";
 						} | {
 							fields: {
 								default?: unknown;
@@ -51508,6 +51787,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								max?: number | undefined;
 								min?: number | undefined;
 								options?: {
+									icon?: string | undefined;
 									label?: string | undefined;
 									value: string;
 								}[] | undefined;
@@ -51522,11 +51802,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						maxItems?: number | undefined;
 						min?: number | undefined;
 						options?: {
+							icon?: string | undefined;
 							label?: string | undefined;
 							value: string;
 						}[] | undefined;
 						required?: boolean | undefined;
-						type: "boolean" | "choice" | "folder" | "list" | "number" | "text";
+						type: "app" | "boolean" | "choice" | "duration" | "folder" | "list" | "location" | "number" | "size" | "text";
+						unit?: "GB" | "MB" | "TB" | "hours" | "minutes" | "seconds" | undefined;
 					}[];
 					version?: number | undefined;
 				} | null;
@@ -56486,6 +56768,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -56701,6 +56984,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -56908,6 +57192,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -57910,6 +58195,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -58125,6 +58411,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -58332,6 +58619,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -59990,6 +60278,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminKindsOverview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminKindOverview[];
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;
@@ -60334,12 +60627,31 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | undefined;
 				profileSlug: string;
+				projectId?: string | undefined;
 				subjectId?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
 			output: {
 				attached: AttachedLooks | null;
+				bindings: {
+					collection: {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-card": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-detail": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+					"entity-profile": {
+						scope: string;
+						subjectId: string | null;
+					} | null;
+				};
 				collection: RendererRef | null;
 				"entity-card": RendererRef | null;
 				"entity-detail": RendererRef | null;
@@ -60574,6 +60886,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				contentKind: "collection" | "entity-card" | "entity-detail" | "entity-profile";
 				profileSlug: string;
+				projectId?: string | undefined;
 				ref: {
 					cellKey: string;
 					displayMode?: string | undefined;
@@ -60639,7 +60952,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "source-app";
 					title?: string | undefined;
 				} | null;
-				scope?: "pod" | "user" | "workspace" | undefined;
+				scope?: "pod" | "project" | "user" | "workspace" | undefined;
 				subjectId?: string | undefined;
 				surface?: "app" | "mcp-app" | undefined;
 			};
@@ -62993,6 +63306,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: RendererHostModuleManifest;
+		}>;
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				knownSetSha256?: string | undefined;
@@ -65748,6 +66066,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				projectFilter?: string | null | undefined;
 				projectId?: string | null | undefined;
 				surface: {
 					kind: "cell";
@@ -65764,6 +66083,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					kind: "proposal";
 					proposalId: string;
+				} | {
+					cellId: string;
+					kind: "cell-version";
+					version: number;
 				};
 				withMyData?: boolean | undefined;
 				workspaceId?: string | null | undefined;
@@ -65775,7 +66098,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		context: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				id: string;
-				kind: "document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "view" | "workspace";
+				kind: "automation" | "automation_run" | "document" | "entity" | "playbook" | "playbook_run" | "profile" | "project" | "session" | "track" | "view" | "workspace";
 				locale?: string | undefined;
 				projectId?: string | undefined;
 				theme?: "dark" | "light" | undefined;
@@ -68214,15 +68537,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
-		ensureProfileBento: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				profileSlug: string;
-			};
-			meta: object;
-			output: {
-				viewId: string;
-			};
-		}>;
 		execute: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				filters?: unknown[] | undefined;
@@ -69948,6 +70262,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									recommended?: boolean | undefined;
 									value?: string | undefined;
 								}[];
+								presentation?: "recommendation" | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
@@ -70164,6 +70479,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										recommended?: boolean | undefined;
 										value?: string | undefined;
 									}[];
+									presentation?: "recommendation" | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
@@ -70371,6 +70687,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										recommended?: boolean | undefined;
 										value?: string | undefined;
 									}[];
+									presentation?: "recommendation" | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
@@ -71032,6 +71349,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				success: boolean;
+			};
+		}>;
+		setHealthIgnore: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clear?: boolean | undefined;
+				key: string;
+				reason?: string | undefined;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setIntelligenceService: import("@trpc/server").TRPCMutationProcedure<{

@@ -878,6 +878,30 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "approved_from",
     addedBy: "0482_widget_definition_version_drafts.sql",
   },
+  // What a connection may reach (0485): the connection mirror writes and
+  // pod admin's Sources reads the granted scopes; a missing column fails both.
+  {
+    table: "secrets",
+    column: "granted_scopes",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_source",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_read_at",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  // A run that could not run (0484): its turn's end reads the refusals made
+  // in its session; a missing column fails every run turn's end.
+  {
+    table: "access_refusals",
+    column: "last_session_id",
+    addedBy: "0484_access_refusal_session.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {
@@ -2481,6 +2505,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "settings",
     addedBy: "0478_installation_settings.sql",
   },
+  // Where a tool's data lives (0486). Absence means every installation read,
+  // request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "locations",
+    addedBy: "0486_installation_locations.sql",
+  },
 
   // Needs (0426) — the need vocabulary. Absence means every run whose tools
   // name a need, the space binding door and the needs read would throw
@@ -3246,6 +3277,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "renderer_bindings",
     column: "surface",
     addedBy: "0299_renderer_bindings_surface.sql",
+  },
+  // Renderer binding project scope (0487) — the column a project row is keyed
+  // on; the same migration adds the `project` enum value and the unique key.
+  {
+    table: "renderer_bindings",
+    column: "project_id",
+    addedBy: "0487_renderer_bindings_project_scope.sql",
   },
   // Calendar feed tokens (0255) — the store behind the personal ICS feed. New
   // table; checking the lookup hash confirms the migration ran. Without it the

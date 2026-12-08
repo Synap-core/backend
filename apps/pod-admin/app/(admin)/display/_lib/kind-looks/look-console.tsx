@@ -6,8 +6,17 @@
  * Real data: the kind's latest record drawn as every surface draws it, by
  * the one renderer resolution), and the inspector says which cell draws
  * each part and who chose it (What it draws), and which records it reaches
- * (Applies to). Changing a part happens in the inspector, step by step
- * (`ChangeLook`); resetting one is in the ⋯ menu, confirmed.
+ * (Applies to); each part's cell is a door to that cell's page. The one
+ * move, "Change its look…", opens the "Use it for…" sheet with this kind
+ * chosen (pick a part, then a cell): the same sheet a cell's page opens
+ * (`use-it-for.tsx`, design f1979d03). Resetting a part is in the ⋯ menu,
+ * confirmed.
+ *
+ * A part Synap's default draws is said as such (founder, 7 Dec 2026): the
+ * app draws it with its default look and pod admin cannot, with ONE action,
+ * Choose a cell (the inspector's Change, opened on that part). A part drawn
+ * by a cell made for a record has nothing to show without one: its invite
+ * is Show on real data. No "create a cell" door: pod admin has none.
  *
  * Not here yet: drawing a look on sample data (pod admin has no sample
  * records) and the history of a look's changes (no read of it exists).
@@ -16,12 +25,14 @@ import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useState } from "react";
 import { navHref } from "../../../../../lib/console-nav";
+import { useT } from "../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../lib/trpc";
 import { objectMark } from "../../../../_lib/object/kind-icon";
 import { objectPage } from "../../../../_lib/object/content/markdown-model";
 import { RenderedObject } from "../../../../_lib/object/content/rendered-object";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { ResourceRowError } from "../../../components/resource-row";
+import { CATALOGS } from "../copy";
 import { CellPreview } from "../console/cell-preview";
 import { IdentityMark } from "../console/cell-thumb";
 import {
@@ -29,22 +40,25 @@ import {
   InspectorSection,
   ObjectConsole,
   type ConsoleBack,
+  type ConsoleCanvasApi,
   type ConsoleMenuItem,
 } from "../console/object-console";
+import { PreviewState } from "../console/preview-state";
 import { consoleItemHref } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
-import { ChangeLook } from "./change-look";
 import { kindLooksT } from "./copy";
 import {
+  LOOK_PARTS,
   canResetFrom,
+  isDefaultPart,
   resetScopeOf,
-  type CellMetaLike,
   type KindLookRow,
   type LookPart,
   type LookSource,
   type PartLook,
 } from "./kind-looks-model";
 import { lookBadge } from "./look-badge";
+import { UseItForSheet, useItForTitle } from "./use-it-for";
 import { useLookStates, useLookWrite } from "./use-look-write";
 
 export type LookView = "preview" | "real";
@@ -52,19 +66,16 @@ export type LookView = "preview" | "real";
 export function LookConsole({
   row,
   back,
-  cells,
 }: {
   row: KindLookRow;
   back: ConsoleBack;
-  cells: {
-    data?: readonly CellMetaLike[];
-    isError: boolean;
-    isLoading: boolean;
-  };
 }) {
   const t = kindLooksT();
   const [view, setView] = useState<LookView>("preview");
-  const [changing, setChanging] = useState<LookPart | null>(null);
+  /** The sheet is open (on a part, when one was chosen from the canvas). */
+  const [changing, setChanging] = useState<{ part: LookPart | null } | null>(
+    null
+  );
   const [resetting, setResetting] = useState<{
     part: LookPart;
     source: LookSource;
@@ -110,7 +121,7 @@ export function LookConsole({
       p.name
     );
 
-  const canvas = (
+  const canvas = ({ openInspector }: ConsoleCanvasApi) => (
     <LookCanvas
       row={row}
       view={view}
@@ -120,6 +131,16 @@ export function LookConsole({
         refetch: () => void records.refetch(),
         latest,
       }}
+      onShowReal={() => setView("real")}
+      // Sent for review: the parts wait on the request, nothing to choose.
+      onChoose={
+        state?.kind === "proposed"
+          ? undefined
+          : (part) => {
+              openInspector("draws");
+              setChanging({ part });
+            }
+      }
     />
   );
 
@@ -134,6 +155,25 @@ export function LookConsole({
     ? objectPage("workspace", row.workspaceId)
     : null;
   const total = (records.data as { total?: number } | undefined)?.total;
+  const entry = {
+    from: "kind" as const,
+    kind: row,
+    part: changing?.part ?? null,
+  };
+  // The one move: change its look (not while a change waits for review).
+  const primary =
+    state?.kind === "proposed" || !look || look === "failed" ? null : (
+      <Button
+        size="sm"
+        radius="md"
+        color={changing ? "default" : "primary"}
+        variant={changing ? "flat" : "solid"}
+        aria-pressed={changing !== null}
+        onPress={() => setChanging(changing ? null : { part: null })}
+      >
+        {t("use.open.kind")}
+      </Button>
+    );
 
   return (
     <>
@@ -144,7 +184,24 @@ export function LookConsole({
         title={row.name}
         badge={lookBadge(row, state, t)}
         summary={t("section.hint")}
+        primary={primary}
         menu={menu}
+        sheet={
+          changing
+            ? {
+                title: useItForTitle(entry, t),
+                onClose: () => setChanging(null),
+                content: (
+                  <UseItForSheet
+                    // A part chosen from the canvas starts a fresh sheet.
+                    key={changing.part ?? "-"}
+                    entry={entry}
+                    onClose={() => setChanging(null)}
+                  />
+                ),
+              }
+            : null
+        }
         views={[
           { key: "preview", label: t("view.preview") },
           { key: "real", label: t("view.real") },
@@ -176,36 +233,16 @@ export function LookConsole({
                   {look && look !== "failed" ? (
                     <div className="flex flex-col gap-1">
                       {(["card", "detail"] as const).map((part) => (
-                        <div key={part} className="flex flex-col">
-                          <div className="flex items-center justify-between gap-2 py-1 text-[12.5px]">
-                            <span className="w-14 shrink-0 text-foreground/65">
-                              {partWord(part)}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-foreground">
-                              {cellLink(look[part])}
-                            </span>
-                            {state?.kind === "proposed" ? null : (
-                              <Button
-                                size="sm"
-                                radius="md"
-                                variant="flat"
-                                aria-expanded={changing === part}
-                                onPress={() =>
-                                  setChanging(changing === part ? null : part)
-                                }
-                              >
-                                {t("action.change")}
-                              </Button>
-                            )}
-                          </div>
-                          {changing === part && (
-                            <ChangeLook
-                              part={part}
-                              kind={row}
-                              cells={cells}
-                              onDone={() => setChanging(null)}
-                            />
-                          )}
+                        <div
+                          key={part}
+                          className="flex items-center justify-between gap-2 py-1 text-[12.5px]"
+                        >
+                          <span className="w-14 shrink-0 text-foreground/65">
+                            {partWord(part)}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-right text-foreground">
+                            {cellLink(look[part])}
+                          </span>
                         </div>
                       ))}
                       {state?.kind === "proposed" && (
@@ -349,9 +386,15 @@ export function LookCanvas({
   row,
   view,
   records,
+  onShowReal,
+  onChoose,
 }: {
   row: KindLookRow;
   view: LookView;
+  /** A cell made for a record: show it on the kind's latest record. */
+  onShowReal?: () => void;
+  /** A part Synap's default draws: choose a cell for it. */
+  onChoose?: (part: LookPart) => void;
   records: {
     isLoading: boolean;
     isError: boolean;
@@ -364,6 +407,7 @@ export function LookCanvas({
   };
 }) {
   const t = kindLooksT();
+  const shell = useT(CATALOGS);
   const { Icon, color } = objectMark(row.slug);
   const look = row.look;
   const latest = records.latest;
@@ -374,68 +418,145 @@ export function LookCanvas({
   ) : look === "failed" ? (
     <p className="text-[12.5px] text-status-down">{t("row.failed")}</p>
   ) : view === "preview" ? (
+    <LookPreview
+      look={look}
+      Icon={Icon}
+      color={color}
+      partWord={partWord}
+      onShowReal={onShowReal}
+      onChoose={onChoose}
+    />
+  ) : records.isLoading ? (
+    <div className="h-40 shimmer-pulse rounded-xl bg-foreground/[0.04]" />
+  ) : records.isError ? (
+    <PreviewState
+      kind="failed"
+      Icon={Icon}
+      title={t("real.failed")}
+      onRetry={records.refetch}
+    />
+  ) : !latest ? (
+    <PreviewState
+      kind="empty"
+      Icon={Icon}
+      color={color}
+      title={shell("state.empty.title")}
+      body={t("real.none", { kind: row.name })}
+    />
+  ) : (
     <div className="mx-auto flex max-w-xl flex-col gap-5">
-      {(["card", "detail"] as const).map((part) => (
+      {(["entity-card", "entity-detail"] as const).map((slot) => {
+        // Pod admin draws a module cell or an HTML page cell; a chosen cell
+        // it cannot draw (no source, a page too large to run) is named,
+        // never passed off as Synap's default look.
+        const part = slot === "entity-card" ? look.card : look.detail;
+        return (
+          <figure key={slot} className="flex flex-col gap-2">
+            <figcaption className="text-center text-[12px] text-foreground/65">
+              {partWord(slot === "entity-card" ? "card" : "detail")}
+            </figcaption>
+            <RenderedObject
+              subject={{
+                kind: "entity",
+                slot,
+                entityId: latest.id,
+                profileSlug: row.slug,
+              }}
+              workspaceId={latest.workspaceId ?? null}
+              title={latest.title?.trim() || t("real.untitled")}
+              fallback={
+                <div className="h-28">
+                  <IdentityMark
+                    Icon={Icon}
+                    color={color}
+                    label={
+                      part.cellKey
+                        ? t("preview.appDraws", { name: part.name })
+                        : t("preview.default")
+                    }
+                  />
+                </div>
+              }
+            />
+          </figure>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The look's Preview: each part a cell draws, as its own page draws it, and
+ * the parts Synap's default draws said ONCE, with Choose a cell.
+ */
+function LookPreview({
+  look,
+  Icon,
+  color,
+  partWord,
+  onShowReal,
+  onChoose,
+}: {
+  look: { card: PartLook; detail: PartLook };
+  Icon: ReturnType<typeof objectMark>["Icon"];
+  color?: string;
+  partWord: (part: LookPart) => string;
+  onShowReal?: () => void;
+  onChoose?: (part: LookPart) => void;
+}) {
+  const t = kindLooksT();
+  const shell = useT(CATALOGS);
+  const defaults = LOOK_PARTS.filter((p) => isDefaultPart(look[p]));
+  const drawn = LOOK_PARTS.filter((p) => !isDefaultPart(look[p]));
+  return (
+    <div className="mx-auto flex max-w-xl flex-col gap-5">
+      {drawn.map((part) => (
         <figure key={part} className="flex flex-col gap-2">
           <figcaption className="text-center text-[12px] text-foreground/65">
-            {t("preview.part", {
-              part: partWord(part),
-              name: look[part].name,
-            })}
+            {t("preview.part", { part: partWord(part), name: look[part].name })}
           </figcaption>
           {look[part].cellKey ? (
             <CellPreview
               cellKey={look[part].cellKey!}
               title={look[part].name}
+              invite={
+                onShowReal
+                  ? { label: shell("action.showReal"), onPress: onShowReal }
+                  : null
+              }
             />
           ) : (
-            <div className="h-28">
-              <IdentityMark
-                Icon={Icon}
-                color={color}
-                label={t("preview.default")}
-              />
-            </div>
+            // A renderer that is not a cell (a view, an app's own): the app
+            // draws it.
+            <PreviewState
+              kind="app"
+              Icon={Icon}
+              color={color}
+              title={shell("state.app.title")}
+              body={shell("state.app.body")}
+            />
           )}
         </figure>
       ))}
-    </div>
-  ) : records.isLoading ? (
-    <div className="h-40 shimmer-pulse rounded-xl bg-foreground/[0.04]" />
-  ) : records.isError ? (
-    <ResourceRowError message={t("real.failed")} onRetry={records.refetch} />
-  ) : !latest ? (
-    <p className="py-10 text-center text-[12.5px] text-foreground/65">
-      {t("real.none", { kind: row.name })}
-    </p>
-  ) : (
-    <div className="mx-auto flex max-w-xl flex-col gap-5">
-      {(["entity-card", "entity-detail"] as const).map((slot) => (
-        <figure key={slot} className="flex flex-col gap-2">
-          <figcaption className="text-center text-[12px] text-foreground/65">
-            {partWord(slot === "entity-card" ? "card" : "detail")}
-          </figcaption>
-          <RenderedObject
-            subject={{
-              kind: "entity",
-              slot,
-              entityId: latest.id,
-              profileSlug: row.slug,
-            }}
-            workspaceId={latest.workspaceId ?? null}
-            title={latest.title?.trim() || t("real.untitled")}
-            fallback={
-              <div className="h-28">
-                <IdentityMark
-                  Icon={Icon}
-                  color={color}
-                  label={t("preview.default")}
-                />
-              </div>
-            }
-          />
-        </figure>
-      ))}
+      {defaults.length > 0 && (
+        <PreviewState
+          kind="app"
+          Icon={Icon}
+          color={color}
+          title={t("default.title")}
+          body={t("default.body", {
+            parts: defaults.length === 2 ? "both" : defaults[0]!,
+          })}
+          action={
+            onChoose
+              ? {
+                  label: t("default.choose"),
+                  onPress: () => onChoose(defaults[0]!),
+                }
+              : null
+          }
+        />
+      )}
     </div>
   );
 }

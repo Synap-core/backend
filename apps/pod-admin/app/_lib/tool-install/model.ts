@@ -14,9 +14,14 @@
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import {
+  DURATION_UNIT_SECONDS,
   folderPathProblem,
+  SIZE_UNIT_BYTES,
+  settingFormField,
+  type DurationUnit,
   type SettingField,
   type SettingsDeclaration,
+  type SizeUnit,
 } from "@synap-core/types/capability-manifest";
 
 type Installations = inferRouterOutputs<AppRouter>["installations"];
@@ -25,6 +30,9 @@ export type InstallationRow = Installations["list"][number];
 export type RequestAnswer = Installations["request"];
 export type InstallConsent = ToolPlacement["consent"];
 export type ComputerChoice = ToolPlacement["computers"][number];
+export type LocationTarget = NonNullable<
+  ToolPlacement["locationTargets"]
+>[number];
 export type SettingsProblem = { key: string | null; message: string };
 
 // ── What each setting is drawn as ───────────────────────────────────────────
@@ -43,25 +51,91 @@ export type FieldControl =
   /** A list of choices the computer lists once installed: typed, one per line. */
   | "typedChoiceList"
   /** A list of small objects (rows of sub-fields). */
-  | "objectList";
+  | "objectList"
+  /** A number of bytes, typed in its unit (`settingUnit`). */
+  | "size"
+  /** A number of seconds, typed in its unit (`settingUnit`). */
+  | "duration"
+  /** One of the person's computers and a folder on it. */
+  | "computerFolder";
 
-/** What one declared setting is drawn as. Every `SettingField["type"]` maps. */
+/**
+ * What one declared setting is drawn as, from the ONE mapping onto the
+ * shared form vocabulary (`settingFormField`, `@synap-core/types`): pod
+ * admin only picks its HeroUI control for each form type (the form lane
+ * replaces these controls with the shared renderer). Exhaustive: a form type
+ * this switch does not draw fails the build (`never`).
+ */
 export function fieldControl(field: SettingField): FieldControl {
-  switch (field.type) {
+  const form = settingFormField(field);
+  if (!form) return "objectList";
+  const fromComputer = !!form.constraints?.choicesFrom;
+  switch (form.type) {
     case "text":
-      return "text";
+      return field.type === "folder" ? "folder" : "text";
     case "number":
       return "number";
     case "boolean":
       return "switch";
-    case "folder":
-      return "folder";
-    case "choice":
-      return field.choicesFrom ? "typedChoice" : "choice";
-    case "list":
-      if (field.items?.type === "object") return "objectList";
-      return field.choicesFrom ? "typedChoiceList" : "choiceList";
+    case "enum":
+    case "app":
+      if (form.constraints?.multiple)
+        return fromComputer ? "typedChoiceList" : "choiceList";
+      return fromComputer ? "typedChoice" : "choice";
+    case "tags":
+      return fromComputer ? "typedChoiceList" : "choiceList";
+    case "size":
+      return "size";
+    case "duration":
+      return "duration";
+    case "computer-folder":
+      return "computerFolder";
+    case "date":
+    case "status":
+    case "priority":
+    case "person":
+    case "url":
+    case "email":
+    case "phone":
+    case "currency":
+    case "rating":
+    case "entity-link":
+    case "richtext":
+    case "secret":
+      // No setting maps to these (`settingsToFormSpec`): typed as text.
+      return "text";
+    default: {
+      const never: never = form.type;
+      throw new Error(`fieldControl: no control for ${String(never)}`);
+    }
   }
+}
+
+/** The unit a size or a duration is typed in (the shared mapping's), else null. */
+export function settingUnit(field: SettingField): string | null {
+  return settingFormField(field)?.constraints?.unit ?? null;
+}
+
+/** One unit of a size or a duration, in its base (bytes, seconds). */
+function unitFactor(field: SettingField): number {
+  const unit = settingUnit(field);
+  if (field.type === "size") return SIZE_UNIT_BYTES[unit as SizeUnit] ?? 1;
+  if (field.type === "duration")
+    return DURATION_UNIT_SECONDS[unit as DurationUnit] ?? 1;
+  return 1;
+}
+
+/** A location as the form holds it: a computer and a folder, each possibly blank. */
+export interface ComputerFolderDraft {
+  computerId: string;
+  path: string;
+}
+
+/** Is this draft a location's? */
+export function isComputerFolderDraft(
+  v: DraftValue | undefined
+): v is ComputerFolderDraft {
+  return !!v && typeof v === "object" && !Array.isArray(v) && "path" in v;
 }
 
 /**
@@ -87,12 +161,27 @@ export function choicesNote(
  * rows (each sub-field as text or boolean).
  */
 export type DraftValue =
-  string | boolean | string[] | Array<Record<string, string | boolean>>;
+  | string
+  | boolean
+  | string[]
+  | Array<Record<string, string | boolean>>
+  | ComputerFolderDraft;
 export type Draft = Record<string, DraftValue>;
 
 function asDraft(field: SettingField, value: unknown): DraftValue {
   const control = fieldControl(field);
   if (control === "switch") return value === true;
+  if (control === "computerFolder") {
+    const v = (value ?? {}) as Partial<ComputerFolderDraft>;
+    return {
+      computerId: typeof v.computerId === "string" ? v.computerId : "",
+      path: typeof v.path === "string" ? v.path : "",
+    };
+  }
+  if (control === "size" || control === "duration")
+    return typeof value === "number"
+      ? String(+(value / unitFactor(field)).toFixed(3))
+      : "";
   if (control === "choiceList")
     return Array.isArray(value) ? value.map(String) : [];
   if (control === "typedChoiceList")
@@ -170,6 +259,19 @@ function wireValue(
       return typeof value === "string" && value.trim() === ""
         ? undefined
         : numberOf(String(value));
+    case "size":
+    case "duration": {
+      // Typed in its unit, sent in its base (bytes, seconds), whole.
+      if (typeof value !== "string" || value.trim() === "") return undefined;
+      const n = numberOf(value);
+      return typeof n === "number" ? Math.round(n * unitFactor(field)) : n;
+    }
+    case "computerFolder":
+      return isComputerFolderDraft(value) &&
+        value.computerId !== "" &&
+        value.path.trim() !== ""
+        ? { computerId: value.computerId, path: value.path.trim() }
+        : undefined;
     case "choiceList":
       return Array.isArray(value) && value.length > 0 ? value : undefined;
     case "typedChoiceList": {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  changeInViewOf,
   changedParts,
   decidesOnObject,
   oldestFirst,
@@ -110,5 +111,36 @@ describe("whether the object page decides it (F5)", () => {
     expect(
       decidesOnObject({ mode: "plain", toolRun: false, stoppedOnTwins: true })
     ).toBe(false);
+  });
+});
+
+describe("which object view draws a waiting change inside it", () => {
+  const ask = (over: Partial<Parameters<typeof changeInViewOf>[0]> = {}) =>
+    changeInViewOf({
+      place: "object",
+      status: "pending",
+      documentEdit: false,
+      htmlPage: false,
+      entityChange: false,
+      ...over,
+    });
+
+  it("a text document's edit: the document's view; an entity's change: its view", () => {
+    expect(ask({ documentEdit: true })).toBe("document");
+    expect(ask({ entityChange: true })).toBe("entity");
+  });
+
+  it("a stored HTML page's rewrite keeps its own frame, never the text view", () => {
+    expect(ask({ documentEdit: true, htmlPage: true })).toBeNull();
+  });
+
+  it("only waiting, only on the object's own page", () => {
+    for (const status of ["approved", "rejected", "approval_failed"])
+      expect(ask({ documentEdit: true, status })).toBeNull();
+    expect(ask({ entityChange: true, place: "request" })).toBeNull();
+  });
+
+  it("anything else stays the request's own body", () => {
+    expect(ask()).toBeNull();
   });
 });

@@ -2,7 +2,10 @@
 
 /**
  * Display › Looks: how each kind of record is drawn, as a gallery of the
- * kinds, a page of 24 at a time (like Cells and Pages): each tile a small
+ * kinds with a look of their OWN (founder, 7 Dec 2026: a look that is only
+ * Synap's default shows nothing), a page of 24 at a time (like Cells and
+ * Pages); the kinds Synap's default draws are ONE quiet line under it, which
+ * unfolds into their names (each a door to its look). Each tile a small
  * render of the cell that draws its card (or its mark: Synap's default
  * look, a look drawn by the app, a read that failed, each in its own words),
  * the kind's own icon and colour, its name (the door to the look's own page,
@@ -10,12 +13,13 @@
  * "Card: … · Detail: …". An old address `?open=<slug>` lands on that page.
  *
  * Reads and filters: `use-kind-looks.ts` (one hook with the item page's
- * sibling menu). The section's second filter is "Chosen by" (`?chosen=`),
- * beside the frame's Space chip.
+ * sibling menu). The section's second filter is "Chosen by" (`?chosen=`:
+ * you, a space, the pod), beside the frame's Space chip.
  */
 import { Button } from "@heroui/react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useId, useState, type ReactNode } from "react";
 import { navHref, navLabel } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { objectMark } from "../../../../_lib/object/kind-icon";
@@ -37,7 +41,7 @@ import { consoleItemHref } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
 import { kindLooksT } from "./copy";
 import {
-  CHOSEN_BY_ORDER,
+  LOOK_FILTER_CHOOSERS,
   type ChosenBy,
   type KindLookRow,
 } from "./kind-looks-model";
@@ -77,8 +81,11 @@ function KindLooksInner() {
           : t("chosen.builtIn");
 
   // A filter that shrank the list below this page starts it over.
-  const start = offset < looks.shown.length ? offset : 0;
-  const page = looks.shown.slice(start, start + PAGE_SIZE);
+  const listed = looks.listed;
+  const start = offset < listed.length ? offset : 0;
+  const page = listed.slice(start, start + PAGE_SIZE);
+  // Which kinds have a look of their own is known once every look is read.
+  const reading = looks.profiles.isLoading || looks.pending.length > 0;
 
   return (
     <>
@@ -87,7 +94,7 @@ function KindLooksInner() {
           label={t("filter.chosenBy")}
           param={CHOSEN_PARAM}
           value={looks.chosenBy}
-          options={CHOSEN_BY_ORDER.map((c) => ({
+          options={LOOK_FILTER_CHOOSERS.map((c) => ({
             id: c,
             label: chosenLabel(c),
             count: looks.rows.filter((r) => r.chosenBy === c).length,
@@ -98,8 +105,8 @@ function KindLooksInner() {
         variant="flat"
         title={shell("section.looks")}
         hint={t("section.hint")}
-        count={looks.profiles.isSuccess ? looks.shown.length : null}
-        loading={looks.profiles.isLoading}
+        count={looks.profiles.isSuccess && !reading ? listed.length : null}
+        loading={reading && !looks.profiles.isError}
         isError={looks.profiles.isError}
         onRetry={() => void looks.profiles.refetch()}
         errorMessage={t("list.failed")}
@@ -116,33 +123,50 @@ function KindLooksInner() {
                 {navLabel("kinds")}
               </Link>
             </span>
-          ) : (
+          ) : looks.shown.length === 0 || looks.anyListed ? (
             <NoMatch place="kinds" message={t("list.noMatch")} />
+          ) : (
+            // Every kind shown uses Synap's default: the line below lists them.
+            <span>{t("list.noneChosen")}</span>
           )
         }
         pagination={{
           kind: "offset",
           offset: start,
           limit: PAGE_SIZE,
-          total: looks.shown.length,
+          total: listed.length,
           onOffsetChange: setOffset,
         }}
         footer={
-          looks.anyPageFailed ? (
-            <p
-              role="status"
-              className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
-            >
-              <span>{t("list.looksFailed")}</span>
-              <Button
-                size="sm"
-                variant="light"
-                radius="md"
-                onPress={looks.retryPages}
-              >
-                {t("list.retry")}
-              </Button>
-            </p>
+          looks.anyPageFailed || (!reading && looks.defaults.length > 0) ? (
+            <>
+              {looks.anyPageFailed && (
+                <p
+                  role="status"
+                  className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
+                >
+                  <span>{t("list.looksFailed")}</span>
+                  <Button
+                    size="sm"
+                    variant="light"
+                    radius="md"
+                    onPress={looks.retryPages}
+                  >
+                    {t("list.retry")}
+                  </Button>
+                </p>
+              )}
+              {!reading && looks.defaults.length > 0 && (
+                <DefaultLooksLine
+                  // Re-seeded when the list empties or fills: open when it
+                  // is all the section holds.
+                  key={listed.length === 0 ? "alone" : "under"}
+                  rows={looks.defaults}
+                  filters={filters}
+                  open={listed.length === 0}
+                />
+              )}
+            </>
           ) : undefined
         }
       >
@@ -181,6 +205,58 @@ function KindLooksInner() {
         </ThumbFrames>
       </ListCard>
     </>
+  );
+}
+
+/**
+ * The kinds Synap's default draws, as ONE quiet line ("12 kinds use Synap's
+ * default look") that unfolds into their names, each a door to its look's
+ * page, where a cell is chosen for it. Open from the start when no kind has
+ * a look of its own (the line is then all the section holds).
+ */
+function DefaultLooksLine({
+  rows,
+  filters,
+  open: startOpen,
+}: {
+  rows: readonly KindLookRow[];
+  filters: Record<string, string>;
+  open: boolean;
+}) {
+  const t = kindLooksT();
+  const [open, setOpen] = useState(startOpen);
+  const id = useId();
+  return (
+    <div className="mt-3 border-t border-foreground/[0.06] pt-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className={`flex items-center gap-1.5 rounded-sm py-1 text-left text-[12.5px] text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`}
+      >
+        <ChevronRight
+          aria-hidden
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+        />
+        {t("defaults.line", { n: rows.length })}
+      </button>
+      {/* Drawn only when open: a `hidden` list with `flex` stays shown. */}
+      {open && (
+        <ul id={id} className="flex flex-wrap gap-x-4 gap-y-1 pb-1 pl-5 pt-1">
+          {rows.map((row) => (
+            <li key={row.slug}>
+              <Link
+                href={consoleItemHref("kinds", row.slug, filters)}
+                className={`rounded-sm text-[12.5px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+              >
+                {row.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -226,7 +302,7 @@ function LookThumb({ row }: { row: KindLookRow }) {
       label={
         card.source === "default" || card.source === null
           ? t("state.default")
-          : shell("preview.none")
+          : shell("state.app.title")
       }
       title={row.name}
     />
@@ -257,9 +333,7 @@ function LookItemInner({ slug }: { slug: string }) {
   };
   const row = looks.rows.find((r) => r.slug === slug);
   if (row) {
-    return (
-      <LookConsole key={row.slug} row={row} back={back} cells={looks.cells} />
-    );
+    return <LookConsole key={row.slug} row={row} back={back} />;
   }
   if (looks.profiles.isLoading) return <PageSkeleton />;
   return (

@@ -57,7 +57,12 @@ describe("renderer slot/scope enum parity", () => {
       "card",
       "dashboard",
     ]);
-    expect([...RENDERER_SCOPES]).toEqual(["workspace", "pod", "user"]);
+    expect([...RENDERER_SCOPES]).toEqual([
+      "workspace",
+      "pod",
+      "user",
+      "project",
+    ]);
   });
 
   it("the Hub setRenderer route derives both enums instead of listing members", () => {

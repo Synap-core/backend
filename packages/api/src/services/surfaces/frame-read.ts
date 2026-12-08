@@ -83,6 +83,29 @@
  *      ignore the flag. The proposal is loaded ONCE per read, projected to
  *      the fields the door and the visibility rule read (never its payload,
  *      which holds the cell's source).
+ *  11. A CELL VERSION (`{kind: "cell-version", cellId, version}`, cell map
+ *      96e557eb slice C3): one kept version of a cell (`cell-versions.ts`:
+ *      a draft, the live one or a superseded one), previewed. NO HOST USES
+ *      IT YET (7 Dec 2026): the pod admin cell page will. It is a REVIEW
+ *      surface, the same rule as a proposal (10): it declares what THAT
+ *      version declares (`definition.reads`; none declared, or `[]`: it
+ *      reads nothing), never what the live cell declares; it reads in the
+ *      cell's own space (a pod-wide cell in the host's lens), which the
+ *      CALLER must read (403 `FRAME_SPACE_FORBIDDEN`); sample data unless
+ *      `withMyData: true`. Who sees it: whoever may read the cell's space
+ *      (any person for a pod-wide cell), as the `cells.versions.get` door
+ *      (`cell-version-lifecycle.ts`). Every hidden case (no such cell, no
+ *      such version, a cell of a space the person cannot read, a draft
+ *      included) is the same 404, nothing logged. One projected read: the
+ *      cell's space and the version's `reads`, never its source.
+ *  12. THE OPT-IN IS A PERSON'S (founder, 7 Dec 2026): on a review surface
+ *      (10, 11), `withMyData: true` from an agent caller (an agent key, the
+ *      Intelligence Service's key, an acting agent) or from a key handed to
+ *      another app (a non-CLI integration key, as `rejectAgentReviewer`) is
+ *      refused (403 `FRAME_READ_PERSON_ONLY`, logged refused): code nobody
+ *      approved never reads a person's data on an agent's say-so. A
+ *      person's own session (tRPC) or own key (a PAT, the CLI) may opt in.
+ *      Principled default, named so it can be overridden.
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -103,6 +126,7 @@ import {
   and,
   drizzleSql,
   eq,
+  getActingAgentUserId,
   getRequestGrant,
   isNull,
   or,
@@ -115,9 +139,11 @@ import {
   ProposalStatus,
   views,
   widgetDefinitions,
+  widgetDefinitionVersions,
 } from "@synap/database/schema";
 import {
   BOARD_FRAME_READS,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
@@ -128,7 +154,8 @@ import {
   type CellBridgeDeclaredReads,
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
-import { canRead, type Principal } from "../../access/door.js";
+import { canRead, userPrincipal, type Principal } from "../../access/door.js";
+import { isAgentCaller } from "../library/agent-door.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import { assertLoadedProposalVisibleTo } from "../../utils/proposal-visibility.js";
@@ -151,7 +178,8 @@ export type FrameSurface =
   | { kind: "document"; id: string }
   | { kind: "draft"; draftId: string }
   | { kind: "board"; documentId: string }
-  | { kind: "proposal"; proposalId: string };
+  | { kind: "proposal"; proposalId: string }
+  | { kind: "cell-version"; cellId: string; version: number };
 
 export const FRAME_SURFACE_KINDS = [
   "cell",
@@ -159,10 +187,17 @@ export const FRAME_SURFACE_KINDS = [
   "draft",
   "board",
   "proposal",
+  "cell-version",
 ] as const;
 
 /** Another person's draft: refused, whatever it asks. */
 export const FRAME_DRAFT_NOT_YOURS = "FRAME_DRAFT_NOT_YOURS" as const;
+
+/**
+ * `withMyData: true` on a review surface from a caller that is not a person
+ * (an agent, or a key handed to another app): refused (12).
+ */
+export const FRAME_READ_PERSON_ONLY = "FRAME_READ_PERSON_ONLY" as const;
 
 /**
  * A proposal surface read without the viewer's "Run with my data" opt-in
@@ -171,6 +206,23 @@ export const FRAME_DRAFT_NOT_YOURS = "FRAME_DRAFT_NOT_YOURS" as const;
  */
 export const FRAME_READ_REVIEW_SAMPLE_ONLY =
   "FRAME_READ_REVIEW_SAMPLE_ONLY" as const;
+
+/**
+ * A project filter the door will not answer (400): on a surface that is not a
+ * cell in a space, given with a project lens, or on an op that is a set of
+ * the space's records the pod cannot narrow to the project
+ * (`CELL_BRIDGE_PROJECT_FILTER_OPS`). Never the whole space dressed as the
+ * project's.
+ */
+export const FRAME_PROJECT_FILTER_UNSUPPORTED =
+  "FRAME_PROJECT_FILTER_UNSUPPORTED" as const;
+
+/**
+ * A project the caller sees, filtered into a space it is neither homed in nor
+ * used by (403). A project the caller cannot see is `FRAME_SPACE_FORBIDDEN`
+ * instead, the same answer as a project that does not exist.
+ */
+export const FRAME_PROJECT_NOT_IN_SPACE = "FRAME_PROJECT_NOT_IN_SPACE" as const;
 
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
@@ -205,7 +257,14 @@ function surfaceBudgetKey(surface: FrameSurface): string {
       return `board:${surface.documentId}`;
     case "proposal":
       return `proposal:${surface.proposalId}`;
+    case "cell-version":
+      return `cell-version:${cellVersionKey(surface.cellId, surface.version)}`;
   }
+}
+
+/** A kept version's key in the log and the budget: `<cellId>@<version>`. */
+function cellVersionKey(cellId: string, version: number): string {
+  return `${cellId}@${version}`;
 }
 
 /** A refusal of the door, with the HTTP status Hub REST answers. */
@@ -217,7 +276,10 @@ export class FrameReadError extends Error {
       | typeof FRAME_DRAFT_NOT_YOURS
       | typeof FRAME_READ_RATE_LIMITED
       | typeof FRAME_READ_REVIEW_SAMPLE_ONLY
+      | typeof FRAME_READ_PERSON_ONLY
       | "FRAME_READ_UNKNOWN_OP"
+      | typeof FRAME_PROJECT_FILTER_UNSUPPORTED
+      | typeof FRAME_PROJECT_NOT_IN_SPACE
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
     message: string
@@ -240,6 +302,12 @@ interface LoadedSurface {
    * list (it reads nothing) and logged `declared: false`.
    */
   logDeclared?: boolean;
+  /**
+   * Set on a candidate run in review (a proposal, a kept cell version), and
+   * only by `reviewSurface`: how its refusals name it. Sample data unless a
+   * person opted in (`withMyData`).
+   */
+  reviewNoun?: ReviewCandidate["noun"];
 }
 
 /** A cell type as the catalog stores it (what the door and inspect read). */
@@ -378,10 +446,10 @@ async function loadBoardSurface(
  * so only `data.data.reads` and `data.sourceId` leave the database, and the
  * visibility rule judges the row already loaded instead of loading it again.
  */
-async function loadProposalSurface(
+async function loadProposalCandidate(
   userId: string,
   proposalId: string
-): Promise<(LoadedSurface & { proposalSpace: string | null }) | null> {
+): Promise<ReviewCandidate | null> {
   const [row] = await db
     .select({
       targetType: proposals.targetType,
@@ -419,15 +487,123 @@ async function loadProposalSurface(
     }
     throw err;
   }
-  const declared = storedDeclaredReads(row.reads);
   return {
     key: proposalId,
-    workspaceId: row.workspaceId ?? null,
-    proposalSpace: row.workspaceId ?? null,
-    // Declares nothing: checked against nothing, so every read is refused.
+    space: row.workspaceId ?? null,
+    reads: row.reads,
+    noun: "proposed cell",
+  };
+}
+
+/**
+ * A kept VERSION of a cell, for its preview (11): version `version` of the
+ * cell row `cellId`, when the person may read the cell (its space's readers;
+ * any person for a pod-wide cell: the rule of `cells.versions.get`). Anything
+ * else (no such cell or version, a space the person cannot read) is null
+ * (404), the same for a draft, the live version or a superseded one. It
+ * declares what THAT version keeps in `definition.reads`.
+ *
+ * ONE read, projected: the cell's space and the version's `reads`, never the
+ * definition's source (up to 2 MB), on every read of a preview frame.
+ */
+async function loadCellVersionCandidate(
+  userId: string,
+  cellId: string,
+  version: number
+): Promise<ReviewCandidate | null> {
+  const [row] = await db
+    .select({
+      workspaceId: widgetDefinitions.workspaceId,
+      reads:
+        drizzleSql<unknown>`${widgetDefinitionVersions.definition} -> 'reads'`.mapWith(
+          widgetDefinitionVersions.definition
+        ),
+    })
+    .from(widgetDefinitionVersions)
+    .innerJoin(
+      widgetDefinitions,
+      eq(widgetDefinitions.id, widgetDefinitionVersions.widgetDefinitionId)
+    )
+    .where(
+      and(
+        eq(widgetDefinitionVersions.widgetDefinitionId, cellId),
+        eq(widgetDefinitionVersions.version, version)
+      )
+    )
+    .limit(1);
+  if (!row) return null;
+  if (
+    row.workspaceId &&
+    !(await canRead(userPrincipal(userId), { workspace: row.workspaceId }))
+  ) {
+    return null;
+  }
+  return {
+    key: cellVersionKey(cellId, version),
+    space: row.workspaceId ?? null,
+    reads: row.reads,
+    noun: "cell version",
+  };
+}
+
+/** A candidate run in review, as its loader found it. */
+interface ReviewCandidate {
+  key: string;
+  /** Its own space; null = pod-wide (it reads in the host's lens). */
+  space: string | null;
+  /** Its declared reads as stored (null/absent = declares nothing). */
+  reads: unknown;
+  /** How the refusals name it. */
+  noun: "proposed cell" | "cell version";
+}
+
+/**
+ * THE review rule, shared by a proposal (10) and a cell version (11): the
+ * candidate reads in its own space (a pod-wide one in the host's lens), which
+ * the CALLER must read (the key's binding and grant: 403
+ * `FRAME_SPACE_FORBIDDEN`), and declares what it declares: nothing declared
+ * reads nothing (checked against `[]`, logged `declared: false`), never
+ * "everything the viewer can". Sample data and the person-only opt-in are
+ * judged in `frameRead` on the `reviewNoun` mark.
+ */
+async function reviewSurface(
+  principal: Principal,
+  candidate: ReviewCandidate,
+  hostLens: string | null
+): Promise<LoadedSurface> {
+  const lens = candidate.space ?? hostLens;
+  if (!(await callerReadsLens(principal, lens))) {
+    throw new FrameReadError(
+      403,
+      "FRAME_SPACE_FORBIDDEN",
+      `This ${candidate.noun} is in a space this caller cannot read.`
+    );
+  }
+  const declared = storedDeclaredReads(candidate.reads);
+  return {
+    key: candidate.key,
+    workspaceId: lens,
     declared: declared ?? [],
     logDeclared: declared !== null,
+    reviewNoun: candidate.noun,
   };
+}
+
+/**
+ * May this caller opt into real data on a review surface (12)? A person's
+ * own session or own key: yes. An agent caller (its key, the Intelligence
+ * Service's, an acting agent) or a key handed to another app: no.
+ */
+function personMayOptIn(ctx: {
+  agentUserId?: string | null;
+  keyType?: string | null;
+  keyHandedToApp?: boolean;
+}): boolean {
+  return (
+    !isAgentCaller(ctx) &&
+    !getActingAgentUserId() &&
+    ctx.keyHandedToApp !== true
+  );
 }
 
 /**
@@ -607,7 +783,14 @@ function frameParamsHash(params: Record<string, unknown>): string {
  * space). Throws `FrameReadError` for a refusal; a failed read throws as is.
  */
 export async function frameRead(
-  ctx: Context,
+  ctx: Context & {
+    /**
+     * Set by the Hub REST door: the calling key was handed to another app
+     * (a non-CLI integration key, `isNonCliIntegrationKey`). It may not opt
+     * a review surface into real data (12).
+     */
+    keyHandedToApp?: boolean;
+  },
   input: {
     surface: FrameSurface;
     op: string;
@@ -616,8 +799,15 @@ export async function frameRead(
     /** The host's project lens (a cell or a draft on a project). */
     projectId?: string | null;
     /**
-     * A proposal surface only: the viewer chose "Run with my data" (only
-     * `true` counts). Without it a review frame reads no real row.
+     * The host's project FILTER (frame contract 16): this space, only what
+     * is filed in this project. A cell with a space only; never with
+     * `projectId`.
+     */
+    projectFilter?: string | null;
+    /**
+     * A review surface only (a proposal, a cell version): the viewer chose
+     * "Run with my data" (only `true` counts, and only from a person). Without
+     * it a review frame reads no real row.
      */
     withMyData?: boolean;
   }
@@ -653,6 +843,27 @@ export async function frameRead(
     keyWorkspaceId: ctx.keyWorkspaceId,
   });
 
+  // The project filter (frame contract 16): a cell in a space, alone, on an op
+  // the pod can narrow. Judged by shape here; the project itself below, after
+  // the space (so a refusal never tells a project exists).
+  const projectFilter = input.projectFilter ?? null;
+  if (projectFilter) {
+    if (input.surface.kind !== "cell" || !input.workspaceId) {
+      throw new FrameReadError(
+        400,
+        FRAME_PROJECT_FILTER_UNSUPPORTED,
+        "A project filter is for a cell drawn in a space."
+      );
+    }
+    if (input.projectId) {
+      throw new FrameReadError(
+        400,
+        FRAME_PROJECT_FILTER_UNSUPPORTED,
+        "A project filter and a project lens cannot be given together."
+      );
+    }
+  }
+
   let surface: LoadedSurface | null;
   let notYours = false;
   /** The project's spaces the caller reads, for a project-lensed space op. */
@@ -680,25 +891,23 @@ export async function frameRead(
         "This board is in a space this caller cannot read."
       );
     }
-  } else if (input.surface.kind === "proposal") {
-    const proposed = await loadProposalSurface(
-      userId,
-      input.surface.proposalId
-    );
-    if (proposed) {
-      // A candidate reads in its proposal's own space; a pod-wide one in the
-      // host's lens, as a cell. Either way the CALLER must read it.
-      const lens = proposed.proposalSpace ?? input.workspaceId ?? null;
-      if (!(await callerReadsLens(principal, lens))) {
-        throw new FrameReadError(
-          403,
-          "FRAME_SPACE_FORBIDDEN",
-          "This proposal is in a space this caller cannot read."
-        );
-      }
-      proposed.workspaceId = lens;
-    }
-    surface = proposed;
+  } else if (
+    input.surface.kind === "proposal" ||
+    input.surface.kind === "cell-version"
+  ) {
+    // A candidate in review: a proposed cell, or a kept version of a cell.
+    // Hidden from the person: null (404); then the one review rule.
+    const candidate =
+      input.surface.kind === "proposal"
+        ? await loadProposalCandidate(userId, input.surface.proposalId)
+        : await loadCellVersionCandidate(
+            userId,
+            input.surface.cellId,
+            input.surface.version
+          );
+    surface = candidate
+      ? await reviewSurface(principal, candidate, input.workspaceId ?? null)
+      : null;
   } else {
     // A cell or a draft reads in the host's lens, which the caller must read.
     const lens = input.workspaceId ?? null;
@@ -721,6 +930,36 @@ export async function frameRead(
         );
       }
     }
+    // A project filter: the project must be visible to the caller (the same
+    // 403 as a project that does not exist) and homed in or used by THIS
+    // space (`listProjectSpaceIds`, narrowed to the spaces the caller reads),
+    // so a key bound to space A cannot filter space B. Then the op: one that
+    // is a set of records the pod cannot narrow is refused, never answered
+    // for the whole space.
+    if (projectFilter) {
+      const spaces = await callerProjectSpaces(principal, projectFilter);
+      if (!spaces) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You cannot read this project."
+        );
+      }
+      if (!lens || !spaces.ids.includes(lens)) {
+        throw new FrameReadError(
+          403,
+          FRAME_PROJECT_NOT_IN_SPACE,
+          "This project is neither homed in nor used by this space."
+        );
+      }
+      if (CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "refused") {
+        throw new FrameReadError(
+          400,
+          FRAME_PROJECT_FILTER_UNSUPPORTED,
+          `Project filter not supported for "${op}".`
+        );
+      }
+    }
     if (input.surface.kind === "cell") {
       surface = await loadCellSurface(input.surface.typeKey, lens);
     } else {
@@ -733,26 +972,31 @@ export async function frameRead(
     throw new FrameReadError(
       404,
       "FRAME_SURFACE_NOT_FOUND",
-      "Nothing to read for: this cell, page, board or proposal was not found."
+      "Nothing to read for: this cell, page, board, proposal or cell version was not found."
     );
   }
 
   const declared = surface.logDeclared ?? surface.declared !== null;
   const inDeclaration =
     surface.declared === null || isReadDeclared(surface.declared, op, params);
-  // A review frame reads sample data unless the viewer opted in (B1).
-  const sampleOnly =
-    input.surface.kind === "proposal" && input.withMyData !== true;
-  const allowed = !notYours && inDeclaration && !sampleOnly;
+  // A review frame reads sample data unless the viewer opted in (B1), and
+  // only a person may opt in (12).
+  const reviewNoun = surface.reviewNoun;
+  const optedIn = reviewNoun !== undefined && input.withMyData === true;
+  const notAPerson = optedIn && !personMayOptIn(ctx);
+  const sampleOnly = reviewNoun !== undefined && !optedIn;
+  const allowed = !notYours && inDeclaration && !sampleOnly && !notAPerson;
 
   // Logged before anything is answered: a refused read is a fact too.
   // A read across a project names the project and how many spaces it reads.
   await db.insert(frameReadLog).values({
     userId,
     workspaceId: surface.workspaceId,
+    // A project filter is logged in the same column (its `spacesRead` stays
+    // null: one space, narrowed, not read across the project).
     projectId:
       input.surface.kind === "cell" || input.surface.kind === "draft"
-        ? (input.projectId ?? null)
+        ? (input.projectId ?? projectFilter)
         : null,
     spacesRead: projectSpaces
       ? Math.min(projectSpaces.ids.length, CELL_BRIDGE_PROJECT_MAX_SPACES)
@@ -760,7 +1004,9 @@ export async function frameRead(
     surfaceKind: input.surface.kind,
     surfaceKey: surface.key,
     op,
-    paramsHash: frameParamsHash(params),
+    paramsHash: frameParamsHash(
+      projectFilter ? { ...params, "~projectFilter": projectFilter } : params
+    ),
     allowed,
     declared,
   });
@@ -772,20 +1018,27 @@ export async function frameRead(
       "This draft is another person's, so the pod refuses its reads."
     );
   }
+  if (notAPerson) {
+    throw new FrameReadError(
+      403,
+      FRAME_READ_PERSON_ONLY,
+      `Only a person, signed in or with their own key, may run this ${reviewNoun} with their data: an agent or an app's key reads sample data only ("${op}" refused).`
+    );
+  }
   if (inDeclaration && sampleOnly) {
     throw new FrameReadError(
       403,
       FRAME_READ_REVIEW_SAMPLE_ONLY,
-      `This proposed cell runs on sample data until you choose to run it with your data ("${op}" refused).`
+      `This ${reviewNoun} runs on sample data until you choose to run it with your data ("${op}" refused).`
     );
   }
   if (!allowed) {
     throw new FrameReadError(
       403,
       FRAME_READ_UNDECLARED,
-      input.surface.kind === "proposal" && !declared
-        ? `This proposed cell declares no reads, so in review it reads nothing ("${op}" refused).`
-        : `This ${input.surface.kind === "document" ? "page" : input.surface.kind} does not declare the read "${op}" with these params, so the pod refuses it.`
+      reviewNoun && !declared
+        ? `This ${reviewNoun} declares no reads, so in review it reads nothing ("${op}" refused).`
+        : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
   if (projectSpaces && input.projectId) {
@@ -796,5 +1049,5 @@ export async function frameRead(
       projectSpaces.names
     );
   }
-  return runFrameReadOp(ctx, op, params, surface.workspaceId);
+  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter);
 }

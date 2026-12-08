@@ -25,6 +25,7 @@ import {
 } from "./frame-scripts.js";
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
+import { CELL_FRAME_HOTKEY_SCRIPT } from "./frame-hotkeys.js";
 import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.js";
 import { kitLayersImportedBy } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
@@ -280,6 +281,12 @@ export interface CellModuleFrameInput {
   hostModules: CellFrameModuleInputs;
   /** The project's brand CSS (`SurfaceContext.brand.css`), written after the host's tokens. */
   brandCss?: string | null;
+  /**
+   * Hand the command bar's chord (⌘K / Ctrl+K) to the host (`synap:hotkey`,
+   * `frame-hotkeys.ts`). Off by default: only a host that opens its bar on
+   * the message may ask for this.
+   */
+  hotkeys?: boolean;
 }
 
 /**
@@ -385,7 +392,7 @@ body {
 }
 </style>
 <script>${CELL_FRAME_CHANNEL_SCRIPT}</script>
-<script type="application/json" id="synap-frame-modules">${JSON.stringify(modulePayload)}</script>
+${input.hotkeys ? `<script>${CELL_FRAME_HOTKEY_SCRIPT}</script>\n` : ""}<script type="application/json" id="synap-frame-modules">${JSON.stringify(modulePayload)}</script>
 <script>${FRAME_BLOB_URLS_SCRIPT}</script>
 <script>${FRAME_IMPORT_MAP_SCRIPT}</script>
 <script>

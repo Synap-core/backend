@@ -48,10 +48,13 @@ import {
   moveEntitiesDoor,
   renameWorkspaceDoor,
   setStartPageDoor,
+  setHealthIgnoreDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
   requireScope,
   readReasoning,
   rejectMissingWriteWorkspace,
@@ -579,7 +582,7 @@ export const workspaceHandlers = {
       icon: args.icon,
       usedWorkspaceIds: args.usedWorkspaceIds,
     });
-    return ok(result);
+    return ok(withNextSurface(result, NEXT_SURFACE.createProject));
   },
   synap_get_project: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
@@ -965,6 +968,28 @@ export const workspaceHandlers = {
       await setStartPageDoor(opsActor(ctx), {
         workspaceId,
         primarySurface,
+        reasoning: readReasoning(args),
+      })
+    );
+  },
+  /**
+   * Record or remove a space health ignore. One door:
+   * `workspacesRouter.setHealthIgnore` (the browser's tRPC route).
+   */
+  synap_ignore_health_finding: async (ctx) => {
+    const { toolName, args, apiKeyScopes } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const { workspaceId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!workspaceId) {
+      return ok({ error: "workspaceId is required" });
+    }
+    return ok(
+      await setHealthIgnoreDoor(opsActor(ctx), {
+        workspaceId,
+        key: args.key,
+        ...(args.reason !== undefined ? { reason: args.reason } : {}),
+        ...(args.clear === true ? { clear: true } : {}),
         reasoning: readReasoning(args),
       })
     );

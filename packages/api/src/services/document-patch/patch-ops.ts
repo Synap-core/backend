@@ -635,13 +635,47 @@ export function renderDocumentPatch(
     markdown = applyOp(markdown, op, writer, now, replacedSections);
   }
 
+  enforcePatchFloors(content, markdown, {
+    isMachine: writer.isMachine,
+    allowRemovingEmbeds: options.allowRemovingEmbeds,
+  });
+
+  return {
+    markdown,
+    previews: previewPatch(content, markdown),
+    replacedSections,
+    aiSectionsBefore: before.sections
+      .filter((s) => sectionOwner(s) === "ai")
+      .map((s) => ({
+        id: s.id,
+        refresher: s.attributes[REFRESHER_SECTION_ATTRIBUTE] ?? null,
+      })),
+  };
+}
+
+/**
+ * The floors every content change by the patch door is held to, judged on the
+ * text BEFORE and the text AFTER (so no op order, and no merge, can slip past
+ * them): a machine writer leaves every human-owned section byte for byte and
+ * mints none; no embed disappears unless removing it is the point; what was
+ * locatable stays locatable. `renderDocumentPatch` runs them on its result,
+ * and an approval that merges a draft with what was written since runs them
+ * again on the merged text against the document as it is now
+ * (`draft-merge.ts`): a section the person took over since is theirs.
+ */
+export function enforcePatchFloors(
+  content: string,
+  markdown: string,
+  floors: { isMachine: boolean; allowRemovingEmbeds?: boolean }
+): void {
+  const before = parseSections(content);
   const after = parseSections(markdown);
   // A patch may not break what was locatable before it.
   if (!before.unterminatedId && before.duplicateIds.length === 0) {
     refuseUnlocatable(after, "after");
   }
 
-  if (writer.isMachine) {
+  if (floors.isMachine) {
     const humanBefore = sectionBlocks(content, before).filter(
       (b) => b.owner === "human"
     );
@@ -667,7 +701,7 @@ export function renderDocumentPatch(
     }
   }
 
-  if (!options.allowRemovingEmbeds) {
+  if (!floors.allowRemovingEmbeds) {
     const removed = removedEmbeds(content, markdown);
     if (removed.length > 0) {
       throw new TRPCError({
@@ -676,18 +710,6 @@ export function renderDocumentPatch(
       });
     }
   }
-
-  return {
-    markdown,
-    previews: previewPatch(content, markdown),
-    replacedSections,
-    aiSectionsBefore: before.sections
-      .filter((s) => sectionOwner(s) === "ai")
-      .map((s) => ({
-        id: s.id,
-        refresher: s.attributes[REFRESHER_SECTION_ATTRIBUTE] ?? null,
-      })),
-  };
 }
 
 // ─── The name ────────────────────────────────────────────────────────────────

@@ -889,13 +889,50 @@ export function registerWorkspaceExecutors(): void {
           });
         }
 
+        // The workspace's home binding (canonical) and its `primarySurface`
+        // mirror, the same write as the direct door (`workspace-start-page.ts`).
+        const { applyWorkspaceStartPage } =
+          await import("../../../services/workspace-start-page.js");
+        await applyWorkspaceStartPage({
+          workspaceId: targetWorkspaceId,
+          primarySurface: parsedSurface.data,
+          userId,
+          sourceProposalId: input.proposalId,
+        });
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
+      // `workspaces.setHealthIgnore` — record or remove one space health
+      // ignore. Re-read through the SAME normalizer as the procedure (the key
+      // grammar, the required trimmed reason), then the ONE atomic writer.
+      if (inner.operation === "set_health_ignore") {
+        const { normalizeHealthIgnore } =
+          await import("../../../services/space-contract/space-health.js");
+        const ignore = normalizeHealthIgnore({
+          key: typeof inner.key === "string" ? inner.key : "",
+          // `reason: null` is a removal (the procedure files it that way).
+          ...(typeof inner.reason === "string"
+            ? { reason: inner.reason }
+            : inner.reason === null
+              ? { clear: true }
+              : {}),
+        });
+        if ("refusal" in ignore) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Health ignore proposal is invalid: ${ignore.refusal}`,
+          });
+        }
         const { getDb, eventRepository, WorkspaceRepository } =
           await import("@synap/database");
         const dbConn = await getDb();
         const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-        await workspaceRepo.setPrimarySurface(
+        await workspaceRepo.setHealthIgnore(
           targetWorkspaceId,
-          parsedSurface.data,
+          ignore.key,
+          ignore.reason,
           userId
         );
 

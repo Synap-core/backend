@@ -1,6 +1,7 @@
 /**
  * An open look's canvas (Display console): Preview draws each part's cell
- * as its own page does, or Synap's default mark; Real data draws the kind's
+ * as its own page does, and says ONCE that Synap's default draws the other
+ * parts in the app, with Choose a cell (founder, 7 Dec 2026); Real data draws the kind's
  * latest record as its card and its detail, through the one renderer
  * resolution, and ONLY on that view (the content-renderer tripwire lists
  * this file as a frame site on that condition). No record, and a failed
@@ -8,6 +9,7 @@
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -15,18 +17,25 @@ vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 vi.mock("../../../../_lib/object/content/rendered-object", () => ({
   RenderedObject: (p: {
     subject: { slot: string; entityId: string; profileSlug: string };
+    fallback?: ReactNode;
   }) => (
-    <p
-      data-rendered={p.subject.slot}
-      data-entity={p.subject.entityId}
-      data-kind={p.subject.profileSlug}
-    />
+    <div>
+      <p
+        data-rendered={p.subject.slot}
+        data-entity={p.subject.entityId}
+        data-kind={p.subject.profileSlug}
+      />
+      <div data-fallback={p.subject.slot}>{p.fallback}</div>
+    </div>
   ),
 }));
 vi.mock("../console/cell-preview", () => ({
-  CellPreview: (p: { cellKey: string }) => <p data-preview={p.cellKey} />,
+  CellPreview: (p: { cellKey: string; invite?: { label: string } | null }) => (
+    <p data-preview={p.cellKey} data-invite={p.invite?.label ?? ""} />
+  ),
 }));
 
+import { en as shell } from "../copy";
 import { en } from "./copy";
 import type { KindLookRow, PartLook } from "./kind-looks-model";
 import { LookCanvas } from "./look-console";
@@ -58,15 +67,49 @@ const records = (
 });
 
 describe("an open look's canvas", () => {
-  it("Preview draws each part's cell, or Synap's default mark, and no record", () => {
+  it("Preview draws each part's cell, says Synap's default once, and no record", () => {
     const out = renderToStaticMarkup(
-      <LookCanvas row={ROW} view="preview" records={records()} />
+      <LookCanvas
+        row={ROW}
+        view="preview"
+        records={records()}
+        onShowReal={() => {}}
+        onChoose={() => {}}
+      />
     );
     expect(out.match(/data-preview="[^"]+"/g)).toEqual([
       'data-preview="generated:account-kpi"',
     ]);
-    expect(out).toContain(en["preview.default"]);
+    // A cell made for a record invites to Real data.
+    expect(out).toContain(`data-invite="${shell["action.showReal"]}"`);
+    // The default part: drawn by the app, with ONE action.
+    expect(out).toContain('data-preview-state="app"');
+    expect(out).toContain(en["default.title"]);
+    expect(out).toContain(en["default.choose"]);
+    expect(out.match(new RegExp(en["default.choose"], "g"))).toHaveLength(1);
     expect(out).not.toContain("data-rendered");
+  });
+
+  it("says both parts once when the whole look is Synap's default", () => {
+    const def = {
+      name: "Synap default",
+      source: "default" as const,
+      chosenBy: "builtIn" as const,
+      cellKey: "__entity-block",
+    };
+    const out = renderToStaticMarkup(
+      <LookCanvas
+        row={{ ...ROW, look: { card: def, detail: def }, chosenBy: "builtIn" }}
+        view="preview"
+        records={records()}
+      />
+    );
+    // Never the built-in cell run as if pod admin could draw it.
+    expect(out).not.toContain('data-preview="');
+    expect(out.match(/data-preview-state="app"/g)).toHaveLength(1);
+    expect(out).toContain("card and its detail");
+    // No way to choose here (a request is waiting): no button.
+    expect(out).not.toContain(en["default.choose"]);
   });
 
   it("Real data draws the latest record as its card and its detail", () => {
@@ -82,11 +125,26 @@ describe("an open look's canvas", () => {
     expect(out).not.toContain("data-preview");
   });
 
+  it("names a chosen cell pod admin cannot draw; only an unchosen part says Synap's default", () => {
+    const out = renderToStaticMarkup(
+      <LookCanvas row={ROW} view="real" records={records()} />
+    );
+    const card = out
+      .split('data-fallback="entity-card"')[1]!
+      .split("data-fallback=")[0]!;
+    const detail = out.split('data-fallback="entity-detail"')[1]!;
+    expect(card).toContain("Drawn by Account KPI card in the Synap app.");
+    expect(card).not.toContain(en["preview.default"]);
+    expect(detail).toContain(en["preview.default"]);
+  });
+
   it("says a kind with no record, and a failed read, never one as the other", () => {
     const none = renderToStaticMarkup(
       <LookCanvas row={ROW} view="real" records={records({ latest: null })} />
     );
     expect(none).toContain(en["real.none"].replace("{kind}", "Account"));
+    expect(none).toContain('data-preview-state="empty"');
+    expect(none).toContain(shell["state.empty.title"]);
     expect(none).not.toContain("data-rendered");
     const failed = renderToStaticMarkup(
       <LookCanvas
@@ -96,6 +154,7 @@ describe("an open look's canvas", () => {
       />
     );
     expect(failed).toContain(en["real.failed"]);
+    expect(failed).toContain('data-preview-state="failed"');
     expect(failed).not.toContain(en["real.none"].replace("{kind}", "Account"));
   });
 

@@ -48,7 +48,10 @@
  *   7. Tokens, when a host hands them in (the `tokens` option of
  *      `wrapHtmlForFrame`, built by `frameTokensCss`): the host's `--synap-*`
  *      values in the reader's theme, as the frame's first style; then the
- *      project's brand (the `brand` option, `frameTokensWithBrand`).
+ *      project's brand (the `brand` option, `frameTokensWithBrand`). A page
+ *      that draws with the tokens also gets the themed base
+ *      (`CELL_FRAME_THEMED_BASE`: the reader's surface, text colour and body
+ *      font, at zero specificity so the author's own styles win).
  *   8. Context, when the host gives it (`window.synap.context()`,
  *      `surface-context.ts`, contract v3): the anchor, its space, project and
  *      goal, the host's filters, the brand, the locale and the theme. Plain
@@ -88,6 +91,7 @@ export {
   CELL_BRIDGE_LIST_PARAMS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_READ_OP_NAMES,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_SPACE_READ_OPS,
@@ -102,6 +106,14 @@ export {
   automationsListAnswer,
   automationRunsAnswer,
   automationTriggerSummary,
+  automationGetAnswer,
+  automationRunAnswer,
+  playbookGetAnswer,
+  capabilityGetAnswer,
+  AUTOMATION_FRAME_MAX_NODES,
+  AUTOMATION_FRAME_MAX_EDGES,
+  AUTOMATION_FRAME_RECENT_RUNS,
+  type AutomationRunFrameRow,
   playbooksListAnswer,
   surfacesOfAnswer,
   connectionsListAnswer,
@@ -119,6 +131,7 @@ export {
   type CellBridgeBatchAnswer,
   type CellBridgeBatchItem,
   type CellBridgeProjectAnswer,
+  type CellBridgeProjectFilterMode,
   type CellBridgeProjectSpaceAnswer,
   type ConnectionsListAnswer,
   type ConnectionsListParts,
@@ -147,6 +160,29 @@ export {
   type CellBridgeDeclaredWrite,
   type CellBridgeDeclaredWrites,
 } from "./declared-reads.js";
+export {
+  DATA_MAP_MAX_NODES,
+  ENGINE_MAP_MAX_EDGES,
+  ENGINE_MAP_MAX_PER_TYPE,
+  ENGINE_MAP_MAX_TOOLS,
+  KINDS_MAP_MAX_KINDS,
+  KINDS_MAP_MAX_LINKS,
+  dataMapAnswer,
+  engineMapAnswer,
+  kindsMapAnswer,
+  type DataMapAnswer,
+  type DataMapEdge,
+  type DataMapNode,
+  type EngineMapAnswer,
+  type EngineMapEdge,
+  type EngineMapNode,
+  type EngineMapNodeType,
+  type EngineMapParts,
+  type KindsMapAnswer,
+  type KindsMapKind,
+  type KindsMapLink,
+  type KindsMapParts,
+} from "./graph-maps.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   CELL_BRIDGE_WRITE_REFUSED,
@@ -159,15 +195,26 @@ export {
   CELL_FRAME_CSP_DIRECTIVES,
   CELL_FRAME_MAX_BYTES,
   CELL_FRAME_SANDBOX,
+  CELL_FRAME_THEMED_BASE,
   FRAME_TOKEN_PREFIX,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
   cellFrameHeadBlock,
   frameTokensCss,
+  frameUsesTokens,
   htmlByteLength,
   wrapHtmlForFrame,
   type CellFrameOptions,
 } from "./frame.js";
+export {
+  FRAME_TOKEN_GUESSES,
+  FRAME_TOKEN_NAMES,
+  MAX_UNKNOWN_FRAME_TOKENS,
+  isFrameTokenName,
+  nearestFrameToken,
+  unknownFrameTokens,
+  type UnknownFrameToken,
+} from "./frame-token-names.js";
 export {
   CELL_FRAME_LINK_DOOR,
   FRAME_NAVIGATE_TYPE,
@@ -193,6 +240,17 @@ export {
   type FrameModuleAnswer,
   type FrameModuleRequest,
 } from "./frame-modules.js";
+export {
+  CELL_FRAME_HOTKEY_SCRIPT,
+  FRAME_HOTKEY_COMMAND_BAR,
+  FRAME_HOTKEY_TYPE,
+  FRAME_HOTKEYS,
+  isCommandBarChord,
+  parseFrameHotkey,
+  type FrameHotkey,
+  type FrameHotkeyMessage,
+  type HotkeyEventLike,
+} from "./frame-hotkeys.js";
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,

@@ -256,6 +256,7 @@ export function FilterRow({
   tabs,
   primary,
   className = "mb-4",
+  wrap = false,
 }: {
   search?: ReactNode;
   filters?: ReactNode;
@@ -263,10 +264,19 @@ export function FilterRow({
   primary?: ReactNode;
   /** Spacing around the row; a list's filter row sits `mb-4` above it. */
   className?: string;
+  /**
+   * Wrap onto a second line instead of scrolling sideways: for a narrow
+   * column (a side panel), where a scrolled-away chip is a hidden one.
+   */
+  wrap?: boolean;
 }) {
   return (
     <div className={className}>
-      <div className="-mx-0.5 -my-1 flex items-center gap-2 overflow-x-auto px-0.5 py-1">
+      <div
+        className={`-mx-0.5 -my-1 flex items-center gap-2 px-0.5 py-1 ${
+          wrap ? "flex-wrap" : "overflow-x-auto"
+        }`}
+      >
         {search && (
           <div className="min-w-[10rem] max-w-md flex-1">{search}</div>
         )}

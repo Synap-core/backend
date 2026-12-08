@@ -23,7 +23,11 @@ import {
   decodeStructureProgressFrame,
   type StructureProgressEvent,
 } from "@synap-core/types/capture";
-import { isDelegationHeaders } from "@synap/database/is-delegation";
+import {
+  IS_DELEGATION_HEADER,
+  isDelegationHeaders,
+  mintIsDelegationToken,
+} from "@synap/database/is-delegation";
 import type { AgentTurnOverrides } from "@synap/database";
 
 import { iterateISChatStream, iterateSSEDataFrames } from "./is-chat-stream.js";
@@ -135,6 +139,14 @@ export interface IntelligenceHubRequest {
   sourceMessageId?: string;
   /** Per-human AI agent user ID — used for proposal attribution in hub-protocol tool calls */
   agentUserId?: string;
+  /**
+   * An app started this turn (the Hub app turn door, `ctx.appTurn`): its
+   * delegation is marked `ceiling_required`, so the hub bounds the turn by the
+   * person's Synap AI ceiling alone, and a delegation that cannot be signed
+   * THROWS (the turn is refused) instead of sending none, which would let the
+   * IS fall back to its stored key. Never sent in the request body.
+   */
+  ceilingRequired?: boolean;
   // Data Pod credentials for Hub Protocol access
   dataPodUrl?: string;
   dataPodApiKey?: string;
@@ -638,18 +650,27 @@ export class IntelligenceHubClient {
    * D4: the per-turn delegation the IS sends back on every hub call of this
    * turn — `sub` = the operator the caller resolved (`request.userId`, the
    * TurnPrincipal), `aud` = this service. Minted once per call (a retry
-   * re-sends the same turn); `{}` when this pod cannot sign yet.
+   * re-sends the same turn); `{}` when this pod cannot sign yet. An app's turn
+   * (`ceilingRequired`) is marked so and never goes unsigned: it throws.
    */
   private turnDelegationHeaders(
     request: IntelligenceHubRequest
   ): Record<string, string> {
-    return isDelegationHeaders({
+    const grant = {
       isUrl: this.baseUrl,
       operatorUserId: request.userId,
       agentUserId: request.agentUserId,
       channelId: request.threadId,
       runId: request.requestId,
-    });
+    };
+    return request.ceilingRequired
+      ? {
+          [IS_DELEGATION_HEADER]: mintIsDelegationToken({
+            ...grant,
+            ceilingRequired: true,
+          }),
+        }
+      : isDelegationHeaders(grant);
   }
 
   /**
@@ -802,6 +823,9 @@ export class IntelligenceHubClient {
       );
     }
 
+    // Before the fetch: an app turn whose delegation cannot be signed is
+    // refused here, never counted as an unreachable IS.
+    const delegation = this.turnDelegationHeaders(request);
     let response: Response;
     try {
       response = await fetchWithTimeout(
@@ -812,7 +836,7 @@ export class IntelligenceHubClient {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
             "X-API-Key": this.apiKey,
-            ...this.turnDelegationHeaders(request),
+            ...delegation,
             ...(request.requestId ? { "X-Request-Id": request.requestId } : {}),
             ...(request.billingChannel
               ? { "X-Synap-Channel": request.billingChannel }

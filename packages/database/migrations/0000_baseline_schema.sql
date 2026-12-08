@@ -863,6 +863,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "documents_upload_storage_key_unique"
 CREATE INDEX IF NOT EXISTS "documents_library_items_idx"
   ON "documents" ("user_id", "created_at" DESC, "id")
   WHERE "deleted_at" IS NULL AND "metadata" ? 'importItem';
+-- The one door for outside media's bytes ledger (mirrors 0483).
+CREATE INDEX IF NOT EXISTS "documents_user_held_media_sha256_idx"
+  ON "documents" ("user_id", (("metadata" #>> '{heldMedia,sha256}')))
+  WHERE "deleted_at" IS NULL;
 
 CREATE TABLE IF NOT EXISTS "document_versions" (
   "id"          uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -3060,6 +3064,9 @@ CREATE TABLE IF NOT EXISTS "secrets" (
   "connection_state"       text,
   "auth_fail_count"        integer NOT NULL DEFAULT 0,
   "last_auth_error_at"     timestamp with time zone,
+  "granted_scopes"         text[],
+  "scopes_source"          text,
+  "scopes_read_at"         timestamp with time zone,
   "deleted_at"             timestamp with time zone,
   "deleted_by"             text,
   "created_at"             timestamp with time zone NOT NULL DEFAULT now(),
@@ -3125,6 +3132,10 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "is_pod_wide"   boolean NOT NULL 
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "connection_state"   text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_fail_count"    integer NOT NULL DEFAULT 0;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "last_auth_error_at" timestamp with time zone;
+-- What a connection may reach (0485): the scopes its provider granted.
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "granted_scopes" text[];
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_source"  text;
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_read_at" timestamp with time zone;
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide") WHERE "is_default" AND "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_capability" ON "secrets" ("capability_id") WHERE "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_context" ON "secrets" ("context_type", "context_id");
@@ -5213,7 +5224,7 @@ CREATE INDEX IF NOT EXISTS "idx_playbooks_scope" ON "playbooks" ("scope");
 -- with NO writer, so resolution is byte-identical until a later wave adds the
 -- write doors. Full rationale in migrations/0243_renderer_bindings.sql.
 DO $$ BEGIN
-  CREATE TYPE renderer_binding_scope AS ENUM ('user', 'workspace', 'pod');
+  CREATE TYPE renderer_binding_scope AS ENUM ('user', 'workspace', 'pod', 'project');  -- 0487: project
 EXCEPTION WHEN duplicate_object THEN null;
 END $$;
 
@@ -5222,6 +5233,9 @@ CREATE TABLE IF NOT EXISTS "renderer_bindings" (
   "scope_kind"          renderer_binding_scope NOT NULL,
   "user_id"             text,
   "workspace_id"        uuid REFERENCES "workspaces"("id") ON DELETE CASCADE,
+  -- 0487: set when scope_kind = 'project'. Plain column here: `projects` is
+  -- created by 0151, not this baseline, so its FK is added by 0487 only.
+  "project_id"          uuid,
   "subject_kind"        text NOT NULL,   -- entity: the profile slug; else the object-nav kind
   "subject_id"          text,            -- NULL = the whole kind
   "content_kind"        text NOT NULL,   -- entity-detail | entity-card | entity-profile | collection
@@ -5238,6 +5252,7 @@ DO $$ BEGIN
     CHECK (
       (scope_kind = 'user'      AND user_id IS NOT NULL) OR
       (scope_kind = 'workspace' AND workspace_id IS NOT NULL) OR
+      (scope_kind::text = 'project' AND project_id IS NOT NULL) OR
       (scope_kind = 'pod')
     );
 EXCEPTION WHEN duplicate_object THEN null;
@@ -5248,6 +5263,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "renderer_bindings_active_unique"
     "scope_kind",
     coalesce("user_id", ''),
     coalesce("workspace_id"::text, ''),
+    coalesce("project_id"::text, ''),
     "subject_kind",
     coalesce("subject_id", ''),
     "content_kind",
@@ -5261,6 +5277,10 @@ CREATE INDEX IF NOT EXISTS "renderer_bindings_subject_idx"
 
 CREATE INDEX IF NOT EXISTS "renderer_bindings_source_proposal_idx"
   ON "renderer_bindings" ("source_proposal_id");
+
+CREATE INDEX IF NOT EXISTS "renderer_bindings_project_idx"
+  ON "renderer_bindings" ("project_id")
+  WHERE "project_id" IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- Calendar feed tokens (0255)
@@ -6476,6 +6496,7 @@ CREATE INDEX IF NOT EXISTS "idx_installations_capability"
 -- 0478: what the person entered for this tool on this computer, checked
 -- against the manifest's settings declaration; `{}` when it declares none.
 ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "settings" jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "locations" jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS "installation_bindings" (
   "id"                     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -6623,6 +6644,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_lifecycle_per_installat
 
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_user_queued"
   ON "host_jobs" ("user_id", "queued_at" DESC);
+
+-- A person's relay files and a computer's folder checks (0486).
+CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"
+  ON "host_jobs" ("user_id", "queued_at")
+  WHERE ("spec" ->> 'relayFile') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "idx_host_jobs_builtin"
+  ON "host_jobs" ("machine_user_id", "finished_at")
+  WHERE ("spec" ->> 'builtin') IS NOT NULL;
 
 -- intent_defaults (0409): retired by 0426 (no code declares it); dropped by a
 -- later contract-step migration once 0426 has shipped (forward-only).
@@ -6784,6 +6814,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "access_refusals_key_set_uidx"
   ON "access_refusals" ("api_key_id", "permissions_key");
 CREATE INDEX IF NOT EXISTS "access_refusals_user_seen_idx"
   ON "access_refusals" ("user_id", "last_seen_at");
+-- 0484: the session the latest refusal was made in (a run reads its own).
+ALTER TABLE "access_refusals" ADD COLUMN IF NOT EXISTS "last_session_id" uuid;
+CREATE INDEX IF NOT EXISTS "access_refusals_session_idx"
+  ON "access_refusals" ("last_session_id") WHERE "last_session_id" IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS "access_requests" (
   "id"                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),

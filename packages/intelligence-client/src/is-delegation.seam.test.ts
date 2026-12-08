@@ -94,6 +94,75 @@ describe("pod→IS requests carry the turn's delegation", () => {
     });
   });
 
+  it("an app's turn (ceilingRequired): the delegation is marked ceiling_required, and the flag never rides in the body", async () => {
+    let headers: Record<string, string> = {};
+    let body = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async (
+          _url: unknown,
+          init?: { headers?: Record<string, string>; body?: string }
+        ) => {
+          headers = init?.headers ?? {};
+          body = init?.body ?? "";
+          throw new Error("stop after capture");
+        }
+      )
+    );
+    const stream = new IntelligenceHubClient(IS, "key").sendMessageStream({
+      query: "hi",
+      threadId: "channel-3",
+      userId: "person-1",
+      agentUserId: "synap-ai-1",
+      ceilingRequired: true,
+    } as never);
+    await expect(stream.next()).rejects.toThrow();
+    expect(await delegationOf(headers)).toMatchObject({
+      operatorUserId: "person-1",
+      agentUserId: "synap-ai-1",
+      ceilingRequired: true,
+    });
+    expect(body).toContain('"query":"hi"');
+    expect(body).not.toContain("ceilingRequired");
+  });
+
+  it("an app's turn that cannot be signed is refused before the IS is called (no stored-key fallback)", async () => {
+    process.env.SYNAP_POD_IDENTITY_KEY_FILE = path.join(dir, "missing.pem");
+    const fetchSpy = vi.fn(async () => new Response("data: {}\n\n"));
+    vi.stubGlobal("fetch", fetchSpy);
+    const stream = new IntelligenceHubClient(
+      "http://is-unsigned.local",
+      "key"
+    ).sendMessageStream({
+      query: "hi",
+      threadId: "channel-4",
+      userId: "person-1",
+      agentUserId: "synap-ai-1",
+      ceilingRequired: true,
+    } as never);
+    await expect(stream.next()).rejects.toThrow();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("a person's turn on a pod that cannot sign still goes out unsigned (the transition fallback)", async () => {
+    process.env.SYNAP_POD_IDENTITY_KEY_FILE = path.join(dir, "missing.pem");
+    const fetchSpy = vi.fn(async () => {
+      throw new Error("stop after capture");
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    const stream = new IntelligenceHubClient(
+      "http://is-fallback.local",
+      "key"
+    ).sendMessageStream({
+      query: "hi",
+      threadId: "channel-5",
+      userId: "person-1",
+    } as never);
+    await expect(stream.next()).rejects.toThrow();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("headless chat turn (a2ai)", async () => {
     const sent = captureHeaders();
     await expect(

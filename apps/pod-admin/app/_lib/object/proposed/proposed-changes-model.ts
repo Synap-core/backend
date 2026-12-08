@@ -173,3 +173,41 @@ export function openedChange(
     ? { kind: "waiting", id: changeId }
     : { kind: "decided", id: changeId };
 }
+
+/**
+ * Which object VIEW draws a waiting change INSIDE it (founder, 7 Dec 2026:
+ * "the link to an update is a link to the view with, inside of it, the
+ * update"; audit abacf276 slices S3 and S5). On the object's own page, a
+ * change of that object the page's body can carry is drawn there, in the
+ * body's place: the object as the change would leave it, its marks where they
+ * apply, the decision bar on the page. No request around it.
+ *
+ *   document  a text document's edit (Markdown, plain text): the document
+ *             itself, inserted and removed text marked where it applies
+ *             (`InlineDocument` over the live body, the one placing of
+ *             `place-regions.ts`). A stored HTML page's whole-page rewrite is
+ *             not this: its page runs in its own frame (`HtmlPagesPanel`).
+ *   entity    one entity's fields changed, or its status moved: its detail,
+ *             drawn by its kind's detail cell when that cell declared the
+ *             `proposed` input (frame contract v9), else the shared field
+ *             layer (the object reading, `ProposedObject`).
+ *   null      everything else (a decided request, a failed approval, a
+ *             capture, a session, a create, an action outside): the
+ *             request's own body on the object, as before.
+ */
+export type ChangeInView = "document" | "entity";
+
+export function changeInViewOf(args: {
+  place: "request" | "object";
+  status: string;
+  /** A document's text edit (`documentChanges` read regions from it). */
+  documentEdit: boolean;
+  /** That edit replaces a stored HTML page whole (`htmlReplaceCandidate`). */
+  htmlPage: boolean;
+  /** One existing entity's change or move, drawn as that entity. */
+  entityChange: boolean;
+}): ChangeInView | null {
+  if (args.place !== "object" || args.status !== "pending") return null;
+  if (args.documentEdit) return args.htmlPage ? null : "document";
+  return args.entityChange ? "entity" : null;
+}

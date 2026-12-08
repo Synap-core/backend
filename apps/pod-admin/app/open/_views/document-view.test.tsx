@@ -34,7 +34,7 @@ vi.mock("../../../lib/trpc", () => ({
           refetch: () => {},
         }),
       },
-      hostModules: { useQuery: () => loading() },
+      hostModuleManifest: { useQuery: () => loading() },
     },
     profiles: { getEffectiveRenderers: { useQuery: () => loading() } },
     // The editor cell's source: still loading (the frame is not run here).

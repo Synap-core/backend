@@ -18,10 +18,18 @@
  */
 
 import {
+  AUTOMATION_FRAME_RECENT_RUNS,
+  automationGetAnswer,
+  automationRunAnswer,
   automationRunsAnswer,
   automationsListAnswer,
+  capabilityGetAnswer,
+  playbookGetAnswer,
   capabilitiesListAnswer,
+  dataMapAnswer,
+  DATA_MAP_MAX_NODES,
   CELL_BRIDGE_BATCH_MAX,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
   cellBridgeReadRefusal,
@@ -43,6 +51,7 @@ import {
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
+import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
 
 type Params = Record<string, CellBridgeParamValue>;
 
@@ -147,16 +156,86 @@ export async function runFrameBatch(
 }
 
 /**
+ * The last `AUTOMATION_FRAME_RECENT_RUNS` runs of an automation the caller
+ * has already been shown (its floor is the caller's), newest first, each with
+ * its step statuses: ONE bounded read of runs (named columns, never the
+ * payload or the snapshot) and ONE `IN (...)` read of their steps (node id
+ * and status only, never a step's inputs or output). Constant limit.
+ */
+async function readRecentAutomationRuns(
+  automationId: string
+): Promise<Array<{ run: unknown; steps: unknown }>> {
+  const { getDb, automationRuns, automationStepRuns, eq, desc, inArray } =
+    await import("@synap/database");
+  const database = await getDb();
+  const runs = await database
+    .select({
+      id: automationRuns.id,
+      status: automationRuns.status,
+      startedAt: automationRuns.startedAt,
+      completedAt: automationRuns.completedAt,
+      subjectEntityId: automationRuns.subjectEntityId,
+      triggeredBy: automationRuns.triggeredBy,
+      stopReason: automationRuns.stopReason,
+      errorMessage: automationRuns.errorMessage,
+      stepsCompleted: automationRuns.stepsCompleted,
+      stepsFailed: automationRuns.stepsFailed,
+    })
+    .from(automationRuns)
+    .where(eq(automationRuns.automationId, automationId))
+    .orderBy(desc(automationRuns.startedAt))
+    .limit(AUTOMATION_FRAME_RECENT_RUNS);
+  if (runs.length === 0) return [];
+  const steps = await database
+    .select({
+      runId: automationStepRuns.runId,
+      nodeId: automationStepRuns.nodeId,
+      status: automationStepRuns.status,
+    })
+    .from(automationStepRuns)
+    .where(
+      inArray(
+        automationStepRuns.runId,
+        runs.map((r) => r.id)
+      )
+    );
+  return runs.map((run) => ({
+    run,
+    steps: steps.filter((s) => s.runId === run.id),
+  }));
+}
+
+/**
  * Run `op` as the viewer in `ctx`, in the space `workspaceId` (null: no
  * space). A refusal or a failed read THROWS: the frame gets an error, never
  * an empty answer.
+ *
+ * `projectFilter` (frame contract 16): "this space, only what is filed in
+ * this project", already judged by the door (the caller sees the project and
+ * it is homed in or used by the space). It needs a space; an op that
+ * `CELL_BRIDGE_PROJECT_FILTER_OPS` says `filters` narrows to the INTERSECTION
+ * of the space and the project; `unaffected` ignores it; `refused` throws.
  */
 export async function runFrameReadOp(
   viewerCtx: Context,
   op: CellBridgeReadOp,
   p: Params,
-  workspaceId: string | null
+  workspaceId: string | null,
+  projectFilter?: string | null
 ): Promise<unknown> {
+  if (projectFilter) {
+    if (!workspaceId) {
+      throw badRequest(`"${op}": a project filter needs a space.`);
+    }
+    if (CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "refused") {
+      throw badRequest(`Project filter not supported for "${op}".`);
+    }
+  }
+  /** The project the op narrows to (only an op that `filters`), else none. */
+  const narrowTo =
+    projectFilter && CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "filters"
+      ? projectFilter
+      : undefined;
   // The space the procedures that read it from the context see (the console
   // sends it as a header per call): the door's lens, nothing else. A role
   // derived for another space does not follow the lens: cleared, so a
@@ -181,6 +260,12 @@ export async function runFrameReadOp(
           limit: int(p.limit, 1, 100) ?? 50,
           offset: int(p.offset, 0, 100_000) ?? 0,
           workspaceId: ws,
+          // Space x project: without `projectWithinWorkspace` the procedure
+          // replaces the space with the caller's whole floor (the project
+          // across every space). It MUST stay on with a project filter.
+          ...(narrowTo
+            ? { projectId: narrowTo, projectWithinWorkspace: true }
+            : {}),
         })
       );
     }
@@ -212,9 +297,23 @@ export async function runFrameReadOp(
     case "lifecycle.board": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
       const days = int(p.windowDays, 1, 366);
+      const boardSlug = required(op, "a profileSlug", str(p.profileSlug));
+      if (narrowTo) {
+        // A KIND's board reads the intersection of the explicit space and the
+        // project (`kindVisibilityConditions`); a ROLE's board drops the space
+        // lens under a project (`roleVisibilityConditions`: the project across
+        // spaces), so it is refused, never answered wider.
+        const resolved = await resolveProfileLifecycle(boardSlug, ws);
+        if (resolved.profileKind === "role") {
+          throw badRequest(
+            `Project filter not supported for "${op}" of a role ("${boardSlug}").`
+          );
+        }
+      }
       return lifecycleRouter.createCaller(ctx).board(
         defined({
-          profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
+          profileSlug: boardSlug,
+          projectId: narrowTo,
           trackId: str(p.trackId),
           window: days ? { days } : undefined,
           firstN: int(p.firstN, 0, 50),
@@ -346,10 +445,19 @@ export async function runFrameReadOp(
     }
     case "documents.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
-      return documentsRouter.createCaller(ctx).get({
+      // `owner` and `canShare` are the host's header facts, never a frame's:
+      // a published page keeps its reads in a public snapshot, where the
+      // owning entity's kind and the publisher's share right would outlive
+      // the reader's floor.
+      const {
+        owner: _owner,
+        canShare: _canShare,
+        ...read
+      } = await documentsRouter.createCaller(ctx).get({
         documentId: required(op, "a documentId", str(p.documentId)),
         format: str(p.format) === "readable" ? "readable" : "raw",
       });
+      return read;
     }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
@@ -495,6 +603,48 @@ export async function runFrameReadOp(
         )
       );
     }
+    // ── ONE object of the machinery, by its id (wave eb60e1fd). Unlensed like
+    // `sessions.get`: the procedure's own floor decides, and an object the
+    // viewer cannot read is that procedure's NOT_FOUND, whatever the space.
+    case "playbooks.get": {
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      return playbookGetAnswer(
+        await playbooksRouter
+          .createCaller(ctx)
+          .get({ id: required(op, "an id", str(p.id)) })
+      );
+    }
+    case "automations.get": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      // The floor first (`get` finds nothing the viewer may not see); only
+      // then its recent runs, read by the id that floor proved.
+      const automation = await automationsRouter
+        .createCaller(ctx)
+        .get({ id: required(op, "an id", str(p.id)) });
+      return automationGetAnswer(
+        automation,
+        await readRecentAutomationRuns(automation.id)
+      );
+    }
+    case "automations.run": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      return automationRunAnswer(
+        await automationsRouter
+          .createCaller(ctx)
+          .getRun({ runId: required(op, "an id", str(p.id)) })
+      );
+    }
+    case "capabilities.get": {
+      const { capabilityContainersRouter } =
+        await import("../../routers/capability-containers.js");
+      return capabilityGetAnswer(
+        await capabilityContainersRouter
+          .createCaller(ctx)
+          .get({ id: required(op, "an id", str(p.id)) })
+      );
+    }
     case "surfaces.of": {
       const { surfacesRouter } = await import("../../routers/surfaces.js");
       return surfacesOfAnswer(
@@ -577,6 +727,34 @@ export async function runFrameReadOp(
       return podForecastsAnswer(
         await podHealthRouter.createCaller(ctx).forecasts()
       );
+    }
+    // ── The pod's maps (frame contract 17): lean networks a graph cell
+    // draws. In the door's space when it names one, else the viewer's whole
+    // floor; each folded by its allowlist (`graph-maps.ts`).
+    case "kinds.map": {
+      const { readKindsMap } = await import("./frame-maps.js");
+      return readKindsMap(ctx, workspaceId);
+    }
+    case "data.map": {
+      // The System Map's bounded entity graph, as Library's map reads it:
+      // with no space, the viewer's whole floor (`allData`), never the
+      // globals-only lens a null workspace means there.
+      const { graphRouter } = await import("../../routers/graph.js");
+      return dataMapAnswer(
+        await graphRouter.createCaller(ctx).getSystemMapEntityGraph(
+          defined({
+            kind: str(p.kind),
+            workspaceId: ws,
+            allData: ws ? undefined : true,
+            limit: int(p.limit, 1, DATA_MAP_MAX_NODES) ?? 150,
+            offset: int(p.offset, 0, 100_000),
+          })
+        )
+      );
+    }
+    case "engine.map": {
+      const { readEngineMap } = await import("./frame-maps.js");
+      return readEngineMap(ctx, workspaceId);
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

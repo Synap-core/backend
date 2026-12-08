@@ -1,0 +1,390 @@
+/**
+ * An entity's update, opened on the entity's own `/open` page through the
+ * address a request sends there (`?change=<id>`), RENDERED through the real
+ * entity view (react-dom/server; pod-admin's vitest runs in node): the door,
+ * the request body and its one bar, and the kind's detail cell drawn by the
+ * real renderer resolution (`RenderedObject` → `CellByKey`), the frame
+ * itself standing in as one marked element.
+ *
+ * Founder, 7 Dec 2026 ("the link to an update is a link to the view with,
+ * inside of it, the update"; audit abacf276 slice S5): the change was drawn
+ * as the REQUEST in the entity's place, a frame around it. Now the entity's
+ * detail carries it:
+ *
+ *   - a detail cell that declared the `proposed` input (frame contract v9)
+ *     is handed the fields the request sets and draws them;
+ *   - a cell that did not declare it never runs: the shared field layer (the
+ *     object reading) draws the change, each field marked;
+ *   - no request frame, no chips: ONE line above the bar says who asked.
+ */
+import { createElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
+
+const { state, presses, calls, ids } = vi.hoisted(() => ({
+  state: {
+    /** `proposals.get` by id. */
+    proposals: {} as Record<string, unknown>,
+    /** What `proposals.list` (pending, on this entity) answers. */
+    waiting: [] as unknown[],
+    /** The detail cell as the pod answers it (`widgetDefinitions.get`). */
+    cell: undefined as unknown,
+    /** The renderer bundle's manifest, each module downloaded (decision a2e3315c). */
+    manifest: undefined as unknown,
+  },
+  presses: new Map<string, () => void>(),
+  calls: { approve: [] as unknown[] },
+  ids: {
+    CHANGE: "11111111-1111-4111-8111-111111111111",
+    TASK: "77777777-7777-4777-8777-777777777777",
+    AGENT: "55555555-5555-4555-8555-555555555555",
+  },
+}));
+
+vi.mock("../../(admin)/components/side-nav-role", () => ({
+  useConsoleRole: () => "admin",
+}));
+
+// The address a request sends to the entity it changes.
+vi.mock("next/navigation", () => ({
+  usePathname: () => `/open/entity/${ids.TASK}`,
+  useRouter: () => ({ replace() {}, push() {} }),
+  useSearchParams: () => new URLSearchParams(`change=${ids.CHANGE}`),
+}));
+
+vi.mock("next/dynamic", async () => {
+  const { default: MarkdownView } =
+    await import("../../_lib/object/content/markdown-view");
+  return { default: () => MarkdownView };
+});
+
+/* What the header and the body read on their own: not the point here. */
+vi.mock("../../_lib/object/history/history-line", () => ({
+  HistoryLine: () => null,
+}));
+vi.mock("../../_lib/object/content/renderer-switch", () => ({
+  RendererSwitch: () => null,
+}));
+vi.mock("../../_lib/object/views/work-section", () => ({
+  useWorkRead: () => ({ query: { data: undefined } }),
+  WorkSection: () => null,
+}));
+
+/* The cell's sandboxed frame, as one element saying what it was handed. */
+vi.mock("../../_lib/object/content/module-frame", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../_lib/object/content/module-frame")
+  >()),
+  ModuleFrame: (props: { proposed?: unknown; identity?: unknown }) =>
+    createElement("div", {
+      "data-module-frame": "",
+      "data-proposed": JSON.stringify(props.proposed ?? null),
+    }),
+}));
+
+/* Record each button's press under its text, and render the real one. */
+vi.mock("@heroui/react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@heroui/react")>();
+  const Button = (props: Record<string, unknown>) => {
+    const key =
+      (props["data-verb"] as string | undefined) ??
+      (typeof props.children === "string" ? props.children : undefined);
+    if (key && typeof props.onPress === "function") {
+      presses.set(key, props.onPress as () => void);
+    }
+    return createElement(real.Button, props as never);
+  };
+  return { ...real, Button, addToast: () => "", closeToast() {} };
+});
+
+const loaded = (data: unknown) => ({
+  data,
+  isLoading: false,
+  isFetching: false,
+  error: null,
+  isError: false,
+  refetch() {},
+});
+
+/** The task's kind, read with the entity. */
+const TASK_DEFS = [{ slug: "owner", valueType: "string" }];
+const DETAIL_CELL = "cell:acme:task-detail";
+
+vi.mock("../../../lib/trpc", async () => ({
+  POD_URL: "",
+  trpc: {
+    presence: (
+      await import("../../_lib/presence/__tests__/trpc-double")
+    ).presenceTrpcDouble(),
+    useUtils: () => ({
+      client: {},
+      proposals: {
+        invalidate() {},
+        get: { getData: () => undefined, invalidate() {} },
+        list: { invalidate() {} },
+        approvalProgress: { invalidate() {} },
+      },
+      activity: { list: { invalidate() {} } },
+      signals: { invalidate() {} },
+    }),
+    surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
+    useQueries: () => [],
+    proposals: {
+      list: {
+        useQuery: () =>
+          loaded({ items: state.waiting, pagination: { hasMore: false } }),
+      },
+      get: {
+        useQuery: ({ proposalId }: { proposalId: string }) =>
+          loaded(state.proposals[proposalId]),
+      },
+      source: {
+        useQuery: () => ({
+          data: {
+            targets: [{ kind: "agent", id: ids.AGENT, label: "Claude-code" }],
+          },
+          isFetched: true,
+        }),
+      },
+      approve: {
+        useMutation: () => ({
+          mutate: (input: unknown) => calls.approve.push(input),
+          mutateAsync: async (input: unknown) => {
+            calls.approve.push(input);
+            return {};
+          },
+          isPending: false,
+        }),
+      },
+      reject: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      revert: {
+        useMutation: () => ({
+          mutateAsync: async () => ({ success: true }),
+          isPending: false,
+        }),
+      },
+      reopen: {
+        useMutation: () => ({
+          mutateAsync: async () => ({}),
+          isPending: false,
+        }),
+      },
+      revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      offers: { useQuery: () => loaded(undefined) },
+      approvalProgress: { useQuery: () => loaded(null) },
+    },
+    // The entity as it is now (its page and the request's layer share it).
+    entities: {
+      get: {
+        useQuery: () =>
+          loaded({
+            entity: {
+              id: ids.TASK,
+              title: "Ship the onboarding",
+              profileSlug: "task",
+              workspaceId: null,
+              documentId: null,
+              properties: { owner: "OWNER-BEFORE" },
+              updatedAt: new Date(),
+            },
+            profile: { slug: "task", displayName: "Task" },
+            effectiveProperties: TASK_DEFS,
+          }),
+      },
+    },
+    // The task kind's detail is bound to an installed frame cell.
+    renderers: {
+      status: {
+        useQuery: () =>
+          loaded({
+            bundle: {
+              slug: "synap-renderers",
+              version: "1",
+              setSha256: "s1",
+              reactVersion: "19.2.3",
+            },
+            defaults: {},
+            installed: [
+              {
+                key: DETAIL_CELL,
+                runtime: "frame",
+                contentKind: "entity-detail",
+                viewTypes: [],
+              },
+            ],
+          }),
+      },
+      hostModuleManifest: { useQuery: () => loaded(state.manifest) },
+    },
+    profiles: {
+      get: { useQuery: () => ({ data: undefined }) },
+      getEffectiveRenderers: {
+        useQuery: () =>
+          loaded({
+            "entity-detail": { kind: "cell", cellKey: DETAIL_CELL, props: {} },
+            sources: { "entity-detail": "profile" },
+          }),
+      },
+    },
+    widgetDefinitions: {
+      get: { useQuery: () => loaded(state.cell) },
+      listMeta: { useQuery: () => ({ data: [] }) },
+    },
+    documents: { get: { useQuery: () => loaded(undefined) } },
+    lifecycle: { statusOf: { useQuery: () => loaded(undefined) } },
+    signals: {
+      needsYou: { useQuery: () => loaded(undefined) },
+      list: { useQuery: () => loaded({ signals: [] }) },
+    },
+    workspaces: {
+      list: { useQuery: () => ({ data: [] }) },
+      get: { useQuery: () => ({ data: undefined }) },
+    },
+    governanceRules: {
+      actionModes: { useQuery: () => ({ data: undefined }) },
+      create: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      setActionMode: { useMutation: () => ({ mutate() {}, isPending: false }) },
+    },
+  },
+}));
+
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { forgetHostModules } from "../../_lib/object/content/use-host-modules";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
+import { EntityView } from "./entity-view";
+
+const APPROVE = resolveActionLabel("approve");
+const BAR = "data-review-decision";
+
+/** The detail cell's stored definition; `declares` adds the `proposed` input. */
+const detailCell = (declares: boolean) => ({
+  typeKey: DETAIL_CELL,
+  rendererType: "frame",
+  rendererSource: "export default function Detail() { return null; }",
+  workspaceId: null,
+  ...(declares ? { defaultConfig: { inputs: ["proposed"] } } : {}),
+});
+
+/** An agent's update of the task's owner. */
+function ownerUpdate() {
+  const payload = { properties: { owner: "OWNER-AS-ASKED" } };
+  return {
+    id: ids.CHANGE,
+    workspaceId: null,
+    targetType: "entity",
+    targetId: ids.TASK,
+    targetName: "Ship the onboarding",
+    proposalType: "update",
+    status: "pending",
+    agentUserId: ids.AGENT,
+    governanceReason: null,
+    createdAt: new Date(Date.now() - 3_600_000),
+    authorName: "Claude-code",
+    agentActorName: "Claude-code",
+    principal: { kind: "delegated", name: "Grace Hopper" },
+    revertable: true,
+    data: { data: payload, changeType: "update", targetType: "entity" },
+    request: {
+      targetType: "entity",
+      targetId: ids.TASK,
+      changeType: "update",
+      data: payload,
+    },
+    review: {
+      changes: [
+        {
+          path: "properties.owner",
+          label: "Owner",
+          operation: "update",
+          before: "OWNER-BEFORE",
+          after: "OWNER-AS-ASKED",
+        },
+      ],
+    },
+  };
+}
+
+const render = () => renderToStaticMarkup(<EntityView id={ids.TASK} />);
+/** The entity's view carrying the change: from its mark to the bar. */
+const viewOf = (html: string) =>
+  html.slice(
+    html.indexOf('data-change-in-view="entity"'),
+    html.indexOf(BAR) > -1 ? html.indexOf(BAR) : undefined
+  );
+const frames = (html: string) =>
+  [...html.matchAll(/data-module-frame="" data-proposed="([^"]*)"/g)].map(
+    (m) => JSON.parse(m[1]!.replace(/&quot;/g, '"')) as unknown
+  );
+
+beforeEach(async () => {
+  setAmbientCatalogLocale("en");
+  forgetHostModules();
+  state.manifest = await installHostModulesForTest({
+    react: "r",
+    reactDom: "rd",
+    reactDomClient: "rdc",
+    jsxRuntime: "jsx",
+    tokensCss: ":root{}",
+  });
+  presses.clear();
+  calls.approve.length = 0;
+  const p = ownerUpdate();
+  state.proposals = { [ids.CHANGE]: p };
+  state.waiting = [p];
+  state.cell = detailCell(false);
+});
+
+describe("an entity's update, waiting, inside the entity's own view", () => {
+  it("a detail cell that declared `proposed` is handed the fields the request sets, and draws them", () => {
+    state.cell = detailCell(true);
+    const html = render();
+    expect(html).toContain('data-change-in-view="entity"');
+    const view = viewOf(html);
+    const handed = frames(view);
+    expect(handed).toHaveLength(1);
+    expect(handed[0]).toMatchObject({
+      op: "update",
+      fields: [
+        {
+          path: "properties.owner",
+          op: "change",
+          before: "OWNER-BEFORE",
+          after: "OWNER-AS-ASKED",
+        },
+      ],
+    });
+  });
+
+  it("a cell that did not declare it never runs: the shared field layer draws the change", () => {
+    const html = render();
+    const view = viewOf(html);
+    expect(frames(html)).toHaveLength(0);
+    expect(view.startsWith('data-change-in-view="entity"')).toBe(true);
+    // The shared field layer (the record reading), inside the entity's view.
+    expect(view).toContain("data-proposed-record=");
+    expect(view).toContain('data-record-field="properties.owner"');
+    expect(view).toContain("OWNER-AS-ASKED");
+    expect(view).toContain("OWNER-BEFORE");
+  });
+
+  it("no request around it: no frame, no chips; ONE line above the bar says who asked", () => {
+    const html = render();
+    expect(html).not.toContain("data-proposed-frame");
+    expect(html).not.toContain("data-story-node");
+    expect(html).not.toContain("data-story-head");
+    const view = html.slice(html.indexOf('data-change-in-view="entity"'));
+    const line = view.indexOf("data-change-line");
+    expect(line).toBeGreaterThan(view.indexOf("data-change-view"));
+    expect(view.indexOf(BAR)).toBeGreaterThan(line);
+    expect(view.slice(line, view.indexOf(BAR))).toContain("Claude-code");
+  });
+
+  it("the bar on the page decides it, for this request", async () => {
+    render();
+    expect(presses.has(APPROVE)).toBe(true);
+    presses.get(APPROVE)!();
+    await vi.waitFor(() => expect(calls.approve).toHaveLength(1));
+    expect(calls.approve[0]).toMatchObject({ proposalId: ids.CHANGE });
+  });
+});

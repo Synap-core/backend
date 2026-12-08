@@ -291,7 +291,21 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
-export { systemLifecycleKeys } from "./utils/ensure-system-lifecycles.js";
+export {
+  systemLifecycleKeyIn,
+  systemLifecycleKeys,
+} from "./utils/ensure-system-lifecycles.js";
+export {
+  APP_KIND,
+  APP_MADE_BY,
+  APP_READ_SCOPES,
+  APP_TYPES,
+  readAppReads,
+  type AppMadeBy,
+  type AppRead,
+  type AppReadScope,
+  type AppType,
+} from "./utils/app-record.js";
 
 // Machine-written property defs (read-only in every editor) + their pass
 export {
@@ -313,16 +327,6 @@ export {
   LINKEDIN_CONNECTION_VALUES,
   type LinkedinConnection,
 } from "./utils/linkedin-reach-values.js";
-
-// DEPRECATED: ensureDefaultViews is no longer auto-called. The frontend
-// renders views ephemerally from profile data and persists them only when
-// explicitly saved. The ensure-default-views.ts module is kept for reference
-// but is no longer exported or called automatically.
-//
-// export {
-//   ensureDefaultViews,
-//   type EnsureDefaultViewsResult,
-// } from "./utils/ensure-default-views.js";
 
 // Export ensureDefaultCommands utility
 export {

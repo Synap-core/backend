@@ -2096,7 +2096,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Store a file as a `file` — ANY type, stored **as-is and NEVER read/analyzed**: text via `content`, binary via `contentBase64`, or `sourceUrl` (the pod downloads it: a generated image you have only as a URL). Pass `attachToEntityId` to attach it to an existing entity instead. To only reference a link, use `synap_create_document` with `url`. Max 10MB; bigger: `synap_request_upload`, PUT the bytes, then this with `uploadToken`.",
+        "Store a file as a `file` — ANY type, stored **as-is and NEVER read/analyzed**: text via `content`, binary via `contentBase64`, or `sourceUrl` (the pod downloads it: a generated image you have only as a URL). Pass `attachToEntityId` to attach it to an existing entity instead. To only reference a link, use `synap_create_document` with `url`. Max 10MB (a font 5MB; `sourceUrl` `video/*` up to 100MB); bigger: `synap_request_upload`, PUT the bytes, then this with `uploadToken`. Same bytes in this space return that file (`status: reused`).",
       input: z.object({
         filename: z
           .string()
@@ -2124,7 +2124,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "An https URL the pod downloads (public hosts only, max 10MB). `filename`/`mimeType` are then optional."
+            "An https URL the pod downloads (public hosts only; an image or a video must be what its bytes are). `filename`/`mimeType` are then optional."
           ),
         uploadToken: z
           .string()
@@ -2463,7 +2463,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.",
+        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
       input: z.object({
         slug: z
           .string()
@@ -4304,9 +4304,13 @@ export function toolDefinitions() {
           .enum(RENDERER_SCOPES)
           .optional()
           .describe(
-            "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you."
+            "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you; 'project' = inside one project (needs projectId), beats the space's."
           ),
         workspaceId: z.string().optional().describe("Workspace UUID."),
+        projectId: z
+          .string()
+          .optional()
+          .describe("Project UUID, for scope 'project'."),
         reasoning: z
           .string()
           .optional()
@@ -4436,7 +4440,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The one verb for 'build me an app / a UI for this playbook'. From the playbook and the kind it works (its declared lifecycle), files ONE proposal holding: the kind's pipeline view, a dashboard (bento) over the same kind, a generated board cell drawn live from flow.of (columns = states in order, headed by the owning stage; governed moves), and that board on the playbook's page. Nothing is created until a person approves it; `proposed` is success, pass on reviewUrl. Parts that already exist are skipped (`alreadyExists`), a page that already shows something is never replaced (`leftOut`), and a second call returns the same pending proposal (`status: duplicate`). Refused with the next step when the playbook works no kind or the kind has no lifecycle (synap_declare_lifecycle).",
+        "The one verb for 'build me an app / a UI for this playbook'. From the playbook and the kind it works (its declared lifecycle), files ONE proposal holding: the kind's pipeline view, a dashboard (bento) over the same kind, a generated board cell drawn live from flow.of (columns = states in order, headed by the owning stage; governed moves), that board on the playbook's page, and its app record (an `app`). Nothing is created until a person approves it; `proposed` is success, pass on reviewUrl. Parts that already exist are skipped (`alreadyExists`), a page that already shows something is never replaced (`leftOut`), and a second call returns the same pending proposal (`status: duplicate`). Refused with the next step when the playbook works no kind or the kind has no lifecycle (synap_declare_lifecycle).",
       input: z.object({
         playbookId: z
           .string()
@@ -4605,7 +4609,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner\'s zone). An agent call ALWAYS lands as a proposal: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it.',
+        'Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner\'s zone). An agent call ALWAYS lands as a proposal: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.',
       input: z.object({
         reasoning: z
           .string()
@@ -5457,7 +5461,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Create a project — a cross-cutting lens for an initiative/venture that organizes entities across workspaces (a workspace is a domain lens; a project cuts across them). workspaceId = its HOME workspace (optional). A PROJECT IS A COMMITMENT WITH GRAVITY: never create one per git-repo, per-feature, or per-task — those are entities (task/plan/note). Pass evidenceEntityIds: ≥5 existing entity ids that would belong to it; with fewer it is filed for review, marked. A project with the same name is reused; a similar one, or the same one still waiting for review, does not block: the create is filed for review showing it, so reuse it instead of making a near-duplicate. An agent call lands as a proposal unless governance has widened it: status="proposed" is SUCCESS — say it is awaiting review, do not retry.',
+        'Create a project — a cross-cutting lens for an initiative/venture that organizes entities across workspaces (a workspace is a domain lens; a project cuts across them). workspaceId = its HOME workspace (optional). A PROJECT IS A COMMITMENT WITH GRAVITY: never create one per git-repo, per-feature, or per-task — those are entities (task/plan/note). Pass evidenceEntityIds: ≥5 existing entity ids that would belong to it; with fewer it is filed for review, marked. A project with the same name is reused; a similar one, or the same one still waiting for review, does not block: the create is filed for review showing it, so reuse it instead of making a near-duplicate. An agent call lands as a proposal unless governance has widened it: status="proposed" is SUCCESS — say it is awaiting review, do not retry. The reply field `nextSurface` says how to open its home.',
       input: z.object({
         reasoning: z
           .string()
@@ -6406,6 +6410,39 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_ignore_health_finding",
+      group: "spaces",
+      // `workspaces.setHealthIgnore`: the workspace/update gate (ADMIN floor).
+      access: fence.WRITE,
+      annotations: {
+        title: "Ignore a space health finding",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        'Record that a space health finding is KNOWN AND ACCEPTED, so synap_diagnose lists it under `ignored` with your reason instead of as open (it is never hidden: its tier stays counted as "n ignored"). Use it only for a finding someone has decided to live with, never to silence one nobody has read. `key` is the finding\'s `key` from synap_diagnose (e.g. "relation-as-property:deal.owner") or a check id (every non-error finding of that check; an `error` is never covered by a check id: ignore it by its own key). A `reason` is REQUIRED: one honest sentence on why it is accepted. `clear: true` removes the ignore. A key the health check cannot produce is refused with the valid forms. Governed: an agent always proposes and the person approves — `proposed` is success. A space you cannot see answers "Workspace not found".',
+      input: z.object({
+        workspaceId: z.string().describe("Workspace UUID"),
+        key: z
+          .string()
+          .describe(
+            "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck)."
+          ),
+        reason: z
+          .string()
+          .optional()
+          .describe("Why it is accepted. Required, unless clear is true."),
+        clear: z.boolean().optional().describe("true = remove this ignore."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why, in the person's words — shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
       name: "synap_update_space_brief",
       group: "spaces",
       access: fence.WRITE,
@@ -6701,7 +6738,7 @@ export function toolDefinitions() {
         destructiveHint: false,
         openWorldHint: false,
       },
-      description: `Create a View or board in a space. Pick the body first: records of one kind → a View; monitor or operate something living (KPIs, a cockpit) → type "bento"; think together → type "whiteboard"; text, or a page or deck for outside the pod → synap_create_document. Call synap_list_views first — don't duplicate. Type: one of ${CREATABLE_VIEW_TYPE_KEYS.join(", ")} (sheet is the table door). profileId scopes to one entity type. A pipeline is a kind's declared lifecycle as columns: pass config {profileSlug}; a kind with no lifecycle is refused (synap_declare_lifecycle first), and its columns always come from that declaration, never from config. For a bento, place only cells synap_list_cells lists (stat-card needs profileSlug; view needs a saved viewId, not a profileSlug). For a whiteboard, initialContent seeds the shapes; synap_update_view_content changes them. To edit a view after create (a bento's blocks, its name): synap_update_view. Governed: may propose. On success the result includes \`link\` (\`\${PUBLIC_URL}/open/<id>\`) — surface that URL to the user.`,
+      description: `Create a View or board in a space. Pick the body first: records of one kind → a View; monitor or operate something living (KPIs, a cockpit) → type "bento"; think together → type "whiteboard"; text, or a page or deck for outside the pod → synap_create_document. Call synap_list_views first — don't duplicate. Type: one of ${CREATABLE_VIEW_TYPE_KEYS.join(", ")} (sheet is the table door). profileId scopes to one entity type. A pipeline is a kind's declared lifecycle as columns: pass config {profileSlug}; a kind with no lifecycle is refused (synap_declare_lifecycle first), and its columns always come from that declaration, never from config. For a bento, place only cells synap_list_cells lists (stat-card needs profileSlug; view needs a saved viewId, not a profileSlug). For a whiteboard, initialContent seeds the shapes; afterwards synap_place_on_board adds, moves or removes shapes and synap_update_view_content replaces the whole saved content. To edit a view after create (a bento's blocks, its name): synap_update_view. Governed: may propose. On success the result includes \`link\` (\`\${PUBLIC_URL}/open/<id>\`) — surface that URL to the user.`,
       input: z.object({
         name: z.string(),
         type: z.enum(CREATABLE_VIEW_TYPE_KEYS),
@@ -6740,7 +6777,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            'Whiteboard only — seeds the canvas: {version:1, category:"canvas", store:{<tldrawRecordId>: <tldrawRecord>}}. Shapes can ONLY be set here; there is no content-update door, so a board is seeded once at create. Read back with synap_list_views + the view detail.'
+            'Whiteboard only — seeds the canvas: {version:1, category:"canvas", store:{<tldrawRecordId>: <tldrawRecord>}}. Seeds the board at create; afterwards synap_place_on_board adds, moves or removes shapes and synap_update_view_content replaces the whole store. Read back with synap_list_views + the view detail.'
           ),
         expectedLabel: z
           .string()

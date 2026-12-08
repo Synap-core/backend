@@ -276,7 +276,8 @@ registerVisibility({
 //   - `workspaceOwned` floors EVERY row on `user_id`, which would hide the
 //     pod-wide and workspace bindings from everyone but whoever created them —
 //     the exact opposite failure.
-// So the scopes are ORed explicitly, one branch each, mirroring
+// So the scopes are ORed explicitly, one branch each (four since 0487 added
+// `project`), mirroring
 // `intelligenceCommands` (a discriminant column selecting between an owner
 // floor and a workspace lens). This is `custom`'s documented purpose — a NEW
 // rule kind with exactly one consumer would be the dead abstraction
@@ -318,11 +319,23 @@ registerVisibility({
               access.userId,
               access.workspaceLens
             )
+          ),
+          // A project's look (0487) is exactly as visible as its project:
+          // the `projects` rule through the FK, as `project_tracks` does.
+          and(
+            eq(rendererBindings.scopeKind, "project"),
+            inArray(
+              rendererBindings.projectId,
+              db
+                .select({ id: projects.id })
+                .from(projects)
+                .where(projectVisibleWhere(access))
+            )
           )
         )
       ),
     // A NULL workspace_id here is NEVER "unfiled personal data": it means the
-    // row is a pod or user binding, and `scope_kind` says which. The pod branch
+    // row is a pod, user or project binding, and `scope_kind` says which. The pod branch
     // is shared config; the user branch is owner-floored above.
     nullWorkspaceMeans: "podGlobalConfig",
   },

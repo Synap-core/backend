@@ -27,9 +27,11 @@ import {
   CELL_FRAME_SANDBOX,
   createCellBridgeHost,
   frameNetworkCodeRefusal,
+  frameUsesTokens,
   resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
+  type CellFrameReview,
   type SurfaceContext,
   frameTokensCss,
   wrapHtmlForFrame,
@@ -55,6 +57,7 @@ import type { BridgeClient } from "./html-bridge-reads";
 import { frameReadFor, type FrameSurface } from "./frame-read-door";
 import { frameT } from "./frame-copy";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { withWidgetCompat } from "./widget-compat";
 import {
   frameBrandCss,
@@ -102,6 +105,28 @@ export function NotRun({
   );
 }
 
+/**
+ * What the frame element paints behind a page. A page that wears the reader's
+ * theme (it reads the host's tokens, and the host handed them in) paints its
+ * own themed base in the frame (`CELL_FRAME_THEMED_BASE`), so the element
+ * paints nothing: until 7 Dec 2026 it painted white under every page, and a
+ * themed card's pale text sat on that white in the dark console. A page that
+ * reads no token was written for a browser's plain white page: it keeps the
+ * white, or its default black text would sit on the dark console.
+ */
+export function frameBackdrop(themed: boolean): "bg-transparent" | "bg-white" {
+  return themed ? "bg-transparent" : "bg-white";
+}
+
+/** A cell version's surface from its key (`<cellId>@<version>`), or null. */
+function cellVersionSurfaceOf(key: string): FrameSurface | null {
+  const at = key.lastIndexOf("@");
+  const version = Number(key.slice(at + 1));
+  return at > 0 && Number.isInteger(version) && version > 0
+    ? { kind: "cell-version", cellId: key.slice(0, at), version }
+    : null;
+}
+
 /** The sandboxed element itself. Presentational: no bridge, no data. */
 export function SandboxedFrame({
   srcDoc,
@@ -110,6 +135,7 @@ export function SandboxedFrame({
   onLoad,
   fill = false,
   reads,
+  themed = false,
 }: {
   srcDoc: string;
   title: string;
@@ -123,12 +149,16 @@ export function SandboxedFrame({
    * that runs live and a preview that reads nothing can be told apart.
    */
   reads?: string;
+  /** The page wears the reader's theme: the element paints no white under it (`frameBackdrop`). */
+  themed?: boolean;
 }) {
+  const backdrop = frameBackdrop(themed);
   return (
     <iframe
       ref={frameRef}
       title={title}
       data-frame-reads={reads}
+      data-frame-themed={themed ? "" : undefined}
       srcDoc={srcDoc}
       sandbox={CELL_FRAME_SANDBOX}
       allow=""
@@ -136,8 +166,8 @@ export function SandboxedFrame({
       onLoad={onLoad}
       className={
         fill
-          ? "block h-full w-full bg-white"
-          : "block h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg bg-white ring-1 ring-inset ring-foreground/10"
+          ? `block h-full w-full ${backdrop}`
+          : `block h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg ${backdrop} ring-1 ring-inset ring-foreground/10`
       }
     />
   );
@@ -156,13 +186,24 @@ export function createPageFrameHost(options: {
   /** The page's space: a cell's reads run in it (a page reads in its own). */
   workspaceId: string | null;
   context?: () => Promise<SurfaceContext>;
+  /**
+   * The page is not approved yet (a kept cell version, previewed): the leaf's
+   * review mode answers its reads from sample data unless the person opted
+   * in, and then the door reads carry that opt-in (`review-mode.ts`).
+   */
+  review?: CellFrameReview;
 }): (event: CellBridgeEventLike) => Promise<void> {
+  const review = options.review;
   return createCellBridgeHost({
     frameWindow: options.frameWindow,
     read: frameReadFor(options.client, options.surface, {
       workspaceId: options.workspaceId,
+      ...(review?.source === "pod" && review.withMyData === true
+        ? { withMyData: true }
+        : {}),
     }),
     ...(options.context ? { context: options.context } : {}),
+    ...(review ? { review } : {}),
   });
 }
 
@@ -184,6 +225,7 @@ export function HtmlFrame({
   bridge = true,
   anchor,
   surface,
+  review,
 }: {
   html: string;
   /** The page's space: the lens every read is stamped with. */
@@ -196,9 +238,11 @@ export function HtmlFrame({
   surface?: FrameSurface | null;
   title: string;
   /**
-   * What the page is about (its document): the page's `window.synap.context()`
-   * and its project's brand, written after the console's tokens. Absent: no
-   * context, the console's tokens only.
+   * What the page is about (its document, or the record a kind's HTML card
+   * draws): the page's `window.synap.context()` and its project's brand,
+   * written after the console's tokens; a record is also the widget host's
+   * `context.entityId` (`widget-compat`). Absent: no context, the console's
+   * tokens only.
    */
   anchor?: FrameAnchor | null;
   /** The door shown beside the reason when the page is not run. */
@@ -217,6 +261,13 @@ export function HtmlFrame({
    * draws, but reads nothing of the viewer's pod.
    */
   bridge?: boolean;
+  /**
+   * A page not approved yet, run in REVIEW MODE (`review-mode.ts`): its
+   * reads answered from the host's sample data unless the person chose "Run
+   * with my data", and no link leaves it. Its sandbox is already the review
+   * one (scripts only).
+   */
+  review?: CellFrameReview | null;
 }) {
   const client = trpc.useUtils().client;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -250,25 +301,51 @@ export function HtmlFrame({
     useConsoleLocale()
   );
   const brand = frameBrandCss(context);
-  const srcDoc = useMemo(
-    () =>
-      wrapHtmlForFrame(withWidgetCompat(html, { sample: !bridge }), {
-        links: true,
-        // The project's brand, after the console's tokens (contract v3).
-        brand,
-        // A page's content is read in the browser, never on the server; the
-        // guard keeps a server render from touching `document`.
-        tokens:
-          typeof document === "undefined"
-            ? undefined
-            : frameTokensCss(
-                document.styleSheets,
-                getComputedStyle(document.body)
-              ),
-      }),
+  // `themed`: the console hands its tokens in and the page draws with them,
+  // so the page wears the reader's theme: the frame writes its themed base
+  // (`wrapHtmlForFrame`), the widget compat writes no light palette, and the
+  // element paints no white under it (`frameBackdrop`).
+  // ⌘K inside the page opens the console's command bar (`frame-hotkey-door`).
+  const hotkeys = useFrameHotkeys();
+  // A card written for the widget host asks its context for the record it
+  // draws: the anchor, when the page is about a record (a kind's HTML card on
+  // that record's page, `CellByKey`), with the space it reads in.
+  const widgetEntityId = anchor?.kind === "entity" ? anchor.id : null;
+  const { srcDoc, themed } = useMemo(() => {
+    // A page's content is read in the browser, never on the server; the
+    // guard keeps a server render from touching `document`.
+    const tokens =
+      typeof document === "undefined"
+        ? undefined
+        : frameTokensCss(document.styleSheets, getComputedStyle(document.body));
+    const wearsTheme = Boolean(tokens) && frameUsesTokens(html);
+    return {
+      themed: wearsTheme,
+      srcDoc: wrapHtmlForFrame(
+        withWidgetCompat(html, {
+          sample: !bridge,
+          themed: wearsTheme,
+          context: { entityId: widgetEntityId, workspaceId },
+        }),
+        {
+          links: true,
+          hotkeys,
+          // The project's brand, after the console's tokens (contract v3).
+          brand,
+          tokens,
+        }
+      ),
+    };
     // `resolvedTheme` is not read here: `getComputedStyle` reads its effect.
-    [html, bridge, resolvedTheme, brand]
-  );
+  }, [
+    html,
+    bridge,
+    resolvedTheme,
+    brand,
+    hotkeys,
+    widgetEntityId,
+    workspaceId,
+  ]);
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
@@ -296,8 +373,16 @@ export function HtmlFrame({
   const surfaceKey = surface
     ? surface.kind === "cell"
       ? surface.typeKey
-      : surface.id
+      : surface.kind === "document"
+        ? surface.id
+        : `${surface.cellId}@${surface.version}`
     : null;
+  // Review mode by value; the sample read is the caller's stable function.
+  const reviewKey = review
+    ? `${review.source}:${review.source === "pod" && review.withMyData === true ? "mine" : "sample"}`
+    : "";
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
   // The door every read of this frame goes to, as a mark on the frame.
   const reads =
     bridge && surfaceKind && surfaceKey
@@ -310,13 +395,16 @@ export function HtmlFrame({
         ? { kind: "cell", typeKey: surfaceKey }
         : surfaceKind === "document" && surfaceKey
           ? { kind: "document", id: surfaceKey }
-          : null;
+          : surfaceKind === "cell-version" && surfaceKey
+            ? cellVersionSurfaceOf(surfaceKey)
+            : null;
     const host = createPageFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
       surface: readAs,
       workspaceId,
       context: answerContext,
+      ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
     });
     const onMessage = (event: MessageEvent) => void host(event);
     window.addEventListener("message", onMessage);
@@ -331,6 +419,7 @@ export function HtmlFrame({
     refusal,
     run,
     answerContext,
+    reviewKey,
   ]);
 
   // The link door and the "open this" intent: the page asks, the reader's
@@ -338,7 +427,13 @@ export function HtmlFrame({
   // `frame-link-door`). They answer with or without the data bridge: a
   // preview with no bridge has links too, and an unanswered click would be a
   // dead link.
-  const linkDoor = useFrameLinkDoor(frameRef, !left && !refusal, run);
+  // In review no link leaves the page: the door does not listen.
+  const linkDoor = useFrameLinkDoor(
+    frameRef,
+    !left && !refusal && !reviewKey,
+    run
+  );
+  useFrameHotkeyDoor(frameRef, !left && !refusal, run);
 
   if (refusal) {
     const t = frameT();
@@ -384,7 +479,7 @@ export function HtmlFrame({
       ref={setBox}
       data-frame-fill={fill ? "" : undefined}
       style={fillHeight === undefined ? undefined : { height: fillHeight }}
-      className={filled ? "h-full w-full bg-white" : undefined}
+      className={filled ? `h-full w-full ${frameBackdrop(themed)}` : undefined}
     >
       <SandboxedFrame
         key={run}
@@ -393,6 +488,7 @@ export function HtmlFrame({
         srcDoc={srcDoc}
         fill={filled}
         reads={reads}
+        themed={themed}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
           // leaving for another address.

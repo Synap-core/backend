@@ -10,6 +10,7 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 - `followUp` (one level only; a follow-up option opening its own is refused): `{prompt (<=120), options: 2-4 of {label, value?, description?, caution?, icon?, media?, recommended?}}`.
 - `media`: `{kind: 'image'|'video'|'audio', ref: {url: http(s)} | {assetId: uuid} | {entityId: uuid}, alt? (<=200)}`.
+- `presentation: 'recommendation'` (optional): when you have ONE clear best answer, the card leads with the recommended option as the one primary action (its `description` and `caution` under it) and folds the other options. Honoured only with exactly one `recommended` option that opens no `followUp`; otherwise the plain list is drawn.
 
 **form** (small FLAT form; credential field types such as password, token, api key are refused: use `provide`): `{mode:'form', form:{fields:[{key, label, type, required?, help?, constraints?:{enum?, min?, max?, pattern?}}] (1-20), title?, note?}}`.
 

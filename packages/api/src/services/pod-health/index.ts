@@ -65,6 +65,11 @@ export interface PodHealthDeps {
   readHost(): Promise<HostReadingsRead>;
   readPod(): Promise<PodOwnReadings>;
   notify?: ResourceNotifyDeps;
+  /**
+   * The pod-care pass (`services/pod-care`): the owner's card for a disk
+   * alert, and the fix it runs. Absent = no card (the bell still rings).
+   */
+  care?(read: PodHealthRead): Promise<unknown>;
 }
 
 export const defaultPodHealthDeps: PodHealthDeps = {
@@ -75,11 +80,17 @@ export const defaultPodHealthDeps: PodHealthDeps = {
     writePodSettingsKey(RESOURCE_ALERT_STATE_SETTING, state),
   readHost: () => readHostResources(),
   readPod: () => readPodOwnReadings(),
+  care: async (read) => {
+    const { runPodCare } = await import("../pod-care/index.js");
+    return runPodCare(read);
+  },
 };
 
 export interface PodHealthRead {
   evaluation: Evaluation;
   thresholds: ResourceAlertThresholds & { explicit: ThresholdMetric[] };
+  /** The host readings the evaluation read (which disks are one filesystem). */
+  host: HostReadingsRead;
 }
 
 /** A dry run: the evaluation the next tick would make, nothing written. */
@@ -100,7 +111,7 @@ export async function readPodHealth(
     thresholds,
     previous: parseAlertState(stateRaw),
   });
-  return { evaluation, thresholds };
+  return { evaluation, thresholds, host };
 }
 
 export interface PodHealthTickResult {
@@ -118,10 +129,19 @@ export interface PodHealthTickResult {
 export async function runPodHealthCheck(
   deps: PodHealthDeps = defaultPodHealthDeps
 ): Promise<PodHealthTickResult> {
-  const { evaluation } = await readPodHealth(deps);
+  const read = await readPodHealth(deps);
+  const { evaluation } = read;
   const plan = planNotifications(evaluation.state);
   const result = await sendResourceNotifications(plan, deps.notify);
   await deps.writeState(plan.state);
+  // After the state is persisted: a failed card pass never re-notifies.
+  if (deps.care) {
+    try {
+      await deps.care(read);
+    } catch (err) {
+      logger.warn({ err }, "The pod-care pass failed — the alerts stand");
+    }
+  }
   if (plan.raise.length > 0 || plan.clear.length > 0) {
     logger.info(
       {

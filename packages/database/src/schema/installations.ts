@@ -149,6 +149,16 @@ export const installations = pgTable(
       .$type<Record<string, unknown>>()
       .notNull()
       .default({}),
+    /**
+     * What the pod ensured for each `location` setting (0486): the library
+     * linked at that location, the engine ask it filed, and the sentences it
+     * wrote on `statusDetail` (`_notes`), so it clears only its own.
+     * Written by `services/installations/locations.ts` only.
+     */
+    locations: jsonb("locations")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
     /** ASKED: what the person wants on the computer. */
     desiredState: text("desired_state", { enum: INSTALLATION_DESIRED_STATES })
       .notNull()
