@@ -44122,7 +44122,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -48571,7 +48572,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
