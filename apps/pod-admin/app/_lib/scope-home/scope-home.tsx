@@ -16,8 +16,9 @@
  * The act (and "Change Home", the page header's) opens the picker
  * (`HomePicker`, lane H3 prototype): a list of candidates on the left, a
  * LARGE live preview of the selected one on the right, ONE filled act in the
- * footer. Every choice writes through the door that already stores a Home
- * (`homeWrite`): governed, so `proposed` is a success the receipt says.
+ * footer. Every choice writes through the ONE surface door (`homeWrite`:
+ * `surfaces.attach` / `surfaces.create`, slot `detail`): governed in the
+ * scope's space, so `proposed` is a success the receipt says.
  */
 
 import { useState, type ReactNode } from "react";
@@ -45,16 +46,13 @@ import { RendererSkeleton } from "../object/content/module-frame";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
-import {
-  lookWriteOutcome,
-  writeSpaceFor,
-} from "../../(admin)/display/_lib/kind-looks/kind-looks-model";
+import { lookWriteOutcome } from "../../(admin)/display/_lib/kind-looks/kind-looks-model";
 import { spaceMapPlacement } from "../space-map/model";
 import { SCOPE_HOME_CATALOGS } from "./copy";
 import {
   AI_KEY,
-  declaredStartPage,
   HOME_SEARCH_MIN,
+  HOME_VIEW_CAP,
   homeState,
   homeSubject,
   homeViewChoices,
@@ -70,6 +68,9 @@ import {
   type HomeWriteState,
   type HomeState,
 } from "./model";
+
+/** Views the picker reads at most; more says so (`home.pick.views.truncated`). */
+const HOME_VIEWS_LIMIT = 50;
 
 /** Where a Home is: the space or the project, and the lens it reads in. */
 export interface HomeScope {
@@ -114,6 +115,20 @@ export function useHomeControl(scope: HomeScope): HomeControl {
   };
 }
 
+/**
+ * Whether the reader may write this Home: ONE derivation, read by the
+ * invitation and the picker. A space's own door decides; a project's is read
+ * off the reader's spaces (`homeWriteAccess`).
+ */
+function homeAccessOf(
+  scope: HomeScope,
+  write: HomeControl["write"]
+): ReturnType<typeof homeWriteAccess> {
+  return scope.of === "project"
+    ? homeWriteAccess(scope.workspaceId, write.mySpaces)
+    : "write";
+}
+
 /** The Home of a space or a project: what is bound, else the invitation. */
 export function ScopeHome({
   scope,
@@ -123,7 +138,6 @@ export function ScopeHome({
   /** Opens the picker: the ONE act of the invitation and of an undrawable Home. */
   control: HomeControl;
 }) {
-  const onChooseHome = control.open;
   const t = useT(SCOPE_HOME_CATALOGS);
   const home = useHomeState(scope);
   switch (home.state) {
@@ -144,12 +158,12 @@ export function ScopeHome({
           workspaceId={scope.workspaceId}
           title={scope.name}
           fill
-          fallback={<Undrawable scope={scope} onChooseHome={onChooseHome} />}
+          fallback={<Undrawable scope={scope} onChooseHome={control.open} />}
           subject="cell"
         />
       );
     case "undrawable":
-      return <Undrawable scope={scope} onChooseHome={onChooseHome} />;
+      return <Undrawable scope={scope} onChooseHome={control.open} />;
     case "surface":
       if (home.surface.type === "view") {
         return (
@@ -165,7 +179,7 @@ export function ScopeHome({
           <HomePage documentId={home.surface.id} title={home.title ?? null} />
         );
       }
-      return <Undrawable scope={scope} onChooseHome={onChooseHome} />;
+      return <Undrawable scope={scope} onChooseHome={control.open} />;
     case "unbound":
       return <Invitation scope={scope} control={control} />;
   }
@@ -185,10 +199,7 @@ function Invitation({
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const { write } = control;
-  const access =
-    scope.of === "project"
-      ? homeWriteAccess(scope.workspaceId, write.mySpaces)
-      : "write";
+  const access = homeAccessOf(scope, write);
   const waiting = write.state.kind === "proposed";
   return (
     <section
@@ -338,38 +349,33 @@ function HomePage({
 }
 
 /**
- * Write a Home through its owner's one door, then say what happened: set
- * (a receipt, and the Home is re-read), sent for review (a receipt, and the
+ * Write a Home through the ONE surface door, then say what happened: set (a
+ * receipt, and the Home is re-read), sent for review (a receipt, and the
  * choices give way to "Waiting for review" so a second press files no twin),
- * or failed (a plain sentence, the detail behind "Copy details"). A
- * project's first Home is a whiteboard (`startWhiteboard`, `surfaces.create`);
- * every other choice goes through `homeWrite`.
+ * or failed (a plain sentence, the detail behind "Copy details"). A project's
+ * first Home is a whiteboard (`startWhiteboard`, `surfaces.create`); every
+ * other choice goes through `homeWrite` (`surfaces.attach` / `surfaces.create`).
  */
 export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const utils = trpc.useUtils();
-  const startPage = trpc.workspaces.setPrimarySurface.useMutation();
+  const attach = trpc.surfaces.attach.useMutation();
   const create = trpc.surfaces.create.useMutation();
-  const [binding, setBinding] = useState(false);
   const [state, setState] = useState<HomeWriteState>({ kind: "idle" });
   const mySpaces = trpc.workspaces.list.useQuery(undefined, {
     enabled: scope.of === "project",
     staleTime: 60_000,
     retry: false,
   });
-  const pending = startPage.isPending || create.isPending || binding;
+  const pending = attach.isPending || create.isPending;
 
-  /** One write, one receipt: `write` answers the door's reply, or null when it did not run. */
+  /** One write, one receipt: `write` answers the door's reply. */
   const run = async (
-    write: () => Promise<{
-      status?: string;
-      proposalId?: string | null;
-    } | null>,
+    write: () => Promise<{ status?: string; proposalId?: string | null }>,
     reread: () => Promise<unknown>
   ) => {
     try {
       const res = await write();
-      if (!res) return;
       const outcome = lookWriteOutcome(res);
       addToast({
         title: outcome.kind === "proposed" ? t("home.proposed") : t("home.set"),
@@ -385,51 +391,24 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
     }
   };
 
+  /** What a Home write changed: the resolution and the object's surfaces. */
+  const reread = () =>
+    Promise.all([
+      utils.profiles.getEffectiveRenderers.invalidate(),
+      utils.surfaces.forObject.invalidate(),
+    ]);
+
   const choose = (choice: HomeChoice) =>
-    run(
-      async () => {
-        const write = homeWrite(scope.of, scope.id, choice);
-        if (write.door === "start-page") {
-          return startPage.mutateAsync(write.input);
-        }
-        const ws = writeSpaceFor({
-          scope: "pod",
-          lens: scope.workspaceId,
-          kindWorkspaceId: null,
-          mySpaceIds: (mySpaces.data ?? []).map((s) => s.id),
-        });
-        if (!ws) {
-          addToast({ title: t("home.noSpace"), color: "warning" });
-          return null;
-        }
-        // `workspaceProcedure`: the write is sent in a space the person is in.
-        setBinding(true);
-        try {
-          return await utils.client.profiles.setProfileRendererOverride.mutate(
-            write.input,
-            { context: { workspaceId: ws } }
-          );
-        } finally {
-          setBinding(false);
-        }
-      },
-      () => utils.profiles.getEffectiveRenderers.invalidate()
-    );
+    run(async () => {
+      const write = homeWrite(scope.of, scope.id, choice, scope.workspaceId);
+      return write.door === "attach"
+        ? attach.mutateAsync(write.input)
+        : create.mutateAsync(write.input);
+    }, reread);
 
   /** A project's first Home: a whiteboard made for it in its `detail` slot. */
   const startWhiteboard = () =>
-    run(
-      async () =>
-        (await create.mutateAsync(projectWhiteboardHome(scope))) as {
-          status?: string;
-          proposalId?: string | null;
-        },
-      () =>
-        Promise.all([
-          utils.profiles.getEffectiveRenderers.invalidate(),
-          utils.surfaces.forObject.invalidate(),
-        ])
-    );
+    run(() => create.mutateAsync(projectWhiteboardHome(scope)), reread);
 
   return { choose, startWhiteboard, pending, state, mySpaces };
 }
@@ -474,7 +453,7 @@ export function HomePicker({
   scope,
   control,
   canPickView = true,
-  workspaceSettings,
+  declaredHome,
   initialKey,
 }: {
   scope: HomeScope;
@@ -485,9 +464,13 @@ export function HomePicker({
    * that can only fail.
    */
   canPickView?: boolean;
-  /** The space's `settings`: its template's DECLARED start page is read from them. */
-  workspaceSettings?: unknown;
-  /** Start on this row instead of the declared default (a link, a test). */
+  /**
+   * The start page the space's INSTALLED template declared
+   * (`workspaces.adminGet` `declaredHome`), or null when unknown: the one row
+   * the picker suggests for a space with no Home.
+   */
+  declaredHome?: HomeChoice | null;
+  /** Start on this row instead of the declared default (a test). */
   initialKey?: string | null;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
@@ -518,7 +501,7 @@ export function HomePicker({
             scope={scope}
             control={control}
             canPickView={canPickView}
-            workspaceSettings={workspaceSettings}
+            declaredHome={declaredHome}
             initialKey={initialKey}
           />
         )}
@@ -531,20 +514,24 @@ function PickerBody({
   scope,
   control,
   canPickView,
-  workspaceSettings,
+  declaredHome,
   initialKey,
 }: {
   scope: HomeScope;
   control: HomeControl;
   canPickView: boolean;
-  workspaceSettings?: unknown;
+  declaredHome?: HomeChoice | null;
   initialKey?: string | null;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const { write } = control;
   const home = useHomeState(scope);
   const views = trpc.views.adminList.useQuery(
-    { workspaceId: scope.workspaceId ?? "", limit: 50 },
+    {
+      workspaceId: scope.workspaceId ?? "",
+      limit: HOME_VIEWS_LIMIT,
+      hideEmptyAutoBoards: true,
+    },
     {
       enabled: canPickView && Boolean(scope.workspaceId),
       retry: false,
@@ -554,12 +541,11 @@ function PickerBody({
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const map = spaceMapPlacement(status);
   const mapCellKey = map.state === "cell" ? map.cellKey : null;
-  const access =
-    scope.of === "project"
-      ? homeWriteAccess(scope.workspaceId, write.mySpaces)
-      : "write";
+  const access = homeAccessOf(scope, write);
 
   const choices = homeViewChoices(views.data?.items ?? []);
+  // The read is paged (`HOME_VIEWS_LIMIT`): the rows past it are said, never dropped.
+  const viewsTotal = views.data?.total ?? 0;
   const unbound = home.state === "unbound";
   // A new whiteboard is a first Home: made from Change Home it would sit in
   // the `detail` slot beside the Home it was meant to replace.
@@ -567,8 +553,7 @@ function PickerBody({
   const suggested = preselectedCandidate({
     of: scope.of,
     unbound,
-    declared:
-      scope.of === "workspace" ? declaredStartPage(workspaceSettings) : null,
+    declared: scope.of === "workspace" ? (declaredHome ?? null) : null,
     viewIds: choices.map((c) => c.id),
     mapCellKey,
   });
@@ -586,7 +571,7 @@ function PickerBody({
   const { rows, hidden } = visibleHomeViews(choices, {
     query,
     // A selected row behind "Show all" opens the list so it stays visible.
-    expanded: expanded || selectedIndex >= 4,
+    expanded: expanded || selectedIndex >= HOME_VIEW_CAP,
   });
   const selectedView = choices.find((c) => viewKey(c.id) === selected) ?? null;
   const pick = (key: string) => {
@@ -650,32 +635,24 @@ function PickerBody({
   // The act this selection owns: the footer's ONE filled button.
   let act: ReactNode = null;
   let why: string | null = null;
-  if (selectedView) {
+  // A view or the map: the same "Set as Home" act, built once.
+  const homeChoice: HomeChoice | null = selectedView
+    ? {
+        kind: "view",
+        viewId: selectedView.id,
+        ...(selectedView.name ? { title: selectedView.name } : {}),
+      }
+    : selected === MAP_KEY && mapCellKey
+      ? { kind: "cell", cellKey: mapCellKey }
+      : null;
+  if (homeChoice) {
     why = t("home.pick.why.set", { name: scope.name });
     act = (
       <Button
         color="primary"
         isDisabled={write.pending}
         isLoading={write.pending}
-        onPress={() =>
-          void write.choose({
-            kind: "view",
-            viewId: selectedView.id,
-            ...(selectedView.name ? { title: selectedView.name } : {}),
-          })
-        }
-      >
-        {t("home.pick.set")}
-      </Button>
-    );
-  } else if (selected === MAP_KEY && mapCellKey) {
-    why = t("home.pick.why.set", { name: scope.name });
-    act = (
-      <Button
-        color="primary"
-        isDisabled={write.pending}
-        isLoading={write.pending}
-        onPress={() => void write.choose({ kind: "cell", cellKey: mapCellKey })}
+        onPress={() => void write.choose(homeChoice)}
       >
         {t("home.pick.set")}
       </Button>
@@ -863,6 +840,20 @@ function PickerBody({
                                 ? t("home.pick.suggested")
                                 : undefined
                             )
+                          )}
+                          {viewsTotal > choices.length && (
+                            <p className="px-2 text-tiny text-foreground/65">
+                              {t("home.pick.views.truncated", {
+                                shown: choices.length,
+                                total: viewsTotal,
+                              })}{" "}
+                              <Link
+                                href="/display/views"
+                                className="text-primary underline-offset-2 hover:underline"
+                              >
+                                {t("home.pick.views.all")}
+                              </Link>
+                            </p>
                           )}
                           {hidden > 0 && (
                             <Button

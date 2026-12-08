@@ -4,10 +4,9 @@
  * nothing bound shows the INVITATION (title, one sentence, ONE filled act
  * "Choose a Home"; never the space map by itself); a failed read is a
  * failure, never the invitation. The act opens the PICKER (list + live
- * preview + one filled act), whose choices write through the door that
- * already stores a Home: a space's start page (`workspaces.setPrimarySurface`),
- * a project's Home row (`profiles.setProfileRendererOverride`), a project's
- * new whiteboard (`surfaces.create`).
+ * preview + one filled act), whose every choice writes through the ONE
+ * surface door in the `detail` slot: a view `surfaces.attach`, the map and a
+ * new whiteboard `surfaces.create`, for a space and a project alike.
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { ReactElement, ReactNode } from "react";
@@ -36,8 +35,7 @@ const h = vi.hoisted(() => ({
   viewGet: null as unknown as Read,
   cellAsked: [] as unknown[],
   contextAsked: [] as unknown[],
-  startPage: [] as unknown[],
-  binding: [] as { input: unknown; opts: unknown }[],
+  attached: [] as unknown[],
   created: [] as unknown[],
   createAnswer: { status: "created" } as {
     status: string;
@@ -75,16 +73,6 @@ vi.mock("../../../lib/trpc", () => {
             },
           },
         },
-        client: {
-          profiles: {
-            setProfileRendererOverride: {
-              mutate: async (input: unknown, opts: unknown) => {
-                h.binding.push({ input, opts });
-                return { success: true, status: "applied" };
-              },
-            },
-          },
-        },
       }),
       renderers: { status: query(() => h.status) },
       profiles: { getEffectiveRenderers: query(() => h.effective) },
@@ -94,15 +82,6 @@ vi.mock("../../../lib/trpc", () => {
       },
       workspaces: {
         list: query(() => h.spaces),
-        setPrimarySurface: {
-          useMutation: () => ({
-            isPending: false,
-            mutateAsync: async (input: unknown) => {
-              h.startPage.push(input);
-              return { status: "updated" };
-            },
-          }),
-        },
       },
       widgetDefinitions: {
         get: {
@@ -113,6 +92,15 @@ vi.mock("../../../lib/trpc", () => {
         },
       },
       surfaces: {
+        attach: {
+          useMutation: () => ({
+            isPending: false,
+            mutateAsync: async (input: unknown) => {
+              h.attached.push(input);
+              return { status: "attached" };
+            },
+          }),
+        },
         create: {
           useMutation: () => ({
             isPending: false,
@@ -211,7 +199,6 @@ import {
 import { SCOPE_HOME_CATALOGS, en } from "./copy";
 import {
   AI_KEY,
-  declaredStartPage,
   homeState,
   homeViewChoices,
   isDrawableHomeCell,
@@ -223,6 +210,7 @@ import {
   viewKey,
   visibleHomeViews,
   WHITEBOARD_KEY,
+  type HomeChoice,
 } from "./model";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
@@ -246,7 +234,7 @@ function Page(props: {
   scope: HomeScope;
   open?: boolean;
   canPickView?: boolean;
-  settings?: unknown;
+  declared?: HomeChoice | null;
   initialKey?: string | null;
 }) {
   const live = useHomeControl(props.scope);
@@ -258,7 +246,7 @@ function Page(props: {
         scope={props.scope}
         control={control}
         canPickView={props.canPickView}
-        workspaceSettings={props.settings}
+        declaredHome={props.declared}
         initialKey={props.initialKey}
       />
     </>
@@ -267,9 +255,7 @@ function Page(props: {
 const count = (out: string, re: RegExp) => (out.match(re) ?? []).length;
 const controls = (out: string) => count(out, /<button|<a href|<input/g);
 const filled = (out: string) => count(out, /data-color="primary"/g);
-const DECLARED = (viewId: string) => ({
-  layout: { primarySurface: { kind: "view", viewId } },
-});
+const DECLARED = (viewId: string): HomeChoice => ({ kind: "view", viewId });
 const installed = [
   { key: MAP, runtime: "frame", contentKind: "widget", viewTypes: [] },
 ];
@@ -292,8 +278,7 @@ beforeEach(() => {
   h.viewGet = ok({ view: { id: HOME_VIEW, name: "Cockpit", type: "bento" } });
   h.cellAsked = [];
   h.contextAsked = [];
-  h.startPage = [];
-  h.binding = [];
+  h.attached = [];
   h.created = [];
   h.createAnswer = { status: "created" };
   h.invalidated = [];
@@ -434,7 +419,7 @@ describe("the picker (lane H3 prototype)", () => {
 
   it("a declared start page that is a listed view is pre-selected, marked Suggested, ONE filled act", () => {
     const out = html(
-      <Page scope={space} open settings={DECLARED(HOME_VIEW)} />
+      <Page scope={space} open declared={DECLARED(HOME_VIEW)} />
     );
     const dialog = out.slice(out.indexOf('role="dialog"'));
     expect(dialog).toContain('aria-selected="true"');
@@ -448,7 +433,7 @@ describe("the picker (lane H3 prototype)", () => {
   });
 
   it("a declared view that is not listed pre-selects nothing", () => {
-    const out = html(<Page scope={space} open settings={DECLARED("gone")} />);
+    const out = html(<Page scope={space} open declared={DECLARED("gone")} />);
     expect(out).toContain(en["home.pick.hint"]);
     expect(out).not.toContain(en["home.pick.suggested"]);
   });
@@ -480,6 +465,25 @@ describe("the picker (lane H3 prototype)", () => {
     expect(out).toContain("Show all 8 views");
     expect(out).not.toContain("View 4");
     expect(out).toContain('type="search"');
+  });
+
+  it("a space with more views than the read holds says so, with a door to all of them", () => {
+    h.views = ok({
+      items: Array.from({ length: 5 }, (_, i) => ({
+        id: `v${i}`,
+        name: `View ${i}`,
+        type: "table",
+      })),
+      total: 120,
+    });
+    const out = html(<Page scope={space} open />);
+    expect(out).toContain("Showing 5 of 120 views");
+    expect(out).toContain('href="/display/views"');
+    h.views = ok({
+      items: [{ id: "v0", name: "Only", type: "table" }],
+      total: 1,
+    });
+    expect(html(<Page scope={space} open />)).not.toContain("Showing");
   });
 
   it("a project lists its own views under 'Made for this project', and no search", () => {
@@ -565,7 +569,7 @@ describe("a project starts on a whiteboard (lane G2, founder 7 Dec 2026)", () =>
         slot: "detail",
       },
     ]);
-    expect(h.binding).toEqual([]);
+    expect(h.attached).toEqual([]);
     expect(h.toasts).toEqual([{ title: en["home.set"], color: "default" }]);
     expect(h.invalidated.sort()).toEqual([
       "profiles.getEffectiveRenderers",
@@ -608,61 +612,74 @@ describe("a project starts on a whiteboard (lane G2, founder 7 Dec 2026)", () =>
   });
 });
 
-describe("the picker writes through the door that stores a Home", () => {
-  it("a space: the map becomes its start page (workspaces.setPrimarySurface)", async () => {
+describe("the picker writes through the ONE surface door (detail slot)", () => {
+  it("a space: the map is made as a cell surface in the space (surfaces.create)", async () => {
     html(<Page scope={space} open initialKey={MAP_KEY} />);
     await h.presses.get(en["home.pick.set"])!();
     await flush();
-    expect(h.startPage).toEqual([
-      { workspaceId: SPACE, primarySurface: { kind: "cell", cellKey: MAP } },
+    expect(h.created).toEqual([
+      {
+        anchor: { kind: "workspace", id: SPACE },
+        body: "cell",
+        title: MAP,
+        slot: "detail",
+        spec: { cellKey: MAP, workspaceId: SPACE },
+      },
     ]);
-    expect(h.binding).toEqual([]);
+    expect(h.attached).toEqual([]);
     expect(h.toasts).toEqual([{ title: en["home.set"], color: "default" }]);
   });
 
-  it("a space: a view, by id and title", async () => {
+  it("a space: a view is attached by id, its name as the label (surfaces.attach)", async () => {
     html(<Page scope={space} open initialKey={viewKey(HOME_VIEW)} />);
     await h.presses.get(en["home.pick.set"])!();
     await flush();
-    expect(h.startPage).toEqual([
+    expect(h.attached).toEqual([
       {
-        workspaceId: SPACE,
-        primarySurface: { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
+        anchor: { kind: "workspace", id: SPACE },
+        surface: { type: "view", id: HOME_VIEW },
+        slot: "detail",
+        label: "Cockpit",
       },
     ]);
+    expect(h.created).toEqual([]);
   });
 
-  it("a project: its Home row (profiles.setProfileRendererOverride), sent in a space", async () => {
+  it("a project: the same door, anchored to the project, in its space (no pod-admin binding)", async () => {
     html(<Page scope={project} open initialKey={MAP_KEY} />);
     await h.presses.get(en["home.pick.set"])!();
     await flush();
-    expect(h.startPage).toEqual([]);
-    expect(h.binding).toEqual([
+    expect(h.created).toEqual([
       {
-        input: {
-          profileSlug: "project",
-          contentKind: "entity-detail",
-          subjectId: PROJECT,
-          scope: "pod",
-          ref: { kind: "cell", cellKey: MAP, props: {} },
-        },
-        opts: { context: { workspaceId: SPACE } },
+        anchor: { kind: "project", id: PROJECT },
+        body: "cell",
+        title: MAP,
+        slot: "detail",
+        spec: { cellKey: MAP, workspaceId: SPACE },
       },
+    ]);
+    expect(h.attached).toEqual([]);
+    expect(h.invalidated.sort()).toEqual([
+      "profiles.getEffectiveRenderers",
+      "surfaces.forObject",
     ]);
   });
 
   it("a page or a bento: the view, by id (pure)", () => {
     expect(
-      homeWrite("workspace", SPACE, {
-        kind: "view",
-        viewId: HOME_VIEW,
-        title: "Cockpit",
-      })
+      homeWrite(
+        "project",
+        PROJECT,
+        { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
+        SPACE
+      )
     ).toEqual({
-      door: "start-page",
+      door: "attach",
       input: {
-        workspaceId: SPACE,
-        primarySurface: { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
+        anchor: { kind: "project", id: PROJECT },
+        surface: { type: "view", id: HOME_VIEW },
+        slot: "detail",
+        label: "Cockpit",
       },
     });
   });
@@ -730,23 +747,6 @@ describe("pre-selection is only a DECLARED default (pure)", () => {
         declared: { kind: "view", viewId: "a" },
       })
     ).toBeNull();
-  });
-  it("reads the declaration off the space's settings", () => {
-    expect(declaredStartPage(DECLARED("a"))).toEqual({
-      kind: "view",
-      viewId: "a",
-    });
-    expect(
-      declaredStartPage({
-        layout: { primarySurface: { kind: "cell", cellKey: MAP } },
-      })
-    ).toEqual({ kind: "cell", cellKey: MAP });
-    expect(
-      declaredStartPage({
-        layout: { primarySurface: { kind: "url", url: "https://x" } },
-      })
-    ).toBeNull();
-    expect(declaredStartPage(undefined)).toBeNull();
   });
   it("caps the view rows at four, expands, and filters by name", () => {
     const rows = Array.from({ length: 6 }, (_, i) => ({

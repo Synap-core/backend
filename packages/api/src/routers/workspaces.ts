@@ -50,6 +50,7 @@ import {
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
 import { resolveWorkspaceTemplate } from "../services/capabilities/resolve-workspace-template.js";
+import { declaredHomeOf } from "../services/workspace-declared-home.js";
 import { officialCatalogCondition } from "../services/capabilities/catalog-cache-query.js";
 import {
   readTemplateStanding,
@@ -1262,6 +1263,9 @@ const coreProcedures = {
         // admin UI. The projection guards the USER-facing doors (list/get).
         ...workspace,
         memberCount: memberCount[0]?.count ?? 0,
+        // The Home the INSTALLED template declared (the picker's suggestion),
+        // never the `layout.primarySurface` mirror: null when unknown.
+        declaredHome: await declaredHomeOf(workspace),
         // Admins have no role in the workspace (they're managing it externally)
         role: "admin" as const,
       };

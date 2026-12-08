@@ -387,6 +387,9 @@ export {
   type WriteTemplateStateOptions,
 } from "./utils/template-state.js";
 
+// A template's authored start page → the space's own view (name/slug → id).
+export { resolveWorkspacePrimarySurface } from "./utils/workspace-primary-surface.js";
+
 // A template's `meta.intent` → `settings.intent` (object-first homes).
 export {
   projectTemplateIntent,

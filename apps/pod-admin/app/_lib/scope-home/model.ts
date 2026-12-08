@@ -19,13 +19,12 @@
  *               never a dead block and never another surface in its place
  *
  * The store: ONE, the surface attached to the space or the project in its
- * `detail` slot (lane H3, design "Home: one door"). Every door below is an
- * alias onto it on the pod (`services/surfaces/scope-home.ts`):
- *   a space    `workspaces.setPrimarySurface` (governed); the agent's
- *              `synap_set_start_page` is the same setting
- *   a project  `profiles.setProfileRendererOverride` naming the project's
- *              Home (profileSlug `project`, the project as `subjectId`, slot
- *              `detail`): the pod writes it as the attached Home
+ * `detail` slot (lane H3, design "Home: one door"). Every choice is written
+ * through the ONE surface door (`surfaces.attach` for a view, `surfaces.create`
+ * for a cell or a whiteboard, slot `detail`), governed in the ANCHOR's space:
+ * a project's editor who is not a pod admin can set it, and the slot's look is
+ * REPLACED, never added to. No other door (`setPrimarySurface`,
+ * `setProfileRendererOverride`) is called from here.
  */
 import type {
   HomeOwnerKind,
@@ -152,60 +151,75 @@ export type HomeChoice =
   | { kind: "view"; viewId: string; title?: string }
   | { kind: "cell"; cellKey: string };
 
-/** The one write a Home choice goes through, per owner. */
+/** The anchor a Home is attached to: the space or the project. */
+type HomeAnchor = { kind: HomeOwnerKind; id: string };
+
+/** The Home slot of a scope: the one the pod reads as its Home. */
+const HOME_SLOT = "detail";
+
+/**
+ * The one write a Home choice goes through, for either owner: the surface
+ * door, input only (the hook sends it). A view is ATTACHED (`surfaces.attach`,
+ * its name as the label); a cell is made as a new cell surface
+ * (`surfaces.create`, body `cell`, in the scope's space). Both REPLACE the
+ * `detail` slot's look.
+ */
 export type HomeWrite =
   | {
-      door: "start-page";
+      door: "attach";
       input: {
-        workspaceId: string;
-        primarySurface:
-          | { kind: "view"; viewId: string; title?: string }
-          | { kind: "cell"; cellKey: string };
+        anchor: HomeAnchor;
+        surface: { type: "view"; id: string };
+        slot: typeof HOME_SLOT;
+        label?: string;
       };
     }
   | {
-      door: "home-binding";
+      door: "create";
       input: {
-        profileSlug: "project";
-        contentKind: "entity-detail";
-        subjectId: string;
-        scope: "pod";
-        ref:
-          | { kind: "view"; viewId: string; title?: string }
-          | { kind: "cell"; cellKey: string; props: Record<string, never> };
+        anchor: HomeAnchor;
+        body: "cell";
+        title: string;
+        slot: typeof HOME_SLOT;
+        spec: { cellKey: string; workspaceId?: string };
       };
     };
+
+/** `surfaces.attach` takes a label of at most 120 characters. */
+const LABEL_MAX = 120;
 
 export function homeWrite(
   of: HomeOwnerKind,
   id: string,
-  choice: HomeChoice
+  choice: HomeChoice,
+  /** The space the scope lives in (a cell is made there). */
+  workspaceId: string | null
 ): HomeWrite {
-  const titled =
-    choice.kind === "view" && choice.title ? { title: choice.title } : {};
-  if (of === "workspace") {
+  const anchor: HomeAnchor = { kind: of, id };
+  if (choice.kind === "view") {
+    const label = choice.title?.trim().slice(0, LABEL_MAX);
     return {
-      door: "start-page",
+      door: "attach",
       input: {
-        workspaceId: id,
-        primarySurface:
-          choice.kind === "view"
-            ? { kind: "view", viewId: choice.viewId, ...titled }
-            : { kind: "cell", cellKey: choice.cellKey },
+        anchor,
+        surface: { type: "view", id: choice.viewId },
+        slot: HOME_SLOT,
+        ...(label ? { label } : {}),
       },
     };
   }
   return {
-    door: "home-binding",
+    door: "create",
     input: {
-      profileSlug: "project",
-      contentKind: "entity-detail",
-      subjectId: id,
-      scope: "pod",
-      ref:
-        choice.kind === "view"
-          ? { kind: "view", viewId: choice.viewId, ...titled }
-          : { kind: "cell", cellKey: choice.cellKey, props: {} },
+      anchor,
+      body: "cell",
+      // `surfaces.create` takes a title of 1 to 200 characters.
+      title: choice.cellKey.slice(0, 200),
+      slot: HOME_SLOT,
+      spec: {
+        cellKey: choice.cellKey,
+        ...(workspaceId ? { workspaceId } : {}),
+      },
     },
   };
 }
@@ -285,30 +299,12 @@ export const AI_KEY = "ai";
 export const viewKey = (viewId: string) => `view:${viewId}`;
 
 /**
- * The start page a space's template DECLARED (`settings.layout.primarySurface`),
- * as a Home choice; anything else (an app, a url, nothing) is not a candidate
- * the picker can draw. Pure: it reads, it never sets.
- */
-export function declaredStartPage(settings: unknown): HomeChoice | null {
-  const layout = (settings as { layout?: unknown } | null | undefined)?.layout;
-  const surface = (layout as { primarySurface?: unknown } | null | undefined)
-    ?.primarySurface as
-    { kind?: unknown; viewId?: unknown; cellKey?: unknown } | null | undefined;
-  if (!surface) return null;
-  if (surface.kind === "view" && typeof surface.viewId === "string") {
-    return { kind: "view", viewId: surface.viewId };
-  }
-  if (surface.kind === "cell" && typeof surface.cellKey === "string") {
-    return { kind: "cell", cellKey: surface.cellKey };
-  }
-  return null;
-}
-
-/**
  * The ONE row the picker starts on, and only a DECLARED default (ui-composition
  * section 12): a project with no Home starts on a new whiteboard (founder,
- * 7 Dec 2026); a space with no Home starts on its template's declared start
- * page, and only when that is a listed, drawable candidate (a view in the
+ * 7 Dec 2026); a space with no Home starts on the start page its INSTALLED template
+ * declared (`workspaces.adminGet` `declaredHome`, computed on the pod from the
+ * package definition, never from the retired `primarySurface` mirror), and
+ * only when that is a listed, drawable candidate (a view in the
  * list, or the map cell). A template suggests a Home and never sets one.
  * Anything else: nothing is selected.
  */

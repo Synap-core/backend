@@ -66,6 +66,9 @@ type Workspace = {
   subscriptionTier: string | null;
   subscriptionStatus: string | null;
   memberCount: number;
+  /** The Home the INSTALLED template declared (the pod computes it), else null. */
+  declaredHome?:
+    { kind: "view"; viewId: string } | { kind: "cell"; cellKey: string } | null;
   createdAt: Date | string;
   updatedAt: Date | string;
   archivedAt?: Date | string | null;
@@ -314,7 +317,7 @@ function WorkspaceDetailInner() {
         <HomePicker
           scope={homeScope}
           control={homeControl}
-          workspaceSettings={ws.settings}
+          declaredHome={ws.declaredHome ?? null}
         />
       )}
 

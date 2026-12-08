@@ -437,6 +437,49 @@ describe("a space's Home is ONE store: every door is an alias onto its detail sl
   });
 });
 
+describe("a project's Home is set through the surface door, in the project's space, with no pod-admin floor", () => {
+  const EDITOR = randomUUID(); // a member of W with the editor role, NOT a pod admin
+  const projectHomes = async () =>
+    (
+      await q<{ to_type: string; to_id: string }>(
+        `select to_type, to_id from links where from_type='project' and from_id=$1 and link_type='attaches' and metadata->>'slot'='detail'`,
+        [P]
+      )
+    ).rows;
+
+  it("a project EDITOR who is not a pod admin attaches a view as the project's Home (lands in the detail slot)", async () => {
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, 'ed@x.test', 'Ed', 'human')`,
+      [EDITOR]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+      [W, EDITOR]
+    );
+    const res = await surfacesRouter.createCaller(ctx(EDITOR)).attach({
+      anchor: { kind: "project", id: P },
+      surface: { type: "view", id: OTHER },
+      slot: "detail",
+    });
+    expect(res).toMatchObject({ status: "attached" });
+    expect(await projectHomes()).toEqual([{ to_type: "view", to_id: OTHER }]);
+  });
+
+  it("the same editor makes a cell the project's Home: it REPLACES the view, in the project's space", async () => {
+    const res = await surfacesRouter.createCaller(ctx(EDITOR)).create({
+      anchor: { kind: "project", id: P },
+      body: "cell",
+      title: HOME_CELL,
+      spec: { cellKey: HOME_CELL, workspaceId: W },
+      slot: "detail",
+    });
+    expect(res).toMatchObject({ status: "created" });
+    const rows = await projectHomes();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.to_type).toBe("cell_instance");
+  });
+});
+
 describe("an engine object's own look is read through the one door", () => {
   it("unbound, the bundle's playbook default draws it", async () => {
     const { answer, resolution } = await drawn(playbookPage, "playbook", PB);

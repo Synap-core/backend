@@ -32,6 +32,9 @@ export const en = {
     "{n, plural, one {Show the # view} other {Show all # views}}",
   "home.pick.views.none":
     "{kind, select, project {This project’s space has no page or bento yet.} other {This space has no page or bento yet.}}",
+  "home.pick.views.truncated":
+    "{total, plural, one {Showing {shown} of # view} other {Showing {shown} of # views}}",
+  "home.pick.views.all": "See all views",
   "home.pick.views.failed": "The views couldn’t be loaded.",
   "home.pick.views.retry": "Try again",
   "home.pick.suggested": "Suggested",
@@ -64,8 +67,6 @@ export const en = {
   // Receipts.
   "home.set": "Home set",
   "home.proposed": "Sent for review: the Home changes once it is approved.",
-  "home.noSpace":
-    "You are in no space this change could be sent from. Join one first.",
   "home.failed": "The Home couldn’t be changed.",
   // After a Home was sent for review: no second press files a twin request.
   "home.waiting.title": "Waiting for review",
@@ -107,6 +108,9 @@ export const fr: Catalog<typeof en> = {
   "home.pick.more": "{n, plural, one {Voir la # vue} other {Voir les # vues}}",
   "home.pick.views.none":
     "{kind, select, project {L’espace de ce projet n’a encore ni page ni tableau de bord.} other {Cet espace n’a encore ni page ni tableau de bord.}}",
+  "home.pick.views.truncated":
+    "{total, plural, one {Affichage de {shown} sur # vue} other {Affichage de {shown} sur # vues}}",
+  "home.pick.views.all": "Voir toutes les vues",
   "home.pick.views.failed": "Les vues n’ont pas pu être chargées.",
   "home.pick.views.retry": "Réessayer",
   "home.pick.suggested": "Suggéré",
@@ -139,8 +143,6 @@ export const fr: Catalog<typeof en> = {
   "home.set": "Accueil défini",
   "home.proposed":
     "Envoyé pour validation : l’accueil change une fois la demande approuvée.",
-  "home.noSpace":
-    "Vous n’êtes dans aucun espace depuis lequel envoyer ce changement. Rejoignez-en un d’abord.",
   "home.failed": "L’accueil n’a pas pu être changé.",
   "home.waiting.title": "En attente de validation",
   "home.waiting.body":
