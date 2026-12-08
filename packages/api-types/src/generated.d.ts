@@ -38699,7 +38699,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				moves: WeakeningMove[];
 				reauth: boolean;
-				status: "confirm_required" | "reauth_required";
+				status: "confirm_required";
+			} | {
+				moves: WeakeningMove[];
+				reauth?: undefined;
+				status: "reauth_required";
 			};
 		}>;
 	}>>;
