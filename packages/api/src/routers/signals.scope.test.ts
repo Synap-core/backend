@@ -23,6 +23,7 @@ const groupsSpy = vi.fn();
 const notifListSpy = vi.fn();
 const eventsReadSpy = vi.fn();
 const owedSpy = vi.fn();
+const owedCountSpy = vi.fn();
 const reviewSpy = vi.fn();
 const activitySpy = vi.fn();
 const landedSpy = vi.fn();
@@ -45,6 +46,24 @@ vi.mock("../services/focus-sessions/owed-outputs.js", async (orig) => ({
   listOwedSlots: async (...args: unknown[]) => {
     owedSpy(...args);
     return [];
+  },
+  // THE owed number, counted in SQL (decision a93a7086): same lens as the page.
+  countNeedsYouOwed: async (...args: unknown[]) => {
+    owedCountSpy(...args);
+    return {
+      folds: {
+        needsYou: 0,
+        working: 0,
+        stopped: 0,
+        stoppedSessions: 0,
+        reviewLater: 0,
+        fromSystem: 0,
+        changesToReview: 0,
+      },
+      total: 0,
+      headline: new Set(),
+      openPrSessionIds: new Set(),
+    };
   },
 }));
 
@@ -208,6 +227,9 @@ describe("signals.list — needs-you lens forwards the scope to every half", () 
     await caller().list({ lens: "needs-you", sessionId: S, trackId: T });
     expect(owedSpy).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: S, trackId: T, needsYouLens: true })
+    );
+    expect(owedCountSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: S, trackId: T })
     );
     expect(reviewSpy).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: S, trackId: T })

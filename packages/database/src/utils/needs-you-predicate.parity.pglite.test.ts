@@ -41,12 +41,16 @@ import {
   sessionLastAgentWorkSql,
   sessionStoppedOnItsAsksWhere,
   SLOT_ENDS_WITH_SESSION_SQL,
+  SLOT_HAS_ASK_SQL,
 } from "./needs-you-predicate.js";
 import {
   classifyOwedAsk,
   type NeedsYouSlotFacts,
 } from "../../../types/src/needs-you/rule.js";
-import { askEndsWithSession } from "../../../types/src/ask/index.js";
+import {
+  askEndsWithSession,
+  effectiveSlotAsk,
+} from "../../../types/src/ask/index.js";
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 const DAY = 24 * 3_600_000;
@@ -484,6 +488,27 @@ const ROWS: ReadonlyArray<{
     session: { ...LIVE, status: "closed" },
     slot: { ...ASK, keptOwedAt: ago(DAY) },
   },
+  // ── ended work is never the headline (decision a93a7086) ────────────────
+  ...["closed", "failed", "cancelled"].map((status) => ({
+    rulesOut: `a fresh secret provide (a commitment) on a ${status} session kept in the headline`,
+    session: { ...LIVE, status },
+    slot: {
+      ...ASK,
+      owedSince: ago(DAY),
+      ask: { mode: "provide", provide: { kind: "secret" } },
+    },
+  })),
+  {
+    rulesOut:
+      "an ask blocking an open PR on a closed session kept in the headline",
+    session: { ...LIVE, status: "closed", blocksOpenPr: true },
+    slot: ASK,
+  },
+  {
+    rulesOut: "a stale session read as ended",
+    session: { ...LIVE, status: "stale" },
+    slot: { ...ASK, ask: { mode: "provide", provide: { kind: "secret" } } },
+  },
   // ── working ─────────────────────────────────────────────────────────────
   {
     rulesOut: "running turn ignored",
@@ -844,6 +869,53 @@ describe("SLOT_ENDS_WITH_SESSION_SQL === askEndsWithSession", () => {
     }
     // Non-vacuity: both answers occur.
     const answers = SLOTS.map((s) => askEndsWithSession(s as never));
+    expect(answers).toContain(true);
+    expect(answers).toContain(false);
+  });
+});
+
+// THE count (`countNeedsYouOwed`, decision a93a7086) keeps a draft's slot by
+// this; the owed page keeps it by `effectiveSlotAsk` read truthy
+// (`projectOwedSlots` stamps `ask` only when truthy, then `ask != null`).
+// The rows are where a truthiness reading and a JSON-type reading disagree.
+describe("SLOT_HAS_ASK_SQL === effectiveSlotAsk read truthy", () => {
+  const SLOTS: Array<Record<string, unknown>> = [
+    { label: "a", owner: "human", ask: { mode: "confirm" } },
+    { label: "a", owner: "human", ask: {} },
+    { label: "a", owner: "human", ask: [] },
+    { label: "a", owner: "human", ask: "confirm" },
+    { label: "a", owner: "human", ask: "" },
+    { label: "a", owner: "human", ask: 1 },
+    { label: "a", owner: "human", ask: 0 },
+    { label: "a", owner: "human", ask: true },
+    { label: "a", owner: "human", ask: false },
+    // A stored falsy ask is not nullish: no decision confirm is derived.
+    { label: "a", owner: "human", ask: false, blockedReason: "decision" },
+    { label: "a", owner: "human", ask: null, blockedReason: "decision" },
+    { label: "a", owner: "human", blockedReason: "decision" },
+    {
+      label: "a",
+      owner: "human",
+      blockedReason: "decision",
+      kind: "playbook_param",
+    },
+    { label: "a", owner: "human", blockedReason: "credential" },
+    { label: "a", owner: "agent", blockedReason: "decision" },
+    { label: "a", owner: "human" },
+  ];
+
+  it("agrees on every slot", async () => {
+    for (const slot of SLOTS) {
+      const rows = await run(drizzleSql`
+        select ${SLOT_HAS_ASK_SQL} as a
+        from (select ${JSON.stringify(slot)}::jsonb as slot) t`);
+      expect({ slot, asks: rows[0]!.a }).toEqual({
+        slot,
+        asks: !!effectiveSlotAsk(slot as never),
+      });
+    }
+    // Non-vacuity: both answers occur.
+    const answers = SLOTS.map((s) => !!effectiveSlotAsk(s as never));
     expect(answers).toContain(true);
     expect(answers).toContain(false);
   });

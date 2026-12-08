@@ -64,6 +64,8 @@ import {
   OWED_SLOT_CLAUSES,
   owedSlotPredicateIn,
   owedSlotWhere,
+  needsYouSlotClassSql,
+  SLOT_HAS_ASK_SQL,
   sessionAgentEventClocks,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
@@ -72,6 +74,7 @@ import {
 import type { SQL } from "@synap/database";
 import {
   classifyOwedAsk,
+  type NeedsYouFoldCounts,
   type NeedsYouSlotClass,
 } from "@synap-core/types/needs-you/rule";
 import {
@@ -415,6 +418,20 @@ export interface ListOwedSlotsParams {
   subject?: SessionSubject;
   /** The clock the needs-you class is read against (`needsYouLens`). Absent ⇒ now. */
   now?: Date;
+  /**
+   * The HEADLINE slots, as THE count read them in SQL
+   * (`countNeedsYouOwed().headline`, keys from {@link owedSlotKey}): under
+   * `needsYouLens` the page holds their sessions first and their slots first,
+   * so the cap never drops a fresh ask the headline is for (decision
+   * a93a7086: the page used to keep the 100 OLDEST, and the headline read 1
+   * of the 112 asks that needed the person). Absent = oldest first, as before.
+   */
+  leadSlotKeys?: ReadonlySet<string>;
+}
+
+/** The key one owed slot is named by across the count and the page. */
+export function owedSlotKey(sessionId: string, label: unknown): string {
+  return `${sessionId}\u0000${typeof label === "string" ? label : ""}`;
 }
 
 type OwedRow = {
@@ -598,24 +615,18 @@ async function withAskerNames(slots: OwedSlot[]): Promise<OwedSlot[]> {
 }
 
 /**
- * Every slot owed by this user, oldest first — across every session they own,
- * open or closed, in any workspace the lens allows.
- *
- * NO status filter, deliberately. A slot handed to the human on a session that
- * has since closed / failed / gone stale is STILL owed: the work was declared,
- * the session ended, and somebody still has to do it. The only exit besides
- * doing it is `cancelled`, which STAMPS `retiredAt` on the way out
- * (`complete-session.ts`) and so drops out of the predicate above — a receipt,
- * never a delete.
+ * The sessions an owed read looks at: the owner floor (or a container's
+ * floor), the lens, the owed-slot predicate and the draft rule. ONE builder
+ * for the page ({@link listOwedSlots}) and THE count ({@link countNeedsYouOwed}),
+ * so the number and the rows read one population.
  */
-export async function listOwedSlots(
-  params: ListOwedSlotsParams
-): Promise<OwedSlot[]> {
-  const { userId, scope, limit } = params;
+function owedSessionConditions(
+  params: Omit<ListOwedSlotsParams, "limit">
+): SQL[] {
+  const { userId, scope } = params;
   if (params.containerFloored && !params.sessionIds) {
     throw new Error("listOwedSlots: a container read names its sessionIds");
   }
-
   const conditions: SQL[] = [
     // THE session read predicate, owner-only (`roster` off: what the person
     // owes is on the sessions they OWN). Without a key grant it is exactly the
@@ -646,6 +657,36 @@ export async function listOwedSlots(
       ) as SQL
     );
   }
+  return conditions;
+}
+
+/**
+ * Every slot owed by this user, oldest first — across every session they own,
+ * open or closed, in any workspace the lens allows.
+ *
+ * NO status filter, deliberately. A slot handed to the human on a session that
+ * has since closed / failed / gone stale is STILL owed: the work was declared,
+ * the session ended, and somebody still has to do it. The only exit besides
+ * doing it is `cancelled`, which STAMPS `retiredAt` on the way out
+ * (`complete-session.ts`) and so drops out of the predicate above — a receipt,
+ * never a delete.
+ */
+export async function listOwedSlots(
+  params: ListOwedSlotsParams
+): Promise<OwedSlot[]> {
+  const { userId, limit } = params;
+  const conditions = owedSessionConditions(params);
+  const leadIds = params.leadSlotKeys
+    ? [...new Set([...params.leadSlotKeys].map((k) => k.split("\u0000")[0]!))]
+    : [];
+  // The headline's sessions first (`leadSlotKeys`), then oldest owed first.
+  const pageOrder: SQL[] =
+    leadIds.length > 0
+      ? [
+          drizzleSql`(CASE WHEN ${inArray(focusSessions.id, leadIds)} THEN 0 ELSE 1 END)`,
+          owedSlotOrder(),
+        ]
+      : [owedSlotOrder()];
 
   // The needs-you lens reads each session's agent evidence from ONE grouped
   // pass (`sessionAgentEventClocks`) over the PAGE, never per session (the
@@ -658,7 +699,7 @@ export async function listOwedSlots(
           .select({ id: focusSessions.id })
           .from(focusSessions)
           .where(and(...conditions))
-          .orderBy(owedSlotOrder())
+          .orderBy(...pageOrder)
           .limit(limit)
       )
     : undefined;
@@ -691,10 +732,12 @@ export async function listOwedSlots(
         }
       : {}),
   };
-  // Oldest owed slot first, computed from the same predicate the WHERE uses.
+  // Oldest owed slot first, computed from the same predicate the WHERE uses
+  // (under `leadSlotKeys`, the headline's sessions before it: `pageOrder`).
   // Rows are capped at `limit` because a session yields at least one slot, so
   // `limit` rows can never yield fewer than `limit` slots when more exist —
-  // and the ones this cuts are, by this ordering, the NEWEST.
+  // and the ones this cuts are, by this ordering, the NEWEST (or, with a
+  // lead, the newest of the rest: never a headline ask the page can hold).
   const rows =
     pageIds && clocks
       ? await db
@@ -715,9 +758,13 @@ export async function listOwedSlots(
           .orderBy(owedSlotOrder())
           .limit(limit);
 
-  // The page's slots, oldest first, given the sessions that hold an open PR.
-  // Which slots it holds and in which order never depend on that fact (it
-  // moves only a slot's class and its `blocksOpenPr`).
+  // The page's slots, oldest first (the headline's first, `leadSlotKeys`),
+  // given the sessions that hold an open PR. Which slots it holds and in
+  // which order never depend on that fact (it moves only a slot's class and
+  // its `blocksOpenPr`): the lead is THE count's, read before this page.
+  const lead = params.needsYouLens ? params.leadSlotKeys : undefined;
+  const leadRank = (s: OwedSlot) =>
+    lead?.has(owedSlotKey(s.sessionId, s.label)) ? 0 : 1;
   const pageOf = (blocking: ReadonlySet<string>): OwedSlot[] =>
     rows
       .flatMap((r) => {
@@ -731,8 +778,10 @@ export async function listOwedSlots(
           ? owed.filter((s) => s.ask != null)
           : owed;
       })
-      .sort((a, b) =>
-        a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
+      .sort(
+        (a, b) =>
+          leadRank(a) - leadRank(b) ||
+          (a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0)
       )
       .slice(0, limit);
   const stamp = (slots: OwedSlot[]) =>
@@ -766,6 +815,141 @@ export async function listOwedSlots(
     ...("needsYouClass" in slot ? { needsYouClass: slot.needsYouClass } : {}),
     ...(slot.blocksOpenPr ? { blocksOpenPr: slot.blocksOpenPr } : {}),
   }));
+}
+
+/**
+ * THE needs-you owed count, by class (decision a93a7086, founder 8 Dec 2026):
+ * every owed ask of the needs-you lens is CLASSIFIED AND COUNTED IN SQL
+ * (`needsYouSlotClassSql`, the rule's twin, held equal by its PGlite parity
+ * test), never by counting the rows of a capped page. The page kept the 100
+ * OLDEST asks, so on the founder's pod (about 262 owed) the headline read 1
+ * while 112 needed the person.
+ *
+ * Read in three steps over ONE population (`owedSessionConditions`, the
+ * page's own): the sessions that owe (ids only, no cap), whether each holds
+ * an open PR (one read, the caller's shared one when given), then one grouped
+ * pass that classifies every owed slot with the page's event clocks over
+ * those sessions. A draft counts only the slots that ask (`SLOT_HAS_ASK_SQL`,
+ * the twin of the page's filter). Returns the counts in the rule's folds
+ * (`changesToReview` 0: proposals are not slots), the HEADLINE slots (the
+ * page's `leadSlotKeys`) and the open-PR sessions (the page's PR fact, so it
+ * is never read twice). A failed read THROWS: never zero.
+ */
+export interface NeedsYouOwedCounts {
+  /** Owed asks by the rule's class; `needsYou` = the headline asks. */
+  folds: NeedsYouFoldCounts;
+  /** Every owed ask the lens counts, whatever its class. */
+  total: number;
+  /** The headline asks, keyed by {@link owedSlotKey}. */
+  headline: ReadonlySet<string>;
+  /** Owing sessions that hold an open PR (the rule's `blocksOpenPr`). */
+  openPrSessionIds: ReadonlySet<string>;
+}
+
+export async function countNeedsYouOwed(
+  params: Omit<
+    ListOwedSlotsParams,
+    "limit" | "excludeDrafts" | "onlyDrafts" | "needsYouLens" | "leadSlotKeys"
+  >
+): Promise<NeedsYouOwedCounts> {
+  const conditions = owedSessionConditions({ ...params, needsYouLens: true });
+  const now = params.now ?? new Date();
+  const empty = (): NeedsYouOwedCounts => ({
+    folds: {
+      needsYou: 0,
+      working: 0,
+      stopped: 0,
+      stoppedSessions: 0,
+      reviewLater: 0,
+      fromSystem: 0,
+      changesToReview: 0,
+    },
+    total: 0,
+    headline: new Set(),
+    openPrSessionIds: new Set(),
+  });
+  const owing = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(and(...conditions));
+  const ids = owing.map((r) => r.id);
+  if (ids.length === 0) return empty();
+  const blocking = params.withoutOpenPrFact
+    ? new Set<string>()
+    : params.openPrRead
+      ? await params.openPrRead(ids)
+      : await import("../dev-loop/open-pr-blocking.js").then((m) =>
+          m.sessionIdsBlockingOpenPr({ userId: params.userId }, ids)
+        );
+  const blockingIds = ids.filter((id) => blocking.has(id));
+  const blocksOpenPr =
+    blockingIds.length > 0
+      ? drizzleSql`${inArray(focusSessions.id, blockingIds)}`
+      : drizzleSql`false`;
+  const clocks = sessionAgentEventClocks("focus_sessions", ids);
+  const cls = needsYouSlotClassSql("focus_sessions", now, blocksOpenPr, clocks);
+  const rows = (await db.execute(drizzleSql`
+    SELECT ny_slot.cls AS cls,
+           count(*)::int AS n,
+           count(DISTINCT ny_slot.session_id)::int AS sessions,
+           coalesce(
+             jsonb_agg(jsonb_build_array(ny_slot.session_id, ny_slot.label))
+               FILTER (WHERE ny_slot.cls = 'needs_you'),
+             '[]'::jsonb
+           ) AS headline
+      FROM (
+        SELECT focus_sessions.id::text AS session_id,
+               slot->'label' AS label,
+               ${cls} AS cls
+          FROM focus_sessions
+          LEFT JOIN ${clocks.table} ON ${clocks.on}
+          CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(focus_sessions.expected_outputs) = 'array'
+                 THEN focus_sessions.expected_outputs ELSE '[]'::jsonb END
+          ) AS slot
+         WHERE ${inArray(focusSessions.id, ids)}
+           -- The page's draft rule: on a draft only a slot that asks (the
+           -- page's isDraft is triagePendingWhere, whose exact complement
+           -- this is, a NULL origin included).
+           AND (${notTriagePendingWhere()} OR ${SLOT_HAS_ASK_SQL})
+      ) ny_slot
+     WHERE ny_slot.cls IS NOT NULL
+     GROUP BY ny_slot.cls
+  `)) as unknown as
+    { rows: Array<Record<string, unknown>> } | Array<Record<string, unknown>>;
+  const list = Array.isArray(rows) ? rows : rows.rows;
+  const out = empty();
+  const headline = new Set<string>();
+  for (const r of list) {
+    const n = Number(r.n);
+    const sessions = Number(r.sessions);
+    out.total += n;
+    switch (r.cls as NeedsYouSlotClass) {
+      case "needs_you":
+        out.folds.needsYou += n;
+        break;
+      case "working":
+        out.folds.working += n;
+        break;
+      case "stopped":
+        out.folds.stopped += n;
+        out.folds.stoppedSessions += sessions;
+        break;
+      case "review_later":
+        out.folds.reviewLater += n;
+        break;
+      case "from_system":
+        out.folds.fromSystem += n;
+        break;
+    }
+    const keys = (
+      typeof r.headline === "string" ? JSON.parse(r.headline) : r.headline
+    ) as Array<[string, unknown]>;
+    for (const [sessionId, label] of keys) {
+      headline.add(owedSlotKey(sessionId, label));
+    }
+  }
+  return { ...out, headline, openPrSessionIds: new Set(blockingIds) };
 }
 
 /**

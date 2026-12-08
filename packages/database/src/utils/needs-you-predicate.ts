@@ -357,7 +357,9 @@ function commitmentSql(): SQL {
  * aliased `s`, at `now` — `'needs_you' | 'from_system' | 'stopped' |
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
  * stopped session only an ask that ends with it is Stopped
- * ({@link SLOT_ENDS_WITH_SESSION_SQL}); a deliverable goes on to the age arm.
+ * ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
+ * Review later (decision a93a7086); a deliverable on a quiet one goes on to
+ * the age arm.
  */
 export function needsYouSlotClassSql(
   s: string,
@@ -382,6 +384,9 @@ export function needsYouSlotClassSql(
       WHEN NOT ${realAskerSql()} THEN 'from_system'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'
+      -- An ask on ENDED work is never the headline (decision a93a7086).
+      WHEN coalesce(${col(s, "status")} IN (${ENDED_STATUSES}), false)
+        THEN 'review_later'
       WHEN ${session} = 'working' THEN 'working'
       WHEN slot->>'owedSince' ~ ${ISO_STAMP_PATTERN}
         AND NOT ${commitmentSql()}
@@ -416,6 +421,32 @@ export const SLOT_ENDS_WITH_SESSION_SQL = drizzleSql.raw(`(CASE
     WHEN slot->'ask' IS NOT NULL AND jsonb_typeof(slot->'ask') <> 'null'
       THEN coalesce(jsonb_typeof(slot->'ask'->'mode') = 'string'
                     AND slot->'ask'->>'mode' IN ('confirm', 'choose'), false)
+    ELSE coalesce(slot->>'owner' = 'human'
+                  AND jsonb_typeof(slot->'owner') = 'string'
+                  AND slot->>'blockedReason' = 'decision'
+                  AND jsonb_typeof(slot->'blockedReason') = 'string'
+                  AND slot->>'kind' IS DISTINCT FROM 'playbook_param', false)
+  END)`);
+
+/**
+ * SQL boolean over `slot`: it carries an ask the person can answer —
+ * `effectiveSlotAsk` (`@synap-core/types/ask`) read TRUTHY, the reading the
+ * owed page keeps a draft's slot by (`projectOwedSlots`, then `ask != null`
+ * under the needs-you lens): its own `ask` when one is stored (a JSON value
+ * JavaScript reads as truthy), else the derived decision confirm. The exact
+ * twin of that filter, so THE count (`countNeedsYouOwed`) keeps the same
+ * slots of a draft the page keeps (parity test beside this one).
+ */
+export const SLOT_HAS_ASK_SQL = drizzleSql.raw(`(CASE
+    WHEN slot->'ask' IS NOT NULL AND jsonb_typeof(slot->'ask') <> 'null' THEN
+      CASE jsonb_typeof(slot->'ask')
+        WHEN 'object' THEN true
+        WHEN 'array' THEN true
+        WHEN 'string' THEN slot->>'ask' <> ''
+        WHEN 'number' THEN (slot->>'ask')::numeric <> 0
+        WHEN 'boolean' THEN slot->>'ask' = 'true'
+        ELSE false
+      END
     ELSE coalesce(slot->>'owner' = 'human'
                   AND jsonb_typeof(slot->'owner') = 'string'
                   AND slot->>'blockedReason' = 'decision'

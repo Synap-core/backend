@@ -5883,7 +5883,8 @@ declare const REVIEW_PACKAGES: readonly [
 	"data-changes",
 	"hand-offs",
 	"knowledge",
-	"bookkeeping"
+	"bookkeeping",
+	"heads-up"
 ];
 export type ReviewPackage = (typeof REVIEW_PACKAGES)[number];
 declare const REVIEW_GROUP_BYS: readonly [
@@ -59148,6 +59149,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+							"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -59201,6 +59203,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+					"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -59216,6 +59219,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+						"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -62130,7 +62134,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				objectRefs?: Record<string, ProposalObjectRef>;
 				onBehalfOfName?: string;
 				originChannelName?: string;
-				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 				playbookName?: string;
 				policyReason?: string;
 				principal?: ProposalPrincipal;
@@ -62187,7 +62191,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				classifyNeedsYou?: boolean | undefined;
 				excludeDraftSessions?: boolean | undefined;
 				limit?: number | undefined;
-				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
+				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				scanLimit?: number | undefined;
@@ -62231,7 +62235,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				excludeBookkeeping?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
-				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
+				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				proposalIds?: string[] | undefined;
@@ -62288,7 +62292,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					objectRefs?: Record<string, ProposalObjectRef>;
 					onBehalfOfName?: string;
 					originChannelName?: string;
-					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -62383,7 +62387,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					objectRefs?: Record<string, ProposalObjectRef>;
 					onBehalfOfName?: string;
 					originChannelName?: string;
-					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;

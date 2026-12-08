@@ -68,7 +68,8 @@ import {
   proposals,
   proposalSnoozes,
 } from "@synap/database";
-import { listNeedsYouOwed } from "../needs-you-owed.js";
+import { listNeedsYouOwed, readNeedsYouOwed } from "../needs-you-owed.js";
+import { foldNeedsYouCounts } from "@synap-core/types/needs-you/rule";
 import { countNeedsYou } from "../needs-you-union.js";
 import { attachPathSections } from "../../focus-sessions/session-path-sections.js";
 import { classifyPendingProposals } from "../../proposals/proposal-needs-you.js";
@@ -398,5 +399,109 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     );
     expect(sum).toBe(count.folds.needsYou);
     expect(sum).toBe(4);
+  });
+
+  // Decision a93a7086 (founder, 8 Dec 2026). Live: about 262 asks owed, the
+  // page kept the 100 OLDEST, and the headline read 1 while 112 needed the
+  // person. The number is counted in SQL over every owed ask; the page holds
+  // the headline first. Runs LAST: it adds sessions the census above does
+  // not expect.
+  it("THE count is counted in SQL over every owed ask; a page cut at `limit` keeps the headline", async () => {
+    const scope = resolveScope({}, { workspaceId: [] });
+    // Before the backlog: the SQL count IS the rows' tally (one rule).
+    const whole = await listNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 100,
+      now: NOW,
+    });
+    const before = await readNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 100,
+      now: NOW,
+    });
+    const tally = foldNeedsYouCounts(
+      whole.map((s) => ({
+        needsYouClass: s.needsYouClass!,
+        sessionId: s.sessionId,
+      }))
+    );
+    expect(before.counts.folds).toEqual(tally);
+    expect(before.counts.total).toBe(whole.length);
+    expect(before.counts.folds.needsYou).toBe(3); // non-vacuity: live, grade, deploy
+
+    // A backlog OLDER than every headline ask (Review later), and a fresh
+    // commitment on a CLOSED session (never the headline, still counted).
+    for (let i = 0; i < 4; i++) {
+      await session({
+        slots: [ask({ owedSince: ago((20 + i) * DAY) })],
+        agentPostAt: ago(3_600_000),
+      });
+    }
+    const closed = await session({
+      status: "closed",
+      slots: [
+        ask({
+          label: "A pod Hub key",
+          ask: { mode: "provide", provide: { kind: "secret", name: "KEY" } },
+        }),
+      ],
+      agentPostAt: ago(3_600_000),
+    });
+
+    const cut = await readNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 2,
+      now: NOW,
+    });
+    // The number is whole, whatever the page holds.
+    expect(cut.counts.folds.needsYou).toBe(3);
+    expect(cut.counts.folds.reviewLater).toBe(
+      before.counts.folds.reviewLater + 5
+    );
+    expect(cut.counts.total).toBe(before.counts.total + 5);
+    expect(cut.counts.headline.size).toBe(3);
+    // The page is the headline's asks, never the old backlog.
+    expect(cut.slots).toHaveLength(2);
+    for (const s of cut.slots) expect(s.needsYouClass).toBe("needs_you");
+    // The control: the oldest-first page of the same size holds none of them.
+    const oldest = await listNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 2,
+      now: NOW,
+    });
+    expect(oldest.filter((s) => s.needsYouClass === "needs_you")).toHaveLength(
+      0
+    );
+
+    // The ended session's commitment is in Review later, not the headline.
+    const all = await listNeedsYouOwed({
+      userId: OWNER,
+      scope,
+      limit: 100,
+      now: NOW,
+    });
+    expect(all.find((s) => s.sessionId === closed)?.needsYouClass).toBe(
+      "review_later"
+    );
+
+    // The count door reads the SQL number: the cut page makes it no floor.
+    const count = countNeedsYou({
+      distinctClusters: 0,
+      clustersTruncated: false,
+      notifications: [],
+      clusters: [],
+      notificationsTruncated: false,
+      owedSlots: cut.slots,
+      owedTruncated: true,
+      owedCounts: cut.counts,
+      now: NOW,
+    });
+    expect(count.blocked).toBe(3);
+    expect(count.folds.reviewLater).toBe(cut.counts.folds.reviewLater);
+    expect(count.truncated).toBe(false);
   });
 });
