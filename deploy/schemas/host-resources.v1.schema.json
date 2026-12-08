@@ -113,7 +113,7 @@
         "properties": {
           "label": { "enum": ["data", "docker"] },
           "path": { "type": "string", "pattern": "^/" },
-          "device": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "device": { "type": "string", "pattern": "^\\S{1,200}$" },
           "totalBytes": { "type": "integer", "minimum": 0 },
           "usedBytes": { "type": "integer", "minimum": 0 },
           "availBytes": { "type": "integer", "minimum": 0 },

@@ -7709,6 +7709,16 @@ export interface PodForecastPoint {
 	at: string;
 	value: number;
 }
+/**
+ * One step in the history too big and too sudden to be growth (a cleanup, a
+ * move, a restore): left out of the growth a day and said as an event
+ * ("freed 22 GB on 5 Dec"). `change` < 0 = freed.
+ */
+export interface PodForecastEvent {
+	/** The reading after the step. */
+	at: string;
+	change: number;
+}
 /** One measured trend: a value, its limit, its growth and when it reaches the limit. */
 export interface PodForecast {
 	/** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
@@ -7726,7 +7736,7 @@ export interface PodForecast {
 	free: number | null;
 	/** The value as a share of the limit (0-100), the threshold's measure. */
 	percent: number | null;
-	/** Growth a day over the history (least squares); negative = shrinking. */
+	/** Growth a day over the history, its `events` left out; negative = shrinking. */
 	growthPerDay: number | null;
 	/** Whole days until the limit at that rate; null with a `gap`. */
 	daysLeft: number | null;
@@ -7735,6 +7745,8 @@ export interface PodForecast {
 	gap: PodForecastGap | null;
 	/** The history the trend was fitted to, oldest first. */
 	history: PodForecastPoint[];
+	/** The steps the trend left out, oldest first (an older pod sends none). */
+	events: PodForecastEvent[];
 }
 /** The `pod.forecasts` answer. */
 export interface PodForecastsAnswer {
@@ -30393,6 +30405,74 @@ export interface LibraryKeepAliveSettings {
 	/** Days unseen before an ungrouped, unbuilt item is archived. 0 = never. */
 	archiveAfterDays: number;
 }
+export interface PressureAverages {
+	someAvg10: number | null;
+	someAvg60: number | null;
+	fullAvg10: number | null;
+	fullAvg60: number | null;
+}
+export interface UsageBlock {
+	totalBytes: number | null;
+	availableBytes: number | null;
+	usedPct: number;
+}
+export interface DiskReading {
+	/** `data` (the pod's volumes) or `docker` (images, build cache). */
+	label: string;
+	path: string | null;
+	/** df's Filesystem column: two labels on one filesystem share it. */
+	device: string | null;
+	totalBytes: number | null;
+	usedBytes: number | null;
+	availBytes: number | null;
+	usedPct: number;
+}
+export interface HostResources {
+	version: 1;
+	sampledAt: string;
+	hostKind: string | null;
+	memory: UsageBlock | null;
+	swap: UsageBlock | null;
+	pressure: {
+		cpu: PressureAverages | null;
+		io: PressureAverages | null;
+		memory: PressureAverages | null;
+	};
+	load: {
+		avg1: number;
+		avg5: number | null;
+		cores: number;
+	} | null;
+	disks: DiskReading[];
+	/**
+	 * Labels the host listed for a filesystem already in `disks` (one disk
+	 * under two names): the alert of such a label is the kept disk's, so an
+	 * old alert under it clears instead of hanging as "unavailable" for ever.
+	 */
+	mergedLabels: string[];
+	docker: {
+		buildCacheBytes: number | null;
+		/** Every image layer Docker holds; null from a sampler that does not say it. */
+		imagesBytes: number | null;
+		imagesReclaimableBytes: number | null;
+		sampledAt: string | null;
+	} | null;
+}
+/**
+ * `ok` = a record was read; `absent` = the host has never written one (an
+ * older host with no sampler, or the deploy dir is not mounted); `unreadable`
+ * = the file exists but could not be read or is not a resources record.
+ * Three different facts: a consumer never folds `unreadable` into `absent`.
+ */
+export type HostReadingsRead = {
+	read: "ok";
+	resources: HostResources;
+} | {
+	read: "absent";
+} | {
+	error: string;
+	read: "unreadable";
+};
 declare const THRESHOLD_METRICS: readonly [
 	"memory",
 	"swap",
@@ -30478,6 +30558,34 @@ export interface HostActionsStatus {
 	 | {
 		read: "not_ready";
 	};
+}
+export type StorageCategoryKey = "backups" | "buildCache" | "database" | "files" | "images";
+export interface StorageCategory {
+	key: StorageCategoryKey;
+	/** null = not measured (never 0 for unknown). */
+	bytes: number | null;
+	/** For backups: the dumps, the staging copy and the cache. */
+	parts?: Array<{
+		bytes: number | null;
+		key: "cache" | "dumps" | "mirror";
+	}>;
+	/** When it was measured, when the source says. */
+	sampledAt: string | null;
+}
+export interface StorageDisk {
+	label: string;
+	totalBytes: number | null;
+	usedBytes: number | null;
+	availBytes: number | null;
+	categories: StorageCategory[];
+	/** Used less the categories, when every one was measured; else null. */
+	otherBytes: number | null;
+}
+export interface StorageUsage {
+	/** The host's readings: fresh, stale, unreadable or absent (as health reads them). */
+	hostRead: HostReadingsRead["read"];
+	hostSampledAt: string | null;
+	disks: StorageDisk[];
 }
 /**
  * Broker trust diagnostics — WHY a Control-Plane-brokered pod can or cannot
@@ -58865,6 +58973,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				thresholds: ResourceAlertThresholds;
 			};
+		}>;
+		storage: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: StorageUsage;
 		}>;
 	}>>;
 	preferences: import("@trpc/server").TRPCBuiltRouter<{

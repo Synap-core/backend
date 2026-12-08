@@ -1826,7 +1826,13 @@ export function podForecastsAnswer(answer: unknown): PodForecastsAnswer {
         .flatMap((e) => {
           const at = isoOrNull(e.at);
           const change = numberOrNull(e.change);
-          return at && change !== null && change !== 0 ? [{ at, change }] : [];
+          // An event is said with its day: one that has none is dropped.
+          return at &&
+            !Number.isNaN(Date.parse(at)) &&
+            change !== null &&
+            change !== 0
+            ? [{ at, change }]
+            : [];
         })
         .slice(-POD_FORECAST_MAX_EVENTS),
     })),
