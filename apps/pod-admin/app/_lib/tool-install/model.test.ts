@@ -45,6 +45,34 @@ describe("fieldControl — every setting type is drawn", () => {
       screen: "typedChoice",
       kinds: "choiceList",
       rules: "objectList",
+      keepFree: "size",
+      buffer: "duration",
+      front: "choice",
+      storeOn: "computerFolder",
+    });
+  });
+
+  // Rules out: a size typed in bytes, a duration in seconds, a location sent
+  // half-filled (the pod would refuse it, or store a computer with no folder).
+  it("a size is typed in GB and sent in bytes, a duration in minutes and sent in seconds, a location only whole", () => {
+    const start = initialDraft(DECL, null);
+    expect(start).toMatchObject({
+      keepFree: "5",
+      buffer: "30",
+      storeOn: { computerId: "", path: "" },
+    });
+    const half = { ...start, storeOn: { computerId: "pc-2", path: "" } };
+    expect(settingsToSend(DECL, half, start, null)).toEqual({});
+    const d = {
+      ...start,
+      keepFree: "2.5",
+      buffer: "90",
+      storeOn: { computerId: "pc-2", path: " /data/screen-library " },
+    };
+    expect(settingsToSend(DECL, d, start, null)).toEqual({
+      keepFree: 2_500_000_000,
+      buffer: 5400,
+      storeOn: { computerId: "pc-2", path: "/data/screen-library" },
     });
   });
 

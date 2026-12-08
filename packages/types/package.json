@@ -33,6 +33,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./form-spec": {
+      "types": "./dist/form-spec/index.d.ts",
+      "import": "./dist/form-spec/index.js"
+    },
     "./*": {
       "types": "./dist/*/index.d.ts",
       "import": "./dist/*/index.js"

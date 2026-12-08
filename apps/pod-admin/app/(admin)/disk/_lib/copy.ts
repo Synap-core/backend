@@ -1,5 +1,5 @@
 /**
- * Storage's words (`/storage`) as catalogs (`@synap-core/types/i18n`):
+ * Storage's words (`/disk`) as catalogs (`@synap-core/types/i18n`):
  * English is the source and the type. DRAFT French ("vous"), awaiting the
  * founder's review.
  */

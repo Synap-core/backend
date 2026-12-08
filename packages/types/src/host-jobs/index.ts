@@ -359,6 +359,16 @@ export interface LeasedHostJob {
     settings: Record<string, unknown>;
     /** `manifest.settings.version` (1 when unstated); null when it declares no settings. */
     settingsVersion: number | null;
+    /**
+     * Each `location` setting with a value, as the pod resolved it at THIS
+     * lease (wave d7da2a59): the storage computer's name, the folder, and
+     * the library kept there (`libraryId`, null while it does not exist).
+     * The runner writes it beside the settings, so the tool sends what it
+     * makes to `library.add` with that library and a pod file
+     * (`source: { fileId, temporary: true }`), never to the other computer.
+     * Absent when the installation names no location.
+     */
+    locations?: Record<string, LeasedLocation>;
   };
   bindingId: string | null;
   skillId: string | null;
@@ -373,6 +383,16 @@ export interface LeasedHostJob {
    * folder; `parameters` keeps the file entity ids.
    */
   inputs?: Record<string, HostJobInputFile[]>;
+}
+
+/** A location setting as a lease hands it to the runner. */
+export interface LeasedLocation {
+  computerId: string;
+  computerName: string | null;
+  path: string;
+  /** `<computerName>:<path>`, the library's location; null when the computer is gone. */
+  location: string | null;
+  libraryId: string | null;
 }
 
 /** One input file of a hosted verb, as the lease hands it to the runner. */

@@ -46,6 +46,10 @@ import { settingRefProblem, settingsDeclarationSchema } from "./settings.js";
 export * from "./computer.js";
 export * from "./recipe.js";
 export * from "./settings.js";
+// A tool's settings as one form of the shared vocabulary (`form-spec`).
+export * from "./settings-form.js";
+// The built-in host capability that makes sure a location's folder exists.
+export * from "./computer-files.js";
 // How a capability's tools authenticate (credentialRef rule, authBinding, scopes).
 export * from "./auth.js";
 

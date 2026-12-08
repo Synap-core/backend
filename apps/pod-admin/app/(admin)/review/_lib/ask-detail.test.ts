@@ -257,6 +257,42 @@ describe("askView — one control per mode", () => {
     });
   });
 
+  it("choose: a risky option keeps its caution (it was dropped before)", () => {
+    const c = askView(
+      slot({
+        mode: "choose",
+        options: [
+          { label: "Safe", recommended: true },
+          { label: "Risky", caution: "Needs a sign-in" },
+        ],
+      })
+    ).control;
+    if (c.mode !== "choose") throw new Error("choose");
+    expect(c.options.map((o) => o.caution)).toEqual([
+      undefined,
+      "Needs a sign-in",
+    ]);
+  });
+
+  it("choose: the list unless the ask opts into one recommendation that fits", () => {
+    const presentationOf = (ask: Ask) => {
+      const c = askView(slot(ask)).control;
+      return c.mode === "choose" ? c.presentation : null;
+    };
+    expect(presentationOf(choose)).toBe("list");
+    expect(presentationOf({ ...choose, presentation: "recommendation" })).toBe(
+      "recommendation"
+    );
+    // Opted in, but nothing is recommended: the list (wrong rule: the flag alone).
+    expect(
+      presentationOf({
+        mode: "choose",
+        presentation: "recommendation",
+        options: [{ label: "A" }, { label: "B" }],
+      })
+    ).toBe("list");
+  });
+
   it("form: a control per field, constraints kept, credential fields dropped", () => {
     const c = askView(slot(form)).control;
     if (c.mode !== "form") throw new Error("form");

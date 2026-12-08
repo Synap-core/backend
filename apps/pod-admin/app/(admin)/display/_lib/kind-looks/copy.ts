@@ -47,6 +47,8 @@ export const en = {
   "draws.chosen": "Who chose it",
   "preview.part": "{part} · {name}",
   "preview.default": "Drawn by Synap’s default look",
+  "preview.appDraws":
+    "Drawn by {name} in the Synap app. Pod admin can’t draw this cell here.",
   "default.title": "Drawn by Synap’s default look",
   "default.body":
     "{parts, select, both {The Synap app draws its card and its detail with its default look.} card {The Synap app draws its card with its default look.} other {The Synap app draws its detail with its default look.}} Pod admin can’t draw it here: choose a cell to give it a look of its own.",
@@ -134,6 +136,8 @@ export const fr: Catalog<typeof en> = {
   "draws.chosen": "Qui l’a choisi",
   "preview.part": "{part} · {name}",
   "preview.default": "Dessiné par l’apparence par défaut de Synap",
+  "preview.appDraws":
+    "Dessiné par {name} dans l’app Synap. Pod admin ne peut pas dessiner cette cellule ici.",
   "default.title": "Dessiné par l’apparence par défaut de Synap",
   "default.body":
     "{parts, select, both {L’app Synap dessine sa carte et son détail avec son apparence par défaut.} card {L’app Synap dessine sa carte avec son apparence par défaut.} other {L’app Synap dessine son détail avec son apparence par défaut.}} Pod admin ne peut pas la dessiner ici : choisissez une cellule pour lui donner sa propre apparence.",

@@ -436,7 +436,10 @@ export const NAV_PAGES = [
     // Where the pod's disk is heading (the bundle's forecast cell) and what
     // frees room on it (ui-design 2b7e9075). Health's disk readings door here.
     id: "storage",
-    href: "/storage",
+    // Not `/storage`: a pod's edge answers `/storage` itself (the MinIO
+    // console's old path, closed with a 404 at the edge: issue 91670ff7), so
+    // a console page there is never reached (7 Dec 2026).
+    href: "/disk",
     label: "Storage",
     icon: "ChartPie",
     audience: "admin",
