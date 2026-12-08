@@ -49,11 +49,12 @@
  *
  * PRODUCED vs DECLARED: what a playbook says it makes (its `expectedOutputs`,
  * playbook and stage level, through the ONE rule `playbookOutputKinds`) against
- * what its recent closed runs made (each record a run creates gets a
- * session→entity `produced` link). The window is the last
- * {@link OUTPUT_WINDOW_RUNS} closed runs within {@link OUTPUT_WINDOW_DAYS}
- * days, whichever is smaller. A playbook that declares nothing, or had no
- * closed run in the window, is not judged.
+ * what its recent runs made (each record a run creates gets a session→entity
+ * `produced` link). A run is one that ENDED: closed or failed (a failed run
+ * is a run that made nothing it owed, never invisible); a cancelled run is
+ * not counted. The window is the last {@link OUTPUT_WINDOW_RUNS} runs within
+ * {@link OUTPUT_WINDOW_DAYS} days, whichever is smaller. A playbook that
+ * declares nothing, or had no run in the window, is not judged.
  *
  * OUTPUTS UNDECLARED (founder, decision D3 option A): ONE targeted warning for
  * a space that works (its own playbook or an automation) yet declares no
@@ -151,7 +152,7 @@ export function playbookBudgetFor(kinds: number): number {
   return kinds >= MANY_KINDS ? PLAYBOOK_BUDGET_MANY_KINDS : PLAYBOOK_BUDGET;
 }
 export const DEFAULT_SINCE_DAYS = 7;
-/** The produced-vs-declared window: at most this many closed runs per playbook... */
+/** The produced-vs-declared window: at most this many ended runs (closed or failed) per playbook... */
 export const OUTPUT_WINDOW_RUNS = 5;
 /** ...closed within this many days (a constant time bound on the read). */
 export const OUTPUT_WINDOW_DAYS = 14;
@@ -253,11 +254,13 @@ export interface HealthPlaybook {
   outputKinds: string[];
 }
 
-/** What one playbook's closed runs in the window made. */
+/** What one playbook's runs in the window made. */
 export interface HealthPlaybookOutputs {
   playbookId: string;
-  /** Its closed runs in the window (at most {@link OUTPUT_WINDOW_RUNS}). */
-  closedRuns: number;
+  /** Its ended runs in the window, closed or failed (at most {@link OUTPUT_WINDOW_RUNS}). */
+  runs: number;
+  /** Of those, the runs that failed. */
+  failedRuns: number;
   /** Per kind, how many of those runs produced at least one record of it. */
   produced: Array<{ kind: string; runs: number }>;
 }
@@ -270,7 +273,7 @@ export interface HealthAutomationsRead {
 }
 
 export interface HealthOutputsRead {
-  /** One row per declaring playbook with at least one closed run in the window. */
+  /** One row per declaring playbook with at least one run in the window. */
   rows: HealthPlaybookOutputs[];
   /**
    * The declared kinds that are RECORD kinds of this space (a kind profile,
@@ -307,7 +310,7 @@ export interface SpaceHealthInputs {
   }>;
   /** `settings.healthIgnores` as stored (any shape: it is parsed here). */
   ignores: Read<unknown>;
-  /** What the declaring playbooks' recent closed runs made. */
+  /** What the declaring playbooks' recent runs (closed or failed) made. */
   outputs: Read<HealthOutputsRead>;
   /** The space's own automations (not archived), a few of them. */
   automations: Read<HealthAutomationsRead>;
@@ -855,13 +858,14 @@ function stuck(i: SpaceHealthInputs): Partial_ {
 }
 
 /**
- * What each playbook declares it makes against what its recent closed runs
- * made. WARN: a declared record kind none of the runs in the window produced
- * (with at least one closed run). INFO: a kind the runs produced that neither
- * the playbook nor the space (`intent.produces`, the contract's kinds)
- * declares. Not judged, and said: a playbook that declares nothing, one with
- * no closed run in the window, a declared word that names no record kind, a
- * kind the key's grant does not read.
+ * What each playbook declares it makes against what its recent runs made.
+ * WARN: a declared record kind none of the runs in the window produced (with
+ * at least one run, closed or failed: a playbook whose runs only failed is a
+ * finding, and the text names the failed runs). INFO: a kind the runs
+ * produced that neither the playbook nor the space (`intent.produces`, the
+ * contract's kinds) declares. Not judged, and said: a playbook that declares
+ * nothing, one with no run in the window, a declared word that names no
+ * record kind, a kind the key's grant does not read.
  */
 function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
   if (!i.playbooks.ok)
@@ -880,8 +884,10 @@ function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
     };
   const { rows, truncated: pbCapped } = i.playbooks.value;
   const out = i.outputs.value;
-  // A closed run finished; a failed or cancelled one is not counted.
-  const days = `within ${OUTPUT_WINDOW_DAYS} days (failed and cancelled runs not counted)`;
+  // A run ended closed or failed; a cancelled one is not counted.
+  const days = `within ${OUTPUT_WINDOW_DAYS} days`;
+  const runsSaid = (r: HealthPlaybookOutputs) =>
+    `${r.runs} run(s) ${days}${r.failedRuns > 0 ? `, ${r.failedRuns} failed` : ""}`;
   const notes: string[] = [];
   if (pbCapped)
     notes.push(
@@ -929,7 +935,7 @@ function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
   let judged = 0;
   for (const p of declaring) {
     const r = runsOf.get(p.id);
-    if (!r || r.closedRuns === 0) {
+    if (!r || r.runs === 0) {
       noRun.push(p.name);
       continue;
     }
@@ -954,12 +960,14 @@ function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
           {
             key: `produced-vs-declared:${p.id}:${k}`,
             tier: "warn",
-            what: `"${p.name}" declares it makes "${k}", but none of its last ${r.closedRuns} closed run(s) ${days} produced one.`,
+            what: `"${p.name}" declares it makes "${k}": ${runsSaid(r)}; none produced "${k}".`,
             evidence: [
-              evidence(`0 of ${r.closedRuns} closed run(s) made "${k}"`),
+              evidence(
+                `0 of ${r.runs} run(s) made "${k}"${r.failedRuns > 0 ? `; ${r.failedRuns} failed` : ""}`
+              ),
               { kind: "kind", name: k },
             ],
-            fix: `Open one of its recent runs (synap_diagnose with the run's id) to see why nothing was made; or drop "${k}" from the playbook's expected outputs if it no longer makes it.`,
+            fix: `Open one of its recent runs (synap_diagnose with the run's id) to see why nothing was made${r.failedRuns > 0 ? " and why it failed" : ""}; or drop "${k}" from the playbook's expected outputs if it no longer makes it.`,
           },
           i.since
         )
@@ -973,9 +981,9 @@ function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
           {
             key: `produced-vs-declared:${p.id}:${k}`,
             tier: "info",
-            what: `"${p.name}" made "${k}" in ${n} of its last ${r.closedRuns} closed run(s) ${days}, but neither it nor the space declares that kind.`,
+            what: `"${p.name}" made "${k}" in ${n} of its ${runsSaid(r)}, but neither it nor the space declares that kind.`,
             evidence: [
-              evidence(`${n} of ${r.closedRuns} closed run(s) made "${k}"`),
+              evidence(`${n} of ${r.runs} run(s) made "${k}"`),
               { kind: "kind", name: k },
             ],
             fix: `Declare "${k}" in the playbook's expected outputs (or in the space's intent.produces), or stop making it.`,
@@ -989,7 +997,7 @@ function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
     `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? `, +${xs.length - 3}` : ""}`;
   if (noRun.length > 0)
     notes.push(
-      `${noRun.length} playbook(s) had no closed run ${days} (${names(noRun)}): not judged`
+      `${noRun.length} playbook(s) had no run ${days} (cancelled runs not counted) (${names(noRun)}): not judged`
     );
   if (notRecord.size > 0)
     notes.push(
@@ -1002,7 +1010,7 @@ function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
   if (judged === 0)
     return {
       status: "cannot_tell",
-      reason: `none of the ${declaring.length} playbook(s) that declare outputs had a closed run ${days}: not "nothing produced"`,
+      reason: `none of the ${declaring.length} playbook(s) that declare outputs had a run ${days} (cancelled runs not counted): not "nothing produced"`,
       notes,
       findings: [],
     };

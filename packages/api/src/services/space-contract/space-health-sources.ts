@@ -20,9 +20,10 @@
  *   ignores     `settings.healthIgnores` of the space row, read only when the
  *               reader can see the space (the contract read already refused it
  *               otherwise);
- *   outputs     what the declaring playbooks' recent closed runs made: ONE
- *               grouped read (sessions of those playbooks, closed within a
- *               constant {@link OUTPUT_WINDOW_DAYS}-day bound, the last
+ *   outputs     what the declaring playbooks' recent runs made: ONE grouped
+ *               read (sessions of those playbooks that ENDED, closed or
+ *               failed, never cancelled, within a constant
+ *               {@link OUTPUT_WINDOW_DAYS}-day bound on when they ended, the last
  *               {@link OUTPUT_WINDOW_RUNS} per playbook, floored like every
  *               session read → their `produced` links → the record's kind,
  *               floored like every entity read), grouped by (playbook, kind),
@@ -318,6 +319,9 @@ export function spaceHealthSources(
         };
       const declared = [...new Set(declaring.flatMap((p) => p.outputKinds))];
       const since = new Date(Date.now() - OUTPUT_WINDOW_DAYS * 86_400_000);
+      // When a run ENDED: a closed run stamps `closed_at`; a failed one may
+      // not, and its last write (`updated_at`) is when it failed.
+      const endedAt = drizzleSql`coalesce(${focusSessions.closedAt}, ${focusSessions.updatedAt})`;
       // Sessions: the session read floor in this space's lens (and the key's
       // grant). Records: the entity read floor (and the grant) — a record the
       // reader cannot see is not counted, and its kind is not judged when the
@@ -337,20 +341,21 @@ export function spaceHealthSources(
       const [grouped, kindRows] = await Promise.all([
         db.execute(drizzleSql`
           WITH runs AS MATERIALIZED (
-            SELECT ranked.id, ranked.playbook_id FROM (
+            SELECT ranked.id, ranked.playbook_id, ranked.failed FROM (
               SELECT ${focusSessions.id} AS id,
                      ${focusSessions.playbookId} AS playbook_id,
+                     ${focusSessions.status} = 'failed' AS failed,
                      row_number() OVER (
                        PARTITION BY ${focusSessions.playbookId}
-                       ORDER BY ${focusSessions.closedAt} DESC, ${focusSessions.id}
+                       ORDER BY ${endedAt} DESC, ${focusSessions.id}
                      ) AS rn
               FROM ${focusSessions}
               WHERE ${inArray(
                 focusSessions.playbookId,
                 declaring.map((p) => p.id)
               )}
-                AND ${focusSessions.status} = 'closed'
-                AND ${focusSessions.closedAt} >= ${since.toISOString()}
+                AND ${focusSessions.status} IN ('closed', 'failed')
+                AND ${endedAt} >= ${since.toISOString()}
                 AND ${sessionFloor}
             ) ranked
             WHERE ranked.rn <= ${OUTPUT_WINDOW_RUNS}
@@ -371,10 +376,11 @@ export function spaceHealthSources(
             JOIN ${profiles} ON ${profiles.id} = ${entities.profileId}
           )
           SELECT playbook_id::text AS "playbookId", NULL::text AS kind,
-                 count(*)::int AS runs
+                 count(*)::int AS runs,
+                 (count(*) FILTER (WHERE failed))::int AS failed
           FROM runs GROUP BY playbook_id
           UNION ALL
-          SELECT playbook_id::text, kind, count(DISTINCT run_id)::int
+          SELECT playbook_id::text, kind, count(DISTINCT run_id)::int, 0
           FROM made GROUP BY playbook_id, kind
           LIMIT ${OUTPUT_ROW_CAP + 1}
         `),
@@ -400,20 +406,27 @@ export function spaceHealthSources(
         Array.isArray(raw)
           ? raw
           : ((raw as { rows?: unknown[] } | null)?.rows ?? [])
-      ) as Array<{ playbookId: string; kind: string | null; runs: number }>;
+      ) as Array<{
+        playbookId: string;
+        kind: string | null;
+        runs: number;
+        failed: number;
+      }>;
       const truncated = list.length > OUTPUT_ROW_CAP;
       const byPlaybook = new Map<string, HealthPlaybookOutputs>();
       const entry = (id: string) => {
         let e = byPlaybook.get(id);
         if (!e) {
-          e = { playbookId: id, closedRuns: 0, produced: [] };
+          e = { playbookId: id, runs: 0, failedRuns: 0, produced: [] };
           byPlaybook.set(id, e);
         }
         return e;
       };
       for (const r of list.slice(0, OUTPUT_ROW_CAP)) {
-        if (r.kind == null) entry(r.playbookId).closedRuns = Number(r.runs);
-        else
+        if (r.kind == null) {
+          entry(r.playbookId).runs = Number(r.runs);
+          entry(r.playbookId).failedRuns = Number(r.failed);
+        } else
           entry(r.playbookId).produced.push({
             kind: r.kind,
             runs: Number(r.runs),

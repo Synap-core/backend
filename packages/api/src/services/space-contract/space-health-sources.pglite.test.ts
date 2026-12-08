@@ -136,6 +136,8 @@ async function runOf(o: {
   daysAgo: number;
   user?: string;
   status?: string;
+  /** A failed run may stamp no `closed_at`: when it ended is its last write. */
+  noClosedAt?: boolean;
   made?: Array<{ profileId: string; deleted?: boolean }>;
 }) {
   const closedAt = new Date(Date.now() - o.daysAgo * 86_400_000);
@@ -148,7 +150,7 @@ async function runOf(o: {
         WS,
         o.status ?? "closed",
         o.playbookId,
-        o.status === "active" ? null : closedAt.toISOString(),
+        o.status === "active" || o.noClosedAt ? null : closedAt.toISOString(),
       ]
     )
   ).rows[0]!.id;
@@ -215,6 +217,7 @@ async function prop(o: {
 
 let DUP_ID = "";
 let COLLECT = "";
+let BROKEN = "";
 
 beforeAll(async () => {
   for (const t of h.tables) {
@@ -359,7 +362,7 @@ beforeAll(async () => {
     made: [{ profileId: IDEA_KIND }],
   });
   for (const d of [3, 4, 5]) await runOf({ playbookId: COLLECT, daysAgo: d });
-  // The 6th closed run is past the window of 5: what it made is not read.
+  // Past the window of 5 (with the failed run below): what it made is not read.
   await runOf({
     playbookId: COLLECT,
     daysAgo: 6,
@@ -372,14 +375,16 @@ beforeAll(async () => {
     user: BOB,
     made: [{ profileId: OTHER_KIND }],
   });
-  // A failed run ended, but it is not a closed run.
+  // A failed run is a run (it made nothing): the window holds 5 runs, 1 failed.
+  await runOf({ playbookId: COLLECT, daysAgo: 0.2, status: "failed" });
+  // A cancelled run is not counted, nor what it made.
   await runOf({
     playbookId: COLLECT,
-    daysAgo: 0.2,
-    status: "failed",
+    daysAgo: 0.1,
+    status: "cancelled",
     made: [{ profileId: OTHER_KIND }],
   });
-  // A run still open is not a closed run.
+  // A run still open has not ended.
   await runOf({
     playbookId: COLLECT,
     daysAgo: 0,
@@ -392,8 +397,23 @@ beforeAll(async () => {
     expectedOutputs: [{ kind: "finding", label: "Findings" }],
     stages: [],
   });
-  // Older than the 14-day bound: "Old" has no closed run in the window.
+  // Older than the 14-day bound: "Old" has no run in the window.
   await runOf({ playbookId: old, daysAgo: 20, made: [{ profileId: FINDING }] });
+  // A playbook whose recent runs only FAILED (no closed_at stamped): a
+  // finding that names them, never "cannot tell".
+  BROKEN = await playbook({
+    name: "Broken",
+    profileSlug: null,
+    expectedOutputs: [{ kind: "finding", label: "Findings" }],
+    stages: [],
+  });
+  for (const d of [1, 2])
+    await runOf({
+      playbookId: BROKEN,
+      daysAgo: d,
+      status: "failed",
+      noClosedAt: true,
+    });
 });
 
 describe("readSpaceHealth on a seeded space", () => {
@@ -441,21 +461,33 @@ describe("readSpaceHealth on a seeded space", () => {
     expect(hl.contractDerivedAt).toBeTruthy();
   });
 
-  it("produced-vs-declared reads the last 5 closed runs within 14 days, floored, through their produced links", async () => {
+  it("produced-vs-declared reads the last 5 ended runs (closed or failed) within 14 days, floored, through their produced links", async () => {
     clearSpaceContractCache();
     const hl = await readSpaceHealth(reader, WS);
     const c = hl.checks.find((x) => x.id === "produced-vs-declared")!;
     // `other` (declared on a stage) was made only by a 6th run, a deleted
-    // record, another person's run, a failed run and an open run: none counts. `idea` was
-    // made and is declared by neither the playbook nor the space (`finding`).
-    expect(c.findings.map((f) => [f.key, f.tier])).toEqual([
-      [`produced-vs-declared:${COLLECT}:other`, "warn"],
-      [`produced-vs-declared:${COLLECT}:idea`, "info"],
-    ]);
-    expect(c.findings[0]!.what).toContain("none of its last 5 closed run(s)");
-    expect(c.findings[1]!.what).toContain('made "idea" in 1 of its last 5');
+    // record, another person's run, a cancelled run and an open run: none
+    // counts. `idea` was made and is declared by neither the playbook nor the
+    // space (`finding`). "Broken" only failed: a finding that says so.
+    const byKey = new Map(c.findings.map((f) => [f.key, f]));
+    expect(c.findings.map((f) => [f.key, f.tier]).sort()).toEqual(
+      [
+        [`produced-vs-declared:${BROKEN}:finding`, "warn"],
+        [`produced-vs-declared:${COLLECT}:other`, "warn"],
+        [`produced-vs-declared:${COLLECT}:idea`, "info"],
+      ].sort()
+    );
+    expect(byKey.get(`produced-vs-declared:${COLLECT}:other`)!.what).toContain(
+      '5 run(s) within 14 days, 1 failed; none produced "other"'
+    );
+    expect(byKey.get(`produced-vs-declared:${COLLECT}:idea`)!.what).toContain(
+      'made "idea" in 1 of its 5 run(s) within 14 days, 1 failed'
+    );
+    expect(byKey.get(`produced-vs-declared:${BROKEN}:finding`)!.what).toContain(
+      '2 run(s) within 14 days, 2 failed; none produced "finding"'
+    );
     expect(c.notes.join("|")).toContain("name no record kind (pull_request)");
-    expect(c.notes.join("|")).toMatch(/no closed run .*\(Old\): not judged/);
+    expect(c.notes.join("|")).toMatch(/no run .*\(Old\): not judged/);
     expect(hl.unjudged).toEqual({
       missing: hl.checks.filter((x) => x.status === "missing").length,
       cannot_tell: hl.checks.filter((x) => x.status === "cannot_tell").length,

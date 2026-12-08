@@ -906,7 +906,7 @@ describe("9 produced vs declared", () => {
     },
   });
   // The Bordeaux shape (space bccf27d7): a playbook that declares soirée and
-  // venue, three closed runs, nothing made.
+  // venue, three runs, nothing made.
   const collect = pb({
     id: "collect",
     name: "Collect the evenings",
@@ -919,7 +919,7 @@ describe("9 produced vs declared", () => {
     const h = run({
       playbooks: pbs([collect]),
       outputs: outputs({
-        rows: [{ playbookId: "collect", closedRuns: 3, produced: [] }],
+        rows: [{ playbookId: "collect", runs: 3, failedRuns: 0, produced: [] }],
         recordKinds: ["soiree", "venue"],
       }),
     });
@@ -929,7 +929,9 @@ describe("9 produced vs declared", () => {
       [`${PVD}:collect:soiree`, "warn"],
       [`${PVD}:collect:venue`, "warn"],
     ]);
-    expect(c.findings[0]!.what).toContain("none of its last 3 closed run(s)");
+    expect(c.findings[0]!.what).toContain(
+      '3 run(s) within 14 days; none produced "soiree"'
+    );
     expect(c.findings[0]!.evidence.map((e) => e.kind).sort()).toEqual([
       "kind",
       "playbook",
@@ -950,7 +952,8 @@ describe("9 produced vs declared", () => {
         rows: [
           {
             playbookId: "collect",
-            closedRuns: 5,
+            runs: 5,
+            failedRuns: 0,
             produced: [
               { kind: "soiree", runs: 4 },
               { kind: "venue", runs: 1 },
@@ -980,7 +983,7 @@ describe("9 produced vs declared", () => {
     expect(h.unjudged.missing).toBeGreaterThanOrEqual(3);
   });
 
-  it("no closed run in the window is cannot_tell, never ok", () => {
+  it("no run in the window is cannot_tell, never ok", () => {
     const h = run({
       playbooks: pbs([collect]),
       outputs: outputs({ rows: [], recordKinds: ["soiree", "venue"] }),
@@ -992,12 +995,12 @@ describe("9 produced vs declared", () => {
     expect(h.unjudged.cannot_tell).toBeGreaterThanOrEqual(1);
   });
 
-  it("a playbook with no closed run beside one with runs is a note, and the other is judged", () => {
+  it("a playbook with no run beside one with runs is a note, and the other is judged", () => {
     const quiet = pb({ id: "quiet", name: "Quiet", outputKinds: ["soiree"] });
     const h = run({
       playbooks: pbs([collect, quiet]),
       outputs: outputs({
-        rows: [{ playbookId: "collect", closedRuns: 1, produced: [] }],
+        rows: [{ playbookId: "collect", runs: 1, failedRuns: 0, produced: [] }],
         recordKinds: ["soiree", "venue"],
       }),
     });
@@ -1005,8 +1008,53 @@ describe("9 produced vs declared", () => {
     expect(c.findings.every((f) => f.key.startsWith(`${PVD}:collect:`))).toBe(
       true
     );
-    expect(c.notes.join("|")).toContain("no closed run");
+    expect(c.notes.join("|")).toContain("no run within 14 days");
     expect(c.notes.join("|")).toContain("Quiet");
+  });
+
+  it("failed runs are runs: named in the finding, and runs that only failed are a finding, never cannot_tell", () => {
+    const some = check(
+      run({
+        playbooks: pbs([collect]),
+        outputs: outputs({
+          rows: [
+            {
+              playbookId: "collect",
+              runs: 3,
+              failedRuns: 2,
+              produced: [{ kind: "venue", runs: 1 }],
+            },
+          ],
+          recordKinds: ["soiree", "venue"],
+        }),
+      }),
+      PVD
+    );
+    expect(some.findings.map((f) => f.key)).toEqual([`${PVD}:collect:soiree`]);
+    expect(some.findings[0]!.what).toContain(
+      '3 run(s) within 14 days, 2 failed; none produced "soiree"'
+    );
+    expect(some.findings[0]!.fix).toContain("why it failed");
+    const onlyFailed = check(
+      run({
+        playbooks: pbs([collect]),
+        outputs: outputs({
+          rows: [
+            { playbookId: "collect", runs: 2, failedRuns: 2, produced: [] },
+          ],
+          recordKinds: ["soiree", "venue"],
+        }),
+      }),
+      PVD
+    );
+    expect(onlyFailed.status).toBe("findings");
+    expect(onlyFailed.findings.map((f) => [f.key, f.tier])).toEqual([
+      [`${PVD}:collect:soiree`, "warn"],
+      [`${PVD}:collect:venue`, "warn"],
+    ]);
+    expect(onlyFailed.findings[0]!.what).toContain(
+      "2 run(s) within 14 days, 2 failed"
+    );
   });
 
   it("a failed read is unavailable with its reason; the playbook read failing too", () => {
@@ -1029,7 +1077,9 @@ describe("9 produced vs declared", () => {
       run({
         playbooks: pbs([collect]),
         outputs: outputs({
-          rows: [{ playbookId: "collect", closedRuns: 3, produced: [] }],
+          rows: [
+            { playbookId: "collect", runs: 3, failedRuns: 0, produced: [] },
+          ],
           recordKinds: ["soiree", "venue"],
           truncated: true,
         }),
@@ -1044,7 +1094,9 @@ describe("9 produced vs declared", () => {
       run({
         playbooks: pbs([collect]),
         outputs: outputs({
-          rows: [{ playbookId: "collect", closedRuns: 3, produced: [] }],
+          rows: [
+            { playbookId: "collect", runs: 3, failedRuns: 0, produced: [] },
+          ],
           recordKinds: ["soiree"],
           withheldKinds: ["venue"],
         }),
@@ -1060,7 +1112,9 @@ describe("9 produced vs declared", () => {
           playbooksWithheld:
             "this key's grant does not read this space's playbooks whole",
           outputs: outputs({
-            rows: [{ playbookId: "collect", closedRuns: 3, produced: [] }],
+            rows: [
+              { playbookId: "collect", runs: 3, failedRuns: 0, produced: [] },
+            ],
             recordKinds: ["soiree", "venue"],
           }),
         }),
