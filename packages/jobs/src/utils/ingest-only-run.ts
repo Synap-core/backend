@@ -75,6 +75,50 @@ function nodeOnlyStores(node: { type?: string; data?: unknown }): boolean {
   return typeof node.type === "string" && INGEST_ONLY_NODE_TYPES.has(node.type);
 }
 
+/**
+ * `output` types whose write needs nobody when it applies directly. The run
+ * opens its session only if governance PROPOSES the write (a person must
+ * review it): the step hands the gate the run's session opener
+ * (`checkAutomationWriteOrPropose`'s `openSession`).
+ */
+const SESSION_ON_PROPOSAL_OUTPUT_TYPES: ReadonlySet<string> = new Set([
+  "entity_create",
+  "entity_update",
+]);
+
+/**
+ * Does running this node need the run's session (founder decision d475fb8c
+ * R9, 8 Dec 2026: "A reaction opens a session only when a person or agent must
+ * work in it")? The executor opens the session lazily, right before the first
+ * node that answers true; a run whose walk ends on a switch, condition or guard
+ * (most GitHub events) records its run row and opens none.
+ *
+ * False for: a node that only stores or reads (`nodeOnlyStores`), a `delay`
+ * (the resumed run opens its session when it needs one) and an entity write
+ * (it opens one only when its write is proposed). Every other node (a
+ * capability, a command, a playbook run, a message, a notification, a loop, a
+ * session or facet write, an unknown type) keeps the session it had: a new node
+ * type needs one until it is added here on purpose.
+ */
+export function nodeNeedsRunSession(node: {
+  type?: string;
+  data?: unknown;
+}): boolean {
+  if (nodeOnlyStores(node)) return false;
+  if (node.type === "delay") return false;
+  if (node.type === "output") {
+    const outputType = (node.data as { outputType?: unknown } | null)
+      ?.outputType;
+    if (
+      typeof outputType === "string" &&
+      SESSION_ON_PROPOSAL_OUTPUT_TYPES.has(outputType)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** THE predicate: true → the run records itself on its run row only. */
 export function isIngestOnlyAutomation(automation: {
   metadata: unknown;
