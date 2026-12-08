@@ -333,7 +333,7 @@ describe("the Home draws what is attached in its detail slot (the one store)", (
     });
     const out = html(<Page scope={space} />);
     expect(out).toContain(`/open/view/${HOME_VIEW}`);
-    expect(out).not.toContain(en["home.pick.view.set"]);
+    expect(out).not.toContain(`>${en["home.invite.choose"]}</button>`);
   });
 
   it("a home binding left in renderer_bindings is no Home: the invitation (lane H3)", () => {
@@ -790,7 +790,9 @@ describe("a Home pod admin cannot draw (lane H3, finding 5d0bc7be)", () => {
     expect(filled(out)).toBe(1);
     expect(controls(out)).toBe(1);
     expect(h.cellAsked).toEqual([]);
-    expect(out).not.toContain(en["home.invite.choose"]);
+    // The invitation's act is not drawn (its sentence also says "Choose a
+    // Home that works here": the button is what must be absent).
+    expect(out).not.toContain(`>${en["home.invite.choose"]}</button>`);
   });
 
   it("its picker names the current Home as a non-selectable line", () => {

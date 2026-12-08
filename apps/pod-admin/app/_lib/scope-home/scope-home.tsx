@@ -857,7 +857,11 @@ function PickerBody({
                               viewKey(c.id),
                               <LayoutGrid className="h-4 w-4" aria-hidden />,
                               c.name || humanizeToken(c.type),
-                              humanizeToken(c.type)
+                              humanizeToken(c.type),
+                              // The template's declared start page: suggested.
+                              suggested === viewKey(c.id)
+                                ? t("home.pick.suggested")
+                                : undefined
                             )
                           )}
                           {hidden > 0 && (
