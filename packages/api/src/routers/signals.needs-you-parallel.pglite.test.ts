@@ -5,13 +5,14 @@
  *  (A) `proposals.groups` reads its provenance (the filing keys' computers)
  *      beside the needs-you classification, so the decisions half asks the
  *      open-PR fact without waiting for it;
- *  (B) retired (decision a93a7086, 8 Dec 2026): the owed half read its
- *      page's names beside the open-PR read. Its NUMBER is now counted in
- *      SQL (`countNeedsYouOwed`), which needs the open-PR fact first, and
- *      its page needs the count's headline to pick its rows, so the names
- *      are read after the PR fact: a true count over the overlap (two
- *      reads in sequence on this read). The PR fact is still read once,
- *      by the count, and the page reuses it: (C);
+ *  (B) the owed half reads the open-PR fact ONCE, inside its count, and
+ *      its page reuses it (decision a93a7086, 8 Dec 2026). The owed NUMBER
+ *      is counted in SQL (`countNeedsYouOwed`), which needs the PR fact to
+ *      class each ask, and the page needs the count's headline to pick its
+ *      rows: a real dependency, not an accidental chain. Until then the
+ *      page's names were read beside the PR read; now they follow it, about
+ *      two more DB reads in sequence per needs-you read (the page's rows,
+ *      its names), the price of a count that is never cut at 100;
  *  (C) the answer is the same: one PR-state read, the fact on the owed row
  *      and the cluster row, the asker named; a failed open-PR read still
  *      fails the read, never "no open PR".
@@ -21,7 +22,9 @@
  *
  * Negative control: with the reads back in sequence (proposals.ts,
  * owed-outputs.ts, proposal-needs-you.ts), (A) goes red; (C) stays
- * green (the answer never changed).
+ * green (the answer never changed). (B) is an ORDER, not an overlap: it
+ * goes red when the page reads its names before the count's PR fact, or
+ * reads that fact a second time.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -36,6 +39,10 @@ const h = vi.hoisted(() => ({
   reads: [] as string[][],
   fail: false,
   open: new Set<string>(),
+  /** Owed names reads so far (the page's askers). */
+  namesAsked: 0,
+  /** Per PR-state read: how many owed names reads had run before it. */
+  namesAtPrRead: [] as number[],
   /** Per key-computer read: had the PR-state read started meanwhile? */
   keyReadOverlapped: [] as boolean[],
   until: async (pred: () => boolean, ms = 1500): Promise<boolean> => {
@@ -61,6 +68,7 @@ vi.mock("../services/status/status-facts.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   readOpenWorkUnits: async (_reader: unknown, sessionIds: string[]) => {
     h.reads.push([...sessionIds]);
+    h.namesAtPrRead.push(h.namesAsked);
     if (h.fail) throw new Error("PR state read timed out");
     return new Map(
       sessionIds
@@ -90,6 +98,7 @@ vi.mock("../services/machine-roster.js", async (orig) => ({
 vi.mock("../services/tracks/track-participant-store.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   participantDisplayNames: async (ids: Iterable<string>) => {
+    h.namesAsked += 1;
     return new Map([...ids].map((id) => [id, "Ada"]));
   },
 }));
@@ -201,6 +210,8 @@ beforeEach(() => {
   h.fail = false;
   h.open = new Set([S]);
   h.keyReadOverlapped = [];
+  h.namesAsked = 0;
+  h.namesAtPrRead = [];
 });
 
 const allRows = async () => {
@@ -212,6 +223,17 @@ describe("signals.needsYou runs its independent reads together", () => {
   it("(A) proposals.groups asks the open-PR fact while its provenance read is in flight", async () => {
     await allRows();
     expect(h.keyReadOverlapped[0]).toBe(true);
+  });
+
+  it("(B) the owed half reads the open-PR fact once, in its count, and its page reuses it", async () => {
+    await allRows();
+    // One PR-state read, made before the page read a single name: the
+    // count's. The page then names its askers without reading it again.
+    expect(realReads()).toEqual([[S]]);
+    expect(h.namesAtPrRead.filter((_, i) => h.reads[i]!.length > 0)).toEqual([
+      0,
+    ]);
+    expect(h.namesAsked).toBeGreaterThan(0); // non-vacuity: the page named
   });
 
   it("(C) the answer is unchanged: one PR-state read, the fact on both rows, the asker named", async () => {
