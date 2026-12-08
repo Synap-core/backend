@@ -27,7 +27,7 @@ import {
   and,
   asc,
   eq,
-  notInArray,
+  inArray,
   playbookAutomations,
   playbooks,
   type getDb,
@@ -127,17 +127,27 @@ export function playbookRunTargets(flow: unknown): string[] {
 
 /**
  * Keep an automation's `starter` rows in step with its flow: one row per
- * playbook its `playbook_run` nodes start; a row of this role whose playbook
- * the flow no longer starts is removed. A row of ANOTHER role for the same
- * pair is kept as it is (an activator's automation stays `activator`).
- * Idempotent. `flow` null = the automation is gone: its starter rows go.
+ * playbook its `playbook_run` nodes start; the row of a playbook the previous
+ * flow started and the new one no longer does is removed. A row of ANOTHER
+ * role for the same pair is kept as it is (an activator's automation stays
+ * `activator`). Idempotent.
+ *
+ * A starter row exists only for a playbook a stored flow starts (this door
+ * and backfill 0489 write no other), so the previous flow says which rows can
+ * exist: `previousFlow` null = a new automation (nothing to remove), `flow`
+ * null = the automation is gone. A save whose flows start no playbook writes
+ * nothing at all.
  */
 export async function syncPlaybookRunStarters(
   db: Pick<Db, "insert" | "delete">,
   automationId: string,
-  flow: unknown
+  flow: unknown,
+  previousFlow: unknown
 ): Promise<void> {
   const targets = playbookRunTargets(flow);
+  const stale = playbookRunTargets(previousFlow).filter(
+    (id) => !targets.includes(id)
+  );
   if (targets.length > 0) {
     await db
       .insert(playbookAutomations)
@@ -155,17 +165,17 @@ export async function syncPlaybookRunStarters(
         ],
       });
   }
-  await db
-    .delete(playbookAutomations)
-    .where(
-      and(
-        eq(playbookAutomations.automationId, automationId),
-        eq(playbookAutomations.role, STARTER_ROLE),
-        ...(targets.length > 0
-          ? [notInArray(playbookAutomations.playbookId, targets)]
-          : [])
-      )
-    );
+  if (stale.length > 0) {
+    await db
+      .delete(playbookAutomations)
+      .where(
+        and(
+          eq(playbookAutomations.automationId, automationId),
+          eq(playbookAutomations.role, STARTER_ROLE),
+          inArray(playbookAutomations.playbookId, stale)
+        )
+      );
+  }
 }
 
 /** Compose an automation into a playbook (the join row; the legacy link is no longer written). */

@@ -1057,7 +1057,12 @@ async function insertAutomationAfterGovernance(
   // one link). Only for the row written with THIS flow: a same-name survivor
   // (`created: false`, no stable id) keeps its own flow and rows.
   if (inserted && (inserted.created || stableId)) {
-    await syncPlaybookRunStarters(database, inserted.id, input.flowDefinition);
+    await syncPlaybookRunStarters(
+      database,
+      inserted.id,
+      input.flowDefinition,
+      null
+    );
   }
   return inserted;
 }
@@ -3082,7 +3087,8 @@ export const automationsRouter = router({
         await syncPlaybookRunStarters(
           database,
           input.id,
-          updates.flowDefinition
+          updates.flowDefinition,
+          existing.flowDefinition
         );
       }
 
@@ -3106,7 +3112,12 @@ export const automationsRouter = router({
 
       const existing = await database.query.automations.findFirst({
         where: eq(automations.id, input.id),
-        columns: { id: true, workspaceId: true, createdBy: true },
+        columns: {
+          id: true,
+          workspaceId: true,
+          createdBy: true,
+          flowDefinition: true,
+        },
       });
       if (!existing) {
         throw new TRPCError({
@@ -3129,7 +3140,12 @@ export const automationsRouter = router({
       await database.delete(automations).where(eq(automations.id, input.id));
       // No FK on the soft link: its `starter` rows go with it (other roles'
       // rows are their writers', unchanged).
-      await syncPlaybookRunStarters(database, input.id, null);
+      await syncPlaybookRunStarters(
+        database,
+        input.id,
+        null,
+        existing.flowDefinition
+      );
 
       return { status: "deleted" };
     }),
