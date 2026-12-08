@@ -447,6 +447,12 @@ export function playbooksListAnswer(answer: unknown): {
     /** The automation that runs it as a flow, when it has one. */
     flowAutomationId: string | null;
     stages: number;
+    /**
+     * The kinds of output it declares it makes (`playbookOutputKinds`); empty
+     * when it declares none. Optional: a pod older than this field leaves it
+     * out, which means "this pod does not say", never "none".
+     */
+    outputKinds?: string[];
     workspaceId: string | null;
     updatedAt: string | null;
   }>;
@@ -464,11 +470,39 @@ export function playbooksListAnswer(answer: unknown): {
       executor: textOrNull(p.executor, 64),
       flowAutomationId: textOrNull(p.flowAutomationId, 64),
       stages: Array.isArray(p.stages) ? p.stages.length : 0,
+      outputKinds: playbookOutputKinds(p),
       workspaceId: textOrNull(p.workspaceId, 64),
       updatedAt: isoOrNull(p.updatedAt),
     })),
     nextCursor: textOrNull(recordOf(answer).nextCursor, 500),
   };
+}
+
+/**
+ * The kinds of output a playbook declares it makes: the distinct `kind` of
+ * each slot of its own `expectedOutputs`, then of each stage's
+ * `expectedOutputs` in stage order, first seen first. A slot with no kind
+ * names none. A kind is the slot's own word (a record kind such as `post`,
+ * or an artifact such as `document`, `pull_request`), unmapped: the reader
+ * decides which of them are kinds of its space. At most 30.
+ */
+function playbookOutputKinds(p: Record<string, unknown>): string[] {
+  const slots = [
+    ...(Array.isArray(p.expectedOutputs) ? p.expectedOutputs : []),
+    ...(Array.isArray(p.stages) ? p.stages : [])
+      .slice(0, MAX_STAGES)
+      .flatMap((s) => {
+        const outputs = recordOf(s).expectedOutputs;
+        return Array.isArray(outputs) ? outputs : [];
+      }),
+  ];
+  const kinds = new Set<string>();
+  for (const slot of slots) {
+    const kind = textOrNull(recordOf(slot).kind, 64);
+    if (kind) kinds.add(kind);
+    if (kinds.size >= 30) break;
+  }
+  return [...kinds];
 }
 
 /**
