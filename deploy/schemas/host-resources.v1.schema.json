@@ -96,7 +96,7 @@
       }
     },
     "disks": {
-      "description": "df -B1 of the deploy dir (label data) and of Docker's data root (label docker). Both entries are listed even when they are on one filesystem. A disk df cannot read is left out. usedPct is df's Use%: used / (used + avail).",
+      "description": "df -B1 of the deploy dir (label data) and of Docker's data root (label docker). Both entries are listed even when they are on one filesystem; device (df's Filesystem column) then names the same filesystem in both, and the pod draws them as one disk. A disk df cannot read is left out. usedPct is df's Use%: used / (used + avail).",
       "type": "array",
       "maxItems": 2,
       "items": {
@@ -113,6 +113,7 @@
         "properties": {
           "label": { "enum": ["data", "docker"] },
           "path": { "type": "string", "pattern": "^/" },
+          "device": { "type": "string", "minLength": 1, "maxLength": 200 },
           "totalBytes": { "type": "integer", "minimum": 0 },
           "usedBytes": { "type": "integer", "minimum": 0 },
           "availBytes": { "type": "integer", "minimum": 0 },

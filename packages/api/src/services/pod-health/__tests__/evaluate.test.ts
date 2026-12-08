@@ -530,6 +530,65 @@ describe("the host file parser never throws and never invents a number", () => {
     expect(two?.disks.map((d) => d.label)).toEqual(["data", "docker"]);
   });
 
+  // Catches (live, pod a6efaaf1, 8 Dec 2026): the two df reads are moments
+  // apart, so on a busy disk their bytes differ and one filesystem drew two
+  // disks that disagreed (one "not enough history", one "not filling").
+  it("one device under two labels is one disk, even when its bytes moved", () => {
+    const r = parseHostResources(
+      hostFile(0, {
+        disks: [
+          {
+            label: "data",
+            path: "/opt/synap/deploy",
+            device: "/dev/sda1",
+            totalBytes: 132 * GB,
+            usedBytes: 67.5 * GB,
+            availBytes: 65 * GB,
+            usedPct: 50.9,
+          },
+          {
+            label: "docker",
+            path: "/var/lib/docker",
+            device: "/dev/sda1",
+            totalBytes: 132 * GB,
+            usedBytes: 67.5 * GB + 4096,
+            availBytes: 65 * GB - 4096,
+            usedPct: 50.9,
+          },
+        ],
+      })
+    );
+    expect(r?.disks.map((d) => [d.label, d.device])).toEqual([
+      ["data", "/dev/sda1"],
+    ]);
+    expect(r?.mergedLabels).toEqual(["docker"]);
+    const apart = parseHostResources(
+      hostFile(0, {
+        disks: [
+          {
+            label: "data",
+            path: "/opt/synap/deploy",
+            device: "/dev/sda1",
+            totalBytes: 132 * GB,
+            usedBytes: 60 * GB,
+            availBytes: 72 * GB,
+            usedPct: 45,
+          },
+          {
+            label: "docker",
+            path: "/var/lib/docker",
+            device: "/dev/sdb1",
+            totalBytes: 132 * GB,
+            usedBytes: 60 * GB + 4096,
+            availBytes: 72 * GB - 4096,
+            usedPct: 45,
+          },
+        ],
+      })
+    );
+    expect(apart?.disks.map((d) => d.label)).toEqual(["data", "docker"]);
+  });
+
   it("the reader: ENOENT is absent, a parse failure is unreadable", async () => {
     const enoent = Object.assign(new Error("no"), { code: "ENOENT" });
     expect(

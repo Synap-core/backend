@@ -8008,20 +8008,25 @@ _res_load() {
         then {avg1: $l[0], avg5: $l[1], cores: $c} else null end'
 }
 
-# One disk: {label, path, totalBytes, usedBytes, availBytes, usedPct}, or
-# nothing when df cannot read it. usedPct is df's own Use%: used / (used +
+# One disk: {label, path, device, totalBytes, usedBytes, availBytes, usedPct},
+# or nothing when df cannot read it. usedPct is df's own Use%: used / (used +
 # avail), so the root-reserved blocks count as unavailable, as `df -h` shows.
+# device is df's Filesystem column: two labels on one filesystem name the same
+# device, which is how the pod draws them as ONE disk (their byte figures,
+# read moments apart on a busy disk, rarely match to the byte).
 _res_disk() { # <data|docker> <path>
-    local line
+    local line dev
     [ -n "$2" ] && [ -e "$2" ] || return 0
-    line="$(_res_timeout 10 df -B1 -P "$2" 2>/dev/null | awk 'NR == 2 { print $2, $3, $4 }')" || line=""
+    line="$(_res_timeout 10 df -B1 -P "$2" 2>/dev/null | awk 'NR == 2 { print $1, $2, $3, $4 }')" || line=""
     [ -n "$line" ] || return 0
-    jq -cn --arg l "$1" --arg p "$2" --arg v "$line" '
+    dev="${line%% *}"; line="${line#* }"
+    jq -cn --arg l "$1" --arg p "$2" --arg d "$dev" --arg v "$line" '
       def num: try (tonumber + 0) catch null;
       ($v | split(" ") | map(num)) as $n
       | if ($n | length) == 3 and all($n[]; type == "number") and ($n[1] + $n[2]) > 0 then
           {label: $l, path: $p, totalBytes: $n[0], usedBytes: $n[1], availBytes: $n[2],
            usedPct: (($n[1] * 1000 / ($n[1] + $n[2]) | round) / 10)}
+          + (if ($d | length) > 0 and ($d | length) <= 200 then {device: $d} else {} end)
         else empty end'
 }
 
