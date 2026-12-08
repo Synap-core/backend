@@ -706,8 +706,9 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
 
   it("one filing carries a backlog: 100 asks land in ONE pack, none cut (Q8)", async () => {
     const keys = Array.from({ length: 34 }, (_, i) => `k${i}`);
+    // Ended sessions, so this guards the ask budget alone, not the stale rule.
     const sessions = await Promise.all(
-      [0, 1, 2].map(() => sessionOwing(A, "stale", OLD, keys))
+      [0, 1, 2].map(() => sessionOwing(A, "closed", OLD, keys))
     );
     // 102 owed; the agent door takes at most 100 candidates per call.
     const asks = sessions
