@@ -14162,6 +14162,7 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_KIND: "app";
 declare const APP_TYPES: readonly [
 	"site",
 	"private-app",
@@ -22831,6 +22832,8 @@ export interface MadeAppRow {
 	madeBy: AppMadeBy | null;
 	siteId: string | null;
 	updatedAt: string;
+	/** The reader owns the record: an app THEY made. */
+	mine: boolean;
 }
 export interface UnrecordedSiteRow {
 	siteId: string;
@@ -22841,6 +22844,32 @@ export interface UnrecordedSiteRow {
 	/** The site's own state (`draft` / `published`): its public doors' authority. */
 	state: string | null;
 	updatedAt: string;
+	/** The reader published it. */
+	mine: boolean;
+}
+/**
+ * One of the reader's own app connections no record of theirs names: what
+ * "Record it as yours" offers. `address` is where the app is reached (its
+ * origin), null when the pod does not know it.
+ */
+export interface ClaimableAppRow {
+	publicId: string;
+	/** The app's name without the "(host)" the sign-in door appends. */
+	name: string;
+	address: string | null;
+	/** How it connects: a key app the reader registered, or a pod app they signed in to. */
+	via: "key" | "pod-app";
+	/**
+	 * What "Record it as yours" writes through the entity door (`entities.create`
+	 * input), decided here so the page holds no kind, field or status word: a
+	 * private app, at its address, in the lifecycle's done option (it already
+	 * runs). No space: it is the person's own until they move it to one.
+	 */
+	record: {
+		profileSlug: typeof APP_KIND;
+		properties: Record<string, unknown>;
+		title: string;
+	};
 }
 export type MadeOnPodSection<T> = {
 	rows: T[];
@@ -22851,6 +22880,7 @@ export type MadeOnPodSection<T> = {
 export interface MadeOnPod {
 	records: MadeOnPodSection<MadeAppRow>;
 	sites: MadeOnPodSection<UnrecordedSiteRow>;
+	claimable: MadeOnPodSection<ClaimableAppRow>;
 }
 export interface QueueHealth {
 	failed: number;

@@ -291,7 +291,10 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
-export { systemLifecycleKeys } from "./utils/ensure-system-lifecycles.js";
+export {
+  systemLifecycleKeyIn,
+  systemLifecycleKeys,
+} from "./utils/ensure-system-lifecycles.js";
 export {
   APP_KIND,
   APP_MADE_BY,

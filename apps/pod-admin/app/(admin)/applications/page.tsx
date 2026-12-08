@@ -57,6 +57,7 @@ import {
   headline,
   parseVia,
   pendingSummary,
+  reachCell,
   type AppRowView,
   type AppVia,
 } from "./_lib/app-inventory";
@@ -291,19 +292,17 @@ const APP_COLUMNS: TableColumn<AppRowView>[] = [
   {
     header: "What it can reach",
     width: "minmax(0,2.2fr)",
-    className: "line-clamp-2 min-w-0 text-foreground/65",
-    cell: (row) =>
-      row.via === "key" ? (
-        <span className="inline-flex min-w-0 items-center gap-2">
-          <AccessSummary
-            holder={{ kind: "app", id: row.id }}
-            withSentence={false}
-          />
-          <span title={row.reach}>{row.reach}</span>
-        </span>
+    className: "min-w-0 text-foreground/65",
+    cell: (row) => {
+      const cell = reachCell(row);
+      return cell.kind === "holder" ? (
+        <AccessSummary holder={cell.holder} />
       ) : (
-        <span title={row.reach}>{row.reach}</span>
-      ),
+        <span className="block min-w-0 truncate" title={cell.text}>
+          {cell.text}
+        </span>
+      );
+    },
   },
   {
     header: "Last used",
