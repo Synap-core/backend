@@ -34,10 +34,13 @@ import {
   fieldControl,
   folderAccessOf,
   folderLooksWrong,
+  isComputerFolderDraft,
   problemsByField,
+  settingUnit,
   type Draft,
   type DraftValue,
   type InstallConsent,
+  type LocationTarget,
   type SettingsProblem,
 } from "./model";
 
@@ -50,6 +53,7 @@ export function ToolSettingsForm({
   problems = [],
   firstInstall,
   consent,
+  targets = [],
   isDisabled = false,
 }: {
   declaration: SettingsDeclaration;
@@ -61,6 +65,8 @@ export function ToolSettingsForm({
   firstInstall: boolean;
   /** For a folder: what the tool may do there. */
   consent: Pick<InstallConsent, "folders"> | null;
+  /** For a location: the person's computers (`forCapability.locationTargets`). */
+  targets?: readonly LocationTarget[];
   isDisabled?: boolean;
 }) {
   const t = useT(CATALOGS);
@@ -90,6 +96,7 @@ export function ToolSettingsForm({
           access={
             field.type === "folder" ? folderAccessOf(consent, field.key) : null
           }
+          targets={targets}
           isDisabled={isDisabled}
         />
       ))}
@@ -104,6 +111,7 @@ function SettingControl({
   problems,
   firstInstall,
   access,
+  targets,
   isDisabled,
 }: {
   field: SettingField;
@@ -112,6 +120,7 @@ function SettingControl({
   problems: string[];
   firstInstall: boolean;
   access: "r" | "rw" | null;
+  targets: readonly LocationTarget[];
   isDisabled: boolean;
 }) {
   const t = useT(CATALOGS);
@@ -125,6 +134,8 @@ function SettingControl({
     note === "notYet" ? t("field.choicesNotYet") : null,
     field.default !== undefined &&
     control !== "switch" &&
+    control !== "size" &&
+    control !== "duration" &&
     !Array.isArray(field.default)
       ? t("field.default", { value: String(field.default) })
       : null,
@@ -193,6 +204,90 @@ function SettingControl({
           isInvalid={invalid || wrong}
           errorMessage={error ?? (wrong ? t("field.folderWrong") : undefined)}
         />
+      );
+    }
+    case "size":
+    case "duration": {
+      const unit = settingUnit(field) ?? "";
+      const shown =
+        control === "duration"
+          ? t(
+              unit === "seconds"
+                ? "field.unit.seconds"
+                : unit === "hours"
+                  ? "field.unit.hours"
+                  : "field.unit.minutes"
+            )
+          : unit;
+      return (
+        <Input
+          {...common}
+          type="number"
+          inputMode="decimal"
+          description={description}
+          endContent={
+            <span className="text-[12px] text-foreground/60">{shown}</span>
+          }
+          value={text}
+          onValueChange={onChange}
+        />
+      );
+    }
+    case "computerFolder": {
+      const loc = isComputerFolderDraft(value)
+        ? value
+        : { computerId: "", path: "" };
+      return (
+        <fieldset className="flex flex-col gap-2" data-setting={field.key}>
+          <legend className="text-[12.5px] font-medium text-foreground">
+            {field.label}
+            {field.required ? " *" : ""}
+          </legend>
+          {description && (
+            <p className="text-[12px] text-foreground/65">{description}</p>
+          )}
+          <Select
+            size="sm"
+            radius="md"
+            variant="bordered"
+            label={t("field.computer")}
+            className="max-w-md"
+            isDisabled={isDisabled}
+            selectedKeys={loc.computerId ? [loc.computerId] : []}
+            onSelectionChange={(keys) =>
+              onChange({
+                ...loc,
+                computerId: Array.from(keys as Set<string>)[0] ?? "",
+              })
+            }
+          >
+            {targets.map((c) => (
+              <SelectItem key={c.id}>
+                {c.online
+                  ? c.name
+                  : t("field.computerOffline", { name: c.name })}
+              </SelectItem>
+            ))}
+          </Select>
+          <Input
+            size="sm"
+            radius="md"
+            variant="bordered"
+            label={t("field.folderOn")}
+            className="max-w-md"
+            placeholder="/data/"
+            isDisabled={isDisabled}
+            value={loc.path}
+            onValueChange={(path) => onChange({ ...loc, path })}
+            autoComplete="off"
+            spellCheck="false"
+          />
+          {error && (
+            <p role="alert" className="text-[12px] text-status-down">
+              {error}
+            </p>
+          )}
+        </fieldset>
       );
     }
     case "switch":

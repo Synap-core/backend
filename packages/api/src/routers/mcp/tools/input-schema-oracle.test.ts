@@ -43,6 +43,9 @@ const TIME_WINDOW =
 const RESUME_READ =
   "the resume read (findings 94452a9c, bdd0dd30): the work graph takes a `query` and a `resume` detail, after the manifest was frozen";
 
+const ASK_PRESENTATION =
+  "a choose ask can lead with one recommendation (`presentation`, backend#1678): the one wire ask offers it, after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -135,6 +138,18 @@ const ACCEPTED: Record<string, string> = {
         ]),
       ];
     })
+  ),
+  ...Object.fromEntries(
+    [
+      "synap_ask_person.properties.ask",
+      "synap_post_message.properties.ask",
+      "synap_start_session.properties.outcomes.items.properties.ask",
+      "synap_update_session.properties.outcomes.items.properties.ask",
+      ...["synap_create_playbook", "synap_update_playbook"].flatMap((tool) => [
+        `${tool}.properties.expectedOutputs.items.properties.ask`,
+        `${tool}.properties.stages.items.properties.expectedOutputs.items.properties.ask`,
+      ]),
+    ].map((ask) => [`${ask}.properties.presentation`, ASK_PRESENTATION])
   ),
 };
 

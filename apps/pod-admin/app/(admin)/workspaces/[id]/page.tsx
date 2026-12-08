@@ -3,8 +3,12 @@
 /**
  * Space detail page — /workspaces/[id]
  *
- * Opens on the space's map (plan d6587451, wave 3: the `space-map` cell of
- * the pod's renderer bundle, `SpaceMap`); `?layer=` focuses one layer.
+ * Opens on the space's Home (wave eb60e1fd lane H, `ScopeHome`): what the
+ * one resolution answers for its `home` subject (a cell, a page or a bento
+ * bound as its start page), else an INVITATION to make one (decision
+ * 544dfb81: nothing is drawn by default). "Change Home" in the header opens
+ * the same choices. The space map (the `space-map` cell of the pod's
+ * renderer bundle, `SpaceMap`) is the next tab; `?layer=` focuses one layer.
  * Then Overview · Members · API Keys · Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
  * the default (`SPACE_TABS`). The map reads at the project page's width,
@@ -16,7 +20,7 @@
  */
 
 import { ArrowLeft } from "lucide-react";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
@@ -35,6 +39,14 @@ import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
+import {
+  ChangeHomeButton,
+  HomePicker,
+  ScopeHome,
+  useHomeState,
+  type HomeScope,
+} from "../../../_lib/scope-home/scope-home";
+import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
 import {
   SPACE_TABS,
   spacePageWidth,
@@ -126,7 +138,9 @@ function WorkspaceDetailInner() {
   const layer = parseMapLayer(searchParams.get("layer"));
   const width = spacePageWidth(searchParams.get("tab"));
   const t = useT(SPACE_MAP_CATALOGS);
+  const th = useT(SCOPE_HOME_CATALOGS);
   const locale = useConsoleLocale();
+  const [picking, setPicking] = useState(false);
 
   const wsQuery = trpc.workspaces.adminGet.useQuery(
     { id },
@@ -134,6 +148,19 @@ function WorkspaceDetailInner() {
   );
 
   const ws = wsQuery.data as Workspace | undefined;
+  const homeScope: HomeScope = {
+    of: "workspace",
+    id,
+    name: ws?.name ?? "",
+    workspaceId: id,
+  };
+  const home = useHomeState(homeScope);
+  // Change Home is offered once a Home is set; with none, the invitation is
+  // already the page's first section.
+  const homeIsSet =
+    home.state === "cell" ||
+    home.state === "surface" ||
+    home.state === "undrawable";
   const status = ws ? deriveStatus(ws) : null;
   const markLabel = {
     archived: t("space.mark.archived"),
@@ -142,8 +169,13 @@ function WorkspaceDetailInner() {
   };
   const body = (loaded: ReactNode) =>
     loaded || (wsQuery.isLoading ? <TabSkeleton /> : null);
-  // Every tab, by key; `SPACE_TABS` orders them (the map first).
+  // Every tab, by key; `SPACE_TABS` orders them (the Home first).
   const tabsByKey: Record<(typeof SPACE_TABS)[number], UrlTab> = {
+    home: {
+      key: "home",
+      label: th("home.tab"),
+      content: body(ws && <ScopeHome scope={homeScope} />),
+    },
     map: {
       key: "map",
       label: t("map.tab"),
@@ -251,9 +283,6 @@ function WorkspaceDetailInner() {
                     />
                   ) : null}
                 </div>
-                <p className="font-mono text-[11.5px] text-foreground/65">
-                  {ws.id}
-                </p>
               </>
             ) : (
               <>
@@ -275,10 +304,18 @@ function WorkspaceDetailInner() {
                 live in the app. That is a `synap://` link, which does
                 nothing at all when the app is not installed — so the download
                 fallback sits right beside it. */}
+            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
             <DesktopExit workspaceId={ws.id} />
           </div>
         ) : null}
       </header>
+      {ws && (
+        <HomePicker
+          scope={homeScope}
+          isOpen={picking}
+          onClose={() => setPicking(false)}
+        />
+      )}
 
       {/* Tabs. A failed refresh keeps the space already shown. */}
       <UrlTabs

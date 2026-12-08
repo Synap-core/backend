@@ -1643,6 +1643,23 @@ block (a card, a view, a chart). A `[[kind:id|label]]` marker (`inline-patterns.
 NAMES a record inline, as a chip, inside a sentence. Documents use both; chat
 replies use only markers. Never put a `:::synap-*` directive in a chat reply.
 
+### Before you write: connected, not only structured
+
+Headings and tables make a document structured; these make it connected. Check
+each before a report, a brief or notes:
+
+- **Every record is named with a marker** (`[[entity:<id>|<name>]]`), never a
+  raw id or an 8-character short id in the text.
+- **A record the reader must see** is a `:::synap-entity` card.
+- **A number you measured** is a snapshot `synap-cell` (a chart with `data` +
+  `capturedAt`, below), not a figure pasted into prose.
+- **An open choice for the person** is a `:::synap-ask` block, never a prose
+  question or a table of questions.
+- **A decision taken** is a `decision` entity: capture it first
+  (`synap_capture`), then name it with a marker using the id the receipt
+  returns. A decision written only as prose cannot be found, linked or revisited.
+- **After the write**, read `diagnostics` on the receipt and fix what it names.
+
 ### Syntax
 
 <!-- brief:start -->
@@ -1807,12 +1824,16 @@ POST /api/hub/documents
   "title": "Meeting notes — 2026-07-12",
   "type": "markdown",
   "entityId": "ent_event_kickoff",
-  "content": "# Kickoff meeting\n\n:::synap-entity{id=\"ent_event_kickoff\"}\n:::\n\n## Decisions\n- Ship the pilot by August 1\n\n## Action items\n- [ ] Draft the rollout plan"
+  "content": "# Kickoff meeting\n\n:::synap-entity{id=\"ent_event_kickoff\"}\n:::\n\n## Decisions\n- [[entity:ent_decision_pilot|Ship the pilot by August 1]]\n\n## Action items\n- [ ] Draft the rollout plan"
 }
 ```
 
 The event entity renders as a live card at the top of the notes — attendees,
-time, status stay current even if the entity changes later. `entityId` attaches
+time, status stay current even if the entity changes later. The decision was
+captured before the notes were written (`synap_capture` with one `decision`
+entity, which returned `ent_decision_pilot`), so the line under "Decisions"
+names a real record the person can open and the work can link to, not a
+sentence. `entityId` attaches
 the new document as that entity's body; the response's `attached` field reports
 the outcome (the attach is a governed entity update, so it can itself be
 `proposed`, and it is `skipped` while the document is awaiting review).
@@ -3519,6 +3540,7 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 - `followUp` (one level only; a follow-up option opening its own is refused): `{prompt (<=120), options: 2-4 of {label, value?, description?, caution?, icon?, media?, recommended?}}`.
 - `media`: `{kind: 'image'|'video'|'audio', ref: {url: http(s)} | {assetId: uuid} | {entityId: uuid}, alt? (<=200)}`.
+- `presentation: 'recommendation'` (optional): when you have ONE clear best answer, the card leads with the recommended option as the one primary action (its `description` and `caution` under it) and folds the other options. Honoured only with exactly one `recommended` option that opens no `followUp`; otherwise the plain list is drawn.
 
 **form** (small FLAT form; credential field types such as password, token, api key are refused: use `provide`): `{mode:'form', form:{fields:[{key, label, type, required?, help?, constraints?:{enum?, min?, max?, pattern?}}] (1-20), title?, note?}}`.
 

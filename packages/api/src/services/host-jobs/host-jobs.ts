@@ -594,6 +594,12 @@ export async function leaseHostJob(
     inputs = got.inputs;
   }
 
+  const locations = inst
+    ? await (
+        await import("../installations/locations.js")
+      ).leasedLocationsOf(inst)
+    : null;
+
   return {
     id: job.id,
     kind: job.kind,
@@ -617,6 +623,8 @@ export async function leaseHostJob(
       // Read without the schema: a lease never fails on a block (the runner
       // parses the manifest itself and refuses what it cannot run).
       settingsVersion: rawSettingsVersion(inst?.manifest ?? {}),
+      // Where its data lives, resolved now (a `location` setting).
+      ...(locations ? { locations } : {}),
     },
     bindingId: job.bindingId,
     skillId: job.skillId,
@@ -1082,6 +1090,13 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
     if ((closed.spec as { libraryAdd?: unknown }).libraryAdd) {
       const { recordLibraryAdd } = await import("../libraries/add.js");
       await recordLibraryAdd(closed);
+    }
+    // A location's folder (built-in `computer-files`): one that is not
+    // ready is said on the installation that needed it. Never throws.
+    if ((closed.spec as { builtin?: unknown }).builtin) {
+      const { noteFolderJobFinished } =
+        await import("../installations/locations.js");
+      await noteFolderJobFinished(closed);
     }
     // Closed and its files named: a waiting read has its answer now, before
     // the room hears it.

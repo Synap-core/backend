@@ -142,9 +142,10 @@ export function activeRowKey(
       if (search?.get(k) !== v) holds = false;
       score += 1;
     }
-    // The space's page: Home is its map; every other tab is Settings.
+    // The space's page: Home is its Home tab and its map; every other tab
+    // is Settings.
     const tab = search?.get("tab");
-    const onSettingsTab = Boolean(tab && tab !== "map");
+    const onSettingsTab = Boolean(tab && tab !== "map" && tab !== "home");
     if (row.target.kind === "home" && onSettingsTab) holds = false;
     if (row.target.kind === "settings") holds = onSettingsTab;
     if (holds && (!best || score > best.score)) best = { key: row.key, score };

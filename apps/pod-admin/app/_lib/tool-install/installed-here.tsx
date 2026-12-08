@@ -533,6 +533,7 @@ function EditSettings({
           problems={problems}
           firstInstall={false}
           consent={placement.data?.consent ?? null}
+          targets={placement.data?.locationTargets ?? []}
           isDisabled={request.isPending}
         />
       )}

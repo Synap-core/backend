@@ -296,6 +296,13 @@ function buildAskCopy(locale: Locale) {
     /** The mark on the answer the agent recommends. */
     recommended: t("ask.recommended"),
     /**
+     * A choose drawn as one recommendation (`chooseRecommendation`): the
+     * disclosure holding the other options, with their count.
+     */
+    otherOptions: (n: number): string => t("ask.otherOptions", { n }),
+    /** The same choose's way out: Refuse, said as a deferral. */
+    notNow: t("ask.notNow"),
+    /**
      * What raised an ask no agent asked ({@link AskCause}), as the door's words.
      * `at` is already formatted ("29 Sep"); absent, the date is left out.
      */
@@ -569,6 +576,35 @@ function optionChip(o: AskOption): AskOptionChip {
 export function askOptionChips(ask: Ask | null | undefined): AskOptionChip[] {
   if (!ask || ask.mode !== "choose") return [];
   return ask.options.map(optionChip);
+}
+
+/** A choose drawn as one recommendation: the lead, and the rest folded. */
+export interface ChooseRecommendation {
+  /** The one recommended option: the primary action. */
+  lead: AskOptionChip;
+  /** Every other option, in the asker's order: behind one disclosure. */
+  others: AskOptionChip[];
+}
+
+/**
+ * The choose's `presentation: "recommendation"` (`ASK_CHOOSE_PRESENTATIONS`),
+ * or `null` when the host draws the plain list. Honoured only when it fits:
+ * EXACTLY one option is recommended (the parse allows none) and that option
+ * opens no follow-up (a one-tap answer cannot ask a second question). An ask
+ * that does not opt in, or that the rule refuses, keeps the list unchanged.
+ */
+export function chooseRecommendation(
+  ask: Ask | null | undefined
+): ChooseRecommendation | null {
+  if (!ask || ask.mode !== "choose") return null;
+  if (ask.presentation !== "recommendation") return null;
+  const recommended = ask.options.filter((o) => o.recommended === true);
+  if (recommended.length !== 1 || recommended[0]!.followUp) return null;
+  const lead = recommended[0]!;
+  return {
+    lead: optionChip(lead),
+    others: ask.options.filter((o) => o !== lead).map(optionChip),
+  };
 }
 
 /**
@@ -979,6 +1015,8 @@ export interface AskCardAnswer {
   tone: "positive" | "neutral";
   /** `check` / `x` for a confirm; a choose option's own icon, else null. */
   icon: string | null;
+  /** A choose option's one fact to weigh before picking it (a warning mark). */
+  caution?: string;
 }
 
 /**
@@ -1221,6 +1259,7 @@ function askCardAnswers(ask: Ask | null): AskCardAnswer[] {
       recommended: o.recommended === true,
       tone: "neutral" as const,
       icon: o.icon ?? null,
+      ...(o.caution?.trim() ? { caution: o.caution.trim() } : {}),
     }));
   }
   return [];

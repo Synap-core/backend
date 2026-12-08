@@ -3665,6 +3665,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -4216,6 +4221,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -5181,6 +5191,11 @@
                 "items": { "type": "object" }
               },
               "allowOther": { "type": "boolean" },
+              "presentation": {
+                "description": "choose: 'recommendation' leads with the one recommended option",
+                "type": "string",
+                "enum": ["recommendation"]
+              },
               "form": {
                 "description": "form: {fields:[{key,label,type}], title?, note?}",
                 "type": "object"
@@ -7171,6 +7186,11 @@
                             "items": { "type": "object" }
                           },
                           "allowOther": { "type": "boolean" },
+                          "presentation": {
+                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "type": "string",
+                            "enum": ["recommendation"]
+                          },
                           "form": {
                             "description": "form: {fields:[{key,label,type}], title?, note?}",
                             "type": "object"
@@ -7405,6 +7425,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -7813,6 +7838,11 @@
                             "items": { "type": "object" }
                           },
                           "allowOther": { "type": "boolean" },
+                          "presentation": {
+                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "type": "string",
+                            "enum": ["recommendation"]
+                          },
                           "form": {
                             "description": "form: {fields:[{key,label,type}], title?, note?}",
                             "type": "object"
@@ -8096,6 +8126,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -12974,6 +13009,11 @@
                 "items": { "type": "object" }
               },
               "allowOther": { "type": "boolean" },
+              "presentation": {
+                "description": "choose: 'recommendation' leads with the one recommended option",
+                "type": "string",
+                "enum": ["recommendation"]
+              },
               "form": {
                 "description": "form: {fields:[{key,label,type}], title?, note?}",
                 "type": "object"

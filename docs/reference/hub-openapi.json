@@ -1104,6 +1104,10 @@
                     "maxItems": 8
                   },
                   "allowOther": { "type": "boolean" },
+                  "presentation": {
+                    "type": "string",
+                    "enum": ["recommendation"]
+                  },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -18546,6 +18550,10 @@
                                             "maxItems": 8
                                           },
                                           "allowOther": { "type": "boolean" },
+                                          "presentation": {
+                                            "type": "string",
+                                            "enum": ["recommendation"]
+                                          },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -19445,6 +19453,10 @@
                                                 },
                                                 "allowOther": {
                                                   "type": "boolean"
+                                                },
+                                                "presentation": {
+                                                  "type": "string",
+                                                  "enum": ["recommendation"]
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -20726,6 +20738,10 @@
                                               },
                                               "allowOther": {
                                                 "type": "boolean"
+                                              },
+                                              "presentation": {
+                                                "type": "string",
+                                                "enum": ["recommendation"]
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -23957,6 +23973,10 @@
                                             "maxItems": 8
                                           },
                                           "allowOther": { "type": "boolean" },
+                                          "presentation": {
+                                            "type": "string",
+                                            "enum": ["recommendation"]
+                                          },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -24856,6 +24876,10 @@
                                                 },
                                                 "allowOther": {
                                                   "type": "boolean"
+                                                },
+                                                "presentation": {
+                                                  "type": "string",
+                                                  "enum": ["recommendation"]
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -26137,6 +26161,10 @@
                                               },
                                               "allowOther": {
                                                 "type": "boolean"
+                                              },
+                                              "presentation": {
+                                                "type": "string",
+                                                "enum": ["recommendation"]
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -32633,6 +32661,10 @@
                                         "maxItems": 8
                                       },
                                       "allowOther": { "type": "boolean" },
+                                      "presentation": {
+                                        "type": "string",
+                                        "enum": ["recommendation"]
+                                      },
                                       "lookedAt": {
                                         "type": "array",
                                         "items": {
@@ -33820,6 +33852,10 @@
                                       "maxItems": 8
                                     },
                                     "allowOther": { "type": "boolean" },
+                                    "presentation": {
+                                      "type": "string",
+                                      "enum": ["recommendation"]
+                                    },
                                     "lookedAt": {
                                       "type": "array",
                                       "items": {
@@ -43513,6 +43549,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -45890,6 +45930,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -47954,6 +47998,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -50331,6 +50379,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -51805,6 +51857,10 @@
                             "maxItems": 8
                           },
                           "allowOther": { "type": "boolean" },
+                          "presentation": {
+                            "type": "string",
+                            "enum": ["recommendation"]
+                          },
                           "lookedAt": {
                             "type": "array",
                             "items": {
@@ -55767,7 +55823,10 @@
                 "playbook",
                 "session",
                 "document",
-                "view"
+                "view",
+                "automation",
+                "automation_run",
+                "playbook_run"
               ]
             },
             "required": true,
