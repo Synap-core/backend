@@ -318,7 +318,7 @@ describe("content is drawn, never injected", () => {
     expect(html.mounters).toEqual(
       [
         join("app", "_lib", "space-map", "space-map.tsx"),
-        join("app", "(admin)", "storage", "_lib", "storage-view.tsx"),
+        join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
         join(
           "app",
           "(admin)",
