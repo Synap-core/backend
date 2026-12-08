@@ -1,7 +1,8 @@
 /**
  * The runner end to end against a scripted database: plan from the REAL row
- * shape (properties + systemData + the profile's uiHints), fetch (injected),
- * store (injected — the documents-row door, no entity), and the systemData
+ * shape (properties + systemData + the profile's uiHints), the REAL byte
+ * layer (`acquireMediaBytes`, `as: copy`) over injected responses, its store
+ * injected (the documents-row door, no entity), and the systemData
  * write-back. Also the reactor: the trigger fires only on an APPLIED entity
  * write, never on a proposal.
  */
@@ -76,7 +77,10 @@ vi.mock("../live-documents.js", () => ({
   liveDocumentIds: async (ids: string[]) =>
     new Set(ids.filter((id) => !state.dead.has(id))),
 }));
-vi.mock("../../../routers/file-upload.js", () => ({
+// The store's type rule is real (the byte layer reads it); its store is
+// injected per test (`seams`), never the real one.
+vi.mock("../../../routers/file-upload.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   storeDocumentFromBuffer: vi.fn(),
 }));
 // The three pipes a copy must NOT go through (they feed the reactor back), and
@@ -107,10 +111,42 @@ import {
   runEntityMediaCopy,
 } from "../copy-entity-media.js";
 import { entityMediaCopyReactor } from "../media-copy-reactor.js";
+import type { AcquireDeps } from "../acquire-media-bytes.js";
+import { jpeg, png } from "./fixtures.js";
 
 const IMG = "https://cdn.test/a.png";
 const PAGE = "https://cdn.test/page";
 const BROKEN = "https://cdn.test/not-an-image";
+
+const PNG = png(4, 2);
+/** A fresh response per request (a body reads once). */
+const serve =
+  (bytes: Uint8Array, type = "image/png") =>
+  () =>
+    new Response(new Uint8Array(bytes), { headers: { "content-type": type } });
+const status = (code: number) => () =>
+  new Response("refused", { status: code });
+/** Bytes that CLAIM to be an image and are not. */
+const notImage = serve(new Uint8Array([1, 2, 3]));
+const storing = (documentId: string) =>
+  vi.fn(async (_p: Record<string, unknown>) => ({ documentId }));
+
+/**
+ * The byte layer's seams: each URL answers `net(url)` (the pinned socket's
+ * place), the store is `storeBuffer`, retries do not wait.
+ */
+function seams(
+  net: (url: string) => () => Response,
+  storeBuffer: unknown = storing("doc-1")
+) {
+  const fetch = vi.fn(async (url: string) => net(url)());
+  const acquire = {
+    fetch,
+    store: { storeBuffer },
+    sleep: async () => undefined,
+  } as unknown as AcquireDeps;
+  return { fetch, acquire, storeBuffer };
+}
 
 function entityRow(over: Record<string, unknown> = {}) {
   return {
@@ -145,37 +181,29 @@ describe("runEntityMediaCopy", () => {
       properties: { url: PAGE, "media-urls": [IMG, BROKEN] },
     });
     state.locked = { systemData: { other: "kept" } };
-    const fetchImage = vi.fn(async (url: string) =>
-      url === IMG
-        ? {
-            ok: true as const,
-            bytes: Buffer.from([1, 2, 3]),
-            mime: "image/png" as const,
-            width: 4,
-            height: 2,
-          }
-        : { ok: false as const, reason: "not_image" as const }
+    const { fetch, acquire, storeBuffer } = seams((url) =>
+      url === IMG ? serve(PNG) : notImage
     );
-    const store = vi.fn(async () => ({ documentId: "doc-1" })) as never;
 
     const result = await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage, store, now: () => new Date("2026-10-13T10:00:00Z") }
+      { acquire, now: () => new Date("2026-10-13T10:00:00Z") }
     );
 
     expect(result).toEqual({ status: "copied", copied: 1, failed: 1 });
     // The link's declared `url` is the page it links to: never requested.
-    expect(fetchImage.mock.calls.map((c) => c[0])).toEqual([IMG, BROKEN]);
-    expect(store).toHaveBeenCalledWith(
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([IMG, BROKEN]);
+    expect(storeBuffer).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: "u1",
         workspaceId: "w1",
         mimeType: "image/png",
         filename: "a.png",
+        title: "Post — image",
         // A background copy is the pod's, never a human upload — and it is
         // marked as this entity's picture, so document lists leave it out.
         storedBySystem: true,
-        mediaCopyOf: "e1",
+        metadata: { uploadKind: "media-copy", mediaCopyOf: "e1" },
       })
     );
     const set = state.sets[0] as {
@@ -194,7 +222,7 @@ describe("runEntityMediaCopy", () => {
       {
         documentId: "doc-1",
         mime: "image/png",
-        bytes: 3,
+        bytes: PNG.byteLength,
         sourceUrl: IMG,
         width: 4,
         height: 2,
@@ -217,45 +245,43 @@ describe("runEntityMediaCopy", () => {
       uiHints: {},
     });
     state.locked = { systemData: {} };
+    const JPEG = Buffer.from(jpeg(8, 6));
     const fromLibrary = vi.fn(async (userId: string, url: string) =>
       userId === "u1" && url === IMG
         ? {
             ok: true as const,
-            bytes: Buffer.from([9, 9, 9, 9]),
+            bytes: JPEG,
             mime: "image/jpeg" as const,
             width: 8,
             height: 6,
           }
         : null
     );
-    const fetchImage = vi.fn(async (_url: string) => ({
-      ok: false as const,
-      reason: "http_4xx" as const,
-    }));
-    const store = vi.fn(async () => ({
-      documentId: "entity-own-doc",
-    })) as never;
+    const { fetch, acquire, storeBuffer } = seams(
+      () => status(400),
+      storing("entity-own-doc")
+    );
 
     const result = await runEntityMediaCopy(
       { entityId: "e1" },
       {
         fromLibrary,
-        fetchImage,
-        store,
+        acquire,
         now: () => new Date("2026-10-13T10:00:00Z"),
       }
     );
 
     expect(result).toEqual({ status: "copied", copied: 1, failed: 1 });
     // The Library held IMG: no request for it. BROKEN was not held: fetched.
-    expect(fetchImage.mock.calls.map((c) => c[0])).toEqual([BROKEN]);
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([BROKEN]);
     expect(fromLibrary.mock.calls.map((c) => c[1])).toEqual([IMG, BROKEN]);
     // The entity's OWN document (independent lifecycle), marked as its copy.
-    expect(store).toHaveBeenCalledWith(
+    expect(storeBuffer).toHaveBeenCalledWith(
       expect.objectContaining({
-        buffer: Buffer.from([9, 9, 9, 9]),
+        buffer: JPEG,
         mimeType: "image/jpeg",
-        mediaCopyOf: "e1",
+        filename: "a.jpg",
+        metadata: { uploadKind: "media-copy", mediaCopyOf: "e1" },
         storedBySystem: true,
       })
     );
@@ -265,8 +291,13 @@ describe("runEntityMediaCopy", () => {
         documentId: "entity-own-doc",
         sourceUrl: IMG,
         mime: "image/jpeg",
-        bytes: 4,
+        bytes: JPEG.byteLength,
+        width: 8,
+        height: 6,
       }),
+    ]);
+    expect(JSON.parse(set.systemData.values[2] as string)).toEqual([
+      expect.objectContaining({ sourceUrl: BROKEN, reason: "http_4xx" }),
     ]);
   });
 
@@ -286,48 +317,41 @@ describe("runEntityMediaCopy", () => {
         ],
       },
     });
-    const fetchImage = vi.fn();
+    const { fetch, acquire } = seams(() => serve(PNG));
     expect(
-      await runEntityMediaCopy({ entityId: "e1" }, { fetchImage })
+      await runEntityMediaCopy({ entityId: "e1" }, { acquire })
     ).toMatchObject({ status: "skipped" });
-    expect(fetchImage).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
     expect(state.sets).toHaveLength(0);
   });
 
   it("a kind with no presentation and no media-urls is untouched", async () => {
     state.row = entityRow({ properties: { url: PAGE }, uiHints: {} });
-    const fetchImage = vi.fn();
+    const { fetch, acquire } = seams(() => serve(PNG));
     expect(
-      await runEntityMediaCopy({ entityId: "e1" }, { fetchImage })
+      await runEntityMediaCopy({ entityId: "e1" }, { acquire })
     ).toMatchObject({ status: "skipped" });
-    expect(fetchImage).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("an entity that does not exist (deleted, or never applied) fetches nothing", async () => {
-    const fetchImage = vi.fn();
+    const { fetch, acquire } = seams(() => serve(PNG));
     expect(
-      await runEntityMediaCopy({ entityId: "gone" }, { fetchImage })
+      await runEntityMediaCopy({ entityId: "gone" }, { acquire })
     ).toMatchObject({ status: "skipped" });
-    expect(fetchImage).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 
 describe("after a copy: clients refetch, the reactor never re-fires", () => {
-  const okImage = vi.fn(async () => ({
-    ok: true as const,
-    bytes: Buffer.from([1]),
-    mime: "image/png" as const,
-  }));
+  /** Every URL serves a real PNG; the store answers `documentId`. */
+  const okImage = (documentId = "doc-1") =>
+    seams(() => serve(PNG), storing(documentId)).acquire;
 
   it("announces ONE realtime entity:updated; the ENTITY write reaches neither the event log nor the fan-out", async () => {
     state.row = entityRow({ properties: { "media-urls": [IMG] }, uiHints: {} });
     state.locked = { systemData: {} };
-    const store = vi.fn(async () => ({ documentId: "doc-1" })) as never;
-
-    await runEntityMediaCopy(
-      { entityId: "e1" },
-      { fetchImage: okImage, store }
-    );
+    await runEntityMediaCopy({ entityId: "e1" }, { acquire: okImage() });
 
     expect(pipes.realtime).toHaveBeenCalledTimes(1);
     expect(pipes.realtime).toHaveBeenCalledWith({
@@ -356,13 +380,7 @@ describe("after a copy: clients refetch, the reactor never re-fires", () => {
       uiHints: {},
     });
     state.locked = { systemData: {} };
-    await runEntityMediaCopy(
-      { entityId: "e1" },
-      {
-        fetchImage: okImage,
-        store: vi.fn(async () => ({ documentId: "d" })) as never,
-      }
-    );
+    await runEntityMediaCopy({ entityId: "e1" }, { acquire: okImage("d") });
     expect(pipes.realtime).toHaveBeenCalledWith(
       expect.objectContaining({ data: { entityId: "e1", reason: "media" } })
     );
@@ -373,25 +391,16 @@ describe("after a copy: clients refetch, the reactor never re-fires", () => {
     state.locked = { systemData: {} };
     await runEntityMediaCopy(
       { entityId: "e1" },
-      {
-        fetchImage: vi.fn(async () => ({
-          ok: false as const,
-          reason: "not_image" as const,
-        })),
-      }
+      { acquire: seams(() => notImage).acquire }
     );
     expect(pipes.realtime).not.toHaveBeenCalled();
   });
 });
 
 describe("a stored copy the entity does not hold is discarded (no orphan blob)", () => {
-  const okImage = vi.fn(async () => ({
-    ok: true as const,
-    bytes: Buffer.from([1]),
-    mime: "image/png" as const,
-  }));
-  const storeAs = (documentId: string) =>
-    vi.fn(async () => ({ documentId })) as never;
+  /** Every URL serves a real PNG; the store answers `documentId`. */
+  const okImage = (documentId = "doc-1") =>
+    seams(() => serve(PNG), storing(documentId)).acquire;
 
   it("a recorded copy is kept", async () => {
     state.row = entityRow({ properties: { "media-urls": [IMG] }, uiHints: {} });
@@ -399,7 +408,7 @@ describe("a stored copy the entity does not hold is discarded (no orphan blob)",
     const discard = vi.fn(async () => undefined);
     const r = await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: okImage, store: storeAs("doc-new"), discard }
+      { acquire: okImage("doc-new"), discard }
     );
     expect(r).toMatchObject({ copied: 1 });
     expect(discard).not.toHaveBeenCalled();
@@ -423,7 +432,7 @@ describe("a stored copy the entity does not hold is discarded (no orphan blob)",
     const discard = vi.fn(async () => undefined);
     const r = await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: okImage, store: storeAs("doc-loser"), discard }
+      { acquire: okImage("doc-loser"), discard }
     );
     expect(discard).toHaveBeenCalledWith("doc-loser");
     expect(r).toMatchObject({ copied: 0 });
@@ -436,7 +445,7 @@ describe("a stored copy the entity does not hold is discarded (no orphan blob)",
     const discard = vi.fn(async () => undefined);
     await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: okImage, store: storeAs("doc-x"), discard }
+      { acquire: okImage("doc-x"), discard }
     );
     expect(discard).toHaveBeenCalledWith("doc-x");
   });
@@ -454,7 +463,7 @@ describe("a stored copy the entity does not hold is discarded (no orphan blob)",
     await expect(
       runEntityMediaCopy(
         { entityId: "e1" },
-        { fetchImage: okImage, store: storeAs("doc-y"), discard }
+        { acquire: okImage("doc-y"), discard }
       )
     ).rejects.toThrow("write failed");
     state.sets = realSets;
@@ -464,21 +473,16 @@ describe("a stored copy the entity does not hold is discarded (no orphan blob)",
   it("the default discard is the body door's deleteBody", async () => {
     state.row = entityRow({ properties: { "media-urls": [IMG] }, uiHints: {} });
     state.locked = undefined;
-    await runEntityMediaCopy(
-      { entityId: "e1" },
-      { fetchImage: okImage, store: storeAs("doc-z") }
-    );
+    await runEntityMediaCopy({ entityId: "e1" }, { acquire: okImage("doc-z") });
     expect(state.deleteBody).toHaveBeenCalledWith({ documentId: "doc-z" });
   });
 });
 
 describe("stale copies: a changed source is pruned, a deleted copy is re-made", () => {
   const OLD = "https://cdn.test/old.png";
-  const okImage = vi.fn(async () => ({
-    ok: true as const,
-    bytes: Buffer.from([1]),
-    mime: "image/png" as const,
-  }));
+  /** Every URL serves a real PNG; the store answers `documentId`. */
+  const okImage = (documentId = "doc-1") =>
+    seams(() => serve(PNG), storing(documentId)).acquire;
   const record = {
     presentation: {
       family: "record",
@@ -504,11 +508,7 @@ describe("stale copies: a changed source is pruned, a deleted copy is re-made", 
     const discard = vi.fn(async () => undefined);
     await runEntityMediaCopy(
       { entityId: "e1" },
-      {
-        fetchImage: okImage,
-        store: vi.fn(async () => ({ documentId: "doc-new" })) as never,
-        discard,
-      }
+      { acquire: okImage("doc-new"), discard }
     );
     const set = state.sets[0] as { systemData: { values: unknown[] } };
     const media = JSON.parse(set.systemData.values[1] as string) as Array<{
@@ -528,17 +528,10 @@ describe("stale copies: a changed source is pruned, a deleted copy is re-made", 
     });
     state.locked = { systemData };
     state.dead = new Set(["doc-deleted"]);
-    const fetchImage = vi.fn(okImage);
+    const { fetch, acquire } = seams(() => serve(PNG), storing("doc-again"));
     const discard = vi.fn(async () => undefined);
-    await runEntityMediaCopy(
-      { entityId: "e1" },
-      {
-        fetchImage,
-        store: vi.fn(async () => ({ documentId: "doc-again" })) as never,
-        discard,
-      }
-    );
-    expect(fetchImage).toHaveBeenCalledWith(IMG);
+    await runEntityMediaCopy({ entityId: "e1" }, { acquire, discard });
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([IMG]);
     const set = state.sets[0] as { systemData: { values: unknown[] } };
     expect(
       (
@@ -553,11 +546,7 @@ describe("stale copies: a changed source is pruned, a deleted copy is re-made", 
 });
 
 describe("pod storage not configured: stop downloading, never give the URL up", () => {
-  const okImage = vi.fn(async () => ({
-    ok: true as const,
-    bytes: Buffer.from([1]),
-    mime: "image/png" as const,
-  }));
+  /** Every URL serves a real PNG; the store answers `documentId`. */
   const unconfigured = vi.fn(async () => {
     throw Object.assign(new Error("R2 storage requires R2_ACCOUNT_ID"), {
       name: "ValidationError",
@@ -567,7 +556,7 @@ describe("pod storage not configured: stop downloading, never give the URL up", 
   const TWO = "https://cdn.test/b.png";
 
   it("the first refusal stops the run; no follow-up; the next run fetches nothing", async () => {
-    okImage.mockClear();
+    const { fetch, acquire } = seams(() => serve(PNG), unconfigured);
     state.row = entityRow({
       properties: { "media-urls": [IMG, TWO] },
       uiHints: {},
@@ -577,27 +566,27 @@ describe("pod storage not configured: stop downloading, never give the URL up", 
     const t0 = new Date("2026-10-14T10:00:00Z");
     await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: okImage, store: unconfigured, scheduleRetry, now: () => t0 }
+      { acquire, scheduleRetry, now: () => t0 }
     );
     // One download, not one per URL; the second URL stays owed, unrecorded.
-    expect(okImage).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
     const set = state.sets[0] as { systemData: { values: unknown[] } };
     expect(JSON.parse(set.systemData.values[2] as string)).toEqual([
       expect.objectContaining({ sourceUrl: IMG, reason: "store_unavailable" }),
     ]);
     expect(scheduleRetry).not.toHaveBeenCalled();
 
-    okImage.mockClear();
+    fetch.mockClear();
     const r = await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: okImage, store: unconfigured, now: () => t0 }
+      { acquire, now: () => t0 }
     );
     expect(r.status).toBe("skipped");
-    expect(okImage).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("a URL refused for storage is owed again however often it happened", async () => {
-    okImage.mockClear();
+    const { fetch, acquire } = seams(() => serve(PNG), storing("d"));
     state.row = entityRow({
       properties: { "media-urls": [IMG] },
       uiHints: {},
@@ -613,29 +602,20 @@ describe("pod storage not configured: stop downloading, never give the URL up", 
       },
     });
     state.locked = { systemData: {} };
-    await runEntityMediaCopy(
-      { entityId: "e1" },
-      {
-        fetchImage: okImage,
-        store: vi.fn(async () => ({ documentId: "d" })) as never,
-      }
-    );
-    expect(okImage).toHaveBeenCalledWith(IMG);
+    await runEntityMediaCopy({ entityId: "e1" }, { acquire });
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([IMG]);
   });
 });
 
 describe("a transient failure schedules ONE bounded follow-up run", () => {
-  const fails = (reason: "timeout" | "http_5xx" | "http_4xx") =>
-    vi.fn(async () => ({ ok: false as const, reason }));
+  /** Every URL answers this status (503 → http_5xx, 400 → http_4xx). */
+  const fails = (code: number) => seams(() => status(code)).acquire;
 
-  it("a timeout: a follow-up in 15 min, outside any singleton slot (default door)", async () => {
+  it("a transient refusal: a follow-up in 15 min, outside any singleton slot (default door)", async () => {
     pipes.bossSend.mockClear();
     state.row = entityRow({ properties: { "media-urls": [IMG] }, uiHints: {} });
     state.locked = { systemData: {} };
-    await runEntityMediaCopy(
-      { entityId: "e1" },
-      { fetchImage: fails("timeout") }
-    );
+    await runEntityMediaCopy({ entityId: "e1" }, { acquire: fails(503) });
     // A slot is computed from the send time: a retry sent inside a run would
     // collide with the running job's slot and be dropped by pg-boss.
     expect(pipes.bossSend).toHaveBeenCalledWith(
@@ -650,10 +630,7 @@ describe("a transient failure schedules ONE bounded follow-up run", () => {
     pipes.bossSend.mockResolvedValueOnce(null as never);
     state.row = entityRow({ properties: { "media-urls": [IMG] }, uiHints: {} });
     state.locked = { systemData: {} };
-    await runEntityMediaCopy(
-      { entityId: "e1" },
-      { fetchImage: fails("timeout") }
-    );
+    await runEntityMediaCopy({ entityId: "e1" }, { acquire: fails(503) });
     expect(log.warn).toHaveBeenCalledWith(
       { entityId: "e1", delaySeconds: 900 },
       "entity-media-copy: the follow-up run was not enqueued"
@@ -677,7 +654,7 @@ describe("a transient failure schedules ONE bounded follow-up run", () => {
     const scheduleRetry = vi.fn(async () => "job");
     await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: fails("http_5xx"), scheduleRetry }
+      { acquire: fails(503), scheduleRetry }
     );
     expect(scheduleRetry).toHaveBeenCalledWith("e1", 1800);
   });
@@ -699,7 +676,7 @@ describe("a transient failure schedules ONE bounded follow-up run", () => {
     const scheduleRetry = vi.fn(async () => "job");
     await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: fails("timeout"), scheduleRetry }
+      { acquire: fails(503), scheduleRetry }
     );
     expect(scheduleRetry).not.toHaveBeenCalled();
   });
@@ -710,7 +687,7 @@ describe("a transient failure schedules ONE bounded follow-up run", () => {
     const scheduleRetry = vi.fn(async () => "job");
     await runEntityMediaCopy(
       { entityId: "e1" },
-      { fetchImage: fails("http_4xx"), scheduleRetry }
+      { acquire: fails(400), scheduleRetry }
     );
     expect(scheduleRetry).not.toHaveBeenCalled();
   });
