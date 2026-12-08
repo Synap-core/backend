@@ -23,7 +23,7 @@
  * refused and never sent to Kratos: it opens one room, nothing more.
  *
  * On `/presence` only (`{ presenceTicket: true }`), `token` may be a PRESENCE
- * ticket (`synap_pt_…`, 0487, minted for pod admin's session by tRPC
+ * ticket (`synap_pt_…`, 0488, minted for pod admin's session by tRPC
  * `realtime.presenceTicket`, decision 9e1e17fb). It is CLAIMED here, once:
  * on `/presence` the handshake knows the one room it opens (its person's own
  * `user:<id>`; `presence-auth.ts` refuses every other room for it). The

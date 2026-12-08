@@ -19,7 +19,7 @@
  * `apiKeyId`); the socket then lives no longer than that session and its
  * person's access to the pod.
  *
- * 0487: the same session asks for a PRESENCE ticket (`kind: "presence"`,
+ * 0488: the same session asks for a PRESENCE ticket (`kind: "presence"`,
  * tRPC `realtime.presenceTicket`, decision 9e1e17fb): no document, no cell,
  * read only; the `/presence` gate admits it to the person's OWN `user:<id>`
  * room and nothing else, so pod admin hears its needs-you count change.
@@ -31,7 +31,7 @@ export const ROOM_TICKET_ACCESS = ["read", "edit"] as const;
 export type RoomTicketAccess = (typeof ROOM_TICKET_ACCESS)[number];
 
 /**
- * What a ticket opens (0487 `realtime_room_tickets_kind_check`): `room`, one
+ * What a ticket opens (0488 `realtime_room_tickets_kind_check`): `room`, one
  * document's `/yjs` room; `presence`, its person's own `/presence` room.
  */
 export const ROOM_TICKET_KINDS = ["room", "presence"] as const;
@@ -44,7 +44,7 @@ export const realtimeRoomTickets = pgTable(
     ticketHash: text("ticket_hash").primaryKey(),
     /** The person the connection acts as. */
     userId: text("user_id").notNull(),
-    /** `room` (0438/0470) or `presence` (0487). */
+    /** `room` (0438/0470) or `presence` (0488). */
     kind: text("kind").$type<RoomTicketKind>().notNull().default("room"),
     /** The ONE document whose room the ticket opens; NULL for a presence ticket. */
     documentId: uuid("document_id"),

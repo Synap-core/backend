@@ -117,7 +117,7 @@ describe("handshake room gate", () => {
 describe("server.ts runs the gate for every principal", () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const src = readFileSync(join(here, "..", "server.ts"), "utf8");
-  // The admission the middleware calls (moved out of server.ts in 0487).
+  // The admission the middleware calls (moved out of server.ts in 0488).
   const admission = readFileSync(join(here, "..", "presence-auth.ts"), "utf8");
 
   it("the middleware gates the handshake rooms once, after both principal branches", () => {

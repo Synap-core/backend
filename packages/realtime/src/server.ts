@@ -106,7 +106,7 @@ yjsServerRef = yjsServer; // Make available to bridge for /yjs/state and /yjs/re
  *     `realtime:observe` scope. The key is bcrypt-validated against
  *     `api_keys` and the resolved row's `userId` is used as the socket's
  *     principal.
- *   • `userId` + a presence ticket (0487) — pod admin's signed-in session:
+ *   • `userId` + a presence ticket (0488) — pod admin's signed-in session:
  *     its person's own `user:` room only (presence-auth.ts).
  *
  * Both paths converge on the same downstream behavior (room joins, presence

@@ -95,7 +95,7 @@ const mocks = vi.hoisted(() => ({
       apiKeyId: string | null;
       /** A session's ticket (0470): the Kratos session it is bound to. */
       kratosSessionId?: string | null;
-      /** A presence ticket (0487): its person's own /presence room. */
+      /** A presence ticket (0488): its person's own /presence room. */
       kind?: "presence";
       expiresAt: number;
       consumed: boolean;
@@ -699,7 +699,7 @@ describe("a signed-in session's room ticket (0470) opens one room, once", () => 
   });
 });
 
-describe("a presence ticket (0487) never opens a /yjs room", () => {
+describe("a presence ticket (0488) never opens a /yjs room", () => {
   it("is refused at the /yjs handshake, unspent, and never sent to Kratos", async () => {
     const raw = `synap_pt_${"y".repeat(43)}`;
     mocks.tickets.set(raw, {

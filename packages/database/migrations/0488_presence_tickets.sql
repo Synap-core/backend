@@ -1,4 +1,4 @@
--- 0487 — presence tickets: pod admin hears its own needs-you changes live
+-- 0488 — presence tickets: pod admin hears its own needs-you changes live
 -- (decision 9e1e17fb, founder "ok" 7 Dec 2026: the needs-you badge count
 -- `signals.count` is refreshed through realtime when what it counts changes,
 -- with a 5-minute poll as the fallback).

@@ -21,13 +21,13 @@
  *     runs twice, the baseline and the coherence list carry the columns;
  *   - a session's socket stands while its session has not expired and its
  *     person holds access to the pod (`liveSessionTickets`);
- *   - 0487: a PRESENCE ticket (`synap_pt_…`, `kind = 'presence'`) is a
+ *   - 0488: a PRESENCE ticket (`synap_pt_…`, `kind = 'presence'`) is a
  *     session's, with no document, no cell, no key and read only: the table
  *     refuses one with a document, a cell, a key, no session or edit, and a
  *     room ticket with no document; `claimPresenceTicket` admits it ONCE
  *     before it expires and answers its session; a room ticket never claims
  *     as presence and a presence ticket never as a room (each read filters on
- *     its kind, not only on the prefix); 0487 runs twice, the baseline and
+ *     its kind, not only on the prefix); 0488 runs twice, the baseline and
  *     the coherence list carry `kind`.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -61,7 +61,7 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const M0438 = read("0438_realtime_room_tickets.sql");
 const M0470 = read("0470_session_room_tickets.sql");
-const M0487 = read("0487_presence_tickets.sql");
+const M0488 = read("0488_presence_tickets.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const DOC = randomUUID();
@@ -88,8 +88,8 @@ beforeAll(async () => {
   await pg.exec(M0438);
   await pg.exec(M0470);
   await pg.exec(M0470);
-  await pg.exec(M0487);
-  await pg.exec(M0487);
+  await pg.exec(M0488);
+  await pg.exec(M0488);
   db = drizzle(pg, { schema });
 }, 60_000);
 afterAll(async () => {
@@ -447,7 +447,7 @@ describe("which connections still stand", () => {
   });
 });
 
-describe("0487 presence tickets: a session's own /presence room", () => {
+describe("0488 presence tickets: a session's own /presence room", () => {
   const CELL = "cell:synap-renderers:document";
   const sessionEnds = () => new Date(Date.now() + 3_600_000);
   const insert = (

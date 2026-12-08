@@ -97,7 +97,7 @@ describe("the device socket sweep", () => {
     // presence-sweep.ts RE-checks a socket a gate already admitted (and
     // tracked); it admits nothing, so it has no device to track.
     // presence-auth.ts is the `/presence` admission: it hands the device to
-    // server.ts's middleware, which tracks it (0487 moved the admission out
+    // server.ts's middleware, which tracks it (0488 moved the admission out
     // of server.ts so it can be tested).
     expect(callers.sort()).toEqual([
       "presence-auth.ts",

@@ -37,7 +37,7 @@
  *    refused; nothing minted;
  *  - the budget: the 61st ask in a minute is TOO_MANY_REQUESTS.
  *
- * `realtime.presenceTicket` (0487, decision 9e1e17fb), with migration 0487's
+ * `realtime.presenceTicket` (0488, decision 9e1e17fb), with migration 0488's
  * kind and holder checks applied:
  *  - a session's presence ticket: `synap_pt_`, its person, 60 s; the row is a
  *    presence row of THIS Kratos session (id, expiry), no document, cell or
@@ -96,8 +96,8 @@ const M0470 = readFileSync(
   resolve(HERE, "../../../database/migrations/0470_session_room_tickets.sql"),
   "utf8"
 );
-const M0487 = readFileSync(
-  resolve(HERE, "../../../database/migrations/0487_presence_tickets.sql"),
+const M0488 = readFileSync(
+  resolve(HERE, "../../../database/migrations/0488_presence_tickets.sql"),
   "utf8"
 );
 
@@ -177,9 +177,9 @@ beforeAll(async () => {
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   // The real migration: its holder check refuses a row with no holder or two.
   await h.client!.exec(M0470);
-  // 0487: a presence ticket's row (no document, no cell) and the holder
+  // 0488: a presence ticket's row (no document, no cell) and the holder
   // check that admits it.
-  await h.client!.exec(M0487);
+  await h.client!.exec(M0488);
 
   await q(
     `insert into users (id, email, user_type) values ($1,$2,'human'),($3,$4,'human'),($5,$6,'human'),($7,$8,'human')`,

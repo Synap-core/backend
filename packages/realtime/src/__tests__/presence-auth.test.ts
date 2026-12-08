@@ -1,5 +1,5 @@
 /**
- * The `/presence` admission (`presence-auth.ts`) for a PRESENCE ticket (0487,
+ * The `/presence` admission (`presence-auth.ts`) for a PRESENCE ticket (0488,
  * decision 9e1e17fb): pod admin's signed-in session hears its person's own
  * `user:<id>` room and nothing else.
  *

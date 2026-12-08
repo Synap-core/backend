@@ -20,7 +20,7 @@
  *            (0470), whether its Kratos session has not expired and its
  *            person is still on the pod (`liveSessionTickets`).
  *
- * 0487 (decision 9e1e17fb): a signed-in session's PRESENCE ticket
+ * 0488 (decision 9e1e17fb): a signed-in session's PRESENCE ticket
  * (`synap_pt_…`, tRPC `realtime.presenceTicket`) is a row of the same table
  * with `kind = 'presence'`: no document, read only, the same 60 s, single use,
  * bound to the Kratos session that asked. The `/presence` gate claims it at
@@ -42,7 +42,7 @@ import { personHoldsPodAccess } from "./person-devices.js";
 /** Every room ticket starts with this; no other credential does. */
 export const ROOM_TICKET_PREFIX = "synap_rt_";
 
-/** Every presence ticket (0487) starts with this; no other credential does. */
+/** Every presence ticket (0488) starts with this; no other credential does. */
 export const PRESENCE_TICKET_PREFIX = "synap_pt_";
 
 /** How long a ticket can be claimed after it is made. */
@@ -208,7 +208,7 @@ export async function claimRoomTicket(
 }
 
 /**
- * Make a PRESENCE ticket (0487) for a signed-in Kratos session: its person's
+ * Make a PRESENCE ticket (0488) for a signed-in Kratos session: its person's
  * own `/presence` room, read only, 60 s, single use. Expired rows are cleared
  * on the way, as `mintRoomTicket` does.
  */

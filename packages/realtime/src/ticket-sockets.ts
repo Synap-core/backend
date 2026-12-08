@@ -13,7 +13,7 @@
  *   - a signed-in session's ticket (pod admin, 0470), by its Kratos session
  *     (`liveSessionTickets`: the session has not expired and its person still
  *     holds access to the pod). Tracked as `session:<id>`. A presence
- *     ticket's `/presence` socket (0487, pod admin's needs-you stream) is
+ *     ticket's `/presence` socket (0488, pod admin's needs-you stream) is
  *     tracked the same way.
  * The device sweep (`device-sockets.ts`) is the same shape for device tokens.
  *
@@ -73,7 +73,7 @@ export function trackSessionTicketSocket(
 }
 
 /**
- * How long a presence ticket's socket (0487) may stay open. The sweep sees a
+ * How long a presence ticket's socket (0488) may stay open. The sweep sees a
  * session's expiry and its person's pod access, never a sign-out (the
  * realtime server holds no Kratos admin access): bounding the socket's age
  * makes the client ask a fresh ticket, which a signed-out session cannot get.
@@ -82,7 +82,7 @@ export function trackSessionTicketSocket(
 export const PRESENCE_TICKET_SOCKET_MAX_AGE_MS = 10 * 60_000;
 
 /**
- * Track a socket admitted on a PRESENCE ticket (0487): held to its session
+ * Track a socket admitted on a PRESENCE ticket (0488): held to its session
  * like a session room ticket's, and closed by the server once it is
  * `maxAgeMs` old (the client reconnects with a fresh ticket).
  */

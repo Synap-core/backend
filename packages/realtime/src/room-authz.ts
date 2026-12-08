@@ -39,7 +39,7 @@ export type RealtimePrincipal =
       kind: "user";
       userId: string;
       /**
-       * Admitted on a presence ticket (0487, pod admin): its own
+       * Admitted on a presence ticket (0488, pod admin): its own
        * `user:<userId>` room and nothing else (`presence-auth.ts`).
        */
       selfRoomOnly?: true;
@@ -81,7 +81,7 @@ export async function canPrincipalJoinRoom(
 }
 
 /**
- * A presence ticket's principal (0487, `selfRoomOnly`) may be in its own
+ * A presence ticket's principal (0488, `selfRoomOnly`) may be in its own
  * `user:<userId>` room and no other, whoever asks the gate: decided here,
  * before any read, so no caller of the gate can skip it. null = not such a
  * principal (the door decides).

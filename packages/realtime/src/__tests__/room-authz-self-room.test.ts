@@ -1,5 +1,5 @@
 /**
- * The room gate keeps a presence ticket's principal (0487, `selfRoomOnly`) in
+ * The room gate keeps a presence ticket's principal (0488, `selfRoomOnly`) in
  * its own `user:<id>` room, for EVERY caller of the gate: `canPrincipalJoinRoom`
  * (handshake rooms, `join-room`) and `decidePrincipalJoinRoom` (the presence
  * sweep). The rule sits in `room-authz.ts`, before any read, so a future

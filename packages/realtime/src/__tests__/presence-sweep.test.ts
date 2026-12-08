@@ -110,7 +110,7 @@ describe("sweepPresenceSocket", () => {
     );
   });
 
-  it("keeps a presence ticket's socket: its spent ticket is not re-shown, the ticket sweep holds it (0487)", async () => {
+  it("keeps a presence ticket's socket: its spent ticket is not re-shown, the ticket sweep holds it (0488)", async () => {
     // The ticket was claimed at the handshake: shown again it is refused.
     verifyHandshakeUser.mockResolvedValue({
       ok: false,

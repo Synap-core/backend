@@ -11,7 +11,7 @@
  *   • `userId` + `token` — a person, proven by a Kratos session or a Synap
  *     app's device token (`verifyHandshakeUser`); the handshake's workspace and
  *     view rooms and every later `join-room` pass the same gate.
- *   • `userId` + a PRESENCE ticket (`synap_pt_…`, 0487, decision 9e1e17fb) —
+ *   • `userId` + a PRESENCE ticket (`synap_pt_…`, 0488, decision 9e1e17fb) —
  *     pod admin's signed-in session, which holds no token in its page, asks
  *     tRPC `realtime.presenceTicket` and connects with it. The socket hears
  *     its person's OWN `user:<id>` room (needs-you changes: `notification:new`,

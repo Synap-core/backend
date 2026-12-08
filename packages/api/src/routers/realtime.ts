@@ -27,7 +27,7 @@
  * is logged by the audit middleware; the issue by the line below, as the Hub
  * door logs its own.
  *
- * `realtime.presenceTicket` (0487, decision 9e1e17fb) — the same session's
+ * `realtime.presenceTicket` (0488, decision 9e1e17fb) — the same session's
  * ticket to its person's OWN `/presence` room (`user:<id>`), so pod admin's
  * needs-you badge and pages refresh when what they count changes
  * (`notification:new`, `focus_session:updated`, a pod-wide
