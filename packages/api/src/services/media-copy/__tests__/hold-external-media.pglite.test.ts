@@ -30,7 +30,10 @@
  *    after it), and a video fetched or uploaded before its type is judged;
  *  - a file held in one space handed back (`reused`) to a call in another,
  *    or to a key confined elsewhere. `file` is created in its production
- *    shape (a pod-scope kind: no `workspace_id`, a `home_workspace_id`).
+ *    shape (a pod-scope kind: no `workspace_id`, a `home_workspace_id`);
+ *  - an owner-only file (`as.readers`) whose bytes or entity carry the
+ *    space, that takes the space's held file, or that is handed back later;
+ *    and an owner-only call with no space at all held anyway.
  *
  * UNRUN on the authoring machine (the Mac runs no tests). Revert reasoning,
  * per row: hold a bookmark (skip `acquireMediaBytes`) and the first row goes
@@ -672,6 +675,71 @@ describe("holdExternalMedia on PGlite", () => {
       deps()
     );
     expect(confined.items[0]!.status).toBe("held");
+  });
+
+  // `as.readers: "owner-only"` (a PDF of a private source, finding 3725e619).
+  // Fails with the reuse guard reverted (`!ownerOnly &&` dropped): the
+  // owner-only call answers `reused` with the space's file, which the space
+  // reads. Fails with the store kept in the space: the bytes row carries WS.
+  it("an owner-only file: its bytes and its entity have no space; it never takes, and is never given, a held file", async () => {
+    const bytes = Buffer.from(png(54, 30));
+    const url = "https://v3.fal.media/files/owner-only.png";
+    web[url] = serve(bytes);
+    const ownerOnly = (): HoldExternalMediaInput =>
+      capabilityCall([url], {
+        as: { kind: "file", readers: "owner-only" },
+        links: {},
+      });
+    const shared = await holdExternalMedia(capabilityCall([url]), deps());
+    const own = await holdExternalMedia(ownerOnly(), deps());
+    const ownAgain = await holdExternalMedia(ownerOnly(), deps());
+    const sharedAgain = await holdExternalMedia(capabilityCall([url]), deps());
+
+    expect(shared.items[0]!.status).toBe("held");
+    expect(own.items[0]!.status).toBe("held");
+    expect(own.items[0]!.fileEntityId).not.toBe(shared.items[0]!.fileEntityId);
+    expect(ownAgain.items[0]!.status).toBe("held");
+    expect(ownAgain.items[0]!.fileEntityId).not.toBe(
+      own.items[0]!.fileEntityId
+    );
+    expect(sharedAgain.items[0]).toMatchObject({
+      status: "reused",
+      fileEntityId: shared.items[0]!.fileEntityId,
+    });
+    const { rows } = await q<{
+      id: string;
+      home: string | null;
+      bytes_ws: string | null;
+    }>(
+      `select e.id, e.home_workspace_id as home, d.workspace_id as bytes_ws
+         from entities e join documents d on d.id = e.document_id
+        where e.id = any($1::uuid[])`,
+      [[shared.items[0]!.fileEntityId, own.items[0]!.fileEntityId]]
+    );
+    expect(
+      Object.fromEntries(rows.map((r) => [r.id, [r.home, r.bytes_ws]]))
+    ).toEqual({
+      [shared.items[0]!.fileEntityId!]: [WS, WS],
+      [own.items[0]!.fileEntityId!]: [null, null],
+    });
+  });
+
+  it("an owner-only call still needs a space: none at all is no_workspace", async () => {
+    const url = "https://v3.fal.media/files/owner-only-nowhere.png";
+    web[url] = serve(Buffer.from(png(55, 30)));
+    const report = await holdExternalMedia(
+      capabilityCall([url], {
+        actor: { userId: OWNER, workspaceId: null },
+        as: { kind: "file", readers: "owner-only" },
+        links: {},
+      }),
+      { ...deps(), defaultWorkspace: async () => null }
+    );
+    expect(report.items[0]).toMatchObject({
+      status: "failed",
+      reason: "no_workspace",
+    });
+    expect(requests).not.toContain(url);
   });
   // Fails with the fix reverted (no overall deadline): the third item is
   // fetched anyway, 3 requests, and the call waits for it.

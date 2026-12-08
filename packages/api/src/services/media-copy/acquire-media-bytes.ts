@@ -506,7 +506,19 @@ export interface AcquireMediaInput {
   deadlineAt?: number;
 }
 
-export type AcquireFileAs = { kind: "file"; reuse: boolean; title?: string };
+export type AcquireFileAs = {
+  kind: "file";
+  reuse: boolean;
+  title?: string;
+  /**
+   * The new file is its owner's alone (`HoldExternalMediaInput.as.readers`):
+   * its bytes are stored pod-personal (a `documents` row with no space, which
+   * the space's members cannot read) instead of in the call's space. The call
+   * still needs a space (`no_workspace` holds); its caller passes `reuse:
+   * false`, and the ledger never hands an un-homed file back anyway.
+   */
+  ownerOnly?: true;
+};
 export type AcquireSourceOfAs = { kind: "source-of"; entityId: string };
 /**
  * A media copy (the Library item copy, the entity cover copy): a `documents`
@@ -817,7 +829,7 @@ export async function acquireMediaBytes(
     }
     const document = await store.storeBuffer({
       userId: input.owner.userId,
-      workspaceId: space,
+      workspaceId: input.as.ownerOnly ? null : space,
       buffer: bytes,
       mimeType: mime,
       filename: facts.filename,
@@ -984,7 +996,7 @@ async function acquireStreamedVideo(
     }
     const document = await store.adoptStoredObject({
       userId: input.owner.userId,
-      workspaceId: space,
+      workspaceId: as.kind === "file" && as.ownerOnly ? null : space,
       storageKey: key,
       size: got.bytes,
       mimeType: got.mime,

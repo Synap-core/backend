@@ -2,19 +2,27 @@
  * Where a PDF made on the pod lands, and who can read it (finding 3725e619),
  * plus `pdf.from_document`'s floor and what it sends the engine. Driven on
  * PGlite through the REAL runner (`runPdfFromDocument`, `runPdfVerb`), the
- * REAL document read floor (`loadReadableDocument`), the REAL governed file
- * door (`createGovernedFileEntityFromBuffer` → `entities.create`, with its
+ * REAL document read floor (`loadReadableDocument`), THE one door for outside
+ * media (`holdExternalMedia` → `acquireMediaBytes` → `storeDocumentFromBuffer`
+ * and the bytes ledger `findHeldFileBySha256`, then
+ * `createGovernedFileEntityForStoredDocument` → `entities.create`, with its
  * placement and home rules) and the REAL file read floor
  * (`readableFileEntity`). Stubbed: the engine (a `fetch` that answers like
  * Stirling and records what it was sent), object storage (an in-memory map),
  * the governance gate (`checkPermissionOrPropose`: allowed, or a proposal
  * when the test says so), audit and side effects. The `derived_from` edge
- * goes to a recording caller: the relations door has its own suites.
+ * goes to a recording caller; where `relations.create` would place it is
+ * read through ITS placement rule (`inheritRelationWorkspaceId`) on the real
+ * rows.
  *
  * Pinned:
  *  - a PRIVATE document's PDF is un-homed: its owner reads it, a member of
- *    the space the caller was working in cannot (the caller's lens and the
- *    default space are never the home);
+ *    the space the caller was working in cannot, neither the file nor its
+ *    stored bytes (`documents` row with no space), and its edge is
+ *    owner-private (the caller's lens and the default space are never the
+ *    home);
+ *  - reuse never widens: an owner-only PDF never takes a space's held file
+ *    with the same bytes, and is never handed back to a later call;
  *  - a document read in a space gives a PDF homed in that space, which a
  *    member of it reads;
  *  - an existing file verb (`pdf.compress`) gets the same placement: a
@@ -118,6 +126,8 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { readableFileEntity } from "../../../routers/file-upload.js";
+import { loadReadableDocument } from "../../../utils/document-edit-access.js";
+import { inheritRelationWorkspaceId } from "../../../lib/relation-workspace-inherit.js";
 import { runPdfFromDocument, runPdfVerb } from "../run-pdf-verb.js";
 
 const OWNER = randomUUID();
@@ -245,6 +255,33 @@ async function placement(entityId: string) {
   return { workspace: rows[0]!.workspace_id, home: rows[0]!.home_workspace_id };
 }
 
+/** The space of a file's stored bytes (its `documents` row). */
+async function bytesSpace(fileEntityId: string): Promise<string | null> {
+  const { rows } = await q<{ workspace_id: string | null }>(
+    `select d.workspace_id from documents d join entities e on e.document_id = d.id where e.id = $1`,
+    [fileEntityId]
+  );
+  return rows[0]!.workspace_id;
+}
+
+/** Where `relations.create` lands an edge asked of it (its one rule). */
+async function edgeSpace(
+  edge: Record<string, unknown>
+): Promise<string | null> {
+  const { rows } = await q<{ id: string; workspace_id: string | null }>(
+    `select id, workspace_id from entities where id = any($1::uuid[])`,
+    [[edge.sourceEntityId, edge.targetEntityId]]
+  );
+  const ws = new Map(rows.map((r) => [r.id, r.workspace_id]));
+  return inheritRelationWorkspaceId(
+    [
+      ws.get(edge.sourceEntityId as string) ?? null,
+      ws.get(edge.targetEntityId as string) ?? null,
+    ],
+    (edge.workspaceId as string | undefined) ?? null
+  );
+}
+
 async function counts() {
   const e = await q<{ n: number }>(`select count(*)::int as n from entities`);
   const d = await q<{ n: number }>(`select count(*)::int as n from documents`);
@@ -321,15 +358,26 @@ describe("placement: the PDF is readable by exactly its source's readers", () =>
       ok: false,
       status: 403,
     });
-    // Linked derived_from the document's entity, with no space on the edge.
+    // Its stored bytes are not the space's either: no space on the row, and
+    // the member's document floor does not find it.
+    expect(await bytesSpace(fileId)).toBeNull();
+    const fileDoc = out.documentId;
+    await expect(loadReadableDocument(OWNER, fileDoc)).resolves.toBeTruthy();
+    await expect(loadReadableDocument(MEMBER, fileDoc)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    // Linked derived_from the document's entity through the door's link
+    // step; the edge lands owner-private (both ends pod-wide).
     expect(edges).toEqual([
       {
         sourceEntityId: fileId,
         targetEntityId: src.entityId,
         type: "derived_from",
-        metadata: { verb: "pdf.from_document" },
+        workspaceId: TEAM,
+        metadata: { origin: "capability", verb: "pdf.from_document" },
       },
     ]);
+    expect(await edgeSpace(edges[0]!)).toBeNull();
     expect(out).toMatchObject({
       sourceDocumentId: src.documentId,
       sourceFileIds: [src.entityId],
@@ -385,6 +433,54 @@ describe("placement: the PDF is readable by exactly its source's readers", () =>
       ok: false,
       status: 403,
     });
+    expect(await bytesSpace(fileId)).toBeNull();
+  });
+
+  // The engine answers the same bytes every time, so the bytes ledger
+  // (`findHeldFileBySha256`) is in play on every call here.
+  it("reuse never widens: an owner-only PDF never takes the space's held file, and is never handed back", async () => {
+    const teamDoc = await documentWithEntity({
+      title: "Shared brief",
+      content: "# Shared",
+      workspaceId: TEAM,
+      entityHome: TEAM,
+    });
+    const privateDoc = await documentWithEntity({
+      title: "Own brief",
+      content: "# Own",
+      workspaceId: null,
+    });
+    const make = (documentId: string, over: Record<string, unknown> = {}) =>
+      runPdfFromDocument(
+        { documentId },
+        ctx(over),
+        { caller },
+        { fetch: engine.fetch }
+      );
+
+    // A file of TEAM holds these bytes.
+    const team = await make(teamDoc.documentId, { workspaceId: null });
+    const teamFile = team.fileEntityId!;
+    expect(await placement(teamFile)).toEqual({ workspace: null, home: TEAM });
+
+    // The private document's PDF, run from TEAM: a NEW owner-only file, never
+    // the team's (which TEAM's members read).
+    const own = await make(privateDoc.documentId);
+    expect(own.fileEntityId).not.toBe(teamFile);
+    expect(own.reused).toBeUndefined();
+    expect(await placement(own.fileEntityId!)).toEqual({
+      workspace: null,
+      home: null,
+    });
+
+    // Again: an owner-only file is never handed back either.
+    const ownAgain = await make(privateDoc.documentId);
+    expect(ownAgain.reused).toBeUndefined();
+    expect(ownAgain.fileEntityId).not.toBe(own.fileEntityId);
+
+    // TEAM's next call takes TEAM's file, never the owner-only one.
+    const teamAgain = await make(teamDoc.documentId, { workspaceId: null });
+    expect(teamAgain).toMatchObject({ reused: true, fileEntityId: teamFile });
   });
 });
 

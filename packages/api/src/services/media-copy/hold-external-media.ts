@@ -171,9 +171,20 @@ export interface HoldExternalMediaInput {
    * else the source's file name). `source-of`: the bytes become provenance
    * of an existing entity (store_file `attachToEntityId`); no file, no links
    * (`title` names the session artifact the attach records).
+   *
+   * `readers` (a file only): who may read the new file. Absent: the call's
+   * space decides, as for every caller before it (the file is homed there
+   * when the person may write in it). `"owner-only"`: its owner alone (a PDF
+   * made from a private source, finding 3725e619): the bytes are stored
+   * pod-personal, the file is minted un-homed, and the ledger reuses nothing
+   * (an un-homed file is never handed back either). The call still needs a
+   * space: `no_workspace` holds. Its links land where `relations.create`
+   * puts them (`inheritRelationWorkspaceId`): an edge between two pod-wide
+   * entities (the file and a private source) is owner-private; an edge to an
+   * entity that lives in a space lands in that space.
    */
   as?:
-    | { kind: "file"; title?: string }
+    | { kind: "file"; title?: string; readers?: "owner-only" }
     | { kind: "source-of"; entityId: string; title?: string };
   /**
    * The whole budget of the call, every item and retry included, for a
@@ -434,6 +445,7 @@ export async function holdExternalMedia(
   const as: NonNullable<HoldExternalMediaInput["as"]> = input.as ?? {
     kind: "file",
   };
+  const ownerOnly = as.kind === "file" && as.readers === "owner-only";
   const kinds = policy.kinds?.length ? policy.kinds : MEDIA_KINDS;
   const maxItems = Math.min(
     policy.maxItems ?? MEDIA_MAX_ITEMS_DEFAULT,
@@ -554,10 +566,14 @@ export async function holdExternalMedia(
                 // Reuse is floored on the call's space (the ledger lookup);
                 // a key confined to ANOTHER space reuses nothing (its create
                 // is refused anyway, never answered with a file it cannot see).
+                // An owner-only file reuses nothing: a held file is readable
+                // by its space, wider than asked.
                 reuse:
-                  actor.keyWorkspaceId == null ||
-                  actor.keyWorkspaceId === actor.workspaceId,
+                  !ownerOnly &&
+                  (actor.keyWorkspaceId == null ||
+                    actor.keyWorkspaceId === actor.workspaceId),
                 ...(as.title ? { title: as.title } : {}),
+                ...(ownerOnly ? { ownerOnly: true as const } : {}),
               },
         owner: {
           userId: actor.userId,
@@ -648,7 +664,8 @@ export async function holdExternalMedia(
           filename: acquired.filename,
           title,
           userId: actor.userId,
-          workspaceId: actor.workspaceId,
+          // Owner-only: no space, so the governed create mints it un-homed.
+          workspaceId: ownerOnly ? null : actor.workspaceId,
           ...(actor.agentUserId ? { agentUserId: actor.agentUserId } : {}),
           scopes: actor.scopes ?? DOOR_SCOPES,
           sessionId: actor.sessionId ?? null,
