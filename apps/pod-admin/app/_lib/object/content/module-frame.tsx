@@ -814,7 +814,6 @@ export function ModuleFrame({
   code,
   deps,
   externalHosts,
-  imageHosts,
   hostModules,
   identity,
   workspaceId,
@@ -833,8 +832,6 @@ export function ModuleFrame({
   code: string;
   deps?: Record<string, string>;
   externalHosts?: readonly string[];
-  /** Origins the frame may load images from, and nothing else (map tiles). */
-  imageHosts?: readonly string[];
   hostModules: CellFrameHostModules;
   identity: ModuleFrameIdentity;
   /** The lens every read and write is stamped with. */
@@ -938,7 +935,6 @@ export function ModuleFrame({
   reviewRef.current = review;
   const readSurfaceKey = readSurface ? JSON.stringify(readSurface) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
-  const imageHostsKey = (imageHosts ?? []).join(" ");
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
   const refusal = useMemo(
@@ -960,7 +956,6 @@ export function ModuleFrame({
               language: "react",
               theme: themeRef.current,
               externalHosts: hostsKey ? hostsKey.split(" ") : [],
-              imageHosts: imageHostsKey ? imageHostsKey.split(" ") : [],
               hostModules,
               brandCss,
               hotkeys,
@@ -972,7 +967,6 @@ export function ModuleFrame({
       hotkeys,
       code,
       hostsKey,
-      imageHostsKey,
       hostModules,
       refusal,
       run,

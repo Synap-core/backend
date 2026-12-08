@@ -68,7 +68,6 @@ import { upsertSyncPeer } from "./sync-management.js";
 import { flowValidationErrorMessage } from "../services/automations/validate-flow.js";
 import { safeTokenEqual } from "@synap/auth";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
-import { withoutMapTilesGrant } from "@synap-core/types/cell-bridge";
 
 const logger = createLogger({ module: "sync-receive" });
 
@@ -1202,11 +1201,7 @@ const SUPPLEMENTARY_TABLES: Record<
           // bundle could only ever arm a future execution path.
           bundleSource: null,
           configSchema: (row.configSchema as Record<string, unknown>) ?? {},
-          // The map-tiles grant is DROPPED, for the reason trustLevel is
-          // floored: only a renderer bundle from Synap installed HERE may
-          // state it (`DefineCellInput.mapTilesAllowed`); a peer's word would
-          // open this pod's frame to an image host.
-          defaultConfig: withoutMapTilesGrant(row.defaultConfig),
+          defaultConfig: (row.defaultConfig as Record<string, unknown>) ?? {},
           defaultSize: (row.defaultSize as { w: number; h: number }) ?? {
             w: 6,
             h: 4,

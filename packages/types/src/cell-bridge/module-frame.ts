@@ -277,13 +277,6 @@ export interface CellModuleFrameInput {
    * `review`.
    */
   review?: boolean;
-  /**
-   * Origins the frame may load IMAGES from, and nothing else (`img-src` only,
-   * `buildCellModuleFrameCsp`): the map tile origin for a cell that declared
-   * map tiles (`cellFrameImageHosts`, `map-tiles.ts`). None by default; none
-   * in review mode either.
-   */
-  imageHosts?: readonly string[];
   /** The host's modules (React and the kit for a react frame) and its tokens. */
   hostModules: CellFrameModuleInputs;
   /** The project's brand CSS (`SurfaceContext.brand.css`), written after the host's tokens. */
@@ -373,11 +366,9 @@ export function buildCellModuleFrameSrcdoc(
     });
 `;
 
-  // A cell in review reaches no host, whatever it would be granted once
-  // approved: no connect host, no image host.
+  // A cell in review reaches no host, whatever it would be granted once approved.
   const csp = buildCellModuleFrameCsp(
-    input.review ? [] : (input.externalHosts ?? []),
-    input.review ? [] : (input.imageHosts ?? [])
+    input.review ? [] : (input.externalHosts ?? [])
   );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
   // The host's tokens, then the brand's (`<\/` cannot end the element).

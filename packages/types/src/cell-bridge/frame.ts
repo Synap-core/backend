@@ -66,24 +66,17 @@ export function buildCellFrameCsp(): string {
  * kit and the cell's own module into `blob:` URLs inside the frame, so
  * `script-src` and `connect-src` add `blob:` (Chromium counts an `import()` of
  * a module URL as a connect). An approved cell's `externalHosts` are added to
- * `connect-src` and `img-src`, and to nothing else. Its `imageHosts` (the map
- * tile origin for a Synap cell that draws a map, `cellFrameImageHosts` in
- * `map-tiles.ts`) are added to `img-src` ONLY: the frame may show their
- * images, never fetch or connect to them. Both lists go through the same
- * origin parse (`frameExternalOrigins`), deduped. Never a remote script
+ * `connect-src` and `img-src`, and to nothing else. Never a remote script
  * origin. Every other directive is `CELL_FRAME_CSP_DIRECTIVES`, unchanged.
  */
 export function buildCellModuleFrameCsp(
-  externalHosts: readonly string[] = [],
-  imageHosts: readonly string[] = []
+  externalHosts: readonly string[] = []
 ): string {
   const hosts = frameExternalOrigins(externalHosts);
-  const images = frameExternalOrigins([...hosts, ...imageHosts]);
   const extra = hosts.length > 0 ? ` ${hosts.join(" ")}` : "";
-  const imageExtra = images.length > 0 ? ` ${images.join(" ")}` : "";
   return CELL_FRAME_CSP_DIRECTIVES.map(([d, s]) => {
     if (d === "script-src") return `${d} blob: ${s}`;
-    if (d === "img-src") return `${d} ${s}${imageExtra}`;
+    if (d === "img-src") return `${d} ${s}${extra}`;
     if (d === "connect-src") return `${d} blob:${extra}`;
     return `${d} ${s}`;
   }).join("; ");

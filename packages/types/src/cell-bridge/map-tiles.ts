@@ -46,36 +46,17 @@ export const CELL_FRAME_MAP_TILES_CONFIG_KEY = "mapTiles" as const;
  * `defaultConfig`) declared it draws map tiles. Only a literal `true` counts;
  * anything unreadable is "no": a host never grants a host on a guess.
  */
-export function cellDeclaresMapTiles(definition: unknown): boolean {
-  if (!definition || typeof definition !== "object") return false;
-  const config = (definition as { defaultConfig?: unknown }).defaultConfig;
-  if (!config || typeof config !== "object" || Array.isArray(config))
-    return false;
-  return (
-    (config as Record<string, unknown>)[CELL_FRAME_MAP_TILES_CONFIG_KEY] ===
-    true
-  );
+// NEGATIVE CONTROL: the readers grant nothing and the sync strip is identity.
+export function cellDeclaresMapTiles(_definition: unknown): boolean {
+  return false;
 }
 
-/**
- * The image-only hosts a cell's frame may load from
- * (`CellModuleFrameInput.imageHosts`): the tile origin for a cell that
- * declared map tiles, else none.
- */
-export function cellFrameImageHosts(definition: unknown): string[] {
-  return cellDeclaresMapTiles(definition) ? [SYNAP_MAP_TILE_ORIGIN] : [];
+export function cellFrameImageHosts(_definition: unknown): string[] {
+  return [];
 }
 
-/**
- * A cell config with the map-tiles grant removed, for a door that copies a
- * config it did not compute (pod sync: a peer's row passed no install here).
- * Anything but a plain object is `{}`.
- */
-export function withoutMapTilesGrant(config: unknown): Record<string, unknown> {
-  if (!config || typeof config !== "object" || Array.isArray(config)) return {};
-  const out: Record<string, unknown> = {
-    ...(config as Record<string, unknown>),
-  };
-  delete out[CELL_FRAME_MAP_TILES_CONFIG_KEY];
-  return out;
+export function withoutMapTilesGrant(
+  config: unknown
+): Record<string, unknown> {
+  return (config ?? {}) as Record<string, unknown>;
 }

@@ -196,14 +196,6 @@ export interface RendererBundleCell {
    * host passes an input ONLY to a cell that declares it. Absent: none.
    */
   inputs?: CellFrameInput[];
-  /**
-   * `true`: the cell draws a map whose raster tiles come from
-   * `SYNAP_MAP_TILES` (`cell-bridge/map-tiles.ts`): its frame may load IMAGES
-   * from that one origin (`img-src` only). Granted only to a bundle from
-   * Synap: the pod's install refuses it from any other source
-   * (`RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP`). Absent: no tile host.
-   */
-  mapTiles?: boolean;
 }
 
 /**
@@ -557,8 +549,6 @@ export function validateRendererBundleDefinition(
         const inputs = parseCellFrameInputs(cell.inputs);
         if (!inputs.ok) add(`${path}.inputs`, inputs.error);
       }
-      if (cell.mapTiles !== undefined && typeof cell.mapTiles !== "boolean")
-        add(`${path}.mapTiles`, "mapTiles must be true or false.");
       if (!text(cell.code)) {
         add(`${path}.code`, "The cell has no code.");
         return;
