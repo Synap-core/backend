@@ -30,6 +30,8 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     waiting: [] as unknown[],
     /** The detail cell as the pod answers it (`widgetDefinitions.get`). */
     cell: undefined as unknown,
+    /** The renderer bundle's manifest, each module downloaded (decision a2e3315c). */
+    manifest: undefined as unknown,
   },
   presses: new Map<string, () => void>(),
   calls: { approve: [] as unknown[] },
@@ -213,21 +215,7 @@ vi.mock("../../../lib/trpc", async () => ({
             ],
           }),
       },
-      hostModules: {
-        useQuery: () =>
-          loaded({
-            notModified: false,
-            setSha256: "s1",
-            modules: {
-              react: "r",
-              reactDom: "rd",
-              reactDomClient: "rdc",
-              jsxRuntime: "jsx",
-              tokensCss: ":root{}",
-            },
-            kitExports: [],
-          }),
-      },
+      hostModuleManifest: { useQuery: () => loaded(state.manifest) },
     },
     profiles: {
       get: { useQuery: () => ({ data: undefined }) },
@@ -263,6 +251,7 @@ vi.mock("../../../lib/trpc", async () => ({
 
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { forgetHostModules } from "../../_lib/object/content/use-host-modules";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 import { EntityView } from "./entity-view";
 
 const APPROVE = resolveActionLabel("approve");
@@ -328,9 +317,16 @@ const frames = (html: string) =>
     (m) => JSON.parse(m[1]!.replace(/&quot;/g, '"')) as unknown
   );
 
-beforeEach(() => {
+beforeEach(async () => {
   setAmbientCatalogLocale("en");
   forgetHostModules();
+  state.manifest = await installHostModulesForTest({
+    react: "r",
+    reactDom: "rd",
+    reactDomClient: "rdc",
+    jsxRuntime: "jsx",
+    tokensCss: ":root{}",
+  });
   presses.clear();
   calls.approve.length = 0;
   const p = ownerUpdate();

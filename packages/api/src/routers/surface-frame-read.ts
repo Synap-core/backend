@@ -59,6 +59,13 @@ export const frameReadInput = z.object({
    */
   projectId: z.string().uuid().nullable().optional(),
   /**
+   * The host's PROJECT FILTER (frame contract 16): "this space, only what is
+   * filed in this project". A CELL with a `workspaceId` only; distinct from
+   * `projectId` (which runs a space op in every space of a project): giving
+   * both is a 400. How each op answers is `CELL_BRIDGE_PROJECT_FILTER_OPS`.
+   */
+  projectFilter: z.string().uuid().nullable().optional(),
+  /**
    * A review surface only (a proposal, a cell version): the viewer chose
    * "Run with my data" after the permissions card. Absent or false: the pod
    * serves no real row to a review frame (403, `cause.reasonCode:

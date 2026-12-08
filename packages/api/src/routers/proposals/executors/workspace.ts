@@ -904,6 +904,42 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: targetWorkspaceId };
       }
 
+      // `workspaces.setHealthIgnore` — record or remove one space health
+      // ignore. Re-read through the SAME normalizer as the procedure (the key
+      // grammar, the required trimmed reason), then the ONE atomic writer.
+      if (inner.operation === "set_health_ignore") {
+        const { normalizeHealthIgnore } =
+          await import("../../../services/space-contract/space-health.js");
+        const ignore = normalizeHealthIgnore({
+          key: typeof inner.key === "string" ? inner.key : "",
+          // `reason: null` is a removal (the procedure files it that way).
+          ...(typeof inner.reason === "string"
+            ? { reason: inner.reason }
+            : inner.reason === null
+              ? { clear: true }
+              : {}),
+        });
+        if ("refusal" in ignore) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Health ignore proposal is invalid: ${ignore.refusal}`,
+          });
+        }
+        const { getDb, eventRepository, WorkspaceRepository } =
+          await import("@synap/database");
+        const dbConn = await getDb();
+        const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
+        await workspaceRepo.setHealthIgnore(
+          targetWorkspaceId,
+          ignore.key,
+          ignore.reason,
+          userId
+        );
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
       // Install ONTO this space (compose): the ONE template apply, as the
       // APPROVER — the additive reconcile, the same layer 2, then the
       // `--onto` identity's stamp / the pack's version, only on convergence.

@@ -3,8 +3,9 @@
  *
  * Three tiers, decided by pathname alone:
  *
- *   • public     — the proxy never runs (`MATCHER_EXCLUDED_PREFIXES`): sign-in,
- *                  recovery, setup, invites, `/api/*`, static assets.
+ *   • public     — the proxy never gates (`MATCHER_EXCLUDED_PREFIXES`): sign-in,
+ *                  recovery, setup, invites, `/api/*`, static assets. On the
+ *                  public pages it only adds the frame policy (`frame-csp.ts`).
  *   • signed-in  — any Kratos session: the self-service receivers
  *                  (`isSelfService`) and the member console (`/home`,
  *                  `/review`, D8).
@@ -37,7 +38,7 @@ export const MATCHER_EXCLUDED_PREFIXES = [
   "invite",
 ] as const;
 
-/** True when the proxy never sees this path (no session check, no role check). */
+/** True when the proxy never gates this path (no session check, no role check). */
 export function isMatcherExcluded(pathname: string): boolean {
   const rest = pathname.replace(/^\//, "");
   return MATCHER_EXCLUDED_PREFIXES.some((p) => rest.startsWith(p));

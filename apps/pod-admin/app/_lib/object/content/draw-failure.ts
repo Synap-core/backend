@@ -7,7 +7,8 @@
  *
  *   resolve   `renderers.status` failed or answered no status
  *   cell      `widgetDefinitions.get` failed (the cell's code)
- *   modules   `renderers.hostModules` failed or answered no usable set
+ *   modules   the host modules (`renderers.hostModuleManifest`, then each
+ *             module by its sha) failed or answered no usable set
  *   start     the frame never said it mounted, after its one retry
  *   stopped   the frame said it failed (`synap:error`), with its message
  *   context   what a frame that draws a space or a project is about

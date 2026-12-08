@@ -120,6 +120,41 @@ describe("renderers router", () => {
     expect((err as { cause?: { reasonCode?: string } }).cause?.reasonCode).toBe(
       "NO_RENDERER_BUNDLE"
     );
+    // The manifest says the same: no bundle is NOT_FOUND, never an empty set.
+    const manifestErr = await caller()
+      .hostModuleManifest()
+      .catch((e: unknown) => e);
+    expect((manifestErr as { code?: string }).code).toBe("NOT_FOUND");
+    expect(
+      (manifestErr as { cause?: { reasonCode?: string } }).cause?.reasonCode
+    ).toBe("NO_RENDERER_BUNDLE");
+  });
+
+  it("hostModuleManifest: every module with its sha, no source (decision a2e3315c)", async () => {
+    await seedBundle();
+    await q(
+      `insert into renderer_host_modules (bundle_slug, module, source, sha256, byte_length)
+       values ('synap-renderers', 'kit:editor', 'export const E = 1;', '${"3".repeat(64)}', 19)`
+    );
+    const manifest = await caller().hostModuleManifest();
+    expect(manifest).toEqual({
+      setSha256: SET,
+      kitExports: ["Card"],
+      // Layers included: the host asks each one only when a cell needs it.
+      modules: [
+        { module: "kit:editor", sha256: "3".repeat(64) },
+        { module: "react", sha256: "1".repeat(64) },
+        { module: "tokensCss", sha256: "2".repeat(64) },
+      ],
+    });
+    expect(JSON.stringify(manifest)).not.toContain("export");
+    // podProcedure: a caller with no session is refused.
+    const anonymous = renderersRouter.createCaller({
+      authenticated: false,
+    } as unknown as Context);
+    await expect(anonymous.hostModuleManifest()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
   });
 
   it("status: the bundle, its defaults and the frame/iframe cells of the lens, without source", async () => {
