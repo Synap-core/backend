@@ -14875,7 +14875,8 @@ declare const PROCESS_AUTOMATION_ROLES: readonly [
 	"flow",
 	"activator",
 	"link",
-	"member"
+	"member",
+	"starter"
 ];
 export type ProcessAutomationRole = (typeof PROCESS_AUTOMATION_ROLES)[number] | (string & {});
 export interface ProcessAutomation {

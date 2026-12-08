@@ -22,6 +22,7 @@ import {
 } from "../utils/permission-check.js";
 import { stableStringify } from "../utils/stable-stringify.js";
 import { stampPlaybookRunIds } from "../services/automations/playbook-run-ids.js";
+import { syncPlaybookRunStarters } from "../services/playbooks/playbook-automation-links.js";
 import { normalizeEventSource } from "../lib/event-helpers.js";
 import { getDefaultActiveService } from "../utils/intelligence-routing.js";
 // Import from events/unified sub-path because tsup's code-splitting drops
@@ -1027,7 +1028,7 @@ async function insertAutomationAfterGovernance(
     triggerType: input.triggerType,
     triggerConfig: input.triggerConfig,
   });
-  return insertAutomation(database, {
+  const inserted = await insertAutomation(database, {
     values: {
       workspaceId: input.workspaceId ?? null,
       name: input.name,
@@ -1052,6 +1053,18 @@ async function insertAutomationAfterGovernance(
     owner,
     stableId,
   });
+  // The playbooks its flow starts, as `starter` join rows (the Process read's
+  // one link). Only for the row written with THIS flow: a same-name survivor
+  // (`created: false`, no stable id) keeps its own flow and rows.
+  if (inserted && (inserted.created || stableId)) {
+    await syncPlaybookRunStarters(
+      database,
+      inserted.id,
+      input.flowDefinition,
+      null
+    );
+  }
+  return inserted;
 }
 
 /**
@@ -3069,6 +3082,15 @@ export const automationsRouter = router({
           .set(updates)
           .where(eq(automations.id, input.id));
       }
+      // The playbooks the new flow starts (`starter` rows follow the flow).
+      if (updates.flowDefinition !== undefined) {
+        await syncPlaybookRunStarters(
+          database,
+          input.id,
+          updates.flowDefinition,
+          existing.flowDefinition
+        );
+      }
 
       return {
         status: "updated",
@@ -3090,7 +3112,12 @@ export const automationsRouter = router({
 
       const existing = await database.query.automations.findFirst({
         where: eq(automations.id, input.id),
-        columns: { id: true, workspaceId: true, createdBy: true },
+        columns: {
+          id: true,
+          workspaceId: true,
+          createdBy: true,
+          flowDefinition: true,
+        },
       });
       if (!existing) {
         throw new TRPCError({
@@ -3111,6 +3138,14 @@ export const automationsRouter = router({
       if (proposed) return proposed;
 
       await database.delete(automations).where(eq(automations.id, input.id));
+      // No FK on the soft link: its `starter` rows go with it (other roles'
+      // rows are their writers', unchanged).
+      await syncPlaybookRunStarters(
+        database,
+        input.id,
+        null,
+        existing.flowDefinition
+      );
 
       return { status: "deleted" };
     }),
