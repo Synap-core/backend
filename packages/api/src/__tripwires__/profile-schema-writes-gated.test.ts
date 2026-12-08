@@ -23,6 +23,10 @@
  *   • Writes reached through a helper instead of `<name>Repo.<verb>(`. A write
  *     that does not match WRITE_CALL is invisible to the ordering check (the
  *     gate is still required, just not ordered).
+ *   • A procedure whose body moved into one service function (DELEGATED) is
+ *     checked in that function's FILE: the procedure must call it, and the
+ *     file must call the gate before its first repository write. The file is
+ *     scanned whole, not per function.
  *   • Comments are stripped before scanning, so a gate named only in a comment
  *     does not count. The stripper is regex-based and would also eat a `//`
  *     inside a string literal; none of the scanned bodies contain one today.
@@ -32,7 +36,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 
-const ROUTERS = join(process.cwd(), "src", "routers");
+const SRC = join(process.cwd(), "src");
+const ROUTERS = join(SRC, "routers");
 const FILES = [
   "profiles.ts",
   "profile-properties.ts",
@@ -60,6 +65,17 @@ const EXEMPT: Record<string, string> = {
     "gated by assertWorkspaceWrite on the def row; a base/global def is refused for everyone (stricter than the ownership gate)",
 };
 
+/**
+ * Procedures whose body is ONE service function: the gate and the write live
+ * there, so the ordering check runs on that file (relative to src/).
+ */
+const DELEGATED: Record<string, { call: RegExp; file: string }> = {
+  "profile-relations.ts::link": {
+    call: /\blinkProfileRelation\(/,
+    file: join("services", "profiles", "link-profile-relation.ts"),
+  },
+};
+
 interface Procedure {
   id: string;
   body: string;
@@ -78,8 +94,20 @@ function ungated(procedures: Procedure[]): string[] {
   for (const proc of procedures) {
     if (!proc.body.includes(".mutation(")) continue;
     if (proc.id in EXEMPT) continue;
-    const gateAt = proc.body.search(GATE);
-    const writeAt = proc.body.search(WRITE_CALL);
+    let body = proc.body;
+    const delegate = DELEGATED[proc.id];
+    if (delegate) {
+      if (!delegate.call.test(proc.body)) {
+        violations.push(`${proc.id}: does not call its delegate`);
+        continue;
+      }
+      body = stripComments(
+        readFileSync(join(SRC, delegate.file), "utf8"),
+        "ts"
+      );
+    }
+    const gateAt = body.search(GATE);
+    const writeAt = body.search(WRITE_CALL);
     if (gateAt === -1) violations.push(`${proc.id}: never calls the gate`);
     else if (writeAt !== -1 && writeAt < gateAt)
       violations.push(`${proc.id}: writes before the gate`);
@@ -112,6 +140,12 @@ describe("profile schema writes pass the ownership gate", () => {
   it("every exemption still names an existing mutation", () => {
     const mutationIds = new Set(MUTATIONS.map((p) => p.id));
     const stale = Object.keys(EXEMPT).filter((id) => !mutationIds.has(id));
+    expect(stale).toEqual([]);
+  });
+
+  it("every delegation still names an existing mutation", () => {
+    const mutationIds = new Set(MUTATIONS.map((p) => p.id));
+    const stale = Object.keys(DELEGATED).filter((id) => !mutationIds.has(id));
     expect(stale).toEqual([]);
   });
 
