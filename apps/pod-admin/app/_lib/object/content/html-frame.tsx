@@ -69,8 +69,9 @@ import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import type { PreparedContent } from "./markdown-model";
 import { useFillHeight } from "./fill-height";
 import {
-  FIT_FRAME_INITIAL_HEIGHT,
+  FIT_CARD,
   fitHeightFrom,
+  type FitSize,
   withFitHeight,
 } from "./fit-height";
 
@@ -282,13 +283,15 @@ export function HtmlFrame({
    */
   review?: CellFrameReview | null;
   /**
-   * The frame takes its page's own height, capped (a record's card,
-   * `fit-height`), instead of the inline height. Not with `fill`.
+   * The frame takes its page's own height, capped, instead of the inline
+   * height (`fit-height`): `true` = a record's card (`FIT_CARD`), or the
+   * sizes to fit with (`FIT_PAGE`, a page a record opens on). Not with `fill`.
    */
-  fit?: boolean;
+  fit?: boolean | FitSize;
 }) {
   const client = trpc.useUtils().client;
-  const fits = fit && !fill;
+  const fitSize: FitSize | null = fit === true ? FIT_CARD : fit || null;
+  const fits = fitSize !== null && !fill;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   // The box: measured when it fills, and the element Full size shows full
   // screen when the section offers it.
@@ -461,12 +464,16 @@ export function HtmlFrame({
   useEffect(() => {
     if (!fits || left || refusal) return;
     const onMessage = (event: MessageEvent) => {
-      const height = fitHeightFrom(event, frameRef.current?.contentWindow);
+      const height = fitHeightFrom(
+        event,
+        frameRef.current?.contentWindow,
+        fitSize?.max
+      );
       if (height !== null) setFitHeight(height);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [fits, left, refusal, run]);
+  }, [fits, fitSize?.max, left, refusal, run]);
 
   if (refusal) {
     const t = frameT();
@@ -485,7 +492,7 @@ export function HtmlFrame({
     return fits ? (
       <div
         aria-busy="true"
-        style={{ height: FIT_FRAME_INITIAL_HEIGHT }}
+        style={{ height: fitSize?.initial }}
         className="w-full rounded-lg bg-content2"
       />
     ) : (
@@ -528,7 +535,7 @@ export function HtmlFrame({
         fill={filled}
         reads={reads}
         themed={themed}
-        height={fits ? (fitHeight ?? FIT_FRAME_INITIAL_HEIGHT) : undefined}
+        height={fits ? (fitHeight ?? fitSize?.initial) : undefined}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
           // leaving for another address.
@@ -591,6 +598,7 @@ export function HtmlPageBody({
   bridge,
   anchor,
   surface,
+  fit,
 }: (
   | {
       view: "source";
@@ -620,6 +628,8 @@ export function HtmlPageBody({
   anchor?: FrameAnchor | null;
   /** `HtmlFrame`'s `surface`: what its reads are asked as. */
   surface?: FrameSurface | null;
+  /** `HtmlFrame`'s `fit`: the frame takes its page's height. */
+  fit?: boolean | FitSize;
 }) {
   if (view === "source") return <>{sourceBody(source)}</>;
   const t = frameT();
@@ -651,6 +661,7 @@ export function HtmlPageBody({
       bridge={bridge}
       anchor={anchor}
       surface={surface}
+      fit={fit}
     />
   );
 }
@@ -667,6 +678,7 @@ export function HtmlPageSection({
   footer,
   initialView = "page",
   anchor,
+  fit,
 }: {
   title: string;
   html: string;
@@ -680,6 +692,8 @@ export function HtmlPageSection({
   initialView?: HtmlPageView;
   /** What the page is about (its document): its context and brand. */
   anchor?: FrameAnchor | null;
+  /** The frame takes its page's height (`HtmlFrame`'s `fit`). */
+  fit?: boolean | FitSize;
 }) {
   const [view, setView] = useState<HtmlPageView>(initialView);
   const t = frameT();
@@ -738,6 +752,7 @@ export function HtmlPageSection({
         onShowSource={() => setView("source")}
         fullSize={fullSize}
         anchor={anchor}
+        fit={fit}
         // The stored page IS the document it is anchored to: its reads go to
         // the frame read door as that page.
         surface={

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   FIT_FRAME_MAX_HEIGHT,
+  FIT_PAGE,
   FIT_HEIGHT_SCRIPT,
   fitHeightFrom,
   withFitHeight,
@@ -90,6 +91,18 @@ describe("the host half: a height only from its own frame, capped", () => {
         frame
       )
     ).toBe(FIT_FRAME_MAX_HEIGHT);
+  });
+
+  it("a page a record opens on grows to its whole height, up to the page cap (not a card's)", () => {
+    const at = (h: number) =>
+      fitHeightFrom(
+        { source: frame, origin: "null", data: resize(h) },
+        frame,
+        FIT_PAGE.max
+      );
+    expect(at(2400)).toBe(2400);
+    expect(at(FIT_PAGE.max + 500)).toBe(FIT_PAGE.max);
+    expect(FIT_PAGE.max).toBeGreaterThan(FIT_FRAME_MAX_HEIGHT);
   });
 
   it("ignores another window, another origin, another message and a bad height", () => {

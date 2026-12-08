@@ -692,6 +692,12 @@ export interface ContinuationNextMove {
    */
   to?: string;
   /**
+   * On a `step` move: only a person may move the thing to `to` (its option
+   * is `humanOnly`), so the person reading takes it in place, through the
+   * governed status door (pod admin's next step offers the move).
+   */
+  personOnly?: boolean;
+  /**
    * What kind of wait it is (`WAIT_KINDS`), on a move read off a waiting-on
    * ref (a thing's or a goal's): its ball says whose move it is.
    */
