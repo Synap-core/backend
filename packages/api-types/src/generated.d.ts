@@ -5036,8 +5036,8 @@ export interface WorkspaceSidebarItem {
 	documentId?: string;
 	/**
 	 * Profile slug for kind='profile'.
-	 * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds,
-	 * or lazily creates one via ensureProfileBento if not yet set.
+	 * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds
+	 * when the space has one; nothing creates one when it has none (founder, 7 Dec 2026).
 	 */
 	profileSlug?: string;
 	/** URL template for kind='external'. Use __POD_URL__ as a placeholder. */
@@ -5502,7 +5502,9 @@ export interface WorkspaceSettings {
 	 * Each entry is the "home page" view for all entities of that profile type.
 	 * Stored here (not on the profile row) so system/shared profiles can have
 	 * different bento views per workspace.
-	 * Populated on workspace creation and lazily via ensureProfileBento.
+	 * Written at install only, for a profile-scoped bento the template declares;
+	 * nothing writes it lazily (founder, 7 Dec 2026). Pods made before then may
+	 * still hold automatically made entries.
 	 * Example: { "deal": "uuid-deal-bento", "contact": "uuid-contact-bento" }
 	 */
 	profileBentoViewIds?: Record<string, string>;
@@ -7567,9 +7569,16 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "connections.list": readonly [
 	];
+	readonly "data.map": readonly [
+		"kind",
+		"limit",
+		"offset"
+	];
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
+	];
+	readonly "engine.map": readonly [
 	];
 	readonly "entities.get": readonly [
 		"id"
@@ -7595,6 +7604,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"type",
 		"limit",
 		"offset"
+	];
+	readonly "kinds.map": readonly [
 	];
 	readonly "lens.page": readonly [
 		"since"
@@ -11659,6 +11670,8 @@ export interface EffectiveProperty extends PropertyDef {
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
  *
  *   `"user"`      — a `renderer_bindings` row scoped to the calling user.
+ *   `"project"`   — a `renderer_bindings` row scoped to the project the host
+ *                   passed (0487).
  *   `"pod"`       — a `renderer_bindings` row scoped pod-wide.
  *   `"workspace"` — a workspace binding: a `renderer_bindings` row scoped to a
  *                   workspace, OR the legacy `workspaces.settings
@@ -11672,7 +11685,7 @@ export interface EffectiveProperty extends PropertyDef {
  * `@synap-core/cell-runtime`, whose precedence flip fires on that value alone),
  * so widening the union changes no behaviour.
  */
-export type ProfileRendererSource = "default" | "pod" | "profile" | "user" | "workspace";
+export type ProfileRendererSource = "default" | "pod" | "profile" | "project" | "user" | "workspace";
 /**
  * Capability renderers — the capability-subject analogue of a profile's
  * `defaultRenderers`. A capability is NOT a row in `profiles` (it lives in the
@@ -28991,6 +29004,38 @@ export type ProposeRetireResult = {
 	reasons: string[];
 	status: "refused";
 };
+export interface AdminKindLifecycleStep {
+	key: string;
+	/** The authored label; null = the vocabulary's (`resolveStatusLabel`). */
+	label: string | null;
+	category: LifecycleCategory;
+}
+export interface AdminKindLink {
+	relationSlug: string;
+	relationName: string;
+	/** `out`: this kind is the relation's source; `in`: its target. */
+	direction: "in" | "out";
+	otherProfileId: string;
+	otherSlug: string;
+	otherName: string;
+}
+export interface AdminKindProcess {
+	id: string;
+	name: string;
+	status: string;
+}
+export interface AdminKindOverview {
+	profileId: string;
+	slug: string;
+	/** The declared lifecycle's steps in order; null = none declared. */
+	lifecycle: AdminKindLifecycleStep[] | null;
+	/** The relations declared between this kind and another, in display order. */
+	links: AdminKindLink[];
+	/** Spaces holding at least one listable, live record of this slug. */
+	spaceIds: string[];
+	/** Processes (playbooks, archived left out) whose subject is this slug. */
+	processes: AdminKindProcess[];
+}
 /**
  * Where a binding was found. `binding` = a `renderer_bindings` row. `entity`
  * (per-entity override) is deferred (v1).
@@ -46702,6 +46747,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						recommended?: boolean | undefined;
 						value?: string | undefined;
 					}[];
+					presentation?: "recommendation" | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
@@ -47339,6 +47385,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -48747,6 +48794,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -49100,6 +49148,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -49307,6 +49356,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -56685,6 +56735,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -56900,6 +56951,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -57107,6 +57159,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -58109,6 +58162,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							recommended?: boolean | undefined;
 							value?: string | undefined;
 						}[];
+						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
@@ -58324,6 +58378,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -58531,6 +58586,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								recommended?: boolean | undefined;
 								value?: string | undefined;
 							}[];
+							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
@@ -60189,6 +60245,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminKindsOverview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminKindOverview[];
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;
@@ -60533,6 +60594,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				contentKind?: "collection" | "entity-card" | "entity-detail" | "entity-profile" | undefined;
 				profileSlug: string;
+				projectId?: string | undefined;
 				subjectId?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -60791,6 +60853,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				contentKind: "collection" | "entity-card" | "entity-detail" | "entity-profile";
 				profileSlug: string;
+				projectId?: string | undefined;
 				ref: {
 					cellKey: string;
 					displayMode?: string | undefined;
@@ -60856,7 +60919,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "source-app";
 					title?: string | undefined;
 				} | null;
-				scope?: "pod" | "user" | "workspace" | undefined;
+				scope?: "pod" | "project" | "user" | "workspace" | undefined;
 				subjectId?: string | undefined;
 				surface?: "app" | "mcp-app" | undefined;
 			};
@@ -65997,7 +66060,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		context: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				id: string;
-				kind: "document" | "entity" | "playbook" | "profile" | "project" | "session" | "track" | "view" | "workspace";
+				kind: "automation" | "automation_run" | "document" | "entity" | "playbook" | "playbook_run" | "profile" | "project" | "session" | "track" | "view" | "workspace";
 				locale?: string | undefined;
 				projectId?: string | undefined;
 				theme?: "dark" | "light" | undefined;
@@ -68443,15 +68506,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
-		ensureProfileBento: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				profileSlug: string;
-			};
-			meta: object;
-			output: {
-				viewId: string;
-			};
-		}>;
 		execute: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				filters?: unknown[] | undefined;
@@ -70177,6 +70231,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									recommended?: boolean | undefined;
 									value?: string | undefined;
 								}[];
+								presentation?: "recommendation" | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
@@ -70393,6 +70448,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										recommended?: boolean | undefined;
 										value?: string | undefined;
 									}[];
+									presentation?: "recommendation" | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
@@ -70600,6 +70656,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										recommended?: boolean | undefined;
 										value?: string | undefined;
 									}[];
+									presentation?: "recommendation" | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;

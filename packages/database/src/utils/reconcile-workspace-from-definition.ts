@@ -40,8 +40,8 @@
  *     pod-wide profile are added as WORKSPACE OVERLAYS (workspace_id = this ws)
  *     so they never leak to sibling workspaces.
  *   • Views are find-or-create-by-name (the create path blind-inserts → would
- *     duplicate every run); bento/flow views are skipped here (bento dashboards
- *     have their own idempotent `ensureProfileBento` path).
+ *     duplicate every run); bento/flow views are skipped here (a bento comes
+ *     only from the create path, when the template declares one).
  *   • Settings (capabilities/subtype/visibility) are merged additively.
  *
  * `dryRun: true` computes the full diff without writing — use it to preview.

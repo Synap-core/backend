@@ -16,7 +16,8 @@ import { stripComments } from "../../../scripts/strip-comments.mjs";
 // agent) are HOST kinds: the console hosts them on the web and `dispatchOpen`
 // 302s humans there. So are `document` and `channel` (read-only bodies),
 // `track` (a goal: its judge's verbs), `skill` and `tool` (pod admin's
-// tool pages), and `cell` (by its type key: pod admin runs it).
+// tool pages), `cell` (by its type key: pod admin runs it) and `project`
+// (its Home, lane G2).
 // Do not import that file from apps/api — tsc rootDir cannot leave src/.
 // If you change either list, update both this snapshot and open-params.ts.
 const POD_ADMIN_HOST_TYPES = [
@@ -34,13 +35,9 @@ const POD_ADMIN_HOST_TYPES = [
   "skill",
   "tool",
   "cell",
-] as const;
-const POD_ADMIN_BOUNCE_TYPES = [
-  "proposal",
   "project",
-  "workspace",
-  "settings",
 ] as const;
+const POD_ADMIN_BOUNCE_TYPES = ["proposal", "workspace", "settings"] as const;
 
 // Frozen copy of TYPED_DEEP_LINK_KINDS (packages/api/src/utils/deep-links.ts).
 // `openTypedLink` may only emit kinds the typed route actually serves; a kind

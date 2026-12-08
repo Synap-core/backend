@@ -70,18 +70,9 @@ export const en = {
   "applies.failed": "Couldn’t read this kind’s records.",
   "change.part.card": "Card",
   "change.part.detail": "Detail",
-  "change.cell": "Drawn by",
-  "change.cellPlaceholder": "Choose a cell",
-  "change.kind": "Kind",
-  "change.kindPlaceholder": "Choose a kind",
   "change.noCells":
     "No cell is made for this part yet. Make one in the app, then choose it here.",
   "change.cellsFailed": "Couldn't read the pod's cells.",
-  "change.for": "For",
-  "change.for.user": "Only me",
-  "change.for.pod": "Everyone in the pod",
-  "change.submit": "Apply",
-  "change.cancel": "Cancel",
   "change.noSpace":
     "You are not in any space, so the change cannot be sent. Join a space first.",
   "change.failed": "That change wasn't made: {reason}",
@@ -95,6 +86,66 @@ export const en = {
   "toast.applied": "{name} now looks the new way.",
   "toast.proposed": "Sent for review: {name}",
   "toast.reset": "{name} is back to its default.",
+  "use.title.cell": "Use it for…",
+  "use.open.kind": "Change its look…",
+  "use.where.part": "Which part",
+  "use.where.cellFor":
+    "{part, select, card {Which cell draws its card} other {Which cell draws its detail page}}",
+  "use.search.kind": "Find a kind",
+  "use.search.cell": "Find a cell",
+  "use.mark.replaces": "Replaces",
+  "use.mark.adds": "Adds",
+  "use.mark.reading": "Reading…",
+  "use.mark.failed": "Couldn’t read",
+  "use.mark.pending": "Sent for review",
+  "use.showAll": "Show all {n}",
+  "use.none.kinds":
+    "{part, select, card {This cell already draws the card of every kind.} other {This cell already draws the detail page of every kind.}}",
+  "use.none.match": "No kind matches.",
+  "use.none.cellMatch": "No cell matches.",
+  "use.kindsFailed": "Couldn’t read the pod’s kinds.",
+  "use.looksFailed": "Couldn’t read how some kinds look.",
+  "use.answer.where":
+    "{kind} · {part, select, card {card} other {detail page}}",
+  "use.who": "Who sees it",
+  "use.who.user": "Just me",
+  "use.who.workspace": "Everyone in a space",
+  "use.who.pod": "The whole pod",
+  "use.who.space": "Which space",
+  "use.who.spacePlaceholder": "Choose a space",
+  "use.who.noSpace": "You are in no space where {kind} shows.",
+  "use.who.spacesFailed": "Couldn’t read your spaces.",
+  "use.who.spacesLoading": "Reading your spaces…",
+  "use.chain.new": "{name} · {who} (new)",
+  "use.chain.you": "You",
+  "use.chain.pod": "The pod",
+  "use.chain.aSpace": "A space",
+  "use.chain.line": "{name} · {who}",
+  "use.adds": "Synap’s default draws it now: nothing is replaced.",
+  "use.keeps":
+    "{who, select, you {Your own choice is nearer: you keep seeing {name}.} space {A space’s own choice is nearer: people there keep seeing {name}.} other {{name} is nearer and keeps drawing.}}",
+  "use.nearer.workspace":
+    "Anyone in {space} who chose their own look keeps it.",
+  "use.nearer.pod": "Any space or person that chose its own look keeps it.",
+  "use.reading": "Reading what {space} shows now…",
+  "use.readFailed":
+    "Couldn’t read what {space} shows now, so what it replaces can’t be said yet.",
+  "use.applies":
+    "It applies now when this change is yours to make; otherwise it is sent for review.",
+  "use.submit":
+    "{part, select, card {Use for {kind} cards} other {Use for {kind} detail pages}}",
+  "use.where.fits": "Places this cell fits",
+  "use.now.chosen":
+    "Now: {name}, chosen by {who, select, you {you} space {a space} pod {the pod} other {nobody}}",
+  "use.now.default": "Now: Synap’s default",
+  "use.back": "Back",
+  "use.who.everyoneIn": "Everyone in {space}",
+  "use.mark.replacesFor":
+    "{scope, select, user {Replaces, for you} pod {Replaces, for the whole pod} other {Replaces, for {space}}}",
+  "use.mark.addsFor":
+    "{scope, select, user {Adds, for you} pod {Adds, for the whole pod} other {Adds, for {space}}}",
+  "use.mark.keeps": "A nearer choice stays",
+  "use.cancel": "Cancel",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -160,18 +211,9 @@ export const fr: Catalog<typeof en> = {
   "applies.failed": "Impossible de lire les enregistrements de ce type.",
   "change.part.card": "Carte",
   "change.part.detail": "Détail",
-  "change.cell": "Dessiné par",
-  "change.cellPlaceholder": "Choisir une cellule",
-  "change.kind": "Type",
-  "change.kindPlaceholder": "Choisir un type",
   "change.noCells":
     "Aucune cellule n’est faite pour cette partie. Créez-en une dans l’app, puis choisissez-la ici.",
   "change.cellsFailed": "Impossible de lire les cellules du pod.",
-  "change.for": "Pour",
-  "change.for.user": "Moi seulement",
-  "change.for.pod": "Tout le pod",
-  "change.submit": "Appliquer",
-  "change.cancel": "Annuler",
   "change.noSpace":
     "Vous n’êtes dans aucun espace : le changement ne peut pas être envoyé. Rejoignez d’abord un espace.",
   "change.failed": "Ce changement n’a pas été fait : {reason}",
@@ -185,6 +227,68 @@ export const fr: Catalog<typeof en> = {
   "toast.applied": "{name} a sa nouvelle apparence.",
   "toast.proposed": "Envoyé en relecture : {name}",
   "toast.reset": "{name} a retrouvé son apparence par défaut.",
+  "use.title.cell": "L’utiliser pour…",
+  "use.open.kind": "Changer son apparence…",
+  "use.where.part": "Quelle partie",
+  "use.where.cellFor":
+    "{part, select, card {Quelle cellule dessine sa carte} other {Quelle cellule dessine sa page détail}}",
+  "use.search.kind": "Trouver un type",
+  "use.search.cell": "Trouver une cellule",
+  "use.mark.replaces": "Remplace",
+  "use.mark.adds": "Ajoute",
+  "use.mark.reading": "Lecture…",
+  "use.mark.failed": "Lecture impossible",
+  "use.mark.pending": "Envoyé en relecture",
+  "use.showAll": "Tout afficher ({n})",
+  "use.none.kinds":
+    "{part, select, card {Cette cellule dessine déjà la carte de chaque type.} other {Cette cellule dessine déjà la page détail de chaque type.}}",
+  "use.none.match": "Aucun type ne correspond.",
+  "use.none.cellMatch": "Aucune cellule ne correspond.",
+  "use.kindsFailed": "Impossible de lire les types du pod.",
+  "use.looksFailed": "Impossible de lire l’apparence de certains types.",
+  "use.answer.where":
+    "{kind} · {part, select, card {carte} other {page détail}}",
+  "use.who": "Qui le voit",
+  "use.who.user": "Moi seulement",
+  "use.who.workspace": "Tout le monde dans un espace",
+  "use.who.pod": "Tout le pod",
+  "use.who.space": "Quel espace",
+  "use.who.spacePlaceholder": "Choisir un espace",
+  "use.who.noSpace": "Vous n’êtes dans aucun espace où {kind} s’affiche.",
+  "use.who.spacesFailed": "Impossible de lire vos espaces.",
+  "use.who.spacesLoading": "Lecture de vos espaces…",
+  "use.chain.new": "{name} · {who} (nouveau)",
+  "use.chain.you": "Vous",
+  "use.chain.pod": "Le pod",
+  "use.chain.aSpace": "Un espace",
+  "use.chain.line": "{name} · {who}",
+  "use.adds":
+    "L’apparence par défaut de Synap le dessine aujourd’hui : rien n’est remplacé.",
+  "use.keeps":
+    "{who, select, you {Votre propre choix est plus proche : vous continuez à voir {name}.} space {Le choix propre d’un espace est plus proche : ses membres continuent à voir {name}.} other {{name} est plus proche et continue à s’afficher.}}",
+  "use.nearer.workspace":
+    "Les membres de {space} qui ont choisi leur propre apparence la gardent.",
+  "use.nearer.pod":
+    "Les espaces et les personnes qui ont choisi leur propre apparence la gardent.",
+  "use.reading": "Lecture de ce que {space} affiche aujourd’hui…",
+  "use.readFailed":
+    "Impossible de lire ce que {space} affiche aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.",
+  "use.applies":
+    "Le changement s’applique tout de suite quand il vous revient ; sinon, il part en relecture.",
+  "use.submit":
+    "{part, select, card {Utiliser pour les cartes {kind}} other {Utiliser pour les pages détail {kind}}}",
+  "use.where.fits": "Où cette cellule peut servir",
+  "use.now.chosen":
+    "Aujourd’hui : {name}, choisi par {who, select, you {vous} space {un espace} pod {le pod} other {personne}}",
+  "use.now.default": "Aujourd’hui : l’apparence par défaut de Synap",
+  "use.back": "Retour",
+  "use.who.everyoneIn": "Tout le monde dans {space}",
+  "use.mark.replacesFor":
+    "{scope, select, user {Remplace, pour vous} pod {Remplace, pour tout le pod} other {Remplace, pour {space}}}",
+  "use.mark.addsFor":
+    "{scope, select, user {Ajoute, pour vous} pod {Ajoute, pour tout le pod} other {Ajoute, pour {space}}}",
+  "use.mark.keeps": "Un choix plus proche reste",
+  "use.cancel": "Annuler",
 };
 
 /** The section's translator, in the ambient catalog locale. */

@@ -322,7 +322,7 @@ function ReadyNav({
   return (
     <>
       <p
-        className="truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold text-foreground"
+        className="truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
         style={{ fontFamily: "var(--synap-font-heading)" }}
         title={name}
       >

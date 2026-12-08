@@ -26,7 +26,6 @@ import { requireUserId } from "../utils/user-scoped.js";
 import { AccessContext } from "../access/context.js";
 import { buildRendererUsage } from "../services/surfaces/renderer-usage.js";
 import { surfacesForObject } from "../services/surfaces/for-object.js";
-import { readSpaceHome } from "../services/surfaces/space-home.js";
 import { TRPCError } from "@trpc/server";
 import {
   ANCHOR_KINDS,
@@ -158,28 +157,6 @@ export const surfacesRouter = router({
         input
       );
     }),
-
-  /**
-   * A space's HOME, for the host that opens it (pod admin's space page): the
-   * declared start page, the main thing derived from the contract when none
-   * is declared, and the projects that may filter the space (homed in it or
-   * using it). `services/surfaces/space-home.ts`. The caller must read the
-   * space (the key's binding and grant, then membership).
-   */
-  spaceHome: protectedProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
-    .query(({ ctx, input }) =>
-      readSpaceHome(
-        {
-          userId: requireUserId(ctx.userId),
-          agentUserId: ctx.agentUserId ?? null,
-          keyWorkspaceId: ctx.keyWorkspaceId ?? null,
-          isHubProtocol: ctx.isHubProtocol,
-          access: AccessContext.from(ctx),
-        },
-        input.workspaceId
-      )
-    ),
 
   /**
    * Inspect ONE framed surface (a cell, an HTML page, a view's cells): its

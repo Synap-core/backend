@@ -163,6 +163,67 @@ describe("which renderers the menu lists", () => {
   });
 });
 
+describe("a kind's HTML card (founder dogfood, 7 Dec 2026)", () => {
+  // Stored `iframe`: the pod lists it `direct`. Pod admin runs it in the
+  // page frame, so on a record it is a renderer like any other.
+  const HTML_CARD = "generated:company-card";
+  const withHtmlCard: RenderersStatus = {
+    ...STATUS,
+    installed: [
+      ...STATUS.installed,
+      {
+        key: HTML_CARD,
+        runtime: "direct",
+        contentKind: "entity-card",
+        viewTypes: [],
+      },
+    ],
+  };
+  const company: RendererSubject = {
+    kind: "entity",
+    slot: "entity-card",
+    entityId: "e2",
+    profileSlug: "company",
+  };
+  const bound: RendererResolution = {
+    kind: "cell",
+    ref: { kind: "cell", cellKey: HTML_CARD },
+    via: "binding",
+    readFailed: false,
+  };
+
+  it("the kind's binding to it draws the record, never the basic look", () => {
+    expect(
+      drawnRenderer(
+        { state: "resolved", resolution: bound, status: withHtmlCard },
+        company,
+        null
+      )
+    ).toEqual({ cellKey: HTML_CARD, applied: null });
+  });
+
+  it("is in a record's menu for its slot, and the default there", () => {
+    expect(candidateCellKeys(withHtmlCard, company, bound)).toEqual([
+      CARD,
+      HTML_CARD,
+    ]);
+    const sw = rendererSwitchState({
+      status: withHtmlCard,
+      subject: company,
+      resolution: bound,
+      stored: null,
+      names,
+    });
+    expect(sw?.defaultPick).toEqual({ kind: "cell", cellKey: HTML_CARD });
+  });
+
+  it("a view still lists frame cells only (the one resolution binds no other)", () => {
+    expect(candidateCellKeys(withHtmlCard, kanban, cell(BOARD))).not.toContain(
+      DIRECT_BOARD
+    );
+  });
+});
+
 describe("the person's pick over the one resolution", () => {
   const resolved = (resolution: RendererResolution) => ({
     state: "resolved" as const,

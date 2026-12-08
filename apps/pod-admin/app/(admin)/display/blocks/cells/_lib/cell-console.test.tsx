@@ -81,6 +81,28 @@ vi.mock("../../../../../../lib/trpc", () => ({
         approve: { useMutation: mutation },
       },
     },
+    surfaces: {
+      usageHealth: {
+        useQuery: () =>
+          query({
+            usage: [
+              {
+                key: "generated:deal-card",
+                kind: "cell",
+                bindings: [
+                  {
+                    store: "profile",
+                    id: "p1",
+                    name: "Deal",
+                    profileSlug: "deal",
+                  },
+                  { store: "view", id: "v1", name: "Sales board" },
+                ],
+              },
+            ],
+          }),
+      },
+    },
     workspaces: {
       list: {
         useQuery: () =>
@@ -112,8 +134,16 @@ vi.mock("../../../_lib/console/object-console", () => ({
     summary?: ReactNode;
     primary?: ReactNode | ((api: unknown) => ReactNode);
     menu?: Array<{ key: string; label: string; href?: string }>;
+    inspector?: Array<{ key: string; label: string }>;
   }) => (
     <div>
+      <ol>
+        {(p.inspector ?? []).map((tab) => (
+          <li key={tab.key} data-tab={tab.key}>
+            {tab.label}
+          </li>
+        ))}
+      </ol>
       <p data-badge={p.badge?.kind ?? ""}>{p.badge?.label ?? ""}</p>
       <div data-primary="">
         {typeof p.primary === "function"
@@ -151,13 +181,13 @@ const ROW: CellRow = {
   retirable: true,
 };
 
-const draw = () =>
+const draw = (contentKind: string | null = null) =>
   renderToStaticMarkup(
     <CellConsole
       row={ROW}
       back={{ href: "/display/blocks/cells", label: "Cells", section: "cells" }}
       spaceName={(id) => (id === SPACE ? "Sales" : "Every space")}
-      contentKind={null}
+      contentKind={contentKind}
       onRetire={() => {}}
     />
   );
@@ -236,5 +266,24 @@ describe("the cell page's header: the selected version and its next move", () =>
     expect(out).toContain('data-badge="healthy"');
     expect(out).toContain(en["cells.mark.used"]);
     expect(out).not.toContain(en["cells.move.send"]);
+  });
+});
+
+describe("the cell page leads with where it is used (design f1979d03, state a)", () => {
+  it("Used in · N is the first inspector tab, counted from where it is placed", () => {
+    const out = draw();
+    const tabs = [...out.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
+    expect(tabs).toEqual(["used", "settings", "props"]);
+    expect(out).toContain(fill(en["cells.tab.usedInCount"], { n: 2 }));
+  });
+
+  it("a live card cell offers Use it for… as its one move, even when it is already used", () => {
+    h.versions = [version(2, "live")];
+    const out = draw("entity-card");
+    const primary = out.split('data-primary="">')[1]!.split("</div>")[0]!;
+    expect(primary).toContain(en["cells.use.open"]);
+    expect(primary).toContain('aria-pressed="false"');
+    // A cell made for no kind's part has no such move.
+    expect(draw(null)).not.toContain(en["cells.use.open"]);
   });
 });

@@ -139,6 +139,18 @@ export const CELL_BRIDGE_READ_OPS = {
   // admin's read only. Lean (`podForecastsAnswer`); a failed read is an
   // error, never "nothing to forecast".
   "pod.forecasts": [],
+  // The pod's MAPS (frame contract 17, graph consolidation step 7): lean
+  // networks a graph cell draws (`graph-maps.ts`). `kinds.map`: the kinds and
+  // roles the viewer reads, the relations declared between kinds and the
+  // kinds each role applies to, with a count per kind. `data.map`: the
+  // System Map's bounded entity graph (`graph.getSystemMapEntityGraph`),
+  // narrowed to one `kind` when asked, one page of at most 250 things.
+  // `engine.map`: the playbooks, automations and tools, an automation linked
+  // to each playbook it runs and a playbook to each tool it is granted. In
+  // the host's space when it names one, else the viewer's whole floor.
+  "kinds.map": [],
+  "data.map": ["kind", "limit", "offset"],
+  "engine.map": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -269,6 +281,11 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "lifecycle.home": "refused",
   "lifecycle.moving": "refused",
   "lens.page": "refused",
+  // The pod's maps (frame contract 17): counts and neighbours over the whole
+  // pod or space, not proven to narrow to a project.
+  "kinds.map": "refused",
+  "data.map": "refused",
+  "engine.map": "refused",
 };
 
 /**
@@ -515,6 +532,12 @@ export function playbooksListAnswer(answer: unknown): {
     /** The automation that runs it as a flow, when it has one. */
     flowAutomationId: string | null;
     stages: number;
+    /**
+     * The kinds of output it declares it makes (`playbookOutputKinds`); empty
+     * when it declares none. Optional: a pod older than this field leaves it
+     * out, which means "this pod does not say", never "none".
+     */
+    outputKinds?: string[];
     workspaceId: string | null;
     updatedAt: string | null;
   }>;
@@ -532,11 +555,39 @@ export function playbooksListAnswer(answer: unknown): {
       executor: textOrNull(p.executor, 64),
       flowAutomationId: textOrNull(p.flowAutomationId, 64),
       stages: Array.isArray(p.stages) ? p.stages.length : 0,
+      outputKinds: playbookOutputKinds(p),
       workspaceId: textOrNull(p.workspaceId, 64),
       updatedAt: isoOrNull(p.updatedAt),
     })),
     nextCursor: textOrNull(recordOf(answer).nextCursor, 500),
   };
+}
+
+/**
+ * The kinds of output a playbook declares it makes: the distinct `kind` of
+ * each slot of its own `expectedOutputs`, then of each stage's
+ * `expectedOutputs` in stage order, first seen first. A slot with no kind
+ * names none. A kind is the slot's own word (a record kind such as `post`,
+ * or an artifact such as `document`, `pull_request`), unmapped: the reader
+ * decides which of them are kinds of its space. At most 30.
+ */
+function playbookOutputKinds(p: Record<string, unknown>): string[] {
+  const slots = [
+    ...(Array.isArray(p.expectedOutputs) ? p.expectedOutputs : []),
+    ...(Array.isArray(p.stages) ? p.stages : [])
+      .slice(0, MAX_STAGES)
+      .flatMap((s) => {
+        const outputs = recordOf(s).expectedOutputs;
+        return Array.isArray(outputs) ? outputs : [];
+      }),
+  ];
+  const kinds = new Set<string>();
+  for (const slot of slots) {
+    const kind = textOrNull(recordOf(slot).kind, 64);
+    if (kind) kinds.add(kind);
+    if (kinds.size >= 30) break;
+  }
+  return [...kinds];
 }
 
 /**

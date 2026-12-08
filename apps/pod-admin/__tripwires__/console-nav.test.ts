@@ -325,6 +325,27 @@ describe("the client link contract (@synap-core/types/console)", () => {
     ).toBe(pendingIssuerHref("iss 1"));
   });
 
+  it("opens every grid card's own page, gated as an admin page", () => {
+    // The Spaces, Projects and Kinds grids (decision 8ec6b558) link each
+    // card to its thing's page by path: a missing page is a dead card, one
+    // outside the admin tier shows an admin read to members.
+    const doors = [
+      [navHref("spaces"), "[id]"],
+      [navHref("projects"), "[id]"],
+      [navHref("kinds"), "[slug]"],
+    ] as const;
+    for (const [list, param] of doors) {
+      expect(existsSync(join(appDir, "(admin)", list, "page.tsx")), list).toBe(
+        true
+      );
+      expect(
+        existsSync(join(appDir, "(admin)", list, param, "page.tsx")),
+        `${list}/${param}`
+      ).toBe(true);
+      expect(routeAccess(`${list}/x`), list).toBe("admin");
+    }
+  });
+
   it("addresses object pages the way the console does", () => {
     expect(consolePath({ page: "computer", id: "m 1" })).toBe(
       computerHref("m 1")

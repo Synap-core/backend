@@ -333,9 +333,7 @@ function LookItemInner({ slug }: { slug: string }) {
   };
   const row = looks.rows.find((r) => r.slug === slug);
   if (row) {
-    return (
-      <LookConsole key={row.slug} row={row} back={back} cells={looks.cells} />
-    );
+    return <LookConsole key={row.slug} row={row} back={back} />;
   }
   if (looks.profiles.isLoading) return <PageSkeleton />;
   return (

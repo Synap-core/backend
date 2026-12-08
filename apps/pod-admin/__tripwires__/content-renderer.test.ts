@@ -276,6 +276,18 @@ describe("content is drawn, never injected", () => {
       "_lib",
       "cell-version-preview.tsx"
     );
+    // A record's card or detail whose resolved cell is an HTML page (a
+    // kind's card written for the widget host, `generated:company-card`)
+    // runs it in the same bridged frame, asked as the cell and anchored to
+    // the record (`CellByKey`; founder dogfood, 7 Dec 2026:
+    // `rendered-object.test.tsx`).
+    const renderedSite = join(
+      "app",
+      "_lib",
+      "object",
+      "content",
+      "rendered-object.tsx"
+    );
     expect(sites.sort()).toEqual(
       [
         pageSite,
@@ -284,6 +296,7 @@ describe("content is drawn, never injected", () => {
         connectedSite,
         cellPage,
         versionPreview,
+        renderedSite,
         ...proposalSites,
       ].sort()
     );
@@ -298,8 +311,17 @@ describe("content is drawn, never injected", () => {
     );
     // Non-vacuity: the scan sees the wrapper the Display console uses.
     expect(html.wrappers).toContain("CellRun");
+    // ...and the record's renderer (`CellByKey`), placed directly by the
+    // space map and Storage's forecast (each a bundle cell, a module; a page
+    // would draw in the page frame there too).
+    expect(html.wrappers).toContain("CellByKey");
     expect(html.mounters).toEqual(
       [
+        join("app", "_lib", "space-map", "space-map.tsx"),
+        join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
+        // The pod's maps on /data, /engine and /kinds: the bundle's map
+        // cells, placed directly (`graph-cell.test.tsx`).
+        join("app", "_lib", "graph-cell", "graph-cell.tsx"),
         join(
           "app",
           "(admin)",
@@ -321,6 +343,9 @@ describe("content is drawn, never injected", () => {
         ),
         join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
         join("app", "_lib", "object", "views", "session-body.tsx"),
+        // A scope's Home bound to a page: its page runs as a record's
+        // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
+        join("app", "_lib", "scope-home", "scope-home.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
@@ -401,12 +426,23 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
-        // A space's home: its start page cell, run by the space page with the
-        // host-stamped project filter (`space-home/`, `scope-frame.test.tsx`).
-        join("app", "_lib", "space-home", "space-home.tsx"),
+        // A scope's Home: its bound cell (one frame per page, anchored to the
+        // space or the project) or its bound view (`scope-home.test.tsx`).
+        join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // An engine object's page body (wave eb60e1fd): a bound cell, else
+        // the bundle's `defaults.<kind>`, else the page's own body, one
+        // frame per page (`engine-home-renderer.test.ts`).
+        join("app", "_lib", "object", "views", "process-object.tsx"),
+        join("app", "_lib", "object", "views", "automation-object.tsx"),
+        join("app", "_lib", "object", "views", "run-object.tsx"),
+        join("app", "_lib", "object", "views", "capability-object.tsx"),
         // Storage's disk forecast: the bundle's `forecast` cell, placed by
         // the page (`storage-view.test.tsx`).
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
+        // The pod's maps: the bundle's `data-map`, `engine-map` and
+        // `kinds-map` cells, one frame per page (/data, /engine, /kinds in
+        // its map view): `graph-cell.test.tsx`.
+        join("app", "_lib", "graph-cell", "graph-cell.tsx"),
         join("app", "proposal", "[id]", "ProposedRendered.tsx"),
         // A pending request to create a document, drawn by the document
         // cell with its proposed body (frame contract 11), and the document
@@ -464,6 +500,16 @@ describe("content is drawn, never injected", () => {
           "cell-preview.tsx"
         ),
         join("app", "(admin)", "display", "_lib", "console", "cell-thumb.tsx"),
+        // The engine object pages (wave eb60e1fd): every place that mounts a
+        // playbook, an automation, a run or a capability page, each drawing
+        // one body frame at most (`engine-home-renderer.test.ts`).
+        join("app", "(admin)", "automations", "[id]", "page.tsx"),
+        join("app", "(admin)", "processes", "[id]", "page.tsx"),
+        join("app", "_lib", "beside", "beside-panel.tsx"),
+        join("app", "open", "_views", "automation-view.tsx"),
+        join("app", "open", "_views", "capability-view.tsx"),
+        join("app", "open", "_views", "playbook-view.tsx"),
+        join("app", "open", "_views", "run-view.tsx"),
         // The cell page draws its version's Preview (`CellVersionPreview`).
         join(
           "app",
@@ -482,6 +528,10 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "attached-surface-view.tsx"),
         join("app", "open", "_views", "entity-view.tsx"),
         join("app", "open", "_views", "map-view.tsx"),
+        // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
+        // map tab (`SpaceMap`), one frame each, only the open tab mounted
+        // (`project-view.test.tsx`).
+        join("app", "open", "_views", "project-view.tsx"),
         join("app", "proposal", "[id]", "ProposalReviewCard.tsx"),
       ].sort()
     );

@@ -863,6 +863,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "documents_upload_storage_key_unique"
 CREATE INDEX IF NOT EXISTS "documents_library_items_idx"
   ON "documents" ("user_id", "created_at" DESC, "id")
   WHERE "deleted_at" IS NULL AND "metadata" ? 'importItem';
+-- The one door for outside media's bytes ledger (mirrors 0483).
+CREATE INDEX IF NOT EXISTS "documents_user_held_media_sha256_idx"
+  ON "documents" ("user_id", (("metadata" #>> '{heldMedia,sha256}')))
+  WHERE "deleted_at" IS NULL;
 
 CREATE TABLE IF NOT EXISTS "document_versions" (
   "id"          uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -5220,7 +5224,7 @@ CREATE INDEX IF NOT EXISTS "idx_playbooks_scope" ON "playbooks" ("scope");
 -- with NO writer, so resolution is byte-identical until a later wave adds the
 -- write doors. Full rationale in migrations/0243_renderer_bindings.sql.
 DO $$ BEGIN
-  CREATE TYPE renderer_binding_scope AS ENUM ('user', 'workspace', 'pod');
+  CREATE TYPE renderer_binding_scope AS ENUM ('user', 'workspace', 'pod', 'project');  -- 0487: project
 EXCEPTION WHEN duplicate_object THEN null;
 END $$;
 
@@ -5229,6 +5233,9 @@ CREATE TABLE IF NOT EXISTS "renderer_bindings" (
   "scope_kind"          renderer_binding_scope NOT NULL,
   "user_id"             text,
   "workspace_id"        uuid REFERENCES "workspaces"("id") ON DELETE CASCADE,
+  -- 0487: set when scope_kind = 'project'. Plain column here: `projects` is
+  -- created by 0151, not this baseline, so its FK is added by 0487 only.
+  "project_id"          uuid,
   "subject_kind"        text NOT NULL,   -- entity: the profile slug; else the object-nav kind
   "subject_id"          text,            -- NULL = the whole kind
   "content_kind"        text NOT NULL,   -- entity-detail | entity-card | entity-profile | collection
@@ -5245,6 +5252,7 @@ DO $$ BEGIN
     CHECK (
       (scope_kind = 'user'      AND user_id IS NOT NULL) OR
       (scope_kind = 'workspace' AND workspace_id IS NOT NULL) OR
+      (scope_kind::text = 'project' AND project_id IS NOT NULL) OR
       (scope_kind = 'pod')
     );
 EXCEPTION WHEN duplicate_object THEN null;
@@ -5255,6 +5263,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "renderer_bindings_active_unique"
     "scope_kind",
     coalesce("user_id", ''),
     coalesce("workspace_id"::text, ''),
+    coalesce("project_id"::text, ''),
     "subject_kind",
     coalesce("subject_id", ''),
     "content_kind",
@@ -5268,6 +5277,10 @@ CREATE INDEX IF NOT EXISTS "renderer_bindings_subject_idx"
 
 CREATE INDEX IF NOT EXISTS "renderer_bindings_source_proposal_idx"
   ON "renderer_bindings" ("source_proposal_id");
+
+CREATE INDEX IF NOT EXISTS "renderer_bindings_project_idx"
+  ON "renderer_bindings" ("project_id")
+  WHERE "project_id" IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- Calendar feed tokens (0255)

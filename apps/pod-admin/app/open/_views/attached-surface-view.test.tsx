@@ -19,6 +19,7 @@ const read = vi.hoisted(() => ({
   surfaces: { rows: [], unavailable: [] } as unknown,
   entity: { entity: { title: "Acme deal" } } as unknown,
   entityLoading: false,
+  project: { project: { name: "Launch" } } as unknown,
   bodies: [] as Array<{ body: string; id: string; breadcrumb: unknown }>,
   answered: (data: () => unknown, loading: () => boolean = () => false) => ({
     useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
@@ -45,6 +46,7 @@ vi.mock("../../../lib/trpc", () => ({
     focusSessions: { get: read.answered(() => undefined) },
     tracks: { get: read.answered(() => undefined) },
     playbooks: { process: read.answered(() => undefined) },
+    projects: { get: read.answered(() => read.project) },
   },
 }));
 
@@ -172,5 +174,16 @@ describe("AttachedSurfaceView: the surface is there", () => {
         { label: "Untitled" },
       ],
     });
+  });
+});
+
+describe("AttachedSurfaceView: a project's surface (lane G2: a project is hosted)", () => {
+  const P = "33333333-3333-4333-8333-333333333333";
+  it("names the project by its own read, never as a bare kind", () => {
+    const html = renderToStaticMarkup(
+      <AttachedSurfaceView anchor={{ kind: "project", id: P }} surfaceId={S} />
+    );
+    expect(html).toContain("Open Launch");
+    expect(html).toContain(`href="/open/project/${P}"`);
   });
 });

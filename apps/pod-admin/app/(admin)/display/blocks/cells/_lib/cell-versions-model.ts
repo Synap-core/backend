@@ -139,7 +139,7 @@ export function cellMoves(input: {
   selected: CellVersionRow | null;
   dirty: boolean;
   authority: CellAuthority;
-  /** The cell is made for a kind's card or detail (Apply to a kind applies). */
+  /** The cell is made for a kind's card or detail ("Use it for…" applies). */
   appliesToKind: boolean;
 }): CellMoves {
   const { selected, authority } = input;

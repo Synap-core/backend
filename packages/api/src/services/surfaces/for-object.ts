@@ -121,9 +121,7 @@ interface Source {
 
 export async function surfacesForObject(
   ctx: SurfacesForObjectContext,
-  input: SurfacesForObjectInput,
-  /** Read only these stores (`Source.source` names); default: every one. */
-  only?: readonly string[]
+  input: SurfacesForObjectInput
 ): Promise<SurfacesForObject> {
   // A malformed id is the caller's error (400), never a failed read: every
   // door (tRPC, Hub REST, MCP) answers through here.
@@ -136,9 +134,7 @@ export async function surfacesForObject(
   const workspaceId = input.workspaceId ?? null;
   const access = workspaceId ? ctx.access.withLens(workspaceId) : ctx.access;
   const loaded = await loadAnchor(ctx, access, input);
-  const sources = sourcesFor(ctx, access, loaded, workspaceId).filter(
-    (s) => !only || only.includes(s.source)
-  );
+  const sources = sourcesFor(ctx, access, loaded, workspaceId);
 
   const unavailable: SurfacesForObject["unavailable"] = [];
   const settled = await Promise.allSettled(

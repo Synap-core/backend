@@ -2,12 +2,15 @@
 
 /**
  * One cell as its own page (`/display/blocks/cells/<key>`). Canvas: Preview
- * and Code. Inspector: Settings (what this cell should do, its name, its
- * versions, where it lives), Props & reads (the permission list a reviewer
- * sees, what it may change, the props it takes; the JSON behind them under
- * Advanced), Used by (every place it is bound, and "Apply to a kind" for a
- * cell made for a kind's card or detail: the same one write as a look's
- * Change, `ChangeLook`).
+ * and Code. Inspector: Used in · N first (every place it is bound, each a
+ * door: a kind's row opens that kind's look; design f1979d03 §2), then
+ * Settings (what this cell should do, its name, its versions, where it
+ * lives) and Props & reads (the permission list a reviewer sees, what it
+ * may change, the props it takes; the JSON behind them under Advanced).
+ *
+ * A cell made for a kind's card or detail has "Use it for…": the ONE sheet
+ * that places it on a kind's part (`UseItForSheet`), the same sheet a kind's
+ * look opens; it takes the inspector's place while it is open.
  *
  * A CUSTOM cell is worked in VERSIONS (slice 1 of the cell page; design
  * 05df194d "Edit a cell", "Review a proposed cell"), on the pod's version
@@ -54,6 +57,10 @@ import {
   declaredWords,
   type DeclaredWords,
 } from "../../../../../open/_views/cell-page-model";
+import {
+  cellPlacements,
+  type CellUsageReport,
+} from "../../../../../open/_views/cell-page-model";
 import { CellPlacements } from "../../../../../open/_views/cell-view";
 import { openT } from "../../../../../open/copy";
 import { objectMark } from "../../../../../_lib/object/kind-icon";
@@ -68,10 +75,12 @@ import {
   type ConsoleCanvasApi,
   type ConsoleMenuItem,
 } from "../../../_lib/console/object-console";
-import { ChangeLook } from "../../../_lib/kind-looks/change-look";
 import { kindLooksT } from "../../../_lib/kind-looks/copy";
-import type { LookPart } from "../../../_lib/kind-looks/kind-looks-model";
-import { useKindLooks } from "../../../_lib/kind-looks/use-kind-looks";
+import {
+  UseItForSheet,
+  useItForTitle,
+} from "../../../_lib/kind-looks/use-it-for";
+import { readSlugsOf } from "../../../_lib/kind-looks/use-it-for-model";
 import { CellVersionPreview } from "./cell-version-preview";
 import {
   cellMoves,
@@ -138,6 +147,23 @@ export function CellConsole({
   const cellMark = objectMark("cell");
   const part = custom ? lookPartOf(contentKind) : null;
   const page = cellHref(row);
+  const looks = kindLooksT();
+  // "Used in · N": the same read (and cache) the Used in list draws.
+  const usage = trpc.surfaces.usageHealth.useQuery(
+    { cellKey: row.key },
+    { retry: false, staleTime: 60_000 }
+  );
+  const placedCount = usage.data
+    ? cellPlacements(usage.data as CellUsageReport, row.key).items.length
+    : null;
+  const sheetEntry = part
+    ? {
+        from: "cell" as const,
+        cellKey: row.key,
+        cellName: row.name,
+        part,
+      }
+    : null;
 
   // The form: the selected version as kept (or the row, with no version
   // yet), and the person's edits over it. Another version is another base:
@@ -172,17 +198,16 @@ export function CellConsole({
   const editable =
     custom && cellId !== null && versions.authority.draft === "yes";
 
-  const unused = row.usage.kind === "counted" && row.usage.uses.length === 0;
   const moves = custom
     ? cellMoves({
         selected: versions.selectedRow,
         dirty,
         authority: versions.authority,
-        appliesToKind: part !== null && unused,
+        appliesToKind: part !== null,
       })
     : { primary: null, menu: [], waits: null };
 
-  async function act(move: CellMove, api?: ConsoleCanvasApi) {
+  async function act(move: CellMove) {
     if (!cellId) return;
     switch (move.kind) {
       case "save": {
@@ -286,8 +311,7 @@ export function CellConsole({
         return;
       }
       case "apply":
-        setApplying(true);
-        api?.openInspector("used");
+        setApplying((open) => !open);
         return;
       case "open-review":
         return;
@@ -313,19 +337,22 @@ export function CellConsole({
     }
   }
 
-  const primary = moves.primary
-    ? (api: ConsoleCanvasApi) => (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          isLoading={versions.busy}
-          onPress={() => void act(moves.primary!, api)}
-        >
-          {moveLabel(moves.primary!, t)}
-        </Button>
-      )
-    : null;
+  // While the sheet is open its own button is the filled one: the move
+  // that opened it shows pressed.
+  const pressed = moves.primary?.kind === "apply" && applying;
+  const primary = moves.primary ? (
+    <Button
+      size="sm"
+      radius="md"
+      color={pressed ? "default" : "primary"}
+      variant={pressed ? "flat" : "solid"}
+      {...(moves.primary.kind === "apply" ? { "aria-pressed": applying } : {})}
+      isLoading={versions.busy}
+      onPress={() => void act(moves.primary!)}
+    >
+      {moveLabel(moves.primary, t)}
+    </Button>
+  ) : null;
 
   const menu: ConsoleMenuItem[] = [
     ...moves.menu.map((m) =>
@@ -365,10 +392,10 @@ export function CellConsole({
     : "preview";
 
   const invite = (openInspector: (tab: string) => void) => ({
-    label: part ? t("cells.apply.open") : shell("action.whereUsed"),
+    label: part ? t("cells.use.open") : shell("action.whereUsed"),
     onPress: () => {
       if (part) setApplying(true);
-      openInspector("used");
+      else openInspector("used");
     },
   });
 
@@ -517,7 +544,30 @@ export function CellConsole({
       onView={setView}
       pageHref={page}
       canvas={canvas}
+      sheet={
+        sheetEntry && applying
+          ? {
+              title: useItForTitle(sheetEntry, looks),
+              onClose: () => setApplying(false),
+              content: (
+                <UseItForSheet
+                  entry={sheetEntry}
+                  readSlugs={readSlugsOf(definition?.reads ?? data?.reads)}
+                  onClose={() => setApplying(false)}
+                />
+              ),
+            }
+          : null
+      }
       inspector={[
+        {
+          key: "used",
+          label:
+            placedCount === null
+              ? t("cells.tab.usedIn")
+              : t("cells.tab.usedInCount", { n: placedCount }),
+          content: <CellPlacements cellKey={row.key} flat />,
+        },
         {
           key: "settings",
           label: t("cells.tab.settings"),
@@ -646,23 +696,6 @@ export function CellConsole({
               </>
             ),
         },
-        {
-          key: "used",
-          label: t("cells.tab.usedBy"),
-          content: (
-            <>
-              <CellPlacements cellKey={row.key} flat />
-              {part && (
-                <ApplyToKind
-                  cellKey={row.key}
-                  part={part}
-                  open={applying}
-                  onOpenChange={setApplying}
-                />
-              )}
-            </>
-          ),
-        },
       ]}
     />
   );
@@ -682,7 +715,7 @@ function moveLabel(move: CellMove, t: Words): string {
     case "open-review":
       return t("cells.move.openReview");
     case "apply":
-      return t("cells.apply.open");
+      return t("cells.use.open");
   }
 }
 
@@ -716,80 +749,4 @@ function usageBadge(
     kind: "unknown",
     label: t(row.usage.partial ? "cells.unused.partial" : "cells.unused"),
   };
-}
-
-/** "Apply to a kind…": the door, then the step-by-step change once opened. */
-function ApplyToKind({
-  cellKey,
-  part,
-  open,
-  onOpenChange,
-}: {
-  cellKey: string;
-  part: LookPart;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const t = useT(CATALOGS);
-  const looks = kindLooksT();
-  return (
-    <div className="mt-3 border-t border-foreground/[0.06] pt-3">
-      {open ? (
-        <>
-          <p className="pb-2 text-[12px] text-foreground/65">
-            {t("cells.apply.hint", {
-              part:
-                part === "card"
-                  ? looks("change.part.card")
-                  : looks("change.part.detail"),
-            })}
-          </p>
-          <KindPicker
-            cellKey={cellKey}
-            part={part}
-            onDone={() => onOpenChange(false)}
-          />
-        </>
-      ) : (
-        <Button
-          size="sm"
-          radius="md"
-          variant="flat"
-          onPress={() => onOpenChange(true)}
-        >
-          {t("cells.apply.open")}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** The kinds a cell may be applied to: read only once the door is opened. */
-function KindPicker({
-  cellKey,
-  part,
-  onDone,
-}: {
-  cellKey: string;
-  part: LookPart;
-  onDone: () => void;
-}) {
-  const t = useT(CATALOGS);
-  const looks = useKindLooks();
-  if (looks.profiles.isError) {
-    return (
-      <ResourceRowError
-        message={t("cells.apply.kindsFailed")}
-        onRetry={() => void looks.profiles.refetch()}
-      />
-    );
-  }
-  return (
-    <ChangeLook
-      part={part}
-      kinds={looks.rows}
-      cellKey={cellKey}
-      onDone={onDone}
-    />
-  );
 }

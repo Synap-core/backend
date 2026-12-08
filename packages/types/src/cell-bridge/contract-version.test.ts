@@ -26,6 +26,7 @@ import {
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
 import {
+  ENGINE_PAGE_DEFAULT_SLOTS,
   RENDERER_BUNDLE_KIT_LAYER,
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
 } from "../renderables/renderer-bundle.js";
@@ -39,8 +40,8 @@ import {
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
  * the ops of a proposed state; from 11 also the formats of a proposed body;
  * from 12 also the module door's messages; from 13 also the most kit layers
- * a bundle may carry; from 16 also how each op answers under the host's
- * project filter.
+ * a bundle may carry; from 16 also the engine page defaults; 17 adds the
+ * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -57,7 +58,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   13: "f309e5828c4b552782e6c0efc5b393e27eb0af9a679f71bbbe69d7dcda6d01a7",
   14: "623798f004bba8b2bf3876fd02a48a53d8e54ec276e92357a000b7b1d77d95cc",
   15: "0a62a64b8f30a2730867155f73b48897a0a85552f84ed10703e4b27b39e357c6",
-  16: "fa34f5c93bf45a4ffe8dedf6e889a318a0ec14a4f16745e879cc6d15b7bc0348",
+  16: "53567ec9649b54c555825de1c5cf5fe51759d18b1354b60e6af4731ad15f3c1f",
+  17: "5dd3ca8d681943d1932ddd4b42fa72293b68f5429fb7d932c7222c80c8a542d8",
+  18: "TO-BE-RECORDED",
 };
 
 describe("the frame contract's version", () => {
@@ -80,7 +83,7 @@ describe("the frame contract's version", () => {
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
           maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
-          projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
+          enginePages: ENGINE_PAGE_DEFAULT_SLOTS,
         })
       )
       .digest("hex");
@@ -121,8 +124,8 @@ describe("the frame contract's version", () => {
     ]);
   });
 
-  it("is at least 16 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(16);
+  it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(18);
     // One entry per read op, no more, no fewer.
     expect(Object.keys(CELL_BRIDGE_PROJECT_FILTER_OPS).sort()).toEqual(
       Object.keys(CELL_BRIDGE_READ_OPS).sort()

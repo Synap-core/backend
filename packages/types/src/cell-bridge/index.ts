@@ -160,6 +160,29 @@ export {
   type CellBridgeDeclaredWrite,
   type CellBridgeDeclaredWrites,
 } from "./declared-reads.js";
+export {
+  DATA_MAP_MAX_NODES,
+  ENGINE_MAP_MAX_EDGES,
+  ENGINE_MAP_MAX_PER_TYPE,
+  ENGINE_MAP_MAX_TOOLS,
+  KINDS_MAP_MAX_KINDS,
+  KINDS_MAP_MAX_LINKS,
+  dataMapAnswer,
+  engineMapAnswer,
+  kindsMapAnswer,
+  type DataMapAnswer,
+  type DataMapEdge,
+  type DataMapNode,
+  type EngineMapAnswer,
+  type EngineMapEdge,
+  type EngineMapNode,
+  type EngineMapNodeType,
+  type EngineMapParts,
+  type KindsMapAnswer,
+  type KindsMapKind,
+  type KindsMapLink,
+  type KindsMapParts,
+} from "./graph-maps.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   CELL_BRIDGE_WRITE_REFUSED,

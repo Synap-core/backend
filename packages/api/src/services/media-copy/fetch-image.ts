@@ -34,6 +34,7 @@ import {
 } from "./image-sniff.js";
 
 /** Images up to 25 MB: a large photo fits, a video or a dump does not. */
+// PR 3 removes this copy: the Library and cover copies move onto the one door and its one table (C4).
 export const MEDIA_COPY_MAX_BYTES = 25 * 1024 * 1024;
 /**
  * A decoder allocates width × height × 4 bytes whatever the file size: a tiny

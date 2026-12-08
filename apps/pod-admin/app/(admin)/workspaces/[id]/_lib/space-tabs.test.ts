@@ -1,10 +1,10 @@
 /**
- * The space page opens on its home (design dddd1207) and keeps its map second
- * (plan d6587451, wave 3): the first tab is the default `UrlTabs` lands on, and
- * every tab the page had before stays reachable after it. The page builds its
- * tabs in this order, reads at the project page's width on its home and map,
- * tells a missing space from a failed read, and says every word through its
- * catalog.
+ * The space page opens on its Home (wave eb60e1fd lane H: what is bound, else
+ * the invitation to make one), then its map (plan d6587451, wave 3): the
+ * first tab is the default `UrlTabs` lands on, and every tab the page had
+ * before stays reachable after it. The page builds its tabs in this order,
+ * reads at the project page's width on its Home and its map, tells a missing
+ * space from a failed read, and says every word through its catalog.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -23,7 +23,7 @@ const source = (path: string) =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 describe("the space page's tabs", () => {
-  it("open on the home, the map second, and keep every tab it had", () => {
+  it("open on the Home, the map next, and keep every tab it had", () => {
     expect(SPACE_TABS[0]).toBe("home");
     expect(SPACE_TABS[1]).toBe("map");
     expect([...SPACE_TABS].sort()).toEqual([
@@ -46,16 +46,20 @@ describe("the space page's tabs", () => {
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
     );
-    // The home is the start page hosted in the page, never drawn by it.
-    expect(page).toMatch(/<SpaceHome\s+workspaceId=\{ws\.id\}/);
+    expect(page).toContain("<ScopeHome scope={homeScope} />");
+  });
+
+  it("never prints the space's raw id under its title (finding d63cb782)", () => {
+    const page = source("../page.tsx");
+    expect(page).not.toMatch(/font-mono[^>]*>\s*\{ws\.id\}/);
   });
 });
 
 describe("the space page's width follows the tab shown", () => {
-  it("the home (no ?tab=, ?tab=home, or a tab no one has) and the map read wide", () => {
+  it("the Home (no ?tab=, or a tab no one has) and the map read wide", () => {
     expect(spaceTabShown(null)).toBe("home");
     expect(spaceTabShown("nope")).toBe("home");
-    expect(spacePageWidth("home")).toBe("wide");
+    expect(spaceTabShown("map")).toBe("map");
     expect(spacePageWidth(null)).toBe("wide");
     expect(spacePageWidth("")).toBe("wide");
     expect(spacePageWidth("map")).toBe("wide");

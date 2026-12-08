@@ -46,6 +46,11 @@ import {
   SKILL_METADATA_PROPOSE_ONLY,
   declaredProposeOnly,
 } from "@synap-core/types/proposals";
+import {
+  SKILL_METADATA_MEDIA,
+  parseDeclaredMediaOutput,
+  type DeclaredMediaOutput,
+} from "@synap-core/types/capability-media";
 
 /** Canonical (key-sorted) JSON — jsonb does not preserve key insertion order, so a
  * plain JSON.stringify would report false drift on key order alone. Normalizes
@@ -81,6 +86,14 @@ export function canonicalJson(value: unknown): string {
  * teaching the comparator a new field invalidates every stamp it ever wrote and
  * every pod re-diffs exactly once. Absent (legacy) = pre-versioned = re-diff.
  *
+ * v19 = v18 + `metadata.media` (the outside media a verb DECLARES it hands
+ *      back — see `declaredMediaOutput`; the run seam in
+ *      `execute-capability.ts` holds those bytes as pod files through the one
+ *      door for outside media). Before it the applier dropped the key, so a
+ *      catalog verb could declare its media and no pod would hold them; a
+ *      v18 stamp certified a container under a comparator that never read
+ *      it, so retiring v18 stamps makes each container re-diff once and the
+ *      declaration lands.
  * v18 = v17 + three more COMPUTER BLOCKS in `metadata.computer`
  *      (`loginItem`, `postInstall`, `settings`; decision 8023c577), read by
  *      `capabilityComputerDrift` through `pickComputerSpec`. A v17 stamp
@@ -178,7 +191,7 @@ export function canonicalJson(value: unknown): string {
  * v2 = the ten `PROJECTED_SKILL_FIELDS` + the projected verb catalog (intent).
  * v1 (never written) = the original providerSpec/parameters/code/description.
  */
-export const DRIFT_COMPARATOR_VERSION = 18;
+export const DRIFT_COMPARATOR_VERSION = 19;
 
 /**
  * Do the computer blocks a definition declares differ from the ones stored on
@@ -614,6 +627,21 @@ export function declaredBox(
 }
 
 /**
+ * The outside media a verb DECLARES it hands back (`metadata.media`: kinds,
+ * types, hosts, how many, the role and the object each file is linked to).
+ * Parsed by THE parser in `@synap-core/types/capability-media`, the one the
+ * run seam and the catalog tooling read, so a declaration the seam would not
+ * honour is never persisted as if it worked (`undefined`, the same contract
+ * as `declaredWriteBack`). No re-approval rule: the pod fetches only what a
+ * delivered run returned, through its own guarded door, never the skill code.
+ */
+export function declaredMediaOutput(
+  metadata: Record<string, unknown> | null | undefined
+): DeclaredMediaOutput | undefined {
+  return parseDeclaredMediaOutput((metadata ?? {})[SKILL_METADATA_MEDIA]);
+}
+
+/**
  * THE applier's `skills.metadata` projection — the single expression the
  * template applier's `.set({ metadata: ... })` uses, and the one the drift
  * comparator is derived from.
@@ -621,7 +649,7 @@ export function declaredBox(
  * Contract, pinned by `capability-drift.projection-parity.tripwire.test.ts`:
  * every key of the live bag is preserved byte-identically and ONLY the
  * definition-owned keys (`allowedHosts`, `readOnly`, `writeBack`, `metering`,
- * `box`, `proposeOnly`, `compute`) are ever written. That is what lets `PROJECTED_SKILL_FIELDS` carry a `metadata` entry
+ * `box`, `proposeOnly`, `compute`, `media`) are ever written. That is what lets `PROJECTED_SKILL_FIELDS` carry a `metadata` entry
  * that reads just those keys without the stamp overclaiming: the marker asserts
  * exactly what the comparator checked.
  *
@@ -655,6 +683,7 @@ function declaredMetadataKeys(
   const box = declaredBox(metadata);
   const proposeOnly = declaredProposeOnly(metadata);
   const compute = declaredCompute(metadata);
+  const media = declaredMediaOutput(metadata);
   if (
     hosts === undefined &&
     readOnly === undefined &&
@@ -662,7 +691,8 @@ function declaredMetadataKeys(
     metering === undefined &&
     box === undefined &&
     proposeOnly === undefined &&
-    compute === undefined
+    compute === undefined &&
+    media === undefined
   ) {
     return undefined;
   }
@@ -678,6 +708,7 @@ function declaredMetadataKeys(
     ...(metering !== undefined ? { [SKILL_METADATA_METERING]: metering } : {}),
     ...(box !== undefined ? { [SKILL_METADATA_BOX]: box } : {}),
     ...(compute !== undefined ? { [SKILL_METADATA_COMPUTE]: compute } : {}),
+    ...(media !== undefined ? { [SKILL_METADATA_MEDIA]: media } : {}),
   };
 }
 
