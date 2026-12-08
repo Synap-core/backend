@@ -183,8 +183,7 @@ export interface RecordObservationInput {
    * The automation chain that recorded it (an automation's
    * `record_observation` step), forwarded on the trigger hop so the matcher's
    * depth and cycle guards see the chain: an automation recording the type it
-   * listens to never fires itself again. Absent for a producer's fact. The
-   * ONE cause record's wire form.
+   * listens to never fires itself again. Absent for a producer's fact.
    */
   automationContext?: AutomationChainCause;
   /**

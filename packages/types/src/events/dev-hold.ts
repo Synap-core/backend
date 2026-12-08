@@ -174,7 +174,11 @@ function checksRun(
   ref: { repo: string; number: number },
   sinceMs: number,
   rows: readonly DevLoopEventRowLike[]
-): { verdict: string | null; run: HoldDevRun; eventId?: string } | null {
+): {
+  verdict: string | null;
+  run: HoldDevRun;
+  fact: { eventId?: string };
+} | null {
   const run = newest(
     rows,
     (row, data) =>
@@ -194,7 +198,7 @@ function checksRun(
   return {
     verdict: checks.success ? checks.data.verdict : null,
     run: runOf(run.data, checks.success ? (checks.data.failing ?? []) : []),
-    ...factOf(run.row),
+    fact: factOf(run.row),
   };
 }
 
@@ -294,7 +298,7 @@ export function holdSettled(
               by: "checks",
               verdict: want,
               run: checks.run,
-              ...(checks.eventId ? { eventId: checks.eventId } : {}),
+              ...checks.fact,
             }
           : null;
       }
@@ -312,7 +316,7 @@ export function holdSettled(
               by: "checks",
               verdict: "red",
               run: checks.run,
-              ...(checks.eventId ? { eventId: checks.eventId } : {}),
+              ...checks.fact,
             }
           : null;
       }
@@ -377,15 +381,12 @@ export function holdEndedNote({ ref, settled }: HoldEnded): {
   untrusted: string | null;
 } {
   const note = endedNote(ref, settled);
-  // The fact's own record, so the woken agent can read it. A row id is the
-  // pod's own token; anything else is not printed in the pod's line.
-  return settled.eventId && EVENT_ID_RE.test(settled.eventId)
+  // The fact's own record (an `events.id`, a uuid the pod made), so the woken
+  // agent can read it.
+  return settled.eventId
     ? { ...note, line: `${note.line} Event: ${settled.eventId}.` }
     : note;
 }
-
-/** An `events` row id the pod may print in its own line: one plain token. */
-const EVENT_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 
 function endedNote(
   ref: HoldDevEventRef,

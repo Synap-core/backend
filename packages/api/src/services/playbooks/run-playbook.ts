@@ -170,8 +170,7 @@ const logger = createLogger({ module: "run-playbook" });
  * floor). Stamped onto the session so the agent's downstream Hub writes — which
  * carry the session but no automationContext — re-derive their true chain depth
  * in the trigger matcher, closing the depth-guard hole across the agent boundary.
- * Only the scheduled (automation) path supplies it. The ONE cause record's
- * wire form (`AutomationChainCause`), every link named.
+ * Only the scheduled (automation) path supplies it.
  */
 export type RunChainContext = Required<AutomationChainCause> & {
   /**

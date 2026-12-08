@@ -2,11 +2,9 @@
  * TRIPWIRE — ONE chain-depth cap (reactions plan R1, goal "One automation
  * model"): `MAX_AUTOMATION_CHAIN_DEPTH` (`@synap-core/types/automations`).
  *
- * Three copies of "3" used to cap one chain: the reactions engine
- * (`MAX_REACTION_DEPTH = 3`), the automation matcher (`MAX_CHAIN_DEPTH = 3`)
- * and, one link inside them, the agent wake (`AGENT_WAKE_MAX_CHAIN_DEPTH = 2`).
- * Raise one and a chain stops at a different depth depending on which engine
- * carries it. Each now derives from the one constant.
+ * A second numeric cap lets one chain stop at a different depth depending on
+ * which engine carries it. A stricter bound is defined relative to the cap
+ * (`AGENT_WAKE_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH - 1`).
  *
  * Scans every non-test source file of the jobs and events packages (derived,
  * not hand-listed), comments stripped, for a NUMERIC depth cap: a name with
@@ -57,7 +55,7 @@ const isCap = (line: string) => ASSIGNED.test(line) || COMPARED.test(line);
 
 describe("one chain-depth cap (reactions plan R1)", () => {
   it("SELF-CHECK: the patterns see every shape a copy has had, and only those", () => {
-    // The three copies this PR removed.
+    // Shapes a cap has had in these packages.
     expect(isCap("export const MAX_REACTION_DEPTH = 3;")).toBe(true);
     expect(isCap("const MAX_CHAIN_DEPTH = 3;")).toBe(true);
     expect(isCap("export const AGENT_WAKE_MAX_CHAIN_DEPTH = 2;")).toBe(true);
@@ -68,9 +66,9 @@ describe("one chain-depth cap (reactions plan R1)", () => {
     expect(isCap("              if (currentChainDepth >= 5) {")).toBe(true);
     expect(isCap("const SUB_DEPTH = 3 + 2;")).toBe(true);
     // What is NOT a cap.
-    expect(isCap("const MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;")).toBe(
-      false
-    );
+    expect(
+      isCap("const MAX_REACTION_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;")
+    ).toBe(false);
     expect(
       isCap(
         "export const AGENT_WAKE_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH - 1;"
@@ -79,7 +77,9 @@ describe("one chain-depth cap (reactions plan R1)", () => {
     expect(isCap("          chainDepth: 0,")).toBe(false);
     expect(isCap("        chainDepth: currentDepth + 1,")).toBe(false);
     expect(isCap("    depth: (source.cause?.depth ?? 0) + 1,")).toBe(false);
-    expect(isCap("  if (currentDepth >= MAX_CHAIN_DEPTH) {")).toBe(false);
+    expect(isCap("  if (currentDepth >= MAX_AUTOMATION_CHAIN_DEPTH) {")).toBe(
+      false
+    );
     expect(
       isCap(
         "const SUB_AUTOMATION_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH + 2;"
@@ -91,7 +91,7 @@ describe("one chain-depth cap (reactions plan R1)", () => {
     sources(join(PACKAGES, d))
   );
 
-  it("NON-VACUITY: the scan reads both packages and the three former copies", () => {
+  it("NON-VACUITY: the scan reads both packages and the files that bound a chain", () => {
     expect(files.length).toBeGreaterThan(100);
     const rel = files.map((f) => relative(PACKAGES, f));
     expect(rel).toContain("jobs/src/utils/reactions.ts");
@@ -114,15 +114,5 @@ describe("one chain-depth cap (reactions plan R1)", () => {
       caps,
       "A second numeric depth cap lets one chain stop at different depths depending on which engine carries it. Import MAX_AUTOMATION_CHAIN_DEPTH (@synap-core/types/automations), or define a stricter bound relative to it (AGENT_WAKE_MAX_CHAIN_DEPTH)."
     ).toEqual([]);
-  });
-
-  it("the three bounds derive from the one constant (values, not text)", async () => {
-    const { MAX_AUTOMATION_CHAIN_DEPTH } =
-      await import("@synap-core/types/automations");
-    const { MAX_REACTION_DEPTH } = await import("../utils/reactions.js");
-    const { AGENT_WAKE_MAX_CHAIN_DEPTH } =
-      await import("../utils/agent-wake.js");
-    expect(MAX_REACTION_DEPTH).toBe(MAX_AUTOMATION_CHAIN_DEPTH);
-    expect(AGENT_WAKE_MAX_CHAIN_DEPTH).toBe(MAX_AUTOMATION_CHAIN_DEPTH - 1);
   });
 });

@@ -5,10 +5,6 @@
  * the wire it keeps its older names, declared ONCE as `AutomationChainCause`
  * beside it and read as a cause through `causeOfAutomationChain`.
  *
- * Before: the automation chain (`automationRunId, automationId, chainDepth,
- * rootRunId, chainAutomationIds`) was declared inline eleven times across
- * types, events, jobs and api, each a free-standing copy a change could miss.
- *
  * Scans every non-test source file of every package and app folder (derived,
  * not hand-listed), comments stripped, for a TYPE that declares `chainDepth`
  * (`chainDepth: number`, `chainDepth?: number`) and expects exactly the cause

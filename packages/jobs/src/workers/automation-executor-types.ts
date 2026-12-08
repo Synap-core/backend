@@ -11,9 +11,8 @@ export interface ExecutionPayload {
   automationId: string;
   workspaceId: string;
   /**
-   * The run's chain: the ONE cause record's wire form, every link named,
-   * plus what rides along with the run (none of it read by the depth or
-   * cycle guard).
+   * The run's chain, every link named, plus what rides along with the run
+   * (none of it read by the depth or cycle guard).
    */
   automationContext: Required<AutomationChainCause> & {
     /**

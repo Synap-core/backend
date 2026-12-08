@@ -351,8 +351,7 @@ export const FACET_SOURCE_ENUM = z.enum(PROPOSAL_SOURCES).optional();
  * Automation chain-tracking context, mirroring `SideEffectPayload["automationContext"]`.
  * Accepted as an optional input field on the facet doors so an automation-triggered
  * facet write threads its chainDepth into the cycle guard instead of restarting at 0.
- * It validates the ONE cause record's wire form (`AutomationChainCause`), pinned
- * both ways at compile time below.
+ * Pinned to `AutomationChainCause` both ways at compile time below.
  */
 export const AUTOMATION_CONTEXT_INPUT = z
   .object({

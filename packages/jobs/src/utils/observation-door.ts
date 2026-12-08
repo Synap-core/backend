@@ -29,10 +29,7 @@ export interface AutomationObservation {
   ownerId: string;
   /** The automation's own workspace — never a value read from the config. */
   workspaceId: string;
-  /**
-   * The recording run's chain (the ONE cause record's wire form), so the
-   * trigger hop's cycle guard sees it.
-   */
+  /** The recording run's chain, so the trigger hop's cycle guard sees it. */
   automationContext: AutomationChainCause & {
     /** The authoring agent, null for a person's own. */
     actorAgentUserId?: string | null;

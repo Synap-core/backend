@@ -12,7 +12,6 @@
 // (`packages/database/src/wire-parity/`). Nothing here imports the database.
 import type { AutomationNodeBase, OutputNodeDef } from "./flow.js";
 import type { AutomationRun } from "./rows.js";
-import type { AutomationChainCause } from "../lifecycle/index.js";
 
 export type {
   Automation,
@@ -91,14 +90,7 @@ export interface CreateAutomationInput {
   source?: "user" | "ai" | "intelligence" | "system" | "agent";
 }
 
-// ── Execution context (chain tracking) ──────────────────────────────────────
-
-/**
- * Metadata injected into events emitted by automation execution: the ONE
- * cause record (`TransitionCause`) under its wire names. Kept as an alias of
- * {@link AutomationChainCause}; declare nothing new here.
- */
-export type AutomationExecutionContext = AutomationChainCause;
+// ── Chain depth ─────────────────────────────────────────────────────────────
 
 /**
  * THE chain-depth cap: how many caused links deep a chain may go, whatever

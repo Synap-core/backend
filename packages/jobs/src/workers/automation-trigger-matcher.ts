@@ -4,10 +4,10 @@
  * Matches incoming events against active automation triggers.
  * Creates automation_runs when a match is found and enqueues execution.
  *
- * Circular trigger prevention (the chain is read as the ONE cause record,
- * `TransitionCause`, through `causeOfAutomationChain`):
- * 1. Events carry automationContext (the cause record's wire form)
- * 2. If its depth >= MAX_CHAIN_DEPTH, skip all matching
+ * Circular trigger prevention (the chain is read as a `TransitionCause`
+ * through `causeOfAutomationChain`):
+ * 1. Events carry automationContext
+ * 2. If its depth >= MAX_AUTOMATION_CHAIN_DEPTH, skip all matching
  * 3. If the automation ID is already in its self-cycle list, skip
  * 4. If no automationContext, the depth starts at 0 (user-originated event)
  */
@@ -79,9 +79,6 @@ export function composedIntoPlaybookWhere(playbookId: string) {
     drizzleSql`${playbookAutomations.role} is distinct from ${STARTER_AUTOMATION_ROLE}`
   );
 }
-
-/** THE chain-depth cap (`MAX_AUTOMATION_CHAIN_DEPTH`), shared with the reactions engine. */
-const MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;
 
 /**
  * MIRROR of `FOCUS_SESSION_CLOSED_EVENT_TYPE`, whose SSOT is
@@ -269,7 +266,6 @@ interface TriggerMatchPayload {
    */
   workspaceId: string | null;
   data?: Record<string, unknown>;
-  /** The chain this event belongs to: the cause record's wire form. */
   automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the matcher resolves the
@@ -1335,7 +1331,7 @@ export async function handleAutomationTriggerMatch(job: {
   // ── F2 depth floor across the agent boundary ───────────────────────────
   // An agent's Hub writes carry the focus session (sessionId) but NO
   // automationContext, so a cron→agent→write→automation chain would reset to
-  // depth 0 and could loop unbounded — the MAX_CHAIN_DEPTH guard is blind across
+  // depth 0 and could loop unbounded — the depth cap is blind across
   // the agent boundary. When the event has a session and no explicit context,
   // re-derive the chain context stamped on that session at A2AI-trigger time
   // (executePlaybookRun) so the depth + cycle guards see the TRUE chain.
@@ -1346,13 +1342,13 @@ export async function handleAutomationTriggerMatch(job: {
   }
 
   // ── Chain depth check ──────────────────────────────────────────────────
-  // The chain read as THE cause record (reactions plan R1): its depth, its
-  // root run (`chainId`) and its self-cycle list.
+  // The chain read as a cause: its depth, its root run (`chainId`) and its
+  // self-cycle list.
   const cause = effectiveContext
     ? causeOfAutomationChain(effectiveContext)
     : null;
   const currentDepth = cause?.depth ?? 0;
-  if (currentDepth >= MAX_CHAIN_DEPTH) {
+  if (currentDepth >= MAX_AUTOMATION_CHAIN_DEPTH) {
     logger.warn(
       {
         eventType,

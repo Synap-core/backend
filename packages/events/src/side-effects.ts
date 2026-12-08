@@ -32,10 +32,7 @@ export interface SideEffectPayload {
   /** Pass null for workspace-less (hydration / pod-wide) operations. */
   workspaceId?: string | null;
   data?: Record<string, unknown>;
-  /**
-   * Automation chain tracking — prevents circular triggers. The ONE cause
-   * record under its wire names (`causeOfAutomationChain` reads it as one).
-   */
+  /** Automation chain tracking — prevents circular triggers */
   automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the automation-trigger
