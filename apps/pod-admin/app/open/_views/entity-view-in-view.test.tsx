@@ -489,9 +489,13 @@ describe("the record's header (page grammar §5, §7)", () => {
     valueType: "string",
     constraints: { enum: ["open", "fixing", "closed"] },
   };
+  // The object's own header (the receiver card's shell has one too).
+  const start = (html: string) =>
+    html.lastIndexOf("<header", html.indexOf("data-header-title"));
   const header = (html: string) =>
-    html.slice(html.indexOf("<header"), html.indexOf("</header>"));
-  const after = (html: string) => html.slice(html.indexOf("</header>"));
+    html.slice(start(html), html.indexOf("</header>", start(html)));
+  const after = (html: string) =>
+    html.slice(html.indexOf("</header>", start(html)));
   const needsYou = nextStepOf(
     { kind: "entity", id: ids.TASK },
     { action: "answer", reason: "owed_slot" },

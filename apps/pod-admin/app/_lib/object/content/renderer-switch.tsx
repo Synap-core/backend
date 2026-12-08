@@ -25,7 +25,7 @@
  * while the look is not the default.
  */
 
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Button,
@@ -128,7 +128,7 @@ export function RendererSwitchView({
   };
   if (placement === "menu") {
     const canSave = sw.overridden && sw.savable && !sw.sentForReview;
-    const own: ReactElement[] = sw.overridden
+    const own = sw.overridden
       ? [
           ...(sw.sentForReview
             ? [
