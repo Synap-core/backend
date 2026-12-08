@@ -4625,11 +4625,11 @@ CREATE TABLE IF NOT EXISTS "links" (
   "created_by"   text,
   "created_at"   timestamptz NOT NULL DEFAULT now()
 );
--- History (0491): a state, the release facts, a settle snapshot, a successor
+-- History (0495): a state, the release facts, a settle snapshot, a successor
 -- and when the link became true (schema/links.ts LINK_STATES).
 ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "state" text NOT NULL DEFAULT 'active'
   CONSTRAINT "links_state_check" CHECK ("state" IN ('active', 'released', 'voided'));
-ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz NOT NULL DEFAULT now();
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz DEFAULT now();
 ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "released_at" timestamptz;
 ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "released_by" text;
 ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "release_reason" text;
@@ -4643,10 +4643,7 @@ CREATE INDEX IF NOT EXISTS "idx_links_replaced_by"
 CREATE INDEX IF NOT EXISTS "idx_links_from" ON "links" ("from_type", "from_id");
 CREATE INDEX IF NOT EXISTS "idx_links_to"   ON "links" ("to_type", "to_id");
 CREATE INDEX IF NOT EXISTS "idx_links_type" ON "links" ("link_type");
--- FULL here on purpose, partial (`WHERE "state" = 'active'`) from 0491: on a
--- fresh pod 0244, 0301 and 0439 run after this file with a bare
--- `ON CONFLICT (cols)`, which cannot infer a partial index. 0491 runs after
--- them and makes it partial, on a fresh pod as on an old one.
+-- Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`.
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"
   ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");
 

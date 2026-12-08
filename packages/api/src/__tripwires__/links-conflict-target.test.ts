@@ -5,36 +5,38 @@ import { describe, expect, it } from "vitest";
 /**
  * TRIPWIRE — every idempotent insert into `links` names the ACTIVE predicate.
  *
- * Since 0491 the unique edge index `idx_links_unique_edge` is PARTIAL
- * (`WHERE state = 'active'`; plan "Links keep their history" W2 L1, D4).
- * Postgres infers a partial unique index as the conflict arbiter only when the
- * `ON CONFLICT` clause carries a predicate that implies the index's own. A
- * bare `ON CONFLICT (from_type, from_id, to_type, to_id, link_type)` fails
- * with "there is no unique or exclusion constraint matching the ON CONFLICT
- * specification" — on EVERY call, not only on a duplicate.
+ * The unique edge index becomes partial in L2; see `LINK_UNIQUE_EDGE_CONFLICT`
+ * (schema/links.ts) for why every edge conflict clause names the predicate
+ * from 0495 on.
  *
- * So:
  *   1. a Drizzle conflict target spelled from `links.` columns is refused
- *      outside `schema/links.ts`: use `LINK_UNIQUE_EDGE_CONFLICT`, which
- *      carries the predicate;
- *   2. a raw SQL `ON CONFLICT (from_type, …, link_type)` must be followed by
- *      `WHERE state = 'active'`.
+ *      outside `schema/links.ts`: use `LINK_UNIQUE_EDGE_CONFLICT`;
+ *   2. a raw SQL `ON CONFLICT (from_type, …, link_type)` in code must be
+ *      followed by `WHERE state = 'active'`;
+ *   3. so must one in a SQL migration, except 0244, 0301 and 0439, which run
+ *      against the full index (`EXEMPT_MIGRATIONS`). Every migration is
+ *      scanned, not only those numbered after 0495: a migration merged late
+ *      can carry a lower number and still run after the index is partial.
  *
- * The behaviour itself (bare clause fails, predicate clause is a no-op on a
- * duplicate) is proven on PGlite in
- * `packages/database/src/migrations-0491.pglite.test.ts`.
+ * The behaviour itself is proven on PGlite in
+ * `packages/database/src/migrations-0495.pglite.test.ts`.
  *
  * What this does NOT see: a target array built in a variable and passed by
- * name, a `links` table imported under another name, and SQL migrations
- * (0244, 0301 and 0439 keep their bare clause on purpose: they run before
- * 0491, against the full index; see the 0491 header). An untargeted
- * `onConflictDoNothing()` is fine and not scanned: it matches any constraint.
+ * name, a `links` table imported under another name, and SQL assembled from
+ * fragments. An untargeted `onConflictDoNothing()` / `ON CONFLICT DO NOTHING`
+ * is fine and not scanned: it matches any constraint.
  */
 const ROOTS = [
   join(__dirname, ".."),
   join(__dirname, "..", "..", "..", "database", "src"),
   join(__dirname, "..", "..", "..", "jobs", "src"),
 ];
+const MIGRATIONS = join(__dirname, "..", "..", "..", "database", "migrations");
+/**
+ * Migrations allowed a bare edge clause, by number: they predate the
+ * predicate, and run against the full index, on a fresh pod too.
+ */
+const EXEMPT_MIGRATIONS = ["0244", "0301", "0439"];
 /** Declares the shared clause, so it spells the columns once. */
 const DECLARATION = "schema/links.ts";
 
@@ -69,6 +71,30 @@ function offendersIn(src: string): string[] {
   return out;
 }
 
+/** SQL with its `--` comments blanked, so a header that quotes a clause is not code. */
+const stripSqlLineComments = (sql: string) => sql.replace(/--[^\n]*/g, "");
+
+function scanMigrations(): {
+  offenders: string[];
+  scanned: number;
+  exemptSeen: string[];
+} {
+  const offenders: string[] = [];
+  const exemptSeen: string[] = [];
+  let scanned = 0;
+  for (const name of readdirSync(MIGRATIONS).sort()) {
+    if (!/^\d{4}.*\.sql$/.test(name)) continue;
+    scanned++;
+    const found = offendersIn(
+      stripSqlLineComments(readFileSync(join(MIGRATIONS, name), "utf8"))
+    ).filter((o) => o.startsWith("sql@"));
+    if (found.length === 0) continue;
+    if (EXEMPT_MIGRATIONS.includes(name.slice(0, 4))) exemptSeen.push(name);
+    else for (const o of found) offenders.push(`${name} ${o}`);
+  }
+  return { offenders, scanned, exemptSeen };
+}
+
 function scan(): { offenders: string[]; scanned: number; sharedUses: number } {
   const offenders: string[] = [];
   let scanned = 0;
@@ -86,7 +112,7 @@ function scan(): { offenders: string[]; scanned: number; sharedUses: number } {
   return { offenders, scanned, sharedUses };
 }
 
-describe("tripwire: inserts into links name the partial unique edge's predicate", () => {
+describe("tripwire: inserts into links name the active predicate", () => {
   it("self-check: the patterns see a hand target, a bare clause, and accept the predicate", () => {
     expect(
       offendersIn(`.onConflictDoNothing({
@@ -117,12 +143,33 @@ describe("tripwire: inserts into links name the partial unique edge's predicate"
   it("no hand-spelled links conflict target and no bare edge conflict clause", () => {
     const { offenders, scanned, sharedUses } = scan();
     // Non-vacuity: the walk saw the codebase, and the shared clause is in use
-    // at the conflict sites converted in 0491 (nine on 8 Dec 2026).
+    // at the conflict sites converted in 0495 (one per converted site).
     expect(scanned).toBeGreaterThan(500);
     expect(sharedUses).toBeGreaterThanOrEqual(9);
     expect(
       offenders,
       "links conflict target without the active predicate"
+    ).toEqual([]);
+  });
+
+  it("no SQL migration adds a bare edge conflict clause (0244, 0301, 0439 exempt)", () => {
+    // Self-check: a header comment quoting the clause is not code; the same
+    // clause as a statement is an offender.
+    const clause = `ON CONFLICT (from_type, from_id, to_type, to_id, link_type) DO NOTHING`;
+    expect(
+      offendersIn(stripSqlLineComments(`-- ${clause}\nSELECT 1;`))
+    ).toEqual([]);
+    expect(
+      offendersIn(stripSqlLineComments(`SELECT 1 ${clause};`))
+    ).toHaveLength(1);
+    const { offenders, scanned, exemptSeen } = scanMigrations();
+    // Non-vacuity: the directory is the real one, and the scan still sees the
+    // three bare clauses it exempts (a scan that sees nothing exempts nothing).
+    expect(scanned).toBeGreaterThan(400);
+    expect(exemptSeen.map((n) => n.slice(0, 4))).toEqual(EXEMPT_MIGRATIONS);
+    expect(
+      offenders,
+      "migration with an edge ON CONFLICT and no WHERE state = 'active'"
     ).toEqual([]);
   });
 });
