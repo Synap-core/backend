@@ -32345,25 +32345,6 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
-/**
- * `projects.adminList` — every project on the pod, as a CARD reads it
- * (founder, 6 Dec 2026, decision 8ec6b558: pod admin's "app store" grid of
- * Projects; each card shows what the project is and what it is linked to).
- *
- * `projects.list` returns only the caller's own projects; this is the pod-wide
- * twin for a pod admin (checked by `podAdminProcedure`), with no membership
- * floor. tRPC only: the Hub has no admin twin for projects (its admin reads
- * are pod-admin pages, which speak tRPC).
- *
- * Three independent queries, run together, whatever the number of projects
- * (read-performance: no N+1, no whole JSONB in a list):
- *   1. the projects with their main goal's name (a left join on the
- *      `main_goal_id` pointer, uuid to uuid);
- *   2. goal counts per project, grouped: total, and open = LIVE
- *      (`LIVE_PROJECT_TRACK_STATUSES`, the one live set);
- *   3. the spaces each project USES (`project --uses--> workspace` links,
- *      the one project↔space usage edge), oldest link first, as `get` does.
- */
 export interface AdminProjectRef {
 	id: string;
 	name: string;
@@ -61252,6 +61233,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: ProjectAutomation[];
 			};
 		}>;
+		cards: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminProjectCard[];
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				colorSlot?: number | null | undefined;
@@ -71102,6 +71088,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					role: string;
 				}[];
 			}[];
+		}>;
+		overview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminSpaceOverview[];
 		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
