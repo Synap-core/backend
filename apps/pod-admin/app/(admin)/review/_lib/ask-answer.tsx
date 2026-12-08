@@ -55,7 +55,9 @@ import {
   ArrowUpRight,
   Bot,
   Check,
+  ChevronRight,
   FileUp,
+  TriangleAlert,
   MessageSquare,
   Plug,
   StickyNote,
@@ -89,7 +91,7 @@ import {
   usePlacedExit,
 } from "../../../../lib/exit-link";
 import { kindIcon } from "../../../_lib/object/kind-icon";
-import { toneTextClass } from "../../../_lib/tone";
+import { toneMarkClass, toneTextClass } from "../../../_lib/tone";
 import { chipColor } from "../../../apps/_lib/app-view";
 import { ErrorNote } from "../../../_lib/copy-button";
 import { ResourceRowSkeleton } from "../../components/resource-row";
@@ -108,6 +110,7 @@ import {
   type AnswerCall,
   type AskControlView,
   type AskSlot,
+  type ChooseOptionView,
   type FormDraft,
   type FormFieldView,
   type LookedAtItem,
@@ -400,6 +403,13 @@ export function AskAnswer({
         view.control.mode === "provide" && view.control.kind === "secret"
           ? "secret"
           : "ask"
+      }
+      // One recommendation's way out reads as a deferral; the sheet is the same.
+      label={
+        view.control.mode === "choose" &&
+        view.control.presentation === "recommendation"
+          ? ASK_COPY.notNow
+          : undefined
       }
       isDisabled={busy || staleness === "changed"}
       onPress={() => setRefusing(true)}
@@ -1219,12 +1229,186 @@ function NoteField({
   );
 }
 
-function ChooseControl({
+/**
+ * An option's caution: a warning glyph AND its words, so the mark never rests
+ * on colour alone.
+ */
+function CautionMark({ text }: { text: string }) {
+  return (
+    <span
+      data-ask-caution=""
+      className={`inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ring-1 ring-inset ${toneMarkClass("warning")}`}
+    >
+      <TriangleAlert
+        className="h-3 w-3 shrink-0"
+        strokeWidth={1.75}
+        aria-hidden
+      />
+      <span className="truncate">{text}</span>
+    </span>
+  );
+}
+
+/** Under an option's button: the recommended mark, its consequence, its caution. */
+function OptionFacts({ option }: { option: ChooseOptionView }) {
+  if (!option.recommended && !option.description && !option.caution) {
+    return null;
+  }
+  return (
+    <p className="flex flex-wrap items-center gap-1.5 px-0.5 text-[12px] leading-snug text-foreground/70">
+      {option.recommended && <RecommendedChip />}
+      {option.description && (
+        <span className="text-pretty">{option.description}</span>
+      )}
+      {option.caution && <CautionMark text={option.caution} />}
+    </p>
+  );
+}
+
+function ChooseControl(
+  props: ControlsProps & {
+    control: Extract<AskControlView, { mode: "choose" }>;
+  }
+) {
+  return props.control.presentation === "recommendation" ? (
+    <RecommendationChoose {...props} />
+  ) : (
+    <ChooseList {...props} />
+  );
+}
+
+/**
+ * A choose drawn as ONE recommendation (`presentation: "recommendation"`): the
+ * recommended option leads as the one primary action, its consequence and
+ * caution under it; every other option folds under one disclosure, each its
+ * own secondary action. Refuse ("Not now") stays where every card has it. A
+ * native disclosure: keyboard-operable, and it opens without motion.
+ */
+function RecommendationChoose({
   control,
   busy,
   pending,
   onAnswer,
 }: ControlsProps & {
+  control: Extract<AskControlView, { mode: "choose" }>;
+}) {
+  const rt = useT(REQUEST_CATALOGS);
+  const [note, setNote] = useState("");
+  const [other, setOther] = useState("");
+  const [picked, setPicked] = useState<string | null>(null);
+  const lead = control.options.find((o) => o.key === control.initialKey);
+  // `presentation` is only set with one recommended option; never guess one.
+  if (!lead) {
+    return (
+      <ChooseList
+        control={control}
+        busy={busy}
+        pending={pending}
+        onAnswer={onAnswer}
+      />
+    );
+  }
+  const others = control.options.filter((o) => o !== lead);
+  const folded = others.length + (control.allowOther ? 1 : 0);
+  const send = (key: string) => {
+    setPicked(key);
+    onAnswer(
+      key === OTHER_KEY
+        ? { type: "choose", key, other }
+        : { type: "choose", key, note }
+    );
+  };
+  return (
+    <div className="flex flex-col gap-3" data-ask-presentation="recommendation">
+      <NoteField value={note} onChange={setNote} busy={busy} />
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <div>
+          <Button
+            color="primary"
+            className="h-auto min-h-10 max-w-full whitespace-normal py-2 text-left"
+            startContent={
+              !(pending && picked === lead.key) && (
+                <Check className="h-4 w-4 shrink-0" aria-hidden />
+              )
+            }
+            isLoading={pending && picked === lead.key}
+            isDisabled={busy}
+            onPress={() => send(lead.key)}
+            data-ask-lead=""
+          >
+            {lead.label}
+          </Button>
+        </div>
+        <OptionFacts option={lead} />
+      </div>
+      {folded > 0 && (
+        <details
+          data-ask-fold=""
+          className="group rounded-md ring-1 ring-inset ring-foreground/[0.08]"
+        >
+          <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-md px-3 text-[12.5px] font-medium text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="h-3.5 w-3.5 shrink-0 group-open:rotate-90"
+              strokeWidth={1.75}
+              aria-hidden
+            />
+            {ASK_COPY.otherOptions(folded)}
+          </summary>
+          <div className="flex flex-col gap-3 px-3 pb-3 pt-1">
+            {others.map((o) => (
+              <div key={o.key} className="flex min-w-0 flex-col gap-1.5">
+                <div>
+                  <Button
+                    size="sm"
+                    variant="bordered"
+                    className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
+                    isLoading={pending && picked === o.key}
+                    isDisabled={busy}
+                    onPress={() => send(o.key)}
+                  >
+                    {o.label}
+                  </Button>
+                </div>
+                <OptionFacts option={o} />
+              </div>
+            ))}
+            {control.allowOther && (
+              <div className="flex flex-col gap-2">
+                <Textarea
+                  size="sm"
+                  minRows={1}
+                  label={rt("ask.ownAnswer")}
+                  value={other}
+                  onValueChange={setOther}
+                  isDisabled={busy}
+                />
+                <div>
+                  <Button
+                    size="sm"
+                    variant="bordered"
+                    className="min-h-8"
+                    isLoading={pending && picked === OTHER_KEY}
+                    isDisabled={busy || other.trim().length === 0}
+                    onPress={() => send(OTHER_KEY)}
+                  >
+                    {rt("ask.messageSend")}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function ChooseList({
+  control,
+  busy,
+  pending,
+  onAnswer,
+}: Pick<ControlsProps, "busy" | "pending" | "onAnswer"> & {
   control: Extract<AskControlView, { mode: "choose" }>;
 }) {
   const rt = useT(REQUEST_CATALOGS);
@@ -1255,6 +1439,7 @@ function ChooseControl({
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-[13px] text-foreground">{o.label}</span>
               {o.recommended && <RecommendedChip />}
+              {o.caution && <CautionMark text={o.caution} />}
             </span>
           </Radio>
         ))}

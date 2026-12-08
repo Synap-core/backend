@@ -486,11 +486,12 @@ describe("opened on the entity: its fields with the change, the one bar", () => 
     return changes([p], { open: true });
   };
 
-  it("draws the entity's change in place of its body, in the proposed frame", () => {
+  it("draws the entity's change in place of its body, inside its own view (no request frame)", () => {
     const html = render(open());
     expect(text(html)).not.toContain(BODY);
     expect(html).toContain(`data-proposed-change="${ids.OLD}"`);
-    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(html).toContain('data-change-in-view="entity"');
+    expect(html).not.toContain("data-proposed-frame");
     expect(text(html)).toContain("OWNER-AS-ASKED");
     // No door back to the object the reader is on, no Advanced.
     expect(html).not.toContain("data-updated-object");
@@ -516,13 +517,15 @@ describe("opened on the entity: its fields with the change, the one bar", () => 
   });
 });
 
-describe("opened on the document: the whole document, the change in place", () => {
+describe("opened on the document: the whole document, the change inside its view", () => {
   it("draws the live document with the edit marked, and the bar", () => {
     const p = documentEdit(ids.OLD);
     state.proposals[ids.OLD] = p;
     const html = render(changes([p], { open: true }));
     expect(text(html)).not.toContain(BODY);
-    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(html).toContain('data-change-in-view="document"');
+    expect(html).not.toContain("data-proposed-frame");
+    const frame = html.slice(html.indexOf("data-change-view"));
     expect(frame).toContain("data-document-inline");
     expect(frame).toMatch(/<del[^>]*>.*email/);
     expect(frame).toMatch(/<ins[^>]*>.*Members/);

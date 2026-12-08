@@ -70,6 +70,9 @@ describe("the Display page's one toolbar row and flat lists", () => {
     const frame = FILES.find((f) => f.rel === FRAME)!.text;
     expect(frame.match(/<FilterRow\b/g)).toHaveLength(1);
     expect(frame.match(/<ListSearch\b/g)).toHaveLength(1);
+    // The side panel is narrow: its chips wrap, none scrolls out of sight
+    // (dogfood 7 Dec 2026: "Drawn or not" sat cut off past the panel's edge).
+    expect(frame).toMatch(/<FilterRow\s[^>]*\bwrap\b/);
   });
 
   it("puts every filter chip in the row's slot", () => {

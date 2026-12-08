@@ -1,9 +1,10 @@
 /**
  * A project's console page (plan d6587451, wave 3): `/open/project/<id>`
  * lands a pod admin here (`openRedirect`), it is a pod-admin page like the
- * space page, and it opens on the project's map: the bundle's `space-map`
- * cell anchored to the project (so its reads take the project lens), with
- * the link's `?layer=` focus.
+ * space page. It opens on the project's Home (wave eb60e1fd lane H: what is
+ * bound, else the invitation to make one), and its map is the next tab: the
+ * bundle's `space-map` cell anchored to the project (so its reads take the
+ * project lens), with the link's `?layer=` focus.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,11 @@ describe("the project page", () => {
     expect(routeAccess(to!)).toBe("admin");
   });
 
-  it("opens on the project's map, focused by ?layer=", () => {
+  it("opens on its Home, the project's map a tab away, focused by ?layer=", () => {
+    expect(page).toContain("<ScopeHome scope={homeScope} />");
+    expect(page.indexOf('key: "home"')).toBeLessThan(
+      page.indexOf('key: "map"')
+    );
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "project", id: project\.id \}\}/
     );

@@ -3665,6 +3665,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -4216,6 +4221,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -5181,6 +5191,11 @@
                 "items": { "type": "object" }
               },
               "allowOther": { "type": "boolean" },
+              "presentation": {
+                "description": "choose: 'recommendation' leads with the one recommended option",
+                "type": "string",
+                "enum": ["recommendation"]
+              },
               "form": {
                 "description": "form: {fields:[{key,label,type}], title?, note?}",
                 "type": "object"
@@ -6313,7 +6328,15 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["profile", "capability", "playbook", "view"]
+                "enum": [
+                  "profile",
+                  "capability",
+                  "playbook",
+                  "view",
+                  "automation",
+                  "run",
+                  "home"
+                ]
               },
               "id": { "type": "string" },
               "slug": { "type": "string" }
@@ -7153,6 +7176,11 @@
                             "items": { "type": "object" }
                           },
                           "allowOther": { "type": "boolean" },
+                          "presentation": {
+                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "type": "string",
+                            "enum": ["recommendation"]
+                          },
                           "form": {
                             "description": "form: {fields:[{key,label,type}], title?, note?}",
                             "type": "object"
@@ -7387,6 +7415,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -7795,6 +7828,11 @@
                             "items": { "type": "object" }
                           },
                           "allowOther": { "type": "boolean" },
+                          "presentation": {
+                            "description": "choose: 'recommendation' leads with the one recommended option",
+                            "type": "string",
+                            "enum": ["recommendation"]
+                          },
                           "form": {
                             "description": "form: {fields:[{key,label,type}], title?, note?}",
                             "type": "object"
@@ -8078,6 +8116,11 @@
                       "items": { "type": "object" }
                     },
                     "allowOther": { "type": "boolean" },
+                    "presentation": {
+                      "description": "choose: 'recommendation' leads with the one recommended option",
+                      "type": "string",
+                      "enum": ["recommendation"]
+                    },
                     "form": {
                       "description": "form: {fields:[{key,label,type}], title?, note?}",
                       "type": "object"
@@ -12956,6 +12999,11 @@
                 "items": { "type": "object" }
               },
               "allowOther": { "type": "boolean" },
+              "presentation": {
+                "description": "choose: 'recommendation' leads with the one recommended option",
+                "type": "string",
+                "enum": ["recommendation"]
+              },
               "form": {
                 "description": "form: {fields:[{key,label,type}], title?, note?}",
                 "type": "object"

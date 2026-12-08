@@ -142,6 +142,7 @@ import {
   formatGraceLeft,
   usePresenceGrace,
 } from "../../presence/use-presence-grace";
+import { RenderedObject } from "../content/rendered-object";
 import type { ObjectFrame } from "./object-frame";
 
 export function CapabilityObject({
@@ -728,18 +729,36 @@ export function CapabilityObject({
           )}
           {verbsBody}
         </section>
-        {addOns.length > 0 && (
-          <AddOnsSection
-            base={card?.name ?? cap.name}
-            rows={addOns}
-            onOpen={(href) => router.push(href)}
-          />
-        )}
         {takeBack.modal}
-        <ToolRuns
-          tool={{ capabilityId: id }}
-          flows={capabilityFlows(composition?.members ?? [])}
-          actionLabel={actionLabelFor(card?.verbs ?? [])}
+        {/* What it extends and what it ran: drawn by the capability's own
+            page cell when one answers (its page-set's detail page, else the
+            bundle's `defaults.capability`), else here. Its acts above stay
+            the host's. */}
+        <RenderedObject
+          subject={{
+            kind: "engine",
+            objectKind: "capability",
+            slot: "detail",
+            objectId: id,
+          }}
+          workspaceId={workspaceId}
+          title={card?.name ?? cap.name}
+          fallback={
+            <>
+              {addOns.length > 0 && (
+                <AddOnsSection
+                  base={card?.name ?? cap.name}
+                  rows={addOns}
+                  onOpen={(href) => router.push(href)}
+                />
+              )}
+              <ToolRuns
+                tool={{ capabilityId: id }}
+                flows={capabilityFlows(composition?.members ?? [])}
+                actionLabel={actionLabelFor(card?.verbs ?? [])}
+              />
+            </>
+          }
         />
       </>
     ),

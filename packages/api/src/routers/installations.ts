@@ -262,6 +262,14 @@ export const installationsRouter = router({
         settingsProblem = err.message;
       }
       const placement = describePlacement(key, manifest, null);
+      // Where a location may point (the person's computers, their system,
+      // online state and last-known folders with free space): read only
+      // when a setting needs it, a location or a size bound by free space.
+      const { needsLocationTargets, locationTargetsFor } =
+        await import("../services/installations/locations.js");
+      const locationTargets = needsLocationTargets(settings)
+        ? await locationTargetsFor(computers)
+        : null;
       return {
         capabilityKey: key,
         name: blocks.name,
@@ -273,6 +281,8 @@ export const installationsRouter = router({
         computers: computerChoices(computers, manifest),
         settings,
         settingsProblem,
+        /** The computers a location may name, with free space; null when no setting needs them. */
+        locationTargets,
         consent: installConsentFor(key, manifest),
         /** Send it back with `request`: what the person read is what installs. */
         definitionDigest: definitionDigestOf(manifest),

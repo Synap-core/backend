@@ -243,13 +243,25 @@ const LOCAL: Verdict = {
 };
 const NOT_COPIED: Verdict = { kind: "down", label: "Not copied", sentence: "" };
 
-function cadenceWords(minutes: number | null | undefined): string | null {
+/**
+ * How often, as a person says it. The ledger's cadence is a measured gap
+ * (an hourly loop plus the run's own minutes reads 67): an exact hour or day
+ * is said as is, anything else "about", to the nearest hour from 45 minutes
+ * up (live 7 Dec 2026: "Copied every 67 minutes").
+ */
+export function cadenceWords(
+  minutes: number | null | undefined
+): string | null {
   if (!minutes || minutes <= 0) return null;
   if (minutes % 1440 === 0)
     return minutes === 1440 ? "every day" : `every ${minutes / 1440} days`;
   if (minutes % 60 === 0)
     return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
-  return `every ${minutes} minutes`;
+  if (minutes >= 45) {
+    const hours = Math.round(minutes / 60);
+    return hours === 1 ? "about every hour" : `about every ${hours} hours`;
+  }
+  return `about every ${minutes} minutes`;
 }
 
 /**
