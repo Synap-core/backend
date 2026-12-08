@@ -542,6 +542,25 @@ describe("a Home write is authorized on the scope it changes, not the caller's o
     expect(await homeOf("project", P_VIEW)).toEqual([]);
   });
 
+  it("a project's cell Home lives in the project's own space (it used to be refused: 'this project has none')", async () => {
+    await setProfileRenderer({
+      userId: ALICE,
+      workspaceId: W,
+      profileSlug: "project",
+      subjectId: P,
+      slot: "detail",
+      ref: { kind: "cell", cellKey: HOME_CELL, props: {} },
+      scope: "workspace",
+    });
+    const rows = (
+      await q<{ to_type: string; workspace_id: string }>(
+        `select l.to_type, ci.workspace_id from links l join cell_instances ci on ci.id::text = l.to_id where l.from_type='project' and l.from_id=$1 and l.link_type='attaches' and l.metadata->>'slot'='detail'`,
+        [P]
+      )
+    ).rows;
+    expect(rows).toEqual([{ to_type: "cell_instance", workspace_id: W }]);
+  });
+
   it("an editor of the space itself still sets its Home", async () => {
     await setProfileRenderer({
       userId: BOB,

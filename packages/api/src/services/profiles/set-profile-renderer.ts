@@ -232,35 +232,30 @@ export function isHomeBindingTarget(input: {
 /** A home write: the ref becomes the scope's Home through `setScopeHome`. */
 async function writeHomeThroughOneDoor(input: {
   anchor: { kind: "workspace" | "project"; id: string };
+  /** The space the Home lives in: the space itself, or the project's own. */
+  homeSpaceId: string | null;
   ref: RendererRef | null;
   userId: string;
   sourceProposalId: string | null;
   agentUserId: string | null;
 }): Promise<void> {
   const { ref } = input;
-  const r = ref as (RendererRef & Record<string, unknown>) | null;
   let choice: ScopeHomeChoice;
-  if (r === null) {
+  if (ref === null) {
     choice = null;
-  } else if (r.kind === "cell" && typeof r.cellKey === "string" && r.cellKey) {
-    choice = {
-      kind: "cell",
-      cellKey: r.cellKey,
-      ...(r.props && typeof r.props === "object"
-        ? { props: r.props as Record<string, unknown> }
-        : {}),
-    };
-  } else if (r.kind === "view" && typeof r.viewId === "string" && r.viewId) {
+  } else if (ref.kind === "cell") {
+    choice = { kind: "cell", cellKey: ref.cellKey, props: ref.props };
+  } else if (ref.kind === "view") {
     choice = {
       kind: "view",
-      viewId: r.viewId,
-      ...(typeof r.title === "string" && r.title ? { title: r.title } : {}),
+      viewId: ref.viewId,
+      ...(ref.title ? { title: ref.title } : {}),
     };
   } else {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
-        "A Home is a view, a document or a cell. A website start page is set with synap_set_start_page (url).",
+        "A Home set here is a view or a cell. A website start page is set with synap_set_start_page (url).",
     });
   }
   const { setScopeHome } = await import("../surfaces/scope-home.js");
@@ -269,15 +264,23 @@ async function writeHomeThroughOneDoor(input: {
       anchor: input.anchor,
       choice,
       userId: input.userId,
-      workspaceId: input.anchor.kind === "workspace" ? input.anchor.id : null,
+      workspaceId: input.homeSpaceId,
       agentUserId: input.agentUserId,
       proposalId: input.sourceProposalId,
     });
   } catch (err) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: err instanceof Error ? err.message : String(err),
-    });
+    // Only the caller's own mistake is a bad request: a cell Home for a
+    // project with no space. Anything else (a database failure) stays what
+    // it is, never reported as the caller's fault.
+    if (
+      choice?.kind === "cell" &&
+      !input.homeSpaceId &&
+      err instanceof Error &&
+      !(err instanceof TRPCError)
+    ) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+    }
+    throw err;
   }
 }
 
@@ -373,16 +376,24 @@ export async function setProfileRenderer(
     // `workspaceId` the call carried. The check above floors the caller's
     // context; without this one an editor of W1 who can only SEE W2 replaced
     // W2's Home (review of wave eb60e1fd, 8 Dec 2026).
+    let homeSpaceId: string | null;
     if (profileSlug === "workspace") {
       await assertMayBindRenderer({
         userId,
         scope: "workspace",
         workspaceId: subjectId as string,
       });
+      homeSpaceId = subjectId as string;
     } else {
-      await assertMayBindProjectRenderer(userId, subjectId);
+      // A project's Home lives in the project's own space (a cell Home
+      // needs one), never the caller's context.
+      ({ workspaceId: homeSpaceId } = await assertMayBindProjectRenderer(
+        userId,
+        subjectId
+      ));
     }
     await writeHomeThroughOneDoor({
+      homeSpaceId,
       anchor: {
         kind: profileSlug as "workspace" | "project",
         id: subjectId as string,
