@@ -29835,6 +29835,18 @@ export type RendererHostModulesRead = {
 	notModified: false;
 	setSha256: string;
 };
+/** One module of the set, by name and the sha256 its install recorded. */
+export interface RendererHostModuleManifestEntry {
+	module: string;
+	sha256: string;
+}
+/** The active set without any source: what a host needs to ask for each module by its sha. */
+export interface RendererHostModuleManifest {
+	setSha256: string;
+	kitExports: string[];
+	/** EVERY module of the set, kit layers included, by module name. */
+	modules: RendererHostModuleManifestEntry[];
+}
 /** A column→property routing decision for ONE CSV header. Mirrors the IS plan's
  *  `ColumnMappingProposal` but only the fields ingestion needs. */
 export interface CsvColumnPlan {
@@ -63243,6 +63255,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: RendererHostModuleManifest;
+		}>;
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				knownSetSha256?: string | undefined;

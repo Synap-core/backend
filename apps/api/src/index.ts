@@ -1137,6 +1137,17 @@ app.post(
   }
 );
 
+// Renderer host modules at sha-addressed, immutable URLs (decision a2e3315c):
+// pod admin reads `renderers.hostModuleManifest`, then each module here, and
+// the browser keeps each one across page loads. Same principals as the
+// `renderers.hostModules` query (see routers/renderer-modules.ts).
+import { createRendererModulesRouter } from "./routers/renderer-modules.js";
+import { rendererModulesDeps } from "./routers/renderer-modules-deps.js";
+app.route(
+  "/api/renderers/modules",
+  createRendererModulesRouter(rendererModulesDeps)
+);
+
 // AI Providers — public model discovery for the synap CLI (keys never returned)
 import { providersRouter } from "./routers/providers.js";
 app.route("/api/hub/providers", providersRouter);

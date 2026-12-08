@@ -159,6 +159,9 @@ describe("mayPersistQueryKey: never a secret or a security read", () => {
     expect(mayPersistQueryKey(layers)).toBe(false);
     const known = key("renderers.hostModules", { knownSetSha256: "a" });
     expect(mayPersistQueryKey(known)).toBe(false);
+    // Its manifest (decision a2e3315c): a restored copy of a replaced set
+    // would point every frame at modules the pod no longer has.
+    expect(mayPersistQueryKey(key("renderers.hostModuleManifest"))).toBe(false);
     // The bundle's status is small and asked again on every mount: kept.
     expect(mayPersistQueryKey(key("renderers.status"))).toBe(true);
   });
@@ -196,9 +199,9 @@ describe("mayPersistQueryKey: never a secret or a security read", () => {
     };
     walk(root);
     // Non-vacuous: the scan reads the app's query calls, and still finds the
-    // bundle's code read (twice in use-host-modules.ts: the set and its layers).
+    // bundle's manifest read (use-host-modules.ts).
     expect(scanned).toBeGreaterThan(100);
-    expect(once).toContain("renderers.hostModules");
+    expect(once).toContain("renderers.hostModuleManifest");
     // Self-check of the call reader on a literal sample.
     expect(
       /staleTime:\s*Infinity\b/.test(

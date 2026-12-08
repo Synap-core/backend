@@ -7,8 +7,8 @@ import {
 
 // The frames read the console's client only inside an effect (never on a
 // static render); the hook just has to exist. A module cell reads the pod's
-// renderer bundle (`renderers.hostModules`): none installed unless a test
-// says so.
+// renderer bundle (`renderers.hostModuleManifest`, then each module by its
+// sha, decision a2e3315c): none installed unless a test says so.
 const { bundle, answered } = vi.hoisted(() => ({
   bundle: {
     answer: { error: { data: { code: "NOT_FOUND" } } } as {
@@ -35,7 +35,7 @@ vi.mock("../../../../lib/trpc", () => ({
     // The frame's context (contract v3): none to wear here.
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
-      hostModules: answered(() => bundle.answer),
+      hostModuleManifest: answered(() => bundle.answer),
       status: answered(() => ({ data: bundle.status })),
     },
     profiles: { getEffectiveRenderers: answered(() => ({})) },
@@ -44,6 +44,7 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import MarkdownView from "./markdown-view";
+import { installHostModulesForTest } from "./host-modules-fixture";
 import { MAX_FRAMED_ENTITY_CARDS } from "./embed-view";
 import { EmbedHostContext } from "./embed-context";
 import {
@@ -147,20 +148,15 @@ describe("a `frame` row that opens with <title> runs as a page", () => {
 });
 
 describe("a React cell runs in the module frame on the pod's bundle", () => {
-  it("with the bundle installed, it runs in the module frame, never the page frame", () => {
+  it("with the bundle installed, it runs in the module frame, never the page frame", async () => {
     bundle.answer = {
-      data: {
-        notModified: false,
-        setSha256: "s1",
-        modules: {
-          react: "r",
-          reactDom: "rd",
-          reactDomClient: "rdc",
-          jsxRuntime: "jsx",
-          tokensCss: ":root{}",
-        },
-        kitExports: [],
-      },
+      data: await installHostModulesForTest({
+        react: "r",
+        reactDom: "rd",
+        reactDomClient: "rdc",
+        jsxRuntime: "jsx",
+        tokensCss: ":root{}",
+      }),
     };
     try {
       const out = draw(
@@ -534,20 +530,15 @@ describe("a body runs at most MAX_FRAMED_ENTITY_CARDS entity cards in a frame", 
     );
   }
 
-  it("the first entity card runs in the frame; the others are their identity card", () => {
+  it("the first entity card runs in the frame; the others are their identity card", async () => {
     bundle.answer = {
-      data: {
-        notModified: false,
-        setSha256: "s1",
-        modules: {
-          react: "r",
-          reactDom: "rd",
-          reactDomClient: "rdc",
-          jsxRuntime: "jsx",
-          tokensCss: ":root{}",
-        },
-        kitExports: [],
-      },
+      data: await installHostModulesForTest({
+        react: "r",
+        reactDom: "rd",
+        reactDomClient: "rdc",
+        jsxRuntime: "jsx",
+        tokensCss: ":root{}",
+      }),
     };
     bundle.status = {
       bundle: {
