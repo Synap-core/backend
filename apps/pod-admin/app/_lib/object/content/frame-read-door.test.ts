@@ -25,7 +25,7 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import { createPageFrameHost } from "./html-frame";
-import type { FrameSurface } from "./frame-read-door";
+import { readThroughFrameDoor, type FrameSurface } from "./frame-read-door";
 import type { BridgeClient } from "./html-bridge-reads";
 
 const DOC = "11111111-1111-4111-8111-111111111111";
@@ -145,5 +145,56 @@ describe("a page frame reads through THE frame read door", () => {
     expect(h.posted).toEqual([
       { type: "synap:query:result", id: "q1", error: CELL_FRAME_NO_READS },
     ]);
+  });
+});
+
+describe("the host's project filter rides the door for a cell in a space only", () => {
+  const WS = "22222222-2222-4222-8222-222222222222";
+  const PROJECT = "33333333-3333-4333-8333-333333333333";
+  const door = async (
+    surface: FrameSurface,
+    lens: Parameters<typeof readThroughFrameDoor>[4]
+  ) => {
+    const seen: unknown[] = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: unknown) => {
+            seen.push(input);
+            return { items: [] };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    await readThroughFrameDoor(client, surface, "entities.list", {}, lens);
+    return seen[0] as Record<string, unknown>;
+  };
+
+  it("a cell sends projectFilter beside its space", async () => {
+    const sent = await door(
+      { kind: "cell", typeKey: "cell:x:y" },
+      { workspaceId: WS, projectFilter: PROJECT }
+    );
+    expect(sent).toMatchObject({ workspaceId: WS, projectFilter: PROJECT });
+    expect(sent).not.toHaveProperty("projectId");
+  });
+
+  it("never with a project lens, never for a page, never without one", async () => {
+    const both = await door(
+      { kind: "cell", typeKey: "cell:x:y" },
+      { workspaceId: WS, projectId: PROJECT, projectFilter: PROJECT }
+    );
+    expect(both).toMatchObject({ projectId: PROJECT });
+    expect(both).not.toHaveProperty("projectFilter");
+    const page = await door(
+      { kind: "document", id: DOC },
+      { workspaceId: WS, projectFilter: PROJECT }
+    );
+    expect(page).not.toHaveProperty("projectFilter");
+    const none = await door(
+      { kind: "cell", typeKey: "cell:x:y" },
+      { workspaceId: WS }
+    );
+    expect(none).not.toHaveProperty("projectFilter");
   });
 });

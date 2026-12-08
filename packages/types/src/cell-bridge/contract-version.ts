@@ -80,5 +80,10 @@
  *  17  the pod's maps: `kinds.map`, `data.map` (`kind`, `limit`, `offset`)
  *      and `engine.map`, lean networks a graph cell draws (`graph-maps.ts`:
  *      `kindsMapAnswer`, `dataMapAnswer`, `engineMapAnswer`)
+ *  18  the host's PROJECT FILTER (`projectFilter` on the frame read door,
+ *      beside `workspaceId`, distinct from the project lens `projectId`):
+ *      "this space, only what is filed in this project". How each op answers
+ *      under it is `CELL_BRIDGE_PROJECT_FILTER_OPS` (filters, unaffected or
+ *      refused), which the shape holds from 18.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 17;
+export const CELL_BRIDGE_CONTRACT_VERSION = 18;

@@ -66056,6 +66056,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				projectFilter?: string | null | undefined;
 				projectId?: string | null | undefined;
 				surface: {
 					kind: "cell";

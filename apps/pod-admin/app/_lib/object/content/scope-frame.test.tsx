@@ -207,6 +207,26 @@ describe("a project reads with the project lens", () => {
     }
   });
 
+  it("a space frame carries the host's project FILTER; a project frame never does", () => {
+    const ctx = ready(projectContext());
+    expect(
+      frameLensFor({ kind: "workspace", id: SPACE }, SPACE, ctx, "p-1")
+    ).toEqual({ workspaceId: SPACE, projectId: null, projectFilter: "p-1" });
+    // No filter, no key (a read without it is the whole-space read).
+    expect(frameLensFor({ kind: "workspace", id: SPACE }, SPACE, ctx)).toEqual({
+      workspaceId: SPACE,
+      projectId: null,
+    });
+    // A frame in no space has nothing to narrow.
+    expect(
+      frameLensFor({ kind: "workspace", id: SPACE }, null, ctx, "p-1")
+    ).toEqual({ workspaceId: null, projectId: null });
+    // A project frame reads with the project lens: the filter is not sent with it.
+    expect(
+      frameLensFor({ kind: "project", id: PROJECT }, null, ctx, "p-1")
+    ).toEqual({ workspaceId: SPACE, projectId: PROJECT });
+  });
+
   it("every read of the frame goes to the door with the project", async () => {
     const calls: unknown[] = [];
     const client = {

@@ -13,6 +13,7 @@ import {
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
@@ -59,6 +60,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   15: "0a62a64b8f30a2730867155f73b48897a0a85552f84ed10703e4b27b39e357c6",
   16: "53567ec9649b54c555825de1c5cf5fe51759d18b1354b60e6af4731ad15f3c1f",
   17: "5dd3ca8d681943d1932ddd4b42fa72293b68f5429fb7d932c7222c80c8a542d8",
+  18: "6cad8f27b96c6479f13111350b3ca8203f194befeffc9503ccd55ef79a845647",
 };
 
 describe("the frame contract's version", () => {
@@ -81,6 +83,7 @@ describe("the frame contract's version", () => {
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
           maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
+          projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
           enginePages: ENGINE_PAGE_DEFAULT_SLOTS,
         })
       )
@@ -120,5 +123,29 @@ describe("the frame contract's version", () => {
       "delete",
       "move",
     ]);
+  });
+
+  it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(18);
+    // One entry per read op, no more, no fewer.
+    expect(Object.keys(CELL_BRIDGE_PROJECT_FILTER_OPS).sort()).toEqual(
+      Object.keys(CELL_BRIDGE_READ_OPS).sort()
+    );
+    const narrowed = Object.entries(CELL_BRIDGE_PROJECT_FILTER_OPS)
+      .filter(([, mode]) => mode === "filters")
+      .map(([op]) => op);
+    // Only an op the pod PROVES intersects the space and the project.
+    expect(narrowed.sort()).toEqual(["entities.list", "lifecycle.board"]);
+    // An op that answers a set of records for the whole space never passes
+    // as the project's: attention, flow, sessions and the homes are refused.
+    for (const op of [
+      "flow.of",
+      "attention.needsYou",
+      "attention.count",
+      "sessions.list",
+      "lifecycle.home",
+    ] as const) {
+      expect(CELL_BRIDGE_PROJECT_FILTER_OPS[op]).toBe("refused");
+    }
   });
 });
