@@ -66,6 +66,7 @@ import {
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { playbookScheduleOf } from "@synap-core/types/workers";
 import { listEnabledWorkers } from "../playbooks/workers.js";
+import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
 import { readSpaceContractShared } from "./space-start-read.js";
 import { CONTRACT_LIST_CAP, type SpaceContract } from "./space-contract.js";
 import {
@@ -157,7 +158,7 @@ export function spaceHealthSources(
           // slots, and each stage's slots in stage order (never the stages'
           // other fields).
           expectedOutputs: playbooks.expectedOutputs,
-          stageOutputs: drizzleSql<unknown>`(select coalesce(jsonb_agg(jsonb_build_object('expectedOutputs', st.value -> 'expectedOutputs') order by st.ordinality), '[]'::jsonb) from jsonb_array_elements(case when jsonb_typeof(${playbooks.stages}) = 'array' then ${playbooks.stages} else '[]'::jsonb end) with ordinality as st(value, ordinality))`,
+          stageOutputs: playbookStageOutputSlotsSql(),
         })
         .from(playbooks)
         .where(spacePlaybooksWhere(access, workspaceId))

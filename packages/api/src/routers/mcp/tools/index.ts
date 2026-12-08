@@ -24,6 +24,7 @@ import { CAPTURE_TABLE_MAX_ROWS } from "../../../services/capture-agent/capture-
 import { SKILL_SCOPES } from "../../../services/capture-agent/capture-plan.js";
 import { ASK_DETAILS } from "../../../services/knowledge/synthesize.js";
 import { SESSION_KINDS } from "../../../services/focus-sessions/session-kind.js";
+import { HEALTH_CHECK_IDS } from "../../../services/space-contract/space-health.js";
 import {
   WORK_GRAPH_DEFAULT_WINDOW_HOURS,
   WORK_GRAPH_MAX_WINDOW_HOURS,
@@ -6431,7 +6432,7 @@ export function toolDefinitions() {
         key: z
           .string()
           .describe(
-            "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck)."
+            `The finding key from synap_diagnose, or a check id (${HEALTH_CHECK_IDS.join(", ")}).`
           ),
         reason: z
           .string()

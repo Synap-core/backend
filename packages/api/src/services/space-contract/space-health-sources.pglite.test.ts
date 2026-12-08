@@ -148,7 +148,7 @@ async function runOf(o: {
         WS,
         o.status ?? "closed",
         o.playbookId,
-        o.status && o.status !== "closed" ? null : closedAt.toISOString(),
+        o.status === "active" ? null : closedAt.toISOString(),
       ]
     )
   ).rows[0]!.id;
@@ -372,6 +372,13 @@ beforeAll(async () => {
     user: BOB,
     made: [{ profileId: OTHER_KIND }],
   });
+  // A failed run ended, but it is not a closed run.
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 0.2,
+    status: "failed",
+    made: [{ profileId: OTHER_KIND }],
+  });
   // A run still open is not a closed run.
   await runOf({
     playbookId: COLLECT,
@@ -439,7 +446,7 @@ describe("readSpaceHealth on a seeded space", () => {
     const hl = await readSpaceHealth(reader, WS);
     const c = hl.checks.find((x) => x.id === "produced-vs-declared")!;
     // `other` (declared on a stage) was made only by a 6th run, a deleted
-    // record, another person's run and an open run: none counts. `idea` was
+    // record, another person's run, a failed run and an open run: none counts. `idea` was
     // made and is declared by neither the playbook nor the space (`finding`).
     expect(c.findings.map((f) => [f.key, f.tier])).toEqual([
       [`produced-vs-declared:${COLLECT}:other`, "warn"],

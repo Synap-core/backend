@@ -111,6 +111,7 @@ export function normalizeHealthIgnore(input: {
 const SINGLE_FINDING_CHECKS: readonly string[] = [
   "playbook-budget",
   "always-on-skills",
+  "outputs-undeclared",
 ];
 
 /**
@@ -879,7 +880,8 @@ function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
     };
   const { rows, truncated: pbCapped } = i.playbooks.value;
   const out = i.outputs.value;
-  const days = `within ${OUTPUT_WINDOW_DAYS} days`;
+  // A closed run finished; a failed or cancelled one is not counted.
+  const days = `within ${OUTPUT_WINDOW_DAYS} days (failed and cancelled runs not counted)`;
   const notes: string[] = [];
   if (pbCapped)
     notes.push(

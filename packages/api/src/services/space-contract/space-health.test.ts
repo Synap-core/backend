@@ -14,6 +14,7 @@ import {
   assembleSpaceHealth,
   cadenceOf,
   fitSpaceHealth,
+  healthIgnoreKeyRefusal,
   refReadsRule,
   type HealthOutputsRead,
   type HealthPlaybook,
@@ -1196,5 +1197,22 @@ describe("10 outputs undeclared (decision D3, option A)", () => {
         OU
       ).status
     ).toBe("cannot_tell");
+  });
+});
+
+describe("an ignore names the new checks' keys the way they are built", () => {
+  it("outputs-undeclared has ONE finding, keyed by the check id alone; produced-vs-declared keys carry a playbook and a kind", () => {
+    expect(healthIgnoreKeyRefusal("outputs-undeclared")).toBeNull();
+    // Accepted, it would sit unmatched forever: refused when it is recorded.
+    expect(healthIgnoreKeyRefusal("outputs-undeclared:x")).toContain(
+      "has one finding"
+    );
+    expect(healthIgnoreKeyRefusal("produced-vs-declared")).toBeNull();
+    expect(
+      healthIgnoreKeyRefusal("produced-vs-declared:pb-1:soiree")
+    ).toBeNull();
+    expect(healthIgnoreKeyRefusal("produced-vs-declared:")).toContain(
+      "names no finding"
+    );
   });
 });
