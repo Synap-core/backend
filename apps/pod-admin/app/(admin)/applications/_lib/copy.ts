@@ -30,6 +30,10 @@ export const en = {
   "made.site.unnamed": "Site",
   "made.site.notRecorded": "Site, not recorded yet",
   "made.reads": "Reads {kinds}",
+  "mine.title": "Made by you",
+  "mine.hint": "The apps and sites you made on this pod.",
+  "mine.empty":
+    "You haven’t made an app on this pod yet. An app made from a playbook, or a site from the Website Factory, shows here.",
   "offers.title": "Yours, not recorded yet",
   "offers.hint":
     "Apps you connected to your pod. If you made one, record it as yours: it then shows above, with what it reads.",
@@ -65,6 +69,10 @@ export const fr: Catalog<typeof en> = {
   "made.site.unnamed": "Site",
   "made.site.notRecorded": "Site, pas encore enregistré",
   "made.reads": "Lit {kinds}",
+  "mine.title": "Faites par vous",
+  "mine.hint": "Les apps et les sites que vous avez faits sur ce pod.",
+  "mine.empty":
+    "Vous n’avez pas encore fait d’app sur ce pod. Une app faite à partir d’un playbook, ou un site de la Website Factory, apparaît ici.",
   "offers.title": "À vous, pas encore enregistrées",
   "offers.hint":
     "Les apps que vous avez connectées à votre pod. Si vous en avez fait une, enregistrez-la comme la vôtre : elle apparaît alors au-dessus, avec ce qu’elle lit.",

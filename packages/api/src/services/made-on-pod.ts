@@ -143,15 +143,15 @@ function text(value: unknown): string | null {
 /** One stored app entity as a row (pure). `viewerUserId` decides `mine`. */
 export function toMadeAppRow(
   row: {
-  id: string;
-  userId: string | null;
-  title: string | null;
-  workspaceId: string | null;
-  status: string | null;
-  statusCategory: string | null;
-  properties: unknown;
-  updatedAt: Date;
-},
+    id: string;
+    userId: string | null;
+    title: string | null;
+    workspaceId: string | null;
+    status: string | null;
+    statusCategory: string | null;
+    properties: unknown;
+    updatedAt: Date;
+  },
   viewerUserId: string | null = null
 ): MadeAppRow {
   const p = (row.properties ?? {}) as Record<string, unknown>;
@@ -295,6 +295,32 @@ function hostOf(value: string | null | undefined): string | null {
 }
 
 /**
+ * The app's own name (pure): the sign-in door names a pod app
+ * "Name (host)" (the host as `new URL().host`, `www.` kept) and, on a name
+ * collision, "Name (host) — clientId". The host is the address, not the name.
+ */
+export function appNameWithoutHost(
+  raw: string,
+  address: string | null
+): string {
+  let name = raw.trim();
+  const origin = originOf(address);
+  if (!origin) return name;
+  const hosts = new Set([new URL(origin).host, hostOf(origin) ?? ""]);
+  const dash = name.lastIndexOf(" — ");
+  for (const h of hosts) {
+    if (!h) continue;
+    const suffix = ` (${h})`;
+    // "Name (host) — clientId": drop the collision tail first.
+    if (dash > 0 && name.slice(0, dash).endsWith(suffix))
+      name = name.slice(0, dash);
+    if (name.endsWith(suffix) && name.length > suffix.length)
+      return name.slice(0, -suffix.length).trim();
+  }
+  return name;
+}
+
+/**
  * One owned `apps` row as an offer (pure). A pod app is reached at the origin
  * of its client document; a key app at its first sign-in address, if any.
  * The sign-in door names a pod app "Name (host)": the host is the address,
@@ -311,13 +337,7 @@ export function toClaimableApp(app: {
   const address = podApp
     ? originOf(app.oauthClientId)
     : originOf(app.redirectUris?.[0] ?? null);
-  const host = hostOf(address);
-  const suffix = host ? ` (${host})` : null;
-  const trimmed = app.name.trim();
-  const name =
-    suffix && trimmed.endsWith(suffix) && trimmed.length > suffix.length
-      ? trimmed.slice(0, -suffix.length).trim()
-      : trimmed;
+  const name = appNameWithoutHost(app.name, address);
   const properties: Record<string, unknown> = {
     appType: "private-app" satisfies AppType,
     appStatus: systemLifecycleKeyIn("appStatus", "done"),
@@ -332,23 +352,34 @@ export function toClaimableApp(app: {
   };
 }
 
+/** A record title as compared with an offer's name. */
+function nameKey(value: string | null | undefined): string {
+  return (value ?? "").trim().toLowerCase();
+}
+
 /**
- * The reader's own live connections that no app record of theirs names by
- * host (pure). Two connections to one host (a sign-in made twice) are one
- * offer.
+ * The reader's own live connections that no app record of theirs names
+ * (pure): by host when the connection has an address, else by name (the
+ * record "Record it as yours" writes carries the offer's name as its title, so
+ * a recorded address-less app leaves the list and is never recorded twice).
+ * Two connections to one host (a sign-in made twice) are one offer.
  */
 export function claimableApps(
   owned: readonly ClaimableAppRow[],
-  recordAddresses: readonly (string | null)[]
+  records: readonly { address: string | null; title: string | null }[]
 ): ClaimableAppRow[] {
   const recorded = new Set(
-    recordAddresses.map(hostOf).filter((h): h is string => h !== null)
+    records.map((r) => hostOf(r.address)).filter((h): h is string => h !== null)
+  );
+  const recordedNames = new Set(
+    records.map((r) => nameKey(r.title)).filter((n) => n !== "")
   );
   const seen = new Set<string>();
   const out: ClaimableAppRow[] = [];
   for (const app of owned) {
     const host = hostOf(app.address);
     if (host && recorded.has(host)) continue;
+    if (!host && recordedNames.has(nameKey(app.name))) continue;
     const key = host ?? `app:${app.publicId}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -384,7 +415,10 @@ async function readClaimable(
       .limit(MADE_ON_POD_LIMIT),
     db
       .select({
-        address: drizzleSql<string | null>`${entities.properties} ->> 'address'`,
+        address: drizzleSql<
+          string | null
+        >`${entities.properties} ->> 'address'`,
+        title: entities.title,
       })
       .from(entities)
       .where(
@@ -395,10 +429,7 @@ async function readClaimable(
         )
       ),
   ]);
-  return claimableApps(
-    owned.map(toClaimableApp),
-    records.map((r) => r.address)
-  );
+  return claimableApps(owned.map(toClaimableApp), records);
 }
 
 async function section<T>(

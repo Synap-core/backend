@@ -13,6 +13,7 @@
 import { Button, addToast } from "@heroui/react";
 import { AppWindow, Globe } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import { readableError } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import {
@@ -55,7 +56,9 @@ export function MadeOnPodSection({
       />
     );
   } else if (model.cards.length === 0 && model.failed.length === 0) {
-    body = <ResourceRowEmpty message={t("made.empty")} />;
+    body = (
+      <ResourceRowEmpty message={t(onlyMine ? "mine.empty" : "made.empty")} />
+    );
   } else {
     body = (
       <>
@@ -93,8 +96,8 @@ export function MadeOnPodSection({
 
   return (
     <SectionCard
-      title={t("made.title")}
-      hint={t("made.hint")}
+      title={t(onlyMine ? "mine.title" : "made.title")}
+      hint={t(onlyMine ? "mine.hint" : "made.hint")}
       // A partly failed read is not a count of everything made.
       count={model && model.failed.length === 0 ? model.cards.length : null}
     >
@@ -135,7 +138,7 @@ function ClaimOffers({
     onError: (err) =>
       addToast({
         title: t("offers.recordFailed"),
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       }),
   });
