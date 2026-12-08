@@ -5,8 +5,13 @@
  *  (A) `proposals.groups` reads its provenance (the filing keys' computers)
  *      beside the needs-you classification, so the decisions half asks the
  *      open-PR fact without waiting for it;
- *  (B) the owed half reads its page's names beside the open-PR read (a
- *      shared one waits for the decisions half), not after it;
+ *  (B) retired (decision a93a7086, 8 Dec 2026): the owed half read its
+ *      page's names beside the open-PR read. Its NUMBER is now counted in
+ *      SQL (`countNeedsYouOwed`), which needs the open-PR fact first, and
+ *      its page needs the count's headline to pick its rows, so the names
+ *      are read after the PR fact: a true count over the overlap (two
+ *      reads in sequence on this read). The PR fact is still read once,
+ *      by the count, and the page reuses it: (C);
  *  (C) the answer is the same: one PR-state read, the fact on the owed row
  *      and the cluster row, the asker named; a failed open-PR read still
  *      fails the read, never "no open PR".
@@ -15,7 +20,7 @@
  * the wait times out and the overlap is recorded false.
  *
  * Negative control: with the reads back in sequence (proposals.ts,
- * owed-outputs.ts, proposal-needs-you.ts), (A) and (B) go red; (C) stays
+ * owed-outputs.ts, proposal-needs-you.ts), (A) goes red; (C) stays
  * green (the answer never changed).
  */
 
@@ -31,11 +36,8 @@ const h = vi.hoisted(() => ({
   reads: [] as string[][],
   fail: false,
   open: new Set<string>(),
-  namesAsked: 0,
   /** Per key-computer read: had the PR-state read started meanwhile? */
   keyReadOverlapped: [] as boolean[],
-  /** Per PR-state read: were the owed names asked meanwhile? */
-  prReadOverlapped: [] as boolean[],
   until: async (pred: () => boolean, ms = 1500): Promise<boolean> => {
     const end = Date.now() + ms;
     while (!pred()) {
@@ -59,7 +61,6 @@ vi.mock("../services/status/status-facts.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   readOpenWorkUnits: async (_reader: unknown, sessionIds: string[]) => {
     h.reads.push([...sessionIds]);
-    h.prReadOverlapped.push(await h.until(() => h.namesAsked > 0));
     if (h.fail) throw new Error("PR state read timed out");
     return new Map(
       sessionIds
@@ -89,7 +90,6 @@ vi.mock("../services/machine-roster.js", async (orig) => ({
 vi.mock("../services/tracks/track-participant-store.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   participantDisplayNames: async (ids: Iterable<string>) => {
-    h.namesAsked += 1;
     return new Map([...ids].map((id) => [id, "Ada"]));
   },
 }));
@@ -200,9 +200,7 @@ beforeEach(() => {
   h.reads = [];
   h.fail = false;
   h.open = new Set([S]);
-  h.namesAsked = 0;
   h.keyReadOverlapped = [];
-  h.prReadOverlapped = [];
 });
 
 const allRows = async () => {
@@ -214,11 +212,6 @@ describe("signals.needsYou runs its independent reads together", () => {
   it("(A) proposals.groups asks the open-PR fact while its provenance read is in flight", async () => {
     await allRows();
     expect(h.keyReadOverlapped[0]).toBe(true);
-  });
-
-  it("(B) the owed half reads its names while the open-PR read is in flight", async () => {
-    await allRows();
-    expect(h.prReadOverlapped).toEqual([true]);
   });
 
   it("(C) the answer is unchanged: one PR-state read, the fact on both rows, the asker named", async () => {
