@@ -1,0 +1,231 @@
+/**
+ * Unanswered requests END (founder-validated plan W5, 7 Dec 2026; reports
+ * b429e0 "the queue grows with no aging" and bf70fc). Before, an ordinary
+ * pending request never aged: 209 were pending on 4 Dec, the oldest from
+ * 2 Nov.
+ *
+ * SEAM: the REAL 6-hourly expiry pass (`expireLapsedProposals`, the one job
+ * that already retires lapsed requests) and its REAL SQL on PGlite; only the
+ * room post, the bell rows and the blob store are stubbed. Each row rules a
+ * wrong rule out:
+ *  - a record update filed 20 days ago, untouched: EXPIRED with the end
+ *    reason `lapsed`, nobody named, and one line in its job's room (rules out
+ *    "never ages" and "ends silently");
+ *  - a message to send outside filed 20 days ago: EXPIRED too (it never
+ *    goes to Review later, but it does end);
+ *  - the same update filed 13 days ago: kept (rules out a shorter clock);
+ *  - filed 20 days ago but set aside until 5 days ago, or until tomorrow:
+ *    kept (rules out "from filing only": a Later restarts the clock);
+ *  - filed 20 days ago but revised 2 days ago: kept (a revision is a touch);
+ *  - a stage gate, an access request and a merge question filed 20 days
+ *    ago: kept (rules out "every pending row": a gate waits for its answer,
+ *    access and merge keep their own rules);
+ *  - an approved row of 20 days: untouched (rules out "any status").
+ */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  roomLines: [] as Array<{ sessionId: string; content: string; key: string }>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    // Its own scan, its own suite (#1081).
+    expireOrphanedStageGates: async () => [],
+  };
+});
+vi.mock("../../utils/store-entity-source-blob.js", () => ({
+  discardProposalSourceBlob: vi.fn(async () => undefined),
+}));
+vi.mock("../../notifications/mark-proposal-notifications-actioned.js", () => ({
+  markProposalNotificationsActioned: vi.fn(),
+}));
+vi.mock("../playbooks/stage-child.js", () => ({
+  roomLine: vi.fn(
+    async (session: { id: string }, content: string, key: string) => {
+      h.roomLines.push({ sessionId: session.id, content, key });
+      return "message-1";
+    }
+  ),
+}));
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import {
+  expireLapsedProposals,
+  unansweredRoomLine,
+} from "./expire-lapsed-proposals.js";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const isArray = t.endsWith("[]");
+    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    const type = isArray && !base.endsWith("[]") ? `${base}[]` : base;
+    const pk = c.primary ? " primary key" : "";
+    const def =
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : c.name === "revision_history"
+          ? " default '[]'"
+          : "";
+    return `"${c.name}" ${type}${pk}${def}`;
+  });
+  return `create table "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const NOW = new Date("2026-12-07T12:00:00.000Z");
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
+const OWNER = randomUUID();
+const AGENT = randomUUID();
+const SESSION = randomUUID();
+const CHANNEL = randomUUID();
+
+async function request(opts: {
+  filedDaysAgo: number;
+  proposalType?: string;
+  targetType?: string;
+  status?: string;
+  revisedDaysAgo?: number;
+}): Promise<string> {
+  const id = randomUUID();
+  const revisions =
+    opts.revisedDaysAgo === undefined
+      ? []
+      : [{ at: daysAgo(opts.revisedDaysAgo).toISOString(), by: OWNER }];
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+       created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
+     values ($1, $2, $3, $4, 'target-1', '{}'::jsonb, $5, $5, $6, $7, $8::jsonb, $9)`,
+    [
+      id,
+      opts.status ?? "pending",
+      opts.proposalType ?? "update",
+      opts.targetType ?? "entity",
+      AGENT,
+      OWNER,
+      SESSION,
+      JSON.stringify(revisions),
+      daysAgo(opts.filedDaysAgo),
+    ]
+  );
+  return id;
+}
+
+async function setAside(id: string, until: Date): Promise<void> {
+  await q(
+    `insert into proposal_snoozes (proposal_id, user_id, snoozed_until) values ($1, $2, $3)`,
+    [id, OWNER, until]
+  );
+}
+
+const rowOf = async (id: string) =>
+  (
+    await q<{
+      status: string;
+      data: { ended?: { reason: string; by: string } };
+    }>(`select status, data from proposals where id = $1`, [id])
+  ).rows[0]!;
+
+beforeAll(async () => {
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'o@x.test', 'human')`,
+    [OWNER]
+  );
+  await q(
+    `insert into focus_sessions (id, user_id, goal, status, channel_id) values ($1, $2, 'Draft the follow-ups', 'active', $3)`,
+    [SESSION, OWNER, CHANNEL]
+  );
+}, 120_000);
+
+describe("unanswered requests end after 14 days (plan W5)", () => {
+  it("the expiry pass ends the untouched ones, keeps every other, and tells the job's room", async () => {
+    const old = await request({ filedDaysAgo: 20 });
+    const send = await request({
+      filedDaysAgo: 20,
+      proposalType: "messaging.external.send",
+      targetType: "channel",
+    });
+    const fresh = await request({ filedDaysAgo: 13 });
+    const backFromLater = await request({ filedDaysAgo: 20 });
+    await setAside(backFromLater, daysAgo(5));
+    const stillLater = await request({ filedDaysAgo: 20 });
+    await setAside(stillLater, new Date(NOW.getTime() + 86_400_000));
+    const revised = await request({ filedDaysAgo: 20, revisedDaysAgo: 2 });
+    const gate = await request({
+      filedDaysAgo: 20,
+      proposalType: "playbook.stage_gate",
+      targetType: "focus_session",
+    });
+    const access = await request({
+      filedDaysAgo: 20,
+      proposalType: "join",
+      targetType: "workspace",
+    });
+    const merge = await request({ filedDaysAgo: 20, proposalType: "merge" });
+    const decided = await request({ filedDaysAgo: 20, status: "approved" });
+
+    const result = await expireLapsedProposals(NOW);
+
+    for (const id of [old, send]) {
+      const row = await rowOf(id);
+      expect(row.status, id).toBe("expired");
+      expect(row.data.ended).toMatchObject({ reason: "lapsed", by: "system" });
+    }
+    for (const id of [
+      fresh,
+      backFromLater,
+      stillLater,
+      revised,
+      gate,
+      access,
+      merge,
+    ]) {
+      expect((await rowOf(id)).status, id).toBe("pending");
+    }
+    expect((await rowOf(decided)).status).toBe("approved");
+    expect(result.expired).toBeGreaterThanOrEqual(2);
+
+    // Never silently: ONE line in the room of the job it was filed in.
+    expect(h.roomLines).toEqual([
+      {
+        sessionId: SESSION,
+        content: unansweredRoomLine(2),
+        key: `unanswered-requests:${SESSION}:2026-12-07`,
+      },
+    ]);
+    expect(unansweredRoomLine(2)).toBe(
+      "2 requests filed here ended: nobody decided them in 14 days. File again if you still need them."
+    );
+    expect(unansweredRoomLine(1)).toBe(
+      "1 request filed here ended: nobody decided it in 14 days. File again if you still need it."
+    );
+  });
+});

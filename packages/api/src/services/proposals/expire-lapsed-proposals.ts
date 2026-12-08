@@ -20,12 +20,20 @@
  * keeps paying for.
  */
 
-import { isSessionBoundDraft } from "@synap-core/types/proposals/fate";
+import {
+  GATE_PROPOSAL_TYPES,
+  UNANSWERED_REQUEST_ENDS_AFTER_DAYS,
+  UNANSWERED_REQUEST_ENDS_AFTER_MS,
+  agesOutUnanswered,
+  isSessionBoundDraft,
+} from "@synap-core/types/proposals/fate";
 import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
+import { formatMessage } from "@synap-core/types/i18n";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import {
   db,
   proposals,
+  proposalSnoozes,
   focusSessions,
   users,
   ProposalStatus,
@@ -36,6 +44,7 @@ import {
   isNotNull,
   like,
   lt,
+  notInArray,
   transitionProposal,
   expireOrphanedStageGates,
   UNDECIDED_PROPOSAL_STATUSES,
@@ -50,6 +59,7 @@ import {
   CAPABILITY_RUN_PROPOSAL_TYPE,
   CLASS_LIFETIME_HOURS,
   capabilityRunVerbId,
+  classifyProposal,
   proposalLifetimeHours,
 } from "./proposal-class.js";
 
@@ -401,6 +411,212 @@ export async function expireFailedRowsOfEndedSessions(
   return moved;
 }
 
+/**
+ * UNANSWERED REQUESTS END (founder-validated plan W5, 7 Dec 2026; agent
+ * reports b429e0 "the queue grows with no aging", bf70fc). Every rule above
+ * retires a request whose MOMENT passed; an ordinary pending request (a
+ * record, a document, a message to send outside) never aged, so the queue
+ * only grew (209 pending on 4 Dec, the oldest from 2 Nov). Now a pending
+ * request that ages out ({@link agesOutUnanswered}: object work, never a
+ * gate) and that nobody decided, set aside or revised for
+ * {@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days is EXPIRED, with the end
+ * reason this sweep already writes (`lapsed`: "Nobody decided it in time. Ask
+ * again if you still need it."), never silently: `list_proposals` and every
+ * history say so, and the job it was filed in gets one line in its room
+ * ({@link unansweredRoomLine}).
+ */
+
+/** What the decision reads of one pending request: no payload, three keys. */
+export interface UnansweredCandidate {
+  id: string;
+  proposalType: string;
+  targetType: string;
+  createdAt: Date | string;
+  /** A capability run's `data.verbId` (its class reads it), else null. */
+  verbId?: string | null;
+  /** The newest revision's time (`revision_history[-1].at`): someone acted on it. */
+  lastRevisedAt?: Date | string | null;
+  /**
+   * The latest time any reader set it aside until (`proposal_snoozes`): it
+   * came back to them then, so its clock restarts there; one in the future
+   * keeps it.
+   */
+  lastSetAsideUntil?: Date | string | null;
+}
+
+function timeMs(at: Date | string | null | undefined): number | null {
+  if (at == null) return null;
+  const t = at instanceof Date ? at.getTime() : Date.parse(at);
+  return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * Which candidates ended unanswered — pure. Its clock starts at the LAST
+ * touch: filing, a revision, or the end of a Later. An unreadable filing time
+ * starts no clock (fails toward keeping), and the limit is strict: a request
+ * exactly at it is still answerable.
+ *
+ * "Opened" is not a touch: the pod records no opening of a request
+ * (`user_entity_state` holds entities, views and inbox items only).
+ */
+export function selectUnansweredIds(
+  candidates: readonly UnansweredCandidate[],
+  now: Date
+): string[] {
+  const out: string[] = [];
+  for (const p of candidates) {
+    const proposalClass = classifyProposal(
+      p.proposalType,
+      p.targetType,
+      p.verbId ?? null
+    );
+    if (!agesOutUnanswered({ proposalClass, proposalType: p.proposalType }))
+      continue;
+    const filed = timeMs(p.createdAt);
+    if (filed === null) continue;
+    const touched = Math.max(
+      filed,
+      timeMs(p.lastRevisedAt) ?? filed,
+      timeMs(p.lastSetAsideUntil) ?? filed
+    );
+    if (now.getTime() - touched > UNANSWERED_REQUEST_ENDS_AFTER_MS)
+      out.push(p.id);
+  }
+  return out;
+}
+
+/** The newest Later on a request, as SQL (any reader's). */
+const lastSetAsideUntilSql = drizzleSql<
+  Date | string | null
+>`(SELECT max(${proposalSnoozes.snoozedUntil}) FROM ${proposalSnoozes} WHERE ${proposalSnoozes.proposalId} = ${proposals.id})`;
+
+/**
+ * The line its job's room gets: what ended, why, and what to do. A pod
+ * notice (role system); the filing AI reads it in its room, the person sees
+ * it there too.
+ */
+export function unansweredRoomLine(count: number): string {
+  return formatMessage(
+    "{n, plural, one {# request filed here} other {# requests filed here}} ended: nobody decided {n, plural, one {it} other {them}} in {days} days. File again if you still need {n, plural, one {it} other {them}}.",
+    { n: count, days: UNANSWERED_REQUEST_ENDS_AFTER_DAYS },
+    "en"
+  );
+}
+
+/** One room line per job whose requests just ended. Best-effort: never throws. */
+async function tellRoomsOfUnanswered(
+  ended: ReadonlyArray<{ id: string; sessionId: string | null }>,
+  now: Date
+): Promise<void> {
+  const perSession = new Map<string, number>();
+  for (const r of ended) {
+    if (r.sessionId)
+      perSession.set(r.sessionId, (perSession.get(r.sessionId) ?? 0) + 1);
+  }
+  if (perSession.size === 0) return;
+  try {
+    const sessions = await db
+      .select({
+        id: focusSessions.id,
+        userId: focusSessions.userId,
+        channelId: focusSessions.channelId,
+      })
+      .from(focusSessions)
+      .where(inArray(focusSessions.id, [...perSession.keys()]));
+    // Lazy: the playbook module sits above this one.
+    const { roomLine } = await import("../playbooks/stage-child.js");
+    const day = now.toISOString().slice(0, 10);
+    for (const s of sessions) {
+      await roomLine(
+        s,
+        unansweredRoomLine(perSession.get(s.id) ?? 0),
+        `unanswered-requests:${s.id}:${day}`
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "unanswered requests: room notice failed (the requests already ended)"
+    );
+  }
+}
+
+/**
+ * Expire the pending requests that ended unanswered ({@link
+ * selectUnansweredIds}). Bounded: only pending rows filed before the limit,
+ * gates left out in SQL, and no payload read (the verb, the last revision's
+ * time and the newest Later are projected). The write re-asserts `pending`
+ * and that nobody set it aside since the read, so a person's Later or
+ * decision in between always wins. Returns the ids it moved.
+ */
+export async function expireUnansweredRequests(
+  now: Date = new Date()
+): Promise<string[]> {
+  const cutoff = new Date(now.getTime() - UNANSWERED_REQUEST_ENDS_AFTER_MS);
+  const candidates = await db
+    .select({
+      id: proposals.id,
+      proposalType: proposals.proposalType,
+      targetType: proposals.targetType,
+      createdAt: proposals.createdAt,
+      verbId: drizzleSql<string | null>`${proposals.data} ->> 'verbId'`,
+      lastRevisedAt: drizzleSql<
+        string | null
+      >`${proposals.revisionHistory} -> -1 ->> 'at'`,
+      lastSetAsideUntil: lastSetAsideUntilSql,
+    })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.status, ProposalStatus.PENDING),
+        lt(proposals.createdAt, cutoff),
+        notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES])
+      )
+    );
+  const ids = selectUnansweredIds(candidates, now);
+  if (ids.length === 0) return [];
+  const CHUNK = 500;
+  const ended: Array<{
+    id: string;
+    sessionId: string | null;
+    sourceFile: unknown;
+  }> = [];
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const batch = ids.slice(i, i + CHUNK);
+    const rows = await transitionProposal(db, {
+      to: ProposalStatus.EXPIRED,
+      set: { ...endedByNoPersonSet(), updatedAt: now },
+      ended: { reason: "lapsed" },
+      from: [ProposalStatus.PENDING],
+      where: and(
+        inArray(proposals.id, batch),
+        drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposalSnoozes}
+          WHERE ${proposalSnoozes.proposalId} = ${proposals.id}
+            AND ${proposalSnoozes.snoozedUntil} > ${cutoff})`
+      ),
+    }).returning({
+      id: proposals.id,
+      sessionId: proposals.sessionId,
+      // Only the staged-file key the blob discard reads, never the payload.
+      sourceFile: drizzleSql<unknown>`${proposals.data} -> 'sourceFile'`,
+    });
+    ended.push(...rows);
+  }
+  if (ended.length === 0) return [];
+  const moved = ended.map((r) => r.id);
+  markProposalNotificationsActioned(moved);
+  await discardExpiredSourceBlobs(
+    moved,
+    ended.map((r) => ({ id: r.id, data: { sourceFile: r.sourceFile } }))
+  );
+  await tellRoomsOfUnanswered(ended, now);
+  logger.info(
+    { expired: moved.length, proposalIds: moved },
+    "expired requests nobody decided in time (unanswered)"
+  );
+  return moved;
+}
+
 export interface ExpireLapsedResult {
   scanned: number;
   expired: number;
@@ -534,7 +750,18 @@ export async function expireLapsedProposals(
       "expired failed requests of sessions that had already ended"
     );
   }
-  const endedBefore = orphanedGates.length + endedWithSession.length;
+  // Requests nobody decided in time (plan W5). Same failure rule.
+  let unanswered: string[] = [];
+  try {
+    unanswered = await expireUnansweredRequests(now);
+  } catch (err) {
+    logger.warn(
+      { err },
+      "expiry: unanswered requests scan failed (retried next run)"
+    );
+  }
+  const endedBefore =
+    orphanedGates.length + endedWithSession.length + unanswered.length;
 
   if (lapsed.length === 0) {
     await scrubExpiredGuestPayloadsSafely();
