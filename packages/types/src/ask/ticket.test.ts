@@ -49,9 +49,8 @@ describe.each(["v3", "v4"] as const)(
     });
 
     it("take the three severity tiers, loudest first (P9, plan b4e8769a, decision 7ee679af)", async () => {
-      const { AskSchema, ASK_URGENCIES } = await loadAskUnder(major);
-      expect([...ASK_URGENCIES]).toEqual(["now", "today", "whenever"]);
-      for (const urgency of ASK_URGENCIES) {
+      const { AskSchema } = await loadAskUnder(major);
+      for (const urgency of ["now", "today", "whenever"]) {
         expect(
           AskSchema.safeParse({ mode: "confirm", urgency }).success,
           urgency

@@ -44,8 +44,9 @@ export const ASK_SUBJECT_KEY_MAX_CHARS = 200;
 /**
  * `<namespace>:<what>`, no spaces: `pr:synap-core/backend#1694`,
  * `param:design-a-user-flow/persona`, `deploy-target:eu`. The namespace makes
- * two agents' keys comparable; prose is not a key. Compared case-insensitively
- * ({@link normalizeAskSubjectKey}).
+ * two agents' keys comparable; prose is not a key. The namespace compares
+ * case-insensitively, the rest as written ({@link normalizeAskSubjectKey}):
+ * a branch, a path or a secret name can differ by case alone.
  */
 const SUBJECT_KEY_RE = /^[a-z][a-z0-9_-]{0,39}:\S+$/i;
 
@@ -58,9 +59,11 @@ export function isAskSubjectKey(value: unknown): value is string {
   );
 }
 
-/** The ONE spelling two subject keys are compared in. */
+/** The ONE spelling two subject keys are compared in: the namespace lower-cased. */
 export function normalizeAskSubjectKey(key: string): string {
-  return key.trim().toLowerCase();
+  const k = key.trim();
+  const i = k.indexOf(":");
+  return i < 0 ? k : `${k.slice(0, i).toLowerCase()}${k.slice(i)}`;
 }
 
 export const AskSubjectKeySchema = z
@@ -104,10 +107,29 @@ export type ResolvesWhenTarget =
 
 const DATE_ONLY_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 
-/** `date:` takes a calendar day or an instant WITH its offset (as `answerBy`). */
+/**
+ * Does `YYYY-MM-DD…` start with a day the calendar has? `Date.parse` rolls an
+ * impossible day over (`2026-02-30` reads as 2 March), so the parts are
+ * round-tripped instead.
+ */
+function startsWithRealDay(value: string): boolean {
+  const [y, m, d] = value.slice(0, 10).split("-").map(Number);
+  const at = new Date(Date.UTC(y!, m! - 1, d!));
+  return (
+    at.getUTCFullYear() === y &&
+    at.getUTCMonth() === m! - 1 &&
+    at.getUTCDate() === d
+  );
+}
+
+/**
+ * `date:` takes a calendar day or an instant WITH its offset (as `answerBy`),
+ * on a day the calendar has. (`isAskInstant` itself stays lenient: stored
+ * `answerBy` values are re-parsed on every wholesale patch.)
+ */
 function isResolvesWhenDate(value: string): boolean {
-  if (DATE_ONLY_RE.test(value)) return !Number.isNaN(Date.parse(value));
-  return isAskInstant(value);
+  if (DATE_ONLY_RE.test(value)) return startsWithRealDay(value);
+  return isAskInstant(value) && startsWithRealDay(value);
 }
 
 /**
@@ -189,36 +211,27 @@ export const AskOnLapseSchema = z.enum(ASK_ON_LAPSE);
 // ─── The two receipts ───────────────────────────────────────────────────────
 
 /** RECEIPT: the event that closed the question (`retiredReason: 'resolved'`). */
-export interface AskResolvedBy {
-  /** The `resolvesWhen.moves` that fired, in its stored spelling. */
-  ref: string;
-  /** The event (or transition) that carried it. */
-  eventId: string;
-  /** ISO — when it closed. */
-  at: string;
-}
-
 export const AskResolvedBySchema = z
   .object({
+    /** The `resolvesWhen.moves` that fired, in its stored spelling. */
     ref: z.string().min(1).max(RESOLVES_WHEN_MOVES_MAX_CHARS),
+    /** The event (or transition) that carried it. */
     eventId: z.string().min(1).max(200),
+    /** ISO — when it closed. */
     at: z.string().min(1).max(40),
   })
   .strict();
+export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;
 
 /** RECEIPT: the open question this one was folded into (`retiredReason: 'merged'`). */
-export interface AskMergedInto {
-  sessionId: string;
-  /** The slot key of the question it joined. */
-  key: string;
-}
-
 export const AskMergedIntoSchema = z
   .object({
     // A bounded string, not `.uuid()`: a server-written receipt that zod 4's
     // strict variant check refused would make every later wholesale patch of
     // the session fail its re-parse of the stored slot.
     sessionId: z.string().min(1).max(64),
+    /** The slot key of the question it joined. */
     key: z.string().min(1).max(64),
   })
   .strict();
+export type AskMergedInto = z.infer<typeof AskMergedIntoSchema>;

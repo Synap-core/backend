@@ -10,11 +10,11 @@
  * the door writes them from a checked envelope.
  *
  * DERIVED, never a twin: the slot half is `.pick()`ed from the slot's own wire
- * fields ({@link AskSlotWireFieldsSchema}, which the api wire spreads), made
- * `.required()` where the envelope insists, and `.extend()`ed with the ONE ask
- * schema (`AskSchema`). The rules a zod shape cannot say (one recommended
- * answer, what the agent looked at, a template line) are checked on top and
- * each names its refusal code ({@link FILE_ASK_REFUSAL_CODES}).
+ * fields ({@link AskSlotWireFieldsSchema}, which the api wire spreads) and
+ * `.extend()`ed with the ONE ask schema (`AskSchema`). What the envelope
+ * insists on (a `why`, an `unblocks`, one recommended answer, what the agent
+ * looked at, no template line) is checked on top, all in one pass, and each
+ * names its refusal code ({@link FILE_ASK_REFUSAL_CODES}).
  *
  * NOT re-exported from `./index.ts` on purpose: this module builds schemas
  * from `AskSchema` when it loads, so `./index.ts` importing it back would read
@@ -45,24 +45,10 @@ import {
 // ─── The numbers ────────────────────────────────────────────────────────────
 
 /**
- * The envelope's numbers, each a default the plan approved (§11.4, §11.7 P11,
- * §11.8 O9). Read by the door and its sweeps when they land; nothing reads
- * them yet.
+ * A question lapses this many days after it is filed (plan §11.4), and an
+ * asker's own `lapsesAt` may shorten that, never lengthen it.
  */
-export const ASK_ENVELOPE_LIMITS = {
-  /** A question lapses this many days after it is filed, unless it says sooner. */
-  lapseDays: 14,
-  /** The latest `lapsesAt` an asker may give: it may shorten, never lengthen. */
-  lapseMaxDays: 14,
-  /** Soft cap: open questions per session before extra ones fold into one row (O9). */
-  openPerSession: 3,
-  /** Soft cap: questions one agent files per day before they fold (O9). */
-  perAgentPerDay: 8,
-  /** After this many refused or ignored questions on one piece of work, the agent stops and raises one summary (P11). */
-  escalationStopAfter: 3,
-  /** "Already answered": the same subject key in another session within this many days. */
-  sameSubjectWindowDays: 30,
-} as const;
+export const ASK_LAPSE_DAYS = 14;
 
 // ─── The slot's own wire fields ─────────────────────────────────────────────
 
@@ -151,7 +137,7 @@ export const FILE_ASK_REFUSAL_FIX: Readonly<
     "Give `resolvesWhen` as {moves, to?}: the hold `until` forms ('pr:<owner/name>#<n>', 'entity:<id>', 'answer:<session id>/<slot>'…) or 'date:<ISO>' in the future.",
   resolves_when_not_yours:
     "`resolvesWhen` may wait on an answer or a proposal of YOUR own sessions only.",
-  lapse_too_long: `Give \`lapsesAt\` at most ${ASK_ENVELOPE_LIMITS.lapseMaxDays} days ahead, or leave it out (${ASK_ENVELOPE_LIMITS.lapseDays} days).`,
+  lapse_too_long: `Give \`lapsesAt\` at most ${ASK_LAPSE_DAYS} days ahead, or leave it out (${ASK_LAPSE_DAYS} days).`,
   no_mode: "Add `ask` with a `mode`: confirm | choose | form | act | provide.",
   envelope_invalid:
     'Fix the field the message names. Shapes and examples: synap_load_skill("system/synap/asks").',
@@ -201,11 +187,12 @@ export function effectiveOnLapse(
 // ─── The envelope ───────────────────────────────────────────────────────────
 
 /**
- * The strict input of `fileAsk`. The slot half is picked from the slot wire
- * and made required where the envelope insists (`why`, `unblocks`); the
- * question line and the ask extend it. The rules on top, each a refusal code:
- *   - `why` says something, and not a template line;
- *   - `unblocks` is not a template line;
+ * The strict input of `fileAsk`. The slot half is picked from the slot wire;
+ * the question line and the ask extend it. The rules on top, each a refusal
+ * code, all raised in ONE pass so an asker sees every problem at once (a key
+ * zod itself requires would end the parse before them):
+ *   - `why` is given, says something, and is not a template line;
+ *   - `unblocks` is given and is not a template line;
  *   - the ask cites what the agent looked at, and states its stakes;
  *   - a confirm or a choose recommends one answer;
  *   - `onLapse: 'recommended'` needs a recommended answer and a routine ask.
@@ -221,7 +208,6 @@ export const AskEnvelopeSchema = AskSlotWireFieldsSchema.pick({
   lapsesAt: true,
   onLapse: true,
 })
-  .required({ why: true, unblocks: true })
   .extend({
     /** The question in one line: the slot's label, the card's heading. */
     question: z.string().trim().min(1).max(ASK_LIMITS.questionMaxChars),
@@ -236,10 +222,13 @@ export const AskEnvelopeSchema = AskSlotWireFieldsSchema.pick({
       path: Array<string | number>,
       message: string
     ) => ctx.addIssue({ code: "custom", path, message, params: { refusal } });
-    if (!env.why.trim()) refuse("why_required", ["why"], "why is empty.");
+    if (!env.why?.trim())
+      refuse("why_required", ["why"], "why is missing or empty.");
     else if (isAskTemplateText(env.why))
       refuse("template_why", ["why"], "why is a template line.");
-    if (isAskTemplateText(env.unblocks))
+    if (!env.unblocks)
+      refuse("unblocks_required", ["unblocks"], "unblocks is missing.");
+    else if (isAskTemplateText(env.unblocks))
       refuse("unblocks_required", ["unblocks"], "unblocks is a template line.");
     const ask = env.ask;
     if (!ask.lookedAt || ask.lookedAt.length === 0)
@@ -273,15 +262,15 @@ export const AskEnvelopeSchema = AskSlotWireFieldsSchema.pick({
     }
   });
 
-export type AskEnvelope = z.infer<typeof AskEnvelopeSchema>;
+/** A parsed envelope: the refinement guarantees `why` and `unblocks`. */
+export type AskEnvelope = Omit<
+  z.infer<typeof AskEnvelopeSchema>,
+  "why" | "unblocks"
+> & { why: string; unblocks: string };
 
 /** The refusal code a zod issue on the envelope stands for. */
-export function fileAskRefusalCodeOf(issue: {
-  code: string;
-  path: ReadonlyArray<PropertyKey>;
-  params?: Record<string, unknown>;
-}): FileAskRefusalCode {
-  const said = issue.params?.refusal;
+export function fileAskRefusalCodeOf(issue: z.ZodIssue): FileAskRefusalCode {
+  const said = issue.code === "custom" ? issue.params?.refusal : undefined;
   if (
     typeof said === "string" &&
     (FILE_ASK_REFUSAL_CODES as readonly string[]).includes(said)
@@ -299,13 +288,16 @@ export function fileAskRefusalCodeOf(issue: {
       return "resolves_when_invalid";
     case "ask":
       // No ask, no mode, or a mode no member takes: zod 3 says
-      // `invalid_union_discriminator`, zod 4 `invalid_union` at the ask.
+      // `invalid_union_discriminator`, zod 4 `invalid_union` at the ask (a
+      // string compare: each major's code union lacks the other's).
       if (
         next === "mode" ||
         (next === undefined &&
-          (issue.code === "invalid_type" ||
-            issue.code === "invalid_union" ||
-            issue.code === "invalid_union_discriminator"))
+          [
+            "invalid_type",
+            "invalid_union",
+            "invalid_union_discriminator",
+          ].includes(issue.code as string))
       )
         return "no_mode";
       return "envelope_invalid";
@@ -315,6 +307,12 @@ export function fileAskRefusalCodeOf(issue: {
 }
 
 const DAY_MS = 86_400_000;
+
+function isCompleteEnvelope(
+  env: z.infer<typeof AskEnvelopeSchema>
+): env is AskEnvelope {
+  return typeof env.why === "string" && typeof env.unblocks === "string";
+}
 
 /**
  * The whole check of an envelope at the moment it is filed: the schema, then
@@ -338,22 +336,26 @@ export function askEnvelopeProblems(
     for (const issue of parsed.error.issues) {
       const path = issue.path.map(String).join(".");
       add(
-        fileAskRefusalCodeOf(
-          issue as unknown as Parameters<typeof fileAskRefusalCodeOf>[0]
-        ),
+        fileAskRefusalCodeOf(issue),
         path ? `${path}: ${issue.message}` : issue.message
       );
     }
     return { ok: false, refusals };
   }
   const env = parsed.data;
+  // The refinement already refused a missing `why` or `unblocks`: this only
+  // narrows the type.
+  if (!isCompleteEnvelope(env)) {
+    add(env.why ? "unblocks_required" : "why_required", "missing.");
+    return { ok: false, refusals };
+  }
   if (env.lapsesAt) {
     const at = Date.parse(env.lapsesAt);
     if (at <= now) add("envelope_invalid", "lapsesAt is already past.");
-    else if (at > now + ASK_ENVELOPE_LIMITS.lapseMaxDays * DAY_MS)
+    else if (at > now + ASK_LAPSE_DAYS * DAY_MS)
       add(
         "lapse_too_long",
-        `lapsesAt is more than ${ASK_ENVELOPE_LIMITS.lapseMaxDays} days ahead.`
+        `lapsesAt is more than ${ASK_LAPSE_DAYS} days ahead.`
       );
   }
   const target = parseResolvesWhen(env.resolvesWhen);
@@ -372,11 +374,11 @@ export function askEnvelopeProblems(
 export interface AskCost {
   /** Open questions in the session, this one included. */
   openInSession: number;
-  /** The soft cap per session ({@link ASK_ENVELOPE_LIMITS}.openPerSession). */
+  /** The soft cap of open questions per session. */
   openPerSessionCap: number;
   /** Questions this agent filed today, this one included. */
   askedTodayByAgent: number;
-  /** The soft cap per agent per day ({@link ASK_ENVELOPE_LIMITS}.perAgentPerDay). */
+  /** The soft cap of questions per agent per day. */
   perAgentPerDayCap: number;
 }
 

@@ -125,9 +125,10 @@ export const en = {
   "ask.resolvesWhen.jobEnds":
     "{verdict, select, passed {Closes by itself when {job} passes} failed {Closes by itself when {job} fails} other {Closes by itself when {job} finishes}}",
   "ask.resolvesWhen.aiBack": "Closes by itself when this pod’s AI is back",
-  "ask.resolvesWhen.answered": "Closes by itself when “{slot}” is answered",
+  "ask.resolvesWhen.answered":
+    "{named, select, yes {Closes by itself when “{name}” is answered} other {Closes by itself when the other question is answered}}",
   "ask.resolvesWhen.proposalDecided":
-    "Closes by itself when the proposal it waits on is decided",
+    "Closes by itself when the change it waits on is approved or refused",
   "ask.resolvesWhen.date": "Closes by itself on {date}",
   "ask.resolvesWhen.moves":
     "{named, select, yes {Closes by itself when “{name}” moves} other {Closes by itself when the {noun} it waits on moves}}",
@@ -238,9 +239,10 @@ export const fr: Catalog<typeof en> = {
     "{verdict, select, passed {Se ferme seule quand {job} réussit} failed {Se ferme seule quand {job} échoue} other {Se ferme seule quand {job} se termine}}",
   "ask.resolvesWhen.aiBack":
     "Se ferme seule quand l’IA de ce pod est de retour",
-  "ask.resolvesWhen.answered": "Se ferme seule quand « {slot} » a sa réponse",
+  "ask.resolvesWhen.answered":
+    "{named, select, yes {Se ferme seule quand « {name} » a sa réponse} other {Se ferme seule quand l’autre question a sa réponse}}",
   "ask.resolvesWhen.proposalDecided":
-    "Se ferme seule quand la proposition attendue est tranchée",
+    "Se ferme seule quand la modification attendue est acceptée ou refusée",
   "ask.resolvesWhen.date": "Se ferme seule le {date}",
   "ask.resolvesWhen.moves":
     "{named, select, yes {Se ferme seule quand « {name} » change} other {Se ferme seule quand l’élément attendu ({noun}) change}}",

@@ -438,9 +438,10 @@ export function isAskTemplateText(text: string | null | undefined): boolean {
  * when backend#1694 merges"), for the card and the agent's receipt. `null`
  * when the `resolvesWhen` does not parse: never a guessed line.
  *
- * A subject (`entity:<id>`, a goal, a session) has no name in the grammar:
- * pass `name` when the caller resolved one through the reader's access floor;
- * without it the line names its kind ("the goal it waits on").
+ * A subject (`entity:<id>`, a goal, a session) or an awaited question has no
+ * name in the grammar (a slot is stored by its key): pass `name` when the
+ * caller resolved one through the reader's access floor; without it the line
+ * names its kind ("the goal it waits on", "the other question").
  */
 export function describeResolvesWhen(
   rw: AskResolvesWhen | null | undefined,
@@ -455,9 +456,12 @@ export function describeResolvesWhen(
       date: formatAbsoluteDate(target.at, opts.now ?? Date.now(), { locale }),
     });
   }
+  const name = opts.name?.trim() ?? "";
+  const named = name ? "yes" : "no";
   if (target.kind === "wait") {
+    // The stored slot is a KEY or a label: never shown, only a resolved name.
     return target.ref.kind === "answer"
-      ? t("ask.resolvesWhen.answered", { slot: target.ref.slot })
+      ? t("ask.resolvesWhen.answered", { named, name })
       : t("ask.resolvesWhen.proposalDecided");
   }
   if (target.kind === "dev") {
@@ -481,14 +485,12 @@ export function describeResolvesWhen(
       return t("ask.resolvesWhen.prSettles", { pr: label });
     return t("ask.resolvesWhen.prMerged", { pr: label });
   }
-  const name = opts.name?.trim() ?? "";
   const noun = nounInSentence(
     resolveObjectNoun(
       SUBJECT_NOUN_KIND[target.subjectType] ?? target.subjectType,
       locale
     )
   );
-  const named = name ? "yes" : "no";
   return target.to
     ? t("ask.resolvesWhen.movesTo", {
         named,

@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  ASK_ENVELOPE_LIMITS,
+  ASK_LAPSE_DAYS,
   AskEnvelopeSchema,
   AskSlotWireFieldsSchema,
   askEnvelopeProblems,
@@ -29,6 +29,7 @@ import {
 import {
   AskResolvesWhenSchema,
   AskSubjectKeySchema,
+  normalizeAskSubjectKey,
   parseResolvesWhen,
   resolvesWhenProblem,
 } from "./slot-fields.js";
@@ -73,6 +74,8 @@ describe("AskEnvelopeSchema is DERIVED, never a twin", () => {
     const wire = AskSlotWireFieldsSchema.shape;
     // Picked as they are (not re-declared): the same schema objects.
     for (const key of [
+      "why",
+      "unblocks",
       "unblocksTarget",
       "subjectKey",
       "resolvesWhen",
@@ -87,12 +90,23 @@ describe("AskEnvelopeSchema is DERIVED, never a twin", () => {
     expect(env).not.toHaveProperty("mergedInto");
   });
 
-  it("makes `why` and `unblocks` required, where the wire keeps them optional", () => {
+  it("requires `why` and `unblocks`, which the wire keeps optional", () => {
     expect(AskSlotWireFieldsSchema.safeParse({}).success).toBe(true);
     const { why: _w, ...noWhy } = valid();
     const { unblocks: _u, ...noUnblocks } = valid();
-    expect(codesOf(noWhy)).toContain("why_required");
-    expect(codesOf(noUnblocks)).toContain("unblocks_required");
+    expect(codesOf(noWhy)).toEqual(["why_required"]);
+    expect(codesOf(noUnblocks)).toEqual(["unblocks_required"]);
+  });
+
+  it("says every problem in one pass, a missing `why` included", () => {
+    const { why: _w, ...noWhy } = valid();
+    const codes = codesOf({
+      ...noWhy,
+      ask: { ...noWhy.ask, lookedAt: undefined, stakes: undefined },
+    });
+    expect(codes.sort()).toEqual(
+      ["looked_at_required", "stakes_required", "why_required"].sort()
+    );
   });
 
   it("keeps the wire's own bounds (a `why` the slot refuses, the envelope refuses)", () => {
@@ -155,9 +169,7 @@ describe("askEnvelopeProblems: every refusal names its code", () => {
     expect(
       codesOf({
         ...v,
-        lapsesAt: new Date(
-          NOW + (ASK_ENVELOPE_LIMITS.lapseMaxDays + 1) * DAY
-        ).toISOString(),
+        lapsesAt: new Date(NOW + (ASK_LAPSE_DAYS + 1) * DAY).toISOString(),
       })
     ).toEqual(["lapse_too_long"]);
     expect(
@@ -238,6 +250,15 @@ describe("effectiveOnLapse (P12)", () => {
 });
 
 describe("subjectKey", () => {
+  it("compares the namespace in any case, the rest as written", () => {
+    expect(normalizeAskSubjectKey(" PR:synap-core/Backend#1694 ")).toBe(
+      "pr:synap-core/Backend#1694"
+    );
+    expect(normalizeAskSubjectKey("Secret:STRIPE_KEY")).not.toBe(
+      normalizeAskSubjectKey("secret:stripe_key")
+    );
+  });
+
   it("is '<namespace>:<what>' with no spaces, at most 200 chars", () => {
     expect(
       AskSubjectKeySchema.safeParse("pr:synap-core/backend#1694").success
@@ -341,6 +362,10 @@ describe("resolvesWhen: the hold `until` grammar, plus date:", () => {
     });
     bad("date:2026-12-15T17:00:00"); // no offset: a different moment per device
     bad("date:2026-13-45");
+    // A day the calendar lacks, which Date.parse would roll into March.
+    bad("date:2026-02-30");
+    bad("date:2026-02-30T10:00:00Z");
+    expect(ok("date:2028-02-29")).toMatchObject({ kind: "date" });
     bad("date:tomorrow");
     bad("date:2026-12-15", "done");
   });
@@ -396,11 +421,15 @@ describe("describeResolvesWhen: the person's words, never the grammar", () => {
   });
 
   it("says a wait, a date, and a subject named or not", () => {
-    expect(say(`answer:${SESSION}/Stripe account`)).toBe(
-      "Closes by itself when “Stripe account” is answered"
+    // The stored slot (a key) is never shown: only a name the caller resolved.
+    expect(say(`answer:${SESSION}/stripe-account`)).toBe(
+      "Closes by itself when the other question is answered"
     );
+    expect(
+      say(`answer:${SESSION}/stripe-account`, undefined, "Stripe account")
+    ).toBe("Closes by itself when “Stripe account” is answered");
     expect(say(`proposal:${SESSION}`)).toBe(
-      "Closes by itself when the proposal it waits on is decided"
+      "Closes by itself when the change it waits on is approved or refused"
     );
     // A day is read on the person's calendar, never shifted by a zone.
     expect(say("date:2026-12-15")).toBe("Closes by itself on 15 Dec");

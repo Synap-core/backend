@@ -743,7 +743,7 @@ const ticketFields = {
     .enum(ASK_URGENCIES)
     .optional()
     .describe(
-      "How soon, as a hint: now (it blocks your work) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+      "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
     ),
   answerBy: z
     .string()
