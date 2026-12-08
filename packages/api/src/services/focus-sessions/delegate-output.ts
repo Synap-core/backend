@@ -334,15 +334,26 @@ export async function updateExpectedOutputsLocked(
    * whose derived status moved: asked, handed back, answered, done, retired).
    * Absent: the system's.
    */
-  mover: { actor?: WorkUnitActor; reason?: string | null } = {}
+  mover: {
+    actor?: WorkUnitActor;
+    reason?: string | null;
+    /** Read under the same lock as the slots: false aborts the write. */
+    guard?: (row: {
+      status: (typeof focusSessions.$inferSelect)["status"];
+    }) => boolean;
+  } = {}
 ): Promise<boolean> {
   return await db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ expectedOutputs: focusSessions.expectedOutputs })
+      .select({
+        expectedOutputs: focusSessions.expectedOutputs,
+        status: focusSessions.status,
+      })
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
       .for("update");
     if (!locked) return false;
+    if (mover.guard && !mover.guard({ status: locked.status })) return false;
     const current: ExpectedOutput[] = Array.isArray(locked.expectedOutputs)
       ? (locked.expectedOutputs as ExpectedOutput[])
       : [];
