@@ -15,9 +15,10 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  * (`acquire-media-bytes.ts`), the only place a remote fetch and a store meet.
  *
  * THE RULE: a non-test file under `packages/api/src` that references BOTH a
- * remote fetcher AND a store is the door, its byte layer, or a file of the
- * ratchet BASELINE below. A new file that fetches outside media and stores
- * them on its own fails here, by name: call `holdExternalMedia` instead.
+ * remote fetcher AND a store is the door or its byte layer. A new file that
+ * fetches outside media and stores them on its own fails here, by name: call
+ * `holdExternalMedia` instead (or, for a cache whose record is not a file,
+ * `acquireMediaBytes` with `as: copy`, as the two media copies do).
  *
  *   fetcher = an exported async function PARSED from the fetcher modules
  *             (remote-fetch.ts, fetch-image.ts, fetch-video.ts,
@@ -30,11 +31,11 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *             createGovernedFileEntityForStoredDocument | storeEntitySourceBlob
  *             | stageSourceBlob | uploadStream | `storedObject:`.
  *
- * THE BASELINE only shrinks: the Library copy and the entity cover copy still
- * fetch and store on their own until they move onto the byte layer (PR 3 of
- * the design). A baseline file that no longer matches fails too, so the list
- * cannot rot; it is DERIVED from reading the code on 2026-12-07 (the scan
- * found exactly these two besides the door).
+ * THE BASELINE only shrinks, and is EMPTY since PR 3 of the design: the
+ * Library copy and the entity cover copy, its two entries (the scan found
+ * exactly these two besides the door on 2026-12-07), now fetch and store
+ * through the byte layer (`acquireMediaBytes`, `as: copy`). A baseline file
+ * that no longer matches fails too, so an entry added back cannot rot.
  *
  * WHAT IT CANNOT SEE (measured by reading the scan, not assumed):
  *   - granularity is the FILE: a baseline file may add a second fetch+store
@@ -89,11 +90,8 @@ const DOOR = [
   "services/media-copy/hold-external-media.ts",
 ];
 
-/** Ratchet: only shrinks (PR 3 moves both onto the byte layer). */
-const BASELINE = [
-  "services/media-copy/copy-entity-media.ts",
-  "services/media-copy/copy-library-item-media.ts",
-];
+/** Ratchet: only shrinks. Empty since PR 3 (both copies moved onto the byte layer). */
+const BASELINE: string[] = [];
 
 const STORE_RE =
   /\b(?:storeDocumentFromBuffer|createGovernedFileEntityFromBuffer|createGovernedFileEntityForStoredDocument|storeEntitySourceBlob|stageSourceBlob|uploadStream)\b|\bstoredObject\s*:/;
