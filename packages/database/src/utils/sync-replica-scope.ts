@@ -12,8 +12,11 @@
  *      replicated document row cannot be pointed at an object the peer did not
  *      write.
  *   2. SPACES: a peer whose `sync_peers.workspace_ids` is set writes only into
- *      those spaces (and never into personal, space-less documents). No scope
- *      (null or empty) is a whole-pod peer, the same reading `/pull` makes.
+ *      those spaces (and never into personal or pod-wide, space-less rows). No
+ *      scope (null or empty) is a whole-pod peer, the same reading `/pull`
+ *      makes. Every receive lane screens through `screenForPeer` below: the
+ *      file door, the event lane (`/receive`) and the supplementary tables
+ *      (`/receive-supplementary`, finding eb7f77eb).
  */
 
 /** Characters a peer's own key may hold (unchanged from the old door). */
@@ -92,4 +95,53 @@ export function planReceivedFile(args: {
     };
   }
   return { ok: true, storageKey };
+}
+
+/** A row a scoped peer sent that this pod refused, and why. */
+export interface PeerScopeRefusal {
+  id: string;
+  reason: string;
+}
+
+/**
+ * Split what a peer sent into what it may write and what it may not, BEFORE
+ * anything is written. `spacesOf` names every space one item would touch: the
+ * space it claims, the space of the row it would overwrite or delete, and any
+ * other row it attaches to (a relation's endpoints). An item that names no
+ * space at all touches a space-less row (null). An item is admitted only when
+ * EVERY space it touches is in the peer's scope; a refused item is returned,
+ * never dropped silently. A whole-pod peer (no scope) admits everything.
+ */
+export function screenForPeer<T>(
+  items: readonly T[],
+  peerWorkspaceIds: readonly string[] | null,
+  spacesOf: (item: T) => {
+    id: string;
+    spaces: ReadonlyArray<string | null>;
+  }
+): { admitted: T[]; refused: PeerScopeRefusal[] } {
+  if (!peerWorkspaceIds || peerWorkspaceIds.length === 0) {
+    return { admitted: [...items], refused: [] };
+  }
+  const admitted: T[] = [];
+  const refused: PeerScopeRefusal[] = [];
+  for (const item of items) {
+    const { id, spaces } = spacesOf(item);
+    const touched = spaces.length > 0 ? spaces : [null];
+    const outside = touched.find(
+      (ws) => !peerMayWriteWorkspace(peerWorkspaceIds, ws)
+    );
+    if (outside === undefined) {
+      admitted.push(item);
+    } else {
+      refused.push({
+        id,
+        reason:
+          outside === null
+            ? "a row in no space: outside this peer's spaces"
+            : `space ${outside} is not granted to this peer`,
+      });
+    }
+  }
+  return { admitted, refused };
 }

@@ -4,11 +4,12 @@
  * spaces. The route and materializer tests drive the same functions through
  * their callers; these pin the rules themselves.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   peerMayWriteWorkspace,
   planReceivedFile,
   replicaStorageKey,
+  screenForPeer,
 } from "../sync-replica-scope.js";
 
 const PEER = "11111111-2222-4333-8444-555555555555";
@@ -116,5 +117,32 @@ describe("planReceivedFile — decided before anything is stored", () => {
         existing: null,
       })
     ).toMatchObject({ ok: false, status: 400 });
+  });
+});
+
+describe("screenForPeer — every space an item touches must be granted", () => {
+  const touching = (spaces: Array<string | null>) => ({ id: "x", spaces });
+
+  it("a scoped peer: in-scope admitted; another space, a space-less row, or a mix refused with the reason", () => {
+    const items = [
+      touching([WS_A]),
+      touching([WS_B]),
+      touching([]),
+      touching([WS_A, WS_B]),
+    ];
+    const { admitted, refused } = screenForPeer(items, [WS_A], (i) => i);
+    expect(admitted).toEqual([items[0]]);
+    expect(refused.map((r) => r.reason)).toEqual([
+      `space ${WS_B} is not granted to this peer`,
+      "a row in no space: outside this peer's spaces",
+      `space ${WS_B} is not granted to this peer`,
+    ]);
+  });
+
+  it("a whole-pod peer admits everything, and is never asked for spaces", () => {
+    const items = [touching([WS_B]), touching([])];
+    const spacesOf = vi.fn((i: (typeof items)[number]) => i);
+    expect(screenForPeer(items, null, spacesOf).admitted).toEqual(items);
+    expect(spacesOf).not.toHaveBeenCalled();
   });
 });
