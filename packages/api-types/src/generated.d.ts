@@ -27847,7 +27847,7 @@ export type ExecuteCapabilityResult = {
  * A need is a SEAT a provider fills: "code host", "deploy target",
  * "payments". It is a named group of capability intents (the routing axis
  * over verbs), coarser than an intent on purpose: Stripe, Shopify, PostHog
- * and github-read all provide `[list_records, fetch_record]`, so an intent
+ * and GitHub all provide `[list_records, fetch_record]`, so an intent
  * cannot tell payments from analytics from a code host. A capability pack
  * DECLARES which needs it fills (`fills`); a space BINDS each need once, to
  * one provider, shared by its members (`installation_bindings` rows with no
