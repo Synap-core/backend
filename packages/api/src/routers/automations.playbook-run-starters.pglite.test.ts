@@ -104,6 +104,10 @@ let P4 = "";
 beforeEach(async () => {
   await h.client!.exec(`drop schema public cascade; create schema public;`);
   await h.client!.exec(pgliteSchemaDdl(allSchemaTables()));
+  // The DDL helper emits no index; the door's ON CONFLICT needs this one.
+  await h.client!.exec(
+    `create unique index "idx_playbook_automations_unique" on "playbook_automations" ("playbook_id", "automation_id");`
+  );
   await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
     PERSON,
     `${PERSON}@x.test`,

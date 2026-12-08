@@ -33,6 +33,7 @@ import {
   type getDb,
 } from "@synap/database";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
+import { isUuid } from "@synap-core/types/property-render";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 /** A transaction passes too: it is the same database surface. */
@@ -105,9 +106,6 @@ export async function unlinkRetiredScheduleAutomation(
  */
 export const STARTER_ROLE = STARTER_AUTOMATION_ROLE;
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * PURE: the playbook ids a flow starts, from its `playbook_run` nodes that
  * carry an id (a by-name node is stamped with its id at save,
@@ -121,8 +119,8 @@ export function playbookRunTargets(flow: unknown): string[] {
     const n = node as { type?: unknown; data?: unknown } | null;
     if (n?.type !== "playbook_run") continue;
     const id = (n.data as { playbookId?: unknown } | null)?.playbookId;
-    if (typeof id === "string" && UUID_RE.test(id.trim()))
-      out.add(id.trim().toLowerCase());
+    const trimmed = typeof id === "string" ? id.trim() : "";
+    if (isUuid(trimmed)) out.add(trimmed.toLowerCase());
   }
   return [...out];
 }
