@@ -16,9 +16,13 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 vi.mock("./use-kind-looks", () => ({ useKindLookRows: () => ({}) }));
 
-import { en } from "./copy";
+import { en, kindLooksT } from "./copy";
 import type { KindLookRow, PartLook } from "./kind-looks-model";
-import { UseItForBody, type UseItForBodyProps } from "./use-it-for";
+import {
+  UseItForBody,
+  useItForTitle,
+  type UseItForBodyProps,
+} from "./use-it-for";
 import type { UseItForAnswers } from "./use-it-for-model";
 
 const fill = (s: string, vars: Record<string, string | number>) =>
@@ -132,6 +136,19 @@ const placeRow = (out: string, name: string) => {
   return out.slice(from, out.indexOf("</button>", at));
 };
 const DISABLED = 'disabled=""';
+/** A place row that is a link (to a request): from its `<a` to its end. */
+const placeLink = (out: string, name: string) => {
+  const at = out.indexOf(`data-place="${name}"`);
+  if (at < 0) return null;
+  const from = out.lastIndexOf("<a ", at);
+  return out.slice(from, out.indexOf("</a>", at));
+};
+/** A place's whole list item (the row and what sits beside it). */
+const placeItem = (out: string, name: string) => {
+  const at = out.indexOf(`data-place="${name}"`);
+  if (at < 0) return null;
+  return out.slice(out.lastIndexOf("<li", at), out.indexOf("</li>", at));
+};
 
 describe("Use it for…, from a cell: where", () => {
   it("lists the kinds it fits, each marked Replaces (what, who) or Adds; never one it already draws", () => {
@@ -149,21 +166,45 @@ describe("Use it for…, from a cell: where", () => {
     );
     // Lead's card is already this cell: it is in Used in, not offered.
     expect(placeRow(out, "Lead · card")).toBeNull();
-    // An unread look is said, and not pickable (never guessed as Adds).
-    expect(placeRow(out, "Person · card")).toContain('data-mark="unknown"');
-    expect(placeRow(out, "Person · card")).toContain(DISABLED);
-    expect(placeRow(out, "Account · card")).not.toContain(DISABLED);
+    // An unread look is said, and not pickable (never guessed as Adds); the
+    // row stays reachable by keyboard, its reason as its description.
+    const person = placeRow(out, "Person · card")!;
+    expect(person).toContain('data-mark="unknown"');
+    expect(person).toContain('aria-disabled="true"');
+    expect(person).not.toContain(DISABLED);
+    expect(person).toContain("aria-describedby=");
+    expect(person).toContain(esc(en["use.blocked.reading"]));
+    expect(placeRow(out, "Account · card")).not.toContain("aria-disabled");
     // Nothing further is drawn before a place is picked.
     expect(out).not.toContain(en["use.who"]);
     expect(out).not.toContain("data-callout=");
   });
 
-  it("a kind whose change waits for review is marked so and not pickable", () => {
+  it("a kind whose change waits for review is not picked: its row opens that request", () => {
     const out = draw({
       states: new Map([["deal", { kind: "proposed", proposalId: "p1" }]]),
     });
-    expect(placeRow(out, "Deal · card")).toContain('data-mark="pending"');
-    expect(placeRow(out, "Deal · card")).toContain(DISABLED);
+    const deal = placeLink(out, "Deal · card")!;
+    expect(deal).toContain('data-mark="pending"');
+    expect(deal).toContain('href="/review?focus=p1"');
+    expect(deal).toContain(esc(en["use.blocked.pending"]));
+    expect(placeRow(out, "Deal · card")).toBeNull();
+  });
+
+  it("a kind whose look could not be read offers Try again beside it", () => {
+    const retry = vi.fn();
+    const out = draw({
+      kinds: read([row("deal", "Deal", BOARD, { look: "failed" })]),
+      onRetryLooks: retry,
+    });
+    const deal = placeItem(out, "Deal · card")!;
+    expect(deal).toContain('aria-disabled="true"');
+    expect(deal).toContain(esc(en["use.blocked.failed"]));
+    expect(deal).toContain(`>${en["use.retry"]}<`);
+    // A look still being read offers no Try again.
+    expect(placeItem(draw(), "Person · card")).not.toContain(
+      `>${en["use.retry"]}<`
+    );
   });
 
   it("loading, failed and none are three different things", () => {
@@ -278,13 +319,52 @@ describe("Use it for…, confirm", () => {
     };
     expect(disabledSubmit(ok)).not.toContain(DISABLED);
     const reading = confirm("workspace", null);
-    expect(reading).toContain(esc(fill(en["use.reading"], { space: "Sales" })));
+    expect(reading).toContain("Reading what Sales shows now…");
     expect(disabledSubmit(reading)).toContain(DISABLED);
     const failed = confirm("workspace", "failed");
     expect(failed).toContain(
-      esc(fill(en["use.readFailed"], { space: "Sales" }))
+      esc(
+        "Couldn’t read what Sales shows now, so what it replaces can’t be said yet."
+      )
     );
     expect(disabledSubmit(failed)).toContain(DISABLED);
+  });
+
+  it("just me and the whole pod: one sentence each, never a blank space name", () => {
+    expect(confirm("user", null)).toContain("Reading what you see now…");
+    expect(confirm("pod", null)).toContain(
+      "Reading what the whole pod shows now…"
+    );
+    expect(confirm("user", "failed")).toContain(
+      esc("Couldn’t read what you see now")
+    );
+    expect(confirm("pod", "failed")).toContain(
+      esc("Couldn’t read what the whole pod shows now")
+    );
+    for (const who of ["user", "pod"] as const) {
+      expect(confirm(who, null)).not.toContain("what  shows");
+      expect(confirm(who, "failed")).not.toContain("what  shows");
+    }
+  });
+});
+
+describe("the sheet's title names the task, with no ellipsis", () => {
+  it("from a cell and from a kind", () => {
+    const t = kindLooksT();
+    expect(
+      useItForTitle(
+        {
+          from: "cell",
+          cellKey: CELL,
+          cellName: "Company card",
+          part: "card",
+        },
+        t
+      )
+    ).toBe("Use Company card for");
+    expect(useItForTitle({ from: "kind", kind: DEAL }, t)).toBe(
+      "Change how Deal looks"
+    );
   });
 });
 

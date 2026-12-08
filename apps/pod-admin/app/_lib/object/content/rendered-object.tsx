@@ -51,6 +51,7 @@ import type {
   RendererSubject,
 } from "@synap-core/types/renderer-resolution";
 import {
+  CELL_FRAME_MAX_BYTES,
   cellDeclaresInput,
   cellModuleKitLayers,
   type CellFrameProposed,
@@ -67,7 +68,8 @@ import {
   moduleCellSource,
   type ModuleCellSource,
 } from "./markdown-model";
-import { HtmlFrame } from "./html-frame";
+import { HtmlFrame, NotRun } from "./html-frame";
+import { humanizeBytes } from "../../../../lib/format";
 import { moduleFrameAnchor } from "./use-frame-context";
 import {
   DrawFailed,
@@ -283,6 +285,7 @@ export function CellByKey({
   proposed,
   basicDoor,
   fit = false,
+  sayTooLarge = false,
 }: {
   cellKey: string;
   identity: Omit<ModuleFrameIdentity, "typeKey">;
@@ -313,6 +316,12 @@ export function CellByKey({
    * record's card. A page or a record's detail keeps the inline height.
    */
   fit?: boolean;
+  /**
+   * Say so above the fallback when the cell is an HTML page too large to run
+   * (`CELL_FRAME_MAX_BYTES`): a page where an editor checks a look (Looks'
+   * Real data). Elsewhere the fallback stands alone.
+   */
+  sayTooLarge?: boolean;
 }) {
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
@@ -354,6 +363,21 @@ export function CellByKey({
   // A proposed state goes ONLY to a cell that declared it can draw one.
   if (proposed && !cellDeclaresInput(query.data, "proposed"))
     return <>{fallback}</>;
+  if (sayTooLarge && read?.state === "page" && read.tooLarge) {
+    const t = frameT();
+    return (
+      <div className="flex flex-col gap-2">
+        <NotRun
+          mark={t("tooLarge.here")}
+          line={t("tooLarge.line", {
+            size: humanizeBytes(read.bytes),
+            max: humanizeBytes(CELL_FRAME_MAX_BYTES),
+          })}
+        />
+        {fallback}
+      </div>
+    );
+  }
   if (page) {
     return (
       <div className="flex flex-col gap-2">
@@ -470,6 +494,7 @@ export function RenderedObject({
   proposed,
   attachedLook,
   anchor,
+  sayTooLarge = false,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -502,6 +527,8 @@ export function RenderedObject({
    * say it (a run: `playbook_run` or `automation_run`); `subjectFrameAnchor`.
    */
   anchor?: FrameAnchor | null;
+  /** `CellByKey`'s `sayTooLarge`: an editor's check of a look. */
+  sayTooLarge?: boolean;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -591,6 +618,7 @@ export function RenderedObject({
           basicDoor={basicDoor}
           // A record's card is drawn at its own height, not a page's.
           fit={subject.kind === "entity" && subject.slot === "entity-card"}
+          sayTooLarge={sayTooLarge}
           {...(record ? { cover: fallbackNode } : {})}
         />
       </div>
