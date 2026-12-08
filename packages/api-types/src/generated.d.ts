@@ -863,14 +863,22 @@ export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
  * never part of what makes a move a move.
  *
  * THE ONE CAUSE RECORD (reactions plan R1): an automation's hop is the same
- * record. On the wire it still travels under its older names
- * (`automationContext`, {@link AutomationChainCause}), read as this record
- * through {@link causeOfAutomationChain}. The chain is capped by
+ * record, `by: "automation"`. On the wire it still travels under its older
+ * names (`automationContext`, {@link AutomationChainCause}), read as this
+ * record through {@link causeOfAutomationChain}. The chain is capped by
  * `MAX_AUTOMATION_CHAIN_DEPTH` (`@synap-core/types/automations`).
  */
 export interface TransitionCause {
-	/** The rule that fired: a reaction's id, or an automation's id. */
+	/**
+	 * Which engine fired the move. Absent means `"reaction"`: every cause
+	 * stored before R1 was a reaction's. Only a reaction's cause names a rule
+	 * the reactions guards look up (`causedBy`, `not_chained`).
+	 */
+	by?: "reaction" | "automation";
+	/** The reaction that fired (`by` reaction). */
 	reactionId?: string;
+	/** The automation that fired (`by: "automation"`). */
+	automationId?: string;
 	/** What fired it: a move's transition, or the automation run that wrote. */
 	transitionId: string;
 	/** The chain's first link: the first move's transition, or the root run. */

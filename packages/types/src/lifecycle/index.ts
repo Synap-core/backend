@@ -103,14 +103,22 @@ export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
  * never part of what makes a move a move.
  *
  * THE ONE CAUSE RECORD (reactions plan R1): an automation's hop is the same
- * record. On the wire it still travels under its older names
- * (`automationContext`, {@link AutomationChainCause}), read as this record
- * through {@link causeOfAutomationChain}. The chain is capped by
+ * record, `by: "automation"`. On the wire it still travels under its older
+ * names (`automationContext`, {@link AutomationChainCause}), read as this
+ * record through {@link causeOfAutomationChain}. The chain is capped by
  * `MAX_AUTOMATION_CHAIN_DEPTH` (`@synap-core/types/automations`).
  */
 export interface TransitionCause {
-  /** The rule that fired: a reaction's id, or an automation's id. */
+  /**
+   * Which engine fired the move. Absent means `"reaction"`: every cause
+   * stored before R1 was a reaction's. Only a reaction's cause names a rule
+   * the reactions guards look up (`causedBy`, `not_chained`).
+   */
+  by?: "reaction" | "automation";
+  /** The reaction that fired (`by` reaction). */
   reactionId?: string;
+  /** The automation that fired (`by: "automation"`). */
+  automationId?: string;
   /** What fired it: a move's transition, or the automation run that wrote. */
   transitionId: string;
   /** The chain's first link: the first move's transition, or the root run. */
@@ -124,21 +132,23 @@ export interface TransitionCause {
   seenAutomationIds?: string[];
 }
 
+/** Whether a reaction fired this move (an absent `by` is a reaction's). */
+export function isReactionCause(cause: TransitionCause): boolean {
+  return (cause.by ?? "reaction") === "reaction";
+}
+
 /**
  * The cause record as an automation's hop carries it on the wire
  * (`automationContext` on an emit, an execution job, a playbook run, and
- * `automationChainContext` in a session's metadata). The same record under
- * its older names, kept so payloads already queued or stored still read:
- * `chainDepth` is `depth`, `rootRunId` is `chainId`, `automationId` is
- * `reactionId`, `automationRunId` is `transitionId`, `chainAutomationIds` is
- * `seenAutomationIds`. The only type that declares `chainDepth`
- * (tripwire `one-cause-shape`); read it as a cause with
- * {@link causeOfAutomationChain}.
+ * `automationChainContext` in a session's metadata), kept so payloads already
+ * queued or stored still read. The only type that declares `chainDepth`
+ * (tripwire `one-cause-shape`). Removed in R2, once queued jobs drain and
+ * `automationChainContext` is rewritten.
  */
 export interface AutomationChainCause {
-  /** The run that wrote. */
+  /** The run that wrote (`TransitionCause.transitionId`). */
   automationRunId: string;
-  /** The automation that run belongs to. */
+  /** The automation that run belongs to (`TransitionCause.automationId`). */
   automationId: string;
   /** How many automation hops deep (`TransitionCause.depth`). */
   chainDepth: number;
@@ -156,7 +166,8 @@ export function causeOfAutomationChain(
   hop: AutomationChainCause
 ): TransitionCause {
   return {
-    reactionId: hop.automationId,
+    by: "automation",
+    automationId: hop.automationId,
     transitionId: hop.automationRunId,
     chainId: hop.rootRunId ?? hop.automationRunId,
     depth: hop.chainDepth,
