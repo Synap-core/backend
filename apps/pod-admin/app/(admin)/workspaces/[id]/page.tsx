@@ -20,7 +20,7 @@
  */
 
 import { ArrowLeft } from "lucide-react";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
@@ -43,6 +43,7 @@ import {
   ChangeHomeButton,
   HomePicker,
   ScopeHome,
+  useHomeControl,
   useHomeState,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
@@ -140,7 +141,6 @@ function WorkspaceDetailInner() {
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
   const locale = useConsoleLocale();
-  const [picking, setPicking] = useState(false);
 
   const wsQuery = trpc.workspaces.adminGet.useQuery(
     { id },
@@ -155,6 +155,7 @@ function WorkspaceDetailInner() {
     workspaceId: id,
   };
   const home = useHomeState(homeScope);
+  const homeControl = useHomeControl(homeScope);
   // Change Home is offered once a Home is drawn. With none, the invitation is
   // already the page's first section; with one pod admin cannot draw, the
   // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
@@ -173,9 +174,7 @@ function WorkspaceDetailInner() {
       key: "home",
       label: th("home.tab"),
       content: body(
-        ws && (
-          <ScopeHome scope={homeScope} onChooseHome={() => setPicking(true)} />
-        )
+        ws && <ScopeHome scope={homeScope} control={homeControl} />
       ),
     },
     map: {
@@ -306,7 +305,7 @@ function WorkspaceDetailInner() {
                 live in the app. That is a `synap://` link, which does
                 nothing at all when the app is not installed — so the download
                 fallback sits right beside it. */}
-            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
+            {homeIsSet && <ChangeHomeButton onPress={homeControl.open} />}
             <DesktopExit workspaceId={ws.id} />
           </div>
         ) : null}
@@ -314,8 +313,8 @@ function WorkspaceDetailInner() {
       {ws && (
         <HomePicker
           scope={homeScope}
-          isOpen={picking}
-          onClose={() => setPicking(false)}
+          control={homeControl}
+          workspaceSettings={ws.settings}
         />
       )}
 

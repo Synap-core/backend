@@ -1,11 +1,13 @@
 /**
  * A scope's Home (wave eb60e1fd lane H; decision 544dfb81): a bound cell
  * draws it, anchored to the space or the project; a bound view opens as it;
- * nothing bound shows the INVITATION (never the space map by itself); a
- * failed read is a failure, never the invitation. Change Home's choices
- * write through the door that already stores a Home: a space's start page
- * (`workspaces.setPrimarySurface`), a project's Home row
- * (`profiles.setProfileRendererOverride`, profileSlug `project`).
+ * nothing bound shows the INVITATION (title, one sentence, ONE filled act
+ * "Choose a Home"; never the space map by itself); a failed read is a
+ * failure, never the invitation. The act opens the PICKER (list + live
+ * preview + one filled act), whose choices write through the door that
+ * already stores a Home: a space's start page (`workspaces.setPrimarySurface`),
+ * a project's Home row (`profiles.setProfileRendererOverride`), a project's
+ * new whiteboard (`surfaces.create`).
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { ReactElement, ReactNode } from "react";
@@ -171,29 +173,61 @@ vi.mock("@heroui/react", async (importOriginal) => {
       </button>
     );
   };
+  // An open dialog draws inline (with its close button); a closed one nothing.
+  const Modal = (props: {
+    isOpen?: boolean;
+    children?: ReactNode;
+    closeButton?: ReactNode;
+  }) =>
+    props.isOpen ? (
+      <div role="dialog">
+        {props.closeButton}
+        {props.children}
+      </div>
+    ) : null;
+  const Box = (props: { children?: ReactNode }) => <div>{props.children}</div>;
+  const Input = (props: { "aria-label"?: string }) => (
+    <input type="search" aria-label={props["aria-label"]} />
+  );
   return {
     ...real,
     Button,
+    Modal,
+    ModalContent: Box,
+    ModalHeader: Box,
+    ModalBody: Box,
+    ModalFooter: Box,
+    Input,
     addToast: (t: unknown) => h.toasts.push(t),
   };
 });
 
-import { ScopeHome, HomeChoices, type HomeScope } from "./scope-home";
+import {
+  ScopeHome,
+  HomePicker,
+  useHomeControl,
+  type HomeScope,
+} from "./scope-home";
 import { SCOPE_HOME_CATALOGS, en } from "./copy";
 import {
+  AI_KEY,
+  declaredStartPage,
   homeState,
   homeViewChoices,
   isDrawableHomeCell,
   homeWrite,
+  MAP_KEY,
+  preselectedCandidate,
   projectLandingTab,
   projectWhiteboardHome,
+  viewKey,
+  visibleHomeViews,
+  WHITEBOARD_KEY,
 } from "./model";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 /** A press runs its write in several awaits: let them all settle. */
 const flush = () => new Promise((r) => setTimeout(r, 0));
-/** The whiteboard act as a button (its words also open the invitation's body). */
-const WHITEBOARD_BUTTON = />Start with a whiteboard<\/button>/;
 const space: HomeScope = {
   of: "workspace",
   id: SPACE,
@@ -206,6 +240,36 @@ const project: HomeScope = {
   name: "Launch",
   workspaceId: SPACE,
 };
+
+/** The page: the Home and its picker over ONE control (as the pages wire it). */
+function Page(props: {
+  scope: HomeScope;
+  open?: boolean;
+  canPickView?: boolean;
+  settings?: unknown;
+  initialKey?: string | null;
+}) {
+  const live = useHomeControl(props.scope);
+  const control = { ...live, picking: props.open ?? false };
+  return (
+    <>
+      <ScopeHome scope={props.scope} control={control} />
+      <HomePicker
+        scope={props.scope}
+        control={control}
+        canPickView={props.canPickView}
+        workspaceSettings={props.settings}
+        initialKey={props.initialKey}
+      />
+    </>
+  );
+}
+const count = (out: string, re: RegExp) => (out.match(re) ?? []).length;
+const controls = (out: string) => count(out, /<button|<a href|<input/g);
+const filled = (out: string) => count(out, /data-color="primary"/g);
+const DECLARED = (viewId: string) => ({
+  layout: { primarySurface: { kind: "view", viewId } },
+});
 const installed = [
   { key: MAP, runtime: "frame", contentKind: "widget", viewTypes: [] },
 ];
@@ -257,7 +321,7 @@ describe("the Home draws what is attached in its detail slot (the one store)", (
       cellKey: MAP,
       props: {},
     });
-    html(<ScopeHome scope={space} />);
+    html(<Page scope={space} />);
     expect(h.cellAsked).toEqual([{ typeKey: MAP }]);
   });
 
@@ -267,57 +331,287 @@ describe("the Home draws what is attached in its detail slot (the one store)", (
       body: "bento",
       title: "Cockpit",
     });
-    const out = html(<ScopeHome scope={space} />);
+    const out = html(<Page scope={space} />);
     expect(out).toContain(`/open/view/${HOME_VIEW}`);
     expect(out).not.toContain(en["home.pick.view.set"]);
   });
 
   it("a home binding left in renderer_bindings is no Home: the invitation (lane H3)", () => {
     h.effective = page({ kind: "cell", cellKey: MAP, props: {} }, "workspace");
-    const out = html(<ScopeHome scope={space} />);
+    const out = html(<Page scope={space} />);
     expect(out).toContain("Give this space a Home");
     expect(h.cellAsked).toEqual([]);
   });
 });
 
 describe("nothing bound: the invitation, never a default", () => {
-  it("invites to make a Home, offering a page or bento, the map and an AI", () => {
-    const out = html(<ScopeHome scope={space} />);
+  it("a space: title, one sentence, ONE filled act (1 control, 1 filled)", () => {
+    const out = html(<Page scope={space} />);
     expect(out).toContain("Give this space a Home");
-    expect(out).toContain(en["home.pick.view.set"]);
-    expect(out).toContain(en["home.pick.map.use"]);
-    expect(out).toContain(en["home.pick.ai.copy"]);
+    expect(out).toContain(en["home.invite.choose"]);
+    // Nothing of the old blocks: no pick, no map act, no AI copy.
+    expect(out).not.toContain(en["home.pick.set"]);
+    expect(out).not.toContain(en["home.pick.ai.copy"]);
+    expect(controls(out)).toBe(1);
+    expect(filled(out)).toBe(1);
     // The map is a choice, not drawn: no cell was read.
     expect(h.cellAsked).toEqual([]);
   });
 
-  it("counts its controls: at most 15, and ONE filled button", () => {
-    const out = html(<ScopeHome scope={space} />);
-    const buttons = out.match(/<button/g) ?? [];
-    const filled = out.match(/data-color="primary"/g) ?? [];
-    // Set as Home, Use the map, Copy the request (+ the picker's Select).
-    expect(buttons.length).toBeLessThanOrEqual(15);
-    expect(filled.length).toBe(1);
+  it("a project: the same, 1 control and 1 filled", () => {
+    const out = html(<Page scope={project} />);
+    expect(out).toContain("Give this project a Home");
+    expect(out).toContain(en["home.invite.choose"]);
+    expect(controls(out)).toBe(1);
+    expect(filled(out)).toBe(1);
+    expect(h.created).toEqual([]);
   });
 
   it("a failed binding read is a failure, never the invitation", () => {
     h.effective = { isLoading: false, error: new Error("boom"), data: null };
-    const out = html(<ScopeHome scope={space} />);
+    const out = html(<Page scope={space} />);
     expect(out).not.toContain("Give this space a Home");
   });
 
-  it("no space map in the bundle: that choice is left out", () => {
-    h.status = ok({ bundle: null, defaults: {}, installed: [] });
-    const out = html(<ScopeHome scope={space} />);
-    expect(out).toContain("Give this space a Home");
-    expect(out).not.toContain(en["home.pick.map.use"]);
+  it("a failed Home read says so in plain words, with Retry", () => {
+    h.effective = { isLoading: false, error: new Error("boom"), data: null };
+    const out = html(<Page scope={project} />);
+    expect(out).toContain("The Home couldn’t be read.");
+    expect(out).not.toMatch(/Couldn.t draw|renderer/i);
+    expect(out).not.toContain(en["home.invite.choose"]);
+  });
+
+  it("a reader who cannot write into the project's space is told how, with no act", () => {
+    h.spaces = ok([{ id: SPACE, name: "Brand", role: "viewer" }]);
+    const out = html(<Page scope={project} canPickView={false} />);
+    expect(out).toContain("Give this project a Home");
+    expect(out).toContain(
+      "Someone who can edit this project’s space can give it a Home."
+    );
+    expect(out).not.toContain("<button");
+  });
+
+  it("a space list that failed is not read as read-only: the act stays", () => {
+    h.spaces = { isLoading: false, error: new Error("down"), data: undefined };
+    const out = html(<Page scope={project} />);
+    expect(out).toContain(en["home.invite.choose"]);
+  });
+
+  it("sent for review: 'Waiting for review', no act left to press (no twin request)", () => {
+    h.writeState = { kind: "proposed" };
+    const out = html(<Page scope={project} />);
+    expect(out).toContain(en["home.waiting.title"]);
+    expect(out).not.toContain(en["home.invite.choose"]);
+    expect(out).not.toContain("<button");
   });
 });
 
-describe("Change Home writes through the door that stores a Home", () => {
+describe("the picker (lane H3 prototype)", () => {
+  it("closed, it draws nothing and asks for no list", () => {
+    const out = html(<Page scope={space} />);
+    expect(out).not.toContain('role="dialog"');
+  });
+
+  it("a space with no declared default: the list, the hint, NO filled act (6 controls, 0 filled)", () => {
+    const out = html(<Page scope={space} open />);
+    expect(out).toContain(en["home.pick.title"].replace("{name}", "Brand"));
+    expect(out).toContain(en["home.pick.hint"]);
+    expect(out).toContain("In this space");
+    expect(out).toContain("Cockpit");
+    expect(out).toContain("Leads");
+    expect(out).toContain("The space map");
+    expect(out).toContain(en["home.pick.ai.name"]);
+    // A space has no whiteboard row.
+    expect(out).not.toContain(en["home.pick.whiteboard.name"]);
+    expect(out).not.toContain('aria-selected="true"');
+    // Close, 2 views, the map, the AI row, Cancel (+ the invitation's act
+    // under the dialog).
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(controls(dialog)).toBe(6);
+    expect(filled(dialog)).toBe(0);
+    expect(controls(out)).toBeLessThanOrEqual(15);
+  });
+
+  it("a declared start page that is a listed view is pre-selected, marked Suggested, ONE filled act", () => {
+    const out = html(
+      <Page scope={space} open settings={DECLARED(HOME_VIEW)} />
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).toContain('aria-selected="true"');
+    expect(dialog).toContain(en["home.pick.suggested"]);
+    expect(dialog).toContain(`>${en["home.pick.set"]}</button>`);
+    // Close, 4 rows, "← All choices" (phone only), Cancel, Set as Home = 8,
+    // plus whatever the live preview's renderer draws inside its frame.
+    expect(controls(dialog)).toBeGreaterThanOrEqual(8);
+    expect(controls(dialog)).toBeLessThanOrEqual(15);
+    expect(filled(dialog)).toBe(1);
+  });
+
+  it("a declared view that is not listed pre-selects nothing", () => {
+    const out = html(<Page scope={space} open settings={DECLARED("gone")} />);
+    expect(out).toContain(en["home.pick.hint"]);
+    expect(out).not.toContain(en["home.pick.suggested"]);
+  });
+
+  it("the map row is only offered when the bundle carries it", () => {
+    h.status = ok({ bundle: null, defaults: {}, installed: [] });
+    const out = html(<Page scope={space} open />);
+    expect(out).not.toContain("The space map");
+  });
+
+  it("Ask an AI: the request is the preview, Copy the request the one filled act", () => {
+    const out = html(<Page scope={space} open initialKey={AI_KEY} />);
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).toContain("Make a Home for the space “Brand”");
+    expect(dialog).toContain(`>${en["home.pick.ai.copy"]}</button>`);
+    expect(filled(dialog)).toBe(1);
+    expect(dialog).toContain(en["home.pick.why.ai"]);
+  });
+
+  it("more than four views: four rows and 'Show all n views'; a search past six", () => {
+    h.views = ok({
+      items: Array.from({ length: 8 }, (_, i) => ({
+        id: `v${i}`,
+        name: `View ${i}`,
+        type: "table",
+      })),
+    });
+    const out = html(<Page scope={space} open />);
+    expect(out).toContain("Show all 8 views");
+    expect(out).not.toContain("View 4");
+    expect(out).toContain('type="search"');
+  });
+
+  it("a project lists its own views under 'Made for this project', and no search", () => {
+    const out = html(<Page scope={project} open />);
+    expect(out).toContain("Made for this project");
+    expect(out).not.toContain('type="search"');
+  });
+
+  it("a failed view list says so with Try again, never 'no views'", () => {
+    h.views = { isLoading: false, error: new Error("down"), data: undefined };
+    const out = html(<Page scope={space} open />);
+    expect(out).toContain(en["home.pick.views.failed"]);
+    expect(out).toContain(en["home.pick.views.retry"]);
+    expect(out).not.toContain("has no page or bento yet");
+  });
+
+  it("a member's page (canPickView false) draws no view group and reads none", () => {
+    const out = html(<Page scope={project} open canPickView={false} />);
+    expect(out).not.toContain("Made for this project");
+    expect(out).toContain(en["home.pick.ai.name"]);
+  });
+
+  it("a read-only reader who opens it is told how, with no choices", () => {
+    h.spaces = ok([{ id: SPACE, name: "Brand", role: "viewer" }]);
+    const out = html(<Page scope={project} open />);
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).toContain("Someone who can edit this project’s space");
+    expect(dialog).not.toContain('role="option"');
+    expect(filled(dialog)).toBe(0);
+  });
+});
+
+describe("a project starts on a whiteboard (lane G2, founder 7 Dec 2026)", () => {
+  it("its picker pre-selects New whiteboard (Suggested) with ONE filled act: Start the whiteboard", () => {
+    const out = html(<Page scope={project} open />);
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).toContain(en["home.pick.whiteboard.name"]);
+    expect(dialog).toContain(en["home.pick.suggested"]);
+    expect(dialog).toContain(`>${en["home.pick.whiteboard.start"]}</button>`);
+    expect(dialog).toContain(en["home.pick.whiteboard.body"]);
+    // Close, 2 views, whiteboard, map, AI, back (phone), Cancel, the act.
+    expect(controls(dialog)).toBe(9);
+    expect(filled(dialog)).toBe(1);
+    // Nothing is created by itself.
+    expect(h.created).toEqual([]);
+  });
+
+  it("a space has no whiteboard row", () => {
+    const out = html(<Page scope={space} open />);
+    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
+  });
+
+  it("Change Home on a project that has a Home offers no second whiteboard, and names the current Home", () => {
+    h.effective = ok({
+      "entity-detail": { kind: "cell", cellKey: "entity-detail" },
+      sources: { "entity-detail": "default" },
+      attached: {
+        "entity-detail": {
+          surface: { type: "view", id: BOARD },
+          body: "whiteboard",
+          title: "Launch",
+        },
+        "entity-card": null,
+      },
+    });
+    h.viewGet = ok({ view: { id: BOARD, name: "Launch", type: "whiteboard" } });
+    const out = html(<Page scope={project} open />);
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).not.toContain(en["home.pick.whiteboard.start"]);
+    expect(dialog).toContain("Current Home: Launch");
+    expect(dialog).toContain(en["home.pick.hint"]);
+  });
+
+  it("the press makes the whiteboard FOR the project in its detail slot, then re-reads the Home", async () => {
+    html(<Page scope={project} open />);
+    await h.presses.get(en["home.pick.whiteboard.start"])!();
+    await flush();
+    expect(h.created).toEqual([
+      {
+        anchor: { kind: "project", id: PROJECT },
+        body: "whiteboard",
+        title: "Launch",
+        slot: "detail",
+      },
+    ]);
+    expect(h.binding).toEqual([]);
+    expect(h.toasts).toEqual([{ title: en["home.set"], color: "default" }]);
+    expect(h.invalidated.sort()).toEqual([
+      "profiles.getEffectiveRenderers",
+      "surfaces.forObject",
+    ]);
+  });
+
+  it("sent for review is a success the receipt says, nothing re-read, the state kept", async () => {
+    h.createAnswer = { status: "proposed", proposalId: "p-1" };
+    html(<Page scope={project} open />);
+    await h.presses.get(en["home.pick.whiteboard.start"])!();
+    await flush();
+    expect(h.toasts).toEqual([
+      { title: en["home.proposed"], color: "default" },
+    ]);
+    expect(h.invalidated).toEqual([]);
+    expect(h.writeStates).toContainEqual({ kind: "proposed" });
+  });
+
+  it("a failed write is a plain sentence in the picker, the detail only behind Copy details; the choices stay", async () => {
+    h.createThrows = new Error("TRPCClientError: workspace 22222222 denied");
+    html(<Page scope={project} open />);
+    await h.presses.get(en["home.pick.whiteboard.start"])!();
+    await flush();
+    expect(h.toasts).toEqual([]);
+    const failed = h.writeStates.at(-1) as { kind: string; detail: string };
+    expect(failed.kind).toBe("failed");
+    h.writeState = failed;
+    const out = html(<Page scope={project} open />);
+    expect(out).toContain(en["home.failed"]);
+    expect(out).toContain("Copy details");
+    expect(out).not.toContain("TRPCClientError");
+    expect(out).toContain(en["home.pick.whiteboard.start"]);
+  });
+
+  it("the write is the pure input (a blank name is never refused)", () => {
+    expect(projectWhiteboardHome({ id: PROJECT, name: "  " }).title).toBe(
+      "Whiteboard"
+    );
+  });
+});
+
+describe("the picker writes through the door that stores a Home", () => {
   it("a space: the map becomes its start page (workspaces.setPrimarySurface)", async () => {
-    html(<HomeChoices scope={space} />);
-    await h.presses.get(en["home.pick.map.use"])!();
+    html(<Page scope={space} open initialKey={MAP_KEY} />);
+    await h.presses.get(en["home.pick.set"])!();
     await flush();
     expect(h.startPage).toEqual([
       { workspaceId: SPACE, primarySurface: { kind: "cell", cellKey: MAP } },
@@ -326,9 +620,21 @@ describe("Change Home writes through the door that stores a Home", () => {
     expect(h.toasts).toEqual([{ title: en["home.set"], color: "default" }]);
   });
 
+  it("a space: a view, by id and title", async () => {
+    html(<Page scope={space} open initialKey={viewKey(HOME_VIEW)} />);
+    await h.presses.get(en["home.pick.set"])!();
+    await flush();
+    expect(h.startPage).toEqual([
+      {
+        workspaceId: SPACE,
+        primarySurface: { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
+      },
+    ]);
+  });
+
   it("a project: its Home row (profiles.setProfileRendererOverride), sent in a space", async () => {
-    html(<HomeChoices scope={project} />);
-    await h.presses.get(en["home.pick.map.use"])!();
+    html(<Page scope={project} open initialKey={MAP_KEY} />);
+    await h.presses.get(en["home.pick.set"])!();
     await flush();
     expect(h.startPage).toEqual([]);
     expect(h.binding).toEqual([
@@ -359,6 +665,151 @@ describe("Change Home writes through the door that stores a Home", () => {
         primarySurface: { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
       },
     });
+  });
+});
+
+describe("pre-selection is only a DECLARED default (pure)", () => {
+  const base = {
+    of: "workspace" as const,
+    unbound: true,
+    declared: null,
+    viewIds: ["a", "b"],
+    mapCellKey: MAP,
+  };
+  it("a project with no Home starts on the whiteboard; with a Home, nothing", () => {
+    expect(preselectedCandidate({ ...base, of: "project" })).toBe(
+      WHITEBOARD_KEY
+    );
+    expect(
+      preselectedCandidate({ ...base, of: "project", unbound: false })
+    ).toBeNull();
+  });
+  it("a space with no declared start page: nothing", () => {
+    expect(preselectedCandidate(base)).toBeNull();
+  });
+  it("a declared view in the list, or the map cell, is pre-selected", () => {
+    expect(
+      preselectedCandidate({
+        ...base,
+        declared: { kind: "view", viewId: "b" },
+      })
+    ).toBe(viewKey("b"));
+    expect(
+      preselectedCandidate({
+        ...base,
+        declared: { kind: "cell", cellKey: MAP },
+      })
+    ).toBe(MAP_KEY);
+  });
+  it("a declared surface that is not a listed, drawable candidate: nothing", () => {
+    expect(
+      preselectedCandidate({
+        ...base,
+        declared: { kind: "view", viewId: "zzz" },
+      })
+    ).toBeNull();
+    expect(
+      preselectedCandidate({
+        ...base,
+        declared: { kind: "cell", cellKey: "cell:other" },
+      })
+    ).toBeNull();
+    expect(
+      preselectedCandidate({
+        ...base,
+        mapCellKey: null,
+        declared: { kind: "cell", cellKey: MAP },
+      })
+    ).toBeNull();
+  });
+  it("a space that already has a Home keeps its choice: nothing is suggested", () => {
+    expect(
+      preselectedCandidate({
+        ...base,
+        unbound: false,
+        declared: { kind: "view", viewId: "a" },
+      })
+    ).toBeNull();
+  });
+  it("reads the declaration off the space's settings", () => {
+    expect(declaredStartPage(DECLARED("a"))).toEqual({
+      kind: "view",
+      viewId: "a",
+    });
+    expect(
+      declaredStartPage({
+        layout: { primarySurface: { kind: "cell", cellKey: MAP } },
+      })
+    ).toEqual({ kind: "cell", cellKey: MAP });
+    expect(
+      declaredStartPage({
+        layout: { primarySurface: { kind: "url", url: "https://x" } },
+      })
+    ).toBeNull();
+    expect(declaredStartPage(undefined)).toBeNull();
+  });
+  it("caps the view rows at four, expands, and filters by name", () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      name: `View ${i}`,
+      type: "table",
+    }));
+    expect(visibleHomeViews(rows, { query: "", expanded: false })).toEqual({
+      rows: rows.slice(0, 4),
+      hidden: 2,
+    });
+    expect(
+      visibleHomeViews(rows, { query: "", expanded: true }).rows
+    ).toHaveLength(6);
+    expect(
+      visibleHomeViews(rows, { query: "view 5", expanded: false })
+    ).toEqual({ rows: [rows[5]], hidden: 0 });
+  });
+});
+
+describe("a Home pod admin cannot draw (lane H3, finding 5d0bc7be)", () => {
+  const undrawable = () =>
+    ok({
+      "entity-detail": null,
+      sources: { "entity-detail": null },
+      attached: {
+        "entity-detail": {
+          surface: { type: "cell_instance", id: "ci-1" },
+          body: "cell",
+          cellKey: "cell:builder-workspace:home",
+          props: {},
+        },
+        "entity-card": null,
+      },
+    });
+
+  it("explains it, with ONE filled act: Choose another Home (1 control, 1 filled); never a dead block", () => {
+    h.effective = undrawable();
+    const out = html(<Page scope={space} />);
+    expect(out).toContain("This space’s Home can’t be shown here");
+    expect(out).toContain(en["home.undrawable.choose"]);
+    expect(filled(out)).toBe(1);
+    expect(controls(out)).toBe(1);
+    expect(h.cellAsked).toEqual([]);
+    expect(out).not.toContain(en["home.invite.choose"]);
+  });
+
+  it("its picker names the current Home as a non-selectable line", () => {
+    h.effective = undrawable();
+    const out = html(<Page scope={space} open />);
+    expect(out).toContain("Current Home: a screen this pod can’t show");
+  });
+});
+
+describe("Home set and read failed are unchanged", () => {
+  it("a Home that is set draws, with no invitation", () => {
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
+    const out = html(<Page scope={space} />);
+    expect(out).toContain(`/open/view/${HOME_VIEW}`);
+    expect(out).not.toContain(en["home.invite.choose"]);
   });
 });
 
@@ -480,192 +931,9 @@ describe("the model", () => {
   });
 });
 
-describe("a project starts on a whiteboard (lane G2, founder 7 Dec 2026)", () => {
-  it("its invitation leads with ONE filled act: Start with a whiteboard", () => {
-    const out = html(<ScopeHome scope={project} />);
-    expect(out).toContain(
-      "Start with a whiteboard to think the project through"
-    );
-    expect(out).toContain(en["home.pick.whiteboard.start"]);
-    const buttons = out.match(/<button/g) ?? [];
-    const filled = out.match(/data-color="primary"/g) ?? [];
-    // Start with a whiteboard (filled), Set as Home, Use the map, Copy the
-    // request (+ the picker's Select): the budget holds.
-    expect(buttons.length).toBeLessThanOrEqual(15);
-    expect(filled).toHaveLength(1);
-    expect(out.search(WHITEBOARD_BUTTON)).toBeGreaterThan(-1);
-    expect(out.search(WHITEBOARD_BUTTON)).toBeLessThan(
-      out.indexOf(en["home.pick.view.set"])
-    );
-    // Nothing is drawn or created by itself.
-    expect(h.cellAsked).toEqual([]);
-    expect(h.created).toEqual([]);
-  });
-
-  it("a space keeps its page or bento pick as the filled act, with no whiteboard", () => {
-    const out = html(<ScopeHome scope={space} />);
-    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
-  });
-
-  it("Change Home does not offer a second whiteboard beside the Home", () => {
-    const out = html(<HomeChoices scope={project} />);
-    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
-  });
-
-  it("a reader without the pod-admin view list is not offered the page or bento pick", () => {
-    const out = html(<ScopeHome scope={project} canPickView={false} />);
-    expect(out).toContain(en["home.pick.whiteboard.start"]);
-    expect(out).not.toContain(en["home.pick.view.label"]);
-    expect(out).not.toContain(en["home.pick.view.failed"]);
-  });
-
-  it("the press makes the whiteboard FOR the project in its detail slot, then re-reads the Home", async () => {
-    html(<ScopeHome scope={project} />);
-    await h.presses.get(en["home.pick.whiteboard.start"])!();
-    await flush();
-    expect(h.created).toEqual([
-      {
-        anchor: { kind: "project", id: PROJECT },
-        body: "whiteboard",
-        title: "Launch",
-        slot: "detail",
-      },
-    ]);
-    expect(h.binding).toEqual([]);
-    expect(h.toasts).toEqual([{ title: en["home.set"], color: "default" }]);
-    expect(h.invalidated.sort()).toEqual([
-      "profiles.getEffectiveRenderers",
-      "surfaces.forObject",
-    ]);
-  });
-
-  it("sent for review is a success the receipt says, nothing re-read", async () => {
-    h.createAnswer = { status: "proposed", proposalId: "p-1" };
-    html(<ScopeHome scope={project} />);
-    await h.presses.get(en["home.pick.whiteboard.start"])!();
-    await flush();
-    expect(h.toasts).toEqual([
-      { title: en["home.proposed"], color: "default" },
-    ]);
-    expect(h.invalidated).toEqual([]);
-  });
-
-  it("a project whose whiteboard is attached in its detail slot opens on it", () => {
-    h.effective = ok({
-      "entity-detail": { kind: "cell", cellKey: "entity-detail" },
-      sources: { "entity-detail": "default" },
-      attached: {
-        "entity-detail": {
-          surface: { type: "view", id: BOARD },
-          body: "whiteboard",
-          title: "Launch",
-        },
-        "entity-card": null,
-      },
-    });
-    h.viewGet = ok({ view: { id: BOARD, name: "Launch", type: "whiteboard" } });
-    const out = html(<ScopeHome scope={project} />);
-    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
-    expect(out).toContain(`/open/view/${BOARD}`);
-  });
-
-  it("a failed Home read says so in plain words, with Retry: never the invitation", () => {
-    h.effective = { isLoading: false, error: new Error("boom"), data: null };
-    const out = html(<ScopeHome scope={project} />);
-    expect(out).toContain("The Home couldn’t be read.");
-    expect(out).not.toMatch(/Couldn.t draw|renderer/i);
-    expect(out).not.toContain(en["home.pick.whiteboard.start"]);
-    expect(out).not.toContain("Give this project a Home");
-  });
-
-  it("a reader who cannot write into the project's space is told how, with no act", () => {
-    h.spaces = ok([{ id: SPACE, name: "Brand", role: "viewer" }]);
-    const out = html(<ScopeHome scope={project} canPickView={false} />);
-    expect(out).toContain("Give this project a Home");
-    expect(out).toContain(
-      "Someone who can edit this project’s space can give it a Home."
-    );
-    expect(out).not.toContain("<button");
-    expect(out).not.toMatch(WHITEBOARD_BUTTON);
-  });
-
-  it("a space list that failed is not read as read-only: the act stays", () => {
-    h.spaces = { isLoading: false, error: new Error("down"), data: undefined };
-    const out = html(<ScopeHome scope={project} canPickView={false} />);
-    expect(out).toMatch(WHITEBOARD_BUTTON);
-  });
-
-  it("sent for review: the choices give way to Waiting for review (no twin request)", async () => {
-    h.createAnswer = { status: "proposed", proposalId: "p-1" };
-    html(<ScopeHome scope={project} />);
-    await h.presses.get(en["home.pick.whiteboard.start"])!();
-    await flush();
-    expect(h.writeStates).toContainEqual({ kind: "proposed" });
-    h.writeState = { kind: "proposed" };
-    h.presses = new Map();
-    const out = html(<ScopeHome scope={project} />);
-    expect(out).toContain(en["home.waiting.title"]);
-    expect(out).not.toMatch(WHITEBOARD_BUTTON);
-    expect(h.presses.size).toBe(0);
-  });
-
-  it("a failed write is a plain sentence, the detail only behind Copy details", async () => {
-    h.createThrows = new Error("TRPCClientError: workspace 22222222 denied");
-    html(<ScopeHome scope={project} />);
-    await h.presses.get(en["home.pick.whiteboard.start"])!();
-    await flush();
-    expect(h.toasts).toEqual([]);
-    const failed = h.writeStates.at(-1) as { kind: string; detail: string };
-    expect(failed.kind).toBe("failed");
-    h.writeState = failed;
-    const out = html(<ScopeHome scope={project} />);
-    expect(out).toContain(en["home.failed"]);
-    expect(out).toContain("Copy details");
-    expect(out).not.toContain("TRPCClientError");
-    // The choices stay, so the person can try again.
-    expect(out).toMatch(WHITEBOARD_BUTTON);
-  });
-
-  it("the write is the pure input (a blank name is never refused)", () => {
-    expect(projectWhiteboardHome({ id: PROJECT, name: "  " }).title).toBe(
-      "Whiteboard"
-    );
-  });
-});
-
 describe("which tab a project's page opens on", () => {
   it("a map link (?layer=) opens the map; any other the Home", () => {
     expect(projectLandingTab("data")).toBe("map");
     expect(projectLandingTab(null)).toBe("home");
-  });
-});
-
-describe("a Home pod admin cannot draw (lane H3, finding 5d0bc7be)", () => {
-  const undrawable = () =>
-    ok({
-      "entity-detail": null,
-      sources: { "entity-detail": null },
-      attached: {
-        "entity-detail": {
-          surface: { type: "cell_instance", id: "ci-1" },
-          body: "cell",
-          cellKey: "cell:builder-workspace:home",
-          props: {},
-        },
-        "entity-card": null,
-      },
-    });
-
-  it("explains it, with ONE filled act: Choose another Home; never a dead block", () => {
-    h.effective = undrawable();
-    const out = html(<ScopeHome scope={space} onChooseHome={() => {}} />);
-    expect(out).toContain("This space’s Home can’t be shown here");
-    expect(out).toContain(en["home.undrawable.choose"]);
-    expect(out.match(/data-color="primary"/g) ?? []).toHaveLength(1);
-    expect(out.match(/<button/g) ?? []).toHaveLength(1);
-    // Nothing runs in its place: no frame cell is asked for, and the
-    // invitation (which would say nothing is set) is not drawn.
-    expect(h.cellAsked).toEqual([]);
-    expect(out).not.toContain(en["home.pick.view.set"]);
   });
 });

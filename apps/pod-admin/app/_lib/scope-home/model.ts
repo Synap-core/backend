@@ -277,3 +277,83 @@ export function homeWriteAccess(
  */
 export type HomeWriteState =
   { kind: "idle" } | { kind: "proposed" } | { kind: "failed"; detail: string };
+
+/** The picker's candidate keys: one per row the person can select. */
+export const WHITEBOARD_KEY = "new:whiteboard";
+export const MAP_KEY = "map";
+export const AI_KEY = "ai";
+export const viewKey = (viewId: string) => `view:${viewId}`;
+
+/**
+ * The start page a space's template DECLARED (`settings.layout.primarySurface`),
+ * as a Home choice; anything else (an app, a url, nothing) is not a candidate
+ * the picker can draw. Pure: it reads, it never sets.
+ */
+export function declaredStartPage(settings: unknown): HomeChoice | null {
+  const layout = (settings as { layout?: unknown } | null | undefined)?.layout;
+  const surface = (layout as { primarySurface?: unknown } | null | undefined)
+    ?.primarySurface as
+    { kind?: unknown; viewId?: unknown; cellKey?: unknown } | null | undefined;
+  if (!surface) return null;
+  if (surface.kind === "view" && typeof surface.viewId === "string") {
+    return { kind: "view", viewId: surface.viewId };
+  }
+  if (surface.kind === "cell" && typeof surface.cellKey === "string") {
+    return { kind: "cell", cellKey: surface.cellKey };
+  }
+  return null;
+}
+
+/**
+ * The ONE row the picker starts on, and only a DECLARED default (ui-composition
+ * section 12): a project with no Home starts on a new whiteboard (founder,
+ * 7 Dec 2026); a space with no Home starts on its template's declared start
+ * page, and only when that is a listed, drawable candidate (a view in the
+ * list, or the map cell). A template suggests a Home and never sets one.
+ * Anything else: nothing is selected.
+ */
+export function preselectedCandidate(input: {
+  of: HomeOwnerKind;
+  /** Nothing is the Home yet (`homeState` unbound). */
+  unbound: boolean;
+  declared: HomeChoice | null;
+  viewIds: readonly string[];
+  /** The map's cell key when the bundle carries it, else null. */
+  mapCellKey: string | null;
+}): string | null {
+  if (!input.unbound) return null;
+  if (input.of === "project") return WHITEBOARD_KEY;
+  const d = input.declared;
+  if (!d) return null;
+  if (d.kind === "view") {
+    return input.viewIds.includes(d.viewId) ? viewKey(d.viewId) : null;
+  }
+  return input.mapCellKey !== null && d.cellKey === input.mapCellKey
+    ? MAP_KEY
+    : null;
+}
+
+/** Rows shown before "Show all". */
+export const HOME_VIEW_CAP = 4;
+/** A space with more views than this gets a search field. */
+export const HOME_SEARCH_MIN = 6;
+
+/**
+ * The view rows the list draws: filtered by the search words, capped at
+ * `HOME_VIEW_CAP` until expanded (a search or a selected row past the cap
+ * shows them all), with the count of what is behind "Show all".
+ */
+export function visibleHomeViews<T extends { name: string; type: string }>(
+  choices: readonly T[],
+  opts: { query: string; expanded: boolean }
+): { rows: T[]; hidden: number } {
+  const q = opts.query.trim().toLowerCase();
+  const matched = q
+    ? choices.filter((c) => `${c.name} ${c.type}`.toLowerCase().includes(q))
+    : [...choices];
+  if (opts.expanded || q) return { rows: matched, hidden: 0 };
+  return {
+    rows: matched.slice(0, HOME_VIEW_CAP),
+    hidden: Math.max(0, matched.length - HOME_VIEW_CAP),
+  };
+}

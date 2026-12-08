@@ -46,7 +46,9 @@ describe("the space page's tabs", () => {
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
     );
-    expect(page).toContain("<ScopeHome scope={homeScope} />");
+    expect(page).toContain(
+      "<ScopeHome scope={homeScope} control={homeControl} />"
+    );
   });
 
   it("never prints the space's raw id under its title (finding d63cb782)", () => {

@@ -33,7 +33,10 @@ import { SurfacesSection } from "../../_lib/object/surfaces-section";
 import { SpaceMap } from "../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../_lib/space-map/copy";
 import type { SpaceMapLayer } from "../../_lib/space-map/layer";
-import { ScopeHome, type HomeScope } from "../../_lib/scope-home/scope-home";
+import {
+  ScopeHomeWithPicker,
+  type HomeScope,
+} from "../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../_lib/scope-home/copy";
 import { projectLandingTab } from "../../_lib/scope-home/model";
 import { labelForOpenType } from "../open-params";
@@ -107,7 +110,7 @@ export function ProjectView({
         {
           key: "home",
           label: th("home.tab"),
-          content: <ScopeHome scope={scope} canPickView={false} />,
+          content: <ScopeHomeWithPicker scope={scope} canPickView={false} />,
         },
         {
           key: "map",

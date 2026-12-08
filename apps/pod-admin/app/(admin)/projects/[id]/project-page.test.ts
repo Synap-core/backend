@@ -26,7 +26,9 @@ describe("the project page", () => {
   });
 
   it("opens on its Home, the project's map a tab away, focused by ?layer=", () => {
-    expect(page).toContain("<ScopeHome scope={homeScope} />");
+    expect(page).toContain(
+      "<ScopeHome scope={homeScope} control={homeControl} />"
+    );
     expect(page.indexOf('key: "home"')).toBeLessThan(
       page.indexOf('key: "map"')
     );

@@ -16,7 +16,7 @@
  * stale), failed (Retry), then the name, the Home and the map.
  */
 
-import { Suspense, useState } from "react";
+import { Suspense } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -36,6 +36,7 @@ import {
   ChangeHomeButton,
   HomePicker,
   ScopeHome,
+  useHomeControl,
   useHomeState,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
@@ -55,7 +56,6 @@ function ProjectPageInner() {
   const layer = parseMapLayer(useSearchParams().get("layer"));
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
-  const [picking, setPicking] = useState(false);
   const query = trpc.projects.get.useQuery(
     { id },
     { retry: false, staleTime: 30_000 }
@@ -68,6 +68,7 @@ function ProjectPageInner() {
     workspaceId: project?.workspaceId ?? null,
   };
   const home = useHomeState(homeScope);
+  const homeControl = useHomeControl(homeScope);
   // Change Home is offered once a Home is drawn. With none, the invitation is
   // already the page's first section; with one pod admin cannot draw, the
   // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
@@ -114,7 +115,7 @@ function ProjectPageInner() {
         description={project.description ?? undefined}
         actions={
           <>
-            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
+            {homeIsSet && <ChangeHomeButton onPress={homeControl.open} />}
             {door}
           </>
         }
@@ -128,12 +129,7 @@ function ProjectPageInner() {
           {
             key: "home",
             label: th("home.tab"),
-            content: (
-              <ScopeHome
-                scope={homeScope}
-                onChooseHome={() => setPicking(true)}
-              />
-            ),
+            content: <ScopeHome scope={homeScope} control={homeControl} />,
           },
           {
             key: "map",
@@ -150,11 +146,7 @@ function ProjectPageInner() {
           },
         ]}
       />
-      <HomePicker
-        scope={homeScope}
-        isOpen={picking}
-        onClose={() => setPicking(false)}
-      />
+      <HomePicker scope={homeScope} control={homeControl} />
     </PageShell>
   );
 }
