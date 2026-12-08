@@ -11599,6 +11599,10 @@
         "type": "object",
         "properties": {
           "workspaceId": { "type": "string", "description": "Workspace UUID" },
+          "viewId": {
+            "description": "The view to open on: a bento, board or whiteboard.",
+            "type": "string"
+          },
           "cellKey": {
             "description": "The cell to open on, e.g. 'cell:crm:pipeline' or 'generated:lead-desk'.",
             "type": "string"
