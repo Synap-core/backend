@@ -118,6 +118,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_revise_proposal.properties.patch.properties.textEdits": TEXT_EDITS,
   "synap_revise_proposal.properties.patch.required": TEXT_EDITS,
   "synap_get_entities.properties.window": TIME_WINDOW,
+  "synap_list_proposals.properties.package.enum":
+    "the heads-up review package (decision a93a7086 Q9, 8 Dec 2026): notifications leave the questions package, after the manifest was frozen",
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
   "synap_create_view.properties.initialContent.description":
