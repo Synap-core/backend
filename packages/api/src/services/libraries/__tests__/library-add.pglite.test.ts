@@ -26,6 +26,15 @@
  * not run here: that `library.add` is a governed write and `library.add_status`
  * a read is pinned by `builtin-verbs-read.test.ts` (READ_ONLY_BUILTIN_VERBS).
  * NOT COVERED: the live runner, a real engine (L3's `screenlib`).
+ *
+ * RELAY THROUGH THE POD (wave d7da2a59): `source: { fileId }` queues the add
+ * recipe with the pod file as its `file` param, the lease signs it for the
+ * runner, and a TEMPORARY one is deleted (entity to the trash, bytes out of
+ * storage) once the engine confirmed the row, kept on a refusal, and deleted
+ * by the expiry sweep only after 7 days; a recipe with no `file` param, a
+ * file that is not the caller's, and a full in-flight bound are refused with
+ * nothing queued. Stubbed: object storage (`@synap/storage`: a signed URL
+ * and a recorded delete).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -53,7 +62,12 @@ const h = vi.hoisted(() => {
       const db = await state.init();
       return {
         db,
-        sql: undefined,
+        // postgres.js's `unsafe`, as the event store calls it, on this
+        // PGlite: a relay file's permanent delete appends its events.
+        sql: {
+          unsafe: async (text: string, params: unknown[] = []) =>
+            (await state.client!.query(text, params)).rows,
+        },
         getDb: async () => db,
         setCurrentUser: async () => undefined,
         clearCurrentUser: async () => undefined,
@@ -74,6 +88,17 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("../../agent-dispatch/binding-call.js", () => ({
   postSessionNotice: async () => true,
+}));
+
+/** Object storage: a signed GET for the lease, and every key deleted. */
+const deletedKeys = vi.hoisted(() => [] as string[]);
+vi.mock("@synap/storage", () => ({
+  storage: {
+    getSignedUrl: async (key: string) => `https://storage.test/${key}`,
+    delete: async (key: string) => {
+      deletedKeys.push(key);
+    },
+  },
 }));
 
 const PERSON = randomUUID();
@@ -115,7 +140,13 @@ import type {
   HubHono,
   HubVariables,
 } from "../../../routers/hub-protocol/rest/_shared.js";
-import { addToLibrary, incomingPathProblem, recordLibraryAdd } from "../add.js";
+import {
+  addToLibrary,
+  expireLibraryRelayFiles,
+  incomingPathProblem,
+  LIBRARY_RELAY_MAX_FILES,
+  recordLibraryAdd,
+} from "../add.js";
 import { libraryAddRefusalAtFiling } from "../../capabilities/builtin-verbs.js";
 
 const INST = randomUUID();
@@ -129,6 +160,8 @@ const SPACE = randomUUID();
 const SPACE_SOUNDS = randomUUID();
 const UNINSTALLED = randomUUID();
 const SOUNDS_SILENT = randomUUID();
+/** A screen library whose add recipe takes a pod file (`file`). */
+const CLIPS = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -189,6 +222,25 @@ const ADD = {
   scripts: [{ name: "add.py", sha256: "2".repeat(64), source: "print(1)\n" }],
   gotchas: ["Moves the file out of _incoming/."],
   // The runner sends what it prints back to the pod (synap-cli #135).
+  answer: "json",
+};
+/** The add recipe of an engine fed through the pod: the clip is a pod file. */
+const ADD_FILE = {
+  name: "library-add-file",
+  description: "Index one clip the runner downloaded into the library.",
+  params: {
+    location: { type: "string", description: "The library.", required: true },
+    file: { type: "file", description: "The clip.", required: true },
+    meta: { type: "string", description: "JSON values.", default: "{}" },
+  },
+  steps: [
+    {
+      program: "python",
+      args: ["{script:add.py}", "{location}", "{file}", "{meta}"],
+    },
+  ],
+  scripts: [{ name: "add.py", sha256: "3".repeat(64), source: "print(1)\n" }],
+  gotchas: ["Moves the clip into the library."],
   answer: "json",
 };
 /** The same recipe declared a read: an add never runs it. */
@@ -333,7 +385,7 @@ beforeAll(async () => {
       INST,
       PERSON,
       MAC,
-      JSON.stringify({ recipes: [ADD, ADD_AS_READ, ADD_SILENT] }),
+      JSON.stringify({ recipes: [ADD, ADD_AS_READ, ADD_SILENT, ADD_FILE] }),
     ]
   );
   const seeded = await ensureLibraryRoleProfile();
@@ -376,6 +428,14 @@ beforeAll(async () => {
     storage: "computer",
     location: "MacBook-Pro:/data/tape",
     engine: "tapelib",
+  });
+  await library(CLIPS, "Screen library", {
+    itemKind: "content-asset",
+    storage: "computer",
+    location: "MacBook-Pro:/data/screen-library",
+    engine: "soundlib",
+    addVerb: "library-add-file",
+    itemCount: 0,
   });
   await library(SNIPPETS, "Snippets", { itemKind: "snippet", storage: "pod" });
   await library(PROVIDED, "Stock photos", {
@@ -792,5 +852,299 @@ describe("the write floor, the handle's owner, the filing check", () => {
     });
     expect(await at({ library: SOUNDS, path: "doors/a.wav" })).toBeNull();
     expect(await jobs()).toEqual([]);
+  });
+});
+
+// ── Relay through the pod: `source: { fileId }` ─────────────────────────────
+
+/** A stored pod file of `owner`: a `file` entity and its document (bytes in storage). */
+async function podFile(
+  owner: string,
+  opts: { size?: number; daysOld?: number } = {}
+): Promise<{ id: string; documentId: string; key: string }> {
+  const id = randomUUID();
+  const documentId = randomUUID();
+  const key = `uploads/${owner}/${documentId}.mp4`;
+  await q(
+    `insert into documents (id, user_id, title, type, storage_key, size, mime_type) values ($1, $2, 'clip.mp4', 'file', $3, $4, 'video/mp4')`,
+    [documentId, owner, key, opts.size ?? 1000]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title, properties, document_id, created_at)
+     values ($1, $2, null, 'file', 'clip.mp4', '{}', $3, now() - ($4::text || ' days')::interval)`,
+    [id, owner, documentId, String(opts.daysOld ?? 0)]
+  );
+  return { id, documentId, key };
+}
+
+async function fileState(f: {
+  id: string;
+  documentId: string;
+}): Promise<{ gone: boolean; bytesKept: boolean }> {
+  const [e] = (
+    await q<{ id: string }>(`select id from entities where id = $1`, [f.id])
+  ).rows;
+  const [d] = (
+    await q<{ id: string }>(`select id from documents where id = $1`, [
+      f.documentId,
+    ])
+  ).rows;
+  // A relay file is deleted permanently (it was only a copy in transit).
+  return { gone: !e, bytesKept: !!d };
+}
+
+/** The runner: lease (its signed inputs), then finish with `body`. */
+async function runnerTakesFile(
+  body: Record<string, unknown>
+): Promise<
+  Leased & { inputs?: Record<string, Array<Record<string, unknown>>> }
+> {
+  const res = await post("/host-jobs/lease", { waitSeconds: 5 });
+  const job = (
+    (await res.json()) as {
+      job: (Leased & { inputs?: Record<string, never[]> }) | null;
+    }
+  ).job;
+  expect(job).not.toBeNull();
+  const fin = await post(`/host-jobs/${job!.id}/finish`, {
+    leaseId: job!.leaseId,
+    durationMs: 40,
+    ...body,
+  });
+  expect(fin.status).toBe(200);
+  return job!;
+}
+
+const CLIP_ROW = {
+  key: "sha-clip-1",
+  title: "Mail, 7 Dec 14:02",
+  values: { app: "Mail" },
+  location: { path: "/data/screen-library/clips/2026/12/clip-1.mp4" },
+};
+
+describe("library.add from a pod file (relay through the pod)", () => {
+  it("the recipe receives the pod file as its file param, the lease signs it, and the confirmed row deletes the temporary file", async () => {
+    const clip = await podFile(PERSON);
+    deletedKeys.length = 0;
+    const [answer, leased] = await Promise.all([
+      add(
+        {
+          library: CLIPS,
+          source: { fileId: clip.id, temporary: true },
+          meta: { startedAt: "2026-12-07T14:02:00Z" },
+        },
+        ctx
+      ),
+      runnerTakesFile({
+        status: "done",
+        output: { stdout: JSON.stringify({ row: CLIP_ROW, itemCount: 1 }) },
+      }),
+    ]);
+    // What the computer was asked: the pod file in the recipe's `file` param.
+    expect(leased.parameters).toEqual({
+      location: "MacBook-Pro:/data/screen-library",
+      file: clip.id,
+      meta: JSON.stringify({ startedAt: "2026-12-07T14:02:00Z" }),
+    });
+    // ...which the lease hands over as a signed download.
+    expect(leased.inputs?.file?.[0]).toMatchObject({
+      fileEntityId: clip.id,
+      url: `https://storage.test/${clip.key}`,
+    });
+    const [job] = await jobs();
+    expect(job!.spec).toMatchObject({
+      recipe: "library-add-file",
+      libraryAdd: CLIPS,
+      relayFile: clip.id,
+    });
+    expect(answer).toMatchObject({ added: true, library: { itemCount: 1 } });
+    expect(await fileState(clip)).toEqual({ gone: true, bytesKept: false });
+    expect(deletedKeys).toContain(clip.key);
+  });
+
+  it("the same bytes already held confirm the row too: the temporary file goes", async () => {
+    const clip = await podFile(PERSON);
+    await Promise.all([
+      add(
+        { library: CLIPS, source: { fileId: clip.id, temporary: true } },
+        ctx
+      ),
+      runnerTakesFile({
+        status: "done",
+        output: {
+          stdout: JSON.stringify({
+            added: false,
+            note: "same bytes",
+            row: CLIP_ROW,
+          }),
+        },
+      }),
+    ]);
+    expect(await fileState(clip)).toEqual({ gone: true, bytesKept: false });
+  });
+
+  it("a refused add keeps the file; the expiry sweep deletes it only after 7 days; a file that is not temporary is never deleted", async () => {
+    const refusedClip = await podFile(PERSON);
+    await expect(
+      Promise.all([
+        add(
+          {
+            library: CLIPS,
+            source: { fileId: refusedClip.id, temporary: true },
+          },
+          ctx
+        ),
+        runnerTakesFile({
+          status: "done",
+          output: { stdout: JSON.stringify({ error: "not a video" }) },
+        }),
+      ])
+    ).rejects.toMatchObject(refusal("ENGINE_REFUSED", "provider"));
+    expect(await fileState(refusedClip)).toEqual({
+      gone: false,
+      bytesKept: true,
+    });
+
+    // The person's own file, added without `temporary`: kept after the add.
+    const kept = await podFile(PERSON, { daysOld: 30 });
+    await Promise.all([
+      add({ library: CLIPS, source: { fileId: kept.id } }, ctx),
+      runnerTakesFile({
+        status: "done",
+        output: { stdout: JSON.stringify({ row: CLIP_ROW }) },
+      }),
+    ]);
+    expect(await fileState(kept)).toEqual({ gone: false, bytesKept: true });
+    const [keptJob] = (
+      await q<{ spec: Record<string, unknown> }>(
+        `select spec from host_jobs where parameters ->> 'file' = $1`,
+        [kept.id]
+      )
+    ).rows;
+    expect(keptJob!.spec.relayFile).toBeUndefined();
+
+    // Fresh: the sweep leaves it.
+    expect(await expireLibraryRelayFiles()).toBe(0);
+    expect((await fileState(refusedClip)).gone).toBe(false);
+    // Eight days later: deleted, and only the relay file.
+    expect(
+      await expireLibraryRelayFiles(new Date(Date.now() + 8 * 86_400_000))
+    ).toBe(1);
+    expect(await fileState(refusedClip)).toEqual({
+      gone: true,
+      bytesKept: false,
+    });
+    expect(await fileState(kept)).toEqual({ gone: false, bytesKept: true });
+  });
+
+  it("the expiry never takes a file whose add is still open, however old the file", async () => {
+    const { readHostVerbAnswer } =
+      await import("../../host-jobs/hosted-verbs.js");
+    // Stored a month ago; its add is queued now and no computer took it yet.
+    const clip = await podFile(PERSON, { daysOld: 30 });
+    const pending = await addToLibrary(
+      {
+        userId: PERSON,
+        library: CLIPS,
+        source: { fileId: clip.id, temporary: true },
+      },
+      { wait: (userId, id) => readHostVerbAnswer(userId, id) }
+    );
+    expect(pending).toMatchObject({ ok: true, added: false });
+    // Counted from the add, not the file: nothing is due today...
+    expect(await expireLibraryRelayFiles()).toBe(0);
+    // ...and an add still open is never swept, even past its expiry.
+    expect(
+      await expireLibraryRelayFiles(new Date(Date.now() + 8 * 86_400_000))
+    ).toBe(0);
+    expect(await fileState(clip)).toEqual({ gone: false, bytesKept: true });
+  });
+
+  it("a file the person's latest add kept (not temporary) is never swept", async () => {
+    const clip = await podFile(PERSON);
+    await expect(
+      Promise.all([
+        add(
+          { library: CLIPS, source: { fileId: clip.id, temporary: true } },
+          ctx
+        ),
+        runnerTakesFile({
+          status: "done",
+          output: { stdout: JSON.stringify({ error: "not a video" }) },
+        }),
+      ])
+    ).rejects.toMatchObject(refusal("ENGINE_REFUSED", "provider"));
+    await Promise.all([
+      add({ library: CLIPS, source: { fileId: clip.id } }, ctx),
+      runnerTakesFile({
+        status: "done",
+        output: { stdout: JSON.stringify({ row: CLIP_ROW }) },
+      }),
+    ]);
+    expect(
+      await expireLibraryRelayFiles(new Date(Date.now() + 8 * 86_400_000))
+    ).toBe(0);
+    expect(await fileState(clip)).toEqual({ gone: false, bytesKept: true });
+  });
+
+  it("an engine whose add recipe takes no pod file is refused, nothing queued", async () => {
+    const clip = await podFile(PERSON);
+    await expect(
+      add({ library: SOUNDS, source: { fileId: clip.id } }, ctx)
+    ).rejects.toMatchObject(
+      refusal(
+        "NO_FILE_PARAM",
+        "target_missing",
+        /takes no pod file: it needs a param "file" of type file/
+      )
+    );
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("a temporary file must be the caller's own: another person's is refused, nothing queued, nothing deleted", async () => {
+    const theirs = await podFile(MEMBER);
+    await expect(
+      add(
+        { library: CLIPS, source: { fileId: theirs.id, temporary: true } },
+        ctx
+      )
+    ).rejects.toMatchObject(refusal("NOT_YOUR_FILE", "validation"));
+    expect(await jobs()).toEqual([]);
+    expect(await fileState(theirs)).toEqual({
+      gone: false,
+      bytesKept: true,
+    });
+  });
+
+  it("the person's files in flight are bounded: one past the bound is refused, nothing queued", async () => {
+    // LIBRARY_RELAY_MAX_FILES relay files still in the pod, each named by an add.
+    await q(
+      `with f as (
+         insert into entities (id, user_id, workspace_id, type, title, properties)
+         select gen_random_uuid(), $1, null, 'file', 'clip', '{}' from generate_series(1, $3::int)
+         returning id
+       )
+       insert into host_jobs (kind, installation_id, user_id, machine_user_id, spec, parameters, status)
+       select 'verb', $2, $1, $4, jsonb_build_object('op', 'verb', 'relayFile', f.id::text), '{}'::jsonb, 'failed' from f`,
+      [PERSON, INST, LIBRARY_RELAY_MAX_FILES, MAC]
+    );
+    const clip = await podFile(PERSON);
+    await expect(
+      add({ library: CLIPS, source: { fileId: clip.id, temporary: true } }, ctx)
+    ).rejects.toMatchObject(
+      refusal("RELAY_FULL", "transient", /at most 100 files/)
+    );
+    expect(
+      (await jobs()).filter((j) => j.spec.recipe === "library-add-file")
+    ).toEqual([]);
+  });
+
+  it("names the file once: path and source together are refused", async () => {
+    const clip = await podFile(PERSON);
+    await expect(
+      add({ library: CLIPS, path: "a.mp4", source: { fileId: clip.id } }, ctx)
+    ).rejects.toMatchObject(
+      refusal("INVALID", "validation", /Name the file once/)
+    );
   });
 });

@@ -107,10 +107,11 @@ import {
   DEV_LOOP_EVENT_TYPES,
   aiHoldMet,
   devboxJobWorkflow,
-  holdWaitsOnPrChecks,
-  holdDevRefMet,
+  holdReadsChecks,
+  holdSettled,
   type DevLoopEventRowLike,
   type HoldDevEventRef,
+  type HoldEnded,
 } from "@synap-core/types";
 import type {
   PlaybookRunStatus,
@@ -218,12 +219,13 @@ async function readDevFactRows(
       ? [{ user: h.userId, repo: ref.repo.toLowerCase(), number: ref.number }]
       : []
   );
-  // Only a hold on the PR's checks verdict reads its CI runs: a merged or
-  // closed hold reads exactly the PR facts it read before.
+  // Only a hold on the PR's checks verdict (or on it settling: checks red,
+  // merged or closed) reads its CI runs: a merged or closed hold reads
+  // exactly the PR facts it read before.
   const onChecks = (h: CurrentHold) =>
     h.hold.until != null &&
     "moves" in h.hold.until &&
-    holdWaitsOnPrChecks(h.hold.until.to);
+    holdReadsChecks(h.hold.until.to);
   const prChecks = holds.flatMap(({ ref, h }) =>
     ref.kind === "pr" && onChecks(h)
       ? [
@@ -383,13 +385,19 @@ async function readDevFactRows(
 }
 
 /**
- * The dev holds whose fact is in, with the ref each waited on. An AI hold
+ * The dev holds whose fact is in, with the ref each waited on and the fact
+ * that ended it (`devFact`: what the resume note says happened). An AI hold
  * (`ai:available`) is flagged `ai`: what it waited on is the pod's own
  * availability record, and a check gate held on it is re-graded.
  */
-async function devHoldsMet(
-  held: readonly CurrentHold[]
-): Promise<Array<{ h: CurrentHold; moves: string; ai?: true }>> {
+async function devHoldsMet(held: readonly CurrentHold[]): Promise<
+  Array<{
+    h: CurrentHold;
+    moves: string;
+    ai?: true;
+    ended?: HoldEnded;
+  }>
+> {
   const ai: CurrentHold[] = [];
   const dev = held.flatMap((h) => {
     const until = h.hold.until;
@@ -422,9 +430,10 @@ async function devHoldsMet(
       : Promise.resolve(null),
   ]);
   return [
-    ...dev.flatMap(({ h, ref, until, moves }, i) =>
-      holdDevRefMet(ref, until, h.hold.since, rows[i]!) ? [{ h, moves }] : []
-    ),
+    ...dev.flatMap(({ h, ref, until, moves }, i) => {
+      const settled = holdSettled(ref, until, h.hold.since, rows[i]!);
+      return settled ? [{ h, moves, ended: { ref, settled } }] : [];
+    }),
     ...ai.flatMap((h) =>
       aiHoldMet(h.hold.since, latest)
         ? [{ h, moves: HOLD_AI_MOVES, ai: true as const }]
@@ -626,7 +635,12 @@ export async function handleHoldResume(
 ): Promise<{ resumed: number; skipped: number }> {
   const moved = data.awaiting;
   const devFact = data.devFact ? parseHoldDevRef(data.devFact) : null;
-  let held: Array<{ h: CurrentHold; reason: string; ai?: true }>;
+  let held: Array<{
+    h: CurrentHold;
+    reason: string;
+    ai?: true;
+    ended?: HoldEnded;
+  }>;
   let sweepFailure: unknown = null;
   if (moved) {
     held = (await listHolds(db, { awaiting: moved }, now))
@@ -668,10 +682,11 @@ export async function handleHoldResume(
               now
             )
           )
-        ).map(({ h, moves, ai }) => ({
+        ).map(({ h, moves, ai, ended }) => ({
           h,
           reason: devFactReason(moves),
           ...(ai ? { ai } : {}),
+          ...(ended ? { ended } : {}),
         }))
       : [];
   } else {
@@ -715,10 +730,11 @@ export async function handleHoldResume(
         reason: `Its hold ran until ${(h.hold.until as { date: string }).date}.`,
       })),
       ...(dev.status === "fulfilled" ? dev.value : []).map(
-        ({ h, moves, ai }) => ({
+        ({ h, moves, ai, ended }) => ({
           h,
           reason: devFactReason(moves),
           ...(ai ? { ai } : {}),
+          ...(ended ? { ended } : {}),
         })
       ),
       ...(waits.status === "fulfilled" ? waits.value : []).map(
@@ -731,7 +747,7 @@ export async function handleHoldResume(
   let resumed = 0;
   let failure: unknown = null;
   let aiStillHeld = false;
-  for (const { h, reason, ai } of held) {
+  for (const { h, reason, ai, ended } of held) {
     try {
       // A check gate's own hold is never un-paused here: only its check
       // passing releases it (a stale session's included: it is left as is).
@@ -741,7 +757,7 @@ export async function handleHoldResume(
         if (graded === "held" && ai) aiStillHeld = true;
         continue;
       }
-      if (await resumeHold(h, reason)) resumed++;
+      if (await resumeHold(h, reason, ended)) resumed++;
     } catch (err) {
       failure = err;
       logger.warn(
@@ -846,7 +862,11 @@ function isWaitHold(until: CurrentHold["hold"]["until"]): boolean {
 }
 
 /** Move one held thing back to the status its pause began from; false when it did not move. */
-async function resumeHold(h: CurrentHold, reason: string): Promise<boolean> {
+async function resumeHold(
+  h: CurrentHold,
+  reason: string,
+  ended?: HoldEnded
+): Promise<boolean> {
   const to = h.hold.resumeTo;
   // A pause recorded before anyone knew where it came from has nowhere to go.
   if (!to) return false;
@@ -888,7 +908,7 @@ async function resumeHold(h: CurrentHold, reason: string): Promise<boolean> {
         h.userId
       );
       if (!row) return false;
-      await followUp(h, to, reason);
+      await followUp(h, to, reason, ended);
       // The goal loop reads a goal's status moves off this event.
       void emitSideEffects({
         subjectType: "track",
@@ -920,7 +940,7 @@ async function resumeHold(h: CurrentHold, reason: string): Promise<boolean> {
       for (const t of transitions) {
         await dispatchLifecycleTransition(t.transitionId);
       }
-      if (rows.length > 0) await followUp(h, to, reason);
+      if (rows.length > 0) await followUp(h, to, reason, ended);
       return rows.length > 0;
     }
     case "playbook_run": {
@@ -972,6 +992,11 @@ export type HoldResumeFollowUp = (resumed: {
   holdTransitionId?: string;
   /** Why it resumed, as the resume move records it (what moved). */
   reason?: string;
+  /**
+   * For a hold on a dev fact: the fact that ended it (a merge, a close, a
+   * red run with where it broke), so the wake can say what happened.
+   */
+  ended?: HoldEnded;
 }) => Promise<void>;
 
 let holdResumeFollowUp: HoldResumeFollowUp | null = null;
@@ -983,7 +1008,8 @@ export function registerHoldResumeFollowUp(fn: HoldResumeFollowUp): void {
 async function followUp(
   h: CurrentHold,
   to: string,
-  reason: string
+  reason: string,
+  ended?: HoldEnded
 ): Promise<void> {
   if (!holdResumeFollowUp) {
     logger.warn(
@@ -1001,6 +1027,7 @@ async function followUp(
     hold: h.hold,
     holdTransitionId: h.transitionId,
     reason,
+    ...(ended ? { ended } : {}),
   });
 }
 

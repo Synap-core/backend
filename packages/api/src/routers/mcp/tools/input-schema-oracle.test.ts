@@ -43,6 +43,9 @@ const TIME_WINDOW =
 const RESUME_READ =
   "the resume read (findings 94452a9c, bdd0dd30): the work graph takes a `query` and a `resume` detail, after the manifest was frozen";
 
+const ASK_PRESENTATION =
+  "a choose ask can lead with one recommendation (`presentation`, backend#1678): the one wire ask offers it, after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -89,6 +92,10 @@ const ACCEPTED: Record<string, string> = {
   // `intents` field in the brief's description.
   "synap_update_space_brief.properties.brief.description":
     "main's space-brief intents: the brief's description names `intents`",
+  // The one door for outside media (design a16285af): a URL is held under
+  // THE per-type table (C4) and an image or a video must be what its bytes are.
+  "synap_store_file.properties.sourceUrl.description":
+    "the one door for outside media: the sourceUrl text names the sniff rule; its caps are the tool's",
   "synap_update_session.properties.criteria.maxItems":
     "the stored-list cap of backend#1484: playbook criteria plus the session's own (24)",
   "synap_set_track_params.properties.params.additionalProperties": VACUOUS_OPEN,
@@ -113,6 +120,18 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  "synap_create_view.properties.initialContent.description":
+    "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  ...Object.fromEntries(
+    [
+      "properties.scope.enum",
+      "properties.scope.description",
+      "properties.projectId",
+    ].map((p) => [
+      `synap_promote_cell_to_renderer.${p}`,
+      "the renderer project scope (0487, founder 7 Dec 2026): RENDERER_SCOPES gains project, with its projectId, after the manifest was frozen",
+    ])
+  ),
   ...Object.fromEntries(
     [
       "properties.query",
@@ -135,6 +154,18 @@ const ACCEPTED: Record<string, string> = {
         ]),
       ];
     })
+  ),
+  ...Object.fromEntries(
+    [
+      "synap_ask_person.properties.ask",
+      "synap_post_message.properties.ask",
+      "synap_start_session.properties.outcomes.items.properties.ask",
+      "synap_update_session.properties.outcomes.items.properties.ask",
+      ...["synap_create_playbook", "synap_update_playbook"].flatMap((tool) => [
+        `${tool}.properties.expectedOutputs.items.properties.ask`,
+        `${tool}.properties.stages.items.properties.expectedOutputs.items.properties.ask`,
+      ]),
+    ].map((ask) => [`${ask}.properties.presentation`, ASK_PRESENTATION])
   ),
 };
 

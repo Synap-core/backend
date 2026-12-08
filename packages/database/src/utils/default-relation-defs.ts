@@ -221,6 +221,18 @@ export const DEFAULT_RELATION_DEFS = [
     isDirectional: true,
     uiHints: { category: "reference", inverseLabel: "Source of" },
   },
+  // A file the pod HELD from outside media (a generated image, an inbound
+  // attachment) for the object it was made or sent for: file --media_for-->
+  // subject. Written by the one door for outside media
+  // (`services/media-copy/hold-external-media.ts`) through the governed
+  // `relations.create`, never by hand.
+  {
+    slug: "media_for",
+    displayName: "Media for",
+    description: "A media file held for this object (generated or received)",
+    isDirectional: true,
+    uiHints: { category: "reference", inverseLabel: "Media" },
+  },
 ] as const satisfies readonly DefaultRelationDef[];
 
 /**

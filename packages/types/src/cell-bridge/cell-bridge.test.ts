@@ -467,7 +467,7 @@ describe("the themed base: the host owns the frame, the author owns the content"
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -506,6 +506,9 @@ describe("the read allowlist", () => {
         "capabilities.get",
         "space.health",
         "pod.forecasts",
+        "kinds.map",
+        "data.map",
+        "engine.map",
       ].sort()
     );
   });
@@ -1012,6 +1015,37 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
     });
     expect(nextCursor).toBe("c2");
     expect(JSON.stringify(playbooks)).not.toContain("secret goal");
+  });
+
+  it("playbooks.list names the kinds a playbook declares it makes: its own slots, then each stage's, once each", () => {
+    const { playbooks } = playbooksListAnswer({
+      playbooks: [
+        {
+          id: "p1",
+          name: "Publish a post",
+          expectedOutputs: [
+            { kind: "post", label: "The post" },
+            { label: "no kind: names none" },
+          ],
+          stages: [
+            { key: "draft", expectedOutputs: [{ kind: "document" }] },
+            { key: "review" },
+            {
+              key: "ship",
+              expectedOutputs: [{ kind: "post" }, { kind: "image" }],
+            },
+          ],
+        },
+        { id: "p2", name: "Declares nothing", stages: [{ key: "a" }] },
+        { id: "p3", name: "Not lists", expectedOutputs: "x", stages: 3 },
+      ],
+      nextCursor: null,
+    });
+    expect(playbooks.map((p) => p.outputKinds)).toEqual([
+      ["post", "document", "image"],
+      [],
+      [],
+    ]);
   });
 
   it("surfaces.of keeps each surface and the stores that failed, without an address", () => {

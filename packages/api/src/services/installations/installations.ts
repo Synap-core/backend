@@ -812,6 +812,14 @@ export async function applyInstallationRequest(input: {
     else if (input.action === "install") kindHint = repairKindFor(live);
   }
   const jobId = await reconcileInstallation(row, { kind: kindHint });
+  // Where its data lives (a `location` setting): made ready under this same
+  // approval, on every install, update or repair, so a step that failed is
+  // tried again (each step is idempotent: one open folder job, one pending
+  // engine ask, the library kept on the installation).
+  if (input.action !== "remove") {
+    const { ensureLocations } = await import("./locations.js");
+    await ensureLocations(row);
+  }
   if (input.action === "install" && !jobId) {
     // An install that waits for a prerequisite nobody approved on this
     // computer: ONE ask, now, never one per lease.

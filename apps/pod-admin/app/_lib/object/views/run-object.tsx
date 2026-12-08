@@ -16,6 +16,13 @@
  * A run is addressed by `{flowType, id}`. A link that lost its flow type is
  * read through the resolver (`runFlowTypeOf`); when neither can tell, the page
  * says so instead of guessing the automation reader.
+ *
+ * The object page's body is drawn through the one renderer resolution (wave
+ * eb60e1fd, subject `engine` / `run`, `RenderedObject`): a cell bound to this
+ * run, else the bundle's `defaults.run` cell, else `RunDetailBody`. The cell
+ * is anchored to the run by the table it lives in (`runFrameAnchor`:
+ * `playbook_run` or `automation_run`). The header and its acts stay the
+ * host's; the console's run drawer keeps `RunDetailBody`.
  */
 
 import { addToast, Button } from "@heroui/react";
@@ -45,6 +52,16 @@ import { prepareContent } from "../content/markdown-model";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { BoxRunSection, boxRunFacts } from "./box-run-section";
+import { RenderedObject } from "../content/rendered-object";
+import type { FrameAnchor } from "../content/use-frame-context";
+
+/** The anchor a run's page cell reads: the run by the table it lives in. */
+export function runFrameAnchor(target: RunAddress): FrameAnchor {
+  return {
+    kind: target.flowType === "playbook" ? "playbook_run" : "automation_run",
+    id: target.id,
+  };
+}
 
 export interface RunAddress {
   flowType: RunFlowType;
@@ -443,7 +460,20 @@ function RunPage({ id, flowType, frame }: RunAddress & { frame: ObjectFrame }) {
           ),
         },
         facts: runFacts(state),
-        children: <RunDetailBody state={state} showFacts={false} />,
+        children: (
+          <RenderedObject
+            subject={{
+              kind: "engine",
+              objectKind: "run",
+              slot: "detail",
+              objectId: id,
+            }}
+            anchor={runFrameAnchor({ flowType, id })}
+            workspaceId={run.workspaceId ?? null}
+            title={title}
+            fallback={<RunDetailBody state={state} showFacts={false} />}
+          />
+        ),
         advanced: {
           ids: [
             { label: "Run id", value: run.id },

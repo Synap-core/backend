@@ -444,7 +444,7 @@ describe("a hold on a DEV FACT (pr: / main: / job:)", () => {
     expect(pauseOn({ moves: "job:dev-feed-h", to: "failed" })).toMatchObject({
       ok: true,
     });
-    for (const to of ["checks_failed", "checks_green"]) {
+    for (const to of ["checks_failed", "checks_green", "settles"]) {
       expect(pauseOn({ moves: "pr:Synap-core/backend#47", to })).toMatchObject({
         ok: true,
       });

@@ -45,6 +45,7 @@ import {
   getActingAgentUserId,
   isTextMediaType,
 } from "@synap/database";
+import { DOOR_SCOPES } from "../media-copy/hold-external-media.js";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
 import {
@@ -76,15 +77,6 @@ import {
 
 /** The relation each new file carries to each of its sources. */
 export const DERIVED_FROM = "derived_from";
-
-/**
- * Scopes handed to the governed file door's caller context. That door's
- * `entities.create` reads none of them (governance keys on the acting agent and
- * the key grant in the request's ambient context, not on these); the value
- * mirrors the other non-HTTP caller of the door
- * (`connectors/ingest-inbound-attachments.ts`).
- */
-const FILE_DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
 
 /** The governed `relations.create` caller — the one procedure this runner uses. */
 export interface DerivedLinkCaller {
@@ -318,7 +310,7 @@ async function fileTheResult(args: {
     // stores it pod-personal and mints it un-homed (owner-only).
     workspaceId: home,
     ...(agentUserId ? { agentUserId } : {}),
-    scopes: FILE_DOOR_SCOPES,
+    scopes: DOOR_SCOPES,
     sessionId: ctx.sessionId ?? null,
   });
 
@@ -346,6 +338,7 @@ async function fileTheResult(args: {
     };
   }
 
+  // PR 3 removes this copy: holdExternalMedia's link step makes these edges.
   // One edge per distinct source, new file → source. Each through the governed
   // relations door; an edge that fails is REPORTED (the file already exists and
   // is not undone), never swallowed.

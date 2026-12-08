@@ -72,5 +72,13 @@
  *      `automations.get` (its flow and its recent runs with per-step status),
  *      `automations.run`, `capabilities.get` (lean answers: `playbookGetAnswer`,
  *      `automationGetAnswer`, `automationRunAnswer`, `capabilityGetAnswer`)
+ *  16  a bundle may carry six kit layers (`RENDERER_BUNDLE_MAX_KIT_LAYERS`,
+ *      was five: `kit:flow` is its own layer) and its defaults may name the
+ *      engine pages (`ENGINE_PAGE_DEFAULT_SLOTS`: `playbook`, `automation`,
+ *      `run`), each an `entity-detail` cell. From 16 the shape also holds
+ *      those slots.
+ *  17  the pod's maps: `kinds.map`, `data.map` (`kind`, `limit`, `offset`)
+ *      and `engine.map`, lean networks a graph cell draws (`graph-maps.ts`:
+ *      `kindsMapAnswer`, `dataMapAnswer`, `engineMapAnswer`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 15;
+export const CELL_BRIDGE_CONTRACT_VERSION = 17;

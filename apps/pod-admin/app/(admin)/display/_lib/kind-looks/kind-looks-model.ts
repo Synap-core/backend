@@ -191,6 +191,23 @@ function nearer(a: ChosenBy | null, b: ChosenBy | null): ChosenBy | null {
   return CHOSEN_BY_ORDER.indexOf(a) <= CHOSEN_BY_ORDER.indexOf(b) ? a : b;
 }
 
+/** One part of a kind's answer from `profiles.kindLooks`, as the page reads it. */
+export function partLookOf(
+  answer: { ref: unknown; source: string },
+  which: LookPart,
+  cellNames: ReadonlyMap<string, string>,
+  words: { builtInCard: string; builtInPage: string }
+): PartLook {
+  const source = asSource(answer.source);
+  const ref = asRef(answer.ref);
+  return {
+    name: lookName(ref, source, which, cellNames, words),
+    source,
+    chosenBy: chosenByOf(source),
+    cellKey: ref?.kind === "cell" ? (ref.cellKey ?? null) : null,
+  };
+}
+
 /**
  * One row per kind (a role is not a kind and has no look; twins on one slug
  * are one row, since a look is bound by slug), sorted by name.
@@ -206,19 +223,8 @@ export function kindLookRows(
     if (p.profileKind === "role") continue;
     if (!bySlug.has(p.slug)) bySlug.set(p.slug, p);
   }
-  const part = (
-    answer: { ref: unknown; source: string },
-    which: LookPart
-  ): PartLook => {
-    const source = asSource(answer.source);
-    const ref = asRef(answer.ref);
-    return {
-      name: lookName(ref, source, which, cellNames, words),
-      source,
-      chosenBy: chosenByOf(source),
-      cellKey: ref?.kind === "cell" ? (ref.cellKey ?? null) : null,
-    };
-  };
+  const part = (answer: { ref: unknown; source: string }, which: LookPart) =>
+    partLookOf(answer, which, cellNames, words);
   return [...bySlug.values()]
     .map((p): KindLookRow => {
       const answer = answers.get(p.slug);

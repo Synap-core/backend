@@ -2498,6 +2498,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "settings",
     addedBy: "0478_installation_settings.sql",
   },
+  // Where a tool's data lives (0486). Absence means every installation read,
+  // request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "locations",
+    addedBy: "0486_installation_locations.sql",
+  },
 
   // Needs (0426) — the need vocabulary. Absence means every run whose tools
   // name a need, the space binding door and the needs read would throw
@@ -3263,6 +3270,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "renderer_bindings",
     column: "surface",
     addedBy: "0299_renderer_bindings_surface.sql",
+  },
+  // Renderer binding project scope (0487) — the column a project row is keyed
+  // on; the same migration adds the `project` enum value and the unique key.
+  {
+    table: "renderer_bindings",
+    column: "project_id",
+    addedBy: "0487_renderer_bindings_project_scope.sql",
   },
   // Calendar feed tokens (0255) — the store behind the personal ICS feed. New
   // table; checking the lookup hash confirms the migration ran. Without it the

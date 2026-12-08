@@ -16,6 +16,7 @@ import { db } from "../client-pg.js";
 import { events } from "../schema/events.js";
 import { entities } from "../schema/entities.js";
 import { views } from "../schema/views.js";
+import { getViewCategory } from "@synap-core/types/views";
 import { documents } from "../schema/documents.js";
 import { replicaStorageKey } from "./sync-replica-scope.js";
 import { relations } from "../schema/relations.js";
@@ -513,7 +514,8 @@ async function materializeView(
         userId: (data.userId as string) ?? "sync",
         workspaceId: data.workspaceId as string | undefined,
         type: (data.type as string) ?? "table",
-        category: (data.category as string) ?? "structured",
+        // Derived from the type (one derivation), never taken from the peer
+        category: getViewCategory((data.type as string) ?? "table"),
         name: (data.name as string) ?? "Synced View",
         description: data.description as string | undefined,
         query: data.query ?? {},
@@ -525,7 +527,10 @@ async function materializeView(
           name: data.name as string | undefined,
           description: data.description as string | undefined,
           type: data.type as string | undefined,
-          category: data.category as string | undefined,
+          category:
+            data.type !== undefined
+              ? getViewCategory(data.type as string)
+              : undefined,
           query: data.query ?? {},
           config: data.config ?? {},
           updatedAt: new Date(),

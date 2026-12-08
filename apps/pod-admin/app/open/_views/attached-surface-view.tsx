@@ -48,6 +48,7 @@ type EntityRead = {
 };
 type GoalRead = { name?: string | null };
 type ProcessRead = { playbook?: { name?: string | null } };
+type ProjectRead = { project?: { name?: string | null } };
 
 interface AnchorIdentity {
   /** True while the object's own read is in flight. */
@@ -85,12 +86,20 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
     { playbookId: id },
     { enabled: kind === "playbook", retry: false }
   );
-  const read = { entity, session, track: goal, playbook: process }[kind];
+  // A project is hosted since lane G2: its surfaces open its page on them.
+  const project = trpc.projects.get.useQuery(
+    { id },
+    { enabled: kind === "project", retry: false }
+  );
+  const read = { entity, session, track: goal, playbook: process, project }[
+    kind
+  ];
   const named: Record<SurfaceAnchorHostType, string | null | undefined> = {
     entity: (entity.data as EntityRead | undefined)?.entity?.title,
     session: session.data ? resolveSessionTitle(session.data as never) : null,
     track: (goal.data as GoalRead | undefined)?.name,
     playbook: (process.data as ProcessRead | undefined)?.playbook?.name,
+    project: (project.data as ProjectRead | undefined)?.project?.name,
   };
   const title = named[kind]?.trim() || null;
   if (kind !== "entity") {

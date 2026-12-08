@@ -43,6 +43,8 @@ import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
 import { assertMayActAs } from "./guard.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { setProfileRenderer } from "../../services/profiles/set-profile-renderer.js";
+import { bindingProjectOf } from "../../services/profiles/renderer-ref-scope.js";
+import { assertBindingProjectVisible } from "../../services/profiles/renderer-binding-authz.js";
 import {
   assertCellBindable,
   assertRendererBindingTarget,
@@ -359,6 +361,9 @@ export const hubProfilesRouter = router({
         /** One object's id — enables the `·object` rungs of `renderer_bindings`.
          *  Forwarded verbatim so this door resolves what the tRPC door does. */
         subjectId: z.string().optional(),
+        /** The project the host renders inside — enables the `project` rungs
+         *  (0487). Forwarded verbatim, like `subjectId`. */
+        projectId: z.string().uuid().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -376,6 +381,7 @@ export const hubProfilesRouter = router({
         profileSlug: input.profileSlug,
         contentKind: input.contentKind,
         subjectId: input.subjectId,
+        projectId: input.projectId,
       });
     }),
 
@@ -398,7 +404,8 @@ export const hubProfilesRouter = router({
    * proposal via the SAME `setProfileRenderer` service used here.
    *
    * scope 'workspace' (default) writes the per-workspace overlay; scope 'pod'
-   * writes the profile's system default (visible in every workspace).
+   * writes the profile's system default (visible in every workspace); scope
+   * 'project' (with `projectId`) is that project's choice, read inside it.
    */
   setRenderer: scopedProcedure(["hub-protocol.write"])
     .input(
@@ -421,6 +428,8 @@ export const hubProfilesRouter = router({
         subjectId: z.string().min(1).optional(),
         /** WHICH HOST renders it; omitted = in-app. 'mcp-app' = outside AI hosts. */
         surface: z.enum(RENDERER_SURFACES).optional(),
+        /** The project of a `scope: 'project'` binding (0487). */
+        projectId: z.string().uuid().optional(),
         agentUserId: z.string().uuid().optional(),
         reasoning: z.string().optional(),
       })
@@ -452,6 +461,19 @@ export const hubProfilesRouter = router({
         subjectId: input.subjectId,
         userId: input.userId,
       });
+      // A project binding names a project the caller can SEE, before the gate:
+      // no proposal is filed against a foreign project. Its workspace is the
+      // grant subject, as a workspace binding's own workspace is. Who may EDIT
+      // the project is asked at the write, as for the workspace scope.
+      const projectId = bindingProjectOf({
+        scope,
+        profileSlug: input.profileSlug,
+        subjectId: input.subjectId,
+        projectId: input.projectId,
+      });
+      const projectHome = projectId
+        ? await assertBindingProjectVisible(input.userId, projectId)
+        : null;
       let ref: RendererRef | null = null;
       if (input.cellKey) {
         await assertCellBindable({
@@ -468,7 +490,13 @@ export const hubProfilesRouter = router({
         workspaceId,
         // A `pod` / `user` binding is not a workspace's overlay: for the key's
         // grant it is pod scope, whatever workspace was named (S7).
-        grantWorkspaceId: scope === "workspace" ? workspaceId : null,
+        // A `project` binding is its project's: the project's workspace.
+        grantWorkspaceId:
+          scope === "workspace"
+            ? workspaceId
+            : scope === "project"
+              ? (projectHome?.workspaceId ?? null)
+              : null,
         subjectType: "profile",
         action: "renderer.set",
         source: "intelligence",
@@ -481,6 +509,9 @@ export const hubProfilesRouter = router({
           // proposal payload is byte-identical to what it was before.
           ...(input.subjectId ? { subjectId: input.subjectId } : {}),
           ...(input.surface ? { surface: input.surface } : {}),
+          // Only present for a project binding, so every other payload is
+          // byte-identical to what it was before 0487.
+          ...(projectId ? { projectId } : {}),
           ref,
         },
       });
@@ -505,6 +536,7 @@ export const hubProfilesRouter = router({
         scope,
         ...(input.subjectId ? { subjectId: input.subjectId } : {}),
         ...(input.surface ? { surface: input.surface } : {}),
+        ...(projectId ? { projectId } : {}),
       });
       return { status: "applied" as const, proposalId: null };
     }),

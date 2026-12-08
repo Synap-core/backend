@@ -358,7 +358,9 @@ function devHoldResumes(
           ? `resumes when the checks of ${name} fail`
           : to === "checks_green"
             ? `resumes when the checks of ${name} pass`
-            : `resumes when ${name} merges`;
+            : to === "settles"
+              ? `resumes when ${name} fails its checks, merges or is closed`
+              : `resumes when ${name} merges`;
     case "main":
       return `resumes when ${name} is green`;
     // A person reads the tests, never a devbox job's name (D-R4).
