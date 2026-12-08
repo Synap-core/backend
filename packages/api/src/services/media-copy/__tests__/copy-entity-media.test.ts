@@ -246,6 +246,44 @@ describe("runEntityMediaCopy", () => {
     ]);
   });
 
+  // Founder, 8 Dec 2026: a cover image may be 25 MB. Fails with the fix
+  // reverted (no `bufferedMaxBytes` on the copy call): the 15 MB image is a
+  // too_large again, and the 26 MB one proves the 25 MB cap is still enforced.
+  it("a 15 MB image is copied; a 26 MB one is recorded too_large", async () => {
+    const big = (mb: number) => {
+      const out = new Uint8Array(mb * 1024 * 1024);
+      out.set(png(4, 2));
+      return out;
+    };
+    state.row = entityRow({
+      properties: { url: PAGE, "media-urls": [IMG, BROKEN] },
+    });
+    state.locked = { systemData: {} };
+    const { acquire, storeBuffer } = seams((url) =>
+      url === IMG ? serve(big(15)) : serve(big(26))
+    );
+
+    const result = await runEntityMediaCopy(
+      { entityId: "e1" },
+      { acquire, now: () => new Date("2026-10-13T10:00:00Z") }
+    );
+
+    expect(result).toEqual({ status: "copied", copied: 1, failed: 1 });
+    expect(storeBuffer).toHaveBeenCalledTimes(1);
+    const set = state.sets[0] as { systemData: { values: unknown[] } };
+    const [, media, failures] = set.systemData.values as [
+      unknown,
+      string,
+      string,
+    ];
+    expect(JSON.parse(media)).toMatchObject([
+      { sourceUrl: IMG, bytes: 15 * 1024 * 1024 },
+    ]);
+    expect(JSON.parse(failures)).toMatchObject([
+      { sourceUrl: BROKEN, reason: "too_large" },
+    ]);
+  });
+
   it("HAND-OFF: a URL the person's Library already copied is re-stored from that copy — never fetched", async () => {
     state.row = entityRow({
       properties: { "media-urls": [IMG, BROKEN] },
