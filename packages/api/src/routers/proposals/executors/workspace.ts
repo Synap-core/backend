@@ -14,6 +14,10 @@ import {
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
+import {
+  assertMayInstallTemplate,
+  workspaceWriteAppliesTemplate,
+} from "../../../services/capabilities/install-scope.js";
 import type { Context } from "../../../context.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-workspace" });
@@ -70,6 +74,14 @@ async function executeTemplateApplyApproval({
         workspaceId: inner.id,
         updatePreview: inner.updatePreview,
       });
+  }
+
+  // A template reaches the whole pod: only a pod admin applies an approved
+  // install of one (finding e5d12f7d). The install rung already admits no
+  // one else to approve it; this is the backstop where it lands. A plain
+  // create (a name, no package) is not a template install.
+  if (workspaceWriteAppliesTemplate(proposal.proposalType, proposal.data)) {
+    await assertMayInstallTemplate(userId, "approve");
   }
 
   const { applyTemplate } =
@@ -945,6 +957,10 @@ export function registerWorkspaceExecutors(): void {
       // APPROVER — the additive reconcile, the same layer 2, then the
       // `--onto` identity's stamp / the pack's version, only on convergence.
       const definition = (inner.definition ?? {}) as Record<string, unknown>;
+      // A package composed onto a space reaches the pod: a pod admin's.
+      if (workspaceWriteAppliesTemplate("update", proposal.data)) {
+        await assertMayInstallTemplate(userId, "approve");
+      }
       const { applyTemplate } =
         await import("../../../services/template-apply/index.js");
       const applied = await approveTemplateApply(() =>
@@ -1041,6 +1057,9 @@ export function registerWorkspaceExecutors(): void {
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
       }
+
+      // Adopting a template reaches the whole pod: a pod admin's.
+      await assertMayInstallTemplate(userId, "approve");
 
       const { resolveWorkspaceTemplate } =
         await import("../../../services/capabilities/resolve-workspace-template.js");

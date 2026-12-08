@@ -160,6 +160,50 @@ const CATALOG_REQUEST: Row = {
   proposalType: "request",
 };
 
+// Template installs (finding e5d12f7d; founder, 8 Dec 2026: "It is a
+// request: a pod admin approves it"): the rows the gate's template rung and
+// an agent file, as the approve executor reads them.
+const CRM = {
+  name: "CRM",
+  definition: { profiles: [{ slug: "deal" }], _meta: { slug: "crm" } },
+  packageSlug: "crm",
+  templateId: "crm",
+  source: "packages.apply",
+};
+const workspaceRow = (over: Partial<Row>): Row => ({
+  id: randomUUID(),
+  workspaceId: null,
+  data: { data: CRM },
+  agentUserId: null,
+  targetType: "workspace",
+  targetId: null,
+  sessionId: null,
+  proposalType: "create",
+  ...over,
+});
+const MEMBER_TEMPLATE_REQUEST = workspaceRow({
+  data: { data: { ...CRM, sourceId: MEMBER } },
+});
+const AGENT_TEMPLATE_CREATE = workspaceRow({ agentUserId: AGENT });
+const TEMPLATE_UPDATE_OF_OWN_SPACE = workspaceRow({
+  workspaceId: WS_OWN,
+  proposalType: "update",
+  agentUserId: AGENT,
+  data: {
+    data: { ...CRM, id: WS_OWN, operation: "template_update" },
+  },
+});
+const ADOPT_IN_OWN_SPACE = workspaceRow({
+  workspaceId: WS_OWN,
+  proposalType: "adopt",
+  agentUserId: AGENT,
+  data: { workspaceId: WS_OWN, templateSlug: "crm" },
+});
+const AGENT_PLAIN_CREATE = workspaceRow({
+  agentUserId: AGENT,
+  data: { data: { name: "Scratch", definition: {} } },
+});
+
 const verdict = async (proposal: Row, userId: string) =>
   (
     await computeCanReviewApproval({
@@ -244,5 +288,49 @@ describe("the install rung on real facts", () => {
         })
       ).allowed
     ).toBe(false);
+  });
+});
+
+describe("template installs on the install rung, on real facts", () => {
+  it.each([
+    ["the member's own template request", MEMBER_TEMPLATE_REQUEST],
+    ["their agent's template install", AGENT_TEMPLATE_CREATE],
+    [
+      "their agent's template update of the member's own space",
+      TEMPLATE_UPDATE_OF_OWN_SPACE,
+    ],
+    ["their agent's adopt in the member's own space", ADOPT_IN_OWN_SPACE],
+  ])(
+    "%s: the member is refused, a pod admin outside the space decides",
+    async (_n, row) => {
+      expect(await verdict(row, MEMBER)).toBe(false);
+      expect(await verdict(row, ADMIN)).toBe(true);
+    }
+  );
+
+  it("a plain create by their agent stays theirs to decide", async () => {
+    expect(await verdict(AGENT_PLAIN_CREATE, MEMBER)).toBe(true);
+  });
+
+  it("the page verdicts (proposals.list) agree with the mutation", async () => {
+    const rows = [
+      MEMBER_TEMPLATE_REQUEST,
+      AGENT_TEMPLATE_CREATE,
+      TEMPLATE_UPDATE_OF_OWN_SPACE,
+      ADOPT_IN_OWN_SPACE,
+      AGENT_PLAIN_CREATE,
+    ];
+    for (const userId of [MEMBER, ADMIN]) {
+      const page = await resolveViewerReviewVerdicts({
+        userId,
+        roster: true,
+        rows,
+      });
+      for (const row of rows) {
+        expect(page.get(row.id)?.viewerCanReview, `${userId} ${row.id}`).toBe(
+          await verdict(row, userId)
+        );
+      }
+    }
   });
 });

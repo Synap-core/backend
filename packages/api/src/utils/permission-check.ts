@@ -1978,6 +1978,38 @@ async function evaluatePermission(
       });
     }
 
+    // 3c. A PERSON's TEMPLATE install (founder, 8 Dec 2026: "It is a
+    // request: a pod admin approves it"; finding e5d12f7d): a template
+    // reaches the whole pod whatever space it names, so someone who is not a
+    // pod admin files it as a pending proposal, after the grant and RBAC
+    // rungs above. The install rung of the review ladder lets only a pod
+    // admin decide it (`proposalInstallsPackage`). The rule is
+    // `services/capabilities/install-scope.ts`'s; an agent proposes anyway.
+    const templateRule =
+      !agentUserId && subjectType === "workspace"
+        ? await import("../services/capabilities/install-scope.js")
+        : null;
+    if (
+      templateRule &&
+      templateRule.workspaceWriteAppliesTemplate(action, data) &&
+      !(await templateRule.mayInstallTemplate(userId))
+    ) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        proposedByUserId: userId,
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason: templateRule.TEMPLATE_INSTALL_REQUEST_REASON,
+      });
+    }
+
     // 4a. Beyond the key's grant, on a door that asks for it (rung 0,
     // `proposeBeyondGrant`): always a PENDING proposal — after RBAC, before
     // any rung that could auto-approve it (a governance rule, an agent's
