@@ -12,9 +12,11 @@
  *   images        every image layer Docker holds (heal sampler, hourly)
  *   buildCache    Docker's build cache (heal sampler, hourly)
  *
- * Each category sits on a disk: the backups beside the deploy dir (`data`),
- * Docker's volumes, images and cache under Docker's root (`docker`), the
- * same disk when the host names them one filesystem (`mergedLabels`).
+ * Each category sits on a disk: the backups on their own disk when the host
+ * reports one (`backups`, a second disk mounted at backups/postgres), else
+ * beside the deploy dir (`data`); Docker's volumes, images and cache under
+ * Docker's root (`docker`); the same disk when the host names them one
+ * filesystem (`mergedLabels`).
  * `other` is a disk's used bytes less its categories, only when every one of
  * them was measured (never a guess). A figure that could not be read is
  * `null` ("not measured"), never 0.
@@ -114,6 +116,13 @@ export function composeStorageUsage(input: StorageUsageInput): StorageUsage {
     labels.has("docker") && !r.mergedLabels.includes("docker")
       ? "docker"
       : "data";
+  // The backup copies sit on their own disk when the host reports one (a
+  // second disk mounted at backups/postgres); on the deploy dir's filesystem
+  // (merged, or not reported) they are data's.
+  const backupsOn =
+    labels.has("backups") && !r.mergedLabels.includes("backups")
+      ? "backups"
+      : "data";
   const docker = r.docker;
   const b = input.backups;
   const categories: Array<{ disk: string; c: StorageCategory }> = [
@@ -126,7 +135,7 @@ export function composeStorageUsage(input: StorageUsageInput): StorageUsage {
       c: { key: "files", bytes: input.filesBytes, sampledAt: null },
     },
     {
-      disk: "data",
+      disk: backupsOn,
       c: {
         key: "backups",
         bytes: b

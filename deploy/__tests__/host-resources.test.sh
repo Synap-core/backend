@@ -143,6 +143,19 @@ v="$(violations "$SCHEMA" "$DEPLOY/state/resources.json")"
 [ "$(stat -c %a "$DEPLOY/state/resources.json" 2>/dev/null || stat -f %Lp "$DEPLOY/state/resources.json")" = 644 ] && [ ! -e "$DEPLOY/state/resources.json.tmp" ] \
   && ok "full: written 0644 (the backend's uid reads it) through a tmp + mv" || bad "full: mode/tmp"
 
+# ── A2. the backup copies on their own disk (finding 411cc554) ──────────────
+# A second disk mounted at backups/postgres (a Proxmox mp0): sampled as its
+# own disk, with its own device, beside data and docker.
+setup mounts
+mkdir -p "$DEPLOY/backups/postgres"
+echo "4000000000000 900000000000 3100000000000" > "$FAKE/df.postgres"   # the HDD: 22.5 %
+FAKE_VIRT_C=lxc heal; rc=$?
+v="$(violations "$SCHEMA" "$DEPLOY/state/resources.json")"
+[ "$rc" = 0 ] && [ -z "$v" ] && ok "mounts: three disks, still valid" || bad "mounts: rc=$rc $v"
+[ "$(R '[.disks[] | [.label, .device, .totalBytes, .usedPct]]')" = '[["data","/dev/fake-deploy",100000000000,60],["docker","/dev/fake-docker-root",200000000000,83.3],["backups","/dev/fake-postgres",4000000000000,22.5]]' ] \
+  && [ "$(R '.disks[2].path')" = "\"$(cd "$DEPLOY" && pwd -P)/backups/postgres\"" ] \
+  && ok "mounts: the backup copies' disk (backups/postgres) is sampled as its own disk, with its device" || bad "mounts: disks $(R .disks)"
+
 # ── B. what cannot be read is null, never 0 ──────────────────────────────────
 setup nulls
 rm -f "$P/pressure/memory"                                   # no such file (a kernel without PSI for it)

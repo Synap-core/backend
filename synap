@@ -8082,6 +8082,10 @@ _res_sample() {
     if [ -n "$root" ] && [ "${root#/}" != "$root" ]; then
         d="$(_res_disk docker "$root")"; [ -z "$d" ] || disks="${disks:+${disks}$'\n'}${d}"
     fi
+    # The local backup copies' own disk (backups/postgres, often a second
+    # disk mounted there: a Proxmox mp0). On the deploy dir's filesystem it
+    # shares data's device and the pod draws it as data.
+    d="$(_res_disk backups "$(pwd -P)/backups/postgres")"; [ -z "$d" ] || disks="${disks:+${disks}$'\n'}${d}"
     json="$(jq -n --arg at "$(_res_now)" --arg kind "$(_res_host_kind)" --argjson mem "$mem" \
         --argjson pm "$(_res_pressure memory)" --argjson pc "$(_res_pressure cpu)" --argjson pi "$(_res_pressure io)" \
         --argjson load "$(_res_load)" --argjson docker "$(_res_docker_block)" --arg disks "$disks" '

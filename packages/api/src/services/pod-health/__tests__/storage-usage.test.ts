@@ -86,6 +86,47 @@ describe("composeStorageUsage", () => {
     expect(dockerDisk?.otherBytes).toBe(8 * GB);
   });
 
+  // Catches (finding 411cc554): the backup copies live on a second disk (the
+  // mp0 HDD mounted at backups/postgres); counting them on data made data's
+  // "other" go negative or wrong, and the HDD was not drawn at all.
+  it("two mounts: the backup copies on their own disk, never on data", () => {
+    const u = composeStorageUsage({
+      host: host([
+        { ...disk("data", 62 * GB, 18 * GB), device: "/dev/sda1" },
+        { ...disk("backups", 900 * GB, 3100 * GB), device: "/dev/sdb1" },
+      ]),
+      databaseBytes: 10 * GB,
+      filesBytes: 7 * GB,
+      backups,
+    });
+    expect(u.disks.map((d) => d.label)).toEqual(["data", "backups"]);
+    const data = u.disks.find((d) => d.label === "data");
+    const hdd = u.disks.find((d) => d.label === "backups");
+    expect(data?.categories.map((c) => c.key)).toEqual([
+      "database",
+      "files",
+      "images",
+      "buildCache",
+    ]);
+    expect(data?.otherBytes).toBe(30 * GB);
+    expect(hdd?.categories.map((c) => [c.key, c.bytes])).toEqual([
+      ["backups", 21 * GB],
+    ]);
+    expect(hdd?.otherBytes).toBe(879 * GB);
+    // The same dir on data's filesystem: one disk, the copies on data.
+    const same = composeStorageUsage({
+      host: host([
+        { ...disk("data", 62 * GB, 18 * GB), device: "/dev/sda1" },
+        { ...disk("backups", 62 * GB, 18 * GB), device: "/dev/sda1" },
+      ]),
+      databaseBytes: 10 * GB,
+      filesBytes: 7 * GB,
+      backups,
+    });
+    expect(same.disks.map((d) => d.label)).toEqual(["data"]);
+    expect(same.disks[0].categories.map((c) => c.key)).toContain("backups");
+  });
+
   it("one filesystem: every category on data", () => {
     const u = composeStorageUsage({
       // Docker's root on the same filesystem: the host lists it twice.

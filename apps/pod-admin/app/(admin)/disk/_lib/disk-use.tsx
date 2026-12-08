@@ -61,7 +61,9 @@ export function DiskUseSection({ state }: { state: DiskUseState }) {
       ? t("use.disk.data")
       : label === "docker"
         ? t("use.disk.docker")
-        : t("use.disk.other", { label });
+        : label === "backups"
+          ? t("use.disk.backups")
+          : t("use.disk.other", { label });
 
   let body;
   if (state.kind === "loading") body = <ResourceRowSkeleton count={4} />;
