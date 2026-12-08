@@ -335,15 +335,15 @@ export interface NextSurface {
 
 export const NEXT_SURFACE = {
   defineKind: {
-    hint: "Give this kind a look on purpose: synap_find_surfaces with anchor {kind: 'profile', id}, then synap_create_surface (body card); or synap_propose_app_from_playbook when a playbook works this kind.",
+    hint: "Offer its look: synap_find_surfaces {kind: 'profile', id} first (one may exist), then synap_promote_cell_to_renderer (profileSlug, slot 'card'); a playbook works it: synap_propose_app_from_playbook. If proposed (no id yet): once applied, or in the same plan.",
     tool: "synap_find_surfaces",
   },
   createProject: {
-    hint: "Open its home: synap_create_surface with anchor {kind: 'project', id} and body whiteboard, then give the person that one link.",
+    hint: "Offer its home: synap_create_surface, anchor {kind: 'project', id}, body whiteboard, slot 'detail'; give the person that link. If proposed (no id yet): once applied, or in the same plan.",
     tool: "synap_create_surface",
   },
   createPlaybook: {
-    hint: "Propose the app that runs this playbook: synap_propose_app_from_playbook.",
+    hint: "Offer the app that runs it: synap_propose_app_from_playbook. If proposed (no id yet): once applied, or in the same plan.",
     tool: "synap_propose_app_from_playbook",
   },
 } as const satisfies Record<string, NextSurface>;
