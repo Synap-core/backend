@@ -346,11 +346,8 @@ export interface UpdateFocusSessionParams {
   followPlaybookId?: string | null;
   /**
    * Answers to the FOLLOWED playbook's declared params — only meaningful with
-   * `followPlaybookId`. Validated against the declaration, stored on
-   * `metadata.params` (merged over what the session already carried). An
-   * unanswered required one is an owed slot on a person's follow and a
-   * refusal on an agent's (E3, decision a93a7086 Q4); a value given retires
-   * the slot still asking for it. See `FollowPlaybookParams.params`.
+   * `followPlaybookId`, stored on `metadata.params`. See
+   * `FollowPlaybookParams.params` (E3, decision a93a7086 Q4).
    */
   params?: Record<string, unknown>;
   /**

@@ -475,16 +475,10 @@ async function executeAutomationFlow(params: {
       );
   }
 
-  // ── Open (or resume) a focus session for this run, when it needs one ───────
-  // A run opens a session only when a person or agent must work in it (founder
-  // decision d475fb8c R9, 8 Dec 2026): right before the first node that needs
-  // one (`nodeNeedsRunSession`), or when an entity write is PROPOSED (the
-  // opener handed to the governance gate). Its proposals then carry the
-  // session's id and group under one reviewable card, and the automation's data
-  // lives ON the session (openRunSession's contract). A run that only routes,
-  // reads or writes directly records its run row and opens none: a webhook
-  // source such as GitHub's opened one session per event (399 in 90 min on
-  // 8 Dec, most of them a workflow event its switch routed to nothing).
+  // Open (or resume) the run's session only when a person or agent must work
+  // in it (decision d475fb8c R9): before the first node that
+  // `nodeNeedsRunSession`, or when a write is PROPOSED. A run that only
+  // routes, reads or writes directly opens none.
   //
   // A "playbook-delegate" automation is a single-node `playbook_run` flow
   // (e.g. a compiled schedule activator, a loop trigger) —
@@ -535,7 +529,9 @@ async function executeAutomationFlow(params: {
 
   // Opens the run's session at most once, the first time a node or a proposed
   // write needs it; answers the session id (undefined for a run that never
-  // opens one: a playbook delegate or an ingest-only automation).
+  // opens one: a playbook delegate or an ingest-only automation). The promise
+  // is memoized even when it rejects: a transient failure to open fails every
+  // later node that needs the session, visibly, rather than retrying.
   let openingRunSession: Promise<string | undefined> | null = null;
   const ensureRunSession = (): Promise<string | undefined> => {
     if (runSessionId || isPlaybookDelegate || isIngestOnly) {
@@ -882,8 +878,7 @@ async function executeAutomationFlow(params: {
         continue;
       }
 
-      // The run's session, opened the first time a node that needs one is
-      // about to run (R9: only when a person or agent must work in it).
+      // The run's session, opened before the first node that needs one.
       if (nodeNeedsRunSession(node)) await ensureRunSession();
 
       // Create step run record

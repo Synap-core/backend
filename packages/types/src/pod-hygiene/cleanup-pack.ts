@@ -147,7 +147,7 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   Record<CleanupPackAction, boolean>
 > = {
   close_session: false,
-  // A withdrawn ask is kept as "Withdrawn"; no door owes it again.
+  // No door owes a withdrawn ask again.
   withdraw_ask: false,
   // `automation.activate` revives an archived row, but no surface offers it
   // on an archived automation yet.
@@ -392,7 +392,7 @@ const ACTION_PHRASE: Record<
   withdraw_ask: {
     verb: "withdraw",
     noun: "ask",
-    qualify: (n) => `${n} left on ended or idle sessions`,
+    qualify: (n) => `${n} nobody is waiting on`,
   },
   archive_automation: {
     verb: "archive",
@@ -540,7 +540,7 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
     case "withdraw_ask": {
       // Its session ended, or the reaper marked it idle: either way the
       // evidence is when it was last active.
-      return `No activity on its session for ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} · owed since ${shortDate(evidence.createdAt, now)}`;
+      return `Quiet for ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} · owed since ${shortDate(evidence.createdAt, now)}`;
     }
     case "archive_automation": {
       return `Never ran · created ${daysPhrase(wholeDaysBetween(evidence.createdAt, now))} ago`;

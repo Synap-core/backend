@@ -827,6 +827,73 @@ describe("M5 stage history", () => {
   });
 });
 
+describe("a goal param answers the same-named playbook param", () => {
+  it("retires the followed playbook's card and its run reads the goal's value", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1, $2, null, 'Launch', 'active')`,
+      [project, USER]
+    );
+    const started = await startTrack({
+      projectId: project,
+      playbookId: METHOD,
+      params: { budget: 500 },
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unexpected proposal");
+    // A session on the goal that follows a playbook declaring its own
+    // `audience`: the follow owed the person that card.
+    const sessionId = randomUUID();
+    const card = {
+      kind: PARAM_SLOT_KIND,
+      key: "answer-audience",
+      label: "Answer: Audience",
+      owner: "human",
+      blockedReason: "decision",
+      owedSince: "2026-12-01T00:00:00.000Z",
+      paramName: "audience",
+    };
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, project_id, track_id, criteria, expected_outputs, agent_ids, metadata)
+       values ($1, $2, 'Write the launch post', 'active', $3, $4, '[]'::jsonb, $5::jsonb, '{}', $6::jsonb)`,
+      [
+        sessionId,
+        USER,
+        project,
+        started.track.id,
+        JSON.stringify([card]),
+        JSON.stringify({ params: { tone: "plain" } }),
+      ]
+    );
+
+    const done = await setTrackParams({
+      trackId: started.track.id,
+      params: { audience: "founders" },
+      actor: human,
+    });
+    if (done.status === "proposed") throw new Error("unexpected proposal");
+
+    const [row] = (
+      await q<{
+        expected_outputs: Array<Record<string, unknown>>;
+        metadata: Record<string, unknown>;
+      }>(
+        `select expected_outputs, metadata from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    expect(row!.expected_outputs[0]).toMatchObject({
+      paramName: "audience",
+      retiredReason: "param_supplied",
+    });
+    // What the run reads (`metadata.params`): the goal's value, its own kept.
+    expect(row!.metadata.params).toEqual({
+      tone: "plain",
+      audience: "founders",
+    });
+  });
+});
+
 describe("M4 params update", () => {
   it("a human merges answers; an agent proposes track/update and the replay applies it", async () => {
     const done = await setTrackParams({

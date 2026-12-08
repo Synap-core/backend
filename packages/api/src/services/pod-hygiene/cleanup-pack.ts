@@ -126,9 +126,8 @@ export const ENDED_ASK_DAYS = 7;
  * `failed`) or `stale` — the reapers' "quiet past its window", which a write
  * reopens (founder decision a93a7086, Q8: one approval retires the questions
  * of ended or stale sessions). Read by the scan, the agent's filing door and
- * the approval, so the three cannot fork. A withdrawn ask is kept on its slot
- * as "Withdrawn", never deleted, so a stale session that is reopened reads
- * what was withdrawn and may ask again.
+ * the approval, so the three cannot fork. A stale session that is reopened
+ * reads what was withdrawn and may ask again.
  */
 export const ASK_SETTLED_SESSION_STATUSES: readonly SessionStatus[] = [
   "closed",
