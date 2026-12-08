@@ -296,7 +296,12 @@ const APP_COLUMNS: TableColumn<AppRowView>[] = [
     cell: (row) => {
       const cell = reachCell(row);
       return cell.kind === "holder" ? (
-        <AccessSummary holder={cell.holder} />
+        // A width-bound flex box: AccessSummary is inline-flex, so without
+        // it the one-line sentence never truncates and runs into the next
+        // column (founder dogfood after #1704, 8 Dec 2026).
+        <div className="flex min-w-0 overflow-hidden">
+          <AccessSummary holder={cell.holder} />
+        </div>
       ) : (
         <span className="block min-w-0 truncate" title={cell.text}>
           {cell.text}
