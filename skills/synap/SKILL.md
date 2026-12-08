@@ -446,7 +446,7 @@ Refs, not ids. To change a pending plan, **revise it** (full updated operations,
 
 Each step takes the WHOLE body of its own door, passed through unchanged: a `playbooks[]` step the playbook definition (`stages`, `expectedOutputs`, `activators`, `criteria`, `params`, `guidance`, `tools`, `runner`, `metadata`; the subject as `subjectProfile: {profileSlug}` or `subjectProfileRef`), an `automations[]` step the `synap_create_automation` body (`metadata.dataContract`, `state`). A step with only a name files a shell the person must finish.
 
-Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads. One shape carries its sources from the start, the **collector**: a `playbooks[]` step with no subject, a `schedule` activator (the only start a playbook on no kind takes), the `expectedOutputs` each run owes, and what it reads named in its `tools` (`system/synap/processes`, "A collector").
+Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads. One shape carries its sources from the start, the **collector**: a `playbooks[]` step with no `subjectProfile`, a `schedule` activator (the only activator a playbook on no kind may declare; with none, a person starts it), the `expectedOutputs` each run owes, and what it reads named in its `tools` (`system/synap/processes`, "A collector").
 
 Do **not** invent CLI (`synap create project --evidenceEntityIds`, `synap marketplace install`, `synap declare workspace source`). Use the MCP/Hub tools this door actually exposes.
 
@@ -3395,9 +3395,11 @@ on app-bases main publishes it.
 ## A collector: a playbook on no kind
 
 Not every playbook follows a lifecycle. A collector gathers on a clock and owes
-what it found: no `subjectProfileSlug` (so no stage `subjectStatus`), a
-`schedule` activator (`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone":
-"Europe/Paris" }`; with no subject any other start is refused), the
+what it found: no subject (no `subjectProfileSlug`; in a plan step no
+`subjectProfile`), so no stage `subjectStatus`; a `schedule` activator
+(`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone": "Europe/Paris" }`:
+the only activator a playbook on no subject may declare; without one a
+person starts it); the
 `expectedOutputs` each run owes (`kind` + `label`), and its sources: what it
 reads, named in `tools` (a capability or a run tool such as `web_search`) and
 in its `goalTemplate`. In a `synap_capture` plan it is a `playbooks[]` step

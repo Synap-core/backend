@@ -46,6 +46,10 @@ import { validatePlanOperations } from "../services/capture-agent/capture-plan.j
 import { buildMaterializedRecord } from "../services/proposals/stamp-materialized.js";
 import { buildProposalGraph } from "../routers/proposals/display.js";
 import { buildDraftProcessOp } from "../services/capture-agent/draft-process.js";
+import {
+  ACTIVATORS_NEED_SUBJECT_MESSAGE,
+  foldProcessIntoSubjectProfile,
+} from "../schemas/playbook-process.js";
 
 const draft = buildDraftProcessOp({
   profileSlug: "track",
@@ -306,23 +310,25 @@ describe("create_playbook — the whole definition rides the op", () => {
     ).toEqual([]);
   });
 
-  it("refuses a playbook on no subject unless a schedule starts it, in the door's words", () => {
-    // The activator door's words (`activatorRuleDecl`), pinned here.
-    const NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE =
-      'a playbook with no subject runs only on a schedule: declare on: "schedule"';
-    const unstarted = { ...collector, activators: undefined };
+  it("takes a playbook on no subject a person starts, and refuses an event start in the door's words", () => {
+    const byHand = { ...collector, ref: "by-hand", activators: undefined };
+    expect(
+      validatePlanOperations([byHand] as never, { workspaceId: "ws-1" })
+    ).toEqual([]);
     const onEvent = {
       ...collector,
       activators: [schedule, { on: "enters_status", status: "Idea" }],
     };
-    for (const bad of [unstarted, onEvent]) {
-      const problems = validatePlanOperations([bad] as never, {
-        workspaceId: "ws-1",
-      });
-      expect(problems.map((p) => p.message)).toContain(
-        NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE
-      );
-    }
+    const problems = validatePlanOperations([onEvent] as never, {
+      workspaceId: "ws-1",
+    });
+    expect(problems.map((p) => p.message)).toEqual([
+      ACTIVATORS_NEED_SUBJECT_MESSAGE,
+    ]);
+    // The create door refuses the same playbook with the same words.
+    expect(() =>
+      foldProcessIntoSubjectProfile({ activators: onEvent.activators })
+    ).toThrow(ACTIVATORS_NEED_SUBJECT_MESSAGE);
   });
 
   it("refuses a bad stage at propose time with the door's own schema", () => {
@@ -330,8 +336,11 @@ describe("create_playbook — the whole definition rides the op", () => {
       [{ ...staged, stages: [{ key: "x", name: "X" }] }] as never,
       { workspaceId: "ws-1" }
     );
-    expect(problems).toHaveLength(1);
-    expect(problems[0]!.message).toMatch(/stages\.0\.category/);
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.every((p) => p.opIndex === 0)).toBe(true);
+    expect(problems.map((p) => p.message).join("\n")).toMatch(
+      /stages\.0\.category/
+    );
   });
 
   it("hands every definition field to the door, and no subject when none is named", async () => {

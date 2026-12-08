@@ -282,6 +282,18 @@ export const en = {
   "duty.worker": "Runs as a worker",
   "duty.yes": "Yes",
   "duty.no": "No",
+  /**
+   * A plan's playbook, what starts it once approved (each start becomes a
+   * live rule) and when it runs on no subject.
+   */
+  "playbook.noSubject": "None: it collects on its schedule",
+  "playbook.start.run": "{when}: runs on its own",
+  "playbook.start.propose": "{when}: asks you before each run",
+  "playbook.start.appointment": "{when}: opens a session for you",
+  "playbook.start.handedTo": "{when}: runs on its own, handed to an agent",
+  "playbook.start.invalid":
+    "{when}: not a valid start, the step will not apply",
+  "playbook.steps": "{n, plural, one {# step} other {# steps}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -540,6 +552,14 @@ export const fr: Catalog<typeof en> = {
   "duty.worker": "Tourne en tâche de fond",
   "duty.yes": "Oui",
   "duty.no": "Non",
+  "playbook.noSubject": "Aucun\u00a0: il collecte selon son calendrier",
+  "playbook.start.run": "{when}\u00a0: s’exécute seul",
+  "playbook.start.propose": "{when}\u00a0: vous demande avant chaque exécution",
+  "playbook.start.appointment": "{when}\u00a0: ouvre une session pour vous",
+  "playbook.start.handedTo": "{when}\u00a0: s’exécute seul, confié à un agent",
+  "playbook.start.invalid":
+    "{when}\u00a0: démarrage invalide, l’étape ne s’appliquera pas",
+  "playbook.steps": "{n, plural, one {# étape} other {# étapes}}",
 };
 
 /** The catalog keys of a decided request's one-line outcome. */

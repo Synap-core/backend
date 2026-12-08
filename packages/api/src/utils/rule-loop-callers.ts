@@ -587,14 +587,12 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           workspaceRole: membership.role,
         } as unknown as Parameters<typeof playbooksRouter.createCaller>[0]);
         // The whole definition, passed through: the door parses it with its
-        // own schema (stages, outputs, activators, criteria...). Only the
-        // space and the status are this caller's.
-        const {
-          workspaceId: _space,
-          status: _asked,
-          ...definition
-        } = playbookOp as typeof playbookOp & { ref?: unknown };
-        const { ref: _ref, ...body } = definition;
+        // own schema (stages, outputs, activators, criteria...). The plan's
+        // own keys (`op`, `ref`, `subjectProfileRef`, `workspaceRef`,
+        // `workspaceId`) never reach it; the status is this caller's.
+        const { planPlaybookDefinition } =
+          await import("../services/capture-agent/capture-plan.js");
+        const { status: _asked, ...body } = planPlaybookDefinition(playbookOp);
         const created = await caller.create({
           ...(body as Omit<
             Parameters<typeof caller.create>[0],

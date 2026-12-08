@@ -244,14 +244,13 @@ export const playbookActivatorsSchema = z
 export const humanOnlyStatusesSchema = z.array(statusValueSchema).max(50);
 
 /**
- * A playbook with no subject (a collector: one run per tick over nothing)
- * starts only on a clock. The activator compile refuses any other start with
- * these words (`activatorRuleDecl`, services/playbooks/playbook-activators.ts),
- * and the capture plan lane refuses a no-subject playbook with no schedule
- * activator with the same ones, before anything is filed.
+ * A playbook with no subject takes only a schedule activator: an event
+ * activator fires on the subject kind's events. The create door refuses any
+ * other with these words (`foldProcessIntoSubjectProfile`), and the capture
+ * plan lane refuses the same playbook with the same ones before filing.
  */
-export const NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE =
-  'a playbook with no subject runs only on a schedule: declare on: "schedule"';
+export const ACTIVATORS_NEED_SUBJECT_MESSAGE =
+  "activators need subjectProfile.profileSlug — an activator fires on the subject kind's events (only a schedule runs with no subject)";
 
 /**
  * `subjectProfile.onEnd` is RETIRED (founder, 6 Nov 2026, decision 5e377b06;
@@ -344,9 +343,7 @@ export function foldProcessIntoSubjectProfile(def: {
     acts.some((a) => (a as { on?: unknown } | null)?.on !== "schedule") &&
     typeof base.profileSlug !== "string"
   ) {
-    throw new ProcessDeclarationError(
-      "activators need subjectProfile.profileSlug — an activator fires on the subject kind's events (only a schedule runs with no subject)"
-    );
+    throw new ProcessDeclarationError(ACTIVATORS_NEED_SUBJECT_MESSAGE);
   }
   return base;
 }

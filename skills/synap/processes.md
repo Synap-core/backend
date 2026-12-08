@@ -137,9 +137,11 @@ on app-bases main publishes it.
 ## A collector: a playbook on no kind
 
 Not every playbook follows a lifecycle. A collector gathers on a clock and owes
-what it found: no `subjectProfileSlug` (so no stage `subjectStatus`), a
-`schedule` activator (`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone":
-"Europe/Paris" }`; with no subject any other start is refused), the
+what it found: no subject (no `subjectProfileSlug`; in a plan step no
+`subjectProfile`), so no stage `subjectStatus`; a `schedule` activator
+(`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone": "Europe/Paris" }`:
+the only activator a playbook on no subject may declare; without one a
+person starts it); the
 `expectedOutputs` each run owes (`kind` + `label`), and its sources: what it
 reads, named in `tools` (a capability or a run tool such as `web_search`) and
 in its `goalTemplate`. In a `synap_capture` plan it is a `playbooks[]` step

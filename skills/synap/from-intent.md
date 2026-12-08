@@ -93,7 +93,7 @@ Refs, not ids. To change a pending plan, **revise it** (full updated operations,
 
 Each step takes the WHOLE body of its own door, passed through unchanged: a `playbooks[]` step the playbook definition (`stages`, `expectedOutputs`, `activators`, `criteria`, `params`, `guidance`, `tools`, `runner`, `metadata`; the subject as `subjectProfile: {profileSlug}` or `subjectProfileRef`), an `automations[]` step the `synap_create_automation` body (`metadata.dataContract`, `state`). A step with only a name files a shell the person must finish.
 
-Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads. One shape carries its sources from the start, the **collector**: a `playbooks[]` step with no subject, a `schedule` activator (the only start a playbook on no kind takes), the `expectedOutputs` each run owes, and what it reads named in its `tools` (`system/synap/processes`, "A collector").
+Do **not** declare every provides/consumes/trigger edge in the opening. Edges are a later turn, and only for the pair this work actually reads. One shape carries its sources from the start, the **collector**: a `playbooks[]` step with no `subjectProfile`, a `schedule` activator (the only activator a playbook on no kind may declare; with none, a person starts it), the `expectedOutputs` each run owes, and what it reads named in its `tools` (`system/synap/processes`, "A collector").
 
 Do **not** invent CLI (`synap create project --evidenceEntityIds`, `synap marketplace install`, `synap declare workspace source`). Use the MCP/Hub tools this door actually exposes.
 

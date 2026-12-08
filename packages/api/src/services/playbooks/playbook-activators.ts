@@ -103,7 +103,6 @@ import {
 } from "@synap/jobs/utils/subject-profile.js";
 import {
   activatorKey,
-  NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE,
   readPlaybookProcess,
   type PlaybookProcess,
 } from "../../schemas/playbook-process.js";
@@ -398,7 +397,8 @@ export function activatorRuleDecl(input: {
     if (!clock) {
       return {
         key,
-        error: NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE,
+        error:
+          'a playbook with no subject runs only on a schedule: declare on: "schedule"',
       };
     }
     if (a.size === "per_thing") {

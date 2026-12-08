@@ -45,7 +45,7 @@ import {
   skillSlugProblem,
 } from "../skills/skill-authoring.js";
 import { playbookDefinitionSchema } from "../../schemas/playbook-definition.js";
-import { NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE } from "../../schemas/playbook-process.js";
+import { ACTIVATORS_NEED_SUBJECT_MESSAGE } from "../../schemas/playbook-process.js";
 
 /** The keys of a `create_playbook` op that are the plan's, not the playbook's. */
 const PLAN_PLAYBOOK_KEYS = new Set([
@@ -64,9 +64,7 @@ const PLAN_PLAYBOOK_KEYS = new Set([
  * stages, outputs, activators, criteria and the rest through, never a
  * cut-down copy.
  */
-export function planPlaybookDefinition(
-  op: Extract<CompositeProposalOperation, { op: "create_playbook" }>
-): Record<string, unknown> {
+export function planPlaybookDefinition(op: object): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(op).filter(([key]) => !PLAN_PLAYBOOK_KEYS.has(key))
   );
@@ -1065,21 +1063,17 @@ export function validatePlanOperations(
           );
           judged.add("subjectProfile");
         } else if (!subject?.profileSlug) {
-          // No subject: the playbook door takes only a schedule activator
-          // for it (`foldProcessIntoSubjectProfile`, `activatorRuleDecl`),
-          // so a collector needs one and no other start. Refused here with
-          // the activator door's own words.
+          // No subject: the create door takes a playbook on no subject (one
+          // a person starts, or a collector on a clock) but refuses any
+          // activator other than a schedule (`foldProcessIntoSubjectProfile`).
+          // Refused here, before filing, with the door's own words.
           const topLevel = (op as { activators?: unknown }).activators;
           const activators = [
             ...(Array.isArray(topLevel) ? topLevel : []),
             ...(Array.isArray(subject?.activators) ? subject.activators : []),
           ] as Array<{ on?: unknown } | null>;
-          const starts = activators.map((a) => a?.on);
-          if (
-            !starts.includes("schedule") ||
-            starts.some((on) => on !== "schedule")
-          ) {
-            push(i, NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE);
+          if (activators.some((a) => a?.on !== "schedule")) {
+            push(i, ACTIVATORS_NEED_SUBJECT_MESSAGE);
           }
         }
         const definition = playbookDefinitionSchema.safeParse(
