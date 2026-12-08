@@ -104,6 +104,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../services/capabilities/marketplace-install.js";
+import { assertMayApplyCapabilityDefinition } from "../services/capabilities/install-scope.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
 import { bindCapabilityRenderer } from "../services/capabilities/bind-capability-renderer.js";
@@ -958,6 +959,12 @@ export const capabilitiesRouter = router({
         (await loadCapabilityTemplate(input.templateKey!, {
           workspaceId: input.workspaceId,
         }));
+      // Installed only where the caller may install it (finding 15f4851e).
+      await assertMayApplyCapabilityDefinition({
+        userId: requireUserId(ctx.userId),
+        definition,
+        workspaceId: input.workspaceId,
+      });
 
       return applyCapabilityDefinition(definition, input.params, {
         ...ctx,

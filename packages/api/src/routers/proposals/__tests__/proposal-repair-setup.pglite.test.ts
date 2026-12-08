@@ -194,6 +194,10 @@ async function fileInstall(
         kind: "capability",
         version: null,
         source: "synap",
+        // Stamped as filed: an install that stays in the space, so its
+        // space's admin decides (and repairs) it (the install rung,
+        // finding 15f4851e). Unstamped, it would be a pod admin's.
+        installReach: "space",
         params: {},
         ...(status === "approval_failed"
           ? {

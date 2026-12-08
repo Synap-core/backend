@@ -1,0 +1,62 @@
+import { describe, it, expect } from "vitest";
+import { computeRevisedEnvelope } from "./proposals-service.js";
+
+/**
+ * A marketplace install request (`capability.install`) is decided on where
+ * it lands (finding 15f4851e): the install rung reads its kind and its
+ * stamped reach. The author agent may revise its own pending proposal, and a
+ * space owner may revise one filed in their space, so a revise that changed
+ * WHICH package (slug, kind, source, version, listing) or WIDENED its reach
+ * would have the owner approve "an automation for my space" and install an
+ * agent template pod-wide. Its settings (`params`, the setup repair) stay
+ * revisable.
+ */
+const INSTALL = {
+  slug: "notes",
+  kind: "automation",
+  version: "1.0.0",
+  source: "synap",
+  listingSha256: null,
+  installReach: "space",
+  params: { channel: "a" },
+};
+
+describe("computeRevisedEnvelope: an install request's package and reach are pinned", () => {
+  it.each([
+    ["slug", "other"],
+    ["kind", "agent"],
+    ["source", "acme"],
+    ["version", "9.9.9"],
+    ["listingSha256", "abc"],
+    ["installReach", "pod"],
+  ])("refuses a revise that changes %s", (field, value) => {
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "capability.install",
+        envelope: INSTALL,
+        patch: { kind: "envelope", fields: { [field]: value } },
+      })
+    ).toThrow(new RegExp(field));
+  });
+
+  it("refuses it at the nested level a patch's own `data` reaches", () => {
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "capability.install",
+        envelope: INSTALL,
+        patch: { kind: "envelope", fields: { data: { kind: "agent" } } },
+      })
+    ).toThrow(/kind/);
+  });
+
+  it("still lets the settings be repaired", () => {
+    const { merged } = computeRevisedEnvelope({
+      proposalType: "capability.install",
+      envelope: INSTALL,
+      patch: { kind: "envelope", fields: { params: { channel: "b" } } },
+    });
+    expect(merged.params).toEqual({ channel: "b" });
+    expect(merged.kind).toBe("automation");
+    expect(merged.installReach).toBe("space");
+  });
+});

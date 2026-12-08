@@ -37,6 +37,13 @@ import {
   unreadableProposalSessionIds,
 } from "../../services/proposals/session-content-redaction.js";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
+import {
+  installProposalScope,
+  proposalInstallsPackage,
+  type InstallProposalFacts,
+} from "../../services/capabilities/install-scope.js";
+
+export { proposalInstallsPackage };
 
 export type ProposalApprovalPolicy =
   "admins_only" | "any_editor" | "owner_and_admins";
@@ -117,7 +124,12 @@ export function formatReviewAuthorityReason(args: {
  */
 export function reviewAuthorityRequirement(
   policy: ProposalApprovalPolicy,
-  proposal?: { targetType?: string | null; proposalType?: string | null }
+  proposal?: {
+    targetType?: string | null;
+    proposalType?: string | null;
+    targetId?: string | null;
+    data?: unknown;
+  }
 ): string {
   if (
     proposal &&
@@ -126,18 +138,6 @@ export function reviewAuthorityRequirement(
     return "admin";
   }
   return policy === "any_editor" ? "editor" : "admin";
-}
-
-/**
- * Does approving this proposal install a marketplace package (the install
- * rung of the ladder)? Only `capability.install`: the request a member's
- * install becomes (`personInstallsDirectly`, marketplace-install.ts) and an
- * agent's install.
- */
-export function proposalInstallsPackage(proposal: {
-  proposalType?: string | null;
-}): boolean {
-  return proposal.proposalType === "capability.install";
 }
 
 /**
@@ -327,6 +327,8 @@ export function computeCanReviewApprovalFromFacts(args: {
      */
     targetType?: string | null;
     proposalType?: string | null;
+    /** The install rung reads a marketplace target (`market:…`) by it. */
+    targetId?: string | null;
   };
   userId: string;
   purpose: "approve" | "reject";
@@ -370,18 +372,27 @@ export function computeCanReviewApprovalFromFacts(args: {
 
   // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
   // installing a package is decided by a pod admin (pod-wide) or an owner or
-  // admin of its space, exactly who installs directly
-  // (`personInstallsDirectly`), whoever proposed it. Without it the owner
+  // admin of its space, the same people `mayInstallAt` lets install directly,
+  // whoever proposed it. The scope here is read from the proposal (its kind
+  // and the reach stamped when it was filed); the direct path and the
+  // executor read it from the package itself. Without the rung the owner
   // rung below admitted the member who asked (or who owns the asking agent),
   // so the request approved itself. Both purposes, like the cell rung (one
   // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  //
+  // Decided on where the install LANDS (`installProposalScope`, finding
+  // 15f4851e), never on the space the proposal names: a renderer bundle, an
+  // agent template, a template, a capability or skill with a pod-scoped
+  // skill and an `installation/request` that adds a catalog capability are
+  // pod-wide whatever space they name, so only a pod admin decides them.
   if (proposalInstallsPackage(proposal)) {
-    if (!proposal.workspaceId) {
+    const scope = installProposalScope(proposal);
+    if (scope.scope === "pod") {
       return facts.viewerIsPodAdmin
         ? { allowed: true, reason: "admin" }
         : { allowed: false, reason: "not-authorized" };
     }
-    return isSpaceManageRole(facts.memberRole)
+    return isSpaceManageRole(facts.memberRole) || facts.viewerIsPodAdmin
       ? { allowed: true, reason: "admin" }
       : { allowed: false, reason: "not-authorized" };
   }
@@ -538,10 +549,23 @@ async function resolveReviewAuthorityFacts(args: {
     policy,
     memberRole: membership?.role,
     viewerIsAgent,
-    viewerIsPodAdmin: false,
+    // A pod-wide install filed in a space is a pod admin's to decide (the
+    // install rung), so it is the one space row that reads the fact.
+    viewerIsPodAdmin: installNeedsPodAdmin(proposal)
+      ? await isPodAdmin(userId)
+      : false,
     agentCreatedByUserId,
     subjectSessionUnreadable,
   };
+}
+
+/**
+ * Does the install rung read `viewerIsPodAdmin` for this proposal? Every
+ * install proposal does: a pod-wide one is a pod admin's alone, and a pod
+ * admin decides a space install too.
+ */
+function installNeedsPodAdmin(proposal: InstallProposalFacts): boolean {
+  return proposalInstallsPackage(proposal);
 }
 
 /**
@@ -582,6 +606,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       | "targetId"
       | "sessionId"
       | "proposalType"
+      | "data"
     >
   >;
 }): Promise<
@@ -604,7 +629,9 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       rows.map((r) => r.workspaceId).filter((w): w is string => Boolean(w))
     ),
   ];
-  const hasPodWideRow = rows.some((r) => !r.workspaceId);
+  const hasPodWideRow = rows.some(
+    (r) => !r.workspaceId || installNeedsPodAdmin(r)
+  );
 
   const policyByWs = new Map<string, ProposalApprovalPolicy>();
   const roleByWs = new Map<string, string>();
@@ -720,6 +747,7 @@ export async function resolveViewerReviewVerdicts(args: {
         data: r.data,
         agentUserId: r.agentUserId,
         targetType: r.targetType,
+        targetId: r.targetId,
         proposalType: r.proposalType,
       },
       userId,
@@ -862,6 +890,10 @@ export async function assertCanRetargetProposalDestination(args: {
       targetType: proposal.targetType,
       targetId: proposal.targetId,
       sessionId: proposal.sessionId,
+      // The install rung reads it: without it a re-target of an install
+      // into a space the author owns was judged by the owner rung, which
+      // admits the author (finding 15f4851e).
+      proposalType: proposal.proposalType,
     },
     userId,
     roster,
