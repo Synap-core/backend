@@ -522,7 +522,9 @@ describe("a run the reaper failed while the executor held it is counted once", (
   it("a flow with no nodes does not overwrite or recount a run the reaper failed", async () => {
     const a = await automation({ flow: { nodes: [], edges: [] } });
     const r = await run(a, { minutesAgo: 60 });
-    h.onSessionOpen = () => handleAutomationRunReaper();
+    // An empty flow opens no session (decision d475fb8c R9), so the reaper
+    // takes the window after the live-run guard, at the space-access check.
+    h.beforeAccess = () => handleAutomationRunReaper();
     await execute(a, r);
     expect(await runStatus(r)).toBe("failed");
     expect(await counters(a)).toEqual({ run: 1, success: 0, failure: 1 });
