@@ -1930,8 +1930,8 @@ export type AgentPolicyVerdict =
     }
   /**
    * `reasonCode` is set when the refusal is a TYPED one an agent can branch
-   * on — today {@link DENIED_BY_RULE}. The CBAC and channel/capability blocks
-   * carry only their sentence, as before.
+   * on — {@link DENIED_BY_RULE}, or {@link AGENT_CAPABILITY_DENIED} for the
+   * CBAC block. The channel/capability blocks carry only their sentence.
    */
   | {
       verdict: "deny";

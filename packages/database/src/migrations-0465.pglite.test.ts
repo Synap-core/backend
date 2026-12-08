@@ -9,6 +9,10 @@
  *   - a key's rows go with the key (ON DELETE CASCADE);
  *   - runs twice (idempotent); the baseline carries both tables and the boot
  *     coherence list names them.
+ * Later migrations that alter these tables run after it, so the drizzle
+ * schema (which carries their columns) is compared with the whole chain:
+ *   - 0484 adds `access_refusals.last_session_id` (a run reads the refusals
+ *     made in its own session).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -23,6 +27,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
 const M0465 = read("0465_access_requests.sql");
+const M0484 = read("0484_access_refusal_session.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const KEY = "00000000-0000-4000-8000-000000000001";
@@ -38,6 +43,8 @@ beforeAll(async () => {
   `);
   await pg.exec(M0465);
   await pg.exec(M0465);
+  await pg.exec(M0484);
+  await pg.exec(M0484);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
@@ -123,5 +130,17 @@ describe("migration 0465 — access refusals and requests", () => {
       (c) => c.addedBy === "0465_access_requests.sql"
     ).map((c) => c.table);
     expect(named.sort()).toEqual(["access_refusals", "access_requests"]);
+  });
+
+  it("0484: the baseline carries the refusal's session and the boot coherence list names it", () => {
+    expect(BASELINE).toContain(
+      'ALTER TABLE "access_refusals" ADD COLUMN IF NOT EXISTS "last_session_id" uuid;'
+    );
+    expect(BASELINE).toContain('"access_refusals_session_idx"');
+    expect(
+      REQUIRED_COLUMNS.filter(
+        (c) => c.addedBy === "0484_access_refusal_session.sql"
+      ).map((c) => `${c.table}.${c.column}`)
+    ).toEqual(["access_refusals.last_session_id"]);
   });
 });
