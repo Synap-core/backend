@@ -64978,7 +64978,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				error?: string;
+				errorClass?: string;
 				executionTimeMs: number;
+				held?: unknown;
+				providerRef?: string;
 				result?: unknown;
 				success: boolean;
 			} | {
