@@ -196,9 +196,9 @@ export function mimeMatches(
   });
 }
 
-const HOST = /^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/;
+const HOST = /^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/i;
 
-/** A host pattern a declaration may name: `cdn.example.com` or `*.example.com`. */
+/** A host pattern a declaration may name: `cdn.example.com` or `*.example.com` (any case; it is stored lowercased). */
 export function isMediaHostPattern(pattern: string): boolean {
   return HOST.test(pattern);
 }

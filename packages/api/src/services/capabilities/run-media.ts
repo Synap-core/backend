@@ -47,6 +47,7 @@ import {
   type HeldMediaReport,
 } from "@synap-core/types/capability-media";
 import { createLogger } from "@synap-core/core";
+import { isUuid } from "@synap-core/types/property-render";
 import type {
   HoldExternalMediaDeps,
   HoldExternalMediaInput,
@@ -54,8 +55,6 @@ import type {
 import { declaredMediaOutput } from "./capability-drift.js";
 
 const logger = createLogger({ module: "run-media" });
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Hold the media one delivered run handed back, as its skill declares.
@@ -93,7 +92,7 @@ export async function holdDeclaredRunMedia(
     ? args.parameters?.[declared.linkTo.entityParam]
     : undefined;
   const linkTo =
-    declared.linkTo && typeof target === "string" && UUID.test(target)
+    declared.linkTo && typeof target === "string" && isUuid(target)
       ? [{ entityId: target, relation: declared.linkTo.relation }]
       : [];
   // The declaration asked for a link the run's parameters cannot name.
