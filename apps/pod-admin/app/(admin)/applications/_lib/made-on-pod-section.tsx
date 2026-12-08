@@ -10,9 +10,9 @@
  * failed (its cards missing, said under the grid with Retry), empty (EXPLAIN:
  * only a playbook or the Website Factory makes an app today).
  */
-import { Button } from "@heroui/react";
+import { Button, addToast } from "@heroui/react";
 import { AppWindow, Globe } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import {
@@ -23,14 +23,25 @@ import {
 import { SectionCard } from "../../components/section-card";
 import { StatusPill } from "../../components/status-pill";
 import { applicationsT } from "./copy";
-import { madeOnPodModel, type MadeCard } from "./made-on-pod";
+import {
+  OFFER_CAP,
+  madeOnPodModel,
+  shownOffers,
+  type ClaimOffer,
+  type MadeCard,
+} from "./made-on-pod";
 
-export function MadeOnPodSection() {
+export function MadeOnPodSection({
+  onlyMine = false,
+}: {
+  /** The member's own page draws only what they made. */
+  onlyMine?: boolean;
+} = {}) {
   const t = applicationsT();
   const made = trpc.apps.madeOnPod.useQuery(undefined, { staleTime: 30_000 });
   const model = useMemo(
-    () => (made.data ? madeOnPodModel(made.data) : null),
-    [made.data]
+    () => (made.data ? madeOnPodModel(made.data, { onlyMine }) : null),
+    [made.data, onlyMine]
   );
 
   let body: ReactNode;
@@ -88,7 +99,129 @@ export function MadeOnPodSection() {
       count={model && model.failed.length === 0 ? model.cards.length : null}
     >
       {body}
+      {model && !model.allFailed && (
+        <ClaimOffers
+          offers={model.offers}
+          failed={model.offersFailed}
+          onRetry={() => void made.refetch()}
+        />
+      )}
     </SectionCard>
+  );
+}
+
+/**
+ * The reader's own connections no record of theirs names: "Record it as
+ * yours" writes the record the pod decided (`offer.record`) through the
+ * entity door. A connection never says who made the app, so the person says
+ * it; nothing is recorded unasked. OMITTED when there is none.
+ */
+function ClaimOffers({
+  offers,
+  failed,
+  onRetry,
+}: {
+  offers: ClaimOffer[];
+  failed: boolean;
+  onRetry: () => void;
+}) {
+  const t = applicationsT();
+  const utils = trpc.useUtils();
+  const [all, setAll] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [done, setDone] = useState<Record<string, "recorded" | "proposed">>({});
+  const record = trpc.entities.create.useMutation({
+    onSuccess: () => void utils.apps.madeOnPod.invalidate(),
+    onError: (err) =>
+      addToast({
+        title: t("offers.recordFailed"),
+        description: err.message,
+        color: "danger",
+      }),
+  });
+  if (failed)
+    return (
+      <div className="pt-4">
+        <ResourceRowError message={t("offers.failed")} onRetry={onRetry} />
+      </div>
+    );
+  if (offers.length === 0) return null;
+  const shown = shownOffers(offers, all);
+  return (
+    <div className="mt-4 border-t border-foreground/[0.06] pt-4">
+      <div className="text-[13px] font-medium text-foreground">
+        {t("offers.title")}
+      </div>
+      <p className="pb-2 text-[12px] text-foreground/65">{t("offers.hint")}</p>
+      <ul className="flex flex-col divide-y divide-foreground/[0.05]">
+        {shown.map((offer) => {
+          const state = done[offer.publicId];
+          return (
+            <li
+              key={offer.publicId}
+              className="flex items-center justify-between gap-3 py-2"
+            >
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate text-[13px] text-foreground">
+                  {offer.name}
+                </span>
+                <span className="truncate text-[12px] text-foreground/60">
+                  {offer.address ??
+                    t(
+                      offer.via === "key"
+                        ? "offers.via.key"
+                        : "offers.via.podApp"
+                    )}
+                </span>
+              </div>
+              {state ? (
+                <span
+                  className="shrink-0 text-[12px] text-foreground/70"
+                  role="status"
+                >
+                  {t(
+                    state === "proposed" ? "offers.proposed" : "offers.recorded"
+                  )}
+                </span>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="flat"
+                  radius="md"
+                  className="shrink-0"
+                  isLoading={pending === offer.publicId}
+                  isDisabled={pending !== null}
+                  onPress={() => {
+                    setPending(offer.publicId);
+                    record.mutate(offer.record, {
+                      onSuccess: (res) =>
+                        setDone((d) => ({
+                          ...d,
+                          [offer.publicId]:
+                            res.status === "proposed" ? "proposed" : "recorded",
+                        })),
+                      onSettled: () => setPending(null),
+                    });
+                  }}
+                >
+                  {t("offers.record")}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {!all && offers.length > OFFER_CAP && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          onPress={() => setAll(true)}
+        >
+          {t("offers.showAll", { n: offers.length })}
+        </Button>
+      )}
+    </div>
   );
 }
 

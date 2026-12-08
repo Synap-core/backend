@@ -2,13 +2,22 @@
  * "Made on your pod" (design 490b7334, Lane D1b): the apps made ON this pod,
  * read for pod admin › Apps.
  *
- * Two sections, read independently (`Promise.all`), each failing on its own
+ * Three sections, read independently (`Promise.all`), each failing on its own
  * (`status: "error"`, never an empty list):
  *   - `records`: the app RECORDS (system kind `app`, `utils/app-record.ts`);
  *   - `sites`: published sites (`resource_shares` with a `site_config`, not
  *     revoked) that no live app record names in `siteId` yet. Joined at read
  *     time: no backfill writes a record for them (a migration would bypass the
  *     governed entity door, a boot reconciler would be a second writer).
+ *   - `claimable`: the reader's OWN app connections (`apps` rows they own: a
+ *     key app they registered, an app they signed in to) that no app record
+ *     of theirs names by address. A connection never says who MADE the app (a
+ *     member signing in to a Synap app writes the same row its maker does),
+ *     so the pod cannot decide it: the page offers "Record it as yours", and
+ *     the record that click writes (through the entity door) is the claim.
+ *
+ * MADE BY YOU = an app record the reader owns (`mine`); a site the reader
+ * published (`mine`). Nothing else on the pod says a person made an app.
  *
  * WHO SEES WHAT (founder, 7 Dec 2026, decision 58ced0a0): every member sees
  * the records and sites they can read, through the access layer's own floors
@@ -36,11 +45,13 @@ import {
   APP_MADE_BY,
   APP_TYPES,
   readAppReads,
+  systemLifecycleKeyIn,
   type AppMadeBy,
   type AppRead,
   type AppType,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
+import { apps } from "@synap/database/schema";
 // The barrel: importing it registers every table's VisibilityRule.
 import { scopedDb, type AccessContext } from "../access/index.js";
 import { createLogger } from "@synap-core/core";
@@ -64,6 +75,8 @@ export interface MadeAppRow {
   madeBy: AppMadeBy | null;
   siteId: string | null;
   updatedAt: string;
+  /** The reader owns the record: an app THEY made. */
+  mine: boolean;
 }
 
 export interface UnrecordedSiteRow {
@@ -75,6 +88,33 @@ export interface UnrecordedSiteRow {
   /** The site's own state (`draft` / `published`): its public doors' authority. */
   state: string | null;
   updatedAt: string;
+  /** The reader published it. */
+  mine: boolean;
+}
+
+/**
+ * One of the reader's own app connections no record of theirs names: what
+ * "Record it as yours" offers. `address` is where the app is reached (its
+ * origin), null when the pod does not know it.
+ */
+export interface ClaimableAppRow {
+  publicId: string;
+  /** The app's name without the "(host)" the sign-in door appends. */
+  name: string;
+  address: string | null;
+  /** How it connects: a key app the reader registered, or a pod app they signed in to. */
+  via: "key" | "pod-app";
+  /**
+   * What "Record it as yours" writes through the entity door (`entities.create`
+   * input), decided here so the page holds no kind, field or status word: a
+   * private app, at its address, in the lifecycle's done option (it already
+   * runs). No space: it is the person's own until they move it to one.
+   */
+  record: {
+    profileSlug: typeof APP_KIND;
+    title: string;
+    properties: Record<string, unknown>;
+  };
 }
 
 export type MadeOnPodSection<T> =
@@ -83,6 +123,7 @@ export type MadeOnPodSection<T> =
 export interface MadeOnPod {
   records: MadeOnPodSection<MadeAppRow>;
   sites: MadeOnPodSection<UnrecordedSiteRow>;
+  claimable: MadeOnPodSection<ClaimableAppRow>;
 }
 
 function oneOf<T extends string>(
@@ -99,16 +140,20 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
-/** One stored app entity as a row (pure). */
-export function toMadeAppRow(row: {
+/** One stored app entity as a row (pure). `viewerUserId` decides `mine`. */
+export function toMadeAppRow(
+  row: {
   id: string;
+  userId: string | null;
   title: string | null;
   workspaceId: string | null;
   status: string | null;
   statusCategory: string | null;
   properties: unknown;
   updatedAt: Date;
-}): MadeAppRow {
+},
+  viewerUserId: string | null = null
+): MadeAppRow {
   const p = (row.properties ?? {}) as Record<string, unknown>;
   return {
     id: row.id,
@@ -122,6 +167,7 @@ export function toMadeAppRow(row: {
     madeBy: oneOf(APP_MADE_BY, p.madeBy),
     siteId: text(p.siteId),
     updatedAt: row.updatedAt.toISOString(),
+    mine: viewerUserId !== null && row.userId === viewerUserId,
   };
 }
 
@@ -129,13 +175,15 @@ type EntityRow = Parameters<typeof toMadeAppRow>[0];
 
 async function readRecords(
   access: AccessContext,
-  podAdmin: boolean
+  podAdmin: boolean,
+  viewerUserId: string | null
 ): Promise<MadeAppRow[]> {
   const where = and(eq(entities.type, APP_KIND), isNull(entities.deletedAt));
   const opts = {
     where,
     columns: {
       id: true,
+      userId: true,
       title: true,
       workspaceId: true,
       status: true,
@@ -149,7 +197,7 @@ async function readRecords(
   const rows: EntityRow[] = podAdmin
     ? ((await db.query.entities.findMany(opts)) as EntityRow[])
     : await scopedDb(access).findMany<EntityRow>(entities, opts);
-  return rows.map(toMadeAppRow);
+  return rows.map((r) => toMadeAppRow(r, viewerUserId));
 }
 
 /**
@@ -168,7 +216,8 @@ const recordNamesSite: SQL = drizzleSql`EXISTS (
 
 async function readUnrecordedSites(
   access: AccessContext,
-  podAdmin: boolean
+  podAdmin: boolean,
+  viewerUserId: string | null
 ): Promise<UnrecordedSiteRow[]> {
   const where = and(
     eq(resourceShares.resourceType, "project"),
@@ -181,6 +230,7 @@ async function readUnrecordedSites(
     resourceId: string;
     workspaceId: string | null;
     state: string | null;
+    createdBy: string;
     updatedAt: Date;
   };
   const opts = {
@@ -190,6 +240,7 @@ async function readUnrecordedSites(
       resourceId: true,
       workspaceId: true,
       state: true,
+      createdBy: true,
       updatedAt: true,
     },
     orderBy: [desc(resourceShares.updatedAt)],
@@ -223,7 +274,131 @@ async function readUnrecordedSites(
     workspaceId: s.workspaceId,
     state: s.state,
     updatedAt: s.updatedAt.toISOString(),
+    mine: viewerUserId !== null && s.createdBy === viewerUserId,
   }));
+}
+
+/** `https://x.example/a` → `https://x.example`; null when it is not a URL. */
+export function originOf(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function hostOf(value: string | null | undefined): string | null {
+  const o = originOf(value);
+  return o ? new URL(o).host.replace(/^www\./, "") : null;
+}
+
+/**
+ * One owned `apps` row as an offer (pure). A pod app is reached at the origin
+ * of its client document; a key app at its first sign-in address, if any.
+ * The sign-in door names a pod app "Name (host)": the host is the address,
+ * not the name.
+ */
+export function toClaimableApp(app: {
+  publicId: string;
+  name: string;
+  mode: string;
+  oauthClientId: string | null;
+  redirectUris: readonly string[] | null;
+}): ClaimableAppRow {
+  const podApp = app.mode === "oauth";
+  const address = podApp
+    ? originOf(app.oauthClientId)
+    : originOf(app.redirectUris?.[0] ?? null);
+  const host = hostOf(address);
+  const suffix = host ? ` (${host})` : null;
+  const trimmed = app.name.trim();
+  const name =
+    suffix && trimmed.endsWith(suffix) && trimmed.length > suffix.length
+      ? trimmed.slice(0, -suffix.length).trim()
+      : trimmed;
+  const properties: Record<string, unknown> = {
+    appType: "private-app" satisfies AppType,
+    appStatus: systemLifecycleKeyIn("appStatus", "done"),
+  };
+  if (address) properties.address = address;
+  return {
+    publicId: app.publicId,
+    name,
+    address,
+    via: podApp ? "pod-app" : "key",
+    record: { profileSlug: APP_KIND, title: name, properties },
+  };
+}
+
+/**
+ * The reader's own live connections that no app record of theirs names by
+ * host (pure). Two connections to one host (a sign-in made twice) are one
+ * offer.
+ */
+export function claimableApps(
+  owned: readonly ClaimableAppRow[],
+  recordAddresses: readonly (string | null)[]
+): ClaimableAppRow[] {
+  const recorded = new Set(
+    recordAddresses.map(hostOf).filter((h): h is string => h !== null)
+  );
+  const seen = new Set<string>();
+  const out: ClaimableAppRow[] = [];
+  for (const app of owned) {
+    const host = hostOf(app.address);
+    if (host && recorded.has(host)) continue;
+    const key = host ?? `app:${app.publicId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(app);
+  }
+  return out;
+}
+
+async function readClaimable(
+  viewerUserId: string | null
+): Promise<ClaimableAppRow[]> {
+  // Only a person claims an app; an agent credential is offered nothing.
+  if (!viewerUserId) return [];
+  // Self-scoped by construction: the reader's own rows, as `apps.list` is.
+  const [owned, records] = await Promise.all([
+    db
+      .select({
+        publicId: apps.publicId,
+        name: apps.name,
+        mode: apps.mode,
+        oauthClientId: apps.oauthClientId,
+        redirectUris: apps.redirectUris,
+      })
+      .from(apps)
+      .where(
+        and(
+          eq(apps.ownerUserId, viewerUserId),
+          isNull(apps.revokedAt),
+          isNull(apps.removedAt)
+        )
+      )
+      .orderBy(desc(apps.createdAt))
+      .limit(MADE_ON_POD_LIMIT),
+    db
+      .select({
+        address: drizzleSql<string | null>`${entities.properties} ->> 'address'`,
+      })
+      .from(entities)
+      .where(
+        and(
+          eq(entities.type, APP_KIND),
+          eq(entities.userId, viewerUserId),
+          isNull(entities.deletedAt)
+        )
+      ),
+  ]);
+  return claimableApps(
+    owned.map(toClaimableApp),
+    records.map((r) => r.address)
+  );
 }
 
 async function section<T>(
@@ -239,16 +414,23 @@ async function section<T>(
 }
 
 /**
- * The two sections for one reader. `podAdmin`: the caller is a pod admin
+ * The three sections for one reader. `podAdmin`: the caller is a pod admin
  * acting as a person (the router decides; an agent credential never is).
+ * `personUserId`: the reader as a person (`mine`, the claim offers); null for
+ * an agent credential, which owns nothing here.
  */
 export async function readMadeOnPod(input: {
   access: AccessContext;
   podAdmin: boolean;
+  personUserId: string | null;
 }): Promise<MadeOnPod> {
-  const [records, sites] = await Promise.all([
-    section("records", () => readRecords(input.access, input.podAdmin)),
-    section("sites", () => readUnrecordedSites(input.access, input.podAdmin)),
+  const viewer = input.personUserId;
+  const [records, sites, claimable] = await Promise.all([
+    section("records", () => readRecords(input.access, input.podAdmin, viewer)),
+    section("sites", () =>
+      readUnrecordedSites(input.access, input.podAdmin, viewer)
+    ),
+    section("claimable", () => readClaimable(viewer)),
   ]);
-  return { records, sites };
+  return { records, sites, claimable };
 }
