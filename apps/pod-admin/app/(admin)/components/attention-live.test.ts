@@ -13,7 +13,10 @@
  *  - every connect asks a FRESH presence ticket (`auth` is a function) and
  *    hands `{ userId, token }`; a failed or unusable ticket hands an empty
  *    auth (the pod refuses that attempt), never a throw;
- *  - a refused handshake is tried again later (15 s, doubling); a transport
+ *  - a refused handshake is tried again later, after a FULL-jitter pause under
+ *    a ceiling of 15 s doubling to 60 s (never under 1 s), back to the first
+ *    ceiling once a connection held a minute (rules out "every tab retries
+ *    at the same instant" and "the back-off never comes down"); a transport
  *    failure socket.io retries itself is left to it;
  *  - the pod closing the socket (its 10-minute max age; socket.io does not
  *    come back by itself) reconnects at once with a FRESH ticket; a pod that
@@ -24,6 +27,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ATTENTION_EVENTS,
+  ATTENTION_RETRY_CAP_MS,
+  attentionRetryCeiling,
   attentionRetryDelay,
   startAttentionLive,
   type AttentionCaches,
@@ -65,11 +70,15 @@ function caches() {
   return { bag, refreshed };
 }
 
+/** The jitter draw the tests pin (the top of each window, unless a test says). */
+const TOP = () => 0.999_999;
+
 async function start(
   askTicket: () => Promise<unknown> = async () => ({
     ticket: "synap_pt_abc",
     userId: "person-1",
-  })
+  }),
+  random: () => number = TOP
 ) {
   const socket = new FakeSocket();
   const c = caches();
@@ -78,6 +87,7 @@ async function start(
   const stop = startAttentionLive({
     askTicket: ask,
     caches: c.bag,
+    random,
     open: (a) => {
       auth = a;
       return socket;
@@ -187,15 +197,71 @@ describe("startAttentionLive", () => {
     // The pod refused the handshake: socket.io stops; we ask again later.
     socket.active = false;
     socket.emit("connect_error", new Error("Realtime auth: invalid session"));
-    await vi.advanceTimersByTimeAsync(attentionRetryDelay(0) - 1);
+    await vi.advanceTimersByTimeAsync(attentionRetryDelay(0, TOP) - 1);
     expect(socket.connect).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(socket.connect).toHaveBeenCalledTimes(2);
     socket.emit("connect_error", new Error("refused again"));
-    await vi.advanceTimersByTimeAsync(attentionRetryDelay(1));
+    await vi.advanceTimersByTimeAsync(attentionRetryDelay(1, TOP));
     expect(socket.connect).toHaveBeenCalledTimes(3);
-    expect(attentionRetryDelay(1)).toBe(2 * attentionRetryDelay(0));
-    expect(attentionRetryDelay(20)).toBe(300_000);
+  });
+
+  it("the ceiling doubles from 15 s and stops at 60 s", () => {
+    expect([0, 1, 2, 3, 20].map(attentionRetryCeiling)).toEqual([
+      15_000, 30_000, 60_000, 60_000, 60_000,
+    ]);
+    expect(ATTENTION_RETRY_CAP_MS).toBe(60_000);
+  });
+
+  it("full jitter: the pause is a draw under the ceiling, never under 1 s", () => {
+    expect(attentionRetryDelay(1, () => 0.5)).toBe(15_000);
+    expect(attentionRetryDelay(2, () => 0.25)).toBe(15_000);
+    expect(attentionRetryDelay(5, TOP)).toBeLessThan(60_000);
+    expect(attentionRetryDelay(0, () => 0)).toBe(1_000);
+  });
+
+  it("two tabs refused at the same instant retry at different times", async () => {
+    const early = await start(undefined, () => 0.1);
+    const late = await start(undefined, () => 0.9);
+    for (const t of [early, late]) {
+      t.socket.active = false;
+      t.socket.emit("connect_error", new Error("Realtime auth: busy"));
+    }
+    // 0.1 × 15 s = 1.5 s; 0.9 × 15 s = 13.5 s.
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(early.socket.connect).toHaveBeenCalledTimes(2);
+    expect(late.socket.connect).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(late.socket.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it("a pod refusing over and over is asked at least once a minute", async () => {
+    const { socket } = await start();
+    socket.active = false;
+    for (let i = 0; i < 8; i++) {
+      socket.emit("connect_error", new Error("Realtime auth: busy"));
+      await vi.advanceTimersByTimeAsync(ATTENTION_RETRY_CAP_MS);
+      expect(socket.connect).toHaveBeenCalledTimes(2 + i);
+    }
+  });
+
+  it("a connection that held a minute starts the back-off over", async () => {
+    const { socket } = await start();
+    socket.active = false;
+    // Three refusals: the next ceiling would be 60 s.
+    for (let i = 0; i < 3; i++) {
+      socket.emit("connect_error", new Error("Realtime auth: busy"));
+      await vi.advanceTimersByTimeAsync(ATTENTION_RETRY_CAP_MS);
+    }
+    expect(socket.connect).toHaveBeenCalledTimes(4);
+    // Then it connects and holds; a transport drop, then a refusal.
+    socket.emit("connect");
+    await vi.advanceTimersByTimeAsync(61_000);
+    socket.emit("disconnect", "transport close");
+    socket.emit("connect_error", new Error("Realtime auth: busy"));
+    // Back at the first ceiling (15 s), not the 60 s it had reached.
+    await vi.advanceTimersByTimeAsync(attentionRetryDelay(0, TOP));
+    expect(socket.connect).toHaveBeenCalledTimes(5);
   });
 
   it("reconnects at once with a FRESH ticket after the pod closes the socket at its max age", async () => {
@@ -236,7 +302,7 @@ describe("startAttentionLive", () => {
     socket.emit("connect");
     await vi.advanceTimersByTimeAsync(5_000);
     socket.emit("disconnect", "io server disconnect");
-    await vi.advanceTimersByTimeAsync(attentionRetryDelay(0) - 1);
+    await vi.advanceTimersByTimeAsync(attentionRetryDelay(0, TOP) - 1);
     expect(socket.connect).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(socket.connect).toHaveBeenCalledTimes(2);
