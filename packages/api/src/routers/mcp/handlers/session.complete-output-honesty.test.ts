@@ -10,7 +10,23 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const h = vi.hoisted(() => ({ update: vi.fn() }));
+const h = vi.hoisted(() => ({
+  update: vi.fn(),
+  /** The project the session has BEFORE the write (the handler's pre-write read). */
+  priorProjectId: null as string | null,
+}));
+
+// The handler reads the session's project before the write (to tell a real
+// filing from the URL lens): answered here, the rest of `@synap/database` real.
+vi.mock("@synap/database", async (orig) => {
+  const actual = await orig<Record<string, unknown>>();
+  const chain = {
+    from: () => chain,
+    where: () => chain,
+    limit: async () => [{ projectId: h.priorProjectId }],
+  };
+  return { ...actual, db: { select: () => chain } };
+});
 
 vi.mock("../../../services/focus-sessions/update-session.js", async (orig) => {
   const actual = await orig<Record<string, unknown>>();
@@ -71,7 +87,10 @@ async function call(args: Record<string, unknown>) {
   return { json: JSON.parse(r.content[0]!.text) as Record<string, any>, r };
 }
 
-beforeEach(() => h.update.mockReset());
+beforeEach(() => {
+  h.update.mockReset();
+  h.priorProjectId = null;
+});
 
 describe("synap_update_session: completeOutput that did nothing", () => {
   it("answers an error naming the existing output keys when nothing else changed", async () => {
@@ -150,5 +169,41 @@ describe("synap_update_session: completeOutput that did nothing", () => {
     h.update.mockResolvedValue({ status: "updated", session: row() });
     const { json } = await call({ progress: 10 });
     expect(json.status).toBe("updated");
+  });
+  describe("a projectId sent with an unmatched completeOutput", () => {
+    const PROJ_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const PROJ_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    it("a DIFFERENT projectId (a real filing, applied: the row now holds it) is `partial`, not an error", async () => {
+      h.priorProjectId = PROJ_A;
+      h.update.mockResolvedValue({
+        status: "updated",
+        // The row AFTER the write already carries the sent project.
+        session: { ...row(), projectId: PROJ_B },
+        completeOutput: NO_MATCH,
+      });
+      const { json } = await call({
+        completeOutput: "Draft PRR",
+        projectId: PROJ_B,
+      });
+      expect(json.error).toBeUndefined();
+      expect(json.status).toBe("partial");
+      expect(json.completeOutputNudge).toMatch(/NOT applied/);
+    });
+
+    it("an EQUAL projectId (the URL lens) is not a change: still the error", async () => {
+      h.priorProjectId = PROJ_A;
+      h.update.mockResolvedValue({
+        status: "updated",
+        session: { ...row(), projectId: PROJ_A },
+        completeOutput: NO_MATCH,
+      });
+      const { json } = await call({
+        completeOutput: "Draft PRR",
+        projectId: PROJ_A,
+      });
+      expect(json.status).toBeUndefined();
+      expect(json.error).toMatch(/changed nothing \(no_match\)/);
+    });
   });
 });
