@@ -5189,7 +5189,7 @@ export function toolDefinitions() {
             )
             .optional()
             .describe(
-              "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
+              "RULE LOOP: automations to create — the BEHAVIOUR half, what RUNS when the world changes; also `metadata` (dataContract), `state`, as synap_create_automation. `ref` is how a `rules[]` step points at it (`behaviourRefs`). Approving the proposal creates it ACTIVE; with no person's approval it is born a draft. A flow node may name a skill THIS SAME call creates: skills are applied before automations, so the reference resolves."
             )
         ),
         rules: groupedInput(
@@ -5245,7 +5245,7 @@ export function toolDefinitions() {
             .array(z.record(z.string(), z.unknown()))
             .optional()
             .describe(
-              "{ref, name, goalTemplate, subjectProfileRef | subjectProfile, workspaceRef?, status?}; flows run it by playbookName."
+              "The playbooks.create body (stages, expectedOutputs, activators, criteria…) + ref, subjectProfileRef?, workspaceRef?; no subject = a schedule activator. Flows run it by playbookName."
             )
         ),
         views: groupedInput(

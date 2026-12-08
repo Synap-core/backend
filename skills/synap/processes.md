@@ -134,6 +134,17 @@ playbook lives on this pod only; to make it an official template, a developer
 writes it into the catalog (`synap-app/packages/workspace-templates`); landing it
 on app-bases main publishes it.
 
+## A collector: a playbook on no kind
+
+Not every playbook follows a lifecycle. A collector gathers on a clock and owes
+what it found: no `subjectProfileSlug` (so no stage `subjectStatus`), a
+`schedule` activator (`{ "on": "schedule", "cron": "0 7 * * 1-5", "timezone":
+"Europe/Paris" }`; with no subject any other start is refused), the
+`expectedOutputs` each run owes (`kind` + `label`), and its sources: what it
+reads, named in `tools` (a capability or a run tool such as `web_search`) and
+in its `goalTemplate`. In a `synap_capture` plan it is a `playbooks[]` step
+with the same body and no `subjectProfile`.
+
 ## Who runs it, the tools it needs, a step that is a playbook
 
 A playbook, and each of its stages, can name WHO works it (`runner`) and the

@@ -135,6 +135,15 @@ const ACCEPTED: Record<string, string> = {
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  ...Object.fromEntries(
+    [
+      "properties.playbooks.description",
+      "properties.automations.description",
+    ].map((p) => [
+      `synap_capture.${p}`,
+      "plan lanes carry their door's whole body (stages, activators, metadata…), after the manifest was frozen",
+    ])
+  ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
   ...Object.fromEntries(

@@ -244,6 +244,16 @@ export const playbookActivatorsSchema = z
 export const humanOnlyStatusesSchema = z.array(statusValueSchema).max(50);
 
 /**
+ * A playbook with no subject (a collector: one run per tick over nothing)
+ * starts only on a clock. The activator compile refuses any other start with
+ * these words (`activatorRuleDecl`, services/playbooks/playbook-activators.ts),
+ * and the capture plan lane refuses a no-subject playbook with no schedule
+ * activator with the same ones, before anything is filed.
+ */
+export const NO_SUBJECT_NEEDS_SCHEDULE_MESSAGE =
+  'a playbook with no subject runs only on a schedule: declare on: "schedule"';
+
+/**
  * `subjectProfile.onEnd` is RETIRED (founder, 6 Nov 2026, decision 5e377b06;
  * 9 Nov, plan 73fa04b5 D1): a session end moves nothing. A write that still
  * sends it is refused with the catalog's own words (synap-app

@@ -1115,6 +1115,15 @@ export interface CompositeCreateAutomationOp {
   /** The space it runs in: a `create_workspace` op of this batch, or an id. */
   workspaceRef?: string;
   workspaceId?: string;
+  /**
+   * The rest of the `automations.create` body, passed to the automation door
+   * unchanged: `metadata` (its `dataContract` included; the door strips the
+   * server-owned keys), `state`, and `triggerConfig` (the door's own place
+   * for it; `flowDefinition.triggerConfig` is read when it is absent).
+   */
+  triggerConfig?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  state?: Record<string, unknown>;
 }
 
 export interface CompositeCreateRuleOp {
@@ -1143,6 +1152,15 @@ export interface CompositeCreateRuleOp {
  *
  * Per-op RESILIENT (like the Rule Loop config ops): a draft that fails does
  * not discard the entities captured beside it.
+ *
+ * The op carries the WHOLE playbook definition, the body `playbooks.create`
+ * takes (`playbookDefinitionSchema`, @synap/api
+ * `schemas/playbook-definition.ts`): besides the fields named below, its
+ * `stages`, `expectedOutputs`, `activators`, `criteria`, `params`,
+ * `guidance`, `tools`, `runner`, `metadata` and the rest ride on the op and
+ * reach the door unchanged; the plan lane checks them with that schema
+ * before filing. They are not re-typed here: the one schema lives in
+ * @synap/api, and a copy here is the cut-down list this replaced.
  */
 export interface CompositeCreatePlaybookOp {
   op: "create_playbook";
@@ -1155,8 +1173,13 @@ export interface CompositeCreatePlaybookOp {
   /**
    * The kind the process runs on, and the property that holds its lifecycle.
    * `profileSlug` may be left out when `subjectProfileRef` names the kind.
+   * Absent (no `subjectProfileRef` either): a playbook on no subject, which
+   * runs only on a schedule activator (a collector).
    */
-  subjectProfile: { profileSlug?: string; statusProperty?: string };
+  subjectProfile?: {
+    profileSlug?: string;
+    statusProperty?: string;
+  } & Record<string, unknown>;
   /** A `define_kind` op of this batch: the process runs on the kind it defines. */
   subjectProfileRef?: string;
   /** The space it lives in: a `create_workspace` op of this batch, or an id. */
