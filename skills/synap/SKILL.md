@@ -44,13 +44,13 @@ Your job is to turn unstructured input into a **connected** knowledge graph. Iso
 The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).
 
 1. **Recall first.** `get_*` a known id, else `ask`.
-2. **Capture as you go.** A decision, learning, pain (`finding`), win (`proof-point`), fact or task: `capture` it when it happens; about the user: `remember_fact`.
+2. **Capture as you go.** A decision, learning, pain (`finding`), win (`proof-point`), fact or task: `capture` it at once; about the user: `remember_fact`.
 3. **Orient once.** `orient`: pending review, open sessions.
-4. **Work in a session.** `start_session` or resume (playbook `templateId`); goal (TRACK): `list_tracks`, else `start_track`; work in it = `start_session` + `trackId`; 2-5 `criteria`; status moves carry `expectedStatus`; person-only: `owner:'human'` slot + `blockedReason` + `ask` (confirm/choose with 1 `recommended`/form/act/provide), then `wait_for_answer` if listed; post progress, questions and results in its room (`post_message` to `session.channelId`); your own chat may repeat them (`Q-<id8>`); chat answer → `relay_answer`, words verbatim; PR = outcome `pr-<repo>-<n>` (`ref.url`); `evaluate_session`, close open asks, `complete_session`.
+4. **Work in a session.** `start_session` or resume (playbook `templateId`); goal (TRACK): `list_tracks`, else `start_track`; work in it = `start_session` + `trackId`; 2-5 `criteria`; status moves carry `expectedStatus`; person-only: `owner:'human'` slot + `blockedReason` + `ask` (confirm/choose with 1 `recommended`/form/act/provide), then `wait_for_answer` if listed; post progress, questions and results in its room (`post_message` to `session.channelId`); your own chat may repeat them (`Q-<id8>`); chat answer: `relay_answer`, words verbatim; PR = outcome `pr-<repo>-<n>` (`ref.url`); `evaluate_session`, close open asks, `complete_session`.
 5. **Never guess a project**: pin only what the user names (`set_*_focus`).
-6. **`proposed` is success**: keep going, never retry.
-7. **Discover before inventing**: `list_profiles` / `list_capabilities`; **extend**, never a twin.
-8. **One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).
+6. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
+7. **Discover before inventing**: `list_profiles`/`list_capabilities`; **extend**, never a twin.
+8. **One space per domain**; projects filter it (`file_into_project`/`project_use_workspace`).
 
 Depth: `load_skill` `system/synap/concepts`, `work-model`, `focus-sessions`, `from-intent`, `escalation-ladder`, `writes`.
 
@@ -1338,6 +1338,13 @@ receipt is a governed success, not an error** — you MUST surface its
 `reviewUrl` as a clickable markdown link in the same reply (see
 `inline-patterns.md`), never claim completion, and only enrich again when the
 receipt identifies a real missing fact.
+
+**When you have filed proposals, give the person the `reviewSetUrl` (one link,
+approve all), never a list of single links.** Every write that comes back
+`proposed` carries `reviewSetUrl` once two or more of your proposals are
+pending in the same session: one pod admin page holding all of them (this one
+included, at most 50; `reviewSetPartial` says when more are pending). With one
+pending proposal there is no set: hand over its `reviewUrl`.
 
 For several entities, creation-time roles/facets, or relations that need one
 review, send the whole graph through the capture door (`synap_capture` with
