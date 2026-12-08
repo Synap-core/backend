@@ -35,6 +35,10 @@ import Link from "next/link";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { PageHeader, PageShell } from "../../../components/page-header";
 import { SectionCard } from "../../../components/section-card";
+import {
+  DESTINATION_CATALOGS,
+  destinationNameKey,
+} from "../../_lib/destination-name";
 import { BACKUP_SETTINGS_CATALOGS } from "./copy";
 import {
   ADD_PLACE_HREF,
@@ -42,7 +46,6 @@ import {
   EVERY_MINUTES,
   copiesStayHere,
   leadMove,
-  placeLabelKey,
   placesToAdd,
   scopePlaces,
   type Place,
@@ -279,6 +282,7 @@ function ScopeCard({
   handlers: SettingsHandlers;
 }) {
   const t = useT(BACKUP_SETTINGS_CATALOGS);
+  const tn = useT(DESTINATION_CATALOGS);
   const title = t(scope === "database" ? "scope.database" : "scope.files");
   const on = view.plan[scope].enabled;
   const places = scopePlaces(view, scope);
@@ -335,7 +339,7 @@ function ScopeCard({
             <div className="flex flex-wrap items-center gap-1.5">
               {here ? (
                 <Chip size="sm" variant="flat">
-                  {t("where.server")}
+                  {tn(destinationNameKey(null))}
                 </Chip>
               ) : (
                 places.map((p) => (
@@ -355,7 +359,7 @@ function ScopeCard({
                     isDisabled={saving}
                     onPress={() => handlers.onAddPlace(scope, toAdd[0].id)}
                   >
-                    {`+ ${t(placeLabelKey(toAdd[0]))}`}
+                    {`+ ${tn(destinationNameKey(toAdd[0]))}`}
                   </Button>
                 ) : (
                   <Link
@@ -399,7 +403,8 @@ function PlaceChip({
   onRemove: () => void;
 }) {
   const t = useT(BACKUP_SETTINGS_CATALOGS);
-  const label = t(placeLabelKey(place));
+  const tn = useT(DESTINATION_CATALOGS);
+  const label = tn(destinationNameKey(place));
   return (
     <span className="inline-flex items-center gap-0.5 rounded-md bg-default-100 pl-2 text-[12.5px]">
       <span title={place.display ?? undefined}>{label}</span>

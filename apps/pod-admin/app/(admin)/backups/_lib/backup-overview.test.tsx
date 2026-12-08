@@ -4,18 +4,23 @@
  * happened.
  *
  * Rows, each ruling out a wrong outcome:
- *  - copies off this machine: the three scopes Copied, the destination Up to
- *    date with its size and next copy, the restore test with the files line;
+ *  - copies off this machine: the scopes, the destination and the restore
+ *    test all say the ONE fine word (finding ddf30ca7: four words said it),
+ *    the destination with its size and next copy, the restore test with the
+ *    files line; the destination is named as Settings names it, and "Off this
+ *    machine" when the plan is not read (never a guessed name);
+ *  - a good copy in Happened carries no pill (its title says it);
  *  - copies on this server only: the database "This server only", files and
  *    settings "Not copied" (rules out "a local dump reads as every scope
  *    safe"), and the page says there is no copy off this machine;
- *  - no restore test yet: "Not tested", never "Restores";
+ *  - no restore test yet: "Not tested", never the fine word;
  *  - a failed run and a kept-aside run are named with their reason in
  *    Happened (rules out "a failure folded into the last good copy");
  *  - never: no scope rows, the plain note (rules out "an empty healthy page");
  *  - destination first by default (founder, 7 Dec 2026): the destination
- *    row, then its scopes under it; the grid opens on the same rows, one
- *    column per destination, a scope not copied there says "No copy".
+ *    row, then its scopes under it; the grid lays the same rows out, one
+ *    column per destination, a scope not copied there says "No copy", and it
+ *    is offered only from two destinations (with one it is the list again).
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -72,19 +77,46 @@ describe("backupOverview", () => {
     const o = backupOverview(base(), f);
     expect(o.thisServerOnly).toBe(false);
     expect(o.scopes.map((r) => [r.title, r.mark.label])).toEqual([
-      ["Database", "Copied"],
-      ["Files", "Copied"],
-      ["Settings and secrets", "Copied"],
+      ["Database", "Healthy"],
+      ["Files", "Healthy"],
+      ["Settings and secrets", "Healthy"],
     ]);
     expect(o.scopes[0].line).toBe(
       "Copied every hour · off this machine, encrypted"
     );
-    expect(o.destination?.mark.label).toBe("Up to date");
+    expect(o.destination?.mark.label).toBe("Healthy");
+    expect(o.destination?.title).toBe("Off this machine");
     expect(o.destination?.line).toBe(
       "Last copy 12 min ago · 8.9 GB · next around 14:00"
     );
-    expect(o.drill?.mark.label).toBe("Restores");
+    expect(o.drill?.mark.label).toBe("Healthy");
     expect(o.drill?.line).toContain("files: 20 of 20 sampled objects");
+    // ONE fine word on every level.
+    expect(
+      new Set([
+        o.header.label,
+        ...o.scopes.map((r) => r.mark.label),
+        o.destination?.mark.label,
+        o.drill?.mark.label,
+      ])
+    ).toEqual(new Set(["Healthy"]));
+    // A good copy in Happened: no pill.
+    expect(o.happened.map((r) => [r.title, r.mark])).toEqual([
+      ["Copied off this machine", null],
+    ]);
+  });
+
+  it("names the destination as Settings does, from the plan's destination", () => {
+    expect(
+      backupOverview(base(), f, { kind: "synap" }).destination?.title
+    ).toBe("Synap’s vault");
+    expect(
+      backupOverview(base(), f, { kind: "repository" }).destination?.title
+    ).toBe("Your backup repository");
+    expect(
+      backupOverview(base({ offsite: false }), f, { kind: "synap" }).destination
+        ?.title
+    ).toBe("This server");
   });
 
   it("copies on this server only: files and settings are not copied, and the page says so", () => {
@@ -172,20 +204,21 @@ describe("backupOverview", () => {
     const html = renderToStaticMarkup(
       <BackupOverviewView data={base()} now={NOW} />
     );
-    const dest = html.indexOf("Off this machine, encrypted");
+    const dest = html.indexOf("Off this machine");
     expect(dest).toBeGreaterThan(-1);
     expect(html.indexOf("Database")).toBeGreaterThan(dest);
     expect(html.indexOf("Restore test")).toBeGreaterThan(
       html.indexOf("Settings and secrets")
     );
-    expect(html).toContain("Show as a grid");
+    // One destination: no grid to offer.
+    expect(html).not.toContain("Show as a grid");
     expect(html).not.toContain('data-testid="backups-grid"');
   });
 
   it("the grid: the same rows by destination, a scope not copied there says No copy", () => {
     const local = base({ offsite: false, lastDrill: null });
     const grid = backupGrid(backupOverview(local, f));
-    expect(grid?.columns.map((c) => c.title)).toEqual(["This server’s disk"]);
+    expect(grid?.columns.map((c) => c.title)).toEqual(["This server"]);
     expect(
       grid?.rows.map((r) => [r.title, r.cells[0].mark.label, r.cells[0].line])
     ).toEqual([
@@ -194,12 +227,12 @@ describe("backupOverview", () => {
       ["Settings and secrets", "Not copied", "No copy"],
       ["Restore test", "Not tested", "Runs only on copies off this machine"],
     ]);
+    // Asked for the grid with one destination: the list, and no toggle.
     const html = renderToStaticMarkup(
       <BackupOverviewView data={local} now={NOW} initialLayout="grid" />
     );
-    expect(html).toContain('data-testid="backups-grid"');
-    expect(html).toContain("Show by destination");
-    expect(html).toContain("No copy");
+    expect(html).not.toContain('data-testid="backups-grid"');
+    expect(html).not.toContain("Show as a grid");
   });
 
   it("says a measured cadence as a person would: exact hours plainly, the rest about", () => {

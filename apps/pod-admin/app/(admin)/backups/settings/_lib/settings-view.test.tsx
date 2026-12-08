@@ -37,6 +37,7 @@ import {
   type SettingsState,
 } from "./settings-view";
 import type { PlanView } from "./settings-model";
+import { backupOverview } from "../../_lib/backup-model";
 
 const noop = () => undefined;
 const handlers: SettingsHandlers = {
@@ -112,9 +113,7 @@ describe("Backups › Settings (variant B)", () => {
     expect(controls(html)).toBe(8);
     expect(controls(html)).toBeLessThanOrEqual(15);
     expect(html).not.toContain(ADD_OFFSITE);
-    expect(
-      html.match(/aria-label="Stop copying to Synap’s vault"/g)?.length
-    ).toBe(2);
+    expect(html.match(/aria-label="Remove Synap’s vault"/g)?.length).toBe(2);
     expect(html).toContain("Settings and secrets");
     expect(html).toContain("Always");
     expect(html).toContain("Every week: the database and 20 sample files");
@@ -136,8 +135,33 @@ describe("Backups › Settings (variant B)", () => {
     expect(controls(html)).toBe(5);
     expect(html.split(ADD_OFFSITE).length - 1).toBe(1);
     expect(html.match(/This server/g)?.length).toBe(2);
-    expect(html).not.toContain("Stop copying to");
+    expect(html).not.toContain('aria-label="Remove');
     expect(html).not.toContain("+ Add");
+  });
+
+  it("one name per destination: the overview and Settings say the same (finding ddf30ca7)", () => {
+    for (const kind of ["synap", "repository"] as const) {
+      const place = { id: "offsite", kind, display: null };
+      const html = render(
+        ready(
+          view({
+            base: { sampledAt: "2026-12-08T11:00:00Z", destinations: [place] },
+          })
+        )
+      );
+      const named = backupOverview(
+        {
+          status: "ok",
+          lastBackupAt: "2026-12-08T11:00:00Z",
+          sizeBytes: null,
+          offsite: true,
+        },
+        { relative: () => "now", time: () => "12:00", bytes: String },
+        place
+      ).destination?.title;
+      expect(named).toBeTruthy();
+      expect(html).toContain(`aria-label="Remove ${named}"`);
+    }
   });
 
   it("the host never reported: said, and copies stay here", () => {

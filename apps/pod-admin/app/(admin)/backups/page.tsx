@@ -71,13 +71,20 @@ function BackupsCard() {
   const q = trpc.system.getBackupStatus.useQuery(undefined, {
     staleTime: 60_000,
   });
+  // The destination's name (the one Settings uses). A failed plan read only
+  // costs the name: the overview then says "Off this machine".
+  const plan = trpc.backups.getPlan.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const place = plan.data?.base?.destinations[0];
   useEffect(() => {
     if (q.isError) redirectToLoginIfUnauthorized(q.error);
   }, [q.isError, q.error]);
 
   if (q.isLoading) {
     return (
-      <SectionCard title="What is copied">
+      <SectionCard title="Where copies go">
         <ResourceRowSkeleton count={3} />
       </SectionCard>
     );
@@ -85,7 +92,7 @@ function BackupsCard() {
   if (q.isError || !q.data) {
     // A failed read is the failure with Retry, never "no backups".
     return (
-      <SectionCard title="What is copied">
+      <SectionCard title="Where copies go">
         <ResourceRowError
           message="Couldn't read the backup ledger."
           onRetry={() => void q.refetch()}
@@ -93,7 +100,7 @@ function BackupsCard() {
       </SectionCard>
     );
   }
-  return <BackupOverviewView data={q.data} />;
+  return <BackupOverviewView data={q.data} place={place} />;
 }
 
 // ─── Sync ───────────────────────────────────────────────────────────
@@ -125,7 +132,7 @@ function SyncCard() {
           onRetry={() => void q.refetch()}
         />
       ) : peers.length === 0 ? (
-        <ResourceRowEmpty message="This pod is standalone — it syncs with no other pod." />
+        <ResourceRowEmpty message="This pod is standalone: it syncs with no other pod." />
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {peers.map((p) => (

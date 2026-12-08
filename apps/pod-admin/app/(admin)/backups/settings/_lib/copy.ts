@@ -25,10 +25,7 @@ export const en = {
   "often.1440": "Once a day",
   "often.withDatabase": "With each database copy",
   "where.label": "Where",
-  "where.server": "This server",
-  "where.synap": "Synap’s vault",
-  "where.repository": "Your backup repository",
-  "where.remove": "Stop copying to {place}",
+  "where.remove": "Remove {place}",
   "where.add": "+ Add",
   "where.none":
     "This server has not said yet where it can copy to. Copies stay on this server until it does.",
@@ -113,10 +110,7 @@ export const fr: Catalog<typeof en> = {
   "often.1440": "Une fois par jour",
   "often.withDatabase": "Avec chaque copie de la base",
   "where.label": "Où",
-  "where.server": "Ce serveur",
-  "where.synap": "Le coffre de Synap",
-  "where.repository": "Votre dépôt de sauvegarde",
-  "where.remove": "Ne plus copier vers {place}",
+  "where.remove": "Retirer {place}",
   "where.add": "+ Ajouter",
   "where.none":
     "Ce serveur n’a pas encore dit où il peut copier. Les copies restent sur ce serveur en attendant.",

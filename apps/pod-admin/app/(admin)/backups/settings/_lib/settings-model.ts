@@ -35,12 +35,6 @@ export function copiesStayHere(view: PlanView): boolean {
   return placesOf(view).length === 0;
 }
 
-export function placeLabelKey(
-  place: Place
-): "where.synap" | "where.repository" {
-  return place.kind === "synap" ? "where.synap" : "where.repository";
-}
-
 /** The places a scope copies to, in the host's order. */
 export function scopePlaces(view: PlanView, scope: Scope): Place[] {
   const chosen = new Set(view.plan[scope].destinations);

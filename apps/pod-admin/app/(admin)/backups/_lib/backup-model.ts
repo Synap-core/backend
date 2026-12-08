@@ -6,7 +6,9 @@
  * with its `sync_state`) and `system.getBackupStatus`.
  */
 
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import type { StatusKind } from "../../components/status-pill";
+import { destinationName, type DestinationLike } from "./destination-name";
 
 /**
  * Consecutive failures after which the sync workers stop retrying a peer
@@ -70,7 +72,7 @@ export function peerVerdict(
     return {
       kind: "down",
       label: "Off",
-      sentence: "Switched off — nothing syncs with this peer.",
+      sentence: "Switched off: nothing syncs with this peer.",
     };
   }
   if (peerHasError(peer)) {
@@ -82,7 +84,7 @@ export function peerVerdict(
       sentence: peerGaveUp(peer)
         ? `Stopped retrying after ${tries}. Retry once the cause is fixed.`
         : n > 0
-          ? `Failing — ${tries} in a row, still retrying.`
+          ? `Failing: ${tries} in a row, still retrying.`
           : "The last attempt failed; it will retry.",
     };
   }
@@ -99,7 +101,7 @@ export function peerVerdict(
   return {
     kind: "healthy",
     label: "Caught up",
-    sentence: `Caught up — last synced ${relative(state.lastSyncAt)}.`,
+    sentence: `Caught up: last synced ${relative(state.lastSyncAt)}.`,
   };
 }
 
@@ -141,6 +143,13 @@ export function syncSummary(peers: readonly SyncPeerLike[]): Verdict {
 
 export type BackupState = "ok" | "stale" | "never" | "error";
 
+/**
+ * The one "fine" word of every level of the page (header, scopes,
+ * destination, restore test): the vocabulary's `ok` (finding ddf30ca7: four
+ * words, Healthy / Copied / Up to date / Restores, said the same thing).
+ */
+const FINE = resolveStatusLabel("ok");
+
 /** `system.getBackupStatus` — "ok" healthy, "stale" stale, "error" down. */
 export function backupVerdict(
   status: BackupState,
@@ -152,7 +161,7 @@ export function backupVerdict(
     case "ok":
       return {
         kind: "healthy",
-        label: "Healthy",
+        label: FINE,
         sentence: `Backed up ${last ?? "recently"}.`,
       };
     case "stale":
@@ -217,6 +226,11 @@ export interface OverviewRow {
   mark: Verdict;
 }
 
+/** A row of what happened: a good copy carries no mark (its title says it). */
+export interface HappenedRow extends Omit<OverviewRow, "mark"> {
+  mark: Verdict | null;
+}
+
 export interface BackupOverview {
   header: Verdict;
   /** Copies stay on this server: the page says how to send one off it. */
@@ -224,7 +238,7 @@ export interface BackupOverview {
   scopes: OverviewRow[];
   destination: OverviewRow | null;
   drill: OverviewRow | null;
-  happened: OverviewRow[];
+  happened: HappenedRow[];
 }
 
 export interface OverviewFormat {
@@ -235,7 +249,7 @@ export interface OverviewFormat {
   now?: number;
 }
 
-const COPIED: Verdict = { kind: "healthy", label: "Copied", sentence: "" };
+const COPIED: Verdict = { kind: "healthy", label: FINE, sentence: "" };
 const LOCAL: Verdict = {
   kind: "stale",
   label: "This server only",
@@ -275,7 +289,13 @@ export function cadenceWords(
  */
 export function backupOverview(
   data: BackupStatusLike,
-  f: OverviewFormat
+  f: OverviewFormat,
+  /**
+   * The off-host destination (`backups.getPlan` → `base.destinations`):
+   * named by `destinationName`, the one name Settings uses too. `undefined`
+   * when the plan is not read: "Off this machine", never a guessed name.
+   */
+  place?: DestinationLike
 ): BackupOverview {
   const header = backupVerdict(data.status, data.lastBackupAt, f.relative);
   const never = data.status === "never";
@@ -326,7 +346,7 @@ export function backupOverview(
     ? null
     : {
         key: "destination",
-        title: offsite ? "Off this machine, encrypted" : "This server’s disk",
+        title: destinationName(offsite ? place : null),
         line: [
           data.lastBackupAt
             ? `Last copy ${f.relative(data.lastBackupAt)}`
@@ -342,7 +362,7 @@ export function backupOverview(
             : data.status === "stale"
               ? { kind: "stale", label: "Stale", sentence: "" }
               : offsite
-                ? { kind: "healthy", label: "Up to date", sentence: "" }
+                ? { kind: "healthy", label: FINE, sentence: "" }
                 : LOCAL,
       };
 
@@ -373,11 +393,11 @@ export function backupOverview(
             .join(" · "),
           mark:
             data.lastDrill.status === "ok"
-              ? { kind: "healthy", label: "Restores", sentence: "" }
+              ? { kind: "healthy", label: FINE, sentence: "" }
               : { kind: "down", label: "Did not restore", sentence: "" },
         };
 
-  const happened: OverviewRow[] = (data.recent ?? []).map((r, i) => {
+  const happened: HappenedRow[] = (data.recent ?? []).map((r, i) => {
     const when = r.at ? f.relative(r.at) : "";
     const size = r.sizeBytes != null ? f.bytes(r.sizeBytes) : null;
     if (r.kind === "drill") {
@@ -412,7 +432,8 @@ export function backupOverview(
       key: `run-${i}`,
       title: r.offsite ? "Copied off this machine" : "Kept on this server",
       line: [when, size].filter(Boolean).join(" · "),
-      mark: r.offsite ? COPIED : LOCAL,
+      // Its title says it was copied: a "fine" pill on every row is noise.
+      mark: r.offsite ? null : LOCAL,
     };
   });
 
