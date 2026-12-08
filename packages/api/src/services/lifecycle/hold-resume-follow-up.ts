@@ -10,9 +10,17 @@
  *    (`recheckStageTools`, the stage runner);
  *  - a session whose hold ASKED to wake on its resume (`hold.wake`): the agent
  *    working it is woken once, told why it resumed and what it waited on
- *    (`wakeSessionHolder`). A hold without it wakes nobody, as before.
+ *    (`wakeSessionHolder`). A hold without it wakes nobody, as before. A hold
+ *    on a dev fact says WHICH fact ended it (`holdDevSettledNote`): a merge
+ *    or a close in one line; a red run with its page, and where it broke
+ *    (failing job, step, log tail) fenced as untrusted data.
  */
 import type { RecordedHold } from "@synap-core/types/lifecycle";
+import {
+  holdDevSettledNote,
+  type HoldDevEventRef,
+  type HoldDevSettled,
+} from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
 import { refreshGoalJudgements } from "../tracks/goal-review-notice.js";
 import { reviveStaleRuns } from "../focus-sessions/revive-stale-session.js";
@@ -33,6 +41,8 @@ export async function holdResumeFollowUp(resumed: {
   holdTransitionId?: string | null;
   /** Why it resumed (what moved), as the resume move records it. */
   reason?: string | null;
+  /** A dev hold's ending fact (a merge, a close, a red run and where it broke). */
+  devFact?: { ref: HoldDevEventRef; settled: HoldDevSettled } | null;
 }): Promise<void> {
   try {
     if (resumed.subjectType === "track") {
@@ -65,6 +75,7 @@ export async function holdResumeFollowUp(resumed: {
         hold: resumed.hold,
         holdTransitionId: resumed.holdTransitionId ?? null,
         reason: resumed.reason ?? null,
+        devFact: resumed.devFact ?? null,
       });
     }
   }
@@ -96,16 +107,34 @@ export async function wakeHolderOnResume(p: {
   hold: RecordedHold;
   holdTransitionId: string | null;
   reason: string | null;
+  devFact?: { ref: HoldDevEventRef; settled: HoldDevSettled } | null;
 }): Promise<WakeSessionHolderResult> {
   // One resume of one pause: the transition that recorded the hold, else the
   // pause's own start (a hold recorded once has one `since`).
   const operation = p.holdTransitionId ?? `${p.sessionId}:${p.hold.since}`;
+  // What ended a dev hold: the pod's line, and the failed run's log as data.
+  const note = p.devFact
+    ? holdDevSettledNote(p.devFact.ref, p.devFact.settled)
+    : null;
   let result: WakeSessionHolderResult;
   try {
     result = await wakeSessionHolder({
       sessionId: p.sessionId,
-      reason: `This session resumed. ${p.reason?.trim() || "What it waited on is over."}`,
+      reason: [
+        `This session resumed. ${p.reason?.trim() || "What it waited on is over."}`,
+        note?.line,
+      ]
+        .filter(Boolean)
+        .join(" "),
       context: waitedOnLine(p.hold),
+      ...(note?.untrusted
+        ? {
+            evidence: {
+              text: note.untrusted,
+              source: "the CI run log",
+            },
+          }
+        : {}),
       idempotencyKey: `hold-resume-wake:${operation}`,
     });
   } catch (err) {
