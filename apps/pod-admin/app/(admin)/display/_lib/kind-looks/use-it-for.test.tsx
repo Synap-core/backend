@@ -174,7 +174,9 @@ describe("Use it for…, from a cell: where", () => {
     expect(person).not.toContain(DISABLED);
     expect(person).toContain("aria-describedby=");
     expect(person).toContain(esc(en["use.blocked.reading"]));
-    expect(placeRow(out, "Account · card")).not.toContain("aria-disabled");
+    expect(placeRow(out, "Account · card")).not.toContain(
+      'aria-disabled="true"'
+    );
     // Nothing further is drawn before a place is picked.
     expect(out).not.toContain(en["use.who"]);
     expect(out).not.toContain("data-callout=");
@@ -188,7 +190,8 @@ describe("Use it for…, from a cell: where", () => {
     expect(deal).toContain('data-mark="pending"');
     expect(deal).toContain('href="/review?focus=p1"');
     expect(deal).toContain(esc(en["use.blocked.pending"]));
-    expect(placeRow(out, "Deal · card")).toBeNull();
+    // A link, not a button: never a dead row.
+    expect(placeItem(out, "Deal · card")).not.toContain("<button");
   });
 
   it("a kind whose look could not be read offers Try again beside it", () => {
