@@ -75,6 +75,25 @@ export function isInlineImage(mime: string | null | undefined): boolean {
   );
 }
 
+/** The longest inline picture the door draws (an app icon is at most 16 KB). */
+export const INLINE_PICTURE_MAX = 32_768;
+const INLINE_PICTURE =
+  /^data:([a-z]+\/[a-z0-9.+-]+);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * The `src` of a small picture carried INSIDE a value (an app's icon in a
+ * tool's settings): a `data:` URL of base64 bytes whose type is one of
+ * `INLINE_IMAGE_MIME_TYPES`, at most `INLINE_PICTURE_MAX` characters. Null
+ * for anything else (an SVG, a URL, text): it is never drawn, so the caller
+ * draws its own stand-in. A data URL loads nothing from anywhere.
+ */
+export function inlinePictureSrc(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > INLINE_PICTURE_MAX)
+    return null;
+  const m = INLINE_PICTURE.exec(value);
+  return m && isInlineImage(m[1]) ? value : null;
+}
+
 /** The element a mime may ever reach: one of three allowlists, or none. */
 export type InlineMediaKind = "image" | "video" | "audio";
 

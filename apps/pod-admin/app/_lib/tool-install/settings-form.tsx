@@ -39,7 +39,6 @@ import Link from "next/link";
 import { useState, type ComponentType, type ReactNode } from "react";
 import {
   locationPathProblem,
-  settingIconProblem,
   settingsToFormSpec,
   type SettingField,
   type SettingsDeclaration,
@@ -53,6 +52,7 @@ import { formatBytes } from "@synap-core/types/value-format";
 import { resolveDeviceStatusLabel } from "@synap-core/types/vocabulary";
 import type { Locale } from "@synap-core/types/i18n";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
+import { InlinePicture } from "../media/media-view";
 import { en, fr } from "./copy";
 import {
   blankRow,
@@ -384,28 +384,23 @@ function TagsControl(props: ControlProps) {
   );
 }
 
-/** An app's picture when it is one the pod accepts (`settingIconProblem`), else its initial. */
+/** An app's picture through the one image door (`InlinePicture`), else its initial. */
 function AppIcon({ option }: { option: FormFieldOption | undefined }) {
-  const icon = option?.icon;
-  if (icon && settingIconProblem(icon) === null)
-    return (
-      // A small inlined picture the pod checked: never a stored blob or a URL.
-      <img
-        src={icon}
-        alt=""
-        width={16}
-        height={16}
-        className="size-4 shrink-0 rounded-[4px]"
-      />
-    );
   const name = option?.label ?? option?.value ?? "?";
   return (
-    <span
-      aria-hidden
-      className="inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-foreground/10 text-[10px] font-medium text-foreground/70"
-    >
-      {name.slice(0, 1).toUpperCase()}
-    </span>
+    <InlinePicture
+      value={option?.icon}
+      edge={16}
+      className="size-4 shrink-0 rounded-[4px]"
+      fallback={
+        <span
+          aria-hidden
+          className="inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-foreground/10 text-[10px] font-medium text-foreground/70"
+        >
+          {name.slice(0, 1).toUpperCase()}
+        </span>
+      }
+    />
   );
 }
 
