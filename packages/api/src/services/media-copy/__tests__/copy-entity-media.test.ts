@@ -18,9 +18,10 @@ const state = vi.hoisted(() => ({
   dead: new Set<string>(),
 }));
 
-vi.mock("@synap/database", async (importOriginal) =>
-  databaseMock(
-    importOriginal,
+vi.mock("@synap/database", async (importOriginal) => {
+  const original = await importOriginal<{ drizzleSql: object }>();
+  return databaseMock(
+    async () => original,
     await (() => {
       const chain = (result: () => unknown[]) => {
         const c: Record<string, unknown> = {};
@@ -58,10 +59,15 @@ vi.mock("@synap/database", async (importOriginal) =>
         eq: () => ({}),
         and: () => ({}),
         isNull: () => ({}),
-        drizzleSql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
-          sql: strings.join("?"),
-          values,
-        }),
+        // The template the write-back is read through, with the real tag's
+        // helpers (`raw`, `join`…) for modules the byte layer loads.
+        drizzleSql: Object.assign(
+          (strings: TemplateStringsArray, ...values: unknown[]) => ({
+            sql: strings.join("?"),
+            values,
+          }),
+          original.drizzleSql
+        ),
         entities: { systemData: "entities.system_data" },
         profiles: {},
         eventRepository: {},
@@ -70,18 +76,21 @@ vi.mock("@synap/database", async (importOriginal) =>
         },
       };
     })()
-  )
-);
+  );
+});
 // Copy-document liveness: every id is alive unless the test marks it dead.
 vi.mock("../live-documents.js", () => ({
   liveDocumentIds: async (ids: string[]) =>
     new Set(ids.filter((id) => !state.dead.has(id))),
 }));
-// The store's type rule is real (the byte layer reads it); its store is
-// injected per test (`seams`), never the real one.
-vi.mock("../../../routers/file-upload.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+// The upload door is not loaded (its router graph pulls the job crons): the
+// byte layer's store is injected per test (`seams`), and the store's type rule
+// stands in for the four raster types a cover copy can hold.
+vi.mock("../../../routers/file-upload.js", () => ({
   storeDocumentFromBuffer: vi.fn(),
+  isAllowedMimeType: (m: string) =>
+    ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(m),
+  mimeTypeNotAllowedMessage: (m: string) => `${m} is not allowed`,
 }));
 // The three pipes a copy must NOT go through (they feed the reactor back), and
 // the one it must: the realtime bridge for direct writes.
