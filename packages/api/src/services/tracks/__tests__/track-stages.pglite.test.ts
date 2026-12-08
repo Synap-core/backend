@@ -650,6 +650,14 @@ describe("M2 startStageSession + offer", () => {
     expect(typeof slot!.retiredAt).toBe("string");
     // The session itself is still open work: only the question left.
     expect((await sessionRow(stageSession)).status).not.toBe("closed");
+    // Cleared again: the later starts on this goal still owe `audience`.
+    const cleared = await setTrackParams({
+      trackId: stageTrack,
+      params: { audience: null },
+      actor: human,
+    });
+    if (cleared.status === "proposed") throw new Error("unexpected proposal");
+    expect(cleared.track.params).toEqual({ budget: 500 });
   });
 
   it("is IDEMPOTENT: the open session filed at the stage comes back as `existing`", async () => {

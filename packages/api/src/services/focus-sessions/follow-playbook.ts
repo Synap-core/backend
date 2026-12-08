@@ -109,6 +109,7 @@ import {
   getLinksFor,
 } from "../links/links-service.js";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
+import { carrySlotKeys } from "./slot-keys.js";
 import { playbookSlotsMissingFrom } from "./playbook-slots.js";
 import { stageSlotsThrough } from "./stage-slots.js";
 import {
@@ -584,27 +585,35 @@ export async function followPlaybook(
       ...currentOutputs,
       ...playbookAdded,
     ]);
-    // Merged by label like the playbook's own slots, so following twice does
+    // Deduped by label like the playbook's own slots, so following twice does
     // not file the same question again.
-    const added = [
-      ...playbookAdded,
-      ...stageAdded,
-      ...paramSlots.filter(
-        (slot) =>
-          !currentOutputs.some(
-            (o) =>
-              normalizeExpectedLabel(o?.label) ===
-              normalizeExpectedLabel(slot.label)
-          )
-      ),
-    ];
+    const newParamSlots = paramSlots.filter(
+      (slot) =>
+        !currentOutputs.some(
+          (o) =>
+            normalizeExpectedLabel(o?.label) ===
+            normalizeExpectedLabel(slot.label)
+        )
+    );
+    const added = [...playbookAdded, ...stageAdded, ...newParamSlots];
     // Through the ONE merge, with the stored array echoed verbatim: every
     // receipt on a live slot (a delegation, an `owedSince` clock, an
     // approval's lineage) is carried forward, and the playbook's slots land
     // as the new, pending declarations they are.
-    const merged = mergeExpectedOutputs(currentOutputs, [
-      ...currentOutputs,
-      ...added,
+    //
+    // The PARAM slots are this door's own filing, so they are appended AFTER
+    // the merge, keyed by `carrySlotKeys`: the merge strips the server-stamped
+    // `paramName` from a slot it reads as new, and a param card without it
+    // could neither write its answer into the params nor be retired when the
+    // value arrives (finding 08c8dd19). The other filing doors
+    // (`createFocusSession`, the run funnel) stamp it at birth the same way.
+    const merged = carrySlotKeys(currentOutputs, [
+      ...mergeExpectedOutputs(currentOutputs, [
+        ...currentOutputs,
+        ...playbookAdded,
+        ...stageAdded,
+      ]),
+      ...newParamSlots,
     ]);
     // A value this follow gives (or the row already holds) retires the owed
     // slot still asking for it: a re-follow with the answer leaves no card
