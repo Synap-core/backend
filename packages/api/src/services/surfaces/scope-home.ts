@@ -29,11 +29,12 @@
  * gate.
  */
 
+import { randomUUID } from "node:crypto";
 import { db, eq } from "@synap/database";
-import { projects } from "@synap/database/schema";
+import { cellInstances, projects } from "@synap/database/schema";
 import type { SurfaceRef } from "@synap-core/types/surfaces";
 
-import { replaceDetailCellLook, replaceSlot } from "./attach.js";
+import { replaceSlot } from "./attach.js";
 
 /** What has a Home. */
 export type ScopeHomeAnchor = { kind: "workspace" | "project"; id: string };
@@ -95,16 +96,33 @@ export async function setScopeHome(
         "A cell Home needs a space to live in: this project has none. Choose a view or a document."
       );
     }
-    const out = await replaceDetailCellLook({
+    // A new instance of the cell becomes THE Home, replacing whatever look
+    // the slot held (a view, a document or another cell): not only cells,
+    // as an entity's cell look does (`replaceDetailCellLook`).
+    const surface: SurfaceRef = { type: "cell_instance", id: randomUUID() };
+    const space: string = workspaceId;
+    const cellKey = choice.cellKey;
+    const config = choice.props ?? {};
+    const out = await replaceSlot({
       anchor,
-      cellKey: choice.cellKey,
-      props: choice.props ?? null,
+      slot: "detail",
+      surface,
+      makeSurface: async (tx) => {
+        await tx.insert(cellInstances).values({
+          id: surface.id,
+          workspaceId: space,
+          userId,
+          cellType: cellKey,
+          config,
+          createdByKind: attribution.agentUserId ? "agent" : "user",
+          trustLevel: attribution.agentUserId ? "generated" : "trusted",
+        });
+      },
       workspaceId,
-      ownerUserId: userId,
-      agentUserId: attribution.agentUserId,
-      proposalId: attribution.proposalId,
+      userId,
+      attribution,
     });
-    return { surface: out.surface ?? null, removed: out.removed };
+    return { surface, removed: out.removed };
   }
   const surface: SurfaceRef | null =
     choice?.kind === "view"

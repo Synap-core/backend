@@ -284,7 +284,7 @@ describe("surfaces.forObject", () => {
     );
     await q(
       `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
-       values ($1,'workspace',$1,'view',$2,'attaches','{"position":0,"slot":"detail"}'::jsonb,$3)`,
+       values ($1::text::uuid,'workspace',$1::text,'view',$2::text,'attaches','{"position":0,"slot":"detail"}'::jsonb,$3::text)`,
       [W, V_DETAIL, ALICE]
     );
     const { rows, unavailable } = await forObject({ kind: "workspace", id: W });

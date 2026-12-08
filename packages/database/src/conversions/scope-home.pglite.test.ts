@@ -141,17 +141,17 @@ beforeAll(async () => {
   // W1's Home, already in its one store.
   await q(
     `INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
-     VALUES ($1, 'workspace', $1, 'view', $2, 'attaches', '{"position":0,"slot":"detail"}'::jsonb, $3)`,
+     VALUES ($1::text::uuid, 'workspace', $1::text, 'view', $2::text, 'attaches', '{"position":0,"slot":"detail"}'::jsonb, $3::text)`,
     [W1, V1, USER]
   );
   await q(
     `INSERT INTO renderer_bindings (scope_kind, workspace_id, subject_kind, subject_id, content_kind, ref, created_by, created_at) VALUES
-      ('workspace', $1, 'workspace', $1, 'entity-detail', $5::jsonb, $9, now() - interval '3 days'),
-      ('workspace', $2, 'workspace', $2, 'entity-detail', $6::jsonb, $9, now() - interval '2 days'),
-      ('pod', NULL, 'workspace', $2, 'entity-detail', $7::jsonb, $9, now()),
-      ('user', NULL, 'workspace', $3, 'entity-detail', $5::jsonb, $9, now()),
-      ('pod', NULL, 'project', $4, 'entity-detail', $8::jsonb, $9, now()),
-      ('pod', NULL, 'workspace', NULL, 'entity-detail', $5::jsonb, $9, now())`,
+      ('workspace', $1::text::uuid, 'workspace', $1::text, 'entity-detail', $5::jsonb, $9::text, now() - interval '3 days'),
+      ('workspace', $2::text::uuid, 'workspace', $2::text, 'entity-detail', $6::jsonb, $9::text, now() - interval '2 days'),
+      ('pod', NULL, 'workspace', $2::text, 'entity-detail', $7::jsonb, $9::text, now()),
+      ('user', NULL, 'workspace', $3::text, 'entity-detail', $5::jsonb, $9::text, now()),
+      ('pod', NULL, 'project', $4::text, 'entity-detail', $8::jsonb, $9::text, now()),
+      ('pod', NULL, 'workspace', NULL, 'entity-detail', $5::jsonb, $9::text, now())`,
     [
       W1,
       W2,
