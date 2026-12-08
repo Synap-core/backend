@@ -7,11 +7,13 @@
  * agent's line breaks. A fenced block (three backticks) is a command: it
  * draws in a selectable, wrapping monospace block.
  *
- * `clamp`: the card's why follows the question unlabelled, at most two lines
- * (founder, 8 Dec 2026). When it runs longer, ONE quiet "Read more" opens the
- * rest in place, so a step or a command the why carries is never lost.
+ * `clamp`: the card's why follows the question unlabelled. Closed, it shows
+ * only its leading prose, at most two lines; a command and anything after it
+ * show once it is open. "Read more" opens it whenever something is held back:
+ * a part after the prose (always), or prose past two lines (measured, and
+ * measured again whenever the box resizes).
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
@@ -36,6 +38,41 @@ export function contextParts(context: string): ContextPart[] {
   return parts;
 }
 
+/**
+ * What the clamped why shows closed (its leading prose) and what it holds
+ * back until opened (the first command and everything after it).
+ */
+export function clampedWhy(context: string): {
+  lead: ContextPart[];
+  held: ContextPart[];
+} {
+  const parts = contextParts(context);
+  const firstCode = parts.findIndex((p) => p.kind === "code");
+  return firstCode < 0
+    ? { lead: parts, held: [] }
+    : { lead: parts.slice(0, firstCode), held: parts.slice(firstCode) };
+}
+
+/** "Read more" is offered when a part is held back, or the prose overflows. */
+export function whyHasMore(held: ContextPart[], overflows: boolean): boolean {
+  return held.length > 0 || overflows;
+}
+
+function Part({ part }: { part: ContextPart }) {
+  return part.kind === "code" ? (
+    <pre
+      data-ask-command
+      className="m-0 select-all whitespace-pre-wrap break-all rounded-md bg-foreground/[0.05] px-3 py-2 font-mono text-[12px] leading-relaxed text-foreground/85 ring-1 ring-inset ring-foreground/10"
+    >
+      {part.text}
+    </pre>
+  ) : (
+    <p className="whitespace-pre-wrap text-pretty break-words text-[13px] leading-relaxed text-foreground/75">
+      {part.text}
+    </p>
+  );
+}
+
 export function AskContext({
   context,
   clamp = false,
@@ -43,53 +80,60 @@ export function AskContext({
   context: string;
   clamp?: boolean;
 }): ReactNode {
+  if (!clamp) {
+    return (
+      <div className="flex min-w-0 flex-col gap-2">
+        {contextParts(context).map((part, i) => (
+          <Part key={i} part={part} />
+        ))}
+      </div>
+    );
+  }
+  return <ClampedWhy context={context} />;
+}
+
+function ClampedWhy({ context }: { context: string }): ReactNode {
   const t = useT(REQUEST_CATALOGS);
+  const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  /** The clamped why hides lines: offer the rest. Measured, never guessed. */
   const [overflows, setOverflows] = useState(false);
-  const clamped = clamp && !open;
+  const { lead, held } = clampedWhy(context);
+  // Closed, the prose is measured now and again whenever its box resizes
+  // (a narrower panel, a font that loads late, a rotated phone).
   useEffect(() => {
     const el = box.current;
-    if (!clamp || !el || open) return;
-    setOverflows(el.scrollHeight > el.clientHeight);
-  }, [clamp, open, context]);
-  const parts = contextParts(context).map((part, i) =>
-    part.kind === "code" ? (
-      <pre
-        key={i}
-        data-ask-command
-        className="m-0 select-all whitespace-pre-wrap break-all rounded-md bg-foreground/[0.05] px-3 py-2 font-mono text-[12px] leading-relaxed text-foreground/85 ring-1 ring-inset ring-foreground/10"
-      >
-        {part.text}
-      </pre>
-    ) : (
-      <p
-        key={i}
-        className="whitespace-pre-wrap text-pretty break-words text-[13px] leading-relaxed text-foreground/75"
-      >
-        {part.text}
-      </p>
-    )
-  );
-  if (!clamp) {
-    return <div className="flex min-w-0 flex-col gap-2">{parts}</div>;
-  }
+    if (!el || open) return;
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, context]);
   return (
     <div data-ask-why="" className="flex min-w-0 flex-col items-start gap-1">
-      <div
-        ref={box}
-        data-ask-why-clamped={clamped ? "" : undefined}
-        className={`min-w-0 space-y-2 ${clamped ? "line-clamp-2" : ""}`}
-      >
-        {parts}
+      <div id={id} className="flex min-w-0 flex-col gap-2">
+        {lead.length > 0 && (
+          <div
+            ref={box}
+            data-ask-why-clamped={open ? undefined : ""}
+            className={`min-w-0 space-y-2 ${open ? "" : "line-clamp-2"}`}
+          >
+            {lead.map((part, i) => (
+              <Part key={i} part={part} />
+            ))}
+          </div>
+        )}
+        {open && held.map((part, i) => <Part key={`held-${i}`} part={part} />)}
       </div>
-      {(overflows || open) && (
+      {(open || whyHasMore(held, overflows)) && (
         <Button
           size="sm"
           variant="light"
           className="-ml-2 min-h-8 text-foreground/70"
           aria-expanded={open}
+          aria-controls={id}
           onPress={() => setOpen((o) => !o)}
         >
           {open ? t("ask.whyLess") : t("ask.whyMore")}
