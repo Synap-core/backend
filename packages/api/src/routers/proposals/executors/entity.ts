@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertEntityTargetLive } from "../../../services/proposals/entity-target.js";
 import { twinsShownOnCard } from "../../../services/duplicates/find-duplicate-candidates.js";
 import {
   db,
@@ -732,6 +733,9 @@ export function registerEntityExecutors(): void {
         unknown
       >;
       const entityId = (innerData.id as string) || proposal.targetId;
+      // The record must still be there: the same check the filing ran
+      // (`can-apply.ts`), so a change to a deleted record fails the same way.
+      await assertEntityTargetLive({ entityId });
       // Membership + pod-wide rules: see `entityApproverCaller`.
       const entityCaller = await entityApproverCaller(
         userId,
@@ -945,6 +949,8 @@ export function registerEntityExecutors(): void {
       const innerData = ((proposal.data as Record<string, unknown>)?.data ??
         {}) as Record<string, unknown>;
       const entityId = (innerData.id as string) || proposal.targetId;
+      // The record must still be there (the filing ran the same check).
+      await assertEntityTargetLive({ entityId });
       // Workspace-scoped: verify the approver's membership + role. Pod-wide
       // (null workspace): the approver owns the pod, run at pod scope.
       const wsId = proposal.workspaceId ?? undefined;

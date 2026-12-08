@@ -150,7 +150,8 @@ export const documentsRouter = router({
          * An html page's DECLARED reads (`CellBridgeDeclaredReads`): a subset
          * of `CELL_BRIDGE_READ_OPS`, stored in `metadata.reads` and enforced
          * by the frame read door (`surfaces.frameRead`). Only a
-         * `type: "html"` page takes it. Absent = undeclared.
+         * `type: "html"` page takes it. Absent = it declares none: stored
+         * `[]`, so the frame read door refuses every read it makes.
          */
         reads: z.unknown().optional(),
         /**

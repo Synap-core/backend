@@ -148,6 +148,7 @@
     "workspaces.backfillTeamPersonBridge",
     "workspaces.delete",
     "workspaces.preflightFromDefinition",
-    "workspaces.resetEntities"
+    "workspaces.resetEntities",
+    "workspaces.setHealthIgnore"
   ]
 }

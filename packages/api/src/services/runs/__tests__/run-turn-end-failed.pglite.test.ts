@@ -309,6 +309,8 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       schema.sessionStageRuns,
       // The pod's pulled AI availability: an AI-refused turn reads it.
       schema.podSettings,
+      // What a gate refused, and in which session (0484).
+      schema.accessRefusals,
     ]) {
       await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
     }
@@ -558,6 +560,63 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       ).json
     ).toEqual({ status: "completed" });
     expect((await runOf(wrote.runId)).status).toBe("completed");
+  });
+
+  it("an unattended run refused in its session ends failed saying what was refused, even when its turn wrote (21c5b6, 2d35c3); another session's refusal is not its", async () => {
+    const refuse = async (sessionId: string | null, permission: string) =>
+      q(
+        `insert into access_refusals (id, api_key_id, user_id, permissions, permissions_key, door, count, first_seen_at, last_seen_at, last_session_id)
+         values ($1, $2, $3, $4, $5, 'write', 1, now(), now() + interval '1 second', $6)`,
+        [
+          randomUUID(),
+          randomUUID(),
+          IS_AGENT,
+          [permission],
+          permission,
+          sessionId,
+        ]
+      );
+    const wrote = async (sessionId: string) =>
+      q(
+        `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, agent_user_id, created_at)
+         values ($1, $2, 'auto_approved', 'entity.create', 'entity', $3, $4, $4, now())`,
+        [randomUUID(), sessionId, randomUUID(), IS_AGENT]
+      );
+
+    const refused = await seedRun({ origin: "automation" });
+    await wrote(refused.sessionId);
+    await refuse(refused.sessionId, "capability.web_search.run");
+    const r = await completeRun(refused.sessionId, {
+      outcome: "completed",
+      turnKey: randomUUID(),
+    });
+    expect(r.json).toEqual({ status: "failed" });
+    const run = await runOf(refused.runId);
+    expect(run.status).toBe("failed");
+    expect(run.error).toMatch(
+      /^This automation can't run: its key isn't allowed to /
+    );
+    expect(run.error).toContain("(capability.web_search.run)");
+    expect((await sessionOf(refused.sessionId)).status).toBe("failed");
+    expect(
+      (await roomOf(refused.channelId)).some((m) =>
+        m.content.includes("This automation can't run")
+      )
+    ).toBe(true);
+
+    // A refusal made in ANOTHER session (or in none) is not this run's.
+    const other = await seedRun({ origin: "automation" });
+    await wrote(other.sessionId);
+    await refuse(randomUUID(), "document.update");
+    await refuse(null, "document.update");
+    expect(
+      (
+        await completeRun(other.sessionId, {
+          outcome: "completed",
+          turnKey: randomUUID(),
+        })
+      ).json
+    ).toEqual({ status: "completed" });
   });
 
   it("an agent's room message is an effect; an attended empty turn asks the person instead of completing", async () => {

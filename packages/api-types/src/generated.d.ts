@@ -14164,6 +14164,7 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_KIND: "app";
 declare const APP_TYPES: readonly [
 	"site",
 	"private-app",
@@ -22774,7 +22775,10 @@ export interface AccessRequestView {
 	readonly holder: AccessRequestHolder;
 	/** What it asks, each with its area and level. */
 	readonly lines: readonly RequestLine[];
-	/** What the key still lacks of it now (empty = already allowed). */
+	/**
+	 * What is still refused of it now, every gate together: the key's grant,
+	 * its agent's limit, its computer's limit (empty = already allowed).
+	 */
 	readonly missing: readonly string[];
 	/** Its evidence: the refusals of these permissions on this key. */
 	readonly refusals: {
@@ -22787,7 +22791,7 @@ export interface AccessRequestView {
 	readonly preview: AccessRequestPreview | null;
 }
 export interface AllowAccessRequestResult {
-	/** applied: the key widened; already: it held it all; proposed: nothing changed yet. */
+	/** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
 	readonly status: "already" | "applied" | "proposed";
 	readonly change: AccessChangeResult | null;
 	readonly request: AccessRequestView;
@@ -22830,6 +22834,8 @@ export interface MadeAppRow {
 	madeBy: AppMadeBy | null;
 	siteId: string | null;
 	updatedAt: string;
+	/** The reader owns the record: an app THEY made. */
+	mine: boolean;
 }
 export interface UnrecordedSiteRow {
 	siteId: string;
@@ -22840,6 +22846,32 @@ export interface UnrecordedSiteRow {
 	/** The site's own state (`draft` / `published`): its public doors' authority. */
 	state: string | null;
 	updatedAt: string;
+	/** The reader published it. */
+	mine: boolean;
+}
+/**
+ * One of the reader's own app connections no record of theirs names: what
+ * "Record it as yours" offers. `address` is where the app is reached (its
+ * origin), null when the pod does not know it.
+ */
+export interface ClaimableAppRow {
+	publicId: string;
+	/** The app's name without the "(host)" the sign-in door appends. */
+	name: string;
+	address: string | null;
+	/** How it connects: a key app the reader registered, or a pod app they signed in to. */
+	via: "key" | "pod-app";
+	/**
+	 * What "Record it as yours" writes through the entity door (`entities.create`
+	 * input), decided here so the page holds no kind, field or status word: a
+	 * private app, at its address, in the lifecycle's done option (it already
+	 * runs). No space: it is the person's own until they move it to one.
+	 */
+	record: {
+		profileSlug: typeof APP_KIND;
+		properties: Record<string, unknown>;
+		title: string;
+	};
 }
 export type MadeOnPodSection<T> = {
 	rows: T[];
@@ -22850,6 +22882,7 @@ export type MadeOnPodSection<T> = {
 export interface MadeOnPod {
 	records: MadeOnPodSection<MadeAppRow>;
 	sites: MadeOnPodSection<UnrecordedSiteRow>;
+	claimable: MadeOnPodSection<ClaimableAppRow>;
 }
 export interface QueueHealth {
 	failed: number;
@@ -22892,6 +22925,12 @@ export interface InboundWebhookSource {
 	inboundPath: string;
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
+}
+/** What `documents.get` says about the entity a document belongs to. */
+export interface DocumentOwner {
+	entityId: string;
+	/** The owning entity's kind (its profile slug; the legacy `type` without one). */
+	profileSlug: string;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -29837,6 +29876,18 @@ export type RendererHostModulesRead = {
 	notModified: false;
 	setSha256: string;
 };
+/** One module of the set, by name and the sha256 its install recorded. */
+export interface RendererHostModuleManifestEntry {
+	module: string;
+	sha256: string;
+}
+/** The active set without any source: what a host needs to ask for each module by its sha. */
+export interface RendererHostModuleManifest {
+	setSha256: string;
+	kitExports: string[];
+	/** EVERY module of the set, kit layers included, by module name. */
+	modules: RendererHostModuleManifestEntry[];
+}
 /** A column→property routing decision for ONE CSV header. Mirrors the IS plan's
  *  `ColumnMappingProposal` but only the fields ingestion needs. */
 export interface CsvColumnPlan {
@@ -44120,6 +44171,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				canEdit: boolean;
+				canShare?: boolean;
 				content: string;
 				contentOmitted?: "binary" | undefined;
 				document: {
@@ -44153,6 +44205,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				editReason: "not_member" | "not_owner" | "pod_shared_read" | "view_only" | null;
 				fileUrlPath?: string | undefined;
 				format: "raw" | "readable";
+				owner?: DocumentOwner | null;
 			};
 		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
@@ -63245,6 +63298,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: RendererHostModuleManifest;
+		}>;
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				knownSetSha256?: string | undefined;
@@ -66000,6 +66058,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				projectFilter?: string | null | undefined;
 				projectId?: string | null | undefined;
 				surface: {
 					kind: "cell";
@@ -71282,6 +71341,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				success: boolean;
+			};
+		}>;
+		setHealthIgnore: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clear?: boolean | undefined;
+				key: string;
+				reason?: string | undefined;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setIntelligenceService: import("@trpc/server").TRPCMutationProcedure<{

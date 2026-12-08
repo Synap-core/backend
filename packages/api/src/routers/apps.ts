@@ -506,9 +506,10 @@ export const appsRouter = router({
     }),
 
   /**
-   * "Made on your pod" (pod admin › Apps): the app RECORDS (system kind `app`)
-   * and the published sites no record names yet, each section failing on its
-   * own (`services/made-on-pod.ts`). Every member reads what the access layer
+   * "Made on your pod" (pod admin › Apps): the app RECORDS (system kind `app`),
+   * the published sites no record names yet, and the reader's own connections
+   * they may record as made by them (`claimable`), each section failing on its
+   * own (`services/made-on-pod.ts`). `mine` marks what the reader made. Every member reads what the access layer
    * lets them read; a pod admin, as a person, reads all (decision 58ced0a0).
    */
   madeOnPod: protectedProcedure.query(async ({ ctx }) => {
@@ -519,6 +520,7 @@ export const appsRouter = router({
     return readMadeOnPod({
       access: AccessContext.from(ctx),
       podAdmin: asPerson && (await isPodAdmin(ctx.userId)),
+      personUserId: asPerson ? ctx.userId : null,
     });
   }),
 });

@@ -6814,6 +6814,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "access_refusals_key_set_uidx"
   ON "access_refusals" ("api_key_id", "permissions_key");
 CREATE INDEX IF NOT EXISTS "access_refusals_user_seen_idx"
   ON "access_refusals" ("user_id", "last_seen_at");
+-- 0484: the session the latest refusal was made in (a run reads its own).
+ALTER TABLE "access_refusals" ADD COLUMN IF NOT EXISTS "last_session_id" uuid;
+CREATE INDEX IF NOT EXISTS "access_refusals_session_idx"
+  ON "access_refusals" ("last_session_id") WHERE "last_session_id" IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS "access_requests" (
   "id"                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),

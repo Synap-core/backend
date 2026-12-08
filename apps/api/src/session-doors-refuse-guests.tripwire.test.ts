@@ -38,6 +38,10 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
     uses: 1,
     why: "POST /identity-links links the caller's OWN sign-in identity to an issuer subject; it writes no pod data",
   },
+  "routers/renderer-modules-deps.ts": {
+    uses: 1,
+    why: "GET /api/renderers/modules/:sha256 serves what the `renderers.hostModules` QUERY serves, to the same principals (`admitPodReadSession`): a tRPC query is never refused to a guest, and the door writes nothing (decision a2e3315c)",
+  },
 };
 
 function walk(dir: string, out: string[] = []): string[] {
