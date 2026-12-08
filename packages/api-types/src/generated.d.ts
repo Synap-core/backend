@@ -62839,6 +62839,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		presenceTicket: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				expiresAt: string;
+				ticket: string;
+				userId: string;
+			};
+		}>;
 		roomTicket: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				access?: "edit" | "read" | undefined;
