@@ -26,6 +26,8 @@ import {
   capabilityGetAnswer,
   playbookGetAnswer,
   capabilitiesListAnswer,
+  dataMapAnswer,
+  DATA_MAP_MAX_NODES,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
@@ -674,6 +676,34 @@ export async function runFrameReadOp(
       return podForecastsAnswer(
         await podHealthRouter.createCaller(ctx).forecasts()
       );
+    }
+    // ── The pod's maps (frame contract 17): lean networks a graph cell
+    // draws. In the door's space when it names one, else the viewer's whole
+    // floor; each folded by its allowlist (`graph-maps.ts`).
+    case "kinds.map": {
+      const { readKindsMap } = await import("./frame-maps.js");
+      return readKindsMap(ctx, workspaceId);
+    }
+    case "data.map": {
+      // The System Map's bounded entity graph, as Library's map reads it:
+      // with no space, the viewer's whole floor (`allData`), never the
+      // globals-only lens a null workspace means there.
+      const { graphRouter } = await import("../../routers/graph.js");
+      return dataMapAnswer(
+        await graphRouter.createCaller(ctx).getSystemMapEntityGraph(
+          defined({
+            kind: str(p.kind),
+            workspaceId: ws,
+            allData: ws ? undefined : true,
+            limit: int(p.limit, 1, DATA_MAP_MAX_NODES) ?? 150,
+            offset: int(p.offset, 0, 100_000),
+          })
+        )
+      );
+    }
+    case "engine.map": {
+      const { readEngineMap } = await import("./frame-maps.js");
+      return readEngineMap(ctx, workspaceId);
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

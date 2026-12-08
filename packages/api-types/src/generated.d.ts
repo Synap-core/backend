@@ -7569,9 +7569,16 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "connections.list": readonly [
 	];
+	readonly "data.map": readonly [
+		"kind",
+		"limit",
+		"offset"
+	];
 	readonly "documents.get": readonly [
 		"documentId",
 		"format"
+	];
+	readonly "engine.map": readonly [
 	];
 	readonly "entities.get": readonly [
 		"id"
@@ -7597,6 +7604,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"type",
 		"limit",
 		"offset"
+	];
+	readonly "kinds.map": readonly [
 	];
 	readonly "lens.page": readonly [
 		"since"

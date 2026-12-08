@@ -22,7 +22,11 @@ import { ArrowRight, ArrowUpRight, Search } from "lucide-react";
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
+import { useReplaceParams } from "../../../../lib/use-replace-params";
+import { GraphMap } from "../../../_lib/graph-cell/graph-cell";
+import { ViewSwitch } from "../../components/view-switch";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref } from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
@@ -72,6 +76,14 @@ import {
 /** The desktop app's Data app holds the kind editor (`apps/manifest.ts` "data"). */
 const DATA_APP = openIn({ kind: "app", appId: "data" });
 
+/** How the kinds are drawn: their cards, or the bundle's `kinds-map` cell. */
+export type KindsView = "gallery" | "map";
+export const KINDS_VIEWS: readonly KindsView[] = ["gallery", "map"];
+/** `?view=map` opens the map; anything else, the cards. */
+export function kindsViewOf(param: string | null): KindsView {
+  return param === "map" ? "map" : "gallery";
+}
+
 export function KindsPage() {
   const t = kindsT();
   const utils = trpc.useUtils();
@@ -94,6 +106,14 @@ export function KindsPage() {
   });
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<string | null>(null);
+  const params = useSearchParams();
+  const replaceParams = useReplaceParams();
+  const view = kindsViewOf(params.get("view"));
+  const setView = (next: KindsView) =>
+    replaceParams((p) => {
+      if (next === "map") p.set("view", "map");
+      else p.delete("view");
+    });
 
   useEffect(() => {
     if (profiles.error) redirectToLoginIfUnauthorized(profiles.error);
@@ -175,22 +195,25 @@ export function KindsPage() {
         <section aria-label="Every kind" className="flex flex-col gap-3">
           <FilterRow
             className="mb-0"
+            // The map draws every kind: search and Where narrow the cards only.
             search={
-              <Input
-                aria-label={t("search.aria")}
-                placeholder={t("search.placeholder")}
-                value={search}
-                onValueChange={setSearch}
-                size="sm"
-                radius="md"
-                variant="bordered"
-                startContent={
-                  <Search size={14} className="text-foreground/40" />
-                }
-              />
+              view === "map" ? undefined : (
+                <Input
+                  aria-label={t("search.aria")}
+                  placeholder={t("search.placeholder")}
+                  value={search}
+                  onValueChange={setSearch}
+                  size="sm"
+                  radius="md"
+                  variant="bordered"
+                  startContent={
+                    <Search size={14} className="text-foreground/40" />
+                  }
+                />
+              )
             }
             filters={
-              scopes.length > 1 ? (
+              view !== "map" && scopes.length > 1 ? (
                 <FilterChip
                   label={t("filter.scope")}
                   allLabel={t("filter.all")}
@@ -205,36 +228,54 @@ export function KindsPage() {
                 />
               ) : undefined
             }
-            // The Cards / Map switch goes here with the graph lane (mockup
-            // 1d50c9d5, "Kinds"): the same graph cell as Data, kinds only.
+            // Cards or Map (mockup 1d50c9d5, "Kinds"): the map is the
+            // bundle's `kinds-map` cell, kept in the address (`?view=map`).
+            tabs={
+              <ViewSwitch<KindsView>
+                view={view}
+                onChange={setView}
+                layouts={KINDS_VIEWS}
+                labels={{
+                  aria: t("view.aria"),
+                  gallery: t("view.gallery"),
+                  map: t("view.map"),
+                }}
+              />
+            }
           />
-          {overview.isError && (
-            <ResourceRowError
-              message={t("grid.overviewFailed")}
-              onRetry={() => void overview.refetch()}
-            />
-          )}
-          {profiles.isLoading ? (
-            <ResourceRowSkeleton count={6} />
-          ) : profiles.isError ? (
-            <ResourceRowError
-              message={t("grid.failed")}
-              onRetry={() => void profiles.refetch()}
-            />
-          ) : rows.length === 0 ? (
-            <ResourceRowEmpty message={t("grid.none")} />
-          ) : shown.length === 0 ? (
-            <ResourceRowEmpty message={t("grid.noneHere")} />
+          {view === "map" ? (
+            <GraphMap map="kinds-map" />
           ) : (
-            <div className={GALLERY_GRID}>
-              {shown.map((card) => (
-                <KindCardView
-                  key={card.row.id}
-                  card={card}
-                  overviewLoading={overview.isLoading}
+            <>
+              {overview.isError && (
+                <ResourceRowError
+                  message={t("grid.overviewFailed")}
+                  onRetry={() => void overview.refetch()}
                 />
-              ))}
-            </div>
+              )}
+              {profiles.isLoading ? (
+                <ResourceRowSkeleton count={6} />
+              ) : profiles.isError ? (
+                <ResourceRowError
+                  message={t("grid.failed")}
+                  onRetry={() => void profiles.refetch()}
+                />
+              ) : rows.length === 0 ? (
+                <ResourceRowEmpty message={t("grid.none")} />
+              ) : shown.length === 0 ? (
+                <ResourceRowEmpty message={t("grid.noneHere")} />
+              ) : (
+                <div className={GALLERY_GRID}>
+                  {shown.map((card) => (
+                    <KindCardView
+                      key={card.row.id}
+                      card={card}
+                      overviewLoading={overview.isLoading}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </section>
         {counts.isError && (

@@ -77,5 +77,8 @@
  *      engine pages (`ENGINE_PAGE_DEFAULT_SLOTS`: `playbook`, `automation`,
  *      `run`), each an `entity-detail` cell. From 16 the shape also holds
  *      those slots.
+ *  17  the pod's maps: `kinds.map`, `data.map` (`kind`, `limit`, `offset`)
+ *      and `engine.map`, lean networks a graph cell draws (`graph-maps.ts`:
+ *      `kindsMapAnswer`, `dataMapAnswer`, `engineMapAnswer`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 16;
+export const CELL_BRIDGE_CONTRACT_VERSION = 17;

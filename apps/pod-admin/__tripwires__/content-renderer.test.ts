@@ -319,6 +319,9 @@ describe("content is drawn, never injected", () => {
       [
         join("app", "_lib", "space-map", "space-map.tsx"),
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
+        // The pod's maps on /data, /engine and /kinds: the bundle's map
+        // cells, placed directly (`graph-cell.test.tsx`).
+        join("app", "_lib", "graph-cell", "graph-cell.tsx"),
         join(
           "app",
           "(admin)",
@@ -436,6 +439,10 @@ describe("content is drawn, never injected", () => {
         // Storage's disk forecast: the bundle's `forecast` cell, placed by
         // the page (`storage-view.test.tsx`).
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
+        // The pod's maps: the bundle's `data-map`, `engine-map` and
+        // `kinds-map` cells, one frame per page (/data, /engine, /kinds in
+        // its map view): `graph-cell.test.tsx`.
+        join("app", "_lib", "graph-cell", "graph-cell.tsx"),
         join("app", "proposal", "[id]", "ProposedRendered.tsx"),
         // A pending request to create a document, drawn by the document
         // cell with its proposed body (frame contract 11), and the document

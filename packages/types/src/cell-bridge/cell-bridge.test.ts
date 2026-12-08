@@ -467,7 +467,7 @@ describe("the themed base: the host owns the frame, the author owns the content"
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -506,6 +506,9 @@ describe("the read allowlist", () => {
         "capabilities.get",
         "space.health",
         "pod.forecasts",
+        "kinds.map",
+        "data.map",
+        "engine.map",
       ].sort()
     );
   });
