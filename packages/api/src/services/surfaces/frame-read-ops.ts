@@ -403,10 +403,19 @@ export async function runFrameReadOp(
     }
     case "documents.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
-      return documentsRouter.createCaller(ctx).get({
+      // `owner` and `canShare` are the host's header facts, never a frame's:
+      // a published page keeps its reads in a public snapshot, where the
+      // owning entity's kind and the publisher's share right would outlive
+      // the reader's floor.
+      const {
+        owner: _owner,
+        canShare: _canShare,
+        ...read
+      } = await documentsRouter.createCaller(ctx).get({
         documentId: required(op, "a documentId", str(p.documentId)),
         format: str(p.format) === "readable" ? "readable" : "raw",
       });
+      return read;
     }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).

@@ -64,6 +64,11 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { rosterReadFor } from "../access/session-visibility.js";
+import {
+  readDocumentOwner,
+  type DocumentOwner,
+} from "../services/document-owner/document-owner.js";
+import { canShareDocument } from "../services/sharing/can-share-document.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
@@ -94,6 +99,15 @@ const DocumentTypeSchema = z.enum([
   "pdf",
   "docx",
 ]);
+
+/**
+ * `documents.get`'s owner and share right. Optional in the answer's TYPE only
+ * (additive for dependents); the door always fills both.
+ */
+interface DocumentSharing {
+  owner?: DocumentOwner | null;
+  canShare?: boolean;
+}
 
 function mimeTypeForDocType(type: string): string {
   const map: Record<string, string> = {
@@ -519,10 +533,24 @@ export const documentsRouter = router({
       // Only FORBIDDEN reads as false; a failed membership read fails the get.
       // `editReason` is the gate's own machine code (null iff `canEdit`), so
       // the surface can say WHY the document is read-only.
-      const { allowed: canEdit, reason: editReason } = await canEditDocument(
-        userId,
-        document
-      );
+      // `owner`: the entity this document is the body of, by the one owner
+      // rule, only when the reader may read that entity (else null, as for no
+      // owner). `canShare`: the share doors' own gates, false for a viewer.
+      // Both run beside the edit check; a failed read fails the get, never
+      // reads as null or false.
+      // Typed OPTIONAL on the wire so a dependent built against the earlier
+      // answer (the app sample world's `satisfies` handlers) still compiles;
+      // this door always sends both.
+      const [{ allowed: canEdit, reason: editReason }, ownership] =
+        await Promise.all([
+          canEditDocument(userId, document),
+          readDocumentOwner(userId, document.id).then(
+            async (owner): Promise<DocumentSharing> => ({
+              owner,
+              canShare: await canShareDocument(userId, document.id, owner),
+            })
+          ),
+        ]);
 
       if (input.format === "readable") {
         // One rule with the agent read (`readsAsMarkdown`): a stored file or
@@ -547,6 +575,7 @@ export const documentsRouter = router({
         content,
         canEdit,
         editReason,
+        ...ownership,
         format: input.format,
         ...(omitted
           ? {

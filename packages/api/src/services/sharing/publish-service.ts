@@ -93,9 +93,14 @@ import {
 import {
   agentOf,
   attributedShareCaller,
+  isShareRefusal,
   mayReceiveShareSecret,
   type ShareActor,
 } from "./share-service.js";
+import {
+  owningEntityOrder,
+  owningEntityWhere,
+} from "../document-owner/document-owner.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 
@@ -149,13 +154,13 @@ async function loadRecord(
     })
     .from(entities)
     .where(
-      and(
-        req.resourceType === "entity"
-          ? eq(entities.id, req.resourceId)
-          : eq(entities.documentId, req.resourceId),
-        isNull(entities.deletedAt)
-      )
+      req.resourceType === "entity"
+        ? and(eq(entities.id, req.resourceId), isNull(entities.deletedAt))
+        : owningEntityWhere(req.resourceId)
     )
+    // A document resolves to its owner by the ONE owner rule (the one
+    // `documents.get` names), never to whichever row comes first.
+    .orderBy(...owningEntityOrder())
     .limit(1);
   if (!row && req.resourceType === "document") {
     const [page] = await database
@@ -236,6 +241,24 @@ export async function planPublish(
     documentId: record.documentId,
     fields: resolvePublicFields(ws.settings, kind),
   };
+}
+
+/**
+ * The publish plan `userId` would get for this record, or `null` when the gate
+ * refuses: {@link planPublish} itself, never a second rule. A failed read
+ * throws, never `null`.
+ */
+export async function planPublishOrRefused(
+  database: Db,
+  userId: string,
+  req: PublishRequest
+): Promise<PublishPlan | null> {
+  try {
+    return await planPublish(database, userId, req);
+  } catch (err) {
+    if (isShareRefusal(err)) return null;
+    throw err;
+  }
 }
 
 /** A property value the snapshot may hold, or `undefined` to leave it out. */
