@@ -71,26 +71,19 @@ import {
   askFingerprint,
   effectiveSlotAsk,
   type AnswerProvenance,
-  type Ask,
   type AskAnswerValue,
   type AskCause,
   type AskSnapshot,
-  type AskUrgency,
   type PendingRelayedAnswer,
 } from "@synap-core/types/ask";
-import {
-  AskSlotWireFieldsSchema,
-  AskUnblocksTargetSchema,
-} from "@synap-core/types/ask/envelope";
+import { AskSlotWireFieldsSchema } from "@synap-core/types/ask/envelope";
 import type {
   OutputRefKind,
   SlotAnswerProvenance,
   SlotAnswerValue,
-  SlotAsk,
   SlotAskCause,
   SlotAskLookedAtKind,
   SlotAskSnapshot,
-  SlotAskUrgency,
   SlotBlocks,
   SlotClearedBy,
   SlotPendingRelay,
@@ -688,14 +681,6 @@ export const slotClearedByWireSchema = z.union([
   z.object({ capability: z.string().trim().min(1).max(120) }).strict(),
 ]);
 
-/**
- * `unblocksTarget` on the wire (`SlotUnblocksTarget`): exactly ONE key of the
- * same session — an output or a criterion. Defined ONCE with the question's
- * other slot fields (`@synap-core/types/ask/envelope`), which the question
- * envelope picks from too.
- */
-export const unblocksTargetWireSchema = AskUnblocksTargetSchema;
-
 export const expectedOutputWireSchema = z.object({
   kind: z.string(),
   label: z.string(),
@@ -734,18 +719,9 @@ export const expectedOutputWireSchema = z.object({
   // half and would reject writes the merge is designed to accept.
   owner: z.enum(["human", "agent"]).optional(),
   blockedReason: z.enum(BLOCKED_REASONS).optional(),
-  // The QUESTION's fields, defined ONCE in `@synap-core/types/ask/envelope`
-  // (`AskSlotWireFieldsSchema`) and picked by the question envelope from there:
-  //   `why`, `unblocks`, `unblocksTarget` — the agent's declaration (decision
-  //     E). `unblocks` is required when an agent hands a slot over
-  //     (`slotsMissingUnblocks`), not at the parse: a wholesale patch may carry
-  //     a stored slot that predates it. `unblocksTarget` is the same as data:
-  //     the ONE output or criterion of this session the answer re-checks.
-  //   `subjectKey`, `resolvesWhen`, `lapsesAt`, `onLapse`, `resolvedBy`,
-  //     `mergedInto` — the question's own life (plan b4e8769a §11.4). Shape
-  //     only, no clock (a stored date that has passed still parses), and
-  //     SERVER-STAMPED (see SERVER_STAMPED_OUTPUT_FIELDS): on the wire so a
-  //     round-trip keeps them.
+  // The question's fields (why, unblocks, unblocksTarget, subjectKey,
+  // resolvesWhen, lapses, receipts), defined once in `@synap-core/types/ask/
+  // envelope`; shape only, no clock. Who may write each: SERVER_STAMPED below.
   ...AskSlotWireFieldsSchema.shape,
   // Server-stamped alongside `owner: 'human'` (see `reconcileOwedSince`). It is
   // ON the wire only so a caller round-tripping a stored slot does not lose it
@@ -839,15 +815,10 @@ export const expectedOutputWireSchema = z.object({
  * ONE schema in `@synap-core/types/ask`. MUTUAL assignability: a REQUIRED
  * field added, removed or retyped on either side makes one direction fail, the
  * alias resolves to `never`, and the build stops. (The wire's `satisfies`
- * above only checks one direction per io.)
- *
- * What it CANNOT see: an OPTIONAL field present on one side only assigns both
- * ways. That is how the hand-written `SlotAsk` lost a choose's `presentation`
- * with this check green; `SlotAsk` is now the inferred `Ask` itself (A1), so
- * `_askParity` holds by construction and stays as the record of that.
+ * above only checks one direction per io.) It cannot see an OPTIONAL field
+ * present on one side only: that assigns both ways.
  */
 type _Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const _askParity: _Mutual<SlotAsk, Ask> = true;
 const _answerValueParity: _Mutual<SlotAnswerValue, AskAnswerValue> = true;
 const _askSnapshotParity: _Mutual<SlotAskSnapshot, AskSnapshot> = true;
 const _provenanceParity: _Mutual<SlotAnswerProvenance, AnswerProvenance> = true;
@@ -855,12 +826,8 @@ const _pendingRelayParity: _Mutual<SlotPendingRelay, PendingRelayedAnswer> =
   true;
 const _askCauseParity: _Mutual<SlotAskCause, AskCause> = true;
 void _askCauseParity;
-// The ask's urgency hint, mirrored by hand in `@synap/playbooks`.
-const _urgencyParity: _Mutual<SlotAskUrgency, AskUrgency> = true;
-void _urgencyParity;
 void _provenanceParity;
 void _pendingRelayParity;
-void _askParity;
 void _answerValueParity;
 void _askSnapshotParity;
 // "What I looked at" cites only kinds the ref floor can adjudicate: the leaf's

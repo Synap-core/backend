@@ -3709,7 +3709,7 @@ export function toolDefinitions() {
           .enum(ASK_URGENCIES)
           .optional()
           .describe(
-            "A hint: now (it blocks your work) | today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower."
+            "A hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower."
           ),
         answerBy: z
           .string()

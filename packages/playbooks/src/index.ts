@@ -13,8 +13,7 @@
  * they must stay in lock-step with the `.$type<>()` unions in the schema files.
  *
  * ONE dependency, TYPES only: the ask a slot carries is the zod-inferred `Ask`
- * of `@synap-core/types/ask` (the pure leaf every surface reads), never a hand
- * mirror (plan b4e8769a §11.4 A1: the mirror had already lost `presentation`).
+ * of `@synap-core/types/ask`, the pure leaf every surface reads.
  *
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
@@ -993,20 +992,15 @@ export interface PlaybookStageOnFail {
 }
 
 /**
- * The ASK on a human-owned slot — HOW to answer it.
- *
- * THE zod-inferred `Ask` of `@synap-core/types/ask` (the schema, its limits
- * and the validation rule live there), no longer a hand mirror: the mirror
- * had drifted (it lacked a choose's `presentation`) while the mutual
- * parity check stayed green, because an OPTIONAL field missing on one side
- * still assigns both ways (plan b4e8769a §11.4 A1).
+ * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
+ * `@synap-core/types/ask`, where the schema, its limits and its rules live.
  */
 export type SlotAsk = Ask;
 
-/** Mirrors `ASK_URGENCIES` (@synap-core/types/ask), derived. */
+/** Derived from `ASK_URGENCIES` (@synap-core/types/ask). */
 export type SlotAskUrgency = NonNullable<Ask["urgency"]>;
 
-/** Mirrors `ASK_STAKES` (@synap-core/types/ask), derived. */
+/** Derived from `ASK_STAKES` (@synap-core/types/ask). */
 export type SlotAskStakes = NonNullable<Ask["stakes"]>;
 
 /** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
@@ -1038,13 +1032,6 @@ export interface SlotAskCause {
 export type SlotAskCauseKind =
   "decision" | "gate" | "run" | "external_approval" | "param" | "criterion";
 
-/** One side of a confirm — mirror of `AskConfirmAnswer`. At most ONE recommended. */
-export interface SlotAskConfirmAnswer {
-  label?: string;
-  description?: string;
-  recommended?: boolean;
-}
-
 export interface SlotAskOption {
   label: string;
   /** Absent ⇒ the label IS the value. */
@@ -1064,56 +1051,11 @@ export interface SlotAskOption {
   };
 }
 
-/** The question a choose option opens once picked: ONE level, 2–4 options. */
-export interface SlotAskFollowUp {
-  prompt: string;
-  options: SlotAskOption[];
-}
-
-/** A choose ask's option: may open ONE follow-up. Mirrors `AskChooseOption`. */
-export type SlotAskChooseOption = SlotAskOption & {
-  followUp?: SlotAskFollowUp;
-};
-
-/** A FLAT form (no nested fields). */
-export interface SlotAskFormSpec {
-  title?: string;
-  note?: string;
-  fields: Array<{
-    key: string;
-    label: string;
-    type: string;
-    constraints?: {
-      enum?: string[];
-      min?: number;
-      max?: number;
-      pattern?: string;
-    };
-    required?: boolean;
-    help?: string;
-  }>;
-}
-
-/** What a `provide` ask hands over — vault-first, through its own door. */
-export type SlotAskProvide =
-  | { kind: "connection"; service: string }
-  | { kind: "file"; accept?: string[] }
-  | {
-      kind: "secret";
-      name: string;
-      /** What it is for, declared. Mirrors `AskSecretPurpose` (@synap-core/types/ask). */
-      purpose?: SlotAskSecretPurpose;
-      /** One read, or until the job closes (the default). Mirrors `PROVIDE_SECRET_USES`. */
-      uses?: "once" | "session";
-    };
-
-/** Mirrors `AskSecretPurpose` (@synap-core/types/ask): short words, never the secret. */
-export interface SlotAskSecretPurpose {
-  for: string;
-  tool: string;
-  action?: string;
-  on?: string;
-}
+/** A choose ask's option: may open ONE follow-up. Derived from {@link SlotAsk}. */
+export type SlotAskChooseOption = Extract<
+  SlotAsk,
+  { mode: "choose" }
+>["options"][number];
 
 /** A `provide` answer stores a REFERENCE, never the value. */
 export type SlotProvideRef =
