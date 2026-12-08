@@ -11,6 +11,6 @@ The user's Synap pod: source of truth. Tool names below are stems; your door may
 5. **Never guess a project**: pin only what the user names (`set_*_focus`).
 6. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
 7. **Discover before inventing**: `list_profiles`/`list_capabilities`; **extend**, never a twin.
-8. **One space per domain**; projects filter it (`file_into_project`/`project_use_workspace`).
+8. **One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).
 
 Depth: `load_skill` `system/synap/concepts`, `work-model`, `focus-sessions`, `from-intent`, `escalation-ladder`, `writes`.
