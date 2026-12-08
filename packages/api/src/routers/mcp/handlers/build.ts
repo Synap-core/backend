@@ -69,6 +69,9 @@ import {
 } from "../../../services/skills/update-skill-governed.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
+  type NextSurface,
   requireScope,
   readReasoning,
   rejectMissingWriteWorkspace,
@@ -243,14 +246,18 @@ function playbookDoorIdentity(ctx: McpToolContext): PlaybookDoorIdentity {
   };
 }
 
-/** This door's rendering of a shared playbook-door outcome. */
+/**
+ * This door's rendering of a shared playbook-door outcome. `next` is the
+ * surface to propose on a result (`nextSurface`, synap_create_playbook only).
+ */
 async function renderPlaybookDoorOutcome<T>(
   outcome: PlaybookDoorOutcome<T>,
-  userId: string
+  userId: string,
+  next?: NextSurface
 ): Promise<CallToolResult> {
   switch (outcome.kind) {
     case "result":
-      return ok(outcome.result);
+      return ok(next ? withNextSurface(outcome.result, next) : outcome.result);
     case "missing_workspace":
       return rejectMissingWriteWorkspace(userId);
     case "invalid":
@@ -1076,7 +1083,11 @@ export const buildHandlers = {
       // `playbooks.create` (`playbookTriggersSchema`), refused, never dropped.
       triggers: args.triggers,
     });
-    return renderPlaybookDoorOutcome(outcome, userId);
+    return renderPlaybookDoorOutcome(
+      outcome,
+      userId,
+      NEXT_SURFACE.createPlaybook
+    );
   },
   /**
    * Edit an EXISTING playbook through the governed `playbooks.update` (via
@@ -1199,7 +1210,7 @@ export const buildHandlers = {
     if (args.attachTo !== undefined) {
       if (args.initialContent !== undefined) {
         return toolError(
-          `Tool '${toolName}': initialContent is not taken with attachTo. Make the board for the object, then add shapes with synap_update_view_content.`
+          `Tool '${toolName}': initialContent is not taken with attachTo. Make the board for the object, then add shapes with synap_place_on_board.`
         );
       }
       const { createSurface } =

@@ -27,7 +27,6 @@ import {
   readUserRendererChoice,
   ProfileScope,
   ViewRepository,
-  WorkspaceRepository,
   eventRepository,
   reservedProfileSlugReason,
   workspaces,
@@ -1039,133 +1038,11 @@ export const profilesRouter = router({
         }
       }
 
-      // Side effects for workspace-scoped profiles: auto-create bento view + register in settings
-      if (input.scope === "workspace") {
-        try {
-          // Shared singleton — a fresh EventRepository has no registered
-          // hooks, so its emitCompleted() append would silently never reach
-          // the realtime/materialization/sync hooks.
-          const eventRepo = eventRepository;
-          const viewRepo = new ViewRepository(db, eventRepo);
-          const workspaceRepo = new WorkspaceRepository(db, eventRepo);
-
-          // Build default bento layout for this profile
-          const icon = input.uiHints?.icon as string | undefined;
-          const color =
-            (input.uiHints?.color as string | undefined) ?? "#6366F1";
-          const iconPascal = icon
-            ? icon
-                .split("-")
-                .map((s: string) => s.charAt(0).toUpperCase() + s.slice(1))
-                .join("")
-            : "Database";
-          const slug = input.slug;
-          const blocks = [
-            {
-              id: `${slug}-header`,
-              kind: "widget",
-              widgetType: "section-header",
-              pos: { x: 0, y: 0, w: 12, h: 2 },
-              config: {
-                title: input.displayName,
-                icon: iconPascal,
-                profileSlug: slug,
-                color,
-              },
-            },
-            {
-              id: `${slug}-count`,
-              kind: "widget",
-              widgetType: "stat-card",
-              pos: { x: 0, y: 2, w: 3, h: 3 },
-              config: {
-                label: `Total ${input.displayName}s`,
-                aggregation: "count",
-                profileSlug: slug,
-                icon: iconPascal,
-                color,
-              },
-            },
-            {
-              id: `${slug}-table`,
-              kind: "widget",
-              widgetType: "view-table",
-              pos: { x: 0, y: 5, w: 12, h: 9 },
-              config: { profileSlug: slug },
-            },
-          ];
-
-          const bentoView = await viewRepo.create(
-            {
-              name: input.displayName,
-              type: "bento",
-              workspaceId: ctx.workspaceId,
-              userId: ctx.userId,
-              scopeProfileIds: [profile.id],
-              config: { layout: "bento", blocks },
-              metadata: { isProfileBento: true, profileSlug: slug },
-            },
-            ctx.userId
-          );
-
-          // Store bentoViewId in workspace.settings.profileBentoViewIds (atomic patch)
-          await workspaceRepo.mergeSettings(
-            ctx.workspaceId,
-            { profileBentoViewIds: { [slug]: bentoView.id } },
-            ctx.userId
-          );
-
-          // Append sidebar item (kind:'profile') — needs a read to check idempotency and append to array
-          const workspace = await db.query.workspaces.findFirst({
-            where: eq(workspaces.id, ctx.workspaceId),
-          });
-          if (workspace) {
-            const settingsRecord = (workspace.settings ?? {}) as Record<
-              string,
-              unknown
-            >;
-            const currentLayout = (settingsRecord.layout ?? {}) as Record<
-              string,
-              unknown
-            >;
-            const existingItems = (currentLayout.sidebarItems ?? []) as Array<
-              Record<string, unknown>
-            >;
-            const alreadyPresent = existingItems.some(
-              (item) => item.kind === "profile" && item.profileSlug === slug
-            );
-            if (!alreadyPresent) {
-              const newItem = {
-                kind: "profile",
-                profileSlug: slug,
-                label: input.displayName,
-                icon,
-              };
-              await workspaceRepo.mergeSettings(
-                ctx.workspaceId,
-                {
-                  layout: {
-                    ...currentLayout,
-                    sidebarItems: [...existingItems, newItem],
-                  },
-                } as Record<string, unknown>,
-                ctx.userId
-              );
-            }
-          }
-
-          logger.info(
-            { profileId: profile.id, slug, bentoViewId: bentoView.id },
-            "Auto-created bento view and sidebar item for profile"
-          );
-        } catch (sideEffectErr) {
-          // Non-fatal — profile was created successfully; log and continue
-          logger.warn(
-            { err: sideEffectErr, profileId: profile.id },
-            "Failed to auto-create bento view or sidebar item (non-fatal)"
-          );
-        }
-      }
+      // No look is made for the kind here (founder, 7 Dec 2026): a new kind
+      // gets no saved bento view, no `profileBentoViewIds` entry and no
+      // sidebar item. Its look is created on purpose, as a surface
+      // (synap_find_surfaces / synap_create_surface), and `resolveDashboard`
+      // answers `{ viewId: null }` until then.
 
       // 4. Emit .completed event + side-effects
       auditLog({
@@ -2375,21 +2252,24 @@ export const profilesRouter = router({
   /**
    * Resolve a profile's dashboard — the ONE canonical READ path.
    *
-   * Defaults are GENERATED by the host (never persisted). A backend view is
-   * born lazily on the FIRST user edit (see `saveDashboard`), and only then
-   * does it win. So this resolve is get-if-exists, NEVER get-or-create:
+   * Nothing is created here: a backend view is born on the FIRST user edit
+   * (see `saveDashboard`). So this resolve is get-if-exists, NEVER
+   * get-or-create:
    *
    *   1. The resolved `entity-profile` renderer, when it's a view ref → return it.
-   *   2. A legacy `workspace.settings.profileBentoViewIds[id]` view → adopt +
-   *      promote it (one-time migration of pre-existing user layouts).
-   *   3. No view exists → return `{ viewId: null, config: null }`. The host
-   *      then GENERATES a default via `resolveDefaultBento` and renders it
-   *      WITHOUT saving — the empty/generator branch of override→generator→empty.
+   *   2. A `workspace.settings.profileBentoViewIds[slug]` view → adopt +
+   *      promote it. That map holds a bento the space's template declared for
+   *      the kind, or, on pods made before 7 Dec 2026, the bento that
+   *      `profiles.create` and `views.ensureProfileBento` made automatically
+   *      (both removed).
+   *   3. No view exists → return `{ viewId: null, config: null }`. No default
+   *      look is created (founder, 7 Dec 2026): the kind starts with an
+   *      invitation to create its look.
    *
    * `userAuthored` reflects `metadata.userAuthored` on the resolved view: true
-   * once the user has edited it (so the host renders it as the OVERRIDE rather
-   * than re-generating). A view adopted from the legacy path is treated as
-   * user-authored (it only existed because the user built it).
+   * once the user has edited it. A view adopted from the settings map is
+   * returned as user-authored, including one made automatically on an older
+   * pod: this door cannot tell them apart (their cleanup is an open decision).
    */
   resolveDashboard: workspaceProcedure
     .input(z.object({ profileSlug: z.string() }))
@@ -2457,9 +2337,10 @@ export const profilesRouter = router({
         where: eq(workspaces.id, ctx.workspaceId),
         columns: { settings: true },
       });
-      // The `create` mutation writes this map keyed by SLUG
-      // (`{ [slug]: bentoView.id }`), so read by slug first; fall back to the
-      // profile id for any older data that may have used the id as the key.
+      // `create` wrote this map keyed by SLUG (`{ [slug]: bentoView.id }`)
+      // until 7 Dec 2026 and writes nothing now; existing entries are still
+      // adopted. Read by slug first; fall back to the profile id for any
+      // older data that may have used the id as the key.
       const legacyMap = (
         ws?.settings as
           { profileBentoViewIds?: Record<string, string> } | null | undefined
@@ -2469,13 +2350,14 @@ export const profilesRouter = router({
         const view = await loadView(legacyId);
         if (view) {
           await promote(legacyId);
-          // A legacy view only existed because the user built it → it wins.
+          // Adopted as user-authored: a template's bento, a user's, or one
+          // made automatically on a pod older than 7 Dec 2026 (not told apart).
           return { viewId: legacyId, config: view.config, userAuthored: true };
         }
       }
 
-      // 3. No persisted view → the host generates the default and renders it
-      //    without saving. The view is born lazily on the first `saveDashboard`.
+      // 3. No persisted view → nothing is created here. The view is born on
+      //    the first `saveDashboard`.
       return { viewId: null, config: null, userAuthored: false };
     }),
 

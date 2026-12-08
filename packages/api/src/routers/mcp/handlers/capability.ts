@@ -35,6 +35,8 @@ import { proposeKindLifecycle } from "../../../services/lifecycle/declare-kind-l
 import { proposeLifecycleOptionsChange } from "../../../services/lifecycle/change-lifecycle-options.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
   requireScope,
   readReasoning,
   type McpHandlerMap,
@@ -237,7 +239,11 @@ export const capabilityHandlers = {
       },
       { door: "synap_define_kind", fieldsParam: "properties" }
     );
-    return ok(outcome.ok ? outcome.result : { error: outcome.error });
+    return ok(
+      outcome.ok
+        ? withNextSurface(outcome.result, NEXT_SURFACE.defineKind)
+        : { error: outcome.error }
+    );
   },
   synap_governance: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
