@@ -44,7 +44,6 @@ import {
   pullRequestUrl,
   requiredChecksSchema,
   samePullRequest,
-  type CiFailure,
 } from "./dev-loop.js";
 import { record } from "./fact-record.js";
 import { foldPullRequestState, type DevLoopEventRowLike } from "./pr-state.js";
@@ -89,7 +88,7 @@ export function holdDevFactOf(type: string, data: unknown): string | null {
 }
 
 /** The `until.to` of a `pr:` hold that waits on the PR's checks, with the verdict each means. */
-const PR_CHECKS_VERDICT = {
+const CHECKS_VERDICT = {
   checks_failed: "red",
   checks_green: "green",
 } as const;
@@ -97,7 +96,7 @@ const PR_CHECKS_VERDICT = {
 /** Does a `pr:` hold with this `until.to` wait on the PR's checks (its CI runs), not its merge or close? */
 export function holdWaitsOnPrChecks(
   to: string | null | undefined
-): to is keyof typeof PR_CHECKS_VERDICT {
+): to is keyof typeof CHECKS_VERDICT {
   return to === "checks_failed" || to === "checks_green";
 }
 
@@ -106,8 +105,8 @@ export function holdWaitsOnPrChecks(
  * checks, and one that waits for it to settle (`settles`: checks red, merged
  * or closed, the first).
  */
-export function holdReadsPrChecks(to: string | null | undefined): boolean {
-  return holdWaitsOnPrChecks(to) || to === "settles";
+export function holdReadsChecks(to: string | null | undefined): boolean {
+  return to === "checks_failed" || to === "checks_green" || to === "settles";
 }
 
 /**
@@ -120,7 +119,7 @@ export function holdReadsPrChecks(to: string | null | undefined): boolean {
 export interface HoldDevRun {
   url: string | null;
   failing: string[];
-  failure: CiFailure | null;
+  failure: ReturnType<typeof holdRunFailureOf>;
 }
 
 /**
@@ -134,13 +133,20 @@ export type HoldDevSettled =
   | { by: "main_green" }
   | { by: "job"; verdict: "passed" | "failed"; run: HoldDevRun };
 
-function runOf(data: Record<string, unknown>): HoldDevRun {
-  const checks = requiredChecksSchema.safeParse(data.requiredChecks);
+/** Where a failed run broke, as the producer posted it; null when it sent none. */
+export function holdRunFailureOf(data: Record<string, unknown>) {
   const failure = ciFailureSchema.safeParse(data.failure);
+  return failure.success ? failure.data : null;
+}
+
+function runOf(
+  data: Record<string, unknown>,
+  failing: readonly string[] = []
+): HoldDevRun {
   return {
     url: typeof data.url === "string" ? data.url : null,
-    failing: checks.success ? (checks.data.failing ?? []) : [],
-    failure: failure.success ? failure.data : null,
+    failing: [...failing],
+    failure: holdRunFailureOf(data),
   };
 }
 
@@ -152,7 +158,7 @@ function runOf(data: Record<string, unknown>): HoldDevRun {
  * settles nothing). A rerun ends later, so its verdict wins. `verdict` is
  * null when that run carries none.
  */
-function prChecksRun(
+function checksRun(
   ref: { repo: string; number: number },
   sinceMs: number,
   rows: readonly DevLoopEventRowLike[]
@@ -175,7 +181,7 @@ function prChecksRun(
   const checks = requiredChecksSchema.safeParse(run.data.requiredChecks);
   return {
     verdict: checks.success ? checks.data.verdict : null,
-    run: runOf(run.data),
+    run: runOf(run.data, checks.success ? (checks.data.failing ?? []) : []),
   };
 }
 
@@ -221,22 +227,24 @@ function newest(
 /** The dev facts a producer posts as events: every `HoldDevRef` but `ai`. */
 export type HoldDevEventRef = Exclude<HoldDevRef, { kind: "ai" }>;
 
-/** Is the dev fact a hold waits on in? {@link holdDevRefSettled}, said yes or no. */
+/** A hold that ended on a fact: the ref it waited on, and the fact that ended it. */
+export interface HoldEnded {
+  ref: HoldDevEventRef;
+  settled: HoldDevSettled;
+}
+
+/** Is the dev fact a hold waits on in? {@link holdSettled}, said yes or no. */
 export function holdDevRefMet(
-  ref: HoldDevEventRef,
-  until: { to?: string | null },
-  /** When the pause began (`RecordedHold.since`). */
-  since: string,
-  rows: readonly DevLoopEventRowLike[]
+  ...args: Parameters<typeof holdSettled>
 ): boolean {
-  return holdDevRefSettled(ref, until, since, rows) !== null;
+  return holdSettled(...args) !== null;
 }
 
 /**
  * THE rule of a dev hold: the fact that ended it, or null while it waits.
  * One decision for the resume (met or not) and its words (what happened).
  */
-export function holdDevRefSettled(
+export function holdSettled(
   ref: HoldDevEventRef,
   until: { to?: string | null },
   /** When the pause began (`RecordedHold.since`). */
@@ -247,8 +255,8 @@ export function holdDevRefSettled(
   switch (ref.kind) {
     case "pr": {
       if (holdWaitsOnPrChecks(until.to)) {
-        const checks = prChecksRun(ref, sinceMs, rows);
-        const want = PR_CHECKS_VERDICT[until.to];
+        const checks = checksRun(ref, sinceMs, rows);
+        const want = CHECKS_VERDICT[until.to];
         return checks?.verdict === want
           ? { by: "checks", verdict: want, run: checks.run }
           : null;
@@ -259,7 +267,7 @@ export function holdDevRefSettled(
         // closed is no longer what the waiter must act on.
         const end = facts?.state;
         if (end === "merged" || end === "closed") return { by: end };
-        const checks = prChecksRun(ref, sinceMs, rows);
+        const checks = checksRun(ref, sinceMs, rows);
         return checks?.verdict === "red"
           ? { by: "checks", verdict: "red", run: checks.run }
           : null;
@@ -317,10 +325,10 @@ const SETTLED_TAIL_MAX = 4096;
  * `untrusted` is null when there is none (a merge, a pass, a red with no
  * failure computed).
  */
-export function holdDevSettledNote(
-  ref: HoldDevEventRef,
-  settled: HoldDevSettled
-): { line: string; untrusted: string | null } {
+export function holdEndedNote({ ref, settled }: HoldEnded): {
+  line: string;
+  untrusted: string | null;
+} {
   const name = holdDevRefLabel(ref);
   switch (settled.by) {
     case "merged":
@@ -332,8 +340,8 @@ export function holdDevSettledNote(
     case "checks":
       return runNote(
         settled.verdict === "red"
-          ? `The required checks of ${name} failed.`
-          : `The required checks of ${name} passed.`,
+          ? `The checks of ${name} failed.`
+          : `The checks of ${name} passed.`,
         settled.run
       );
     case "job":
@@ -356,7 +364,7 @@ function runNote(
   const url = run.url && RUN_URL_RE.test(run.url) ? run.url : null;
   const parts: string[] = [];
   if (run.failing.length > 0) {
-    parts.push(`failing required checks: ${run.failing.join(", ")}`);
+    parts.push(`failing checks: ${run.failing.join(", ")}`);
   }
   for (const step of run.failure?.steps ?? []) {
     const lines = [`job: ${step.job}`];

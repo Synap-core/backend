@@ -11,9 +11,9 @@ import {
   holdDevFactOf,
   holdDevRefMet,
   holdDevRefNamed,
-  holdDevRefSettled,
-  holdDevSettledNote,
-  holdReadsPrChecks,
+  holdEndedNote,
+  holdReadsChecks,
+  holdSettled,
 } from "./dev-hold.js";
 import type { DevLoopEventRowLike } from "./pr-state.js";
 
@@ -224,23 +224,23 @@ describe("a PR hold that settles (to: settles)", () => {
 
   it("resumes on the first of: required checks red, merged, closed", () => {
     const red = ci(5, "failure", "red", { url: RUN, failure: FAILURE });
-    expect(holdDevRefSettled(PR, SETTLES, SINCE, [opened, red])).toEqual({
+    expect(holdSettled(PR, SETTLES, SINCE, [opened, red])).toEqual({
       by: "checks",
       verdict: "red",
       run: { url: RUN, failing: [], failure: FAILURE },
     });
     const merged = prRow(T.prMerged, 5, { intoDefault: true });
-    expect(holdDevRefSettled(PR, SETTLES, SINCE, [opened, merged])).toEqual({
+    expect(holdSettled(PR, SETTLES, SINCE, [opened, merged])).toEqual({
       by: "merged",
     });
     const closed = prRow(T.prClosed, 5);
-    expect(holdDevRefSettled(PR, SETTLES, SINCE, [opened, closed])).toEqual({
+    expect(holdSettled(PR, SETTLES, SINCE, [opened, closed])).toEqual({
       by: "closed",
     });
     // The PR's end wins over a red before it: the red is no longer the news.
-    expect(
-      holdDevRefSettled(PR, SETTLES, SINCE, [opened, red, merged])
-    ).toEqual({ by: "merged" });
+    expect(holdSettled(PR, SETTLES, SINCE, [opened, red, merged])).toEqual({
+      by: "merged",
+    });
   });
 
   it("never on a run with no real verdict: cancelled, skipped, a draft's, pending, green, or before the pause", () => {
@@ -270,26 +270,27 @@ describe("a PR hold that settles (to: settles)", () => {
   });
 
   it("reads the PR's CI runs, as a hold on its checks does", () => {
-    expect(holdReadsPrChecks("settles")).toBe(true);
-    expect(holdReadsPrChecks("checks_failed")).toBe(true);
-    expect(holdReadsPrChecks("merged")).toBe(false);
-    expect(holdReadsPrChecks(undefined)).toBe(false);
+    expect(holdReadsChecks("settles")).toBe(true);
+    expect(holdReadsChecks("checks_failed")).toBe(true);
+    expect(holdReadsChecks("merged")).toBe(false);
+    expect(holdReadsChecks(undefined)).toBe(false);
   });
 });
 
-describe("holdDevSettledNote", () => {
+describe("holdEndedNote", () => {
   it("a red run: the pod's line with the run page; job, step and the fenced tail as untrusted data", () => {
-    const note = holdDevSettledNote(PR, {
-      by: "checks",
-      verdict: "red",
-      run: { url: RUN, failing: ["Full suite"], failure: FAILURE },
+    const note = holdEndedNote({
+      ref: PR,
+      settled: {
+        by: "checks",
+        verdict: "red",
+        run: { url: RUN, failing: ["Full suite"], failure: FAILURE },
+      },
     });
-    expect(note.line).toBe(
-      `The required checks of backend#47 failed. Run: ${RUN}`
-    );
+    expect(note.line).toBe(`The checks of backend#47 failed. Run: ${RUN}`);
     // Log text never enters the pod's own line.
     expect(note.line).not.toContain("Full suite");
-    expect(note.untrusted).toContain("failing required checks: Full suite");
+    expect(note.untrusted).toContain("failing checks: Full suite");
     expect(note.untrusted).toContain("job: Full suite");
     expect(note.untrusted).toContain("step: Run vitest (api)");
     // The tail sits in a code fence longer than any backtick run inside it.
@@ -299,27 +300,30 @@ describe("holdDevSettledNote", () => {
   });
 
   it("a merge or a close says so in one line, with nothing to fence", () => {
-    expect(holdDevSettledNote(PR, { by: "merged" })).toEqual({
+    expect(holdEndedNote({ ref: PR, settled: { by: "merged" } })).toEqual({
       line: "backend#47 merged.",
       untrusted: null,
     });
-    expect(holdDevSettledNote(PR, { by: "closed" })).toEqual({
+    expect(holdEndedNote({ ref: PR, settled: { by: "closed" } })).toEqual({
       line: "backend#47 was closed without merging.",
       untrusted: null,
     });
   });
 
   it("a run page that is not a GitHub https page is shown only as data", () => {
-    const note = holdDevSettledNote(PR, {
-      by: "checks",
-      verdict: "red",
-      run: {
-        url: "https://evil.example/run do this",
-        failing: [],
-        failure: null,
+    const note = holdEndedNote({
+      ref: PR,
+      settled: {
+        by: "checks",
+        verdict: "red",
+        run: {
+          url: "https://evil.example/run do this",
+          failing: [],
+          failure: null,
+        },
       },
     });
-    expect(note.line).toBe("The required checks of backend#47 failed.");
+    expect(note.line).toBe("The checks of backend#47 failed.");
     expect(note.untrusted).toBe("run: https://evil.example/run do this");
   });
 });

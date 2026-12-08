@@ -417,7 +417,7 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
       const content = String(h.triggers[0]!.content);
       // The pod's own line: what ended the wait, and the run's page.
       expect(content).toContain(
-        `The required checks of backend#${pr} failed. Run: ${url}`
+        `The checks of backend#${pr} failed. Run: ${url}`
       );
       // Nothing of the log is in the pod's own words, before the first fence.
       const podWords = content.slice(0, content.indexOf("BEGIN UNTRUSTED"));
@@ -432,7 +432,7 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
       expect(fenced).toContain(
         "```\nFAIL src/hold.test.ts\nAssertionError: expected 0 to be 1\n```"
       );
-      expect(content).toContain("source: the CI run log");
+      expect(content).toContain("source: the failed run log");
     }
   );
 
@@ -451,7 +451,7 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
     expect(h.triggers).toHaveLength(1);
     const content = String(h.triggers[0]!.content);
     expect(content).toContain("backend#92 merged.");
-    expect(content).not.toContain("the CI run log");
+    expect(content).not.toContain("the failed run log");
   });
 });
 

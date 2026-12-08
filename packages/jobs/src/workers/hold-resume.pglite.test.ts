@@ -594,7 +594,7 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     expect(h.followUps.slice(before)).toEqual([
       expect.objectContaining({
         subjectId: onRed,
-        devFact: {
+        ended: {
           ref: { kind: "pr", repo: "synap-core/backend", number: 81 },
           settled: {
             by: "checks",
@@ -614,7 +614,7 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     expect(await statusOf("focus_sessions", onClosed)).toBe("active");
     expect(h.followUps.at(-1)).toMatchObject({
       subjectId: onClosed,
-      devFact: { settled: { by: "closed" } },
+      ended: { settled: { by: "closed" } },
     });
   });
 });
