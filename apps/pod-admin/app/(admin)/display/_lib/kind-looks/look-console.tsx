@@ -6,8 +6,11 @@
  * Real data: the kind's latest record drawn as every surface draws it, by
  * the one renderer resolution), and the inspector says which cell draws
  * each part and who chose it (What it draws), and which records it reaches
- * (Applies to). Changing a part happens in the inspector, step by step
- * (`ChangeLook`); resetting one is in the ⋯ menu, confirmed.
+ * (Applies to); each part's cell is a door to that cell's page. The one
+ * move, "Change its look…", opens the "Use it for…" sheet with this kind
+ * chosen (pick a part, then a cell): the same sheet a cell's page opens
+ * (`use-it-for.tsx`, design f1979d03). Resetting a part is in the ⋯ menu,
+ * confirmed.
  *
  * A part Synap's default draws is said as such (founder, 7 Dec 2026): the
  * app draws it with its default look and pod admin cannot, with ONE action,
@@ -43,20 +46,19 @@ import {
 import { PreviewState } from "../console/preview-state";
 import { consoleItemHref } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
-import { ChangeLook } from "./change-look";
 import { kindLooksT } from "./copy";
 import {
   LOOK_PARTS,
   canResetFrom,
   isDefaultPart,
   resetScopeOf,
-  type CellMetaLike,
   type KindLookRow,
   type LookPart,
   type LookSource,
   type PartLook,
 } from "./kind-looks-model";
 import { lookBadge } from "./look-badge";
+import { UseItForSheet, useItForTitle } from "./use-it-for";
 import { useLookStates, useLookWrite } from "./use-look-write";
 
 export type LookView = "preview" | "real";
@@ -64,19 +66,16 @@ export type LookView = "preview" | "real";
 export function LookConsole({
   row,
   back,
-  cells,
 }: {
   row: KindLookRow;
   back: ConsoleBack;
-  cells: {
-    data?: readonly CellMetaLike[];
-    isError: boolean;
-    isLoading: boolean;
-  };
 }) {
   const t = kindLooksT();
   const [view, setView] = useState<LookView>("preview");
-  const [changing, setChanging] = useState<LookPart | null>(null);
+  /** The sheet is open (on a part, when one was chosen from the canvas). */
+  const [changing, setChanging] = useState<{ part: LookPart | null } | null>(
+    null
+  );
   const [resetting, setResetting] = useState<{
     part: LookPart;
     source: LookSource;
@@ -139,7 +138,7 @@ export function LookConsole({
           ? undefined
           : (part) => {
               openInspector("draws");
-              setChanging(part);
+              setChanging({ part });
             }
       }
     />
@@ -156,6 +155,25 @@ export function LookConsole({
     ? objectPage("workspace", row.workspaceId)
     : null;
   const total = (records.data as { total?: number } | undefined)?.total;
+  const entry = {
+    from: "kind" as const,
+    kind: row,
+    part: changing?.part ?? null,
+  };
+  // The one move: change its look (not while a change waits for review).
+  const primary =
+    state?.kind === "proposed" || !look || look === "failed" ? null : (
+      <Button
+        size="sm"
+        radius="md"
+        color={changing ? "default" : "primary"}
+        variant={changing ? "flat" : "solid"}
+        aria-pressed={changing !== null}
+        onPress={() => setChanging(changing ? null : { part: null })}
+      >
+        {t("use.open.kind")}
+      </Button>
+    );
 
   return (
     <>
@@ -166,7 +184,24 @@ export function LookConsole({
         title={row.name}
         badge={lookBadge(row, state, t)}
         summary={t("section.hint")}
+        primary={primary}
         menu={menu}
+        sheet={
+          changing
+            ? {
+                title: useItForTitle(entry, t),
+                onClose: () => setChanging(null),
+                content: (
+                  <UseItForSheet
+                    // A part chosen from the canvas starts a fresh sheet.
+                    key={changing.part ?? "-"}
+                    entry={entry}
+                    onClose={() => setChanging(null)}
+                  />
+                ),
+              }
+            : null
+        }
         views={[
           { key: "preview", label: t("view.preview") },
           { key: "real", label: t("view.real") },
@@ -198,36 +233,16 @@ export function LookConsole({
                   {look && look !== "failed" ? (
                     <div className="flex flex-col gap-1">
                       {(["card", "detail"] as const).map((part) => (
-                        <div key={part} className="flex flex-col">
-                          <div className="flex items-center justify-between gap-2 py-1 text-[12.5px]">
-                            <span className="w-14 shrink-0 text-foreground/65">
-                              {partWord(part)}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-foreground">
-                              {cellLink(look[part])}
-                            </span>
-                            {state?.kind === "proposed" ? null : (
-                              <Button
-                                size="sm"
-                                radius="md"
-                                variant="flat"
-                                aria-expanded={changing === part}
-                                onPress={() =>
-                                  setChanging(changing === part ? null : part)
-                                }
-                              >
-                                {t("action.change")}
-                              </Button>
-                            )}
-                          </div>
-                          {changing === part && (
-                            <ChangeLook
-                              part={part}
-                              kind={row}
-                              cells={cells}
-                              onDone={() => setChanging(null)}
-                            />
-                          )}
+                        <div
+                          key={part}
+                          className="flex items-center justify-between gap-2 py-1 text-[12.5px]"
+                        >
+                          <span className="w-14 shrink-0 text-foreground/65">
+                            {partWord(part)}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-right text-foreground">
+                            {cellLink(look[part])}
+                          </span>
                         </div>
                       ))}
                       {state?.kind === "proposed" && (
