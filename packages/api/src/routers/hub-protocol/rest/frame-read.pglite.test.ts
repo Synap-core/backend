@@ -749,6 +749,15 @@ describe("what a space runs, read through the door (the machinery reads)", () =>
               ($5,$6,$7,'B playbook','g'), ($8,$9,$3,'A first-space playbook','g')`,
       [PB_C, WC, A, PB_POD, PB_B, WB, B, PB_A, WA]
     );
+    // C's playbook declares what it makes, on itself and on a stage: the
+    // stored row must reach the answer's `outputKinds`.
+    await q(
+      `update playbooks
+          set expected_outputs = '[{"kind":"post","label":"The post"}]'::jsonb,
+              stages = '[{"key":"draft","expectedOutputs":[{"kind":"document","label":"Draft"}]}]'::jsonb
+        where id = $1`,
+      [PB_C]
+    );
   });
 
   it("automations.list: the page space's automations, lean, never another space's", async () => {
@@ -816,6 +825,9 @@ describe("what a space runs, read through the door (the machinery reads)", () =>
     expect(ids).not.toContain(PB_B);
     expect(ids).not.toContain(PB_A);
     expect(JSON.stringify(answer)).not.toContain("goalTemplate");
+    const byId = new Map(answer.playbooks.map((p) => [p.id, p]));
+    expect(byId.get(PB_C)?.outputKinds).toEqual(["post", "document"]);
+    expect(byId.get(PB_POD)?.outputKinds).toEqual([]);
   });
 });
 

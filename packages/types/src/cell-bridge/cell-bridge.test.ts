@@ -1014,6 +1014,37 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
     expect(JSON.stringify(playbooks)).not.toContain("secret goal");
   });
 
+  it("playbooks.list names the kinds a playbook declares it makes: its own slots, then each stage's, once each", () => {
+    const { playbooks } = playbooksListAnswer({
+      playbooks: [
+        {
+          id: "p1",
+          name: "Publish a post",
+          expectedOutputs: [
+            { kind: "post", label: "The post" },
+            { label: "no kind: names none" },
+          ],
+          stages: [
+            { key: "draft", expectedOutputs: [{ kind: "document" }] },
+            { key: "review" },
+            {
+              key: "ship",
+              expectedOutputs: [{ kind: "post" }, { kind: "image" }],
+            },
+          ],
+        },
+        { id: "p2", name: "Declares nothing", stages: [{ key: "a" }] },
+        { id: "p3", name: "Not lists", expectedOutputs: "x", stages: 3 },
+      ],
+      nextCursor: null,
+    });
+    expect(playbooks.map((p) => p.outputKinds)).toEqual([
+      ["post", "document", "image"],
+      [],
+      [],
+    ]);
+  });
+
   it("surfaces.of keeps each surface and the stores that failed, without an address", () => {
     const answer = surfacesOfAnswer({
       rows: [
