@@ -72,6 +72,14 @@ vi.mock("../capabilities/official-catalog-trust.js", async (importOriginal) => {
   return { ...actual, assertOfficialDefinition: async () => {} };
 });
 
+// The person approving is the pod's admin: adding a catalog capability is
+// pod-wide, so only a pod admin approves it (finding 15f4851e,
+// `assertApproverMayInstall` in `addCatalogCapability`).
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
+
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => {
   const actual =
     await importOriginal<

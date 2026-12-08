@@ -769,8 +769,17 @@ export async function addCatalogCapability(
   addition: CatalogAddition,
   approverId: string
 ): Promise<InstallableCapability | null> {
-  const { applyMarketInstall } =
+  const { applyMarketInstall, assertApproverMayInstall } =
     await import("../capabilities/marketplace-install.js");
+  // Added for the whole pod (no space): only a pod admin approves it
+  // (finding 15f4851e; the install rung admits no one else to decide it).
+  await assertApproverMayInstall({
+    userId: approverId,
+    kind: "capability",
+    slug: addition.slug,
+    version: addition.version,
+    workspaceId: null,
+  });
   await applyMarketInstall({
     kind: "capability",
     slug: addition.slug,

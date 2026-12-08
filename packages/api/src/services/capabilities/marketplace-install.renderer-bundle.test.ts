@@ -188,33 +188,36 @@ describe("market.install kind renderer-bundle", () => {
     });
   });
 
-  it("a space editor asks; a space owner or admin installs into their space", async () => {
+  it("a space owner or admin asks too: a bundle is pod-wide whatever space is named", async () => {
+    // Finding 15f4851e: a bundle never reads the named space, so owning a
+    // space (any member may create one) never let its owner install it.
     h.podAdmin = false;
-    h.spaceRole = "editor";
-    const asked = await runMarketInstall({ ...base, workspaceId: "ws-1" });
-    expect(asked).toMatchObject({ status: "proposed" });
-    expect(h.propose.mock.calls[0]![0]).toMatchObject({ workspaceId: "ws-1" });
-    expect(h.installOfficial).not.toHaveBeenCalled();
-
-    for (const role of ["owner", "admin"]) {
+    for (const role of ["editor", "owner", "admin"]) {
       h.spaceRole = role;
+      h.propose.mockClear();
       const out = await runMarketInstall({ ...base, workspaceId: "ws-1" });
-      expect(out.status, role).toBe("installed");
+      expect(out, role).toMatchObject({ status: "proposed" });
+      expect(h.propose.mock.calls[0]![0]).toMatchObject({
+        workspaceId: "ws-1",
+        data: { installReach: "pod" },
+      });
     }
-    expect(h.installOfficial).toHaveBeenCalledTimes(2);
+    expect(h.installOfficial).not.toHaveBeenCalled();
   });
 
-  it("personInstallsDirectly: a pod admin anywhere, a space manager in their space only", async () => {
+  it("personInstallsDirectly: a pod admin anywhere, a space manager inside their space only", async () => {
+    const pod = { scope: "pod" } as const;
+    const space = { scope: "space", workspaceId: "ws-1" } as const;
     h.podAdmin = true;
-    expect(await personInstallsDirectly("u", null)).toBe(true);
+    expect(await personInstallsDirectly("u", pod)).toBe(true);
     h.podAdmin = false;
     h.spaceRole = "owner";
-    expect(await personInstallsDirectly("u", null)).toBe(false);
-    expect(await personInstallsDirectly("u", "ws-1")).toBe(true);
+    expect(await personInstallsDirectly("u", pod)).toBe(false);
+    expect(await personInstallsDirectly("u", space)).toBe(true);
     h.spaceRole = "viewer";
-    expect(await personInstallsDirectly("u", "ws-1")).toBe(false);
+    expect(await personInstallsDirectly("u", space)).toBe(false);
     h.spaceRole = undefined;
-    expect(await personInstallsDirectly("u", "ws-1")).toBe(false);
+    expect(await personInstallsDirectly("u", space)).toBe(false);
   });
 
   it("the verb's param schema accepts the kind", () => {
