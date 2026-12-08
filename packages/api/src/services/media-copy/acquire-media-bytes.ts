@@ -60,7 +60,6 @@ import {
   FILE_BUFFERED_MAX_BYTES,
   RETRIED_FETCH_FAILURES,
   baseMimeType,
-  maxBufferedUploadBytes,
   maxUploadBytesForMimeType,
   mediaHostAllowed,
   mediaKindOfMime,
@@ -446,6 +445,12 @@ export interface AcquireMediaInput {
   mimes?: readonly string[];
   /** Narrows THE per-type ceiling, never widens it. */
   maxBytes?: number;
+  /**
+   * RAISES the buffered bound for this call (default
+   * `FILE_BUFFERED_MAX_BYTES`): only a connector's attachments pass it
+   * (`CONNECTOR_BUFFERED_MAX_BYTES`). A type's own smaller ceiling still holds.
+   */
+  bufferedMaxBytes?: number;
   httpsOnly: boolean;
   /** Host patterns every hop must match (`*.fal.media`). */
   hosts?: readonly string[];
@@ -500,6 +505,17 @@ function typePolicyRefusal(
 }
 
 /**
+ * The buffered bound of this call for this type: the call's bound (default
+ * `FILE_BUFFERED_MAX_BYTES`, raised only by a connector), except a type whose
+ * own ceiling is SMALLER than the default (a font, 5 MB) keeps it.
+ */
+function bufferedBoundOf(input: AcquireMediaInput, mime: string): number {
+  const bound = input.bufferedMaxBytes ?? FILE_BUFFERED_MAX_BYTES;
+  const own = maxUploadBytesForMimeType(mime);
+  return own < FILE_BUFFERED_MAX_BYTES ? Math.min(bound, own) : bound;
+}
+
+/**
  * The call's policy on BUFFERED bytes: its type policy, then the bytes under
  * THE per-type table's buffered bound, narrowed by `maxBytes`. (A streamed
  * video is judged as its head arrives, `acquireStreamedVideo`.)
@@ -514,7 +530,7 @@ function bufferedPolicyRefusal(
   if (typeRefused) return typeRefused;
   if (size === 0) return { reason: "empty" };
   const ceiling = Math.min(
-    maxBufferedUploadBytes(mime),
+    bufferedBoundOf(input, mime),
     input.maxBytes ?? Infinity
   );
   return size > ceiling ? { reason: "too_large" } : null;
@@ -593,7 +609,7 @@ export async function acquireMediaBytes(
       () =>
         fetchGuardedBytes(src.url, {
           maxBytes: Math.min(
-            FILE_BUFFERED_MAX_BYTES,
+            input.bufferedMaxBytes ?? FILE_BUFFERED_MAX_BYTES,
             input.maxBytes ?? Infinity
           ),
           // Each attempt's budget, cut to what is left of the deadline.

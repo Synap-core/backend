@@ -45,6 +45,7 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
+  CONNECTOR_BUFFERED_MAX_BYTES,
   MEDIA_KINDS,
   MEDIA_MAX_ITEMS_CEILING,
   MEDIA_MAX_ITEMS_DEFAULT,
@@ -110,13 +111,15 @@ export type MediaOrigin =
   | { kind: "capability"; verb: string; provider?: string }
   | { kind: "connector"; provider: string };
 
-/** What this call accepts. Every field narrows; none widens a ceiling. */
+/** What this call accepts. Every field narrows, except `bufferedMaxBytes` (a connector's raise of the buffered bound). */
 export interface MediaPolicy {
   kinds?: readonly MediaKind[];
   /** Type patterns (`image/png`, `image/*`); narrows only. */
   mimes?: readonly string[];
   /** Narrows THE per-type ceiling (`maxUploadBytesForMimeType`), never widens it. */
   maxBytes?: number;
+  /** RAISES the buffered bound of this call (default 10 MB); only a connector's attachments set it. */
+  bufferedMaxBytes?: number;
   maxItems?: number;
   /**
    * Host patterns (`*.fal.media`): the first URL is checked before any fetch,
@@ -140,17 +143,15 @@ export interface MediaPolicy {
  * before (every hop still refused off public addresses), and NO source URL
  * on the file (a bot's file URL can carry its token in the path).
  *
- * THE BYTES, precisely: `maxBytes` 25 MB only narrows THE per-type table, so
- * the effective cap is 25 MB for a video the stream can confirm (MP4 or
- * WebM, streamed into storage) and 10 MB (the buffered bound;
- * `maxBufferedUploadBytes`, 5 MB for a font) for EVERY other file, a
- * QuickTime video included (it is read buffered). The old runner buffered
- * any attachment up to 25 MB; a non-video attachment between 10 and 25 MB is
- * now a visible `too_large` on its message.
+ * THE BYTES (founder, 8 Dec 2026): up to 25 MB for every file, as the old
+ * runner allowed: `bufferedMaxBytes` raises the buffered bound for this call
+ * (a font keeps its own 5 MB), `maxBytes` keeps 25 MB the most for a streamed
+ * MP4/WebM. Nothing else gets past 10 MB.
  */
 export const CONNECTOR_ATTACHMENT_POLICY: MediaPolicy = {
   accept: "any-inert",
-  maxBytes: 25 * 1024 * 1024,
+  maxBytes: CONNECTOR_BUFFERED_MAX_BYTES,
+  bufferedMaxBytes: CONNECTOR_BUFFERED_MAX_BYTES,
   httpsOnly: false,
   keepSourceUrl: "none",
 };
@@ -534,6 +535,9 @@ export async function holdExternalMedia(
         kinds,
         ...(policy.mimes ? { mimes: policy.mimes } : {}),
         ...(policy.maxBytes !== undefined ? { maxBytes: policy.maxBytes } : {}),
+        ...(policy.bufferedMaxBytes !== undefined
+          ? { bufferedMaxBytes: policy.bufferedMaxBytes }
+          : {}),
         ...(policy.hosts ? { hosts: policy.hosts } : {}),
         ...(policy.accept ? { accept: policy.accept } : {}),
         httpsOnly,

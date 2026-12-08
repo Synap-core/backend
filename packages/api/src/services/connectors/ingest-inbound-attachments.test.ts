@@ -343,7 +343,7 @@ describe("runInboundAttachmentIngest", () => {
 
   // S-A. Fails with the fix reverted (no any-inert fallback from the stream):
   // the stream's sniffer knows MP4/WebM only, so the QuickTime is not_video.
-  it("a declared QuickTime video is held under the buffered bound; over it, a visible too_large", async () => {
+  it("a declared QuickTime video is held up to 25 MB (read buffered); over it, a visible too_large", async () => {
     const MOV = Buffer.concat([
       Buffer.from([0, 0, 0, 20]),
       Buffer.from("ftypqt  "),
@@ -362,7 +362,7 @@ describe("runInboundAttachmentIngest", () => {
         new Response(MOV, {
           headers: {
             "content-type": "video/quicktime",
-            "content-length": String(12 * 1024 * 1024),
+            "content-length": String(26 * 1024 * 1024),
           },
         })
     );
@@ -383,9 +383,10 @@ describe("runInboundAttachmentIngest", () => {
     ).toEqual(["file-doc-1", "too_large"]);
   });
 
-  // S-C. Fails if the connector's 25 MB is read as the cap of every file:
-  // a 15 MB PDF would be opened and stored.
-  it("a non-video attachment between 10 and 25 MB is a visible too_large, nothing stored", async () => {
+  // S-C. Founder decision (8 Dec 2026): a connector's attachment is held up to
+  // 25 MB whatever its type, as the old runner did. Fails with the fix
+  // reverted (bufferedMaxBytes dropped): the 15 MB PDF is a too_large again.
+  it("a non-video attachment between 10 and 25 MB is held, as the old runner did", async () => {
     const pdf = "https://files.example.com/scan-15mb.pdf";
     h.responses.set(
       pdf,
@@ -401,10 +402,10 @@ describe("runInboundAttachmentIngest", () => {
       job([pdf]) as never,
       deps([pdf])
     );
-    expect(result).toEqual({ stored: 0, skipped: 1 });
-    expect(h.stored).toHaveLength(0);
-    expect(patchedAttachments()).toEqual([
-      { type: "document", url: pdf, heldFailure: "too_large" },
-    ]);
+    expect(result).toEqual({ stored: 1, skipped: 0 });
+    expect(h.stored).toHaveLength(1);
+    expect(
+      patchedAttachments().map((a) => a.heldFailure ?? a.entityId)
+    ).toEqual(["file-doc-1"]);
   });
 });

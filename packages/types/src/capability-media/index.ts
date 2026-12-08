@@ -42,6 +42,14 @@ const MB = 1024 * 1024;
 export const FILE_BUFFERED_MAX_BYTES = 10 * MB;
 
 /**
+ * A connector's inbound attachment may be buffered up to this (the bound the
+ * old runner had, founder decision 8 Dec 2026): ONE named value, raised only
+ * by `CONNECTOR_ATTACHMENT_POLICY`; every other caller keeps
+ * {@link FILE_BUFFERED_MAX_BYTES}.
+ */
+export const CONNECTOR_BUFFERED_MAX_BYTES = 25 * MB;
+
+/**
  * THE per-type file ceiling (contract C4), moved here from the api's
  * `routers/file-upload.ts` (which re-exports it) so the one door for outside
  * media, the upload doors and the declaration parser read ONE table. Bytes
