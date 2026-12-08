@@ -18033,6 +18033,17 @@
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 }
                             },
+                            "methods": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": {}
+                              }
+                            },
+                            "preference": {
+                              "type": "array",
+                              "items": { "type": "string" }
+                            },
                             "executor": {
                               "type": "string",
                               "enum": ["is-agent", "external-agent", "hybrid"]
@@ -18106,6 +18117,10 @@
                               "maximum": 300
                             },
                             "requires": {
+                              "type": "array",
+                              "items": { "type": "string" }
+                            },
+                            "methods": {
                               "type": "array",
                               "items": { "type": "string" }
                             }

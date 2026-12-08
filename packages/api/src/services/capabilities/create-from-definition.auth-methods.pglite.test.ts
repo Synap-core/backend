@@ -142,7 +142,6 @@ function ddlFor(table: PgTable): string {
 }
 
 const OWNER = "22222222-2222-4222-8222-222222222222";
-const WORKSPACE = "44444444-4444-4444-8444-444444444444";
 
 /**
  * The design's github shape, two ways: Synap's App through the broker
@@ -292,6 +291,29 @@ const requiresEdges = async () =>
       `select distinct to_id from links where from_type = 'skill' and link_type = 'requires' and to_type = 'tool'`
     )
   ).rows.map((r) => r.to_id);
+
+beforeAll(async () => {
+  const schema = await import("@synap/database/schema");
+  const seen = new Set<string>();
+  for (const v of Object.values(schema)) {
+    if (!is(v, PgTable)) continue;
+    const name = getTableConfig(v).name;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    await h.client!.exec(ddlFor(v));
+  }
+  expect(seen.has("skills")).toBe(true);
+  expect(seen.has("links")).toBe(true);
+  // The unique edge `createLinks` upserts on (its ON CONFLICT target).
+  await h.client!.exec(
+    `create unique index links_edge_uq on links (from_type, from_id, to_type, to_id, link_type);`
+  );
+  // The pod owner exists (a pod READER, so pod-wide rows are visible to them).
+  await h.client!.query(
+    `insert into users (id, email, name) values ($1, 'owner@example.com', 'Owner')`,
+    [OWNER]
+  );
+}, 120_000);
 
 beforeEach(async () => {
   await h.client!.exec(
