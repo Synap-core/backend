@@ -54,15 +54,10 @@ function draw(signedIn: boolean, role: ConsoleRole): string {
   );
 }
 
-const ADMIN_DOORS = [
-  "workspace",
-  "person",
-  "agent",
-  "computer",
-  "issuer",
-  "api-key",
-  "audit",
-];
+// Spaces and Members are member pages since Lane M: a member searches their
+// own spaces (`workspaces.list`) and the people of their spaces
+// (`listPodMembers`), never the admin reads.
+const ADMIN_DOORS = ["agent", "computer", "issuer", "api-key", "audit"];
 
 describe("who gets the bar", () => {
   it("a member on an /open page (the proxy did not ask the role: member) gets it, searching only what a member may open", () => {
@@ -77,6 +72,7 @@ describe("who gets the bar", () => {
     expect(out).toContain('data-trigger="on"');
     const searches = /data-searches="([^"]*)"/.exec(out)![1]!.split(",");
     expect(searches).toContain("proposal");
+    expect(searches).toEqual(expect.arrayContaining(["workspace", "person"]));
     for (const door of ADMIN_DOORS) expect(searches).not.toContain(door);
   });
 

@@ -149,15 +149,18 @@ describe("console nav", () => {
       ["processes/page.tsx", "workspaces.adminListAll"],
       ["automations/page.tsx", "workspaces.adminListAll"],
       ["members/_lib/pod-admins-section.tsx", "workspaces.adminListAll"],
+      // The ⌘K palette searches Spaces for a member too (a member page).
+      ["components/search-modal.tsx", "workspaces.adminListAll"],
     ];
     for (const [file, read] of gated) {
       const src = readFileSync(join(adminDir, file), "utf8");
       const at = src.indexOf(`trpc.${read}.useQuery(`);
       expect(at, `${file} still reads ${read}`).toBeGreaterThan(-1);
-      // The call's options name the role gate within the same call.
+      // The call's options name the role gate within the same call: an
+      // `enabled:` that requires `isAdmin` (never `!isAdmin`).
       const call = src.slice(at, src.indexOf(");", at));
       expect(call, `${file}: ${read} is not gated on the role`).toMatch(
-        /enabled:\s*isAdmin/
+        /enabled:[^,\n]*(?<![!\w])isAdmin\b/
       );
     }
   });
