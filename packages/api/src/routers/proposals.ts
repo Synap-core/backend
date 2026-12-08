@@ -2900,6 +2900,8 @@ export const proposalsRouter = router({
             targetId: proposal.targetId,
             sessionId: proposal.sessionId,
             proposalType: proposal.proposalType,
+            // The agent reject rule reads it (another agent's PENDING one).
+            status: proposal.status,
           },
           userId,
           action: "reject",
@@ -4577,6 +4579,8 @@ export const proposalsRouter = router({
             // Slot-return input — parity with the single `reject` door.
             sessionId: true,
             projectId: true,
+            // The agent reject rule reads it, as the single `reject` door.
+            status: true,
           },
         });
         // Each item settles alone: a refusal (missing, foreign Library,
@@ -4601,6 +4605,7 @@ export const proposalsRouter = router({
               targetId: target.targetId,
               sessionId: target.sessionId,
               proposalType: target.proposalType,
+              status: target.status,
             },
             userId,
             action: "reject",

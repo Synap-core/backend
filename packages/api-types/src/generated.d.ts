@@ -640,7 +640,9 @@ export type AskCause = z.infer<typeof AskCauseSchema>;
  *                        so it goes at the EARLIER of the two.
  *   `dies_with_session` — a session-bound draft: retired when its session ends.
  *   `review_later`     — objectWork untouched for 7 days: out of the headline
- *                        count, kept in the Review later pile `since` then.
+ *                        count, kept in the Review later pile `since` then,
+ *                        until it ends unanswered
+ *                        ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
  *   `until_decided`    — waits for a decision, with no deadline.
  */
 export type ProposalFate = {

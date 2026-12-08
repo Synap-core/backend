@@ -522,10 +522,10 @@ export interface NeedsYouProposalFacts {
 /**
  * THE rule for one pending proposal. A request the pod HOLDS (it cannot
  * apply yet, `held`) is a change to review, never the headline: nobody can
- * approve it into applying now. A request the reader set aside ("Later")
- * is Review later for them until that time, whatever else holds: they chose
- * it. A message to send outside the pod needs you (a commitment, never
- * aged: finding fee32117). Otherwise it needs you only when something WAITS on
+ * approve it into applying now. A message to send outside the pod needs you
+ * (a commitment, never aged and never set aside: finding fee32117, report
+ * bf70fc). A request the reader set aside ("Later") is Review later for them
+ * until that time, whatever else holds: they chose it. Otherwise it needs you only when something WAITS on
  * it (a gate, an owed slot, a parked run) on work that has not ended. A gate
  * is a commitment: it never waits behind a working agent and never ages. Any
  * other wait waits with its session while an agent works it (F2, E2's
@@ -542,12 +542,14 @@ export function classifyPendingProposal(
   // it stays counted, as a change to review, and the browser says why.
   if (p.held === true) return "changes_to_review";
   const at = now instanceof Date ? now.getTime() : now;
-  const snoozedUntil = timeOf(p.snoozedUntil);
-  if (snoozedUntil !== null && snoozedUntil > at) return "review_later";
   // A message to send outside the pod is the person's to send, whatever
   // became of the session that drafted it, however old (finding fee32117):
-  // a commitment, like a gate. Held and "Later" are decided above.
+  // a commitment, like a gate. Held is decided above. "Later" never parks it
+  // (report bf70fc, plan W5): the Later door refuses it, and a Later set
+  // before that is not read, so it stays here until decided or ended.
   if (isOutboundSendProposal(p.proposalType)) return "needs_you";
+  const snoozedUntil = timeOf(p.snoozedUntil);
+  if (snoozedUntil !== null && snoozedUntil > at) return "review_later";
   if (!p.waits.waits) return "changes_to_review";
   if (p.sessionId !== null && sessionEnded(p.sessionStatus)) {
     return "changes_to_review";

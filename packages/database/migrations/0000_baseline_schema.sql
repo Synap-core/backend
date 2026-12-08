@@ -2257,6 +2257,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "proposals_agent_dedup_uq"
   ON "proposals" ("dedup_hash")
   WHERE status = 'pending' AND agent_user_id IS NOT NULL AND dedup_hash IS NOT NULL;
 
+-- 0490: pending requests by filing time (the expiry sweep's bound).
+CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
+  ON "proposals" ("created_at")
+  WHERE "status" = 'pending';
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
