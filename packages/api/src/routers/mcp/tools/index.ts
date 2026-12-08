@@ -2883,7 +2883,7 @@ export function toolDefinitions() {
           jsonObjectInput("params")
             .optional()
             .describe(
-              "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. A required one you leave out is NOT an error here — it lands as a deliverable OWED BY THE PERSON on the session, so the question is visible and ages rather than being silently answered with an empty string. A value of the wrong type IS refused."
+              "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. An agent's start that leaves out a required one is refused, and nothing is started; a person's start owes it as a deliverable on the session. A value of the wrong type IS refused."
             )
         ),
         outcomes: SESSION_OUTCOMES_INPUT.optional(),
@@ -3163,7 +3163,7 @@ export function toolDefinitions() {
             .record(z.string(), z.unknown())
             .optional()
             .describe(
-              "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. A required one you leave out lands as a deliverable OWED BY THE PERSON, never a silent blank; a value of the wrong type is refused."
+              "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. An agent's follow that leaves out a required one is refused, and nothing is filed; a person's follow owes it. A value of the wrong type is refused."
             )
         ),
         followStageKey: groupedInput(
