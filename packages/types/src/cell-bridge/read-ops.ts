@@ -156,6 +156,15 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
   // host's space when it names one, else the viewer's whole floor.
   "data.kinds": [],
+  // The links LEAVING some things (frame contract 20): a graph view's frame
+  // asks the relations among its rows, one bounded read per list of up to
+  // `CELL_BRIDGE_BATCH_MAX` things (`sourceIds`, a list param answered as ONE
+  // page of edges, not per key), never one read per row. The relations floor
+  // of `relations.list` narrowed by `sourceIds`, folded by
+  // `relationsFromAnswer`: id, both ends and the relation type, nothing else.
+  // At most `RELATIONS_FROM_PAGE_MAX` edges a page (`limit`, `offset`); the
+  // answer's `hasMore` says when a page was full. The host's space lens.
+  "relations.from": ["sourceIds", "type", "limit", "offset"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -294,6 +303,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // What the pod holds by kind (frame contract 19): the same whole-pod or
   // whole-space overview, not proven to narrow to a project.
   "data.kinds": "refused",
+  // The links leaving things the frame names by id (frame contract 20): not
+  // a set of the space's records, like `graph.of`.
+  "relations.from": "unaffected",
 };
 
 /**
@@ -1698,6 +1710,9 @@ export type CellBridgeParamValue = string | number | boolean;
 export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "profileSlugs",
   "playbookIds",
+  // `relations.from` (frame contract 20): the things whose links are read,
+  // answered as one page of edges (`RelationsFromAnswer`), not per key.
+  "sourceIds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

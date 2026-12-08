@@ -15,6 +15,10 @@
  *    playbook's flow automation and a join row (once), a grant to a tool or
  *    capability the viewer reads is an edge and one to an unread tool is not;
  *    no flow definition or trigger setting crosses;
+ *  - relations.from: only id, both ends and the type cross (rules out "a
+ *    relation's metadata or author reaches the frame"), a row with no end is
+ *    dropped, `hasMore` follows a full page (rules out "a full page reads as
+ *    every link"), its things ride as one list param of at most 50;
  *  - each: a part that is not a list throws (rules out "a failed read is an
  *    empty map").
  */
@@ -24,11 +28,16 @@ import {
   dataMapAnswer,
   engineMapAnswer,
   kindsMapAnswer,
+  RELATIONS_FROM_PAGE_MAX,
+  relationsFromAnswer,
 } from "./graph-maps.js";
 import {
+  CELL_BRIDGE_LIST_PARAMS,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_SPACE_READ_OPS,
+  pickBridgeParams,
 } from "./read-ops.js";
 
 describe("the pod's maps in the op table", () => {
@@ -609,5 +618,93 @@ describe("dataKindsAnswer", () => {
     expect(() =>
       dataKindsAnswer({ ...overview, relationBundles: null })
     ).toThrow(/links between kinds could not be read/);
+  });
+});
+
+describe("relations.from in the op table", () => {
+  it("reads the links leaving a list of things, by id: not a space op, never read per space", () => {
+    expect(CELL_BRIDGE_READ_OPS["relations.from"]).toEqual([
+      "sourceIds",
+      "type",
+      "limit",
+      "offset",
+    ]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("sourceIds")).toBe(true);
+    expect(CELL_BRIDGE_SPACE_READ_OPS.has("relations.from")).toBe(false);
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("relations.from")).toBe(false);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["relations.from"]).toBe("unaffected");
+  });
+
+  it("carries its things as one comma-separated list of at most 50, and never the lens", () => {
+    const ids = Array.from(
+      { length: 50 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`
+    );
+    expect(
+      pickBridgeParams("relations.from", {
+        sourceIds: ids,
+        limit: 500,
+        workspaceId: "w",
+        projectId: "p",
+      })
+    ).toEqual({ sourceIds: ids.join(","), limit: 500 });
+    // 51 things is refused (dropped), never cut to 50.
+    expect(
+      pickBridgeParams("relations.from", { sourceIds: [...ids, "x"] })
+    ).toEqual({});
+  });
+});
+
+describe("relationsFromAnswer", () => {
+  const a = "11111111-1111-4111-8111-111111111111";
+  const b = "22222222-2222-4222-8222-222222222222";
+  it("keeps id, both ends and the type of each link, nothing else", () => {
+    const answer = relationsFromAnswer(
+      {
+        relations: [
+          {
+            id: "r1",
+            sourceEntityId: a,
+            targetEntityId: b,
+            type: "works_at",
+            metadata: { note: "secret-note" },
+            createdBy: "user-secret",
+          },
+          // A dependency edge with no entity on one side is not drawable.
+          { id: "r2", sourceEntityId: a, targetEntityId: null, type: "blocks" },
+          { id: "r3", sourceEntityId: b, targetEntityId: a },
+        ],
+      },
+      500
+    );
+    expect(answer).toEqual({
+      edges: [
+        { id: "r1", source: a, target: b, relation: "works_at" },
+        { id: "r3", source: b, target: a, relation: "related" },
+      ],
+      hasMore: false,
+    });
+    expect(JSON.stringify(answer)).not.toContain("secret");
+  });
+
+  it("says a full page may have more", () => {
+    const rows = Array.from({ length: 3 }, (_, i) => ({
+      id: `r${i}`,
+      sourceEntityId: a,
+      targetEntityId: b,
+      type: "mentions",
+    }));
+    expect(relationsFromAnswer({ relations: rows }, 3).hasMore).toBe(true);
+    expect(relationsFromAnswer({ relations: rows }, 4).hasMore).toBe(false);
+    expect(RELATIONS_FROM_PAGE_MAX).toBe(500);
+  });
+
+  it("throws on an answer that was not that read, never 'no links'", () => {
+    expect(() => relationsFromAnswer({}, 500)).toThrow(
+      /links could not be read/
+    );
+    expect(() => relationsFromAnswer(null, 500)).toThrow(
+      /links could not be read/
+    );
   });
 });

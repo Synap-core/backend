@@ -88,5 +88,9 @@
  *  19  what the pod holds by kind: `data.kinds` (each kind's count and how
  *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
  *      draws the tools an automation's flow calls (`uses` edges)
+ *  20  the links leaving some things: `relations.from` (`sourceIds`, a list
+ *      param answered as one page of edges, `type`, `limit`, `offset`; lean
+ *      through `relationsFromAnswer`), what a graph view's frame reads to
+ *      draw the relations among its rows
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 19;
+export const CELL_BRIDGE_CONTRACT_VERSION = 20;
