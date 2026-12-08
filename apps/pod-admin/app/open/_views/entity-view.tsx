@@ -11,7 +11,8 @@
  * The changes waiting on it (wave 7 slice 4): the history line's chip opens
  * the oldest IN PLACE of the body, decided there through the request's own
  * body and bar (`proposed-changes.tsx`); once decided, the entity is read
- * again.
+ * again and one line says it. A request decided earlier, reached by its
+ * address, draws nothing above the entity: the history line holds it.
  *
  * `entities.get` re-checks access server-side; no admin role is involved.
  *
@@ -56,6 +57,9 @@ export function EntityView({
   const { query, data, next } = useEntityRead(id);
   const proposed = useProposedChanges(id, {
     onLanded: () => void query.refetch(),
+    // Its header holds the history line: a request decided earlier is that
+    // line's entry, nothing is drawn above the entity.
+    historyLine: true,
   });
 
   if (query.isLoading) return frame.loading("Loading entity…");
