@@ -61,6 +61,11 @@ ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT '
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS settings jsonb DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS projects (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS workspace_id uuid;
+CREATE TABLE IF NOT EXISTS documents (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+CREATE TABLE IF NOT EXISTS widget_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS type_key text;
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "timestamp" timestamptz NOT NULL DEFAULT now(),

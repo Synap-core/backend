@@ -17,7 +17,16 @@
  *   - W4: a website start page: not a Home pod admin draws, counted;
  *   - P1, a project in W2: its binding's cell becomes an instance in W2;
  *   - a kind-wide home row (every space's Home): not moved, not revoked,
- *     counted.
+ *     counted;
+ *   - W5: its detail slot names a DELETED view, and a binding names a live
+ *     cell: the dangling edge is no Home, the cell becomes the Home (rules
+ *     out "any detail edge counts" — the Home would be lost);
+ *   - W6: a binding to a deleted view, and a good start page view: the start
+ *     page wins (rules out "a dangling binding shadows the mirror");
+ *   - W7: a website binding: revoked, logged and COUNTED as not moved;
+ *   - W8: the start page view is already a board pinned on W8 (an edge with
+ *     no slot): that edge MOVES into the detail slot (rules out "ON CONFLICT
+ *     keeps it pinned and the scope ends with no Home").
  * Then: every live per-scope binding is REVOKED (kept), each scope that had
  * one carries ONE `home.migrated` event naming what it kept and what it
  * dropped, the start page mirrors are untouched, the dry run counts equal the
@@ -104,8 +113,15 @@ const W2 = "10000000-0000-4000-8000-000000000002";
 const W3 = "10000000-0000-4000-8000-000000000003";
 const W4 = "10000000-0000-4000-8000-000000000004";
 const P1 = "20000000-0000-4000-8000-000000000001";
+const W5 = "10000000-0000-4000-8000-000000000005";
+const W6 = "10000000-0000-4000-8000-000000000006";
+const W7 = "10000000-0000-4000-8000-000000000007";
+const W8 = "10000000-0000-4000-8000-000000000008";
 const V1 = "30000000-0000-4000-8000-000000000001";
 const V2 = "30000000-0000-4000-8000-000000000002";
+const V6 = "30000000-0000-4000-8000-000000000006";
+const V8 = "30000000-0000-4000-8000-000000000008";
+const V_GONE = "30000000-0000-4000-8000-0000000000ff";
 
 let db: PGlite;
 let sql: Sql;
@@ -121,7 +137,63 @@ beforeAll(async () => {
     SCHEMA + LIFECYCLE_PROJECTION_TEST_SCHEMA + ATTACHMENT_FOLD_TEST_SCHEMA
   );
   sql = makePgliteSql(db);
-  await q(`INSERT INTO views (id) VALUES ($1), ($2)`, [V1, V2]);
+  await q(`INSERT INTO views (id) VALUES ($1), ($2), ($3), ($4)`, [
+    V1,
+    V2,
+    V6,
+    V8,
+  ]);
+  for (const key of [
+    "cell:any:binding",
+    "cell:w1:old",
+    "cell:w2:mirror",
+    "cell:w2:pod",
+    "cell:builder-workspace:home",
+    "cell:p1:home",
+    "cell:w5:live",
+  ]) {
+    await q(`INSERT INTO widget_definitions (type_key) VALUES ($1)`, [key]);
+  }
+  await q(
+    `INSERT INTO workspaces (id, owner_id, settings) VALUES
+      ($1::uuid, $5::text, '{}'::jsonb), ($2::uuid, $5::text, $6::jsonb), ($3::uuid, $5::text, '{}'::jsonb), ($4::uuid, $5::text, $7::jsonb)`,
+    [
+      W5,
+      W6,
+      W7,
+      W8,
+      USER,
+      startPage({ kind: "view", viewId: V6 }),
+      startPage({ kind: "view", viewId: V8 }),
+    ]
+  );
+  // W5's detail edge names a view that was hard-deleted (its link stayed).
+  // W8 carries V8 as a pinned board (no slot).
+  await q(
+    `INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by) VALUES
+      ($1::text::uuid, 'workspace', $1::text, 'view', $2::text, 'attaches', '{"position":0,"slot":"detail"}'::jsonb, $5::text),
+      ($3::text::uuid, 'workspace', $3::text, 'view', $4::text, 'attaches', '{"position":0}'::jsonb, $5::text)`,
+    [W5, V_GONE, W8, V8, USER]
+  );
+  await q(
+    `INSERT INTO renderer_bindings (scope_kind, workspace_id, subject_kind, subject_id, content_kind, ref, created_by) VALUES
+      ('workspace', $1::text::uuid, 'workspace', $1::text, 'entity-detail', $4::jsonb, $7::text),
+      ('workspace', $2::text::uuid, 'workspace', $2::text, 'entity-detail', $5::jsonb, $7::text),
+      ('workspace', $3::text::uuid, 'workspace', $3::text, 'entity-detail', $6::jsonb, $7::text)`,
+    [
+      W5,
+      W6,
+      W7,
+      cellRef("cell:w5:live"),
+      JSON.stringify({ kind: "view", viewId: V_GONE }),
+      JSON.stringify({
+        kind: "url",
+        url: "https://example.com",
+        external: true,
+      }),
+      USER,
+    ]
+  );
   await q(
     `INSERT INTO workspaces (id, owner_id, settings) VALUES
       ($1, $5, $6::jsonb), ($2, $5, $7::jsonb), ($3, $5, $8::jsonb), ($4, $5, $9::jsonb)`,
@@ -191,9 +263,9 @@ const events = () =>
 
 const EXPECTED = {
   "h3.surfaces.scope-home": {
-    attachmentsCreated: 3,
-    cellInstancesCreated: 2,
-    anchorsKept: 2,
+    attachmentsCreated: 6,
+    cellInstancesCreated: 3,
+    anchorsKept: 4,
   },
 };
 
@@ -202,7 +274,7 @@ describe("h3.surfaces.scope-home: every Home into its one store", () => {
     const preview = await run({ dryRun: true, destructiveTail: false });
     expect(errorsOf(preview), errorsOf(preview).join("\n")).toEqual([]);
     expect(countsOf(preview)).toMatchObject(EXPECTED);
-    expect(await homes()).toHaveLength(1); // the dry run wrote nothing
+    expect(await homes()).toHaveLength(2); // the dry run wrote nothing
 
     const applied = await run({ dryRun: false, destructiveTail: false });
     expect(errorsOf(applied), errorsOf(applied).join("\n")).toEqual([]);
@@ -248,17 +320,48 @@ describe("h3.surfaces.scope-home: every Home into its one store", () => {
     );
     expect(p1cell).toEqual({ workspace_id: W2, cell_type: "cell:p1:home" });
 
+    // W5: the dangling edge is no Home; the live cell became the Home.
+    expect(
+      of(W5)
+        .map((h) => h.to_type)
+        .sort()
+    ).toEqual(["cell_instance", "view"]);
+    // W6: the dangling binding did not shadow the start page view.
+    expect(of(W6)).toEqual([
+      expect.objectContaining({
+        to_type: "view",
+        to_id: V6,
+        metadata: expect.objectContaining({ homeFrom: "start-page" }),
+      }),
+    ]);
+    // W7: a website is no Home here.
+    expect(of(W7)).toEqual([]);
+    // W8: the pinned board's edge MOVED into the detail slot (one edge).
+    expect(of(W8)).toEqual([
+      expect.objectContaining({ to_type: "view", to_id: V8 }),
+    ]);
+    expect(
+      (
+        await q(
+          `SELECT count(*)::int AS n FROM links WHERE from_id = $1 AND to_id = $2`,
+          [W8, V8]
+        )
+      )[0].n
+    ).toBe(1);
+
     // Every per-scope home binding is revoked (kept); the kind-wide row stays.
     expect(await liveBindings()).toEqual([
       { subject_kind: "workspace", subject_id: null },
     ]);
     expect(
       (await q(`SELECT count(*)::int AS n FROM renderer_bindings`))[0].n
-    ).toBe(6);
+    ).toBe(9);
 
     // ONE event per scope that had a binding, naming what it kept and dropped.
     const ev = await events();
-    expect(ev.map((e) => e.subject_id)).toEqual([W1, W2, W3, P1].sort());
+    expect(ev.map((e) => e.subject_id)).toEqual(
+      [W1, W2, W3, P1, W5, W6, W7].sort()
+    );
     const w2 = ev.find((e) => e.subject_id === W2)!;
     expect(w2.data.kept).toMatchObject({
       type: "view",
@@ -292,9 +395,9 @@ describe("h3.surfaces.scope-home: every Home into its one store", () => {
       "h3.surfaces.scope-home": { anchorsKept: 2 },
     });
     expect(await homes()).toEqual(all);
-    expect(await events()).toHaveLength(4);
+    expect(await events()).toHaveLength(7);
     expect(
       (await q(`SELECT count(*)::int AS n FROM cell_instances`))[0].n
-    ).toBe(2);
+    ).toBe(3);
   });
 });

@@ -84,12 +84,19 @@ import { surfacesRouter } from "../routers/surfaces.js";
 import { profilesRouter } from "../routers/profiles.js";
 import { workspacesRouter } from "../routers/workspaces.js";
 import { setProfileRenderer } from "./profiles/set-profile-renderer.js";
+import { applyWorkspaceStartPage } from "./workspace-start-page.js";
 
 const ALICE = randomUUID();
 const W = randomUUID(); // Alice's space
 const PB = randomUUID(); // a playbook in W
 const BOARD = randomUUID(); // a bento in W: the start page
 const OTHER = randomUUID(); // another bento in W
+const PINNED = randomUUID(); // a board pinned on W (attached, no slot)
+const ELSEWHERE = randomUUID(); // a bento in another space
+const W_OTHER = randomUUID(); // a space Alice is not in
+const P = randomUUID(); // a project in W
+const AGENT = randomUUID(); // Alice's agent (attribution only)
+const BOB = randomUUID(); // owns the other space
 const LOOK = randomUUID(); // a cell instance in W: the playbook's own page
 
 const PLAYBOOK_CELL = "cell:acme:playbook-page";
@@ -190,6 +197,22 @@ beforeAll(async () => {
   await q(
     `insert into widget_definitions (type_key, name, renderer_type, content_kind, is_active) values ($1,'Space cockpit','frame','entity-detail',true)`,
     [HOME_CELL]
+  );
+  await q(
+    `insert into users (id, email, name, user_type) values ($1, 'bob@x.test', 'Bob', 'human')`,
+    [BOB]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Other',$2,'{}'::jsonb)`,
+    [W_OTHER, BOB]
+  );
+  await q(
+    `insert into views (id, workspace_id, user_id, name, type, category) values ($1,$2,$3,'Pinned','bento','structured'), ($4,$5,$3,'Elsewhere','bento','structured')`,
+    [PINNED, W, ALICE, ELSEWHERE, W_OTHER]
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Launch')`,
+    [P, ALICE, W]
   );
   await q(
     `insert into playbooks (id, name, created_by, goal_template, workspace_id) values ($1,'Qualify a lead',$2,'g',$3)`,
@@ -309,6 +332,97 @@ describe("a space's Home is ONE store: every door is an alias onto its detail sl
     });
     expect(res).toMatchObject({ status: "attached" });
     expect(await homeLinks()).toEqual([{ to_type: "view", to_id: BOARD }]);
+  });
+
+  it("a view start page in another space, or one that does not exist, is refused before anything is written", async () => {
+    const before = await homeLinks();
+    for (const viewId of [ELSEWHERE, randomUUID()]) {
+      await expect(
+        workspacesRouter.createCaller(ctx(ALICE)).setPrimarySurface({
+          workspaceId: W,
+          primarySurface: { kind: "view", viewId },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(await homeLinks()).toEqual(before);
+  });
+
+  it("a board already pinned on the space MOVES into the Home slot: one edge, it is the Home", async () => {
+    await surfacesRouter.createCaller(ctx(ALICE)).attach({
+      anchor: { kind: "workspace", id: W },
+      surface: { type: "view", id: PINNED },
+    });
+    const res = await surfacesRouter.createCaller(ctx(ALICE)).attach({
+      anchor: { kind: "workspace", id: W },
+      surface: { type: "view", id: PINNED },
+      slot: "detail",
+    });
+    expect(res).toMatchObject({ status: "attached" });
+    expect(await homeLinks()).toEqual([{ to_type: "view", to_id: PINNED }]);
+    const edges = (
+      await q<{ n: number }>(
+        `select count(*)::int as n from links where from_type='workspace' and from_id=$1 and to_id=$2`,
+        [W, PINNED]
+      )
+    ).rows[0]!.n;
+    expect(edges).toBe(1);
+    // Asked again, nothing changes and the door says so.
+    const again = await surfacesRouter.createCaller(ctx(ALICE)).attach({
+      anchor: { kind: "workspace", id: W },
+      surface: { type: "view", id: PINNED },
+      slot: "detail",
+    });
+    expect(again).toMatchObject({ status: "exists" });
+  });
+
+  it("an approved agent's start page (the executor's call) lands in the slot, stamped as the agent's act", async () => {
+    await applyWorkspaceStartPage({
+      workspaceId: W,
+      primarySurface: { kind: "cell", cellKey: HOME_CELL },
+      userId: ALICE,
+      agentUserId: AGENT,
+      sourceProposalId: randomUUID(),
+    });
+    const rows = await homeLinks();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.to_type).toBe("cell_instance");
+    const [made] = (
+      await q<{ created_by_kind: string; trust_level: string }>(
+        `select created_by_kind, trust_level from cell_instances where id::text=$1`,
+        [rows[0]!.to_id]
+      )
+    ).rows;
+    expect(made).toEqual({
+      created_by_kind: "agent",
+      trust_level: "generated",
+    });
+    expect(await homeBindings()).toBe(0);
+  });
+
+  it("a project's Home through setProfileRenderer lands in the project's detail slot, never a binding", async () => {
+    await setProfileRenderer({
+      userId: ALICE,
+      workspaceId: W,
+      profileSlug: "project",
+      subjectId: P,
+      slot: "detail",
+      ref: { kind: "view", viewId: OTHER },
+      scope: "workspace",
+    });
+    const rows = (
+      await q<{ to_type: string; to_id: string }>(
+        `select to_type, to_id from links where from_type='project' and from_id=$1 and link_type='attaches' and metadata->>'slot'='detail'`,
+        [P]
+      )
+    ).rows;
+    expect(rows).toEqual([{ to_type: "view", to_id: OTHER }]);
+    const bindings = (
+      await q<{ n: number }>(
+        `select count(*)::int as n from renderer_bindings where subject_kind='project' and subject_id=$1 and revoked_at is null`,
+        [P]
+      )
+    ).rows[0]!.n;
+    expect(bindings).toBe(0);
   });
 
   it("cleared (no Home), the host's fallback is back and the mirror is null", async () => {

@@ -897,6 +897,7 @@ export function registerWorkspaceExecutors(): void {
           workspaceId: targetWorkspaceId,
           primarySurface: parsedSurface.data,
           userId,
+          agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
         });
 

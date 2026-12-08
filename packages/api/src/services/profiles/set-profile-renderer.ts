@@ -191,6 +191,12 @@ export interface SetProfileRendererInput {
   /** Set when a proposal approval materialized this write — kept as lineage. */
   sourceProposalId?: string | null;
   /**
+   * The agent that acted, when one did. Read only by a HOME write (the one
+   * Home store stamps the agent on what it makes: a cell instance is then
+   * `generated`, as the surface door stamps it).
+   */
+  agentUserId?: string | null;
+  /**
    * WHICH HOST renders the binding (0299). Omitted = `app`, the in-app
    * surface every caller meant before 0299. An `mcp-app` binding lives ONLY in
    * `renderer_bindings`: the legacy stores are in-app stores that know no
@@ -226,6 +232,7 @@ async function writeHomeThroughOneDoor(input: {
   ref: RendererRef | null;
   userId: string;
   sourceProposalId: string | null;
+  agentUserId: string | null;
 }): Promise<void> {
   const { ref } = input;
   const r = ref as (RendererRef & Record<string, unknown>) | null;
@@ -260,6 +267,7 @@ async function writeHomeThroughOneDoor(input: {
       choice,
       userId: input.userId,
       workspaceId: input.anchor.kind === "workspace" ? input.anchor.id : null,
+      agentUserId: input.agentUserId,
       proposalId: input.sourceProposalId,
     });
   } catch (err) {
@@ -365,6 +373,7 @@ export async function setProfileRenderer(
       ref,
       userId,
       sourceProposalId,
+      agentUserId: input.agentUserId ?? null,
     });
     return;
   }

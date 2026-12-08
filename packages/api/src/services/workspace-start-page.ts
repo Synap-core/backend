@@ -68,6 +68,8 @@ export async function applyWorkspaceStartPage(input: {
   workspaceId: string;
   primarySurface: WorkspacePrimarySurface | null;
   userId: string;
+  /** The agent that acted, when one did: the Home is stamped as its act. */
+  agentUserId?: string | null;
   sourceProposalId?: string | null;
 }): Promise<void> {
   const { workspaceId, primarySurface, userId } = input;
@@ -76,6 +78,7 @@ export async function applyWorkspaceStartPage(input: {
     choice: homeChoiceOfStartPage(primarySurface),
     userId,
     workspaceId,
+    agentUserId: input.agentUserId ?? null,
     proposalId: input.sourceProposalId ?? null,
   });
   const db = await getDb();

@@ -60,7 +60,7 @@ export const en = {
   "home.undrawable.title":
     "{kind, select, project {This project’s Home can’t be shown here} other {This space’s Home can’t be shown here}}",
   "home.undrawable":
-    "Its Home is a screen made for the desktop app. Choose a Home that works here, or open it in the desktop app.",
+    "Its Home is a screen this pod can’t show here: it isn’t installed here, or it was made for another app. Choose a Home that works here.",
   "home.undrawable.choose": "Choose another Home",
   "home.failedRead": "The Home couldn’t be read.",
   "home.open": "Open {title}",
@@ -114,7 +114,7 @@ export const fr: Catalog<typeof en> = {
   "home.undrawable.title":
     "{kind, select, project {L’accueil de ce projet ne peut pas être affiché ici} other {L’accueil de cet espace ne peut pas être affiché ici}}",
   "home.undrawable":
-    "Son accueil est un écran conçu pour l’application de bureau. Choisissez un accueil qui fonctionne ici, ou ouvrez-le dans l’application de bureau.",
+    "Son accueil est un écran que ce pod ne peut pas afficher ici : il n’y est pas installé, ou il a été conçu pour une autre application. Choisissez un accueil qui fonctionne ici.",
   "home.undrawable.choose": "Choisir un autre accueil",
   "home.failedRead": "L’accueil n’a pas pu être lu.",
   "home.open": "Ouvrir {title}",
