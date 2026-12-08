@@ -27868,7 +27868,7 @@ export type ExecuteCapabilityResult = {
  * A need is a SEAT a provider fills: "code host", "deploy target",
  * "payments". It is a named group of capability intents (the routing axis
  * over verbs), coarser than an intent on purpose: Stripe, Shopify, PostHog
- * and github-read all provide `[list_records, fetch_record]`, so an intent
+ * and GitHub all provide `[list_records, fetch_record]`, so an intent
  * cannot tell payments from analytics from a code host. A capability pack
  * DECLARES which needs it fills (`fills`); a space BINDS each need once, to
  * one provider, shared by its members (`installation_bindings` rows with no
@@ -29718,6 +29718,70 @@ export type PreApprovalEligibility = {
 	eligible: false;
 	reason: PreApprovalIneligibleReason;
 };
+/**
+ * The unified gov-config settings payload — the ONE door for AI/cron/human to
+ * propose a change to `governance_rules` / `governance_ceilings` /
+ * `config_settings`. Sensitivity is enforced at the GATE (a loosening change
+ * always proposes — see `isLooseningSettingsChange` in permission-check.ts);
+ * on approval the change is applied here, dispatched on `store` + `op`.
+ */
+export interface SettingsUpdateProposalData {
+	store: "config_settings" | "governance_ceilings" | "governance_rules";
+	op: "revoke" | "set";
+	principalKind?: "agent" | "any";
+	agentUserId?: string | null;
+	scopeKind?: "pod" | "workspace";
+	workspaceId?: string | null;
+	targetKind?: "action" | "capability" | "profile";
+	targetPattern?: string;
+	targetProfile?: string | null;
+	verdict?: "auto" | "propose";
+	/** Any `governance_ceilings` axis (the caps fold, W1c). */
+	axis?: GovernanceCeilingAxis;
+	/** A ceiling for ONE thing (e.g. `{ type: "automation", id }`); omit = every one. */
+	subject?: {
+		id: string;
+		type: string;
+	} | null;
+	limitValue?: number;
+	configScopeKind?: ConfigScopeKind;
+	scopeRef?: string | null;
+	capabilityId?: string | null;
+	text?: string;
+	posture?: "auto" | "propose";
+	/**
+	 * A pod setting the governance reads, versioned: a number
+	 * (`POD_NUMBER_SETTINGS`) or one of a choice's options
+	 * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
+	 */
+	podSetting?: {
+		key: PodNumberSettingKey;
+		value: number;
+	} | {
+		key: PodChoiceSettingKey;
+		value: string;
+	};
+	targetId?: string;
+	agentName?: string | null;
+	currentLimit?: number;
+	pendingCount?: number;
+	nextRungFromProposalId?: string;
+	fromCleanupPack?: CleanupPackRuleLineage;
+}
+/** Which cleanup pack item asked for a rule (`SettingsUpdateProposalData.fromCleanupPack`). */
+export interface CleanupPackRuleLineage {
+	packId: string;
+	itemRef: string;
+	/** `analysis` = an agent's analysis found it; `scan` = the hygiene cron. */
+	origin: "analysis" | "scan";
+	/** The agent that filed the pack, when one did. */
+	filedByAgentUserId: string | null;
+}
+export interface ApplyGovConfigChangeResult {
+	rows: number;
+	ids: string[];
+	subject: SettingsUpdateProposalData["store"];
+}
 type GovernanceRuleDraft$1 = ReturnType<typeof nextRungRuleDraft>;
 export interface NextRungProjection {
 	proposalId: string;
@@ -29817,60 +29881,6 @@ export interface PlatformFloor {
 	actions: readonly string[];
 	note?: string;
 	switchedBy?: FloorClassPattern;
-}
-/**
- * The unified gov-config settings payload — the ONE door for AI/cron/human to
- * propose a change to `governance_rules` / `governance_ceilings` /
- * `config_settings`. Sensitivity is enforced at the GATE (a loosening change
- * always proposes — see `isLooseningSettingsChange` in permission-check.ts);
- * on approval the change is applied here, dispatched on `store` + `op`.
- */
-export interface SettingsUpdateProposalData {
-	store: "config_settings" | "governance_ceilings" | "governance_rules";
-	op: "revoke" | "set";
-	principalKind?: "agent" | "any";
-	agentUserId?: string | null;
-	scopeKind?: "pod" | "workspace";
-	workspaceId?: string | null;
-	targetKind?: "action" | "capability" | "profile";
-	targetPattern?: string;
-	targetProfile?: string | null;
-	verdict?: "auto" | "propose";
-	/** Any `governance_ceilings` axis (the caps fold, W1c). */
-	axis?: GovernanceCeilingAxis;
-	/** A ceiling for ONE thing (e.g. `{ type: "automation", id }`); omit = every one. */
-	subject?: {
-		id: string;
-		type: string;
-	} | null;
-	limitValue?: number;
-	configScopeKind?: ConfigScopeKind;
-	scopeRef?: string | null;
-	capabilityId?: string | null;
-	text?: string;
-	posture?: "auto" | "propose";
-	/**
-	 * A pod setting the governance reads, versioned: a number
-	 * (`POD_NUMBER_SETTINGS`) or one of a choice's options
-	 * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
-	 */
-	podSetting?: {
-		key: PodNumberSettingKey;
-		value: number;
-	} | {
-		key: PodChoiceSettingKey;
-		value: string;
-	};
-	targetId?: string;
-	agentName?: string | null;
-	currentLimit?: number;
-	pendingCount?: number;
-	nextRungFromProposalId?: string;
-}
-export interface ApplyGovConfigChangeResult {
-	rows: number;
-	ids: string[];
-	subject: SettingsUpdateProposalData["store"];
 }
 /** Where a kept version stands. Derived on read, never stored. */
 export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
@@ -32364,25 +32374,6 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
-/**
- * `projects.adminList` — every project on the pod, as a CARD reads it
- * (founder, 6 Dec 2026, decision 8ec6b558: pod admin's "app store" grid of
- * Projects; each card shows what the project is and what it is linked to).
- *
- * `projects.list` returns only the caller's own projects; this is the pod-wide
- * twin for a pod admin (checked by `podAdminProcedure`), with no membership
- * floor. tRPC only: the Hub has no admin twin for projects (its admin reads
- * are pod-admin pages, which speak tRPC).
- *
- * Three independent queries, run together, whatever the number of projects
- * (read-performance: no N+1, no whole JSONB in a list):
- *   1. the projects with their main goal's name (a left join on the
- *      `main_goal_id` pointer, uuid to uuid);
- *   2. goal counts per project, grouped: total, and open = LIVE
- *      (`LIVE_PROJECT_TRACK_STATUSES`, the one live set);
- *   3. the spaces each project USES (`project --uses--> workspace` links,
- *      the one project↔space usage edge), oldest link first, as `get` does.
- */
 export interface AdminProjectRef {
 	id: string;
 	name: string;
@@ -61285,6 +61276,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: ProjectAutomation[];
 			};
 		}>;
+		cards: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminProjectCard[];
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				colorSlot?: number | null | undefined;
@@ -65043,7 +65039,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				error?: string;
+				errorClass?: string;
 				executionTimeMs: number;
+				held?: unknown;
+				providerRef?: string;
 				result?: unknown;
 				success: boolean;
 			} | {
@@ -71135,6 +71134,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					role: string;
 				}[];
 			}[];
+		}>;
+		overview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminSpaceOverview[];
 		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

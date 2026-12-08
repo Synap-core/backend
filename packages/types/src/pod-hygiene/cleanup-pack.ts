@@ -147,9 +147,12 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   merge_playbooks: true,
   // `relations.delete` of exactly the relation the item created.
   add_link: true,
-  retire_agent: false,
-  widen_auto_approve: false,
-  propose_reaction: false,
+  // Undo: resume the agent (`agentUsers.setPaused`).
+  retire_agent: true,
+  // Undo: withdraw the rule request it filed, or revoke the rule it led to.
+  widen_auto_approve: true,
+  // Undo: re-link with the reactions the link had before.
+  propose_reaction: true,
 };
 
 // ── v3: params, origin, analysis ─────────────────────────────────────────────
@@ -178,7 +181,10 @@ export interface CleanupActionParams {
   add_link: { relationType: string; targetId: string; targetName: string };
   retire_agent: Record<string, never>;
   widen_auto_approve: { rule: CleanupWidenRule };
-  /** A reaction declared on the pair `profileRelationId` (`profile_relations`). */
+  /**
+   * A reaction declared on the pair `profileRelationId` (`profile_relations`,
+   * whose key is the triple): `<sourceKindId>><targetKindId>><relationDefId>`.
+   */
   propose_reaction: {
     profileRelationId: string;
     reaction: RelationReactionDeclaration;

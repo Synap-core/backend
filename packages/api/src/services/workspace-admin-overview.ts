@@ -42,6 +42,9 @@ import {
   workspaces,
   type WorkspaceSourceRole,
 } from "@synap/database";
+import { userVisibleWhere } from "../utils/user-visible-where.js";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
+import { visibleProjectsWhere } from "./projects/admin-list.js";
 import {
   readVisualIdentity,
   type VisualIdentity,
@@ -88,7 +91,20 @@ export interface AdminSpaceOverview {
   feeds: string[];
 }
 
-export async function readAdminSpaceOverview(): Promise<AdminSpaceOverview[]> {
+/**
+ * The cards. With no viewer: every space (pod admin, `adminOverview`). With a
+ * `viewer` (`workspaces.overview`, a pod member's grid, decision 8ec6b558):
+ * only the spaces they may see (`userVisibleWhere`, the floor of
+ * `workspaces.list`), entity counts of the entities they may read there
+ * (`entityReadVisibleWhere`), the linked projects they may see
+ * (`visibleProjectsWhere`) and source edges between visible spaces only.
+ */
+export async function readAdminSpaceOverview(viewer?: {
+  userId: string;
+}): Promise<AdminSpaceOverview[]> {
+  const visibleSpace = viewer
+    ? userVisibleWhere(workspaces.id, viewer.userId)
+    : undefined;
   const [spaces, memberRows, entityRows, useRows] = await Promise.all([
     db
       .select({
@@ -107,6 +123,7 @@ export async function readAdminSpaceOverview(): Promise<AdminSpaceOverview[]> {
         defaultSources: drizzleSql<unknown>`${workspaces.settings} -> 'defaultSources'`,
       })
       .from(workspaces)
+      .where(visibleSpace)
       .orderBy(desc(workspaces.createdAt)),
     db
       .select({
@@ -114,6 +131,11 @@ export async function readAdminSpaceOverview(): Promise<AdminSpaceOverview[]> {
         count: drizzleSql<number>`count(*)::int`,
       })
       .from(workspaceMembers)
+      .where(
+        viewer
+          ? userVisibleWhere(workspaceMembers.workspaceId, viewer.userId)
+          : undefined
+      )
       .groupBy(workspaceMembers.workspaceId),
     db
       .select({
@@ -123,7 +145,13 @@ export async function readAdminSpaceOverview(): Promise<AdminSpaceOverview[]> {
         lastActivityAt: max(entities.updatedAt),
       })
       .from(entities)
-      .where(and(isNull(entities.deletedAt), listableEntityWhere()))
+      .where(
+        and(
+          isNull(entities.deletedAt),
+          listableEntityWhere(),
+          viewer ? entityReadVisibleWhere(viewer.userId) : undefined
+        )
+      )
       .groupBy(entities.workspaceId),
     db
       .select({
@@ -140,7 +168,8 @@ export async function readAdminSpaceOverview(): Promise<AdminSpaceOverview[]> {
         and(
           eq(links.fromType, "project"),
           eq(links.toType, "workspace"),
-          eq(links.linkType, "uses")
+          eq(links.linkType, "uses"),
+          viewer ? visibleProjectsWhere(viewer.userId) : undefined
         )
       )
       .orderBy(asc(links.createdAt), asc(links.id)),
@@ -167,9 +196,12 @@ export async function readAdminSpaceOverview(): Promise<AdminSpaceOverview[]> {
 
   const readsFrom = new Map<string, string[]>();
   const feeds = new Map<string, string[]>();
+  // A viewer's edges stay between spaces they may see: a provider id they
+  // may not see is never named on their card.
+  const shown = new Set(spaces.map((s) => s.id));
   for (const space of spaces) {
     const providers = readDefaultSourceIds(space.defaultSources).filter(
-      (id) => id !== space.id
+      (id) => id !== space.id && (!viewer || shown.has(id))
     );
     readsFrom.set(space.id, providers);
     for (const provider of providers) {

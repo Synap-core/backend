@@ -7,9 +7,10 @@
  * linked to (the spaces it uses, each a door). A card opens the project's own
  * page, `/projects/[id]` (its map). Shaping in `_lib/projects-grid-model.ts`.
  *
- * Data source: `projects.adminList` (podAdmin only; `projects.list` returns
- * only the caller's own). A project is made and edited in the app: this page
- * reads.
+ * Data source: `projects.adminList` for a pod admin (every project), and
+ * for a member `projects.cards`, the same cards floored on them (Lane M);
+ * their card opens `/open/project/<id>`. A project is made and edited in the
+ * app: this page reads.
  */
 
 import { Suspense, useEffect, useMemo } from "react";
@@ -20,7 +21,13 @@ import {
 } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
-import { navHref, navLabel } from "../../../lib/console-nav";
+import {
+  navHref,
+  navLabel,
+  objectHrefFor,
+  type NavAudience,
+} from "../../../lib/console-nav";
+import { useConsoleRole } from "../components/side-nav-role";
 import { formatDate } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
@@ -57,9 +64,18 @@ export default function ProjectsPage() {
 function ProjectsInner() {
   const t = useT(PROJECTS_GRID_CATALOGS);
   const params = useSearchParams();
-  const query = trpc.projects.adminList.useQuery(undefined, {
+  // A pod admin reads every project; a member the cards floored on them.
+  const role: NavAudience = useConsoleRole();
+  const isAdmin = role === "admin";
+  const adminQuery = trpc.projects.adminList.useQuery(undefined, {
     staleTime: 30_000,
+    enabled: isAdmin,
   });
+  const memberQuery = trpc.projects.cards.useQuery(undefined, {
+    staleTime: 30_000,
+    enabled: !isAdmin,
+  });
+  const query = isAdmin ? adminQuery : memberQuery;
   useFocusRow({ ready: !query.isLoading });
   useEffect(() => {
     if (query.isError) redirectToLoginIfUnauthorized(query.error);
@@ -109,7 +125,7 @@ function ProjectsInner() {
       ) : (
         <div className={GALLERY_GRID}>
           {shown.map((p) => (
-            <ProjectCard key={p.id} project={p} />
+            <ProjectCard key={p.id} project={p} role={role} />
           ))}
         </div>
       )}
@@ -117,7 +133,13 @@ function ProjectsInner() {
   );
 }
 
-function ProjectCard({ project: p }: { project: ProjectCardLike }) {
+function ProjectCard({
+  project: p,
+  role,
+}: {
+  project: ProjectCardLike;
+  role: NavAudience;
+}) {
   const t = useT(PROJECTS_GRID_CATALOGS);
   const progress = goalProgress(p);
   const color = identityColor({ id: p.id, colorSlot: p.colorSlot });
@@ -129,7 +151,12 @@ function ProjectCard({ project: p }: { project: ProjectCardLike }) {
   return (
     <PlaceCard
       rowId={p.id}
-      href={`/projects/${encodeURIComponent(p.id)}`}
+      href={objectHrefFor(
+        role,
+        `/projects/${encodeURIComponent(p.id)}`,
+        "project",
+        p.id
+      )}
       mark={
         <IdentityMark
           place={{
@@ -160,7 +187,12 @@ function ProjectCard({ project: p }: { project: ProjectCardLike }) {
       stats={stats}
       links={p.usedWorkspaces.map((w) => ({
         key: w.id,
-        href: `${navHref("spaces")}/${encodeURIComponent(w.id)}`,
+        href: objectHrefFor(
+          role,
+          `${navHref("spaces")}/${encodeURIComponent(w.id)}`,
+          "workspace",
+          w.id
+        ),
         label: w.name,
       }))}
       linksEmpty={t("links.none")}

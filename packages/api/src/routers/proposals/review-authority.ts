@@ -25,6 +25,7 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { isAgentCaller } from "../../services/library/agent-door.js";
 import {
   makesCellLive,
@@ -116,8 +117,25 @@ export function reviewAuthorityRequirement(
   policy: ProposalApprovalPolicy,
   proposal?: { targetType?: string | null; proposalType?: string | null }
 ): string {
-  if (proposal && proposalMakesCellLive(proposal)) return "admin";
+  if (
+    proposal &&
+    (proposalMakesCellLive(proposal) || proposalInstallsPackage(proposal))
+  ) {
+    return "admin";
+  }
   return policy === "any_editor" ? "editor" : "admin";
+}
+
+/**
+ * Does approving this proposal install a marketplace package (the install
+ * rung of the ladder)? Only `capability.install`: the request a member's
+ * install becomes (`personInstallsDirectly`, marketplace-install.ts) and an
+ * agent's install.
+ */
+export function proposalInstallsPackage(proposal: {
+  proposalType?: string | null;
+}): boolean {
+  return proposal.proposalType === "capability.install";
 }
 
 /**
@@ -344,6 +362,24 @@ export function computeCanReviewApprovalFromFacts(args: {
         : { allowed: false, reason: "not-authorized" };
     }
     return roleMakesCellLive(facts.memberRole)
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
+  }
+
+  // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
+  // installing a package is decided by a pod admin (pod-wide) or an owner or
+  // admin of its space, exactly who installs directly
+  // (`personInstallsDirectly`), whoever proposed it. Without it the owner
+  // rung below admitted the member who asked (or who owns the asking agent),
+  // so the request approved itself. Both purposes, like the cell rung (one
+  // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  if (proposalInstallsPackage(proposal)) {
+    if (!proposal.workspaceId) {
+      return facts.viewerIsPodAdmin
+        ? { allowed: true, reason: "admin" }
+        : { allowed: false, reason: "not-authorized" };
+    }
+    return isSpaceManageRole(facts.memberRole)
       ? { allowed: true, reason: "admin" }
       : { allowed: false, reason: "not-authorized" };
   }

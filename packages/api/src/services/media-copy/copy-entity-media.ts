@@ -11,16 +11,16 @@
  *
  *   plan   → `planMediaCopy` (declared media property + `media-urls`, minus
  *            what is already copied or given up on)
- *   fetch  → `fetchExternalImage` (SSRF guard, streamed byte cap, magic bytes)
- *            — unless the same person's Library already copied that URL
- *            (`library-handoff.ts`): then the bytes come from that copy's
- *            blob, re-stored as this entity's own document (no fetch; the
- *            CDN link has usually expired by Build time)
- *   store  → `storeDocumentFromBuffer` — the STORE-ONLY half of the upload
- *            door: blob + `documents` row + immutable v1, and NO entity. The
- *            governed `createGovernedFileEntityFromBuffer` would mint a second
- *            (`file`) entity per image, which is exactly what a copy is not:
- *            the image belongs to THIS entity, recorded on its systemData.
+ *   bytes  → THE byte layer of the one door for outside media
+ *            (`acquireMediaBytes`, `as: copy`): guarded fetch, the one sniff
+ *            rule, THE per-type table's bounds, a `documents` row stored by
+ *            the pod (`system`) and marked as this entity's copy, and NO
+ *            entity: a governed `file` would be a second entity per image,
+ *            which is exactly what a copy is not (the image belongs to THIS
+ *            entity, recorded on its systemData). The bytes come from the
+ *            same person's Library copy of that URL when it has one
+ *            (`library-handoff.ts`: no fetch, the CDN link has usually
+ *            expired by Build time), re-stored as this entity's own document.
  *   record → `systemData.media[]` (EntityMediaCopy, deduped by sourceUrl) and
  *            `systemData.mediaCopyFailures[]`, written under a row lock with
  *            `jsonb_set` on those two keys only — every other key is kept.
@@ -63,16 +63,15 @@ import {
   type EntityMediaCopy,
   type ProfilePresentation,
 } from "@synap-core/types/presentation";
-import { storeDocumentFromBuffer } from "../../routers/file-upload.js";
 import { emitHubRealtimeEvent } from "../../utils/domain-event-bridge.js";
-import { fetchExternalImage, type ImageFetchResult } from "./fetch-image.js";
+import type { ImageFetchResult } from "./fetch-image.js";
+import { acquireMediaBytes, type AcquireDeps } from "./acquire-media-bytes.js";
+import { filenameFor, MEDIA_COPY_UPLOAD_KIND } from "./media-copy-documents.js";
 import { liveDocumentIds } from "./live-documents.js";
-import { isStorageUnconfigured } from "./storage-unavailable.js";
-import type { CopiedImageMime } from "./image-sniff.js";
-import type { CopiedVideoMime } from "./video-sniff.js";
 import { imageFromLibraryCopy } from "./library-handoff.js";
 import {
   collectMediaSourceUrls,
+  copyFailureReason,
   mergeMediaSystemData,
   planMediaCopy,
   transientRetryDelaySeconds,
@@ -93,7 +92,8 @@ export interface EntityMediaCopyResult {
 }
 
 export interface CopyEntityMediaDeps {
-  fetchImage?: (url: string) => Promise<ImageFetchResult>;
+  /** The byte layer's seams (fetch, storage); default: the real doors. */
+  acquire?: AcquireDeps;
   /**
    * The same person's Library copy of a URL (the hand-off), consulted BEFORE
    * fetching; `null` = none, fetch as usual (default: `imageFromLibraryCopy`).
@@ -101,8 +101,7 @@ export interface CopyEntityMediaDeps {
   fromLibrary?: (
     userId: string,
     sourceUrl: string
-  ) => Promise<ImageFetchResult | null>;
-  store?: typeof storeDocumentFromBuffer;
+  ) => Promise<Extract<ImageFetchResult, { ok: true }> | null>;
   now?: () => Date;
   /**
    * Delete a stored document + its blobs (default: `EntityBodyService.deleteBody`).
@@ -209,12 +208,9 @@ export async function runEntityMediaCopy(
   );
   if (urls.length === 0 && !stale) return skipped;
 
-  const fetchImage = deps.fetchImage ?? ((u: string) => fetchExternalImage(u));
   const fromLibrary =
     deps.fromLibrary ??
     ((userId: string, u: string) => imageFromLibraryCopy(userId, u));
-  // PR 3 removes this copy: the cover copy fetches and stores through acquireMediaBytes.
-  const store = deps.store ?? storeDocumentFromBuffer;
   const now = deps.now ?? (() => new Date());
 
   if (urls.length > 0 && now().getTime() < storageUnavailableUntil) {
@@ -230,58 +226,75 @@ export async function runEntityMediaCopy(
   for (const sourceUrl of urls) {
     // The Library may already hold these bytes (copied while the CDN link
     // still worked): re-store them as this entity's own copy, no fetch.
-    const got =
-      (await fromLibrary(row.userId, sourceUrl)) ??
-      (await fetchImage(sourceUrl));
+    const held = await fromLibrary(row.userId, sourceUrl);
+    const got = await acquireMediaBytes(
+      {
+        source: held
+          ? {
+              bytes: held.bytes,
+              mime: held.mime,
+              name: filenameFor(sourceUrl, held.mime),
+              kind: "image",
+            }
+          : { url: sourceUrl, kind: "image" },
+        kinds: ["image"],
+        // Entity content, read as written (http too): every hop is still
+        // refused off public addresses.
+        httpsOnly: false,
+        as: {
+          kind: "copy",
+          reuse: false,
+          ...(row.title ? { title: `${row.title} — image` } : {}),
+          // The entity's picture, not a filed document: lists leave it out.
+          metadata: () => ({
+            uploadKind: MEDIA_COPY_UPLOAD_KIND,
+            mediaCopyOf: row.id,
+          }),
+        },
+        owner: { userId: row.userId, workspaceId: row.workspaceId ?? null },
+      },
+      deps.acquire
+    );
     if (!got.ok) {
-      failed.push({ sourceUrl, reason: got.reason });
-      logger.info(
-        { entityId: row.id, sourceUrl, reason: got.reason },
-        "entity-media-copy: image not copied"
-      );
-      continue;
-    }
-    try {
-      const stored = await store({
-        userId: row.userId,
-        workspaceId: row.workspaceId ?? null,
-        buffer: got.bytes,
-        mimeType: got.mime,
-        filename: filenameFor(sourceUrl, got.mime),
-        title: row.title ? `${row.title} — image` : undefined,
-        // Nobody uploaded this: the pod copied it in the background.
-        storedBySystem: true,
-        // The entity's picture, not a filed document: lists leave it out.
-        mediaCopyOf: row.id,
-      });
-      copied.push({
-        documentId: stored.documentId,
-        mime: got.mime,
-        bytes: got.bytes.byteLength,
-        sourceUrl,
-        ...(got.width !== undefined ? { width: got.width } : {}),
-        ...(got.height !== undefined ? { height: got.height } : {}),
-        copiedAt: now().toISOString(),
-      });
-    } catch (err) {
-      if (isStorageUnconfigured(err)) {
+      if (got.reason === "store_unavailable") {
         // Not this URL's fault, and the rest would fail the same way: stop
         // downloading, and hold every run off for a while.
         failed.push({ sourceUrl, reason: "store_unavailable" });
         storageUnavailableUntil =
           now().getTime() + STORAGE_UNAVAILABLE_BACKOFF_MS;
         logger.warn(
-          { err, entityId: row.id },
+          { err: got.cause, entityId: row.id },
           "entity-media-copy: pod storage is not configured — copies paused"
         );
         break;
       }
-      failed.push({ sourceUrl, reason: "store_failed" });
-      logger.warn(
-        { err, entityId: row.id, sourceUrl },
-        "entity-media-copy: storing the image failed"
-      );
+      failed.push({
+        sourceUrl,
+        reason: copyFailureReason(got.reason, "image"),
+      });
+      if (got.reason === "store_failed") {
+        logger.warn(
+          { err: got.cause, entityId: row.id, sourceUrl },
+          "entity-media-copy: storing the image failed"
+        );
+      } else {
+        logger.info(
+          { entityId: row.id, sourceUrl, reason: got.reason },
+          "entity-media-copy: image not copied"
+        );
+      }
+      continue;
     }
+    copied.push({
+      documentId:
+        got.outcome === "stored" ? got.document.documentId : got.documentId,
+      mime: got.mime,
+      bytes: got.bytes,
+      sourceUrl,
+      ...(got.width !== undefined ? { width: got.width } : {}),
+      ...(got.height !== undefined ? { height: got.height } : {}),
+      copiedAt: now().toISOString(),
+    });
   }
 
   // A stored blob the entity does not end up holding is an orphan nobody can
@@ -450,32 +463,4 @@ async function recordMediaCopyRun(
       pruned: next.pruned,
     };
   });
-}
-
-/**
- * The extension of every type a copy can hold. `satisfies` over the two
- * inline lists: a type added to (or dropped from) either list fails the build
- * here until it is classified.
- */
-const EXT = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-  "video/mp4": "mp4",
-  "video/webm": "webm",
-} as const satisfies Record<CopiedImageMime | CopiedVideoMime, string>;
-
-/** A filename from the URL path, with the SNIFFED type's extension. */
-export function filenameFor(sourceUrl: string, mime: string): string {
-  const ext = (EXT as Record<string, string>)[mime] ?? "img";
-  let base = "image";
-  try {
-    const last = new URL(sourceUrl).pathname.split("/").filter(Boolean).pop();
-    if (last) base = decodeURIComponent(last).replace(/\.[a-z0-9]{1,5}$/i, "");
-  } catch {
-    // keep the default
-  }
-  base = base.replace(/[^\w.-]+/g, "-").slice(0, 80) || "image";
-  return `${base}.${ext}`;
 }

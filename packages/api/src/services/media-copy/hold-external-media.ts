@@ -118,7 +118,12 @@ export interface MediaPolicy {
   mimes?: readonly string[];
   /** Narrows THE per-type ceiling (`maxUploadBytesForMimeType`), never widens it. */
   maxBytes?: number;
-  /** RAISES the buffered bound of this call (default 10 MB); only a connector's attachments set it. */
+  /**
+   * RAISES the buffered bound of this call (default 10 MB): only a
+   * connector's attachments (`CONNECTOR_ATTACHMENT_POLICY`) and the PDF verbs'
+   * own engine output (`STIRLING_RESPONSE_MAX_BYTES`, the bound it had
+   * before it came through this door) set it.
+   */
   bufferedMaxBytes?: number;
   maxItems?: number;
   /**
@@ -695,11 +700,10 @@ export async function holdExternalMedia(
     }
 
     // ── links: applied on a reuse too (idempotent: one edge per triple) ──
-    // Moved here from the PDF verbs' `derived_from` edges
-    // (`services/pdf/run-pdf-verb.ts`): the same governed relations door, the
-    // same honest states. That runner still carries its own copy until it is
-    // rewired onto this door (PR 3 of the design); the channel row below moved
-    // from `connectors/ingest-inbound-attachments.ts`, which now calls here.
+    // The PDF verbs' `derived_from` edges are made here (`run-pdf-verb.ts`
+    // hands its governed relations caller as `createRelation`): the same
+    // governed relations door, the same honest states. The channel row below
+    // moved from `connectors/ingest-inbound-attachments.ts`, which calls here.
     const links: HeldMediaLink[] = [];
     for (const l of input.links?.entities ?? []) {
       try {
@@ -709,7 +713,14 @@ export async function holdExternalMedia(
             targetEntityId: l.entityId,
             type: l.relation,
             workspaceId: actor.workspaceId,
-            metadata: { origin: input.origin.kind },
+            // A capability's edge names its verb (the PDF verbs' `derived_from`
+            // edges carried `{ verb }` before they came through this door).
+            metadata: {
+              origin: input.origin.kind,
+              ...(input.origin.kind === "capability"
+                ? { verb: input.origin.verb }
+                : {}),
+            },
           },
           actor
         )) as { id?: string; status?: string; proposalId?: string };

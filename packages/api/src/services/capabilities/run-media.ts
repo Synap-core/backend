@@ -31,8 +31,8 @@
  * retry: each attempt's own timeout (30 s buffered; a streamed video 30 s to
  * its headers, 60 s idle, 30 min in all) is cut to what is left, no retry
  * starts past it, and an item reached past it is reported `failed`
- * (`timeout`), never dropped. Moving a long video hold off the run is PR 3
- * (a job), not this seam.
+ * (`timeout`), never dropped. Moving a long video hold off the run is a
+ * later PR of the design (3b, a job), not this seam.
  *
  * THE ACTOR is the identity the run executed as (`ctx.agentUserId`), never
  * the run's `provenance`: an approved `capability.run` replays as the

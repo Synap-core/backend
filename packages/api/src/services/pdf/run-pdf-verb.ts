@@ -9,12 +9,15 @@
  *      the verb cannot take → `validation`.
  *   3. The engine call (`callStirling`): the stored bytes stream from storage
  *      to the engine; the result comes back buffered (≤ 50 MB) and sniffed.
- *   4. The output, through the GOVERNED file door
- *      (`createGovernedFileEntityFromBuffer`: honest `ai_agent` provenance for
- *      an agent, created or proposed). The source is never overwritten.
- *   5. One `derived_from` edge per source (new file → source), through the
- *      governed `relations.create` caller the handler built. A proposed file
- *      has no id yet, so its links are honestly `pending`, never faked.
+ *   4+5. The output, through THE one door for outside media
+ *      (`holdExternalMedia`, bytes in hand): the governed `file` create (honest
+ *      `ai_agent` provenance for an agent, created or proposed; the same bytes
+ *      the person already holds in this space are REUSED, never a second
+ *      file), then its link step: one `derived_from` edge per source (new
+ *      file → source) through the governed `relations.create` caller the
+ *      handler built. A proposed file has no id yet, so its links are
+ *      honestly `pending`, never faked. The source is never overwritten; an
+ *      output the door does not keep is a refusal (`PDF_RESULT_NOT_KEPT`).
  *
  * `pdf.info` stops after step 3 and returns the engine's JSON: it creates
  * nothing.
@@ -29,7 +32,10 @@
  * (`outputHomeOf`), so it is readable by exactly the sources' readers. A
  * private source (no space, no home), or sources homed apart, make the output
  * owner-only. Never the caller's lens and never the person's default space:
- * either could hand a private source's contents to a whole space.
+ * either could hand a private source's contents to a whole space. The door
+ * runs in the sources' home; an owner-only output asks it for `readers:
+ * "owner-only"` (bytes stored pod-personal, file minted un-homed, no reuse)
+ * and runs in the call's space, else the default space, which cannot read it.
  *
  * NEVER the ungoverned writers (`store-entity-source-blob.ts`,
  * `uploadBufferAsFileEntity`, `createFileEntityForStoredDocument`).
@@ -45,7 +51,12 @@ import {
   getActingAgentUserId,
   isTextMediaType,
 } from "@synap/database";
-import { DOOR_SCOPES } from "../media-copy/hold-external-media.js";
+import type { HeldMediaLink } from "@synap-core/types/capability-media";
+import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
+import {
+  heldMediaFailureSentence,
+  holdExternalMedia,
+} from "../media-copy/hold-external-media.js";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
 import {
@@ -68,6 +79,7 @@ import {
   PDF_REFUSAL_CODES,
   probePdfEngine,
   refuse,
+  STIRLING_RESPONSE_MAX_BYTES,
   stirlingCallFor,
   toPdfRouteFor,
   type StirlingDeps,
@@ -106,6 +118,11 @@ export interface PdfDerivedLink {
 export interface PdfVerbResult {
   /** `created`: the file exists now. `proposed`: it lands on approval. */
   status: "created" | "proposed";
+  /**
+   * The person already held these exact bytes as a file in this space: that
+   * file is the result (`fileEntityId`), nothing new was stored.
+   */
+  reused?: true;
   fileEntityId?: string;
   proposalId?: string;
   reviewUrl?: string;
@@ -298,25 +315,68 @@ async function fileTheResult(args: {
   const filename = `${safeFileStem(title)}.${extensionOf(result.mimeType)}`;
   const agentUserId = getActingAgentUserId() ?? ctx.agentUserId ?? undefined;
 
-  const { createGovernedFileEntityFromBuffer } =
-    await import("../../routers/create-governed-file-entity.js");
-  const stored = await createGovernedFileEntityFromBuffer({
-    buffer: result.bytes,
-    mimeType: result.mimeType,
-    filename,
-    title,
-    userId: ctx.userId,
-    // The sources' home, never the caller's lens or a default space: null
-    // stores it pod-personal and mints it un-homed (owner-only).
-    workspaceId: home,
-    ...(agentUserId ? { agentUserId } : {}),
-    scopes: DOOR_SCOPES,
-    sessionId: ctx.sessionId ?? null,
-  });
+  // The space the door runs in: the sources' home. An owner-only output
+  // (`home` null) still needs one (the door's `no_workspace`), so the call's
+  // space, else the person's default space, runs it; the file is NOT readable
+  // there (`readers: "owner-only"`: stored pod-personal, minted un-homed).
+  const workspaceId =
+    home ??
+    ctx.workspaceId ??
+    (await findUserDefaultWorkspaceId(db, ctx.userId));
+  if (!workspaceId) {
+    throw refuse(
+      pdfText("pdf.refusal.no_space"),
+      "validation",
+      PDF_REFUSAL_CODES.noSpace
+    );
+  }
 
   const sourceFileIds = [...args.sourceEntityIds];
+  const report = await holdExternalMedia(
+    {
+      sources: [{ bytes: result.bytes, mime: result.mimeType, name: filename }],
+      actor: {
+        userId: ctx.userId,
+        workspaceId,
+        ...(agentUserId ? { agentUserId } : {}),
+        sessionId: ctx.sessionId ?? null,
+      },
+      origin: { kind: "capability", verb },
+      // The engine's output is buffered up to its own bound (the one it had
+      // before this door), not the door's 10 MB default.
+      policy: {
+        bufferedMaxBytes: STIRLING_RESPONSE_MAX_BYTES,
+        maxBytes: STIRLING_RESPONSE_MAX_BYTES,
+      },
+      as: {
+        kind: "file",
+        title,
+        // Readable by exactly the sources' readers (finding 3725e619).
+        ...(home ? {} : { readers: "owner-only" as const }),
+      },
+      // One edge per distinct source, new file → source.
+      links: {
+        entities: [...new Set(sourceFileIds)].map((entityId) => ({
+          entityId,
+          relation: DERIVED_FROM,
+        })),
+      },
+    },
+    // The governed relations call, made HERE so the edge's door is visible
+    // in the runner (synap-core-risky-verbs-reenter-a-governed-door).
+    { createRelation: (input) => makeEdge(input) }
+  );
+  const item = report.items[0]!;
+  if (item.status === "failed") {
+    throw refuse(
+      pdfText("pdf.refusal.not_kept", { why: heldMediaFailureSentence(item) }),
+      item.reason === "denied" ? "permission" : "provider",
+      PDF_REFUSAL_CODES.resultNotKept
+    );
+  }
+
   const base = {
-    documentId: stored.documentId,
+    documentId: item.documentId!,
     title,
     mimeType: result.mimeType,
     size: result.bytes.length,
@@ -327,52 +387,20 @@ async function fileTheResult(args: {
     ...(note ? { note } : {}),
   };
 
-  if (stored.status === "proposed") {
+  if (item.status === "proposed") {
     return {
       status: "proposed",
-      ...(stored.proposalId ? { proposalId: stored.proposalId } : {}),
-      ...(stored.reviewUrl ? { reviewUrl: stored.reviewUrl } : {}),
+      ...(item.proposalId ? { proposalId: item.proposalId } : {}),
+      ...(item.reviewUrl ? { reviewUrl: item.reviewUrl } : {}),
       ...base,
       link: "pending",
       links: [],
     };
   }
 
-  // PR 3 removes this copy: holdExternalMedia's link step makes these edges.
-  // One edge per distinct source, new file → source. Each through the governed
-  // relations door; an edge that fails is REPORTED (the file already exists and
-  // is not undone), never swallowed.
-  const links: PdfDerivedLink[] = [];
-  for (const sourceFileId of [...new Set(sourceFileIds)]) {
-    try {
-      const linked = (await makeEdge({
-        sourceEntityId: stored.fileEntityId,
-        targetEntityId: sourceFileId,
-        type: DERIVED_FROM,
-        ...(home ? { workspaceId: home } : {}),
-        metadata: { verb },
-      })) as { id?: string; status?: string; proposalId?: string };
-      if (linked.status === "proposed") {
-        links.push({
-          sourceFileId,
-          state: "proposed",
-          ...(linked.proposalId ? { proposalId: linked.proposalId } : {}),
-        });
-      } else {
-        links.push({
-          sourceFileId,
-          state: "linked",
-          ...(linked.id ? { relationId: linked.id } : {}),
-        });
-      }
-    } catch (err) {
-      links.push({
-        sourceFileId,
-        state: "failed",
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
+  // Each edge through the governed relations door; an edge that fails is
+  // REPORTED (the file already exists and is not undone), never swallowed.
+  const links = item.links.map(derivedLinkOf);
   const link =
     links.length === 0
       ? "none"
@@ -384,10 +412,38 @@ async function fileTheResult(args: {
 
   return {
     status: "created",
-    fileEntityId: stored.fileEntityId,
+    ...(item.status === "reused" ? { reused: true as const } : {}),
+    fileEntityId: item.fileEntityId!,
     ...base,
     link,
     links,
+  };
+}
+
+/**
+ * The door's account of one edge, in this verb's words: an edge made now or
+ * already there is `linked`. (`pending` is only ever on a PROPOSED file,
+ * answered above with no edge.)
+ */
+function derivedLinkOf(l: HeldMediaLink): PdfDerivedLink {
+  if (l.state === "linked" || l.state === "exists") {
+    return {
+      sourceFileId: l.target,
+      state: "linked",
+      ...(l.relationId ? { relationId: l.relationId } : {}),
+    };
+  }
+  if (l.state === "proposed") {
+    return {
+      sourceFileId: l.target,
+      state: "proposed",
+      ...(l.proposalId ? { proposalId: l.proposalId } : {}),
+    };
+  }
+  return {
+    sourceFileId: l.target,
+    state: "failed",
+    error: l.error ?? "the link was not made",
   };
 }
 

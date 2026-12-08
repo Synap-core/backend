@@ -112,6 +112,8 @@ import {
 import type { WorkspaceDefinitionInput } from "@synap/database";
 import type { Context } from "../../context.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
+import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
 import {
@@ -2248,6 +2250,25 @@ export type MarketInstallOutcome =
   | { status: "proposed"; proposalId: string; reviewUrl: string };
 
 /**
+ * Who installs directly, and whose install is a request (decision 8ec6b558).
+ * A pod admin installs anywhere; an owner or admin of the target space
+ * installs into it. Anyone else's install is filed as a `capability.install`
+ * proposal, which the install rung of the review ladder
+ * (`routers/proposals/review-authority.ts`) lets exactly these people decide:
+ * a pod admin for a pod-wide install, an owner or admin of its space for a
+ * space install. So whoever installs directly is whoever could approve the
+ * request, and a member never approves their own.
+ */
+export async function personInstallsDirectly(
+  userId: string,
+  workspaceId: string | null
+): Promise<boolean> {
+  if (await isPodAdmin(userId)) return true;
+  if (!workspaceId) return false;
+  return isSpaceManageRole(await getWorkspaceRole(userId, workspaceId));
+}
+
+/**
  * Entry point for the `market.install` builtin verb and the console's
  * `marketplace.install`. The source's trust level decides first
  * (`decideMarketInstall`):
@@ -2279,7 +2300,17 @@ export async function runMarketInstall(
   // the CP instead of dead-ending here. Official source only: an added source
   // serves nothing it did not sign.
   const actor = input.agentUserId || input.mustPropose ? "agent" : "person";
-  const decision = decideMarketInstall(await marketSourceGate(source), actor);
+  let decision = decideMarketInstall(await marketSourceGate(source), actor);
+  // A person who may not decide this install asks for it (decision 8ec6b558:
+  // a pod member's install is a request): what they could install becomes a
+  // `capability.install` proposal, decided by whom the install rung admits.
+  if (
+    decision.allow === "install" &&
+    actor === "person" &&
+    !(await personInstallsDirectly(input.userId, input.workspaceId))
+  ) {
+    decision = { allow: "propose" };
+  }
   if (decision.allow === "open_site") {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",

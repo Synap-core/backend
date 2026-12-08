@@ -439,8 +439,11 @@ describe("guard: every capability send verb passes the do-not-contact check", ()
         }
       });
     }
-    // The runner's two tiers and the skills router's own run.
-    expect(sites).toBeGreaterThanOrEqual(3);
+    // The runner's two tiers. The skills router's own run (`skills.execute`)
+    // goes through `runResolvedSkill` since the one door for outside media
+    // (PR 3): the test above checks that runner, and the router keeps its own
+    // check before its gate.
+    expect(sites).toBeGreaterThanOrEqual(2);
     expect(unchecked).toEqual([]);
   });
 });
