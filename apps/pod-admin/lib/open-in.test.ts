@@ -312,29 +312,56 @@ describe("placeExit — the device decides what a hand-off shows", () => {
       });
     });
 
+    it.each([["connectors"], ["ai-governance"]] as const)(
+      "settings/%s: the plain note",
+      (section) => {
+        const placed = placeExit(
+          openIn({ kind: "settings", section }),
+          true,
+          "member"
+        );
+        expect(placed.unavailable).toEqual({ note: PHONE_UNAVAILABLE_NOTE });
+      }
+    );
+
+    // Members and Marketplace are member pages since Lane M (read-only
+    // Members; a member's install is a request): the note links them.
     it.each([
-      ["connectors"],
-      ["ai-governance"],
-      ["pod"],
-      ["extensions"],
-    ] as const)("settings/%s: the plain note", (section) => {
+      ["pod", "/members", "Members"],
+      ["extensions", "/marketplace", "Marketplace"],
+    ] as const)(
+      "settings/%s: the note and %s, a member page",
+      (section, href, label) => {
+        const placed = placeExit(
+          openIn({ kind: "settings", section }),
+          true,
+          "member"
+        );
+        expect(placed.unavailable).toEqual({
+          note: PHONE_UNAVAILABLE_NOTE,
+          web: { href, label },
+        });
+      }
+    );
+
+    it("a space: the plain note (its console page stays admin)", () => {
       const placed = placeExit(
-        openIn({ kind: "settings", section }),
+        openIn({ kind: "object", objectKind: "workspace", id: ID }),
         true,
         "member"
       );
+      expect(placed.href).toBeNull();
       expect(placed.unavailable).toEqual({ note: PHONE_UNAVAILABLE_NOTE });
     });
 
-    it("a desktop app and a space: the plain note", () => {
-      for (const target of [
-        { kind: "app", appId: "marketplace" },
-        { kind: "object", objectKind: "workspace", id: ID },
-      ] as const) {
-        const placed = placeExit(openIn(target), true, "member");
-        expect(placed.href).toBeNull();
-        expect(placed.unavailable).toEqual({ note: PHONE_UNAVAILABLE_NOTE });
-      }
+    it("the Marketplace app: the note and the Marketplace, a member page", () => {
+      const placed = placeExit(
+        openIn({ kind: "app", appId: "marketplace" }),
+        true,
+        "member"
+      );
+      expect(placed.href).toBeNull();
+      expect(placed.unavailable?.web?.href).toBe("/marketplace");
     });
   });
 

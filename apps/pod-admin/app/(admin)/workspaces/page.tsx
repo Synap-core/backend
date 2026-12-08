@@ -51,7 +51,13 @@ import { trpc } from "../../../lib/trpc";
 import { spaceTabHref } from "./[id]/_lib/space-tabs";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
-import { navHref, navLabel } from "../../../lib/console-nav";
+import {
+  navHref,
+  navLabel,
+  objectHrefFor,
+  type NavAudience,
+} from "../../../lib/console-nav";
+import { useConsoleRole } from "../components/side-nav-role";
 import { useFocusRow } from "../components/use-focus-row";
 import {
   ResourceRowEmpty,
@@ -101,9 +107,18 @@ function WorkspacesInner() {
   const createDisclosure = useDisclosure();
   const filter = spaceFilterOf(useSearchParams().get("show"));
 
-  const query = trpc.workspaces.adminOverview.useQuery(undefined, {
+  // A pod admin reads every space; a member reads the same cards floored on
+  // them (`workspaces.overview`, Lane M). Only one of the two is asked.
+  const isAdmin = useConsoleRole() === "admin";
+  const adminQuery = trpc.workspaces.adminOverview.useQuery(undefined, {
     staleTime: 30_000,
+    enabled: isAdmin,
   });
+  const memberQuery = trpc.workspaces.overview.useQuery(undefined, {
+    staleTime: 30_000,
+    enabled: !isAdmin,
+  });
+  const query = isAdmin ? adminQuery : memberQuery;
 
   // Receives `?focus=<id>` from the search palette; cards carry `data-row-id`.
   useFocusRow({ ready: !query.isLoading });
@@ -148,16 +163,18 @@ function WorkspacesInner() {
                 })}
               </span>
             )}
-            <Button
-              color="primary"
-              variant="solid"
-              radius="md"
-              size="sm"
-              startContent={<Plus className="h-3.5 w-3.5" />}
-              onPress={createDisclosure.onOpen}
-            >
-              {t("action.create")}
-            </Button>
+            {isAdmin && (
+              <Button
+                color="primary"
+                variant="solid"
+                radius="md"
+                size="sm"
+                startContent={<Plus className="h-3.5 w-3.5" />}
+                onPress={createDisclosure.onOpen}
+              >
+                {t("action.create")}
+              </Button>
+            )}
           </>
         }
       />
@@ -195,15 +212,22 @@ function WorkspacesInner() {
       ) : (
         <div className={GALLERY_GRID}>
           {shown.map((space) => (
-            <SpaceCard key={space.id} space={space} byId={byId} />
+            <SpaceCard
+              key={space.id}
+              space={space}
+              byId={byId}
+              role={isAdmin ? "admin" : "member"}
+            />
           ))}
         </div>
       )}
 
-      <CreateWorkspaceModal
-        isOpen={createDisclosure.isOpen}
-        onClose={createDisclosure.onClose}
-      />
+      {isAdmin && (
+        <CreateWorkspaceModal
+          isOpen={createDisclosure.isOpen}
+          onClose={createDisclosure.onClose}
+        />
+      )}
     </PageShell>
   );
 }
@@ -213,19 +237,33 @@ function WorkspacesInner() {
 function SpaceCard({
   space,
   byId,
+  role,
 }: {
   space: SpaceOverviewLike;
   byId: ReadonlyMap<string, SpaceOverviewLike>;
+  role: NavAudience;
 }) {
   const t = useT(SPACES_GRID_CATALOGS);
   const archived = isArchivedSpace(space);
   const isSystem = space.systemSlug !== null;
+  const spaceHref = (id: string) =>
+    objectHrefFor(
+      role,
+      `${navHref("spaces")}/${encodeURIComponent(id)}`,
+      "workspace",
+      id
+    );
   const links = spaceLinks(space, byId).map((l) => ({
     key: `${l.kind}:${l.id}`,
     href:
       l.kind === "project"
-        ? `/projects/${encodeURIComponent(l.id)}`
-        : `${navHref("spaces")}/${encodeURIComponent(l.id)}`,
+        ? objectHrefFor(
+            role,
+            `/projects/${encodeURIComponent(l.id)}`,
+            "project",
+            l.id
+          )
+        : spaceHref(l.id),
     label:
       l.kind === "project"
         ? l.name
@@ -237,7 +275,7 @@ function SpaceCard({
   return (
     <PlaceCard
       rowId={space.id}
-      href={`${navHref("spaces")}/${encodeURIComponent(space.id)}`}
+      href={spaceHref(space.id)}
       mark={
         <IdentityMark
           place={{
@@ -261,11 +299,15 @@ function SpaceCard({
       moreLinks={(n) => t("links.more", { n })}
       dimmed={archived}
       actions={
-        <WorkspaceRowActions
-          ws={space}
-          isSystem={isSystem}
-          archived={archived}
-        />
+        // Archive and delete are a pod admin's acts; a member's card is a
+        // door to the space, nothing more.
+        role === "admin" ? (
+          <WorkspaceRowActions
+            ws={space}
+            isSystem={isSystem}
+            archived={archived}
+          />
+        ) : undefined
       }
     />
   );
