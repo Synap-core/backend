@@ -76,7 +76,9 @@ export default function BackupSettingsPage() {
           base: r.base,
         });
       } catch (err) {
-        redirectToLoginIfUnauthorized(err);
+        redirectToLoginIfUnauthorized(
+          err as Parameters<typeof redirectToLoginIfUnauthorized>[0]
+        );
         setConfirm(null);
         setSaveError(reasonOf(err));
       }

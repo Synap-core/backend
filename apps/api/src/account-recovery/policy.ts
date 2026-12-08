@@ -19,9 +19,13 @@
 import type { CloudTrustMode } from "@synap-core/types/account-recovery";
 
 // The session marks (Cloud-only, privileged, the 15-min window) live in
-// @synap/api (account-recovery/session-marks.ts) so a tRPC door asks the same
-// rule; re-exported here so every caller of this file stays as it was.
-import type { DeviceSessionLike, KratosSessionLike } from "@synap/api";
+// @synap/api (account-recovery/session-marks.ts, subpath export
+// `@synap/api/session-marks`) so a tRPC door asks the same rule; re-exported
+// here so every caller of this file stays as it was.
+import type {
+  DeviceSessionLike,
+  KratosSessionLike,
+} from "@synap/api/session-marks";
 export {
   PRIVILEGED_SESSION_MAX_AGE_MS,
   sessionIsCloudOnly,
@@ -30,7 +34,7 @@ export {
   type DeviceSessionLike,
   type KratosAuthenticationMethod,
   type KratosSessionLike,
-} from "@synap/api";
+} from "@synap/api/session-marks";
 
 export type CredentialChangeDecision =
   | { allow: true; via: "pod_factor" | "cloud_trusted" | "first_factor" }

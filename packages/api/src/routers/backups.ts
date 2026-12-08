@@ -110,15 +110,14 @@ export const backupsRouter = router({
         return { status: "saved" as const, ...saved };
       } catch (err) {
         // Not failures: the page's next step, with the moves it must state.
-        if (
-          err instanceof PlanRefusal &&
-          (err.code === "confirm_required" || err.code === "reauth_required")
-        )
+        if (err instanceof PlanRefusal && err.code === "confirm_required")
           return {
-            status: err.code,
+            status: "confirm_required" as const,
             moves: err.moves,
             reauth: err.reauth,
           };
+        if (err instanceof PlanRefusal && err.code === "reauth_required")
+          return { status: "reauth_required" as const, moves: err.moves };
         toTrpc(err);
       }
     }),
