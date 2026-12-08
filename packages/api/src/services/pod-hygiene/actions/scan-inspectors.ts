@@ -31,6 +31,7 @@ import { sessionKindWhere } from "../../focus-sessions/session-kind.js";
 import { owedAsks } from "../../discover/loose-ends.js";
 import { findZeroRunAutomations } from "../../proposals/automation-health.js";
 import {
+  ASK_SETTLED_SESSION_STATUSES,
   ENDED_ASK_DAYS,
   KIND_MIN_AGE_DAYS,
   STALE_SESSION_DAYS,
@@ -111,13 +112,13 @@ export function createScanInspectors(now: Date): ScanInspectors {
       if (!s || s.userId !== ownerUserId) {
         return { ok: false, reason: "No such session of this person" };
       }
-      if (s.status !== "closed" && s.status !== "failed") {
-        return { ok: false, reason: "Its session has not ended" };
+      if (!ASK_SETTLED_SESSION_STATUSES.includes(s.status)) {
+        return { ok: false, reason: "Its session has not ended or gone idle" };
       }
       if (!olderThan(s.updatedAt, ENDED_ASK_DAYS)) {
         return {
           ok: false,
-          reason: `Its session ended less than ${ENDED_ASK_DAYS} days ago`,
+          reason: `Its session was active less than ${ENDED_ASK_DAYS} days ago`,
         };
       }
       const ask = owedAsks(s.expectedOutputs).find((a) => a.key === qualifier);

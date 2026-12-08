@@ -630,6 +630,101 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
     ]);
   });
 
+  /** A session of `owner` in `status`, quiet since `at`, owing one ask per key. */
+  async function sessionOwing(
+    owner: string,
+    status: string,
+    at: string,
+    keys: readonly string[]
+  ): Promise<string> {
+    const id = randomUUID();
+    const slots = keys.map((key) => ({
+      key,
+      label: `Answer ${key}`,
+      owner: "human",
+      status: "pending",
+      owedSince: "2026-08-01T00:00:00Z",
+    }));
+    await q(
+      `insert into focus_sessions (id, user_id, goal, title, status, expected_outputs, metadata, created_at, updated_at)
+       values ($1, $2, 'g', 'Brand refresh', $3, $4::jsonb, '{}'::jsonb, $5, $5)`,
+      [id, owner, status, JSON.stringify(slots), at]
+    );
+    return id;
+  }
+  const askOn = (sessionId: string, key: string) => ({
+    action: "withdraw_ask" as const,
+    subjectId: sessionId,
+    qualifier: key,
+    analysis,
+  });
+
+  it("files a withdraw_ask on a STALE session as on an ended one; a running or freshly quiet session is refused by name (Q8)", async () => {
+    const stale = await sessionOwing(A, "stale", OLD, ["logo"]);
+    const closed = await sessionOwing(A, "closed", OLD, ["logo"]);
+    const running = await sessionOwing(A, "active", OLD, ["logo"]);
+    const fresh = await sessionOwing(A, "stale", "2026-09-12T00:00:00Z", [
+      "logo",
+    ]);
+
+    const out = await proposeCleanupPack({
+      callerUserId: A,
+      agentUserId: null,
+      sessionId: null,
+      items: [
+        askOn(stale, "logo"),
+        askOn(closed, "logo"),
+        askOn(running, "logo"),
+        askOn(fresh, "logo"),
+      ],
+      now: NOW,
+    });
+
+    expect(out.status).toBe("proposed");
+    if (out.status !== "proposed") return;
+    expect(out.filed).toBe(2);
+    expect(out.refused).toEqual([
+      {
+        ref: stableItemRef("withdraw_ask", running, "logo"),
+        reason: "Its session has not ended or gone idle",
+      },
+      {
+        ref: stableItemRef("withdraw_ask", fresh, "logo"),
+        reason: "Its session was active less than 7 days ago",
+      },
+    ]);
+    const items = (await row(out.proposalId)).data.items as Array<{
+      ref: string;
+    }>;
+    expect(items.map((i) => i.ref).sort()).toEqual(
+      [
+        stableItemRef("withdraw_ask", stale, "logo"),
+        stableItemRef("withdraw_ask", closed, "logo"),
+      ].sort()
+    );
+  });
+
+  it("one filing carries a backlog: 100 asks land in ONE pack, none cut (Q8)", async () => {
+    const keys = Array.from({ length: 34 }, (_, i) => `k${i}`);
+    const sessions = await Promise.all(
+      [0, 1, 2].map(() => sessionOwing(A, "stale", OLD, keys))
+    );
+    // 102 owed; the agent door takes at most 100 candidates per call.
+    const asks = sessions
+      .flatMap((s) => keys.map((k) => askOn(s, k)))
+      .slice(0, 100);
+    const out = await proposeCleanupPack({
+      callerUserId: A,
+      agentUserId: null,
+      sessionId: null,
+      items: asks,
+      now: NOW,
+    });
+    expect(out).toMatchObject({ status: "proposed", filed: 100 });
+    if (out.status !== "proposed") return;
+    expect(out.truncated).toEqual({});
+  });
+
   it("caps like the cron's pack and counts every cut", async () => {
     const many = Array.from({ length: MAX_ITEMS_PER_ACTION + 3 }, (_, i) => {
       records.set(`e${i + 10}`, { name: `Dup ${i}`, updatedAt: OLD });
