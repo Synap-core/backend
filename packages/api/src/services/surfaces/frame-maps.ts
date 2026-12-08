@@ -158,7 +158,6 @@ export async function readEngineMap(
         name: playbooks.name,
         status: playbooks.status,
         workspaceId: playbooks.workspaceId,
-        flowAutomationId: playbooks.flowAutomationId,
       })
       .from(playbooks)
       .where(
