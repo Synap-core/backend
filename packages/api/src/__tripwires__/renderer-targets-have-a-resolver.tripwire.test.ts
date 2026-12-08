@@ -189,6 +189,12 @@ function targetFor(
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The one production constraint the attachment write's ON CONFLICT names
+  // (`idx_links_unique_edge`): a Home lands as an attachment (lane H3), and
+  // the generated DDL carries tables, not indexes.
+  await h.client!.exec(
+    `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type)`
+  );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'renderer-targets@x.test', 'Renderer targets', 'human')`,
     [USER]
