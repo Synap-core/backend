@@ -26,7 +26,11 @@ describe("the project page", () => {
   });
 
   it("opens on its Home, the project's map a tab away, focused by ?layer=", () => {
-    expect(page).toContain("<ScopeHome scope={homeScope} />");
+    // The Home is mounted on the page's scope, with the picker as its door
+    // (an undrawable Home's "Choose another Home"; lane H3).
+    expect(page).toMatch(
+      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
+    );
     expect(page.indexOf('key: "home"')).toBeLessThan(
       page.indexOf('key: "map"')
     );

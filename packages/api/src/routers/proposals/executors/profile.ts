@@ -395,6 +395,7 @@ export function registerProfileExecutors(): void {
 
       await setProfileRenderer({
         userId,
+        agentUserId: proposal.agentUserId ?? null,
         workspaceId: proposal.workspaceId,
         profileSlug,
         slot,

@@ -11539,13 +11539,19 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Set what a Space opens on: a cell (cellKey, from synap_list_cells for that workspace: e.g. an app cell made with synap_create_cell), a website (url; with podAppClientId when it is a pod app signing in with Synap), or clear:true for the space's own home. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+      "description": "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
       "parameters": [
         {
           "name": "workspaceId",
           "type": "string",
           "required": true,
           "description": "Workspace UUID"
+        },
+        {
+          "name": "viewId",
+          "type": "string",
+          "required": false,
+          "description": "The view to open on: a bento, board or whiteboard."
         },
         {
           "name": "cellKey",
@@ -11594,6 +11600,10 @@
         "type": "object",
         "properties": {
           "workspaceId": { "type": "string", "description": "Workspace UUID" },
+          "viewId": {
+            "description": "The view to open on: a bento, board or whiteboard.",
+            "type": "string"
+          },
           "cellKey": {
             "description": "The cell to open on, e.g. 'cell:crm:pipeline' or 'generated:lead-desk'.",
             "type": "string"

@@ -12,21 +12,20 @@
  *               would say "nothing is set" when the answer is unknown
  *   cell        a cell draws it (an installed frame cell), anchored to the
  *               space or the project
- *   undrawable  a cell is bound that pod admin cannot run here: said, with
- *               Change Home
  *   surface     a view (a page, a bento) or a document opens as the Home
  *   unbound     nothing is bound: the invitation
+ *   undrawable  a cell is the Home that pod admin cannot draw here
+ *               (`isDrawableHomeCell`): EXPLAIN with "Choose another Home",
+ *               never a dead block and never another surface in its place
  *
- * The write: ONE door per owner, the ones that already store a Home.
- *   a space    `workspaces.setPrimarySurface` (governed), which writes the
- *              Home binding and the `primarySurface` mirror
- *              (`applyWorkspaceStartPage`): the agent's `synap_set_start_page`
- *              is the same setting
- *   a project  `profiles.setProfileRendererOverride` on the project's Home
- *              row (`RENDERER_TARGETS.home`: profileSlug `project`, the
- *              project as `subjectId`, slot `detail`), at the pod scope until
- *              bindings get a project rung (lane F3): a project's Home is the
- *              same in every space's lens
+ * The store: ONE, the surface attached to the space or the project in its
+ * `detail` slot (lane H3, design "Home: one door"). Every door below is an
+ * alias onto it on the pod (`services/surfaces/scope-home.ts`):
+ *   a space    `workspaces.setPrimarySurface` (governed); the agent's
+ *              `synap_set_start_page` is the same setting
+ *   a project  `profiles.setProfileRendererOverride` naming the project's
+ *              Home (profileSlug `project`, the project as `subjectId`, slot
+ *              `detail`): the pod writes it as the attached Home
  */
 import type {
   HomeOwnerKind,
@@ -34,8 +33,11 @@ import type {
 } from "@synap-core/types/renderer-resolution";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { DrawFailure } from "../object/content/draw-failure";
-import { isInstalledCell } from "../object/content/renderer-switch-model";
-import type { ObjectRendererState } from "../object/content/use-object-renderer";
+import {
+  bundleCellKey,
+  type ObjectRendererState,
+  type RenderersStatus,
+} from "../object/content/use-object-renderer";
 
 /** The Home subject of a space or a project. */
 export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
@@ -55,6 +57,34 @@ export type HomeState =
     }
   | { state: "unbound" };
 
+/**
+ * Whether pod admin can DRAW a cell as a Home: a positive check of what this
+ * host runs, never "it is installed" (lane H3, finding 5d0bc7be: Builder's
+ * Home, a space-package module made for the desktop app, is installed and
+ * drew a dead "This block can't be shown here" tile). A Home cell draws here
+ * when it is installed AND one of:
+ *   - an HTML cell (runtime `direct`: `CellByKey` runs its page in the
+ *     isolated frame);
+ *   - the renderer bundle's own cell (`cell:<bundle slug>:<key>`, e.g. the
+ *     space map), which pod admin's frame runs;
+ *   - a frame cell that declares it is made for a page (`contentKind`
+ *     `entity-detail`).
+ * Any other frame module (a space package's, a desktop-era cell) is said,
+ * not drawn.
+ */
+export function isDrawableHomeCell(
+  status: RenderersStatus,
+  key: string
+): boolean {
+  const cell = status.installed.find((c) => c.key === key);
+  if (!cell) return false;
+  if (cell.runtime === "direct") return true;
+  const ofBundle =
+    status.bundle !== null &&
+    key.startsWith(bundleCellKey(status.bundle.slug, ""));
+  return ofBundle || cell.contentKind === "entity-detail";
+}
+
 /** The resolution's state → what the Home draws. */
 export function homeState(read: ObjectRendererState): HomeState {
   if (read.state === "loading") return { state: "loading" };
@@ -68,7 +98,7 @@ export function homeState(read: ObjectRendererState): HomeState {
   const { resolution, status } = read;
   if (resolution.kind === "cell") {
     const key = resolution.ref.cellKey;
-    if (typeof key === "string" && isInstalledCell(status, key)) {
+    if (typeof key === "string" && isDrawableHomeCell(status, key)) {
       return { state: "cell", cellKey: key };
     }
     return { state: "undrawable" };

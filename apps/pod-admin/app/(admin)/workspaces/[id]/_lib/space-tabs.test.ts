@@ -46,7 +46,11 @@ describe("the space page's tabs", () => {
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
     );
-    expect(page).toContain("<ScopeHome scope={homeScope} />");
+    // The Home is mounted on the page's scope, with the picker as its door
+    // (an undrawable Home's "Choose another Home"; lane H3).
+    expect(page).toMatch(
+      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
+    );
   });
 
   it("never prints the space's raw id under its title (finding d63cb782)", () => {

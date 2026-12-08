@@ -692,14 +692,18 @@ const coreProcedures = {
       // would approve into a blank first screen. The check reads the space's
       // cells, so a caller the gate would deny is refused first and never
       // learns which cells the space holds (the views.create order).
-      if (input.primarySurface?.kind === "cell") {
+      if (
+        input.primarySurface?.kind === "cell" ||
+        input.primarySurface?.kind === "view"
+      ) {
         const preview = await previewPermissionDecision(gateOpts);
         if (preview.decision === "deny") {
           throw new TRPCError({ code: "FORBIDDEN", message: preview.reason });
         }
         await assertPrimarySurfaceOpens(
           input.workspaceId,
-          input.primarySurface
+          input.primarySurface,
+          ctx.userId
         );
       }
 
@@ -722,6 +726,7 @@ const coreProcedures = {
         workspaceId: input.workspaceId,
         primarySurface: input.primarySurface,
         userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
       });
 
       auditLog({
