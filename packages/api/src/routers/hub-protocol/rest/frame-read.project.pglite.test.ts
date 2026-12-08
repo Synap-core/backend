@@ -617,6 +617,8 @@ describe("a space's health, on a space and on a project (frame contract 10)", ()
       "playbook-undeclared-status",
       "always-on-skills",
       "items-stuck",
+      "produced-vs-declared",
+      "outputs-undeclared",
     ]);
     expect(answer).not.toHaveProperty("spaces");
   });
@@ -640,7 +642,7 @@ describe("a space's health, on a space and on a project (frame contract 10)", ()
       WC,
     ]);
     for (const space of answer.spaces) {
-      expect((space.answer as Health).checks).toHaveLength(8);
+      expect((space.answer as Health).checks).toHaveLength(10);
     }
     expect(JSON.stringify(answer)).not.toContain(WB);
   });

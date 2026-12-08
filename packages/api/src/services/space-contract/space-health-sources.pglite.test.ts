@@ -10,7 +10,12 @@
  *  - a property WITH a relation def reported, or one WITHOUT it missed;
  *  - another space's properties or a kind the contract does not name read in;
  *  - the ignore store not read, or an ignore shown without its reason;
- *  - a space the reader cannot see answered with a health report.
+ *  - a space the reader cannot see answered with a health report;
+ *  - produced-vs-declared reading outside its window (a 6th run, a run older
+ *    than 14 days), past the session floor (another person's run), a deleted
+ *    record, or missing a kind declared only on a stage;
+ *  - outputs-undeclared counting an archived automation as work, or missing
+ *    a live one.
  *
  * Cannot see: a real pod's data, the Hub and MCP doors.
  */
@@ -106,25 +111,73 @@ async function playbook(o: {
   profileSlug: string | null;
   stages: unknown[];
   guidance?: unknown[];
+  expectedOutputs?: unknown[];
+}): Promise<string> {
+  return (
+    await q<{ id: string }>(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status, subject_profile, guidance, metadata, created_at, updated_at)
+     values (gen_random_uuid(),$1,$2,$3,'g','[]','{"kind":"none"}','{}',$7::jsonb,$4::jsonb,'[]','[]',3,'is-agent','active',$5::jsonb,$6::jsonb,'{}',now(),now()) returning id`,
+      [
+        WS,
+        ALICE,
+        o.name,
+        JSON.stringify(o.stages),
+        JSON.stringify(o.profileSlug ? { profileSlug: o.profileSlug } : {}),
+        JSON.stringify(o.guidance ?? []),
+        JSON.stringify(o.expectedOutputs ?? []),
+      ]
+    )
+  ).rows[0]!.id;
+}
+
+/** A run of a playbook, closed `daysAgo`, and the records it made. */
+async function runOf(o: {
+  playbookId: string;
+  daysAgo: number;
+  user?: string;
+  status?: string;
+  made?: Array<{ profileId: string; deleted?: boolean }>;
 }) {
-  await q(
-    `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status, subject_profile, guidance, metadata, created_at, updated_at)
-     values (gen_random_uuid(),$1,$2,$3,'g','[]','{"kind":"none"}','{}','[]',$4::jsonb,'[]','[]',3,'is-agent','active',$5::jsonb,$6::jsonb,'{}',now(),now())`,
-    [
-      WS,
-      ALICE,
-      o.name,
-      JSON.stringify(o.stages),
-      JSON.stringify(o.profileSlug ? { profileSlug: o.profileSlug } : {}),
-      JSON.stringify(o.guidance ?? []),
-    ]
-  );
+  const closedAt = new Date(Date.now() - o.daysAgo * 86_400_000);
+  const sid = (
+    await q<{ id: string }>(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, playbook_id, closed_at, created_at, updated_at)
+       values (gen_random_uuid(),$1,$2,'g',$3,$4,$5,now(),now()) returning id`,
+      [
+        o.user ?? ALICE,
+        WS,
+        o.status ?? "closed",
+        o.playbookId,
+        o.status && o.status !== "closed" ? null : closedAt.toISOString(),
+      ]
+    )
+  ).rows[0]!.id;
+  for (const m of o.made ?? []) {
+    const eid = (
+      await q<{ id: string }>(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, deleted_at, created_at, updated_at)
+         values (gen_random_uuid(),$1,$2,$3,'x','t',$4,now(),now()) returning id`,
+        [
+          o.user ?? ALICE,
+          WS,
+          m.profileId,
+          m.deleted ? new Date().toISOString() : null,
+        ]
+      )
+    ).rows[0]!.id;
+    await q(
+      `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
+       values (gen_random_uuid(),$1,'session',$2,'entity',$3,'produced','{}',now())`,
+      [WS, sid, eid]
+    );
+  }
 }
 
 const reader = { userId: ALICE };
 const REL = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const WS_OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const FILE_KIND = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const IDEA_KIND = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const OTHER_KIND = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
 async function prop(o: {
@@ -161,6 +214,7 @@ async function prop(o: {
 }
 
 let DUP_ID = "";
+let COLLECT = "";
 
 beforeAll(async () => {
   for (const t of h.tables) {
@@ -174,8 +228,8 @@ beforeAll(async () => {
     [ALICE, "a@x.io", BOB, "b@x.io"]
   );
   await q(
-    `insert into profiles (id, slug, display_name, profile_kind, entity_scope) values ($1,'finding','finding','kind','workspace'), ($2,'other','other','kind','workspace'), ($3,'file','file','kind','workspace')`,
-    [FINDING, OTHER_KIND, FILE_KIND]
+    `insert into profiles (id, slug, display_name, profile_kind, entity_scope) values ($1,'finding','finding','kind','workspace'), ($2,'other','other','kind','workspace'), ($3,'file','file','kind','workspace'), ($4,'idea','idea','kind','workspace')`,
+    [FINDING, OTHER_KIND, FILE_KIND, IDEA_KIND]
   );
   await q(
     `insert into relation_defs (id, slug, created_at, updated_at) values ($1,'part_of',now(),now())`,
@@ -277,6 +331,62 @@ beforeAll(async () => {
   await prop({ slug: "title2", profile: FINDING, type: "string" });
   await prop({ slug: "elsewhere", profile: FINDING, workspaceId: WS_OTHER });
   await prop({ slug: "link", profile: OTHER_KIND });
+  // What a playbook declares it makes against what its runs made. `other` is
+  // declared on a STAGE only; `pull_request` names no record kind.
+  COLLECT = await playbook({
+    name: "Collect",
+    profileSlug: null,
+    expectedOutputs: [{ kind: "finding", label: "Findings" }],
+    stages: [
+      {
+        key: "s",
+        name: "S",
+        expectedOutputs: [
+          { kind: "other", label: "Others" },
+          { kind: "pull_request", label: "The PR" },
+        ],
+      },
+    ],
+  });
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 1,
+    made: [{ profileId: FINDING }, { profileId: OTHER_KIND, deleted: true }],
+  });
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 2,
+    made: [{ profileId: IDEA_KIND }],
+  });
+  for (const d of [3, 4, 5]) await runOf({ playbookId: COLLECT, daysAgo: d });
+  // The 6th closed run is past the window of 5: what it made is not read.
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 6,
+    made: [{ profileId: OTHER_KIND }],
+  });
+  // Another person's run (Bob is no member here): past the session floor.
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 0.5,
+    user: BOB,
+    made: [{ profileId: OTHER_KIND }],
+  });
+  // A run still open is not a closed run.
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 0,
+    status: "active",
+    made: [{ profileId: OTHER_KIND }],
+  });
+  const old = await playbook({
+    name: "Old",
+    profileSlug: null,
+    expectedOutputs: [{ kind: "finding", label: "Findings" }],
+    stages: [],
+  });
+  // Older than the 14-day bound: "Old" has no closed run in the window.
+  await runOf({ playbookId: old, daysAgo: 20, made: [{ profileId: FINDING }] });
 });
 
 describe("readSpaceHealth on a seeded space", () => {
@@ -322,6 +432,64 @@ describe("readSpaceHealth on a seeded space", () => {
     ]);
     expect(hl.ignoreProblems.join("|")).toContain("match no current finding");
     expect(hl.contractDerivedAt).toBeTruthy();
+  });
+
+  it("produced-vs-declared reads the last 5 closed runs within 14 days, floored, through their produced links", async () => {
+    clearSpaceContractCache();
+    const hl = await readSpaceHealth(reader, WS);
+    const c = hl.checks.find((x) => x.id === "produced-vs-declared")!;
+    // `other` (declared on a stage) was made only by a 6th run, a deleted
+    // record, another person's run and an open run: none counts. `idea` was
+    // made and is declared by neither the playbook nor the space (`finding`).
+    expect(c.findings.map((f) => [f.key, f.tier])).toEqual([
+      [`produced-vs-declared:${COLLECT}:other`, "warn"],
+      [`produced-vs-declared:${COLLECT}:idea`, "info"],
+    ]);
+    expect(c.findings[0]!.what).toContain("none of its last 5 closed run(s)");
+    expect(c.findings[1]!.what).toContain('made "idea" in 1 of its last 5');
+    expect(c.notes.join("|")).toContain("name no record kind (pull_request)");
+    expect(c.notes.join("|")).toMatch(/no closed run .*\(Old\): not judged/);
+    expect(hl.unjudged).toEqual({
+      missing: hl.checks.filter((x) => x.status === "missing").length,
+      cannot_tell: hl.checks.filter((x) => x.status === "cannot_tell").length,
+    });
+  });
+
+  it("outputs-undeclared: a space declaring nothing is a library until a live automation of its own works in it", async () => {
+    // "Other" declares no output kind and owns no playbook. An ARCHIVED
+    // automation is not work, and another space's automation is not its own.
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, status, created_at, updated_at)
+       values (gen_random_uuid(),$1,$2,'Retired','manual','archived',now(),now()),
+              (gen_random_uuid(),$3,$2,'Elsewhere','manual','active',now(),now())`,
+      [WS_OTHER, ALICE, WS]
+    );
+    clearSpaceContractCache();
+    const before = (await readSpaceHealth(reader, WS_OTHER)).checks.find(
+      (x) => x.id === "outputs-undeclared"
+    )!;
+    expect(before).toMatchObject({ status: "ok", findings: [] });
+    expect(before.notes.join()).toContain("library");
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, status, created_at, updated_at)
+       values (gen_random_uuid(),$1,$2,'Daily digest','manual','active',now(),now())`,
+      [WS_OTHER, ALICE]
+    );
+    clearSpaceContractCache();
+    const after = (await readSpaceHealth(reader, WS_OTHER)).checks.find(
+      (x) => x.id === "outputs-undeclared"
+    )!;
+    expect(after.findings.map((f) => [f.key, f.tier])).toEqual([
+      ["outputs-undeclared", "warn"],
+    ]);
+    expect(after.findings[0]!.evidence.map((e) => e.name)).toEqual([
+      "Daily digest",
+    ]);
+    // The space that declares `finding` in intent.produces never fires.
+    const builder = (await readSpaceHealth(reader, WS)).checks.find(
+      (x) => x.id === "outputs-undeclared"
+    )!;
+    expect(builder).toMatchObject({ status: "ok", findings: [] });
   });
 
   it("a space the reader cannot see is not found, never a health report", async () => {

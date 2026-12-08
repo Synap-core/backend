@@ -42,6 +42,25 @@
  * CHANGES: a read door stores nothing, so there is no last-run diff. `changes`
  * says which findings rest on a definition touched since `since` (default 7
  * days): derived from the evidence's own `updatedAt`.
+ *
+ * UNJUDGED: beside `tiers`, `unjudged` counts the checks that could not judge
+ * (`missing`, `cannot_tell`), so "0 warnings" is never read as "all judged".
+ * A check that could not judge is still not a warning: tiers are unchanged.
+ *
+ * PRODUCED vs DECLARED: what a playbook says it makes (its `expectedOutputs`,
+ * playbook and stage level, through the ONE rule `playbookOutputKinds`) against
+ * what its recent closed runs made (each record a run creates gets a
+ * session→entity `produced` link). The window is the last
+ * {@link OUTPUT_WINDOW_RUNS} closed runs within {@link OUTPUT_WINDOW_DAYS}
+ * days, whichever is smaller. A playbook that declares nothing, or had no
+ * closed run in the window, is not judged.
+ *
+ * OUTPUTS UNDECLARED (founder, decision D3 option A): ONE targeted warning for
+ * a space that works (its own playbook or an automation) yet declares no
+ * output anywhere: no `intent.produces` (nor `intent.primary`) and no
+ * `expectedOutputs` on any of its playbooks. A library (no playbook, no
+ * automation) never fires. This is not "missing is a warning": every other
+ * check still reports a missing declaration as a fact.
  */
 
 import { TERMINAL_LIFECYCLE_CATEGORIES } from "@synap-core/types/lifecycle";
@@ -60,6 +79,8 @@ export const HEALTH_CHECK_IDS = [
   "playbook-undeclared-status",
   "always-on-skills",
   "items-stuck",
+  "produced-vs-declared",
+  "outputs-undeclared",
 ] as const;
 export type HealthCheckId = (typeof HEALTH_CHECK_IDS)[number];
 
@@ -129,6 +150,10 @@ export function playbookBudgetFor(kinds: number): number {
   return kinds >= MANY_KINDS ? PLAYBOOK_BUDGET_MANY_KINDS : PLAYBOOK_BUDGET;
 }
 export const DEFAULT_SINCE_DAYS = 7;
+/** The produced-vs-declared window: at most this many closed runs per playbook... */
+export const OUTPUT_WINDOW_RUNS = 5;
+/** ...closed within this many days (a constant time bound on the read). */
+export const OUTPUT_WINDOW_DAYS = 14;
 /** Findings and evidence a check carries before it sheds whole lines. */
 export const FINDINGS_PER_CHECK = 6;
 export const EVIDENCE_PER_FINDING = 5;
@@ -137,7 +162,14 @@ export const IGNORED_SHOWN = 8;
 export const HEALTH_MAX_CHARS = 6000;
 
 export interface HealthEvidence {
-  kind: "playbook" | "rule" | "property" | "status" | "skill" | "kind";
+  kind:
+    | "playbook"
+    | "rule"
+    | "property"
+    | "status"
+    | "skill"
+    | "kind"
+    | "automation";
   id?: string;
   name: string;
   note?: string;
@@ -184,6 +216,8 @@ export interface SpaceHealth {
   tiers: { error: number; warn: number; info: number };
   /** Findings an ignore hides, by tier: an ignored error is never invisible. */
   ignoredTiers: { error: number; warn: number; info: number };
+  /** Checks that could not judge (`missing`, `cannot_tell`): "0 warnings, 3 not judged". */
+  unjudged: { missing: number; cannot_tell: number };
   checks: HealthCheck[];
   ignored: HealthIgnored[];
   ignoredTotal: number;
@@ -214,6 +248,39 @@ export interface HealthPlaybook {
   /** Cron of its schedule while it FIRES (`playbookScheduleOf`); null = none or not firing. */
   cron: string | null;
   podWide: boolean;
+  /** The kinds of output it declares (`playbookOutputKinds`); empty = none. */
+  outputKinds: string[];
+}
+
+/** What one playbook's closed runs in the window made. */
+export interface HealthPlaybookOutputs {
+  playbookId: string;
+  /** Its closed runs in the window (at most {@link OUTPUT_WINDOW_RUNS}). */
+  closedRuns: number;
+  /** Per kind, how many of those runs produced at least one record of it. */
+  produced: Array<{ kind: string; runs: number }>;
+}
+
+export interface HealthAutomationsRead {
+  rows: Array<{ id: string; name: string; updatedAt: string | null }>;
+  truncated: boolean;
+  /** Why the key's grant does not read the space's automations whole; null = read. */
+  withheld: string | null;
+}
+
+export interface HealthOutputsRead {
+  /** One row per declaring playbook with at least one closed run in the window. */
+  rows: HealthPlaybookOutputs[];
+  /**
+   * The declared kinds that are RECORD kinds of this space (a kind profile,
+   * pod-wide or the space's own) and that the reader may read. A declared word
+   * that names no kind (`document`, `pull_request`) creates no record: not judged.
+   */
+  recordKinds: string[];
+  /** Declared record kinds the key's grant does not read: not judged. */
+  withheldKinds: string[];
+  /** The grouped read stopped at its cap: a produced kind may be missing. */
+  truncated: boolean;
 }
 
 export interface HealthRelationProperty {
@@ -239,6 +306,10 @@ export interface SpaceHealthInputs {
   }>;
   /** `settings.healthIgnores` as stored (any shape: it is parsed here). */
   ignores: Read<unknown>;
+  /** What the declaring playbooks' recent closed runs made. */
+  outputs: Read<HealthOutputsRead>;
+  /** The space's own automations (not archived), a few of them. */
+  automations: Read<HealthAutomationsRead>;
   /**
    * Why the reader's key may not read this space's playbooks whole (its
    * grant), or absent/null when it may. The playbook rows, and the contract's
@@ -256,6 +327,8 @@ const PLAYBOOK_DERIVED: ReadonlySet<HealthCheckId> = new Set([
   "rule-without-reader",
   "status-without-owner",
   "playbook-undeclared-status",
+  "produced-vs-declared",
+  "outputs-undeclared",
 ]);
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -317,7 +390,7 @@ const done = (notes: string[], findings: HealthFinding[]): Partial_ => ({
   findings,
 });
 
-// ── the eight checks ────────────────────────────────────────────────────────
+// ── the ten checks ──────────────────────────────────────────────────────────
 
 function overlap(i: SpaceHealthInputs): Partial_ {
   if (!i.playbooks.ok)
@@ -780,6 +853,265 @@ function stuck(i: SpaceHealthInputs): Partial_ {
   return done(notes, out);
 }
 
+/**
+ * What each playbook declares it makes against what its recent closed runs
+ * made. WARN: a declared record kind none of the runs in the window produced
+ * (with at least one closed run). INFO: a kind the runs produced that neither
+ * the playbook nor the space (`intent.produces`, the contract's kinds)
+ * declares. Not judged, and said: a playbook that declares nothing, one with
+ * no closed run in the window, a declared word that names no record kind, a
+ * kind the key's grant does not read.
+ */
+function producedVsDeclared(i: SpaceHealthInputs): Partial_ {
+  if (!i.playbooks.ok)
+    return {
+      status: "unavailable",
+      reason: i.playbooks.error,
+      notes: [],
+      findings: [],
+    };
+  if (!i.outputs.ok)
+    return {
+      status: "unavailable",
+      reason: i.outputs.error,
+      notes: [],
+      findings: [],
+    };
+  const { rows, truncated: pbCapped } = i.playbooks.value;
+  const out = i.outputs.value;
+  const days = `within ${OUTPUT_WINDOW_DAYS} days`;
+  const notes: string[] = [];
+  if (pbCapped)
+    notes.push(
+      "playbook read stopped at its cap: the playbooks past it are not judged"
+    );
+  const declaring = rows.filter((p) => p.outputKinds.length > 0);
+  if (declaring.length === 0)
+    return pbCapped
+      ? {
+          status: "cannot_tell",
+          reason: `no playbook read declares an output kind, and the playbook read stopped at its cap: not "nothing declared"`,
+          notes,
+          findings: [],
+        }
+      : {
+          status: "missing",
+          reason:
+            "No playbook of this space declares an output kind (expectedOutputs on the playbook or a stage).",
+          notes,
+          findings: [],
+        };
+  // A capped grouped read can lose a produced kind: a warning then would be a
+  // guess, so nothing is judged.
+  if (out.truncated)
+    return {
+      status: "cannot_tell",
+      reason: `the read of what the runs made stopped at its cap: not "nothing produced"`,
+      notes,
+      findings: [],
+    };
+  const record = new Set(out.recordKinds);
+  const withheld = new Set(out.withheldKinds);
+  const spaceKinds = new Set(
+    (kindPaths(i.contract) ?? []).map((k) => k.profileSlug)
+  );
+  if (i.contract.objects.status === "unavailable")
+    notes.push(
+      "the space's kinds were not read: kinds made but not declared are not judged"
+    );
+  const runsOf = new Map(out.rows.map((r) => [r.playbookId, r]));
+  const findings: HealthFinding[] = [];
+  const noRun: string[] = [];
+  const notRecord = new Set<string>();
+  const notRead = new Set<string>();
+  let judged = 0;
+  for (const p of declaring) {
+    const r = runsOf.get(p.id);
+    if (!r || r.closedRuns === 0) {
+      noRun.push(p.name);
+      continue;
+    }
+    judged++;
+    const declared = new Set(p.outputKinds);
+    const made = new Map(r.produced.map((x) => [x.kind, x.runs]));
+    const evidence = (note: string): HealthEvidence => ({
+      kind: "playbook",
+      id: p.id,
+      name: p.name,
+      note,
+      updatedAt: p.updatedAt,
+    });
+    for (const k of p.outputKinds) {
+      if (!record.has(k)) {
+        (withheld.has(k) ? notRead : notRecord).add(k);
+        continue;
+      }
+      if (made.has(k)) continue;
+      findings.push(
+        finding(
+          {
+            key: `produced-vs-declared:${p.id}:${k}`,
+            tier: "warn",
+            what: `"${p.name}" declares it makes "${k}", but none of its last ${r.closedRuns} closed run(s) ${days} produced one.`,
+            evidence: [
+              evidence(`0 of ${r.closedRuns} closed run(s) made "${k}"`),
+              { kind: "kind", name: k },
+            ],
+            fix: `Open one of its recent runs (synap_diagnose with the run's id) to see why nothing was made; or drop "${k}" from the playbook's expected outputs if it no longer makes it.`,
+          },
+          i.since
+        )
+      );
+    }
+    if (i.contract.objects.status === "unavailable") continue;
+    for (const [k, n] of [...made].sort((a, b) => a[0].localeCompare(b[0]))) {
+      if (declared.has(k) || spaceKinds.has(k)) continue;
+      findings.push(
+        finding(
+          {
+            key: `produced-vs-declared:${p.id}:${k}`,
+            tier: "info",
+            what: `"${p.name}" made "${k}" in ${n} of its last ${r.closedRuns} closed run(s) ${days}, but neither it nor the space declares that kind.`,
+            evidence: [
+              evidence(`${n} of ${r.closedRuns} closed run(s) made "${k}"`),
+              { kind: "kind", name: k },
+            ],
+            fix: `Declare "${k}" in the playbook's expected outputs (or in the space's intent.produces), or stop making it.`,
+          },
+          i.since
+        )
+      );
+    }
+  }
+  const names = (xs: string[]) =>
+    `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? `, +${xs.length - 3}` : ""}`;
+  if (noRun.length > 0)
+    notes.push(
+      `${noRun.length} playbook(s) had no closed run ${days} (${names(noRun)}): not judged`
+    );
+  if (notRecord.size > 0)
+    notes.push(
+      `${notRecord.size} declared output(s) name no record kind (${names([...notRecord].sort())}): not judged`
+    );
+  if (notRead.size > 0)
+    notes.push(
+      `${notRead.size} declared kind(s) this key's grant does not read (${names([...notRead].sort())}): not judged`
+    );
+  if (judged === 0)
+    return {
+      status: "cannot_tell",
+      reason: `none of the ${declaring.length} playbook(s) that declare outputs had a closed run ${days}: not "nothing produced"`,
+      notes,
+      findings: [],
+    };
+  return done(notes, findings);
+}
+
+/**
+ * A space that works (one of its OWN playbooks, the budget's count, or an
+ * automation) and declares no output at all: no `intent.produces` (the
+ * contract's kinds) and no `expectedOutputs` on any of its playbooks. WARN.
+ * A library (neither) never fires. A failed read is `unavailable`; a capped or
+ * withheld read that could hide a declaration or the work is `cannot_tell`.
+ */
+function outputsUndeclared(i: SpaceHealthInputs): Partial_ {
+  const objects = i.contract.objects;
+  if (objects.status === "unavailable")
+    return {
+      status: "unavailable",
+      reason: objects.error,
+      notes: [],
+      findings: [],
+    };
+  // The space declares the kinds it handles: nothing to say here.
+  if (objects.status === "derived") return done([], []);
+  if (!i.playbooks.ok)
+    return {
+      status: "unavailable",
+      reason: i.playbooks.error,
+      notes: [],
+      findings: [],
+    };
+  const { rows, truncated } = i.playbooks.value;
+  const owned = rows.filter((p) => !p.podWide);
+  if (owned.some((p) => p.outputKinds.length > 0)) return done([], []);
+  if (truncated)
+    return {
+      status: "cannot_tell",
+      reason: `the playbook read stopped at its cap, and a playbook past it may declare its outputs: not "undeclared"`,
+      notes: [],
+      findings: [],
+    };
+  if (!i.automations.ok)
+    return owned.length > 0
+      ? workless(i, owned, [], false, [
+          `automations could not be read (${i.automations.error})`,
+        ])
+      : {
+          status: "unavailable",
+          reason: i.automations.error,
+          notes: [],
+          findings: [],
+        };
+  const autos = i.automations.value;
+  if (owned.length === 0 && autos.rows.length === 0)
+    return autos.withheld
+      ? {
+          status: "cannot_tell",
+          reason: `no playbook of its own, and its automations were not read (${autos.withheld}): not "a library"`,
+          notes: [],
+          findings: [],
+        }
+      : done(
+          [
+            "no playbook of its own and no automation: a library declares no output on purpose",
+          ],
+          []
+        );
+  return workless(i, owned, autos.rows, autos.truncated);
+}
+
+/** The one finding of `outputs-undeclared`: what works in the space, declaring nothing. */
+function workless(
+  i: SpaceHealthInputs,
+  owned: HealthPlaybook[],
+  autos: HealthAutomationsRead["rows"],
+  autosCapped: boolean,
+  notes: string[] = []
+): Partial_ {
+  const what = [
+    ...(owned.length > 0 ? [`${owned.length} playbook(s)`] : []),
+    ...(autos.length > 0
+      ? [`${autos.length}${autosCapped ? "+" : ""} automation(s)`]
+      : []),
+  ].join(" and ");
+  return done(notes, [
+    finding(
+      {
+        key: "outputs-undeclared",
+        tier: "warn",
+        what: `This space runs ${what} but declares no output: no kind in intent.produces and no expected output on any of its playbooks, so nothing can say whether its runs made what they should.`,
+        evidence: [
+          ...owned.map((p) => ({
+            kind: "playbook" as const,
+            id: p.id,
+            name: p.name,
+            updatedAt: p.updatedAt,
+          })),
+          ...autos.map((a) => ({
+            kind: "automation" as const,
+            id: a.id,
+            name: a.name,
+            updatedAt: a.updatedAt,
+          })),
+        ],
+        fix: "List the kinds this space makes in its intent.produces, or declare expectedOutputs on the playbooks that make them; a library space has no playbook or automation of its own.",
+      },
+      i.since
+    ),
+  ]);
+}
+
 // ── ignores ─────────────────────────────────────────────────────────────────
 
 function parseIgnores(raw: Read<unknown>): {
@@ -820,11 +1152,13 @@ const RUN: Record<HealthCheckId, (i: SpaceHealthInputs) => Partial_> = {
   "playbook-undeclared-status": undeclaredStatus,
   "always-on-skills": alwaysSkills,
   "items-stuck": stuck,
+  "produced-vs-declared": producedVsDeclared,
+  "outputs-undeclared": outputsUndeclared,
 };
 
 const NO_TIERS = () => ({ error: 0, warn: 0, info: 0 });
 
-/** Run the eight checks. A check that throws is `unavailable`; the rest still run. */
+/** Run the ten checks. A check that throws is `unavailable`; the rest still run. */
 export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
   const { map: ignores, problems } = parseIgnores(i.ignores);
   const matched = new Set<string>();
@@ -927,6 +1261,10 @@ export function assembleSpaceHealth(i: SpaceHealthInputs): SpaceHealth {
     contractDerivedAt: i.contract.derivedAt,
     tiers: count(all),
     ignoredTiers: count(ignored),
+    unjudged: {
+      missing: checks.filter((c) => c.status === "missing").length,
+      cannot_tell: checks.filter((c) => c.status === "cannot_tell").length,
+    },
     checks,
     ignored,
     ignoredTotal: ignored.length,

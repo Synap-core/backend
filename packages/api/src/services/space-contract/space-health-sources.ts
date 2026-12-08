@@ -19,28 +19,46 @@
  *               space's);
  *   ignores     `settings.healthIgnores` of the space row, read only when the
  *               reader can see the space (the contract read already refused it
- *               otherwise).
+ *               otherwise);
+ *   outputs     what the declaring playbooks' recent closed runs made: ONE
+ *               grouped read (sessions of those playbooks, closed within a
+ *               constant {@link OUTPUT_WINDOW_DAYS}-day bound, the last
+ *               {@link OUTPUT_WINDOW_RUNS} per playbook, floored like every
+ *               session read → their `produced` links → the record's kind,
+ *               floored like every entity read), grouped by (playbook, kind),
+ *               plus which declared words are kinds of this space;
+ *   automations a few of the space's own automations (not archived), floored
+ *               like every automation read; a key whose grant does not read
+ *               them whole is told so, never "none".
  *
- * The four reads start together; one failing is a named `unavailable` check,
- * never a silent empty list.
+ * Playbooks, the contract and the ignores start together, then the properties
+ * and the outputs together; one failing is a named `unavailable` check, never
+ * a silent empty list.
  */
 import {
   and,
+  automations,
   db,
   drizzleSql,
+  entities,
   eq,
+  focusSessions,
   getRequestGrant,
   inArray,
   isNull,
+  links,
   or,
   playbooks,
   profileProperties,
   profiles,
   PropertyValueType,
   propertyDefs,
+  uuidFromTextSql,
   workspaces,
 } from "@synap/database";
+import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
 import { AccessContext } from "../../access/context.js";
+import { scopedDb } from "../../access/scoped-db.js";
 import {
   requestGrantEntityKindsIn,
   requestGrantReadsWhole,
@@ -56,9 +74,14 @@ import {
 } from "./space-contract-sources.js";
 import {
   DEFAULT_SINCE_DAYS,
+  OUTPUT_WINDOW_DAYS,
+  OUTPUT_WINDOW_RUNS,
   assembleSpaceHealth,
   fitSpaceHealth,
+  type HealthAutomationsRead,
+  type HealthOutputsRead,
   type HealthPlaybook,
+  type HealthPlaybookOutputs,
   type HealthRelationProperty,
   type Read,
   type SpaceHealth,
@@ -66,6 +89,10 @@ import {
 
 const PLAYBOOK_READ_CAP = 10 * CONTRACT_LIST_CAP;
 const PROPERTY_READ_CAP = 10 * CONTRACT_LIST_CAP;
+/** Automations shown as evidence: one is enough to say the space works. */
+const AUTOMATION_READ_CAP = 5;
+/** Rows of the grouped outputs read: one per playbook plus one per (playbook, kind). */
+const OUTPUT_ROW_CAP = 10 * PLAYBOOK_READ_CAP;
 
 const errorText = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
@@ -93,6 +120,9 @@ export interface SpaceHealthSources {
     kinds: string[]
   ) => Promise<{ rows: HealthRelationProperty[]; truncated: boolean }>;
   ignores: () => Promise<unknown>;
+  /** What the declaring playbooks' closed runs in the window made. */
+  outputs: (playbooks: HealthPlaybook[]) => Promise<HealthOutputsRead>;
+  automations: () => Promise<HealthAutomationsRead>;
 }
 
 export function spaceHealthSources(
@@ -123,6 +153,11 @@ export function spaceHealthSources(
           subjectProfile: drizzleSql<
             string | null
           >`${playbooks.subjectProfile}->>'profileSlug'`,
+          // What it declares it makes, for `playbookOutputKinds`: its own
+          // slots, and each stage's slots in stage order (never the stages'
+          // other fields).
+          expectedOutputs: playbooks.expectedOutputs,
+          stageOutputs: drizzleSql<unknown>`(select coalesce(jsonb_agg(jsonb_build_object('expectedOutputs', st.value -> 'expectedOutputs') order by st.ordinality), '[]'::jsonb) from jsonb_array_elements(case when jsonb_typeof(${playbooks.stages}) = 'array' then ${playbooks.stages} else '[]'::jsonb end) with ordinality as st(value, ordinality))`,
         })
         .from(playbooks)
         .where(spacePlaybooksWhere(access, workspaceId))
@@ -160,6 +195,10 @@ export function spaceHealthSources(
         subjectProfile: r.subjectProfile,
         cron: cronOf.get(r.id) ?? null,
         podWide: r.workspaceId == null,
+        outputKinds: playbookOutputKinds({
+          expectedOutputs: r.expectedOutputs,
+          stages: r.stageOutputs,
+        }),
       }));
       return { rows: mapped, truncated, schedulesUnread };
     },
@@ -235,6 +274,163 @@ export function spaceHealthSources(
         ? ((s as Record<string, unknown>).healthIgnores ?? null)
         : null;
     },
+
+    automations: async () => {
+      const withheld = requestGrantReadsWhole(workspaceId, "automation")
+        ? null
+        : "this key's grant does not read this space's automations whole";
+      const rows = await db
+        .select({
+          id: automations.id,
+          name: automations.name,
+          updatedAt: automations.updatedAt,
+        })
+        .from(automations)
+        .where(
+          and(
+            scopedDb(access).predicate(automations),
+            eq(automations.workspaceId, workspaceId),
+            drizzleSql`${automations.status} <> 'archived'`
+          )
+        )
+        .orderBy(automations.name)
+        .limit(AUTOMATION_READ_CAP + 1);
+      return {
+        rows: rows.slice(0, AUTOMATION_READ_CAP).map((r) => ({
+          id: r.id,
+          name: r.name,
+          updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : null,
+        })),
+        truncated: rows.length > AUTOMATION_READ_CAP,
+        withheld,
+      };
+    },
+
+    outputs: async (rows) => {
+      const declaring = rows.filter((p) => p.outputKinds.length > 0);
+      if (declaring.length === 0)
+        return {
+          rows: [],
+          recordKinds: [],
+          withheldKinds: [],
+          truncated: false,
+        };
+      const declared = [...new Set(declaring.flatMap((p) => p.outputKinds))];
+      const since = new Date(Date.now() - OUTPUT_WINDOW_DAYS * 86_400_000);
+      // Sessions: the session read floor in this space's lens (and the key's
+      // grant). Records: the entity read floor (and the grant) — a record the
+      // reader cannot see is not counted, and its kind is not judged when the
+      // grant fences it (`withheldKinds`).
+      const floor = (
+        p: ReturnType<ReturnType<typeof scopedDb>["predicate"]>
+      ) => {
+        // Both tables have a registered rule: no predicate is a broken
+        // registry, never an open read.
+        if (!p) throw new Error("The read floor could not be built.");
+        return p;
+      };
+      const sessionFloor = floor(scopedDb(access).predicate(focusSessions));
+      const entityFloor = floor(
+        scopedDb(AccessContext.from(reader)).predicate(entities)
+      );
+      const [grouped, kindRows] = await Promise.all([
+        db.execute(drizzleSql`
+          WITH runs AS MATERIALIZED (
+            SELECT ranked.id, ranked.playbook_id FROM (
+              SELECT ${focusSessions.id} AS id,
+                     ${focusSessions.playbookId} AS playbook_id,
+                     row_number() OVER (
+                       PARTITION BY ${focusSessions.playbookId}
+                       ORDER BY ${focusSessions.closedAt} DESC, ${focusSessions.id}
+                     ) AS rn
+              FROM ${focusSessions}
+              WHERE ${inArray(
+                focusSessions.playbookId,
+                declaring.map((p) => p.id)
+              )}
+                AND ${focusSessions.status} = 'closed'
+                AND ${focusSessions.closedAt} >= ${since.toISOString()}
+                AND ${sessionFloor}
+            ) ranked
+            WHERE ranked.rn <= ${OUTPUT_WINDOW_RUNS}
+          ),
+          made AS MATERIALIZED (
+            SELECT DISTINCT runs.playbook_id, runs.id AS run_id,
+                   ${profiles.slug} AS kind
+            FROM runs
+            JOIN ${links}
+              ON ${links.fromType} = 'session'
+             AND ${links.fromId} = runs.id::text
+             AND ${links.linkType} = 'produced'
+             AND ${links.toType} = 'entity'
+            JOIN ${entities}
+              ON ${entities.id} = ${uuidFromTextSql(drizzleSql`${links.toId}`)}
+             AND ${entities.deletedAt} IS NULL
+             AND ${entityFloor}
+            JOIN ${profiles} ON ${profiles.id} = ${entities.profileId}
+          )
+          SELECT playbook_id::text AS "playbookId", NULL::text AS kind,
+                 count(*)::int AS runs
+          FROM runs GROUP BY playbook_id
+          UNION ALL
+          SELECT playbook_id::text, kind, count(DISTINCT run_id)::int
+          FROM made GROUP BY playbook_id, kind
+          LIMIT ${OUTPUT_ROW_CAP + 1}
+        `),
+        // Which declared words are kinds of this space (a record kind,
+        // pod-wide or its own); `document`, `pull_request` are not.
+        db
+          .select({ slug: profiles.slug })
+          .from(profiles)
+          .where(
+            and(
+              inArray(profiles.slug, declared),
+              eq(profiles.profileKind, "kind"),
+              or(
+                isNull(profiles.workspaceId),
+                eq(profiles.workspaceId, workspaceId)
+              )
+            )
+          ),
+      ]);
+      // postgres-js resolves to the rows; the PGlite driver (tests) wraps them.
+      const raw = grouped as unknown;
+      const list = (
+        Array.isArray(raw)
+          ? raw
+          : ((raw as { rows?: unknown[] } | null)?.rows ?? [])
+      ) as Array<{ playbookId: string; kind: string | null; runs: number }>;
+      const truncated = list.length > OUTPUT_ROW_CAP;
+      const byPlaybook = new Map<string, HealthPlaybookOutputs>();
+      const entry = (id: string) => {
+        let e = byPlaybook.get(id);
+        if (!e) {
+          e = { playbookId: id, closedRuns: 0, produced: [] };
+          byPlaybook.set(id, e);
+        }
+        return e;
+      };
+      for (const r of list.slice(0, OUTPUT_ROW_CAP)) {
+        if (r.kind == null) entry(r.playbookId).closedRuns = Number(r.runs);
+        else
+          entry(r.playbookId).produced.push({
+            kind: r.kind,
+            runs: Number(r.runs),
+          });
+      }
+      const known = new Set(kindRows.map((k) => k.slug));
+      const recordKinds = declared.filter((k) => known.has(k));
+      const readable =
+        readableKinds === null || readableKinds === "all"
+          ? recordKinds
+          : recordKinds.filter((k) => readableKinds.includes(k));
+      return {
+        rows: [...byPlaybook.values()],
+        recordKinds: readable,
+        withheldKinds: recordKinds.filter((k) => !readable.includes(k)),
+        truncated,
+      };
+    },
   };
 }
 
@@ -249,16 +445,27 @@ export async function readSpaceHealthFrom(
   // The contract throws only when the space is not there for the reader: that
   // is the caller's "not found", never a health report.
   const contractRead = src.contract();
-  const [contract, playbooksRead, ignores] = await Promise.all([
-    contractRead,
-    settle(src.playbooks),
-    settle(src.ignores),
-  ]);
+  const [contract, playbooksRead, ignores, automationsRead] = await Promise.all(
+    [
+      contractRead,
+      settle(src.playbooks),
+      settle(src.ignores),
+      settle(src.automations),
+    ]
+  );
   const kinds =
     contract.objects.status === "derived"
       ? contract.objects.value.map((k) => k.profileSlug)
       : [];
-  const relationProperties = await settle(() => src.relationProperties(kinds));
+  const [relationProperties, outputs] = await Promise.all([
+    settle(() => src.relationProperties(kinds)),
+    playbooksRead.ok
+      ? settle(() => src.outputs(playbooksRead.value.rows))
+      : Promise.resolve<Read<HealthOutputsRead>>({
+          ok: false,
+          error: playbooksRead.error,
+        }),
+  ]);
   return fitSpaceHealth(
     assembleSpaceHealth({
       now,
@@ -267,6 +474,8 @@ export async function readSpaceHealthFrom(
       playbooks: playbooksRead,
       relationProperties,
       ignores,
+      outputs,
+      automations: automationsRead,
       playbooksWithheld: src.playbooksWithheld ?? null,
     })
   );
