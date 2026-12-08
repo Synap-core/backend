@@ -53,6 +53,7 @@ import {
 import {
   isAllowedMimeType,
   maxUploadBytesForMimeType,
+  mimeTypeNotAllowedMessage,
   type StoredDocument,
 } from "./file-upload.js";
 
@@ -125,11 +126,7 @@ function checkDeclaredUpload(file: {
     return refuse(400, "FILENAME_REQUIRED", "filename is required");
   }
   if (!isAllowedMimeType(mimeType)) {
-    return refuse(
-      415,
-      "MIME_NOT_ALLOWED",
-      `MIME type not allowed: ${mimeType}`
-    );
+    return refuse(415, "MIME_NOT_ALLOWED", mimeTypeNotAllowedMessage(mimeType));
   }
   if (!Number.isInteger(size) || size <= 0) {
     return refuse(400, "SIZE_REQUIRED", "size must be a positive integer");
@@ -435,7 +432,7 @@ export async function storeDocumentFromPresignedUpload(params: {
   };
   if (!isAllowedMimeType(mimeType)) {
     return reject(
-      refuse(415, "MIME_NOT_ALLOWED", `MIME type not allowed: ${mimeType}`)
+      refuse(415, "MIME_NOT_ALLOWED", mimeTypeNotAllowedMessage(mimeType))
     );
   }
   const maxBytes = maxUploadBytesForMimeType(mimeType);

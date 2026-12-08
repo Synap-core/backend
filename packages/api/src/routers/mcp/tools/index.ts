@@ -2096,7 +2096,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Store a file as a `file` — ANY type, stored **as-is and NEVER read/analyzed**: text via `content`, binary via `contentBase64`, or `sourceUrl` (the pod downloads it: a generated image you have only as a URL). Pass `attachToEntityId` to attach it to an existing entity instead. To only reference a link, use `synap_create_document` with `url`. Max 10MB; bigger: `synap_request_upload`, PUT the bytes, then this with `uploadToken`.",
+        "Store a file as a `file` — ANY type, stored **as-is and NEVER read/analyzed**: text via `content`, binary via `contentBase64`, or `sourceUrl` (the pod downloads it: a generated image you have only as a URL). Pass `attachToEntityId` to attach it to an existing entity instead. To only reference a link, use `synap_create_document` with `url`. Max 10MB (a font 5MB; `sourceUrl` `video/*` up to 100MB); bigger: `synap_request_upload`, PUT the bytes, then this with `uploadToken`. Same bytes in this space return that file (`status: reused`).",
       input: z.object({
         filename: z
           .string()
@@ -2124,7 +2124,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "An https URL the pod downloads (public hosts only, max 10MB). `filename`/`mimeType` are then optional."
+            "An https URL the pod downloads (public hosts only; an image or a video must be what its bytes are). `filename`/`mimeType` are then optional."
           ),
         uploadToken: z
           .string()

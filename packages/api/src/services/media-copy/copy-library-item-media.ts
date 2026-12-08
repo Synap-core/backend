@@ -69,7 +69,8 @@ import {
   fetchExternalVideoToSink,
   type VideoFetchResult,
 } from "./fetch-video.js";
-import { filenameFor, isStorageUnconfigured } from "./copy-entity-media.js";
+import { filenameFor } from "./copy-entity-media.js";
+import { isStorageUnconfigured } from "./storage-unavailable.js";
 import { liveDocumentIds } from "./live-documents.js";
 import {
   mergeLibraryMedia,
@@ -346,6 +347,7 @@ type CopyOutcome =
   | { kind: "failed"; reason: LibraryMediaFailureReason }
   | { kind: "unavailable" };
 
+// PR 3 removes this copy: the Library copy fetches and stores through acquireMediaBytes.
 async function copyOneImage(
   m: UrlReadMedia,
   row: ItemRow,
@@ -385,6 +387,7 @@ async function copyOneImage(
 const STORAGE_SHA256 = /^sha256:([0-9a-f]{64})$/;
 
 /** VIDEO — streamed into storage, adopted as a document after. */
+// PR 3 removes this copy: acquireMediaBytes streams and adopts a video the same way.
 async function copyOneVideo(
   m: UrlReadMedia,
   row: ItemRow,
