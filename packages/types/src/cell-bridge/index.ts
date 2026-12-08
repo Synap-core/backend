@@ -114,6 +114,7 @@ export {
   AUTOMATION_FRAME_RECENT_RUNS,
   type AutomationRunFrameRow,
   playbooksListAnswer,
+  playbookOutputKinds,
   surfacesOfAnswer,
   connectionsListAnswer,
   capabilitiesListAnswer,
