@@ -305,8 +305,10 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
       // `ny_page` CTE only, never again in the clocks or the page.
       expect(count(`@> '[{"owner": "human"}]'::jsonb`)).toBe(1);
       expect(count(`with "ny_page" as`)).toBe(1);
-      // The events pass, the rooms pass and the page rows each read the CTE.
-      expect(count("SELECT ny_page.id FROM ny_page")).toBe(4);
+      // The events pass, the rooms pass and the page rows each read the CTE,
+      // and the bounded clocks' no-start arms (events, rooms) read it once
+      // more each: 4 + 2. Still a read of the CTE, never its query.
+      expect(count("SELECT ny_page.id FROM ny_page")).toBe(6);
     } finally {
       spy.mockRestore();
     }

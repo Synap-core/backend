@@ -307,6 +307,7 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
       for (const slot of [
         { ...ask, ask: { mode: "act" } },
         { ...ask, owedSince: ago(30 * DAY) },
+        secret,
         ask,
       ]) {
         for (const status of ["closed", "failed", "cancelled"]) {
@@ -328,20 +329,6 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
           );
         }
       }
-    });
-
-    it("an open PR does not keep an ask on ended work in the headline", () => {
-      const closed = { ...live, status: "closed", blocksOpenPr: true };
-      expect(classifyOwedAsk(ask, closed, NOW)).toBe("review_later");
-      expect(classifyOwedAsk(secret, closed, NOW)).toBe("review_later");
-      // Not ended: the open PR keeps it.
-      expect(
-        classifyOwedAsk(
-          { ...ask, owedSince: ago(9 * DAY) },
-          { ...live, blocksOpenPr: true },
-          NOW
-        )
-      ).toBe("needs_you");
     });
   });
 

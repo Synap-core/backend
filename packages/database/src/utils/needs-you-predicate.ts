@@ -184,11 +184,13 @@ export function sessionAgentEventClocks(
            AND ny_ev_eo.session_id IN ${noStart()}
            AND ny_ev_eo.timestamp < ${since}
       )`
-    : drizzleSql`(
-        SELECT ny_ev_ea.session_id, ny_ev_ea.timestamp, ny_ev_ea.type
-          FROM events ny_ev_ea
-         WHERE ny_ev_ea.agent_user_id IS NOT NULL
-           AND ny_ev_ea.session_id IN (${ids()})
+    : // Unbounded: a plain subquery the planner pulls up, aliased as the
+      // pass reads it, so the plan is the one the clocks always had.
+      drizzleSql`(
+        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
+          FROM events ny_ev_ee
+         WHERE ny_ev_ee.agent_user_id IS NOT NULL
+           AND ny_ev_ee.session_id IN (${ids()})
       )`;
   const rooms = (sessions: SQL): SQL => drizzleSql`(
     SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
@@ -217,7 +219,7 @@ export function sessionAgentEventClocks(
           noStart()
         )}
       )`
-    : drizzleSql`(${agentPosts("ny_ev_ma", null, drizzleSql`(${ids()})`)})`;
+    : drizzleSql`(${agentPosts("ny_ev_mm", null, drizzleSql`(${ids()})`)})`;
   // The page's clocks are a MATERIALIZED CTE inside the joined subquery, so
   // they are computed ONCE per query. A plain subquery is flattened into the
   // caller's query, and the planner may then join each caller row to

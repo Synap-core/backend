@@ -50,9 +50,16 @@ const idList = (xs: readonly string[]) =>
     drizzleSql`, `
   );
 
+/** The count's bound (`since`): every fixture is newer, so answers match. */
+const SINCE = new Date(NOW - 7 * 24 * 60 * MIN);
+
 /** The many-session readers' query: the page's ids, the clocks joined in. */
-function pageQuery(): SQL {
-  const clocks = sessionAgentEventClocks("focus_sessions", ids);
+function pageQuery(since?: Date): SQL {
+  const clocks = sessionAgentEventClocks(
+    "focus_sessions",
+    ids,
+    since ? { since } : undefined
+  );
   return drizzleSql`
     select focus_sessions.id::text as id,
            ${sessionTurnInFlightSql("focus_sessions")} as in_flight,
@@ -64,10 +71,11 @@ function pageQuery(): SQL {
 }
 
 /** `listOwedSlots`' shape: the page is a CTE the clocks read by name. */
-function cteQuery(): SQL {
+function cteQuery(since?: Date): SQL {
   const clocks = sessionAgentEventClocks(
     "focus_sessions",
-    drizzleSql`SELECT ny_page.id FROM ny_page`
+    drizzleSql`SELECT ny_page.id FROM ny_page`,
+    since ? { since } : undefined
   );
   return drizzleSql`
     with ny_page as (select id from focus_sessions where status = 'active')
@@ -222,7 +230,14 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
         );
       }
       try {
-        for (const query of [pageQuery(), cteQuery()]) {
+        // Bounded too (the count's and the page's form, `since`): its two
+        // arms (recent rows, a no-start session's old ones) feed ONE pass.
+        for (const query of [
+          pageQuery(),
+          cteQuery(),
+          pageQuery(SINCE),
+          cteQuery(SINCE),
+        ]) {
           const { rooms, events } = groupedPasses(await plan(query));
           expect(rooms.length).toBe(1);
           expect(events.length).toBe(1);
@@ -250,5 +265,7 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
     expect(values.some((v) => v.activity !== v.work)).toBe(true);
     expect(byId(await run(pageQuery()))).toEqual(expected);
     expect(byId(await run(cteQuery()))).toEqual(expected);
+    expect(byId(await run(pageQuery(SINCE)))).toEqual(expected);
+    expect(byId(await run(cteQuery(SINCE)))).toEqual(expected);
   });
 });
