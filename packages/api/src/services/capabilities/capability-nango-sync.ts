@@ -51,6 +51,7 @@ import { enqueueConnectionSync } from "../event-sync/connection-sync.js";
 import { staleConnectionIds } from "../../connectors/stale-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "./capability-provider-resolution.js";
 import { isSourceAccountHint } from "./source-account-hint.js";
+import { refreshConnectionScopes } from "./connection-scopes.js";
 
 const logger = createLogger({ module: "capability-nango-sync" });
 
@@ -124,6 +125,17 @@ export async function syncNangoConnectionsToRegistry(
   );
   let needsDefault = !existing.some((r) => r.isDefault);
 
+  // The broker for the first scope read of a newly mirrored connection,
+  // resolved once and only when a connection is new.
+  let scopeBroker: ConnectionBroker | null | undefined;
+  const brokerForScopes = async (): Promise<ConnectionBroker | null> => {
+    if (scopeBroker === undefined) {
+      const resolved = await resolveBroker("nango").catch(() => null);
+      scopeBroker = resolved?.ok ? resolved.broker : null;
+    }
+    return scopeBroker;
+  };
+
   // 3. Live Nango connections for the actor (read above, or supplied), filtered
   //    to this capability's providers. A broker HTTP error / truncated page
   //    never reaches here — it returned above rather than look like "zero
@@ -192,6 +204,23 @@ export async function syncNangoConnectionsToRegistry(
       // undo the mirror, but it is logged — the connection would otherwise sit
       // unsynced with nothing saying why.
       if (created) {
+        // What the new connection may reach: read once, by id. Never throws;
+        // a failed read leaves the scopes unread (NULL), never `[]`.
+        const broker = await brokerForScopes();
+        if (broker) {
+          await refreshConnectionScopes({
+            broker,
+            registryConnectionId: created.id,
+            userId: actorUserId,
+            providerConfigKey,
+            brokerConnectionId: conn.connectionId,
+          }).catch((err: unknown) =>
+            logger.warn(
+              { err, capabilityId, connectionId: created.id },
+              "Could not store a newly observed connection's granted scopes"
+            )
+          );
+        }
         await enqueueConnectionSync({
           provider: providerConfigKey,
           connectionId: created.id,

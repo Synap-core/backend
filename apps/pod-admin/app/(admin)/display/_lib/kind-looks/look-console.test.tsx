@@ -9,6 +9,7 @@
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -16,12 +17,16 @@ vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 vi.mock("../../../../_lib/object/content/rendered-object", () => ({
   RenderedObject: (p: {
     subject: { slot: string; entityId: string; profileSlug: string };
+    fallback?: ReactNode;
   }) => (
-    <p
-      data-rendered={p.subject.slot}
-      data-entity={p.subject.entityId}
-      data-kind={p.subject.profileSlug}
-    />
+    <div>
+      <p
+        data-rendered={p.subject.slot}
+        data-entity={p.subject.entityId}
+        data-kind={p.subject.profileSlug}
+      />
+      <div data-fallback={p.subject.slot}>{p.fallback}</div>
+    </div>
   ),
 }));
 vi.mock("../console/cell-preview", () => ({
@@ -118,6 +123,19 @@ describe("an open look's canvas", () => {
     expect(out.match(/data-entity="e-1"/g)).toHaveLength(2);
     expect(out.match(/data-kind="account"/g)).toHaveLength(2);
     expect(out).not.toContain("data-preview");
+  });
+
+  it("names a chosen cell pod admin cannot draw; only an unchosen part says Synap's default", () => {
+    const out = renderToStaticMarkup(
+      <LookCanvas row={ROW} view="real" records={records()} />
+    );
+    const card = out
+      .split('data-fallback="entity-card"')[1]!
+      .split("data-fallback=")[0]!;
+    const detail = out.split('data-fallback="entity-detail"')[1]!;
+    expect(card).toContain("Drawn by Account KPI card in the Synap app.");
+    expect(card).not.toContain(en["preview.default"]);
+    expect(detail).toContain(en["preview.default"]);
   });
 
   it("says a kind with no record, and a failed read, never one as the other", () => {

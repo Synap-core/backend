@@ -64,6 +64,7 @@ import type {
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import {
+  COMPUTER_FILES_CAPABILITY,
   normalizeRecipeValues,
   recipeEffect,
   type Recipe,
@@ -205,6 +206,13 @@ export interface QueueRecipeRunInput {
    * library once (`recordLibraryAdd`).
    */
   libraryAdd?: string | null;
+  /**
+   * A TEMPORARY pod file this add relays to the computer (`library.add`
+   * with `source: { fileId, temporary: true }`): kept on the job's spec, so
+   * the finish deletes it once the engine confirmed the row
+   * (`releaseRelayFile`), and the expiry sweep finds it otherwise.
+   */
+  relayFile?: string | null;
 }
 
 export type QueueRecipeRunResult =
@@ -435,6 +443,7 @@ export async function queueRecipeRun(
         // The runner sends the printed JSON back only when the recipe says so.
         ...(recipe.answer === "json" ? { answer: "json" } : {}),
         ...(input.libraryAdd ? { libraryAdd: input.libraryAdd } : {}),
+        ...(input.relayFile ? { relayFile: input.relayFile } : {}),
       },
       parameters: values,
     })
@@ -892,6 +901,10 @@ export async function leaseInputs(
   | { ok: true; inputs: Record<string, HostJobInputFile[]> }
   | { ok: false; error: string }
 > {
+  // A built-in `computer-files` run (a location's folder) has no recipe in
+  // the manifest and takes no pod file: the runner runs it itself.
+  if ((job.spec as { builtin?: unknown }).builtin === COMPUTER_FILES_CAPABILITY)
+    return { ok: true, inputs: {} };
   const name = (job.spec as { recipe?: unknown }).recipe;
   const recipe = manifestRecipes(manifest).find((r) => r.name === name);
   if (!recipe) {

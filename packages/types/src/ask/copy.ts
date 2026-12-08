@@ -95,6 +95,10 @@ export const en = {
   "ask.addNote": "Add a note",
   "ask.note": "Note",
   "ask.recommended": "Recommended",
+  // A choose drawn as one recommendation: the fold, and Refuse as a deferral.
+  "ask.otherOptions":
+    "{n, plural, one {Other option (#)} other {Other options (#)}}",
+  "ask.notNow": "Not now",
   // What raised an ask no agent asked (`askCause`), and its date.
   "ask.cause.decision": "From a proposed decision",
   "ask.cause.gate": "Before the {job}'s next {step}",
@@ -185,6 +189,9 @@ export const fr: Catalog<typeof en> = {
   "ask.addNote": "Ajouter une note",
   "ask.note": "Note",
   "ask.recommended": "Recommandé",
+  "ask.otherOptions":
+    "{n, plural, one {Autre option (#)} other {Autres options (#)}}",
+  "ask.notNow": "Pas maintenant",
   "ask.cause.decision": "D’une décision proposée",
   "ask.cause.gate": "Avant la prochaine {step} du {job}",
   "ask.cause.run": "De l’exécution",

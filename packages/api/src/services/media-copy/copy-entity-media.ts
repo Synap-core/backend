@@ -67,6 +67,7 @@ import { storeDocumentFromBuffer } from "../../routers/file-upload.js";
 import { emitHubRealtimeEvent } from "../../utils/domain-event-bridge.js";
 import { fetchExternalImage, type ImageFetchResult } from "./fetch-image.js";
 import { liveDocumentIds } from "./live-documents.js";
+import { isStorageUnconfigured } from "./storage-unavailable.js";
 import type { CopiedImageMime } from "./image-sniff.js";
 import type { CopiedVideoMime } from "./video-sniff.js";
 import { imageFromLibraryCopy } from "./library-handoff.js";
@@ -159,11 +160,6 @@ export function resetStorageUnavailableForTests(): void {
   storageUnavailableUntil = 0;
 }
 
-export function isStorageUnconfigured(err: unknown): boolean {
-  const e = err as { name?: unknown; context?: { provider?: unknown } } | null;
-  return e?.name === "ValidationError" && e.context?.provider !== undefined;
-}
-
 export async function runEntityMediaCopy(
   input: EntityMediaCopyQueueData,
   deps: CopyEntityMediaDeps = {}
@@ -217,6 +213,7 @@ export async function runEntityMediaCopy(
   const fromLibrary =
     deps.fromLibrary ??
     ((userId: string, u: string) => imageFromLibraryCopy(userId, u));
+  // PR 3 removes this copy: the cover copy fetches and stores through acquireMediaBytes.
   const store = deps.store ?? storeDocumentFromBuffer;
   const now = deps.now ?? (() => new Date());
 

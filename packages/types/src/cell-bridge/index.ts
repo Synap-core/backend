@@ -105,6 +105,14 @@ export {
   automationsListAnswer,
   automationRunsAnswer,
   automationTriggerSummary,
+  automationGetAnswer,
+  automationRunAnswer,
+  playbookGetAnswer,
+  capabilityGetAnswer,
+  AUTOMATION_FRAME_MAX_NODES,
+  AUTOMATION_FRAME_MAX_EDGES,
+  AUTOMATION_FRAME_RECENT_RUNS,
+  type AutomationRunFrameRow,
   playbooksListAnswer,
   surfacesOfAnswer,
   connectionsListAnswer,
@@ -150,6 +158,29 @@ export {
   type CellBridgeDeclaredWrite,
   type CellBridgeDeclaredWrites,
 } from "./declared-reads.js";
+export {
+  DATA_MAP_MAX_NODES,
+  ENGINE_MAP_MAX_EDGES,
+  ENGINE_MAP_MAX_PER_TYPE,
+  ENGINE_MAP_MAX_TOOLS,
+  KINDS_MAP_MAX_KINDS,
+  KINDS_MAP_MAX_LINKS,
+  dataMapAnswer,
+  engineMapAnswer,
+  kindsMapAnswer,
+  type DataMapAnswer,
+  type DataMapEdge,
+  type DataMapNode,
+  type EngineMapAnswer,
+  type EngineMapEdge,
+  type EngineMapNode,
+  type EngineMapNodeType,
+  type EngineMapParts,
+  type KindsMapAnswer,
+  type KindsMapKind,
+  type KindsMapLink,
+  type KindsMapParts,
+} from "./graph-maps.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   CELL_BRIDGE_WRITE_REFUSED,
@@ -207,6 +238,17 @@ export {
   type FrameModuleAnswer,
   type FrameModuleRequest,
 } from "./frame-modules.js";
+export {
+  CELL_FRAME_HOTKEY_SCRIPT,
+  FRAME_HOTKEY_COMMAND_BAR,
+  FRAME_HOTKEY_TYPE,
+  FRAME_HOTKEYS,
+  isCommandBarChord,
+  parseFrameHotkey,
+  type FrameHotkey,
+  type FrameHotkeyMessage,
+  type HotkeyEventLike,
+} from "./frame-hotkeys.js";
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,

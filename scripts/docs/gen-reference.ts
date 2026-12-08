@@ -5,6 +5,11 @@
  *   docs/reference/events.json + .md      the event catalog and naming grammar
  *   docs/reference/hub-openapi.json       the Hub Protocol REST OpenAPI 3.1 spec
  *
+ * and the generated blocks inside skill files (scripts/docs/skill-blocks.mjs):
+ *
+ *   skills/surfaces/cell-authoring.md     the frame read ops and the frame
+ *   skills/surfaces/SKILL.md              contract version
+ *
  * Run from the repo root (workspace dependencies must be built first, the same
  * set CI builds in .github/actions/monorepo-setup):
  *
@@ -21,6 +26,9 @@
  *   - OpenAPI: the document `GET /api/hub/openapi.json` serves, produced by
  *     requesting that route on the imported Hono app (no server, no database:
  *     the pool connects lazily and nothing here queries it).
+ *   - Frame read ops: `CELL_BRIDGE_READ_OPS` and `CELL_BRIDGE_CONTRACT_VERSION`
+ *     from packages/types/src/cell-bridge/ (source, not dist). Only the block
+ *     between the markers is written; the rest of the skill file is kept.
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
@@ -395,12 +403,38 @@ async function hubOpenApi() {
   };
 }
 
+// ── Frame read ops (a generated block inside skill files) ───────────────────
+
+async function frameReadOps() {
+  const { CELL_BRIDGE_READ_OPS } =
+    await import("../../packages/types/src/cell-bridge/read-ops.js");
+  const { CELL_BRIDGE_CONTRACT_VERSION } =
+    await import("../../packages/types/src/cell-bridge/contract-version.js");
+  const { FRAME_READ_OPS_BLOCK, renderFrameReadOps, spliceBlock } =
+    await import("./skill-blocks.mjs");
+  const inner = renderFrameReadOps({
+    ops: CELL_BRIDGE_READ_OPS,
+    version: CELL_BRIDGE_CONTRACT_VERSION,
+  });
+  for (const rel of FRAME_READ_OPS_BLOCK.files) {
+    const file = resolve(ROOT, rel);
+    const content = spliceBlock(
+      readFileSync(file, "utf8"),
+      FRAME_READ_OPS_BLOCK.name,
+      inner
+    );
+    outputs.push({ file, content });
+  }
+  return Object.keys(CELL_BRIDGE_READ_OPS).length;
+}
+
 // ── main ────────────────────────────────────────────────────────────────────
 
 const toolCount = await mcpTools();
 const eventCount = await events();
 const api = await hubOpenApi();
-const summary = `${toolCount} MCP tools, ${eventCount} events, ${api.paths} OpenAPI paths (${api.omitted} operations omitted)`;
+const opCount = await frameReadOps();
+const summary = `${toolCount} MCP tools, ${eventCount} events, ${api.paths} OpenAPI paths (${api.omitted} operations omitted), ${opCount} frame read ops`;
 
 if (CHECK) {
   const stale = outputs.filter(
@@ -420,7 +454,9 @@ if (CHECK) {
 } else {
   mkdirSync(OUT_DIR, { recursive: true });
   for (const { file, content } of outputs) writeFileSync(file, content);
-  console.log(`Wrote ${outputs.length} files to docs/reference: ${summary}.`);
+  console.log(
+    `Wrote ${outputs.length} files (docs/reference and skill blocks): ${summary}.`
+  );
 }
 // The imported API leaves timers and a lazy pool behind; nothing is pending.
 process.exit(0);

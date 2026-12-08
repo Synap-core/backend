@@ -5086,6 +5086,22 @@ const libraryAddParams = z
     meta: z.record(z.string(), z.unknown()).optional(),
     /** Pod storage: the entity that becomes an item of the library. */
     itemId: z.string().uuid().optional(),
+    /**
+     * Computer storage, beside `path`: a file already on the computer
+     * (`{ path }`) or a POD file its runner downloads (`{ fileId }`;
+     * `temporary` = the pod deletes it once the engine confirmed the add).
+     */
+    source: z
+      .union([
+        z.object({ path: z.string().min(1).max(1000) }).strict(),
+        z
+          .object({
+            fileId: z.string().uuid(),
+            temporary: z.boolean().optional(),
+          })
+          .strict(),
+      ])
+      .optional(),
   })
   .strict();
 
@@ -5101,6 +5117,9 @@ const LIBRARY_ADD_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   BAD_LOCATION: "validation",
   NOT_A_WRITE: "validation",
   NO_JSON_ANSWER: "target_missing",
+  NO_FILE_PARAM: "target_missing",
+  NOT_YOUR_FILE: "validation",
+  RELAY_FULL: "transient",
   RECIPE_FAILED: "provider",
   ENGINE_REFUSED: "provider",
   NO_ANSWER: "provider",
@@ -5163,6 +5182,8 @@ const LIBRARY_ADD_REFUSED_AT_FILING: ReadonlySet<string> = new Set([
   "BAD_LOCATION",
   "NOT_A_WRITE",
   "NO_JSON_ANSWER",
+  "NO_FILE_PARAM",
+  "NOT_YOUR_FILE",
   "NOT_INSTALLED",
   "UNKNOWN_RECIPE",
   "BAD_PARAMS",

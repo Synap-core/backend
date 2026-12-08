@@ -20,6 +20,9 @@ const h = vi.hoisted(() => ({
   /** W2b role share: grants + updates the resolver writes through the repo. */
   grants: [] as Array<[string, string]>,
   updates: [] as Array<[string, Record<string, unknown>]>,
+  /** Views and workspace-settings patches the create door writes. */
+  viewCreates: [] as Array<Record<string, unknown>>,
+  settingsMerges: [] as Array<Record<string, unknown>>,
 }));
 
 // The caller is a participant. Guest containment probes the caller's audience
@@ -124,12 +127,15 @@ vi.mock("@synap/database", async (importOriginal) => {
     }
   }
   class ViewRepository {
-    async create() {
+    async create(input: Record<string, unknown>) {
+      h.viewCreates.push(input);
       return { id: "view-1" };
     }
   }
   class WorkspaceRepository {
-    async mergeSettings() {}
+    async mergeSettings(_id: string, patch: Record<string, unknown>) {
+      h.settingsMerges.push(patch);
+    }
   }
 
   return {
@@ -510,5 +516,43 @@ describe("profiles.create — a role slug that exists elsewhere is SHARED, never
   it("NON-VACUITY: a role slug found nowhere is still created", async () => {
     await caller().create({ ...roleCall, slug: "brand-new-role" } as never);
     expect(h.createCalls).toHaveLength(1);
+  });
+});
+
+/**
+ * A new kind gets no look by default (founder, 7 Dec 2026): `profiles.create`
+ * in a workspace writes the profile row and nothing else: no bento view, no
+ * `profileBentoViewIds` entry, no sidebar item. Its look is made on purpose
+ * later, as a surface.
+ *
+ * Seen failing with the fix reverted (the old side effect created a view and
+ * merged `profileBentoViewIds` into the workspace settings). WHAT THIS DOES NOT
+ * COVER: the repositories are stubbed, so it proves the door writes no view
+ * and no settings patch through `ViewRepository` / `WorkspaceRepository`, not
+ * a raw insert elsewhere (there is none in the create path today).
+ */
+describe("profiles.create: a workspace kind gets no default bento", () => {
+  beforeEach(() => {
+    h.viewCreates.length = 0;
+    h.settingsMerges.length = 0;
+  });
+
+  it("writes the profile row and no view, settings patch or sidebar item", async () => {
+    const ctx = await callerCtx();
+    await profilesRouter.createCaller(ctx).create({
+      slug: "podcast",
+      displayName: "Podcast",
+      scope: "workspace",
+      uiHints: { icon: "mic" },
+    });
+
+    // NON-VACUITY: the direct workspace branch ran (the row was created).
+    expect(h.createCalls).toHaveLength(1);
+    expect(h.createCalls[0]).toMatchObject({ slug: "podcast" });
+    expect(h.viewCreates, "a bento view was created for the kind").toEqual([]);
+    expect(
+      h.settingsMerges,
+      "workspace settings were patched (profileBentoViewIds or sidebar)"
+    ).toEqual([]);
   });
 });

@@ -139,7 +139,8 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
         "the comparator's coverage changes — otherwise every container already " +
         "stamped by the OLD comparator keeps its stamp and is never re-diffed."
       // 18: the computer blocks loginItem, postInstall, settings.
-    ).toBe(18);
+      // 19: metadata.media (the outside media a verb declares it hands back).
+    ).toBe(19);
   });
 
   /** A value pair per field: what the template declares vs what the live row has. */
@@ -435,6 +436,46 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
         projectSkillMetadata(null, { compute: { modes: ["pause"] } })
       ).toBeUndefined();
       expect(projectSkillMetadata(null, { compute: {} })).toBeUndefined();
+    });
+
+    it("a media-declaration-only difference is drift, installed NORMALISED, and converges", () => {
+      // The eighth definition-owned key (v19). Without it in the projection a
+      // verb that declares its media would install without the declaration
+      // and the run seam would hold nothing; without it in the comparator no
+      // installed pod would ever receive a declaration added to its template.
+      // Fails with the fix reverted: drop `media` from declaredMetadataKeys and
+      // the drift is [] and the projection undefined.
+      const def = {
+        name: "fal_generate_image",
+        metadata: { media: { kinds: ["image"], hosts: ["*.FAL.media"] } },
+      };
+      const live = { name: "fal_generate_image", metadata: {} };
+      expect(
+        capabilityDefinitionDrift([live], { skills: [def] }).drifted,
+        "a media-only difference must be drift — if it is not, no installed pod ever receives the declaration"
+      ).toEqual(["fal_generate_image"]);
+      // Stored NORMALISED (defaults applied, hosts lowercased), so the live
+      // row read back through the same parser equals the template's.
+      expect(projectSkillMetadata(null, def.metadata)).toEqual({
+        media: {
+          from: "media",
+          kinds: ["image"],
+          maxItems: 8,
+          hosts: ["*.fal.media"],
+          keepSourceUrl: "origin",
+        },
+      });
+      const converged = projectSkillMetadata({ runCount: 3 }, def.metadata);
+      expect(
+        capabilityDefinitionDrift([{ ...live, metadata: converged }], {
+          skills: [def],
+        }).drifted,
+        "one apply converges it — no re-apply loop"
+      ).toEqual([]);
+      // A malformed declaration (an unknown kind) is never persisted.
+      expect(
+        projectSkillMetadata(null, { media: { kinds: ["hologram"] } })
+      ).toBeUndefined();
     });
 
     it("a box-declaration-only difference is drift, installed NORMALISED, and converges", () => {

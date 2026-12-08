@@ -44,9 +44,9 @@ import { trpc } from "../../../../../lib/trpc";
 import { CellRun } from "../../../../open/_views/cell-view";
 import { moduleCellSource } from "../../../../_lib/object/content/markdown-model";
 import { observeNearness } from "../../../../_lib/object/content/module-frame";
-import { markChipStyle } from "../../../components/gallery-card";
 import { CATALOGS } from "../copy";
 import { cellSubjectOf } from "./cell-subject";
+import { IdentityMark } from "./preview-state";
 
 /** The most module frames one gallery runs at once. */
 export const MAX_FRAMED_TILES = 6;
@@ -115,31 +115,10 @@ export function ThumbFrames({
   );
 }
 
-/** The item's mark and, when it has one, its word, where no cell is drawn. */
-export function IdentityMark({
-  Icon,
-  label,
-  color,
-}: {
-  Icon: LucideIcon;
-  label?: string;
-  color?: string;
-}) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-1.5 text-foreground/65">
-      <span
-        className={[
-          "flex h-9 w-9 items-center justify-center rounded-xl",
-          color ? "" : "bg-foreground/[0.06]",
-        ].join(" ")}
-        style={color ? markChipStyle(color) : undefined}
-      >
-        <Icon size={18} aria-hidden />
-      </span>
-      {label && <span className="text-[11px]">{label}</span>}
-    </div>
-  );
-}
+// The item's mark lives with the preview states (`preview-state`), which a
+// running frame's own end state also draws (`module-frame`): kept here as a
+// re-export so its readers do not move.
+export { IdentityMark };
 
 /** The preview box of a tile: a cell drawn small, or the identity mark. */
 export function CellThumb({

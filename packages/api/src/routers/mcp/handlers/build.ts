@@ -39,6 +39,7 @@ import {
 import {
   assertCellBindable,
   assertRendererTargetVisible,
+  bindingSubjectKindOf,
   cellRendererRefFor,
   readBoundRenderer,
 } from "../../../services/renderers/renderer-target-checks.js";
@@ -68,6 +69,9 @@ import {
 } from "../../../services/skills/update-skill-governed.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
+  type NextSurface,
   requireScope,
   readReasoning,
   rejectMissingWriteWorkspace,
@@ -242,14 +246,18 @@ function playbookDoorIdentity(ctx: McpToolContext): PlaybookDoorIdentity {
   };
 }
 
-/** This door's rendering of a shared playbook-door outcome. */
+/**
+ * This door's rendering of a shared playbook-door outcome. `next` is the
+ * surface to propose on a result (`nextSurface`, synap_create_playbook only).
+ */
 async function renderPlaybookDoorOutcome<T>(
   outcome: PlaybookDoorOutcome<T>,
-  userId: string
+  userId: string,
+  next?: NextSurface
 ): Promise<CallToolResult> {
   switch (outcome.kind) {
     case "result":
-      return ok(outcome.result);
+      return ok(next ? withNextSurface(outcome.result, next) : outcome.result);
     case "missing_workspace":
       return rejectMissingWriteWorkspace(userId);
     case "invalid":
@@ -519,6 +527,9 @@ export const buildHandlers = {
     const slot = args.slot;
     const scope = args.scope ?? "workspace";
     const workspaceId = args.workspaceId ?? null;
+    // The project of a `scope: 'project'` binding (0487); the write door
+    // refuses it on any other scope.
+    const projectId = args.projectId?.trim() || null;
     const clear = args.clear === true;
     const cellKey = args.cellKey;
     if (clear ? cellKey !== undefined : !cellKey) {
@@ -574,12 +585,15 @@ export const buildHandlers = {
       result = await caller.profiles.setRenderer({
         userId,
         workspaceId: workspaceId ?? undefined,
-        profileSlug: target.kind === "profile" ? target.slug : target.kind,
+        // The row's subject kind: the target's own, or (a home) the kind its
+        // id opens as, `workspace` or `project` (`renderer-targets.ts`).
+        profileSlug: await bindingSubjectKindOf(target, userId),
         ...(target.kind === "profile" ? {} : { subjectId: target.id }),
         slot,
         ...(clear ? { clear: true } : { cellKey }),
         props,
         scope,
+        ...(projectId ? { projectId } : {}),
         ...(agentUserId ? { agentUserId } : {}),
         // `profiles.setRenderer` has declared `reasoning` since it was written
         // and forwards it into the gate; this door never sent one.
@@ -594,6 +608,7 @@ export const buildHandlers = {
       slot,
       userId,
       workspaceId: scope === "workspace" ? workspaceId : null,
+      ...(scope === "project" && projectId ? { projectId } : {}),
     });
     return ok({ ...result, target, slot, nowBound });
   },
@@ -1068,7 +1083,11 @@ export const buildHandlers = {
       // `playbooks.create` (`playbookTriggersSchema`), refused, never dropped.
       triggers: args.triggers,
     });
-    return renderPlaybookDoorOutcome(outcome, userId);
+    return renderPlaybookDoorOutcome(
+      outcome,
+      userId,
+      NEXT_SURFACE.createPlaybook
+    );
   },
   /**
    * Edit an EXISTING playbook through the governed `playbooks.update` (via
@@ -1191,7 +1210,7 @@ export const buildHandlers = {
     if (args.attachTo !== undefined) {
       if (args.initialContent !== undefined) {
         return toolError(
-          `Tool '${toolName}': initialContent is not taken with attachTo. Make the board for the object, then add shapes with synap_update_view_content.`
+          `Tool '${toolName}': initialContent is not taken with attachTo. Make the board for the object, then add shapes with synap_place_on_board.`
         );
       }
       const { createSurface } =

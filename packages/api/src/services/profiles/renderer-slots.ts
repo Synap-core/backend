@@ -29,8 +29,11 @@ export type RendererSlot = (typeof RENDERER_SLOTS)[number];
  * WHERE a binding is written. `workspace` and `pod` are the two the legacy
  * stores had; `user` is new with `renderer_bindings` and is the personal
  * override — MY renderer for this subject, invisible to everyone else.
+ * `project` (0487) is a project's choice: it needs a `projectId`, is written
+ * only by someone who may edit that project, and beats the space's choice
+ * inside the project (founder, 7 Dec 2026).
  */
-export const RENDERER_SCOPES = ["workspace", "pod", "user"] as const;
+export const RENDERER_SCOPES = ["workspace", "pod", "user", "project"] as const;
 export type RendererScope = (typeof RENDERER_SCOPES)[number];
 
 /** slot → ContentKind (the canonical taxonomy used by workspace overlays). */

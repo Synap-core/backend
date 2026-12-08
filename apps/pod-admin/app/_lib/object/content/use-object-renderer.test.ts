@@ -218,7 +218,7 @@ describe("objectRendererState — the reads, end to end", () => {
     ).toMatchObject({ state: "resolved", resolution: { kind: "none" } });
   });
 
-  it("couldDrawHere: any frame cell for a record; a declaring or default cell for a view", () => {
+  it("couldDrawHere: any installed cell for a record; a declaring or default frame cell for a view", () => {
     const status = readRenderersStatus(WIRE)!;
     expect(couldDrawHere(status, card)).toBe(true);
     expect(couldDrawHere(status, board)).toBe(true);
@@ -232,7 +232,11 @@ describe("objectRendererState — the reads, end to end", () => {
         { key: "x", runtime: "direct", contentKind: null, viewTypes: [] },
       ],
     })!;
-    expect(couldDrawHere(directOnly, card)).toBe(false);
+    // An HTML card (stored `iframe`, listed `direct`) runs in the page
+    // frame with no bundle: a record may be drawn by it (founder dogfood,
+    // 7 Dec 2026); a view is bound only to a frame cell.
+    expect(couldDrawHere(directOnly, card)).toBe(true);
+    expect(couldDrawHere(directOnly, board)).toBe(false);
   });
 
   it("readsBindings: a record's page is always read (its look may be an attached page); its card only when a cell could draw it", () => {

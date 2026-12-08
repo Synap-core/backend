@@ -43,7 +43,7 @@
  */
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Check, Clock, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import {
   deriveDuplicateReview,
@@ -141,7 +141,11 @@ import {
 } from "../../_lib/request/decision-bar";
 import { DisclosedMark } from "../../_lib/request/disclosed-mark";
 import { DecideOnRequestPage } from "../../_lib/object/proposed/decide-on-request-page";
-import { decidesOnObject } from "../../_lib/object/proposed/proposed-changes-model";
+import { ChangeLine } from "../../_lib/object/proposed/change-line";
+import {
+  changeInViewOf,
+  decidesOnObject,
+} from "../../_lib/object/proposed/proposed-changes-model";
 import { proposalSetupBlock } from "./proposal-setup-model";
 import {
   compositeItems,
@@ -695,7 +699,9 @@ export function ProposalReviewBody({
    * door back to the object the reader is on, no Advanced (the object's own
    * is on the page), and a request that needs a choice only its page offers
    * (which existing record it means, the values a tool runs with) gets a
-   * door to that page instead of the verbs (founder F5).
+   * door to that page instead of the verbs (founder F5). Waiting, a change
+   * the object's own view carries (a document's text edit, an entity's
+   * change: `changeInViewOf`) is drawn as that view, with no request frame.
    */
   place?: "request" | "object";
   /**
@@ -1158,28 +1164,6 @@ export function ProposalReviewBody({
           : null;
   /* On the object's own page the reader is already on it: no door to it. */
   const objectDoor = place === "object" ? null : about;
-  /* The one object, framed: its door sits on the frame while it is to
-     decide (once applied, the decided line carries it). */
-  const inFrame = (node: ReactNode) =>
-    docLayer ? (
-      <ProposedFrame
-        state={frame}
-        layer={docLayer}
-        aside={
-          objectDoor ? (
-            <UpdatedDoor
-              updated={objectDoor}
-              kind={objectDoor.kind === "entity" ? defs.targetKind : null}
-            />
-          ) : undefined
-        }
-      >
-        {node}
-      </ProposedFrame>
-    ) : (
-      node
-    );
-
   /* A single create's twins sit under its own card; a graph item's sit inside
      that item's card, with its choice. */
   const twinsUnderCard = flatTwins.length > 0 && records.length === 1;
@@ -1224,6 +1208,46 @@ export function ProposalReviewBody({
     entityTarget &&
     ((singleObject && records.length === 1) || (!!move && !records.length));
   const itemsFramed = !docLayer && graph;
+  /* Waiting, on the object's own page, a change its view carries: drawn in
+     the view's place with no request frame around it (the page's body is
+     the object; `changeInViewOf`). */
+  const inView = changeInViewOf({
+    place,
+    status,
+    documentEdit: !!docChanges && p.targetType === "document",
+    htmlPage: htmlReplaceCandidate(payload) !== null,
+    entityChange: entityFramed && action !== "create",
+  });
+  /* An entity's change on its frame, or bare in its own view. */
+  const entityEdge = (layer: ObjectLayerOp, node: ReactNode, key?: string) =>
+    inView ? (
+      <Fragment key={key}>{node}</Fragment>
+    ) : (
+      <ProposedFrame key={key} state={frame} layer={layer} aside={aboutDoor}>
+        {node}
+      </ProposedFrame>
+    );
+  /* The one object, framed: its door sits on the frame while it is to
+     decide (once applied, the decided line carries it). */
+  const inFrame = (node: ReactNode) =>
+    docLayer && !inView ? (
+      <ProposedFrame
+        state={frame}
+        layer={docLayer}
+        aside={
+          objectDoor ? (
+            <UpdatedDoor
+              updated={objectDoor}
+              kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+            />
+          ) : undefined
+        }
+      >
+        {node}
+      </ProposedFrame>
+    ) : (
+      node
+    );
   const removable = leaveOutRefs({
     pending: actionable && status === "pending",
     operations: (payload as { operations?: unknown } | null)?.operations,
@@ -1374,8 +1398,9 @@ export function ProposalReviewBody({
           />
         )
       ) : move && entityFramed ? (
-        <ProposedFrame state={frame} layer={{ op: "move" }} aside={aboutDoor}>
-          {drawnBy(
+        entityEdge(
+          { op: "move" },
+          drawnBy(
             rendered("move"),
             <ProposedObject
               view={objectLayerOf({
@@ -1392,8 +1417,8 @@ export function ProposalReviewBody({
               why={moveSays?.sentence ?? null}
               onRetry={defs.retryTarget}
             />
-          )}
-        </ProposedFrame>
+          )
+        )
       ) : move ? (
         <StatusMoveRow move={move} why={moveSays?.sentence ?? null} />
       ) : toolRun ? (
@@ -1501,15 +1526,10 @@ export function ProposalReviewBody({
                     );
                   }
                   if (entityFramed) {
-                    return (
-                      <ProposedFrame
-                        key={record.ref}
-                        state={frame}
-                        layer={view.corner}
-                        aside={aboutDoor}
-                      >
-                        {drawnBy(rendered(view.op), object(false))}
-                      </ProposedFrame>
+                    return entityEdge(
+                      view.corner,
+                      drawnBy(rendered(view.op), object(false)),
+                      record.ref
                     );
                   }
                   return object(false);
@@ -1565,6 +1585,132 @@ export function ProposalReviewBody({
 
   /* What work can start once it applied: drawn once, wherever the body is. */
   const startWork = <StartWorkExit proposalId={p.id} status={p.status} />;
+
+  /* What it needs from you (B5): the hand-over, before the verbs that wait
+     on it. A failed approval hands over in its own card. */
+  const setupHandOver = status === "pending" && setupBlock !== null && (
+    <SetupHandOver
+      proposalId={p.id}
+      expectedRevision={renderedRevision(p) ?? 0}
+      // The pod wrote the revision; the proposal is read again and its
+      // Approve no longer waits.
+      onHandedOver={() => undefined}
+    />
+  );
+
+  /* THE decision bar, the story's footer, pinned by its host. */
+  const footer = (
+    <DecisionFooter
+      className={`${actionable ? "sticky" : ""} ${barClassName}`}
+      /* No sentence under the verbs (founder, 17 Nov 2026): what
+         approving does is the title and the head; what rejecting does
+         is said in the Reject step. */
+      verbs={
+        applying && run ? (
+          <>
+            <ApplyingNow run={run} />
+            {afterDecision}
+          </>
+        ) : verbsInFailedCard ? null : actionable ? (
+          <>
+            {/* A failed READ of progress is said, never read as
+                "nothing running"; the approve door itself still
+                refuses or joins a run that is in fact applying. */}
+            {progress.isError && (
+              <ApprovalProgressLines
+                copy={progressUnavailable()}
+                onRetry={() => void progress.refetch()}
+              />
+            )}
+            {stopped && run && <ApplyingNow run={run} />}
+            {decidesHere ? (
+              <DecisionBar
+                proposal={p}
+                mode={mode}
+                undo={undo}
+                onDecided={onDecided}
+                resume={stopped}
+                stopTwins={stoppedOnTwins(run) ? run.twins : null}
+                setupBlock={status === "pending" ? setupBlock : null}
+                toolEdits={status === "pending" ? toolEdits : null}
+              />
+            ) : (
+              <DecideOnRequestPage proposalId={p.id} />
+            )}
+          </>
+        ) : decided ? (
+          /* A decided document, or the entity an approval landed on:
+             its one line (and its one Open) sits above the object;
+             only the next door stays here. */
+          afterDecision
+        ) : (
+          <>
+            <Outcome
+              status={status}
+              ended={proposalEndLine(
+                {
+                  status,
+                  data: p.data,
+                  approverName: p.approverName ?? null,
+                  agentActorName: agentName,
+                  authorName: p.authorName ?? null,
+                  sessionId: p.sessionId ?? null,
+                  targetType: p.targetType ? String(p.targetType) : null,
+                  targetId: p.targetId ?? null,
+                },
+                locale
+              )}
+              left={proposalItemsLeft(p.data)}
+              open={
+                madeSubject
+                  ? { kind: madeSubject.openKind, id: madeSubject.id }
+                  : null
+              }
+            />
+            {afterDecision}
+          </>
+        )
+      }
+    />
+  );
+
+  /* Waiting, ON the object, a change the object's own view carries
+     (`changeInViewOf`; founder, 7 Dec 2026: "the link to an update is a link
+     to the view with, inside of it, the update"): the page's body IS the
+     change, the object as it would read with its marks in place (a document's
+     text, an entity's detail cell or fields), never a request drawn instead
+     of it. Its metadata is ONE line above the bar (who asked, when, the
+     reason's mark, the note folded), never chips and sections. */
+  if (inView) {
+    return (
+      <div data-change-in-view={inView} className="flex min-w-0 flex-col gap-4">
+        <div data-change-view="" className="min-w-0">
+          {changeView}
+        </div>
+        {setupHandOver}
+        <ChangeLine
+          who={parts.actor?.name ?? null}
+          at={headParts.at}
+          reason={
+            reason ? (
+              <DisclosedMark
+                mark={reason}
+                icon={reason.tone === "warning" ? ShieldAlert : ShieldCheck}
+                door={reasonDoor(
+                  p.governanceReason,
+                  p.askedBy?.governanceRule?.id ?? null,
+                  role === "admin",
+                  pt
+                )}
+              />
+            ) : null
+          }
+          note={why.proposer ?? null}
+        />
+        {footer}
+      </div>
+    );
+  }
 
   /* Decided, ON the object (founder, 7 Dec 2026: "a slim bar for a decided
      change, What changed folded"): one line (who decided, when, Undo), and
@@ -1624,80 +1770,7 @@ export function ProposalReviewBody({
             </p>
           ) : undefined
         }
-        footer={
-          <DecisionFooter
-            className={`${actionable ? "sticky" : ""} ${barClassName}`}
-            /* No sentence under the verbs (founder, 17 Nov 2026): what
-               approving does is the title and the head; what rejecting does
-               is said in the Reject step. */
-            verbs={
-              applying && run ? (
-                <>
-                  <ApplyingNow run={run} />
-                  {afterDecision}
-                </>
-              ) : verbsInFailedCard ? null : actionable ? (
-                <>
-                  {/* A failed READ of progress is said, never read as
-                      "nothing running"; the approve door itself still
-                      refuses or joins a run that is in fact applying. */}
-                  {progress.isError && (
-                    <ApprovalProgressLines
-                      copy={progressUnavailable()}
-                      onRetry={() => void progress.refetch()}
-                    />
-                  )}
-                  {stopped && run && <ApplyingNow run={run} />}
-                  {decidesHere ? (
-                    <DecisionBar
-                      proposal={p}
-                      mode={mode}
-                      undo={undo}
-                      onDecided={onDecided}
-                      resume={stopped}
-                      stopTwins={stoppedOnTwins(run) ? run.twins : null}
-                      setupBlock={status === "pending" ? setupBlock : null}
-                      toolEdits={status === "pending" ? toolEdits : null}
-                    />
-                  ) : (
-                    <DecideOnRequestPage proposalId={p.id} />
-                  )}
-                </>
-              ) : decided ? (
-                /* A decided document, or the entity an approval landed on:
-                   its one line (and its one Open) sits above the object;
-                   only the next door stays here. */
-                afterDecision
-              ) : (
-                <>
-                  <Outcome
-                    status={status}
-                    ended={proposalEndLine(
-                      {
-                        status,
-                        data: p.data,
-                        approverName: p.approverName ?? null,
-                        agentActorName: agentName,
-                        authorName: p.authorName ?? null,
-                        sessionId: p.sessionId ?? null,
-                        targetType: p.targetType ? String(p.targetType) : null,
-                        targetId: p.targetId ?? null,
-                      },
-                      locale
-                    )}
-                    left={proposalItemsLeft(p.data)}
-                    open={
-                      madeSubject
-                        ? { kind: madeSubject.openKind, id: madeSubject.id }
-                        : null
-                    }
-                  />
-                  {afterDecision}
-                </>
-              )
-            }
-          />
-        }
+        footer={footer}
         depth={
           place === "object" ? undefined : (
             <>
@@ -1810,15 +1883,7 @@ export function ProposalReviewBody({
 
         {/* What it needs from you (B5): the hand-over, before the verbs that
           wait on it. A failed approval hands over in its own card below. */}
-        {status === "pending" && setupBlock !== null && (
-          <SetupHandOver
-            proposalId={p.id}
-            expectedRevision={renderedRevision(p) ?? 0}
-            // The pod wrote the revision; the proposal is read again and its
-            // Approve no longer waits.
-            onHandedOver={() => undefined}
-          />
-        )}
+        {setupHandOver}
 
         {/* A failed approval says why, and offers the fix the pod found
           (decision fa6c8833), before the verbs. */}

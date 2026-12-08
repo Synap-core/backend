@@ -13,6 +13,7 @@
  * ask-wire-schema.test.ts.
  */
 import { z } from "zod";
+import { ASK_CHOOSE_PRESENTATIONS } from "@synap-core/types/ask";
 import { wireInputSchema } from "../tool-input.js";
 
 export const ASK_SKILL_REF = "system/synap/asks";
@@ -44,6 +45,12 @@ export const ASK_INPUT = z
         "choose: [{label, value?, description?, recommended?, caution?, followUp?, media?}]"
       ),
     allowOther: z.boolean().optional(),
+    presentation: z
+      .enum(ASK_CHOOSE_PRESENTATIONS)
+      .optional()
+      .describe(
+        "choose: 'recommendation' leads with the one recommended option"
+      ),
     form: OBJ.optional().describe(
       "form: {fields:[{key,label,type}], title?, note?}"
     ),

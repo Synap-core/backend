@@ -11,7 +11,10 @@ import {
   type WidgetCapabilityDef,
 } from "@synap-core/types/renderables";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { displayTabHref } from "../../(admin)/display/_lib/display-tabs";
+import {
+  consoleItemHref,
+  displayTabHref,
+} from "../../(admin)/display/_lib/display-tabs";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 
 /**
@@ -78,7 +81,11 @@ export interface CellPlacement {
   name: string;
   /** What kind of place it is (the page words it: `cell.placed.<what>`). */
   what: "view" | "kind" | "space" | "object";
-  /** Its own page, or Display › Looks for a kind's look; null = no door. */
+  /**
+   * Its own page; a kind's look opens that kind's Look page (Display ›
+   * Looks › the kind), or the Looks list when the binding names no kind;
+   * null = no door.
+   */
   href: string | null;
 }
 
@@ -92,6 +99,8 @@ export interface CellUsageReport {
       id: string;
       name: string;
       subjectId?: string;
+      /** The kind a profile, space-overlay or binding row draws. */
+      profileSlug?: string;
     }>;
   }>;
   unavailable?: ReadonlyArray<unknown>;
@@ -119,7 +128,15 @@ export function cellPlacements(
               href: objectPage("view", b.id),
             }
           : b.store === "workspace"
-            ? { key: `space:${b.id}`, name: b.name, what: "space", href: null }
+            ? {
+                key: `space:${b.id}`,
+                name: b.name,
+                what: "space",
+                // A space's own look for one kind: that kind's Look page.
+                href: b.profileSlug
+                  ? consoleItemHref("kinds", b.profileSlug)
+                  : null,
+              }
             : b.store === "binding" && b.subjectId
               ? {
                   key: `object:${b.id}`,
@@ -131,7 +148,9 @@ export function cellPlacements(
                   key: `kind:${b.store}:${b.id}`,
                   name: b.name,
                   what: "kind",
-                  href: displayTabHref("kinds"),
+                  href: b.profileSlug
+                    ? consoleItemHref("kinds", b.profileSlug)
+                    : displayTabHref("kinds"),
                 };
       if (!items.some((i) => i.key === place.key)) items.push(place);
     }

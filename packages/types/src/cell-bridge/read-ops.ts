@@ -115,6 +115,16 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`capabilities.registry.sections`, through `capabilitiesListAnswer`).
   "connections.list": [],
   "capabilities.list": ["limit"],
+  // ONE object of the machinery, by its id (wave eb60e1fd): what a cell that
+  // draws a single playbook, automation, run or capability reads. By id,
+  // whatever the lens, floored to the viewer like `sessions.get`; each through
+  // its own allowlist (`playbookGetAnswer`, `automationGetAnswer`,
+  // `automationRunAnswer`, `capabilityGetAnswer`). A playbook's RUN is a
+  // session: it reads through `sessions.get`.
+  "playbooks.get": ["id"],
+  "automations.get": ["id"],
+  "automations.run": ["id"],
+  "capabilities.get": ["id"],
   // A space's HEALTH (frame contract 10): the space design rules as findings,
   // the one judgement `synap_diagnose` (workspace mode) and orient read
   // (`readSpaceHealth`, `services/space-contract`). A map draws the server's
@@ -129,6 +139,18 @@ export const CELL_BRIDGE_READ_OPS = {
   // admin's read only. Lean (`podForecastsAnswer`); a failed read is an
   // error, never "nothing to forecast".
   "pod.forecasts": [],
+  // The pod's MAPS (frame contract 17, graph consolidation step 7): lean
+  // networks a graph cell draws (`graph-maps.ts`). `kinds.map`: the kinds and
+  // roles the viewer reads, the relations declared between kinds and the
+  // kinds each role applies to, with a count per kind. `data.map`: the
+  // System Map's bounded entity graph (`graph.getSystemMapEntityGraph`),
+  // narrowed to one `kind` when asked, one page of at most 250 things.
+  // `engine.map`: the playbooks, automations and tools, an automation linked
+  // to each playbook it runs and a playbook to each tool it is granted. In
+  // the host's space when it names one, else the viewer's whole floor.
+  "kinds.map": [],
+  "data.map": ["kind", "limit", "offset"],
+  "engine.map": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -437,6 +459,12 @@ export function playbooksListAnswer(answer: unknown): {
     /** The automation that runs it as a flow, when it has one. */
     flowAutomationId: string | null;
     stages: number;
+    /**
+     * The kinds of output it declares it makes (`playbookOutputKinds`); empty
+     * when it declares none. Optional: a pod older than this field leaves it
+     * out, which means "this pod does not say", never "none".
+     */
+    outputKinds?: string[];
     workspaceId: string | null;
     updatedAt: string | null;
   }>;
@@ -454,11 +482,39 @@ export function playbooksListAnswer(answer: unknown): {
       executor: textOrNull(p.executor, 64),
       flowAutomationId: textOrNull(p.flowAutomationId, 64),
       stages: Array.isArray(p.stages) ? p.stages.length : 0,
+      outputKinds: playbookOutputKinds(p),
       workspaceId: textOrNull(p.workspaceId, 64),
       updatedAt: isoOrNull(p.updatedAt),
     })),
     nextCursor: textOrNull(recordOf(answer).nextCursor, 500),
   };
+}
+
+/**
+ * The kinds of output a playbook declares it makes: the distinct `kind` of
+ * each slot of its own `expectedOutputs`, then of each stage's
+ * `expectedOutputs` in stage order, first seen first. A slot with no kind
+ * names none. A kind is the slot's own word (a record kind such as `post`,
+ * or an artifact such as `document`, `pull_request`), unmapped: the reader
+ * decides which of them are kinds of its space. At most 30.
+ */
+function playbookOutputKinds(p: Record<string, unknown>): string[] {
+  const slots = [
+    ...(Array.isArray(p.expectedOutputs) ? p.expectedOutputs : []),
+    ...(Array.isArray(p.stages) ? p.stages : [])
+      .slice(0, MAX_STAGES)
+      .flatMap((s) => {
+        const outputs = recordOf(s).expectedOutputs;
+        return Array.isArray(outputs) ? outputs : [];
+      }),
+  ];
+  const kinds = new Set<string>();
+  for (const slot of slots) {
+    const kind = textOrNull(recordOf(slot).kind, 64);
+    if (kind) kinds.add(kind);
+    if (kinds.size >= 30) break;
+  }
+  return [...kinds];
 }
 
 /**
@@ -507,6 +563,669 @@ export function surfacesOfAnswer(answer: unknown): {
           error: textOrNull(u.error, 280) ?? "",
         }))
       : [],
+  };
+}
+
+// ── One object of the machinery: lean answers (the per-object engine reads) ──
+// A cell that draws ONE playbook, automation, run or capability reads these
+// (wave eb60e1fd; the flow-map adapters `fromPlaybook`, `fromAutomation`).
+// Each is an ALLOWLIST over the row its procedure returns, shaped so the
+// adapters read it as they read the procedure's own row: a column added to a
+// table later reaches no frame until it is named here.
+
+/** The most steps / edges of a flow one frame read carries (the rest is cut, `flowCut` says so). */
+export const AUTOMATION_FRAME_MAX_NODES = 200;
+export const AUTOMATION_FRAME_MAX_EDGES = 400;
+/** How many recent runs `automations.get` carries (constant: one bounded read). */
+export const AUTOMATION_FRAME_RECENT_RUNS = 5;
+
+const MAX_STAGES = 60;
+
+/**
+ * Who runs a playbook or one of its steps, as the author declared it: the run's
+ * own agent (`self`), Synap AI, a persona, an agent by id, a role on a
+ * computer, an engine on a computer. Names and ids only (never a credential);
+ * a list is the ordered fallbacks.
+ */
+export type PlaybookRunnerRefFrame =
+  | "self"
+  | "synap_ai"
+  | { synapAi: { persona?: string } }
+  | { agentId: string }
+  | { role: string; computer?: string }
+  | { engine: string; computer?: string };
+export type PlaybookRunnerFrame =
+  PlaybookRunnerRefFrame | PlaybookRunnerRefFrame[];
+
+function runnerRefOf(v: unknown): PlaybookRunnerRefFrame | null {
+  if (v === "self" || v === "synap_ai") return v;
+  const r = recordOf(v);
+  const computer = textOrNull(r.computer, 200);
+  if ("synapAi" in r) {
+    const persona = textOrNull(recordOf(r.synapAi).persona, 120);
+    return { synapAi: persona ? { persona } : {} };
+  }
+  const agentId = textOrNull(r.agentId, 200);
+  if (agentId) return { agentId };
+  const role = textOrNull(r.role, 120);
+  if (role) return { role, ...(computer ? { computer } : {}) };
+  const engine = textOrNull(r.engine, 120);
+  if (engine) return { engine, ...(computer ? { computer } : {}) };
+  return null;
+}
+
+function runnerOf(v: unknown): PlaybookRunnerFrame | null {
+  if (Array.isArray(v)) {
+    const refs = v
+      .slice(0, 8)
+      .map(runnerRefOf)
+      .filter((x): x is PlaybookRunnerRefFrame => x !== null);
+    return refs.length > 0 ? refs : null;
+  }
+  return runnerRefOf(v);
+}
+
+/** One declared activator (what starts a playbook), without anything a person typed as data. */
+export interface PlaybookActivatorFrame {
+  on: string;
+  status: string | string[] | null;
+  cron: string | null;
+  timezone: string | null;
+  startsPaused: boolean;
+  handToAgentId: string | null;
+  min: number | null;
+  playbook: string | null;
+  outcome: string | null;
+  size: string | null;
+  mode: string | null;
+  maxPendingApprovals: number | null;
+  /** Leave out a thing that carries this property. */
+  unless: { property: string } | null;
+  /** Keep a thing whose property holds one of these status values. */
+  only: { property: string; in: string[] } | null;
+}
+
+function activatorsOf(subjectProfile: unknown, row: unknown) {
+  const list = recordOf(subjectProfile).activators ?? recordOf(row).activators;
+  return (Array.isArray(list) ? list : [])
+    .slice(0, 12)
+    .map(recordOf)
+    .filter((a) => typeof a.on === "string")
+    .map((a): PlaybookActivatorFrame => {
+      const unless = recordOf(a.unless);
+      const only = recordOf(a.only);
+      return {
+        on: String(a.on).slice(0, 32),
+        status: Array.isArray(a.status)
+          ? a.status
+              .filter((x): x is string => typeof x === "string")
+              .slice(0, 20)
+              .map((x) => x.slice(0, 200))
+          : textOrNull(a.status, 200),
+        cron: textOrNull(a.cron, 120),
+        timezone: textOrNull(a.timezone, 64),
+        startsPaused: a.startsPaused === true,
+        handToAgentId: textOrNull(a.handToAgentId, 64),
+        min: typeof a.min === "number" ? a.min : null,
+        playbook: textOrNull(a.playbook, 200),
+        outcome: textOrNull(a.outcome, 32),
+        size: textOrNull(a.size, 32),
+        mode: textOrNull(a.mode, 32),
+        maxPendingApprovals:
+          typeof a.maxPendingApprovals === "number"
+            ? a.maxPendingApprovals
+            : null,
+        unless: textOrNull(unless.property, 120)
+          ? { property: textOrNull(unless.property, 120)! }
+          : null,
+        only: textOrNull(only.property, 120)
+          ? {
+              property: textOrNull(only.property, 120)!,
+              in: Array.isArray(only.in)
+                ? only.in
+                    .filter((x): x is string => typeof x === "string")
+                    .slice(0, 50)
+                    .map((x) => x.slice(0, 200))
+                : [],
+            }
+          : null,
+      };
+    });
+}
+
+/**
+ * The `playbooks.get` answer: ONE playbook as the flow-map adapter reads a
+ * playbook row (`fromPlaybook`): its definition with the stages (criteria and
+ * expected outputs, each trimmed), its params (names only), its schedule and
+ * the subject kind. Never the goal template, the tool and guidance lists, the
+ * runner or the input strategy. An answer without an id and a name was not a
+ * playbook read: it throws.
+ */
+export function playbookGetAnswer(answer: unknown): {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  scope: string | null;
+  executor: string | null;
+  version: number | null;
+  subjectProfile: string | null;
+  flowAutomationId: string | null;
+  /** Who runs it, as declared (a step may name its own). */
+  runner: PlaybookRunnerFrame | null;
+  /** What starts it (`subjectProfile.activators`). */
+  activators: PlaybookActivatorFrame[];
+  params: Array<{
+    name: string;
+    required: boolean;
+    description: string | null;
+  }>;
+  schedule: { cron: string; timezone: string | null; on: boolean } | null;
+  stages: Array<{
+    key: string;
+    name: string;
+    goal: string;
+    description: string | null;
+    category: string | null;
+    /** The subject status this step works in, and the one its approved work reaches. */
+    subjectStatus: string | null;
+    onApproved: string | null;
+    /** What the step waits for: a person, a check, or a named proposal. */
+    gate: { kind: string; proposalType: string | null } | null;
+    runner: PlaybookRunnerFrame | null;
+    criteria: Array<{
+      key: string;
+      label: string | null;
+      statement: string;
+      check: string | null;
+    }>;
+    expectedOutputs: Array<{
+      key: string | null;
+      kind: string;
+      label: string;
+      owner: "human" | "agent" | null;
+    }>;
+  }>;
+  workspaceId: string | null;
+  updatedAt: string | null;
+} {
+  const p = recordOf(answer);
+  if (typeof p.id !== "string" || typeof p.name !== "string") {
+    throw new Error("The playbook could not be read.");
+  }
+  const subject = recordOf(p.subjectProfile);
+  const schedule = recordOf(p.schedule);
+  const params = Array.isArray(p.params) ? p.params : [];
+  return {
+    id: p.id,
+    name: textOrNull(p.name, 200) ?? "",
+    description: textOrNull(p.description, 1000),
+    status: textOrNull(p.status, 32),
+    scope: textOrNull(p.scope, 32),
+    executor: textOrNull(p.executor, 64),
+    version: typeof p.version === "number" ? p.version : null,
+    subjectProfile:
+      typeof p.subjectProfile === "string"
+        ? textOrNull(p.subjectProfile, 120)
+        : (textOrNull(subject.profileSlug, 120) ??
+          textOrNull(subject.slug, 120)),
+    flowAutomationId: textOrNull(p.flowAutomationId, 64),
+    runner: runnerOf(p.runner),
+    activators: activatorsOf(p.subjectProfile, p),
+    params: params
+      .slice(0, 50)
+      .map(recordOf)
+      .filter((d) => typeof d.name === "string")
+      .map((d) => ({
+        name: String(d.name).slice(0, 120),
+        required: d.required === true,
+        description: textOrNull(d.description, 280),
+      })),
+    schedule:
+      typeof schedule.cron === "string"
+        ? {
+            cron: schedule.cron.slice(0, 100),
+            timezone: textOrNull(schedule.timezone, 64),
+            on: schedule.on === true,
+          }
+        : null,
+    stages: (Array.isArray(p.stages) ? p.stages : [])
+      .slice(0, MAX_STAGES)
+      .map(recordOf)
+      .filter((s) => typeof s.key === "string" || typeof s.name === "string")
+      .map((s) => ({
+        key: textOrNull(s.key, 120) ?? textOrNull(s.name, 120) ?? "",
+        name: textOrNull(s.name, 200) ?? textOrNull(s.key, 200) ?? "",
+        goal: textOrNull(s.goal, 1000) ?? "",
+        description: textOrNull(s.description, 500),
+        category: textOrNull(s.category, 32),
+        subjectStatus: textOrNull(s.subjectStatus, 200),
+        onApproved: textOrNull(s.onApproved, 200),
+        gate: textOrNull(recordOf(s.gate).kind, 32)
+          ? {
+              kind: textOrNull(recordOf(s.gate).kind, 32)!,
+              proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+            }
+          : typeof recordOf(s.gate).proposalType === "string"
+            ? {
+                // an awaited gate: no `kind`, only the proposal it waits for
+                kind: "awaits",
+                proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+              }
+            : null,
+        runner: runnerOf(s.runner),
+        criteria: (Array.isArray(s.criteria) ? s.criteria : [])
+          .slice(0, 30)
+          .map(recordOf)
+          .filter(
+            (c) => typeof c.key === "string" && typeof c.statement === "string"
+          )
+          .map((c) => ({
+            key: String(c.key).slice(0, 120),
+            label: textOrNull(c.label, 200),
+            statement: String(c.statement).slice(0, 500),
+            check:
+              typeof c.check === "string"
+                ? textOrNull(c.check, 64)
+                : textOrNull(recordOf(c.check).kind, 64),
+          })),
+        expectedOutputs: (Array.isArray(s.expectedOutputs)
+          ? s.expectedOutputs
+          : []
+        )
+          .slice(0, 30)
+          .map(recordOf)
+          .filter(
+            (o) => typeof o.label === "string" || typeof o.key === "string"
+          )
+          .map((o) => ({
+            key: textOrNull(o.key, 120),
+            kind: textOrNull(o.kind, 64) ?? "output",
+            label: textOrNull(o.label, 200) ?? textOrNull(o.key, 200) ?? "",
+            owner:
+              o.owner === "human"
+                ? "human"
+                : o.owner === "agent"
+                  ? "agent"
+                  : null,
+          })),
+      })),
+    workspaceId: textOrNull(p.workspaceId, 64),
+    updatedAt: isoOrNull(p.updatedAt),
+  };
+}
+
+/** A step's `data` keys a map reads; every other key (prompts, URLs, headers, credentials) stays on the pod. */
+const STEP_DATA_TEXT_KEYS = [
+  "label",
+  "name",
+  "triggerType",
+  "playbookId",
+  "playbookName",
+  "automationId",
+  "skillId",
+  "verbId",
+  "capabilityId",
+  "profileSlug",
+  // The labels the automation registry's summaries read (wave eb60e1fd,
+  // lane E): a step's title and its kind, never its configuration.
+  "commandTitle",
+  "skillTitle",
+  "automationName",
+  "verbLabel",
+  "capabilityName",
+  "cellKind",
+  "stepType",
+  "outputType",
+  "eventType",
+  "eventPattern",
+  "schedule",
+  "cronExpression",
+  "status",
+] as const;
+
+/** A condition's field and operator: structure. Its literal value can carry data and stays on the pod. */
+const CONDITION_FIELD_KEYS = ["field", "property", "key", "path"] as const;
+const CONDITION_OPERATOR_KEYS = ["operator", "op"] as const;
+
+function conditionRows(
+  v: unknown
+): Array<{ field: string | null; operator: string | null }> {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, 20)
+    .map(recordOf)
+    .map((c) => ({
+      field:
+        CONDITION_FIELD_KEYS.map((k) => textOrNull(c[k], 120)).find(Boolean) ??
+        null,
+      operator:
+        CONDITION_OPERATOR_KEYS.map((k) => textOrNull(c[k], 32)).find(
+          Boolean
+        ) ?? null,
+    }))
+    .filter((c) => c.field !== null || c.operator !== null);
+}
+
+function stepData(data: unknown): Record<string, unknown> {
+  const d = recordOf(data);
+  const out: Record<string, unknown> = {};
+  for (const key of STEP_DATA_TEXT_KEYS) {
+    const v = textOrNull(d[key], 200);
+    if (v) out[key] = v;
+  }
+  // A wait's duration ("5m", or a number of seconds).
+  if (typeof d.duration === "number" && Number.isFinite(d.duration)) {
+    out.duration = d.duration;
+  } else {
+    const duration = textOrNull(d.duration, 64);
+    if (duration) out.duration = duration;
+  }
+  // A condition's rows: the field and the operator, never the value compared
+  // with (a literal can be a person's data). A bare expression string is not
+  // kept for the same reason.
+  const conditions = conditionRows(d.conditions);
+  if (conditions.length > 0) out.conditions = conditions;
+  // A switch's cases: the handle and its label.
+  if (Array.isArray(d.cases)) {
+    out.cases = d.cases
+      .slice(0, 50)
+      .map(recordOf)
+      .filter((c) => typeof c.value === "string")
+      .map((c) => ({
+        value: String(c.value).slice(0, 120),
+        label: textOrNull(c.label, 200),
+      }));
+  }
+  // A trigger's event pattern, schedule and the kind it watches (not its
+  // other settings: a webhook's can hold the address that calls it).
+  const config = recordOf(d.config);
+  const slug = textOrNull(recordOf(config.filters).profileSlug, 120);
+  const kept: Record<string, unknown> = {};
+  const eventPattern = textOrNull(config.eventPattern, 200);
+  const expression = textOrNull(config.expression, 100);
+  const timezone = textOrNull(config.timezone, 64);
+  if (eventPattern) kept.eventPattern = eventPattern;
+  if (expression) kept.expression = expression;
+  if (timezone) kept.timezone = timezone;
+  if (slug) kept.filters = { profileSlug: slug };
+  if (Object.keys(kept).length > 0) out.config = kept;
+  return out;
+}
+
+/** One run of an automation, lean. `nodeStatus`: step id → its status in that run (`fromAutomation`'s `runNodeStatus`). */
+export interface AutomationRunFrameRow {
+  id: string;
+  status: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  subjectEntityId: string | null;
+  triggeredBy: string | null;
+  stopReason: string | null;
+  errorMessage: string | null;
+  stepsCompleted: number;
+  stepsFailed: number;
+  nodeStatus: Record<string, string>;
+}
+
+function automationRunRow(
+  r: Record<string, unknown>,
+  nodeStatus: Record<string, string>
+): AutomationRunFrameRow {
+  return {
+    id: String(r.id),
+    status: textOrNull(r.status, 32),
+    startedAt: isoOrNull(r.startedAt),
+    completedAt: isoOrNull(r.completedAt),
+    subjectEntityId: textOrNull(r.subjectEntityId, 64),
+    triggeredBy: textOrNull(r.triggeredBy, 64),
+    stopReason: textOrNull(r.stopReason, 280),
+    errorMessage: textOrNull(r.errorMessage, 280),
+    stepsCompleted: numberOr0(r.stepsCompleted),
+    stepsFailed: numberOr0(r.stepsFailed),
+    nodeStatus,
+  };
+}
+
+/** Step runs `{ nodeId, status }` → step id → status (the first row of a node wins). */
+export function nodeStatusOf(steps: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!Array.isArray(steps)) return out;
+  for (const s of steps
+    .slice(0, AUTOMATION_FRAME_MAX_NODES * 2)
+    .map(recordOf)) {
+    const node = textOrNull(s.nodeId, 120);
+    const status = textOrNull(s.status, 32);
+    if (node && status && !(node in out)) out[node] = status;
+  }
+  return out;
+}
+
+/**
+ * The `automations.get` answer: ONE automation with its flow and its most
+ * recent runs. The flow is `fromAutomation`'s input (`flowDefinition`: nodes
+ * `{ id, type, data }`, edges `{ id, source, target, sourceHandle, label }`),
+ * with each step's `data` cut to the keys a map reads (`stepData`: never a
+ * prompt, an address or a header), no positions, and at most
+ * `AUTOMATION_FRAME_MAX_NODES` steps (`flowCut` is true when it was cut).
+ * `runs` are the last `AUTOMATION_FRAME_RECENT_RUNS`, newest first, each with
+ * its per-step status. The trigger is said without its settings
+ * (`automationTriggerSummary`). An answer without an id was not an
+ * automation read: it throws.
+ */
+export function automationGetAnswer(
+  automation: unknown,
+  runs: ReadonlyArray<{ run: unknown; steps: unknown }>
+): {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  triggerType: string | null;
+  trigger: ReturnType<typeof automationTriggerSummary>;
+  flowDefinition: {
+    nodes: Array<{
+      id: string;
+      type: string;
+      data: Record<string, unknown>;
+    }>;
+    edges: Array<{
+      id: string;
+      source: string;
+      target: string;
+      sourceHandle: string | null;
+      label: string | null;
+    }>;
+  };
+  flowCut: boolean;
+  runs: AutomationRunFrameRow[];
+  runCounts: { total: number; succeeded: number; failed: number };
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  errorMessage: string | null;
+  workspaceId: string | null;
+} {
+  const a = recordOf(automation);
+  if (typeof a.id !== "string") {
+    throw new Error("The automation could not be read.");
+  }
+  const flow = recordOf(a.flowDefinition);
+  const nodes = (Array.isArray(flow.nodes) ? flow.nodes : [])
+    .map(recordOf)
+    .filter((n) => typeof n.id === "string");
+  const kept = nodes.slice(0, AUTOMATION_FRAME_MAX_NODES);
+  const ids = new Set(kept.map((n) => String(n.id)));
+  const allEdges = (Array.isArray(flow.edges) ? flow.edges : [])
+    .map(recordOf)
+    .filter(
+      (e) =>
+        typeof e.id === "string" &&
+        typeof e.source === "string" &&
+        typeof e.target === "string" &&
+        ids.has(e.source) &&
+        ids.has(e.target)
+    );
+  return {
+    id: a.id,
+    name: textOrNull(a.name, 200) ?? "",
+    description: textOrNull(a.description, 500),
+    status: textOrNull(a.status, 32),
+    triggerType: textOrNull(a.triggerType, 32),
+    trigger: automationTriggerSummary(
+      a.triggerType,
+      a.triggerConfig,
+      a.flowDefinition
+    ),
+    flowDefinition: {
+      nodes: kept.map((n) => ({
+        id: String(n.id).slice(0, 120),
+        type: textOrNull(n.type, 64) ?? "command",
+        data: stepData(n.data),
+      })),
+      edges: allEdges.slice(0, AUTOMATION_FRAME_MAX_EDGES).map((e) => ({
+        id: String(e.id).slice(0, 120),
+        source: String(e.source).slice(0, 120),
+        target: String(e.target).slice(0, 120),
+        sourceHandle: textOrNull(e.sourceHandle, 120),
+        label: textOrNull(e.label, 200),
+      })),
+    },
+    flowCut:
+      nodes.length > AUTOMATION_FRAME_MAX_NODES ||
+      allEdges.length > AUTOMATION_FRAME_MAX_EDGES,
+    runs: runs
+      .slice(0, AUTOMATION_FRAME_RECENT_RUNS)
+      .map(({ run, steps }) =>
+        automationRunRow(recordOf(run), nodeStatusOf(steps))
+      ),
+    runCounts: {
+      total: numberOr0(a.runCount),
+      succeeded: numberOr0(a.successCount),
+      failed: numberOr0(a.failureCount),
+    },
+    lastRunAt: isoOrNull(a.lastRunAt),
+    nextRunAt: isoOrNull(a.nextRunAt),
+    errorMessage: textOrNull(a.errorMessage, 280),
+    workspaceId: textOrNull(a.workspaceId, 64),
+  };
+}
+
+/**
+ * The `automations.run` answer: ONE automation run (`automations.getRun`, as
+ * pod admin's `runs.get` reads it) with each step's status, and no trigger
+ * payload, definition snapshot, step inputs or outputs. `automationId` names
+ * the automation it ran, so a cell can read its flow (`automations.get`). An
+ * answer without a run was not that read: it throws.
+ */
+export function automationRunAnswer(answer: unknown): AutomationRunFrameRow & {
+  automationId: string | null;
+  steps: Array<{
+    nodeId: string;
+    status: string | null;
+    errorMessage: string | null;
+    startedAt: string | null;
+    completedAt: string | null;
+  }>;
+  workspaceId: string | null;
+} {
+  const read = recordOf(answer);
+  const run = recordOf(read.run);
+  if (typeof run.id !== "string" || !Array.isArray(read.steps)) {
+    throw new Error("The automation run could not be read.");
+  }
+  const steps = read.steps
+    .slice(0, AUTOMATION_FRAME_MAX_NODES * 2)
+    .map(recordOf)
+    .filter((s) => typeof s.nodeId === "string");
+  return {
+    ...automationRunRow(run, nodeStatusOf(steps)),
+    automationId: textOrNull(run.automationId, 64),
+    steps: steps.map((s) => ({
+      nodeId: String(s.nodeId).slice(0, 120),
+      status: textOrNull(s.status, 32),
+      errorMessage: textOrNull(s.errorMessage, 280),
+      startedAt: isoOrNull(s.startedAt),
+      completedAt: isoOrNull(s.completedAt),
+    })),
+    workspaceId: textOrNull(run.workspaceId, 64),
+  };
+}
+
+/** One part (a connection, a built-in, a skill) of a capability. */
+interface CapabilityPartFrameRow {
+  id: string;
+  name: string;
+  kind: string | null;
+  approved: boolean;
+}
+
+/**
+ * The `capabilities.get` answer: ONE capability (a named bundle,
+ * `capabilities.containers.get`) with its parts grouped, the base it extends
+ * and its add-ons. Names, kinds and the approved flag; never the container's
+ * metadata, its creator or an agent id. An answer without a capability was
+ * not that read: it throws.
+ */
+export function capabilityGetAnswer(answer: unknown): {
+  id: string;
+  name: string;
+  description: string | null;
+  approved: boolean;
+  templateKey: string | null;
+  workspaceId: string | null;
+  updatedAt: string | null;
+  extends: { id: string; name: string } | null;
+  addOns: Array<{ id: string; name: string; description: string | null }>;
+  parts: {
+    connections: CapabilityPartFrameRow[];
+    builtins: CapabilityPartFrameRow[];
+    skills: CapabilityPartFrameRow[];
+  };
+} {
+  const read = recordOf(answer);
+  const cap = recordOf(read.capability);
+  if (typeof cap.id !== "string") {
+    throw new Error("The capability could not be read.");
+  }
+  const parts = recordOf(read.parts);
+  const partList = (v: unknown): CapabilityPartFrameRow[] =>
+    (Array.isArray(v) ? v : [])
+      .slice(0, 100)
+      .map(recordOf)
+      .filter((x) => typeof x.id === "string")
+      .map((x) => ({
+        id: String(x.id),
+        name: textOrNull(x.name, 200) ?? "",
+        kind: textOrNull(x.kind, 32),
+        approved: x.approved === true,
+      }));
+  const base = recordOf(read.extends);
+  return {
+    id: cap.id,
+    name: textOrNull(cap.name, 200) ?? "",
+    description: textOrNull(cap.description, 500),
+    approved: cap.approved === true,
+    templateKey: textOrNull(cap.templateKey, 200),
+    workspaceId: textOrNull(cap.workspaceId, 64),
+    updatedAt: isoOrNull(cap.updatedAt),
+    extends:
+      typeof base.id === "string"
+        ? { id: base.id, name: textOrNull(base.name, 200) ?? "" }
+        : null,
+    addOns: (Array.isArray(read.addOns) ? read.addOns : [])
+      .slice(0, 50)
+      .map(recordOf)
+      .filter((x) => typeof x.id === "string")
+      .map((x) => ({
+        id: String(x.id),
+        name: textOrNull(x.name, 200) ?? "",
+        description: textOrNull(x.description, 280),
+      })),
+    parts: {
+      connections: partList(parts.connections),
+      builtins: partList(parts.builtins),
+      skills: partList(parts.skills),
+    },
   };
 }
 

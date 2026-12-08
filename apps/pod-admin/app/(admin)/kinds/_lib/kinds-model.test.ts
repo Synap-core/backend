@@ -8,7 +8,9 @@ import {
   retireOutcome,
   schemaFindings,
   scopeLabel,
+  shownTidyItems,
   tidyItems,
+  TIDY_ROW_CAP,
   type DiagnoseSectionLike,
   type ProfileLike,
 } from "./kinds-model";
@@ -247,5 +249,22 @@ describe("kindAppTarget", () => {
   it("keeps a slug with a separator in ONE param, never a second one", () => {
     const href = openIn(kindAppTarget("a&b=c,d")).href;
     expect(new URL(href).searchParams.getAll("kindSlugs")).toEqual(["a&b=c,d"]);
+  });
+});
+
+describe("shownTidyItems", () => {
+  const many = Array.from({ length: 84 }, (_, i) => `item-${i}`);
+
+  it("draws at most TIDY_ROW_CAP rows until Show all is asked for", () => {
+    expect(TIDY_ROW_CAP).toBe(3);
+    expect(shownTidyItems(many, false)).toEqual(["item-0", "item-1", "item-2"]);
+  });
+
+  it("draws every row once Show all is asked for", () => {
+    expect(shownTidyItems(many, true)).toHaveLength(84);
+  });
+
+  it("draws a short list whole", () => {
+    expect(shownTidyItems(["a", "b"], false)).toEqual(["a", "b"]);
   });
 });

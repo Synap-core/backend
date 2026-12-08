@@ -73,7 +73,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
   it("shows an admin every section, present first, in its group", () => {
     expect(sections("admin")).toEqual([
       [null, ["home", "review"]],
-      ["Your work", ["spaces"]],
+      ["Your work", ["spaces", "projects"]],
       ["Your pod", ["display", "data", "engine"]],
       ["Your network", ["apps", "devices", "sources"]],
       ["Running the pod", ["people", "governance", "marketplace", "pod"]],
@@ -326,6 +326,28 @@ describe("SEARCH_DESTINATION", () => {
   });
 });
 
+describe("Projects (decision 8ec6b558)", () => {
+  it("is an admin's section in Your work, landing on the grid, never a member's", () => {
+    const work = (role: "admin" | "member") =>
+      navFor(role).find((g) => g.id === "work");
+    const projects = work("admin")?.sections.find(
+      (s) => s.section.id === "projects"
+    );
+    expect(projects?.href).toBe("/projects");
+    expect(projects?.pages).toEqual([]);
+    expect(navItem("projects").audience).toBe("admin");
+    expect(work("member")).toBeUndefined();
+  });
+
+  it("lights Projects up on the grid and on a project's own page", () => {
+    expect(navHref("projects")).toBe("/projects");
+    expect(navLabel("projects")).toBe("Projects");
+    expect(activeNavId("/projects")).toBe("projects");
+    expect(activeNavId("/projects/p-1")).toBe("projects");
+    expect(activeSectionId("/projects/p-1")).toBe("projects");
+  });
+});
+
 describe("Pod section", () => {
   it("lists health, security, keys, storage, backups, updates, the AI it calls, errors and the audit log last, admin-only", () => {
     const pod = navFor("admin")
@@ -348,7 +370,9 @@ describe("Pod section", () => {
     expect(navLabel("health")).toBe("Pod health");
     expect(activeNavId("/health")).toBe("health");
     expect(navLabel("storage")).toBe("Storage");
-    expect(activeNavId("/storage")).toBe("storage");
+    expect(activeNavId("/disk")).toBe("storage");
+    // A pod's edge answers /storage itself: no console page may live there.
+    expect(navHref("storage")).toBe("/disk");
   });
 
   it("opens a server error on its own page, the path a 5xx body links to", () => {

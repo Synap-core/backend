@@ -52,6 +52,8 @@ import {
 } from "../../../services/workspace-ops-doors.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
   requireScope,
   readReasoning,
   rejectMissingWriteWorkspace,
@@ -579,7 +581,7 @@ export const workspaceHandlers = {
       icon: args.icon,
       usedWorkspaceIds: args.usedWorkspaceIds,
     });
-    return ok(result);
+    return ok(withNextSurface(result, NEXT_SURFACE.createProject));
   },
   synap_get_project: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;

@@ -434,6 +434,17 @@
       "capability": null
     }
   },
+  "synap/layers": {
+    "teachesTools": [],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "The four layers (data, displays, engine, sources), their order, and the display every new object gets offered.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "synap/mental-model": {
     "teachesTools": [],
     "skillGroup": "core",

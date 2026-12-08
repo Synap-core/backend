@@ -38,6 +38,11 @@ describe("workspace primary-surface proposal", () => {
 
     expect(createBlock).not.toContain('operation === "set_primary_surface"');
     expect(updateBlock).toContain('operation === "set_primary_surface"');
-    expect(updateBlock).toContain("workspaceRepo.setPrimarySurface");
+    // Both doors write the start page through ONE write: the workspace's
+    // home binding, then its `primarySurface` mirror.
+    expect(updateBlock).toContain("applyWorkspaceStartPage(");
+    expect(mutation).toContain("applyWorkspaceStartPage(");
+    expect(updateBlock).not.toContain("workspaceRepo.setPrimarySurface");
+    expect(mutation).not.toContain("workspaceRepo.setPrimarySurface");
   });
 });
