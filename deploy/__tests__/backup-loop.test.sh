@@ -22,7 +22,8 @@
 # dumps are named `-auto` (the cadence is hourly) and legacy `-daily` ones
 # rotate with them. Off-host push/drill are covered in backup-offhost.test.sh.
 # 2026-12-06 (finding 8e977380, decision D4 109ff6c8): the dump runs under
-# nice/ionice; a scheduled run with an unchanged write signature on the same
+# nice/ionice (best-effort level 7; ops review of #1634) and is stopped after
+# BACKUP_DUMP_TIMEOUT_SECONDS, a FAILED run with its reason; a scheduled run with an unchanged write signature on the same
 # UTC day dumps nothing and says "unchanged since <ts>"; the compose
 # healthcheck (extracted, run for real) accepts that run as fresh.
 # NOT covered: real pg_dump/pg_restore, whether the kernel honours ionice.
@@ -69,7 +70,8 @@ case "$*" in
   *) exit 1 ;;
 esac
 SH
-printf '#!/bin/sh\necho dump\n' > "$T/bin/pg_dump"
+# FAKE_PG_DUMP_HANG: a stuck dump (no output, no exit), for the time limit.
+printf '#!/bin/sh\n[ -n "${FAKE_PG_DUMP_HANG:-}" ] && exec python3 -c "import time; time.sleep(${FAKE_PG_DUMP_HANG})"\necho dump\n' > "$T/bin/pg_dump"
 printf '#!/bin/sh\ncat >/dev/null; exit 0\n' > "$T/bin/pg_restore"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
 printf '#!/bin/sh\necho "restic must not run without a repository: $*" >> "$RUNS_LOG"; exit 1\n' > "$T/bin/restic"
@@ -80,7 +82,7 @@ printf '#!/bin/sh\necho "nice $*" >> "$PRIO_LOG"; [ "$1" = -n ] && shift 2; exec
 cat > "$T/bin/ionice" <<'SH'
 #!/bin/sh
 echo "ionice $*" >> "$PRIO_LOG"
-[ -n "${FAKE_IONICE_IDLE_REFUSED:-}" ] && [ "$1 $2" = "-c 3" ] && exit 1
+[ -n "${FAKE_IONICE_REFUSED:-}" ] && exit 1
 while [ "${1#-}" != "$1" ]; do shift 2; done
 exec "$@"
 SH
@@ -154,12 +156,30 @@ run 6 125
 
 echo "── lowest priority (finding 8e977380)"
 : > "$PRIO_LOG"; run 6 130
-grep -qx 'nice -n 19 ionice -c 3 pg_dump -U synap -Fc synap' "$PRIO_LOG" && grep -qx 'nice -n 19 ionice -c 3 pg_dump -U synap -Fc kratos' "$PRIO_LOG" \
-    && grep -qx 'nice -n 19 ionice -c 3 pg_restore -l' "$PRIO_LOG" \
-    && ok "the hourly dump and its read-back run under nice -n 19 + ionice idle" || bad "dump priority: $(cat "$PRIO_LOG")"
-: > "$PRIO_LOG"; FAKE_IONICE_IDLE_REFUSED=1 run 6 131
-grep -qx 'nice -n 19 ionice -c 2 -n 7 pg_dump -U synap -Fc synap' "$PRIO_LOG" \
-    && ok "idle I/O class refused → best-effort level 7, the dump still runs" || bad "ionice fallback: $(cat "$PRIO_LOG")"
+# The time limit sits between the priority and the tool when timeout(1) exists.
+TL='(timeout -k 60 1800 )?'
+grep -qxE "nice -n 19 ionice -c 2 -n 7 ${TL}pg_dump -U synap -Fc synap" "$PRIO_LOG" && grep -qxE "nice -n 19 ionice -c 2 -n 7 ${TL}pg_dump -U synap -Fc kratos" "$PRIO_LOG" \
+    && grep -qxE "nice -n 19 ionice -c 2 -n 7 ${TL}pg_restore -l" "$PRIO_LOG" \
+    && ok "the hourly dump and its read-back run under nice -n 19 + ionice best-effort level 7 (never idle)" || bad "dump priority: $(cat "$PRIO_LOG")"
+: > "$PRIO_LOG"; n0="$(newest)"; FAKE_IONICE_REFUSED=1 run 6 131
+grep -qxE "nice -n 19 ${TL}pg_dump -U synap -Fc synap" "$PRIO_LOG" && [ "$(newest)" != "$n0" ] \
+    && ok "ionice refused (or missing) → left out, nice only, the dump still runs" || bad "ionice fallback: $(cat "$PRIO_LOG")"
+
+echo "── a stuck dump is stopped and is a FAILED backup (ops review of #1634)"
+if ! command -v timeout >/dev/null 2>&1; then
+    echo "  - SKIP: no timeout(1) on this host (macOS); CI and the devbox run it"
+else
+    : > "$RUNS_LOG"; n0="$(newest)"; t0=$(date +%s)
+    BACKUP_DUMP_TIMEOUT_SECONDS=2 FAKE_PG_DUMP_HANG=40 run 6 132; el=$(( $(date +%s) - t0 ))
+    [ "$el" -lt 20 ] && [ "$(newest)" = "$n0" ] && [ -z "$(ls -d "$T/backups/"*.partial 2>/dev/null)" ] \
+        && grep -q "'backup', 'failed'.*'database dump timed out after 2s and was stopped'" "$RUNS_LOG" && ! grep -q "'backup', 'ok'" "$RUNS_LOG" \
+        && grep -q "passed its time limit" "$T/out" \
+        && ok "a dump stuck past BACKUP_DUMP_TIMEOUT_SECONDS is stopped (${el}s): a failed row 'timed out after 2s', no dump published, no partial left" \
+        || bad "stuck dump: ${el}s newest=$(newest) runs=$(cat "$RUNS_LOG") $(tail -5 "$T/out")"
+    grep -q "BACKUP_DUMP_TIMEOUT_SECONDS" "$SCRIPT_DIR/../env.schema" && ok "BACKUP_DUMP_TIMEOUT_SECONDS is a declared .env key" || bad "BACKUP_DUMP_TIMEOUT_SECONDS missing from env.schema"
+    : > "$RUNS_LOG"; run 6 133
+    grep -q "'backup', 'ok'" "$RUNS_LOG" && [ "$(newest)" != "$n0" ] && ok "the next run is not held by the stopped one: it dumps" || bad "after a stopped dump: $(cat "$RUNS_LOG")"
+fi
 
 echo "── unchanged since the last dump (decision D4 109ff6c8)"
 FAKE_SIG="a/3/100" run 6 132; ref="$(newest)"

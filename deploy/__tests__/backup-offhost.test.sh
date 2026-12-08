@@ -560,10 +560,10 @@ sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
 d="$(newest)"; sid="$(ls "$REPO/snaps" | grep -v meta | tail -1)"
 [ "$rc" = 0 ] && [ "$(cat "$d/snapshot" 2>/dev/null)" = "$sid" ] \
     && ok "a pushed dump records its snapshot id beside it (what an unchanged run reports)" || bad "snapshot file: rc=$rc $(cat "$d/snapshot" 2>&1) sid=$sid $(cat "$T/out")"
-calls_since "$m" | grep -E '^nice -n 19 ionice -c 3 ' | grep >/dev/null -E 'restic backup' \
-    && calls_since "$m" | grep -E '^nice -n 19 ionice -c 3 ' | grep >/dev/null -E 'mc --config-dir [^ ]+ mirror' \
-    && calls_since "$m" | grep >/dev/null -E '^nice -n 19 ionice -c 3 pg_dump ' \
-    && ok "dump, MinIO export and restic push all run under nice -n 19 + ionice idle" || bad "push priority: $(calls_since "$m" | grep -E '^(nice|ionice)')"
+calls_since "$m" | grep -E '^nice -n 19 ionice -c 2 -n 7 ' | grep >/dev/null -E 'restic backup' \
+    && calls_since "$m" | grep -E '^nice -n 19 ionice -c 2 -n 7 ' | grep >/dev/null -E 'mc --config-dir [^ ]+ mirror' \
+    && calls_since "$m" | grep >/dev/null -E '^nice -n 19 ionice -c 2 -n 7 (timeout -k 60 [0-9]+ )?pg_dump ' \
+    && ok "dump, MinIO export and restic push all run under nice -n 19 + ionice best-effort level 7" || bad "push priority: $(calls_since "$m" | grep -E '^(nice|ionice)')"
 m=$(mark); : > "$RUNS"
 fresh_second
 sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
