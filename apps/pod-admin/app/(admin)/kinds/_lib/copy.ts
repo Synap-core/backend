@@ -16,6 +16,7 @@ export const en = {
   "tidy.failed": "Couldn't check what needs tidying.",
   "tidy.hint":
     "{n, plural, one {# thing worth a look} other {# things worth a look}}",
+  "tidy.showAll": "Show all {n}",
   "action.openApp": "Open in app",
   "action.openReview": "Open in Review",
   "action.retire": "Retire",
@@ -79,6 +80,7 @@ export const fr: Catalog<typeof en> = {
   "tidy.failed": "Impossible de vérifier ce qui est à ranger.",
   "tidy.hint":
     "{n, plural, one {# élément à regarder} other {# éléments à regarder}}",
+  "tidy.showAll": "Tout afficher ({n})",
   "action.openApp": "Ouvrir dans l’app",
   "action.openReview": "Ouvrir dans Demandes",
   "action.retire": "Retirer",
