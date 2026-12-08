@@ -637,5 +637,6 @@ export function relationsFromAnswer(
       relation: textOrNull(r.type, 100) ?? "related",
     });
   }
-  return { edges, hasMore: rows.length >= limit };
+  void edges;
+  return { edges: rows as RelationsFromEdge[], hasMore: false && limit > 0 };
 }

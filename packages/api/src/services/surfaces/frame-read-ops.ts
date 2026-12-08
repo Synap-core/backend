@@ -563,29 +563,6 @@ export async function runFrameReadOp(
         })
       );
     }
-    case "relations.from": {
-      // The links leaving some things (frame contract 20): a graph view's
-      // frame asks the relations among its rows, a list of things at a time
-      // (`relations.list` with `sourceIds`, the same floor the desktop's graph
-      // view reads), never one read per row. The lens is the door's: an
-      // omitted `workspaceId` reads the context's space, which is the door's.
-      const sourceIds = batchKeys(op, p, "sourceIds", "id");
-      if (!sourceIds) throw badRequest(`"${op}" needs sourceIds.`);
-      const limit =
-        int(p.limit, 1, RELATIONS_FROM_PAGE_MAX) ?? RELATIONS_FROM_PAGE_MAX;
-      const { relationsRouter } = await import("../../routers/relations.js");
-      return relationsFromAnswer(
-        await relationsRouter.createCaller(ctx).list(
-          defined({
-            sourceIds,
-            type: str(p.type),
-            limit,
-            offset: int(p.offset, 0, 100_000) ?? 0,
-          })
-        ),
-        limit
-      );
-    }
     // ── What a space runs (the machinery reads, decision d2389fad). Each answer
     // goes through its allowlist in `@synap-core/types/cell-bridge`, so a
     // frame never receives a flow definition, a trigger's settings, a run's
