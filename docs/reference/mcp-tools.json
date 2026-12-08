@@ -3695,7 +3695,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -4257,7 +4257,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -5135,8 +5135,8 @@
           "name": "urgency",
           "type": "enum",
           "required": false,
-          "description": "A hint: today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
-          "enum": ["today", "whenever"]
+          "description": "A hint: now (it blocks your work) | today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
+          "enum": ["now", "today", "whenever"]
         },
         {
           "name": "answerBy",
@@ -5223,7 +5223,10 @@
               },
               "risk": { "type": "string", "enum": ["high", "medium", "low"] },
               "stakes": { "type": "string", "enum": ["routine", "commitment"] },
-              "urgency": { "type": "string", "enum": ["today", "whenever"] },
+              "urgency": {
+                "type": "string",
+                "enum": ["now", "today", "whenever"]
+              },
               "answerBy": {
                 "description": "ISO-8601 with offset",
                 "type": "string"
@@ -5296,9 +5299,9 @@
             ]
           },
           "urgency": {
-            "description": "A hint: today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
+            "description": "A hint: now (it blocks your work) | today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
             "type": "string",
-            "enum": ["today", "whenever"]
+            "enum": ["now", "today", "whenever"]
           },
           "answerBy": {
             "description": "When you need the answer: ISO-8601 with its offset ('2026-11-05T17:00:00Z'). Due within the hour, it is their top priority.",
@@ -7229,7 +7232,7 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"]
+                            "enum": ["now", "today", "whenever"]
                           },
                           "answerBy": {
                             "description": "ISO-8601 with offset",
@@ -7465,7 +7468,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -7881,7 +7884,7 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"]
+                            "enum": ["now", "today", "whenever"]
                           },
                           "answerBy": {
                             "description": "ISO-8601 with offset",
@@ -8166,7 +8169,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -13128,7 +13131,10 @@
               },
               "risk": { "type": "string", "enum": ["high", "medium", "low"] },
               "stakes": { "type": "string", "enum": ["routine", "commitment"] },
-              "urgency": { "type": "string", "enum": ["today", "whenever"] },
+              "urgency": {
+                "type": "string",
+                "enum": ["now", "today", "whenever"]
+              },
               "answerBy": {
                 "description": "ISO-8601 with offset",
                 "type": "string"
