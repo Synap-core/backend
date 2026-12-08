@@ -94,9 +94,12 @@ import {
   storeDocumentFromBuffer,
   type StoredDocument,
 } from "../../routers/file-upload.js";
-import {
+// Type-only: the staging door is loaded when a call stages (below), so the
+// byte layer's static graph never pulls the permission check and, through it,
+// `@synap/jobs` (its crons) into every module that imports a copy.
+import type {
   stageSourceBlob,
-  type StagedSourceBlob,
+  StagedSourceBlob,
 } from "../../utils/store-entity-source-blob.js";
 import {
   fileSha256Of,
@@ -222,7 +225,11 @@ function resolveStoreDeps(deps: AcquireDeps): AcquireStoreDeps {
     storeBuffer: deps.store?.storeBuffer ?? storeDocumentFromBuffer,
     stageSource:
       deps.store?.stageSource ??
-      ((input) => stageSourceBlob({ database, ...input })),
+      (async (input) => {
+        const { stageSourceBlob: stage } =
+          await import("../../utils/store-entity-source-blob.js");
+        return stage({ database, ...input });
+      }),
     uploadStream:
       deps.store?.uploadStream ??
       (async (key, body, contentType) => {

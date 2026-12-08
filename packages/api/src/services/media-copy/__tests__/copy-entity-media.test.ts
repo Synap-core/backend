@@ -59,8 +59,9 @@ vi.mock("@synap/database", async (importOriginal) => {
         eq: () => ({}),
         and: () => ({}),
         isNull: () => ({}),
-        // The template the write-back is read through, with the real tag's
-        // helpers (`raw`, `join`…) for modules the byte layer loads.
+        // The template the write-back is read through. A fake tag keeps the
+        // real tag's helpers (`raw`, `join`…): modules of the byte layer
+        // build SQL with them when they load (known-source-hashes.ts).
         drizzleSql: Object.assign(
           (strings: TemplateStringsArray, ...values: unknown[]) => ({
             sql: strings.join("?"),
@@ -83,14 +84,11 @@ vi.mock("../live-documents.js", () => ({
   liveDocumentIds: async (ids: string[]) =>
     new Set(ids.filter((id) => !state.dead.has(id))),
 }));
-// The upload door is not loaded (its router graph pulls the job crons): the
-// byte layer's store is injected per test (`seams`), and the store's type rule
-// stands in for the four raster types a cover copy can hold.
-vi.mock("../../../routers/file-upload.js", () => ({
+// The store's type rule is real (the byte layer reads it); its store is
+// injected per test (`seams`), never the real one.
+vi.mock("../../../routers/file-upload.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   storeDocumentFromBuffer: vi.fn(),
-  isAllowedMimeType: (m: string) =>
-    ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(m),
-  mimeTypeNotAllowedMessage: (m: string) => `${m} is not allowed`,
 }));
 // The three pipes a copy must NOT go through (they feed the reactor back), and
 // the one it must: the realtime bridge for direct writes.
