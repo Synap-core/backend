@@ -620,6 +620,20 @@ async function withAskerNames(slots: OwedSlot[]): Promise<OwedSlot[]> {
  * for the page ({@link listOwedSlots}) and THE count ({@link countNeedsYouOwed}),
  * so the number and the rows read one population.
  */
+/**
+ * Which of `ids` hold an open PR (`sessionIdsBlockingOpenPr`, loaded on first
+ * use): the read the page and the count make when the caller shares none.
+ * One loader for both, so this generic file names the dev module once.
+ */
+function readBlockingOpenPr(
+  userId: string,
+  ids: readonly string[]
+): Promise<Set<string>> {
+  return import("../dev-loop/open-pr-blocking.js").then((m) =>
+    m.sessionIdsBlockingOpenPr({ userId }, ids)
+  );
+}
+
 function owedSessionConditions(
   params: Omit<ListOwedSlotsParams, "limit">
 ): SQL[] {
@@ -804,9 +818,7 @@ export async function listOwedSlots(
   const [blocking, stamped] = await Promise.all([
     params.openPrRead
       ? params.openPrRead(ids)
-      : import("../dev-loop/open-pr-blocking.js").then((m) =>
-          m.sessionIdsBlockingOpenPr({ userId }, ids)
-        ),
+      : readBlockingOpenPr(userId, ids),
     stamp(pageOf(new Set())),
   ]);
   // `stamped` was projected with no open PR: only the class and the flag move.
@@ -878,9 +890,7 @@ export async function countNeedsYouOwed(
     ? new Set<string>()
     : params.openPrRead
       ? await params.openPrRead(ids)
-      : await import("../dev-loop/open-pr-blocking.js").then((m) =>
-          m.sessionIdsBlockingOpenPr({ userId: params.userId }, ids)
-        );
+      : await readBlockingOpenPr(params.userId, ids);
   const blockingIds = ids.filter((id) => blocking.has(id));
   const blocksOpenPr =
     blockingIds.length > 0
