@@ -1582,6 +1582,11 @@ describe("what the pod forecasts (frame contract 14)", () => {
             { at: "bad", value: "1" },
             { at: "2026-12-07T10:00:00.000Z", value: 62e9 },
           ],
+          events: [
+            { at: "2026-12-05T10:00:00.000Z", change: -22e9, why: "x" },
+            { at: "2026-12-05T16:00:00.000Z", change: 0 },
+            { at: "bad", change: 5e9 },
+          ],
         },
       ],
     });
@@ -1609,6 +1614,7 @@ describe("what the pod forecasts (frame contract 14)", () => {
             { at: "2026-11-24T10:00:00.000Z", value: 50e9 },
             { at: "2026-12-07T10:00:00.000Z", value: 62e9 },
           ],
+          events: [{ at: "2026-12-05T10:00:00.000Z", change: -22e9 }],
         },
       ],
     });
