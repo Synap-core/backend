@@ -282,7 +282,7 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
       ["a gate", { ...ask, ask: undefined, askCause: { kind: "gate" } }],
       [
         "a relay waiting for the tap",
-        { ...ask, pendingRelay: { text: "yes" } },
+        { ...ask, ask: { mode: "act" }, pendingRelay: { text: "yes" } },
       ],
       ["a fresh act", { ...ask, ask: { mode: "act" } }],
     ])("%s on a closed, failed or cancelled session", (_name, slot) => {
@@ -295,6 +295,19 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
         expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
           "needs_you"
         );
+      }
+    });
+
+    // The agent's own question (a choose, which ends with its session) on
+    // ended work stays Stopped, a relay waiting for the tap included: the
+    // Stopped arm comes first, Review later takes only what it leaves.
+    it("the agent's question on ended work stays Stopped, a relay too", () => {
+      for (const slot of [ask, { ...ask, pendingRelay: { text: "yes" } }]) {
+        for (const status of ["closed", "failed", "cancelled"]) {
+          expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
+            "stopped"
+          );
+        }
       }
     });
 
