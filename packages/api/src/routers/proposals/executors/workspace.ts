@@ -889,7 +889,7 @@ export function registerWorkspaceExecutors(): void {
           });
         }
 
-        // The workspace's home binding (canonical) and its `primarySurface`
+        // The workspace's Home (the one Home store) and its `primarySurface`
         // mirror, the same write as the direct door (`workspace-start-page.ts`).
         const { applyWorkspaceStartPage } =
           await import("../../../services/workspace-start-page.js");

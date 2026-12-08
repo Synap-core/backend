@@ -21,9 +21,10 @@
  *     playbook's look;
  *   - `surfaces.attach` / `surfaces.create` with `slot: "detail"` on a
  *     workspace or project anchor (the surface door itself).
- * The home renderer binding (`renderer_bindings`, `RENDERER_TARGETS.home`)
- * is no longer written or read for a Home; the conversion
- * `h3.surfaces.scope-home` moved the rows that existed.
+ * No `renderer_bindings` row is written or read for a Home: the home
+ * renderer target's store is this one (`RENDERER_TARGETS.home`, store
+ * `scope_home`), and the conversion `h3.surfaces.scope-home` moved the rows
+ * that existed.
  *
  * This is the store write only: callers floored the scope and passed their
  * gate.
@@ -100,9 +101,6 @@ export async function setScopeHome(
     // the slot held (a view, a document or another cell): not only cells,
     // as an entity's cell look does (`replaceDetailCellLook`).
     const surface: SurfaceRef = { type: "cell_instance", id: randomUUID() };
-    const space: string = workspaceId;
-    const cellKey = choice.cellKey;
-    const config = choice.props ?? {};
     const out = await replaceSlot({
       anchor,
       slot: "detail",
@@ -110,10 +108,10 @@ export async function setScopeHome(
       makeSurface: async (tx) => {
         await tx.insert(cellInstances).values({
           id: surface.id,
-          workspaceId: space,
+          workspaceId,
           userId,
-          cellType: cellKey,
-          config,
+          cellType: choice.cellKey,
+          config: choice.props ?? {},
           createdByKind: attribution.agentUserId ? "agent" : "user",
           trustLevel: attribution.agentUserId ? "generated" : "trusted",
         });

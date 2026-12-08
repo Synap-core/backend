@@ -18,46 +18,31 @@
  *   - `run`        — ONE run's detail page (an automation run or a playbook
  *                    run: the prober tells which; both are stored as `run`).
  *   - `home`       — the Home of ONE workspace or ONE project: what its page
- *                    opens on (wave eb60e1fd, founder 7 Dec 2026). RETIRED
- *                    as a store (lane H3, founder 8 Dec 2026, design "Home:
- *                    one door"): the target still parses, so a door may name
- *                    it, but its writes are aliases onto the ONE Home store,
- *                    the surface attached in the scope's `detail` slot
- *                    (`services/surfaces/scope-home.ts`; `setProfileRenderer`
- *                    and `synap_promote_cell_to_renderer` route there), and
- *                    no resolution reads a `renderer_bindings` row for a
- *                    Home. The conversion `h3.surfaces.scope-home` moved and
- *                    revoked the rows that existed.
+ *                    opens on (wave eb60e1fd, founder 7 Dec 2026). Its store
+ *                    is `scope_home` (lane H3, founder 8 Dec 2026, design
+ *                    "Home: one door"): the surface attached in the scope's
+ *                    `detail` slot (`services/surfaces/scope-home.ts`;
+ *                    `setProfileRenderer` and `synap_promote_cell_to_renderer`
+ *                    route there). No resolution reads a `renderer_bindings`
+ *                    row for a Home; the conversion `h3.surfaces.scope-home`
+ *                    moved and revoked the rows that existed. A door names a
+ *                    Home by the kind its id opens as, `workspace` or
+ *                    `project` (`storedAs: "opened"`), never `home`: a person
+ *                    may mint a kind of their own named "home".
  *
  * Every target in `renderer_bindings` takes the four scopes (`RENDERER_SCOPES`:
  * workspace, pod, user, and project since 0487); a capability page-set only
- * workspace and pod.
+ * workspace and pod; a Home every scope but `user` (a Home is shared by
+ * everyone who opens the scope: there is no personal Home).
  *
- * Every target but `profile` and `capability` lives in `renderer_bindings` as
- * per-OBJECT rows (`subject_id` = the object). The whole-kind rule was decided
+ * Every target but `profile` and `capability` names ONE object
+ * (`subject_id` = the object). The whole-kind rule was decided
  * for ENTITY kinds, where prior art stops layout assignment at the class; a
  * playbook, a view, an automation or a run is a definition or a record of the
  * engine, and its own page is what a person asks a custom UI for (founder,
  * 2026-11-09: "a custom renderer for the detail page of anything: an entity,
  * a capability, a view, a playbook"). A capability renderer was per-object
  * from the start; these follow it.
- *
- * HOW A HOME NAMES ITS OBJECT. A home row is stored with `subject_kind` = the
- * kind its id opens as, `workspace` or `project`, and `subject_id` = that
- * workspace's or project's id; its slot is `detail` (content kind
- * `entity-detail`): a scope's Home IS its page. Not a `home` subject kind:
- *   - `subject_kind` is the object-nav kind string for every non-entity
- *     subject (`renderer-bindings.ts`), and no entity profile can take either
- *     word: `project` is a reserved profile slug (`reserved-profile-slugs.ts`)
- *     and `workspace` is its own object kind (`OBJECT_KINDS`). A `home`
- *     subject kind is free for a person to mint as a kind of their own (a
- *     real-estate pod's "home"), and that kind's whole-kind rows would then
- *     answer as every scope's Home;
- *   - a kind-wide row keeps its meaning per owner: `workspace` with no subject
- *     id is every space's Home, `project` with none every project's.
- * So the `home` target lists the kinds its rows are stored under
- * (`storedAs: "opened"`): a door resolves the id once, through the one
- * prober, and writes or reads the row under the kind it opened as.
  *
  * Dependency-free on purpose (like `renderer-slots.ts`): a wire schema and a
  * tripwire need the vocabulary, not the write path.
@@ -75,8 +60,15 @@ import {
   type RendererSlot,
 } from "../profiles/renderer-slots.js";
 
-/** Where a target's binding is stored, and therefore which reader answers it. */
-export type RendererStore = "renderer_bindings" | "capability_pages";
+/**
+ * Where a target's binding is stored, and therefore which reader answers it:
+ * the binding table, a capability's page-set, or (a Home) the surface
+ * attached in the scope's `detail` slot.
+ */
+export type RendererStore =
+  | "renderer_bindings"
+  | "capability_pages"
+  | "scope_home";
 
 /** A kind `resolveObjectKind` reports (its `PROBE_ORDER`), as far as targets use it. */
 export type RendererOpenKind =
@@ -97,10 +89,10 @@ export interface RendererTargetDef {
   /** The kinds `resolveObjectKind` may report for this target's object. */
   openAs: readonly RendererOpenKind[];
   /**
-   * The `subject_kind` a `renderer_bindings` row of this target is stored
-   * under: `target` = the target kind itself (`playbook`); `opened` = the kind
-   * its object opened as (`home`: `workspace` or `project`). Read through
-   * `bindingSubjectKinds` / `bindingSubjectKindFor`, never by a door.
+   * The subject kind a door names this target's object by (`profileSlug` on
+   * the write door): `target` = the target kind itself (`playbook`); `opened`
+   * = the kind its object opened as (`home`: `workspace` or `project`). Read
+   * through `bindingSubjectKinds` / `bindingSubjectKindFor`, never by a door.
    */
   storedAs: "target" | "opened";
   /** The slots this target has. A slot outside this list is refused. */
@@ -162,14 +154,15 @@ export const RENDERER_TARGETS = {
     slots: ["detail"],
     scopes: RENDERER_SCOPES,
   },
-  // A space's or a project's Home (the header: how a home names its object).
+  // A space's or a project's Home: the surface attached in its `detail`
+  // slot. Shared by everyone who opens the scope: no personal (`user`) Home.
   home: {
     subject: "object",
-    store: "renderer_bindings",
+    store: "scope_home",
     openAs: ["workspace", "project"],
     storedAs: "opened",
     slots: ["detail"],
-    scopes: RENDERER_SCOPES,
+    scopes: ["workspace", "pod", "project"],
   },
 } as const satisfies Record<string, RendererTargetDef>;
 
@@ -184,7 +177,7 @@ export type RendererTarget =
   | { kind: "profile"; slug: string }
   | { kind: Exclude<RendererTargetKind, "profile">; id: string };
 
-/** A target whose binding is ONE object's row in `renderer_bindings`. */
+/** A target named by ONE object's id under a subject kind (`playbook`, a Home's `workspace`). */
 export type PerObjectBindingTargetKind = Exclude<
   RendererTargetKind,
   "profile" | "capability"
@@ -194,7 +187,7 @@ export function isRendererTargetKind(kind: string): kind is RendererTargetKind {
   return Object.hasOwn(RENDERER_TARGETS, kind);
 }
 
-/** The `subject_kind` values a target's `renderer_bindings` rows are stored under. */
+/** The subject kinds a door names a target's object by. */
 export function bindingSubjectKinds(
   kind: RendererTargetKind
 ): readonly string[] {
@@ -203,8 +196,8 @@ export function bindingSubjectKinds(
 }
 
 /**
- * The `subject_kind` ONE object's row is stored under, once the prober said
- * what the object opened as (`home` → `workspace` or `project`).
+ * The subject kind ONE object is named by, once the prober said what the
+ * object opened as (`home` → `workspace` or `project`).
  */
 export function bindingSubjectKindFor(
   kind: RendererTargetKind,
@@ -215,36 +208,22 @@ export function bindingSubjectKindFor(
 }
 
 /**
- * The per-object target whose rows are stored under `subjectKind` (`playbook`
- * → `playbook`, `workspace` → `home`), or null: any other subject kind is a
- * profile slug, a whole-kind subject.
+ * The per-object target a door names by `subjectKind` (`playbook` →
+ * `playbook`, `workspace` → `home`), or null: any other subject kind is a
+ * profile slug, a whole-kind subject. A capability is named by its own door
+ * (its page-set), never by a subject kind.
  */
 export function perObjectTargetOfSubjectKind(
   subjectKind: string
 ): PerObjectBindingTargetKind | null {
   for (const kind of RENDERER_TARGET_KINDS) {
     const def: RendererTargetDef = RENDERER_TARGETS[kind];
-    if (def.subject !== "object" || def.store !== "renderer_bindings") continue;
+    if (def.subject !== "object" || def.store === "capability_pages") continue;
     if (bindingSubjectKinds(kind).includes(subjectKind)) {
       return kind as PerObjectBindingTargetKind;
     }
   }
   return null;
-}
-
-/**
- * The workspace lens a binding of this subject resolves in. A space's Home
- * (`subject_kind` `workspace`) resolves in THAT space whatever lens the host
- * passed: its start page is a binding at the space's own `workspace` scope
- * (`applyWorkspaceStartPage`), which a pod-wide or another space's lens would
- * never read. Every other subject keeps the host's lens.
- */
-export function bindingLensFor(
-  subjectKind: string,
-  subjectId: string | null | undefined,
-  lens: string | null
-): string | null {
-  return subjectKind === "workspace" && subjectId ? subjectId : lens;
 }
 
 /**
@@ -265,10 +244,9 @@ export function bindingProjectFor(
 }
 
 /**
- * True when `subjectKind` is stored as ONE object's row in
- * `renderer_bindings` (`playbook`, `view`, `automation`, `run`, and a home's
- * `workspace` or `project`). The write door admits a `subjectId` for exactly
- * these kinds and refuses it for every other.
+ * True when `subjectKind` names ONE object's renderer (`playbook`, `view`,
+ * `automation`, `run`, and a Home's `workspace` or `project`). The write door
+ * admits a `subjectId` for exactly these kinds and refuses it for every other.
  */
 export function isPerObjectBindingKind(subjectKind: string): boolean {
   return perObjectTargetOfSubjectKind(subjectKind) !== null;

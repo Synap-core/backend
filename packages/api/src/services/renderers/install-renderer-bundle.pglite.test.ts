@@ -979,6 +979,49 @@ describe("one module by its sha256 (decision a2e3315c)", () => {
   });
 });
 
+describe("declared reads: the bundle's read ops", () => {
+  const readsOf = async () =>
+    (
+      await h.client!.query<{ type_key: string; reads: unknown }>(
+        `select type_key, reads from widget_definitions order by type_key`
+      )
+    ).rows;
+
+  it("each cell declares the read ops of requires.bridgeOps (not its write or live ops), once", async () => {
+    await installRendererBundle(
+      {
+        ...bundle(),
+        requires: {
+          bridgeOps: [
+            "entities.list",
+            "create_entity",
+            "entities.get",
+            "entities.list",
+          ],
+        },
+      },
+      { userId: "user-1", source: "synap", version: "1.0.0" }
+    );
+    const reads = [{ op: "entities.get" }, { op: "entities.list" }];
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads },
+      { type_key: "cell:synap-renderers:entity-card", reads },
+    ]);
+  });
+
+  it("a bundle that declares no bridge ops: its cells read nothing (never undeclared)", async () => {
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads: [] },
+      { type_key: "cell:synap-renderers:entity-card", reads: [] },
+    ]);
+  });
+});
+
 describe("declared inputs: the proposed state (frame contract v9)", () => {
   /** Today's bundle, its entity card declaring `inputs`. */
   function declaring(inputs: unknown) {

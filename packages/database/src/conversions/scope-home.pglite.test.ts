@@ -401,3 +401,97 @@ describe("h3.surfaces.scope-home: every Home into its one store", () => {
     ).toBe(3);
   });
 });
+
+/**
+ * Rows the reader never answered, each on a fresh database (the ledger and
+ * the fixtures above are not shared), each revoked like every per-scope row
+ * and counted as not moved:
+ *   - W9 carries a workspace-scope binding written in ANOTHER space (W10): a
+ *     space's Home resolved in that space, so that row never answered as
+ *     W9's Home and must not become it (rules out "any per-scope row is a
+ *     Home");
+ *   - a workspace row whose id is no uuid: the conversion completes, nothing
+ *     is attached for it (rules out "one bad id aborts the whole op").
+ */
+describe("h3.surfaces.scope-home: rows the reader never answered", () => {
+  const W9 = "10000000-0000-4000-8000-000000000009";
+  const W10 = "10000000-0000-4000-8000-000000000010";
+
+  /** A fresh database with W9 and W10, one live cell and `bindings`. */
+  async function applyOn(bindings: string, params: unknown[]) {
+    const fresh = new PGlite();
+    try {
+      const fq = async (text: string, p: unknown[] = []) =>
+        (await fresh.query(text, p)).rows as any[];
+      await fresh.exec(
+        SCHEMA + LIFECYCLE_PROJECTION_TEST_SCHEMA + ATTACHMENT_FOLD_TEST_SCHEMA
+      );
+      await fq(`INSERT INTO widget_definitions (type_key) VALUES ($1)`, [
+        "cell:w9:elsewhere",
+      ]);
+      await fq(
+        `INSERT INTO workspaces (id, owner_id, settings) VALUES ($1, $3, '{}'::jsonb), ($2, $3, '{}'::jsonb)`,
+        [W9, W10, USER]
+      );
+      await fq(bindings, params);
+      const applied = await runConversions(
+        makePgliteSql(fresh),
+        selectManifestOps(CONVERSION_MANIFEST, KEYS),
+        { dryRun: false, destructiveTail: false }
+      );
+      return {
+        errors: errorsOf(applied),
+        counts: countsOf(applied),
+        attached: (
+          await fq(
+            `SELECT count(*)::int AS n FROM links WHERE link_type = 'attaches'`
+          )
+        )[0].n,
+        live: (
+          await fq(
+            `SELECT count(*)::int AS n FROM renderer_bindings WHERE revoked_at IS NULL`
+          )
+        )[0].n,
+      };
+    } finally {
+      await fresh.close();
+    }
+  }
+  const INSERT = `INSERT INTO renderer_bindings (scope_kind, workspace_id, subject_kind, subject_id, content_kind, ref, created_by)
+    VALUES ($1, $2::text::uuid, 'workspace', $3::text, 'entity-detail', $4::jsonb, $5::text)`;
+  const NOT_MOVED = {
+    "h3.surfaces.scope-home": {
+      attachmentsCreated: 0,
+      cellInstancesCreated: 0,
+      anchorsKept: 1,
+    },
+  };
+
+  it("a workspace-scope row written in another space is no Home of this one", async () => {
+    const out = await applyOn(INSERT, [
+      "workspace",
+      W10,
+      W9,
+      cellRef("cell:w9:elsewhere"),
+      USER,
+    ]);
+    expect(out.errors, out.errors.join("\n")).toEqual([]);
+    expect(out.counts).toMatchObject(NOT_MOVED);
+    expect(out.attached).toBe(0);
+    expect(out.live).toBe(0);
+  }, 120_000);
+
+  it("a workspace row whose id is no uuid: the op completes, nothing attached", async () => {
+    const out = await applyOn(INSERT, [
+      "pod",
+      null,
+      "not-a-space",
+      cellRef("cell:w9:elsewhere"),
+      USER,
+    ]);
+    expect(out.errors, out.errors.join("\n")).toEqual([]);
+    expect(out.counts).toMatchObject(NOT_MOVED);
+    expect(out.attached).toBe(0);
+    expect(out.live).toBe(0);
+  }, 120_000);
+});

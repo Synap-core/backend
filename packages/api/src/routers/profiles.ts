@@ -39,7 +39,6 @@ import {
 } from "@synap/database";
 import { ANCHOR_KINDS, type AnchorKind } from "@synap-core/types/surfaces";
 import {
-  bindingLensFor,
   bindingProjectFor,
   perObjectTargetOfSubjectKind,
 } from "../services/renderers/renderer-targets.js";
@@ -1860,13 +1859,10 @@ export const profilesRouter = router({
         lensWorkspaceId
       );
       const profileSlug = resolved?.slug ?? input.profileSlug;
-      // The lens the bindings resolve in: the host's, except that a space's
-      // Home resolves in that space (`bindingLensFor`, `renderer-targets.ts`).
-      const bindingLens = bindingLensFor(
-        profileSlug,
-        input.subjectId,
-        lensWorkspaceId ?? null
-      );
+      // The lens the bindings resolve in: the host's. A Home is no binding
+      // (`RENDERER_TARGETS.home`, store `scope_home`): it is answered below
+      // as the scope's `attached` look.
+      const bindingLens = lensWorkspaceId ?? null;
 
       /**
        * The resolution lens. Both fields only ever ADD rungs, so a caller that

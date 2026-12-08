@@ -243,7 +243,7 @@ describe("synap_promote_cell_to_renderer — one door, four targets", () => {
       scope: "user",
     });
     expect(out.isError).toBe(true);
-    expect(out.text).toMatch(/no personal Home/);
+    expect(out.text).toMatch(/A home renderer cannot be bound at scope 'user'/);
     expect(calls.createSurface).not.toHaveBeenCalled();
     expect(calls.setRenderer).not.toHaveBeenCalled();
   });
