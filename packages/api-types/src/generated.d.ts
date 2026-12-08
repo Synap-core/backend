@@ -874,7 +874,7 @@ export interface TransitionCause {
 	 * stored before R1 was a reaction's. Only a reaction's cause names a rule
 	 * the reactions guards look up (`causedBy`, `not_chained`).
 	 */
-	by?: "reaction" | "automation";
+	by?: "automation" | "reaction";
 	/** The reaction that fired (`by` reaction). */
 	reactionId?: string;
 	/** The automation that fired (`by: "automation"`). */
