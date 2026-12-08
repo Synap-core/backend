@@ -3567,12 +3567,19 @@ async function applyFoldAnchorsIntoAttachments(
       // dropped. Not moved, counted under `anchorsKept`: a website or app
       // pointer, a dangling one, a cell with no space, a kind-wide home row.
       // The mirror stays for the desktop app.
-      const liveTarget = (l: string) => `(
-          (${l}.to_type = 'view' AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = ${l}.to_id))
-          OR (${l}.to_type = 'document' AND EXISTS (SELECT 1 FROM documents d WHERE d.id::text = ${l}.to_id AND d.deleted_at IS NULL))
-          OR (${l}.to_type = 'cell_instance' AND EXISTS (SELECT 1 FROM cell_instances c WHERE c.id::text = ${l}.to_id)))`;
+      // An attachment whose target still exists (alias `l`). A key compared
+      // with another COLUMN is a join choice (rule read-performance).
+      const LIVE_TARGET = `(
+          (l.to_type = 'view' AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = l.to_id))
+          OR (l.to_type = 'document' AND EXISTS (SELECT 1 FROM documents d WHERE d.id::text = l.to_id AND d.deleted_at IS NULL))
+          OR (l.to_type = 'cell_instance' AND EXISTS (SELECT 1 FROM cell_instances c WHERE c.id::text = l.to_id)))`;
+      // The VALUE is cast, not the key, so the probe uses the primary key
+      // (read-patterns: key-cast-to-text; the SQL form of uuidFromTextSql).
+      const UUID_TEXT =
+        "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'";
       const usable = (r: string) => `(
-          (${r}->>'kind' = 'view' AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = ${r}->>'viewId'))
+          (${r}->>'kind' = 'view' AND EXISTS (SELECT 1 FROM views v
+            WHERE v.id = (CASE WHEN (${r}->>'viewId') ~ ${UUID_TEXT} THEN (${r}->>'viewId')::uuid END)))
           OR (${r}->>'kind' = 'cell' AND coalesce(${r}->>'cellKey', '') <> ''
               AND EXISTS (SELECT 1 FROM widget_definitions wd
                           WHERE wd.type_key = ${r}->>'cellKey' AND wd.is_active)))`;
@@ -3589,7 +3596,7 @@ async function applyFoldAnchorsIntoAttachments(
           SELECT DISTINCT l.from_type AS anchor_kind, l.from_id AS anchor_id
           FROM links l
           WHERE l.link_type = 'attaches' AND l.from_type IN ('workspace', 'project')
-            AND l.metadata->>'slot' = 'detail' AND ${liveTarget("l")}
+            AND l.metadata->>'slot' = 'detail' AND ${LIVE_TARGET}
         ),
         bound AS (
           SELECT DISTINCT ON (b.subject_kind, b.subject_id)
@@ -3714,7 +3721,7 @@ async function applyFoldAnchorsIntoAttachments(
                           FROM links l
                           WHERE l.link_type = 'attaches' AND l.from_type = b.subject_kind
                             AND l.from_id = b.subject_id AND l.metadata->>'slot' = 'detail'
-                            AND ${liveTarget("l")}
+                            AND ${LIVE_TARGET}
                           ORDER BY l.created_at LIMIT 1),
                  'dropped', jsonb_agg(jsonb_build_object(
                    'source', 'binding', 'bindingId', b.id::text,
