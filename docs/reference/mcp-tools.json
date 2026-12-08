@@ -696,7 +696,8 @@
             "data-changes",
             "hand-offs",
             "knowledge",
-            "bookkeeping"
+            "bookkeeping",
+            "heads-up"
           ]
         }
       ],
@@ -750,7 +751,8 @@
               "data-changes",
               "hand-offs",
               "knowledge",
-              "bookkeeping"
+              "bookkeeping",
+              "heads-up"
             ]
           }
         }
