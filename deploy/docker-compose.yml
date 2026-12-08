@@ -522,6 +522,10 @@ services:
       # Node sizes its heap from the HOST's memory (24 GB there), so a leak in
       # the console would grow into the RAM the backend and Postgres need.
       NODE_OPTIONS: --max-old-space-size=256
+      # The console's frame policy, read per request (apps/pod-admin/lib/frame-csp.ts):
+      # report-only (default) | enforce | off. Rollback: set it to off and
+      # restart this container.
+      POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-report-only}
     # The console never takes more than this from the pod's host; above it the
     # kernel stops the console alone (restart: always brings it back) and the
     # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.
