@@ -40,6 +40,7 @@ import {
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
+import { projectLandingTab } from "../../../_lib/scope-home/model";
 
 export default function ProjectPage() {
   return (
@@ -98,7 +99,13 @@ function ProjectPageInner() {
 
   const door = (
     <ExitLink
-      exit={openIn({ kind: "object", objectKind: "project", id: project.id })}
+      // `objectInApp`: a project is hosted now, so `object` would be this
+      // very page (`/open/project/<id>` sends a pod admin back here).
+      exit={openIn({
+        kind: "objectInApp",
+        objectKind: "project",
+        id: project.id,
+      })}
       label={t("project.openInApp")}
     />
   );
@@ -117,6 +124,8 @@ function ProjectPageInner() {
       <UrlTabs
         param="tab"
         ariaLabel={th("home.tabs.label")}
+        // A map link (`?layer=`) opens on the map, focused.
+        defaultKey={projectLandingTab(layer)}
         tabs={[
           {
             key: "home",

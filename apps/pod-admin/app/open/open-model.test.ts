@@ -338,10 +338,13 @@ describe("packageUpdateOpenPath — the links the CLI and agents print", () => {
   });
 });
 
-describe("opensOnMap — a member's space or project link draws its map (decision 2fc8b713)", () => {
-  it("a space's and a project's link try the map", () => {
+describe("opensOnMap — a member's space link draws its map (decision 2fc8b713)", () => {
+  it("a space's link tries the map", () => {
     expect(opensOnMap(parseOpenParams("workspace", WS))).toBe(true);
-    expect(opensOnMap(parseOpenParams("project", ID))).toBe(true);
+  });
+
+  it("a project's link opens its page on its Home instead (lane G2)", () => {
+    expect(opensOnMap(parseOpenParams("project", ID))).toBe(false);
   });
 
   it("every other bounce kind keeps its card", () => {
@@ -381,30 +384,6 @@ describe("mapOpenTarget — what a member's map link draws, or the card", () => 
     });
   });
 
-  it("a project the reader sees: its map, its own space as the lens", () => {
-    expect(
-      mapOpenTarget(
-        "project",
-        ID,
-        resolved({ type: "project", displayName: "Launch", workspaceId: WS })
-      )
-    ).toEqual({
-      anchor: { kind: "project", id: ID },
-      workspaceId: WS,
-      name: "Launch",
-    });
-  });
-
-  it("a pod-personal project has no space to lens: null, never another id", () => {
-    expect(
-      mapOpenTarget(
-        "project",
-        ID,
-        resolved({ type: "project", displayName: "Launch", workspaceId: null })
-      )?.workspaceId
-    ).toBeNull();
-  });
-
   it("nothing the reader can see, or a stale id: the bounce card", () => {
     expect(
       mapOpenTarget(
@@ -413,15 +392,12 @@ describe("mapOpenTarget — what a member's map link draws, or the card", () => 
         resolved({ type: "unknown", displayName: null, openable: false })
       )
     ).toBeNull();
-    expect(mapOpenTarget("project", ID, undefined)).toBeNull();
+    expect(mapOpenTarget("workspace", ID, undefined)).toBeNull();
   });
 
   it("an id the resolver reads as another kind: the bounce card", () => {
     expect(
       mapOpenTarget("workspace", ID, resolved({ type: "project" }))
-    ).toBeNull();
-    expect(
-      mapOpenTarget("project", ID, resolved({ type: "workspace" }))
     ).toBeNull();
   });
 

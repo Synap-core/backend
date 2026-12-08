@@ -32,6 +32,7 @@ import type {
   HomeOwnerKind,
   RendererSubject,
 } from "@synap-core/types/renderer-resolution";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { DrawFailure } from "../object/content/draw-failure";
 import { isInstalledFrameCell } from "../object/content/renderer-switch-model";
 import type { ObjectRendererState } from "../object/content/use-object-renderer";
@@ -178,3 +179,71 @@ export function homeWrite(
     },
   };
 }
+
+/**
+ * A project's first Home: a whiteboard made FOR the project and attached in
+ * its `detail` slot (lane G2, wave 16d6efaf; founder 7 Dec 2026: a project
+ * starts on a whiteboard to think it through, never a default bento). The one
+ * governed door that makes a surface on an object (`surfaces.create`, which
+ * MCP's `synap_create_surface` also calls); the one resolution then reads it
+ * as the Home's attached look, ahead of any binding. No column: the Home IS
+ * the surface in the project's `detail` slot.
+ */
+export function projectWhiteboardHome(scope: { id: string; name: string }): {
+  anchor: { kind: "project"; id: string };
+  body: "whiteboard";
+  title: string;
+  slot: "detail";
+} {
+  const name = scope.name.trim().slice(0, 200);
+  return {
+    anchor: { kind: "project", id: scope.id },
+    body: "whiteboard",
+    // `surfaces.create` takes 1 to 200 characters: a project always has a
+    // name, the fallback only keeps a blank one from being refused.
+    title: name || "Whiteboard",
+    slot: "detail",
+  };
+}
+
+/**
+ * Which tab a project's page opens on when the link names none (`?tab=`): a
+ * map link (`?layer=`, plan d6587451) is for the map, so it opens the Map
+ * tab with its focus; any other link opens the Home. Both project pages read
+ * it (the console's `/projects/<id>` and `/open/project/<id>`).
+ */
+export function projectLandingTab(layer: string | null): "home" | "map" {
+  return layer ? "map" : "home";
+}
+
+/**
+ * Whether the reader may make a project's Home: the act writes into the
+ * project's space (`surfaces.create` refuses a non-member, and a viewer
+ * cannot write), so it is offered only to someone who can write there
+ * (`isSpaceWriteRole`, read off `workspaces.list`). A pod-personal project
+ * (no space) is its own people's: the door decides. A list still loading or
+ * that failed is `unknown`, never "read-only": the act stays, and the
+ * governed door answers.
+ */
+export function homeWriteAccess(
+  workspaceId: string | null,
+  spaces: {
+    isLoading: boolean;
+    isError: boolean;
+    data?: readonly { id: string; role?: string | null }[];
+  }
+): "write" | "read-only" | "unknown" {
+  if (!workspaceId) return "write";
+  if (spaces.isLoading || spaces.isError || !spaces.data) return "unknown";
+  const role = spaces.data.find((s) => s.id === workspaceId)?.role;
+  return isSpaceWriteRole(role) ? "write" : "read-only";
+}
+
+/**
+ * What the invitation shows after a Home write (local to this page): sent
+ * for review (the choices give way to "Waiting for review", so a second
+ * press files no twin request), or failed (a plain sentence, the technical
+ * detail behind "Copy details").
+ */
+export type HomeWriteState =
+  { kind: "idle" } | { kind: "proposed" } | { kind: "failed"; detail: string };

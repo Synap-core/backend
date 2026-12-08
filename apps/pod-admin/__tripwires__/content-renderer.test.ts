@@ -502,6 +502,10 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "attached-surface-view.tsx"),
         join("app", "open", "_views", "entity-view.tsx"),
         join("app", "open", "_views", "map-view.tsx"),
+        // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
+        // map tab (`SpaceMap`), one frame each, only the open tab mounted
+        // (`project-view.test.tsx`).
+        join("app", "open", "_views", "project-view.tsx"),
         join("app", "proposal", "[id]", "ProposalReviewCard.tsx"),
       ].sort()
     );

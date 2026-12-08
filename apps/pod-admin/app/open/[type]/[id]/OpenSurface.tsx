@@ -7,8 +7,9 @@
  * (`app/_lib/object`), one file each under `../../_views/`. Every other known
  * kind is a BOUNCE: a card that names the object (from
  * `diagnose.resolveOpen`, the same user-floored resolver the desktop uses)
- * and hands it to the app, except a space or a project this reader sees,
- * whose map is drawn here (`MapView`, decision 2fc8b713). This file keeps
+ * and hands it to the app, except a space this reader sees, whose map is
+ * drawn here (`MapView`, decision 2fc8b713). A project is hosted: its page
+ * opens on its Home (`ProjectView`, lane G2). This file keeps
  * only the parse outcome, the identity frame and the routing.
  */
 
@@ -35,6 +36,7 @@ import { ChannelView } from "../../_views/channel-view";
 import { DocumentView } from "../../_views/document-view";
 import { EntityView } from "../../_views/entity-view";
 import { PlaybookView } from "../../_views/playbook-view";
+import { ProjectView } from "../../_views/project-view";
 import { RunView } from "../../_views/run-view";
 import { SessionView } from "../../_views/session-view";
 import { SkillView } from "../../_views/skill-view";
@@ -197,6 +199,8 @@ function OpenSurfaceBody({
           return <ToolView id={parsed.id} />;
         case "cell":
           return <CellView id={parsed.id} />;
+        case "project":
+          return <ProjectView id={parsed.id} layer={layer} />;
       }
   }
 }

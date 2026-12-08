@@ -172,9 +172,10 @@ export function bounceReceipt(
  * The bounce kinds whose `/open` page draws their map (decision 2fc8b713,
  * 3 Dec 2026: members see the map too). A pod admin is sent to the console
  * page, which opens on the same map (`openRedirect`); everyone else gets it
- * on `/open` itself, within what they can read.
+ * on `/open` itself, within what they can read. A project is hosted since
+ * lane G2: its page (`ProjectView`) opens on its Home, its map a tab away.
  */
-export const MAP_OPEN_TYPES = ["workspace", "project"] as const;
+export const MAP_OPEN_TYPES = ["workspace"] as const;
 export type MapOpenType = (typeof MAP_OPEN_TYPES)[number];
 
 /**
@@ -195,17 +196,17 @@ export function opensOnMap(
 /** What a map link draws: the anchor, its lens and its name. */
 export interface MapOpenTarget {
   anchor: { kind: MapOpenType; id: string };
-  /** The lens: the space itself, or the project's own space (null: none). */
-  workspaceId: string | null;
+  /** The lens: the space itself. */
+  workspaceId: string;
   name: string;
 }
 
 /**
  * The map a member's link draws, from `diagnose.resolveOpen` (user-floored:
- * a space or a project the reader cannot see answers `unknown`). Null on
- * ANY doubt (nothing found, another kind, no name), and the page keeps the
- * bounce card. A space is its own lens (`bounceReceipt` names no space for
- * it, the map needs it); a project's lens is its own space.
+ * a space the reader cannot see answers `unknown`). Null on ANY doubt
+ * (nothing found, another kind, no name), and the page keeps the bounce
+ * card. A space is its own lens (`bounceReceipt` names no space for it, the
+ * map needs it).
  */
 export function mapOpenTarget(
   type: MapOpenType,
@@ -216,7 +217,7 @@ export function mapOpenTarget(
   if (!receipt || !resolved) return null;
   return {
     anchor: { kind: type, id },
-    workspaceId: type === "workspace" ? id : resolved.workspaceId,
+    workspaceId: id,
     name: receipt.title,
   };
 }

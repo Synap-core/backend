@@ -35,14 +35,10 @@ import type { HomeOwnerKind } from "@synap-core/types/renderer-resolution";
 import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
-import { CopyButton } from "../copy-button";
-import {
-  CellByKey,
-  FailedWithDoor,
-  RenderedObject,
-} from "../object/content/rendered-object";
+import { CopyButton, ErrorNote, errorDetail } from "../copy-button";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { CellByKey, RenderedObject } from "../object/content/rendered-object";
 import { RendererSkeleton } from "../object/content/module-frame";
-import { readFailure } from "../object/content/draw-failure";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
@@ -57,7 +53,10 @@ import {
   homeSubject,
   homeViewChoices,
   homeWrite,
+  homeWriteAccess,
+  projectWhiteboardHome,
   type HomeChoice,
+  type HomeWriteState,
   type HomeState,
 } from "./model";
 
@@ -81,19 +80,27 @@ export function useHomeState(scope: HomeScope): HomeState {
 }
 
 /** The Home of a space or a project: what is bound, else the invitation. */
-export function ScopeHome({ scope }: { scope: HomeScope }) {
+export function ScopeHome({
+  scope,
+  canPickView = true,
+}: {
+  scope: HomeScope;
+  /**
+   * The page or bento pick lists the space's views through a pod-admin read
+   * (`views.adminList`): a page a member reads (`/open/project/<id>`) leaves
+   * it out rather than show a read that can only fail.
+   */
+  canPickView?: boolean;
+}) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const home = useHomeState(scope);
   switch (home.state) {
     case "loading":
       return <RendererSkeleton fill subject="cell" />;
     case "failed":
+      // Plain words, never the renderer's step: the Home could not be read.
       return (
-        <FailedWithDoor
-          subject="cell"
-          failure={home.failure}
-          retry={home.retry}
-        />
+        <ResourceRowError message={t("home.failedRead")} onRetry={home.retry} />
       );
     case "cell":
       return (
@@ -141,7 +148,7 @@ export function ScopeHome({ scope }: { scope: HomeScope }) {
               {t("home.invite.body", { kind: scope.of })}
             </p>
           </div>
-          <HomeChoices scope={scope} />
+          <HomeChoices scope={scope} canPickView={canPickView} invitation />
         </section>
       );
   }
@@ -188,10 +195,9 @@ function HomeView({
   if (query.isLoading) return <RendererSkeleton fill subject="view" />;
   if (query.error || !view) {
     return (
-      <FailedWithDoor
-        subject="view"
-        failure={readFailure("resolve", query.error)}
-        retry={() => void query.refetch()}
+      <ResourceRowError
+        message={t("home.failedRead")}
+        onRetry={() => void query.refetch()}
       />
     );
   }
@@ -240,27 +246,60 @@ function HomePage({
 }
 
 /**
- * Write a Home choice through its owner's one door, then say what happened:
- * set, sent for review, or failed (with why). Re-reads the Home once applied.
+ * Write a Home through its owner's one door, then say what happened: set
+ * (a receipt, and the Home is re-read), sent for review (a receipt, and the
+ * choices give way to "Waiting for review" so a second press files no twin),
+ * or failed (a plain sentence, the detail behind "Copy details"). A
+ * project's first Home is a whiteboard (`startWhiteboard`, `surfaces.create`);
+ * every other choice goes through `homeWrite`.
  */
 export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const utils = trpc.useUtils();
   const startPage = trpc.workspaces.setPrimarySurface.useMutation();
+  const create = trpc.surfaces.create.useMutation();
   const [binding, setBinding] = useState(false);
+  const [state, setState] = useState<HomeWriteState>({ kind: "idle" });
   const mySpaces = trpc.workspaces.list.useQuery(undefined, {
     enabled: scope.of === "project",
     staleTime: 60_000,
     retry: false,
   });
-  const pending = startPage.isPending || binding;
-  const choose = async (choice: HomeChoice) => {
-    const write = homeWrite(scope.of, scope.id, choice);
+  const pending = startPage.isPending || create.isPending || binding;
+
+  /** One write, one receipt: `write` answers the door's reply, or null when it did not run. */
+  const run = async (
+    write: () => Promise<{
+      status?: string;
+      proposalId?: string | null;
+    } | null>,
+    reread: () => Promise<unknown>
+  ) => {
     try {
-      let res: { status?: string; proposalId?: string | null };
-      if (write.door === "start-page") {
-        res = await startPage.mutateAsync(write.input);
-      } else {
+      const res = await write();
+      if (!res) return;
+      const outcome = lookWriteOutcome(res);
+      addToast({
+        title: outcome.kind === "proposed" ? t("home.proposed") : t("home.set"),
+        color: "default",
+      });
+      setState(
+        outcome.kind === "proposed" ? { kind: "proposed" } : { kind: "idle" }
+      );
+      if (outcome.kind === "applied") await reread();
+      onDone?.();
+    } catch (err) {
+      setState({ kind: "failed", detail: errorDetail(err) });
+    }
+  };
+
+  const choose = (choice: HomeChoice) =>
+    run(
+      async () => {
+        const write = homeWrite(scope.of, scope.id, choice);
+        if (write.door === "start-page") {
+          return startPage.mutateAsync(write.input);
+        }
         const ws = writeSpaceFor({
           scope: "pod",
           lens: scope.workspaceId,
@@ -269,37 +308,38 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
         });
         if (!ws) {
           addToast({ title: t("home.noSpace"), color: "warning" });
-          return;
+          return null;
         }
         // `workspaceProcedure`: the write is sent in a space the person is in.
         setBinding(true);
         try {
-          res = await utils.client.profiles.setProfileRendererOverride.mutate(
+          return await utils.client.profiles.setProfileRendererOverride.mutate(
             write.input,
             { context: { workspaceId: ws } }
           );
         } finally {
           setBinding(false);
         }
-      }
-      const outcome = lookWriteOutcome(res);
-      addToast({
-        title: outcome.kind === "proposed" ? t("home.proposed") : t("home.set"),
-        color: "default",
-      });
-      if (outcome.kind === "applied") {
-        await utils.profiles.getEffectiveRenderers.invalidate();
-      }
-      onDone?.();
-    } catch (err) {
-      addToast({
-        title: t("home.failed"),
-        description: err instanceof Error ? err.message : undefined,
-        color: "danger",
-      });
-    }
-  };
-  return { choose, pending };
+      },
+      () => utils.profiles.getEffectiveRenderers.invalidate()
+    );
+
+  /** A project's first Home: a whiteboard made for it in its `detail` slot. */
+  const startWhiteboard = () =>
+    run(
+      async () =>
+        (await create.mutateAsync(projectWhiteboardHome(scope))) as {
+          status?: string;
+          proposalId?: string | null;
+        },
+      () =>
+        Promise.all([
+          utils.profiles.getEffectiveRenderers.invalidate(),
+          utils.surfaces.forObject.invalidate(),
+        ])
+    );
+
+  return { choose, startWhiteboard, pending, state, mySpaces };
 }
 
 /**
@@ -310,18 +350,41 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
 export function HomeChoices({
   scope,
   onDone,
+  canPickView = true,
+  invitation = false,
 }: {
   scope: HomeScope;
   onDone?: () => void;
+  /** Offer the page or bento pick (a pod-admin read); see `ScopeHome`. */
+  canPickView?: boolean;
+  /**
+   * Drawn as the invitation (nothing is the Home yet). Only then does a
+   * project offer to start a whiteboard: a whiteboard made from Change Home
+   * would sit in the `detail` slot beside the Home it was meant to replace.
+   */
+  invitation?: boolean;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const views = trpc.views.adminList.useQuery(
     { workspaceId: scope.workspaceId ?? "", limit: 50 },
-    { enabled: Boolean(scope.workspaceId), retry: false, staleTime: 30_000 }
+    {
+      enabled: canPickView && Boolean(scope.workspaceId),
+      retry: false,
+      staleTime: 30_000,
+    }
   );
+  // A project's invitation starts it on a whiteboard: its ONE filled act.
+  // Elsewhere the page or bento pick keeps the filled act.
+  const startsOnWhiteboard = scope.of === "project" && invitation;
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const map = spaceMapPlacement(status);
   const write = useHomeWrite(scope, onDone);
+  // Every choice writes: a reader who cannot write into the project's space
+  // is told how a Home is made, with no act to press.
+  const access =
+    scope.of === "project"
+      ? homeWriteAccess(scope.workspaceId, write.mySpaces)
+      : "write";
   const [picked, setPicked] = useState<string | null>(null);
   const choices = homeViewChoices(views.data?.items ?? []);
   const pickedChoice = choices.find((c) => c.id === picked) ?? null;
@@ -334,68 +397,113 @@ export function HomeChoices({
     </div>
   );
 
+  if (access === "read-only") {
+    return (
+      <p className="max-w-prose text-small text-foreground/70">
+        {t("home.readOnly", { kind: scope.of })}
+      </p>
+    );
+  }
+  if (write.state.kind === "proposed") {
+    return (
+      <div role="status" className="flex flex-col gap-1">
+        <p className="text-small font-medium text-foreground">
+          {t("home.waiting.title")}
+        </p>
+        <p className="max-w-prose text-small text-foreground/70">
+          {t("home.waiting.body")}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3">
-      {row(
-        t("home.pick.view.label"),
-        views.isError ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-small text-foreground/70">
-              {t("home.pick.view.failed")}
-            </p>
-            <Button
-              size="sm"
-              variant="flat"
-              onPress={() => void views.refetch()}
-            >
-              {t("home.pick.view.retry")}
-            </Button>
-          </div>
-        ) : !scope.workspaceId || (!views.isLoading && choices.length === 0) ? (
-          <p className="text-small text-foreground/70">
-            {t("home.pick.view.none", { kind: scope.of })}
-          </p>
-        ) : (
-          <Select
-            size="sm"
-            radius="md"
-            variant="bordered"
-            className="max-w-sm"
-            aria-label={t("home.pick.view.label")}
-            placeholder={t("home.pick.view.placeholder")}
-            isLoading={views.isLoading}
-            selectedKeys={picked ? [picked] : []}
-            onSelectionChange={(keys) => {
-              const k = Array.from(keys as Set<string>)[0];
-              setPicked(k ?? null);
-            }}
-          >
-            {choices.map((c) => (
-              <SelectItem key={c.id}>{c.name || c.type}</SelectItem>
-            ))}
-          </Select>
-        ),
-        choices.length > 0 ? (
+      {write.state.kind === "failed" && (
+        <ErrorNote message={t("home.failed")} detail={write.state.detail} />
+      )}
+      {startsOnWhiteboard &&
+        row(
+          t("home.pick.whiteboard.label"),
+          <p className="max-w-prose text-small text-foreground/70">
+            {t("home.pick.whiteboard.body")}
+          </p>,
           <div>
             <Button
               size="sm"
               color="primary"
-              isDisabled={!pickedChoice || write.pending}
+              isDisabled={write.pending || write.mySpaces.isLoading}
               isLoading={write.pending}
-              onPress={() => {
-                if (!pickedChoice) return;
-                void write.choose({
-                  kind: "view",
-                  viewId: pickedChoice.id,
-                  ...(pickedChoice.name ? { title: pickedChoice.name } : {}),
-                });
-              }}
+              onPress={() => void write.startWhiteboard()}
             >
-              {t("home.pick.view.set")}
+              {t("home.pick.whiteboard.start")}
             </Button>
           </div>
-        ) : null
-      )}
+        )}
+      {canPickView &&
+        row(
+          t("home.pick.view.label"),
+          views.isError ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-small text-foreground/70">
+                {t("home.pick.view.failed")}
+              </p>
+              <Button
+                size="sm"
+                variant="flat"
+                onPress={() => void views.refetch()}
+              >
+                {t("home.pick.view.retry")}
+              </Button>
+            </div>
+          ) : !scope.workspaceId ||
+            (!views.isLoading && choices.length === 0) ? (
+            <p className="text-small text-foreground/70">
+              {t("home.pick.view.none", { kind: scope.of })}
+            </p>
+          ) : (
+            <Select
+              size="sm"
+              radius="md"
+              variant="bordered"
+              className="max-w-sm"
+              aria-label={t("home.pick.view.label")}
+              placeholder={t("home.pick.view.placeholder")}
+              isLoading={views.isLoading}
+              selectedKeys={picked ? [picked] : []}
+              onSelectionChange={(keys) => {
+                const k = Array.from(keys as Set<string>)[0];
+                setPicked(k ?? null);
+              }}
+            >
+              {choices.map((c) => (
+                <SelectItem key={c.id}>{c.name || c.type}</SelectItem>
+              ))}
+            </Select>
+          ),
+          choices.length > 0 ? (
+            <div>
+              <Button
+                size="sm"
+                // A project's filled act is the whiteboard: this one is flat.
+                variant={startsOnWhiteboard ? "flat" : "solid"}
+                color={startsOnWhiteboard ? "default" : "primary"}
+                isDisabled={!pickedChoice || write.pending}
+                isLoading={write.pending}
+                onPress={() => {
+                  if (!pickedChoice) return;
+                  void write.choose({
+                    kind: "view",
+                    viewId: pickedChoice.id,
+                    ...(pickedChoice.name ? { title: pickedChoice.name } : {}),
+                  });
+                }}
+              >
+                {t("home.pick.view.set")}
+              </Button>
+            </div>
+          ) : null
+        )}
       {map.state === "cell" &&
         row(
           t("home.pick.map.label"),
@@ -451,10 +559,13 @@ export function HomePicker({
   scope,
   isOpen,
   onClose,
+  canPickView = true,
 }: {
   scope: HomeScope;
   isOpen: boolean;
   onClose: () => void;
+  /** Offer the page or bento pick; see `ScopeHome`. */
+  canPickView?: boolean;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   return (
@@ -462,7 +573,13 @@ export function HomePicker({
       <ModalContent>
         <ModalHeader>{t("home.pick.title", { name: scope.name })}</ModalHeader>
         <ModalBody className="pb-6">
-          {isOpen && <HomeChoices scope={scope} onDone={onClose} />}
+          {isOpen && (
+            <HomeChoices
+              scope={scope}
+              onDone={onClose}
+              canPickView={canPickView}
+            />
+          )}
         </ModalBody>
       </ModalContent>
     </Modal>

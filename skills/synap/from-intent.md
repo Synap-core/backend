@@ -103,11 +103,11 @@ When the intent is a project, take these in order (one short reply per step, not
 
 1. **Understand it, reuse first.** `synap_orient` / `synap_ask`; an existing project that matches IS the project (§0). Never a twin.
 2. **Decide which spaces it runs through.** Take the spaces that fit from orient's space purposes (Brand, Content, CRM...: never invent a name), propose them, and `synap_project_use_workspace` once the person confirms. Never create a space named after the project.
-3. **Make its home: a whiteboard anchored to the project.** `synap_find_surfaces` first; else `synap_create_surface` (body whiteboard) or `synap_create_view` (type whiteboard). Seed it with the first architecture draft: the project's kinds, views, cells, goals and the proposed structure, with `synap_place_on_board` (`synap_read_board` to see what is there). Your placements arrive as pending proposals the person validates on the board. Once validated the project may get a normal home.
-4. **Hand back ONE link:** the home (`/open/...?surface=<id>`), the only link in the reply; everything else is reachable from it.
+3. **Offer its home: a whiteboard, in one line; create it on yes.** Offer, do not impose (`layers`): "Shall I start a whiteboard to think the project through?" On yes, `synap_find_surfaces` first (`{kind: "project", id}`); else `synap_create_surface` with `anchor: {kind: "project", id}`, `body: "whiteboard"`, `slot: "detail"`. Only a surface in the project's `detail` slot is its home: a whiteboard made with `synap_create_view` is not. Board before data is the one deliberate exception to the data-first order of `layers`: the board is where the project's kinds, views, goals and structure are first drafted, with `synap_place_on_board` (`synap_read_board` to see what is there). Your placements arrive as pending proposals the person validates on the board. Once the person has validated it, the home may become a page or a bento in place of the whiteboard (Change Home on the project's page).
+4. **Hand back ONE link:** the project, `/open/project/<id>`, which opens on its home; the only link in the reply; everything else is reachable from it.
 5. **Then, in the order the intent needs:** data, a display for each kind (card or view), the engine (goals, playbooks), then sources.
 
-After you create data: a kind -> propose its card or view (`synap_find_surfaces` first; `synap_propose_app_from_playbook` when a playbook works it); a playbook -> `synap_propose_app_from_playbook`; a project -> its home above. The person sees ONE reply and ONE link; the layers stay in your head (`layers`).
+After you create data, offer its display as `system/synap/layers` says (one table, there).
 
 ### 2b. When the work needs a CAPABILITY (a verb an automation calls)
 
