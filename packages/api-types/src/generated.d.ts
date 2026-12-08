@@ -18602,7 +18602,8 @@ declare const OUTPUT_RETIRED_REASONS: readonly [
 	"decision_resolved",
 	"withdrawn",
 	"session_ended",
-	"not_asked"
+	"not_asked",
+	"param_supplied"
 ];
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
 /**
@@ -47629,7 +47630,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -49038,7 +49039,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {

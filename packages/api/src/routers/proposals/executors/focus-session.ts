@@ -1316,6 +1316,10 @@ export function registerFocusSessionExecutors(): void {
             // The session's OWN owner — the approver may be another human,
             // exactly as the roster append above is floored.
             userId: session.userId,
+            // An agent's follow stays an agent's follow once approved: a
+            // required param it left out is refused, not owed (E3, decision
+            // a93a7086 Q4).
+            requestedByAgentUserId: proposal.agentUserId ?? null,
             followPlaybookId: innerData.followPlaybookId,
             followStageKey:
               typeof innerData.followStageKey === "string"
