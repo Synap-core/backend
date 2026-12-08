@@ -60,7 +60,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   15: "0a62a64b8f30a2730867155f73b48897a0a85552f84ed10703e4b27b39e357c6",
   16: "53567ec9649b54c555825de1c5cf5fe51759d18b1354b60e6af4731ad15f3c1f",
   17: "5dd3ca8d681943d1932ddd4b42fa72293b68f5429fb7d932c7222c80c8a542d8",
-  18: "TO-BE-RECORDED",
+  18: "6cad8f27b96c6479f13111350b3ca8203f194befeffc9503ccd55ef79a845647",
 };
 
 describe("the frame contract's version", () => {
@@ -83,6 +83,7 @@ describe("the frame contract's version", () => {
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
           maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
+          projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
           enginePages: ENGINE_PAGE_DEFAULT_SLOTS,
         })
       )

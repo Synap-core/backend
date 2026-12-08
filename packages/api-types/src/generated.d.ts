@@ -29172,36 +29172,6 @@ export interface SurfaceWriteProposed {
 	reviewPath?: string;
 	reviewUrl?: string;
 }
-export type SpaceHomeFallback = {
-	/** The kind of the main thing, and its noun in the vocabulary's words. */
-	kind: string;
-	noun: string;
-	status: "derived";
-} | {
-	status: "none";
-} | {
-	error: string;
-	status: "unavailable";
-};
-export interface SpaceHomeProject {
-	id: string;
-	name: string;
-	/** Homed in the space, or used by it (a project homed here wins). */
-	relation: "home" | "uses";
-}
-export interface SpaceHome {
-	workspaceId: string;
-	/** The declared start page, or null when the space declares none. */
-	startPage: SurfaceRow | null;
-	/** The start-page store could not be read: not "declares none". */
-	startPageUnavailable: string | null;
-	/** Present only when `startPage` is null and the store was read. */
-	fallback: SpaceHomeFallback | null;
-	projects: SpaceHomeProject[];
-	/** Projects past the cap, not listed. */
-	projectsOmitted: number;
-	projectsUnavailable: string | null;
-}
 export interface TokenFinding {
 	source: string;
 	line: number;
@@ -66168,13 +66138,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: PodAttachedSurfacesPage;
-		}>;
-		spaceHome: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				workspaceId: string;
-			};
-			meta: object;
-			output: SpaceHome;
 		}>;
 		usageHealth: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
