@@ -48,9 +48,20 @@ describe.each(["v3", "v4"] as const)(
       }
     });
 
-    it("refuse an urgency outside the closed two (no louder value: a deadline is answerBy)", async () => {
+    it("take the three severity tiers, loudest first (P9, plan b4e8769a, decision 7ee679af)", async () => {
+      const { AskSchema, ASK_URGENCIES } = await loadAskUnder(major);
+      expect([...ASK_URGENCIES]).toEqual(["now", "today", "whenever"]);
+      for (const urgency of ASK_URGENCIES) {
+        expect(
+          AskSchema.safeParse({ mode: "confirm", urgency }).success,
+          urgency
+        ).toBe(true);
+      }
+    });
+
+    it("refuse an urgency outside the closed three (a deadline is answerBy)", async () => {
       const { AskSchema } = await loadAskUnder(major);
-      for (const bad of ["asap", "now"]) {
+      for (const bad of ["asap", "critical", "NOW"]) {
         expect(
           AskSchema.safeParse({ mode: "confirm", urgency: bad }).success,
           bad
