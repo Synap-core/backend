@@ -30462,6 +30462,17 @@
             "description": "Deprecated alias: list → entity-profile, detail → entity-detail, dashboard → collection.",
             "name": "slot",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The project the host renders inside: a project's own look beats the space's there. Ignored when you cannot read the project."
+            },
+            "required": false,
+            "description": "The project the host renders inside: a project's own look beats the space's there. Ignored when you cannot read the project.",
+            "name": "projectId",
+            "in": "query"
           }
         ],
         "responses": {

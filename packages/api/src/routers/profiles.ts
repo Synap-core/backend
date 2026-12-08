@@ -41,8 +41,13 @@ import {
 import { ANCHOR_KINDS, type AnchorKind } from "@synap-core/types/surfaces";
 import {
   bindingLensFor,
+  bindingProjectFor,
   perObjectTargetOfSubjectKind,
 } from "../services/renderers/renderer-targets.js";
+import {
+  assertBindingProjectVisible,
+  readableBindingProject,
+} from "../services/profiles/renderer-binding-authz.js";
 import { ProposedKindFieldSchema } from "../services/profiles/proposed-kind-field.js";
 import type { RendererRef, ProfileRendererSource } from "@synap/database";
 import { TRPCError } from "@trpc/server";
@@ -65,7 +70,10 @@ import {
 } from "../services/profiles/renderer-slots.js";
 import { RendererRefSchema } from "../services/profiles/renderer-ref-schema.js";
 import { AccessContext } from "../access/context.js";
-import { rendererRefScopeViolation } from "../services/profiles/renderer-ref-scope.js";
+import {
+  bindingProjectOf,
+  rendererRefScopeViolation,
+} from "../services/profiles/renderer-ref-scope.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertProfileSchemaWrite } from "../utils/profile-schema-write-access.js";
@@ -1947,6 +1955,15 @@ export const profilesRouter = router({
          * `profileSlug` above passes an unresolved string straight through.
          */
         subjectId: z.string().optional(),
+        /**
+         * The project the host renders inside (0487), enabling the two
+         * `project` rungs: inside a project its choice beats the space's.
+         * Omitted = no project rungs, byte-identical to before. Honoured only
+         * when the caller can read the project (the `projects` VisibilityRule);
+         * a project they cannot see reads as no project context. A project's
+         * Home (`profileSlug` `project`) always resolves in that project.
+         */
+        projectId: z.string().uuid().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1986,6 +2003,10 @@ export const profilesRouter = router({
       const scope = {
         userId: ctx.userId ?? null,
         subjectId: input.subjectId ?? null,
+        projectId: await readableBindingProject(
+          AccessContext.from(ctx),
+          bindingProjectFor(profileSlug, input.subjectId, input.projectId)
+        ),
       };
 
       // ONE capability's page-set (`RENDERER_TARGETS.capability`): its own
@@ -2217,9 +2238,12 @@ export const profilesRouter = router({
           ref: RendererRefSchema.nullable(),
           // WHERE the binding is written: 'workspace' overlays this kind for this
           // workspace; 'pod' sets the profile-wide default across every workspace;
-          // 'user' is MY personal override, invisible to everyone else.
+          // 'user' is MY personal override, invisible to everyone else;
+          // 'project' is the project's choice (with `projectId`), read inside it.
           // Derived from RENDERER_SCOPES — never a hand-written copy.
           scope: z.enum(RENDERER_SCOPES).default("workspace"),
+          /** The project of a `scope: 'project'` binding (0487). */
+          projectId: z.string().uuid().optional(),
           /**
            * Bind for ONE object instead of the whole kind. A GOVERNED EXCEPTION:
            * the default is kind-level, and this reaches `renderer_bindings`
@@ -2260,6 +2284,18 @@ export const profilesRouter = router({
         subjectId: input.subjectId,
         userId: ctx.userId,
       });
+      // A project binding names a project the caller can SEE, before the gate
+      // (the Hub door runs the same check); who may edit it is asked at the
+      // write, as for the workspace scope.
+      const bindingProjectId = bindingProjectOf({
+        scope: input.scope,
+        profileSlug: input.profileSlug,
+        subjectId: input.subjectId,
+        projectId: input.projectId,
+      });
+      if (bindingProjectId) {
+        await assertBindingProjectVisible(ctx.userId, bindingProjectId);
+      }
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         agentUserId: ctx.agentUserId ?? undefined,
@@ -2280,6 +2316,8 @@ export const profilesRouter = router({
           // Only present when non-default, so an in-app proposal payload is
           // byte-identical to what it was before 0299.
           ...(input.surface ? { surface: input.surface } : {}),
+          // Only present for a project binding (0487), same reasoning.
+          ...(bindingProjectId ? { projectId: bindingProjectId } : {}),
           ref: input.ref,
         },
       });
@@ -2304,6 +2342,7 @@ export const profilesRouter = router({
         scope: input.scope,
         ...(input.subjectId ? { subjectId: input.subjectId } : {}),
         ...(input.surface ? { surface: input.surface } : {}),
+        ...(bindingProjectId ? { projectId: bindingProjectId } : {}),
       });
 
       logger.info(

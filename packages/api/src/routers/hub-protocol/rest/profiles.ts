@@ -348,7 +348,9 @@ export function registerProfilesRoutes(app: HubHono): void {
       slot?: "list" | "detail" | "dashboard";
       cellKey?: string;
       props?: Record<string, unknown>;
-      scope?: "workspace" | "pod";
+      scope?: "workspace" | "pod" | "project";
+      /** The project of a `scope: 'project'` binding (0487). */
+      projectId?: string;
       surface?: "app" | "mcp-app";
       reasoning?: string;
       agentUserId?: string;
@@ -391,6 +393,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         cellKey: body.cellKey,
         props: body.props,
         scope: body.scope,
+        ...(body.projectId ? { projectId: body.projectId } : {}),
         ...(body.surface ? { surface: body.surface } : {}),
         reasoning: body.reasoning,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
@@ -651,6 +654,13 @@ export function registerProfilesRoutes(app: HubHono): void {
         slot: LegacyRendererSlotSchema.optional().describe(
           "Deprecated alias: list → entity-profile, detail → entity-detail, dashboard → collection."
         ),
+        projectId: z
+          .string()
+          .uuid()
+          .optional()
+          .describe(
+            "The project the host renders inside: a project's own look beats the space's there. Ignored when you cannot read the project."
+          ),
       }),
     },
     responses: {
@@ -693,6 +703,9 @@ export function registerProfilesRoutes(app: HubHono): void {
     // One object's id — enables the `·object` rungs of `renderer_bindings`.
     // Absent = per-KIND resolution, unchanged.
     const subjectId = c.req.query("subjectId") || undefined;
+    // The project the host renders inside — enables the `project` rungs
+    // (0487). Absent = no project context, unchanged.
+    const projectId = c.req.query("projectId") || undefined;
     const profileSlug = c.req.param("slug");
 
     if (!userId || !workspaceId) {
@@ -742,6 +755,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         profileSlug,
         contentKind,
         subjectId,
+        projectId,
       });
       return c.json(result);
     } catch (err) {

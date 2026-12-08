@@ -4304,9 +4304,13 @@ export function toolDefinitions() {
           .enum(RENDERER_SCOPES)
           .optional()
           .describe(
-            "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you."
+            "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you; 'project' = inside one project (needs projectId), beats the space's."
           ),
         workspaceId: z.string().optional().describe("Workspace UUID."),
+        projectId: z
+          .string()
+          .optional()
+          .describe("Project UUID, for scope 'project'."),
         reasoning: z
           .string()
           .optional()

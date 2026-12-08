@@ -6293,14 +6293,20 @@
           "name": "scope",
           "type": "enum",
           "required": false,
-          "description": "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you.",
-          "enum": ["workspace", "pod", "user"]
+          "description": "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you; 'project' = inside one project (needs projectId), beats the space's.",
+          "enum": ["workspace", "pod", "user", "project"]
         },
         {
           "name": "workspaceId",
           "type": "string",
           "required": false,
           "description": "Workspace UUID."
+        },
+        {
+          "name": "projectId",
+          "type": "string",
+          "required": false,
+          "description": "Project UUID, for scope 'project'."
         },
         {
           "name": "reasoning",
@@ -6361,11 +6367,15 @@
             "type": "object"
           },
           "scope": {
-            "description": "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you.",
+            "description": "'workspace' (default, needs workspaceId); 'pod' = everywhere; 'user' = only you; 'project' = inside one project (needs projectId), beats the space's.",
             "type": "string",
-            "enum": ["workspace", "pod", "user"]
+            "enum": ["workspace", "pod", "user", "project"]
           },
           "workspaceId": { "description": "Workspace UUID.", "type": "string" },
+          "projectId": {
+            "description": "Project UUID, for scope 'project'.",
+            "type": "string"
+          },
           "reasoning": {
             "description": "Why you are making this write, in the person's words — shown to the human who reviews it. One line.",
             "type": "string"
