@@ -117,7 +117,7 @@ export function ToolSettingsForm({
     consent,
     folders: folderKeys(declaration),
     defaults: settingsToFormSpec(declaration).initial,
-    targets,
+    targets: targets ?? [],
     free: freeSpaceFor(rows, draft, targets, computerId),
     isDisabled,
     locale,
@@ -814,7 +814,6 @@ export const CONTROLS = {
   richtext: LongTextControl,
   secret: TextControl,
   size: SizeControl,
-  duration: DurationControl,
   app: AppControl,
   "computer-folder": ComputerFolderControl,
 } satisfies Record<FormFieldType, ComponentType<ControlProps>>;

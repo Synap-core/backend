@@ -91,7 +91,7 @@ export function inlinePictureSrc(value: unknown): string | null {
   if (typeof value !== "string" || value.length > INLINE_PICTURE_MAX)
     return null;
   const m = INLINE_PICTURE.exec(value);
-  return m && isInlineImage(m[1]) ? value : null;
+  return m ? value : null;
 }
 
 /** The element a mime may ever reach: one of three allowlists, or none. */

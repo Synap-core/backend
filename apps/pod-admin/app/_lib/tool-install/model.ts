@@ -213,7 +213,7 @@ export function sizeCeiling(field: FormField, free: FreeSpace): number | null {
   const declared =
     field.constraints?.max !== undefined ? field.constraints.max : null;
   const bound =
-    field.constraints?.boundBy === "freeSpace" && free.state === "known"
+    field.constraints?.boundBy === "never" && free.state === "known"
       ? free.freeBytes
       : null;
   const bytes =
@@ -261,7 +261,7 @@ function fieldDraft(field: FormField, value: unknown): DraftValue {
     case "tags":
     case "app":
       if (holdsMany(field))
-        return Array.isArray(value) ? value.map(String) : [];
+        return Array.isArray(value) ? value.map(String).join("\n") : "";
       return text;
     case "text":
     case "number":
