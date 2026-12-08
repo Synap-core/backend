@@ -1,0 +1,86 @@
+/**
+ * The console's frame policy: ONE response header, built here and nowhere
+ * else, that stops a stored page from sending the frame it runs in to an
+ * outside address (finding 24f75df1, report 5d5f083d gap G1).
+ *
+ * THE GAP. A stored HTML page runs in `<iframe sandbox="allow-scripts"
+ * srcdoc>` (`html-frame.tsx`, `module-frame.tsx`). The sandbox and the
+ * frame's own `<meta>` policy stop its requests, but not `location = url` or
+ * `<meta http-equiv="refresh">`: the frame leaves for that URL, and whatever
+ * the page read can ride in it. The host sees the frame's second `load` only
+ * after the request has left.
+ *
+ * THE POLICY. `frame-src 'none'` on the console's own responses. Every frame
+ * the console draws is a `srcdoc` document (inventory in
+ * `frame-csp.test.ts`): `about:srcdoc` is never fetched (HTML "navigate"),
+ * so the frame-src check, a check on a fetch (CSP3 §6.1.5.1, pre-request
+ * check), does not apply to it, and the frames keep working. A frame that
+ * navigates to a URL is a fetch of destination `iframe`, whose effective
+ * directive is `frame-src` (CSP3 §6.8.1): refused. Measured in Chromium, not
+ * inferred: the PR that added this file records the run.
+ *
+ * A srcdoc frame inherits a clone of its parent's policy container (HTML
+ * §7.1.7, "determine navigation params policy container", step 2), so this
+ * policy also holds INSIDE every frame. It adds nothing there: the frame's
+ * own policy (`buildCellFrameCsp`, `buildCellModuleFrameCsp`) already says
+ * `frame-src 'none'`, and this header names no other directive.
+ *
+ * NO `child-src`. With `frame-src` present, `child-src` no longer governs
+ * frames; it would only become the fallback of `worker-src` (CSP3 §6.8.3:
+ * frame-src → child-src → default-src; worker-src → child-src → script-src
+ * → default-src), restricting workers the console and its frames start
+ * today. It would add a risk and no protection.
+ *
+ * THE SWITCH. `POD_ADMIN_FRAME_CSP` (deploy/.env, read per request, so a
+ * restart of the console applies it; no rebuild):
+ *   report-only (default)  `Content-Security-Policy-Report-Only`: nothing is
+ *                          blocked; a page that tries to leave is reported in
+ *                          the reader's browser console.
+ *   enforce                `Content-Security-Policy`: the navigation is
+ *                          refused.
+ *   off                    no header (the state before this file).
+ * An unknown value falls back to the default, report-only.
+ *
+ * ROLLBACK, one switch: `synap config set POD_ADMIN_FRAME_CSP off`, then
+ * restart the pod-admin container. Enforcement is opt-in the same way, with
+ * `enforce`.
+ *
+ * Not covered: published pages (rendered by the consuming site, report gap
+ * G3), and pages excluded from the proxy matcher (`/login`, `/setup`, ...),
+ * which draw no stored page.
+ */
+
+export const FRAME_CSP_ENV = "POD_ADMIN_FRAME_CSP" as const;
+
+export const FRAME_CSP_MODES = ["report-only", "enforce", "off"] as const;
+export type FrameCspMode = (typeof FRAME_CSP_MODES)[number];
+
+export const FRAME_CSP_DEFAULT_MODE: FrameCspMode = "report-only";
+
+/** The policy text: every source a child frame of the console may load. */
+export const FRAME_CSP_POLICY = "frame-src 'none'";
+
+/** The env value, read into a mode; empty or unknown is the default. */
+export function frameCspMode(raw: string | undefined | null): FrameCspMode {
+  const value = (raw ?? "").trim().toLowerCase();
+  return (FRAME_CSP_MODES as readonly string[]).includes(value)
+    ? (value as FrameCspMode)
+    : FRAME_CSP_DEFAULT_MODE;
+}
+
+/** The header to set for a mode, or null when the policy is off. */
+export function frameCspHeader(
+  mode: FrameCspMode
+): { name: string; value: string } | null {
+  switch (mode) {
+    case "off":
+      return null;
+    case "enforce":
+      return { name: "Content-Security-Policy", value: FRAME_CSP_POLICY };
+    case "report-only":
+      return {
+        name: "Content-Security-Policy-Report-Only",
+        value: FRAME_CSP_POLICY,
+      };
+  }
+}

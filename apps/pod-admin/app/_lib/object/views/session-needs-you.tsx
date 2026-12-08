@@ -96,6 +96,7 @@ import { objectViewsT } from "./copy";
 import { owedActOf, openRoomQuestion, type OwedAct } from "./owed-act";
 import type { SessionMove, SessionMoveKey } from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
+import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
   runSweep,
   sweepPlan,
@@ -158,7 +159,8 @@ export function criterionGradeSignals(
 function useSessionSignals(sessionId: string) {
   return trpc.signals.list.useQuery(
     { lens: "needs-you", sessionId, limit: NEEDS_YOU_LIMIT },
-    { staleTime: 15_000, refetchInterval: 60_000, retry: false }
+    // Live through `useAttentionLive` in the console; the poll is the fallback.
+    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS, retry: false }
   );
 }
 

@@ -2651,7 +2651,52 @@ export async function applyTrackParams(
   if (!updated) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
   }
+  await retireTrackParamSlots(track.id, Object.keys(set), userId);
   return { status: "updated", track: updated };
+}
+
+/**
+ * A goal param answered on the goal retires the owed slot its open sessions
+ * still ask it with (`param_supplied`, decision a93a7086 Q4, finding
+ * 08c8dd19): the value lives on the goal now, so the card is moot. Through
+ * the locked slot write (`updateExpectedOutputsLocked`), which owes each
+ * slot's transition. Matched by param name, the only source a slot carries:
+ * a followed playbook's param slot with the SAME name on that session retires
+ * too, and the value is not copied into the session's own `metadata.params`.
+ */
+async function retireTrackParamSlots(
+  trackId: string,
+  names: string[],
+  userId: string
+): Promise<void> {
+  if (names.length === 0) return;
+  const db = await getDb();
+  const open = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.trackId, trackId),
+        inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])
+      )
+    );
+  if (open.length === 0) return;
+  const [{ retireSuppliedParamSlots }, { updateExpectedOutputsLocked }] =
+    await Promise.all([
+      import("../focus-sessions/param-slots.js"),
+      import("../focus-sessions/delegate-output.js"),
+    ]);
+  const now = new Date();
+  for (const { id } of open) {
+    await updateExpectedOutputsLocked(
+      id,
+      (current) => retireSuppliedParamSlots(current, names, now),
+      {
+        actor: workUnitActorOf(userId),
+        reason: "The value it asked for was given on the goal.",
+      }
+    );
+  }
 }
 
 // ── direction + KPI (0302) ──────────────────────────────────────────────────

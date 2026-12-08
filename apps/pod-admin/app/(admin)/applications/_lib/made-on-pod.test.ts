@@ -8,8 +8,10 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  OFFER_CAP,
   madeOnPodModel,
   recordStatus,
+  shownOffers,
   type MadeOnPodWire,
 } from "./made-on-pod";
 
@@ -32,15 +34,23 @@ const WIRE: MadeOnPodWire = {
           { kind: "deal", scope: "pod" },
           { kind: "company", scope: "space" },
         ],
+        mine: false,
       },
     ],
   },
   sites: {
     status: "ok",
     rows: [
-      { siteId: "s1", projectId: PROJ, name: "Portfolio", state: "draft" },
+      {
+        siteId: "s1",
+        projectId: PROJ,
+        name: "Portfolio",
+        state: "draft",
+        mine: true,
+      },
     ],
   },
+  claimable: { status: "ok", rows: [] },
 };
 
 describe("madeOnPodModel", () => {
@@ -87,6 +97,7 @@ describe("madeOnPodModel", () => {
     const none = madeOnPodModel({
       records: { status: "error" },
       sites: { status: "error" },
+      claimable: { status: "error" },
     });
     expect(none.allFailed).toBe(true);
     expect(none.cards).toEqual([]);
@@ -96,8 +107,84 @@ describe("madeOnPodModel", () => {
     const m = madeOnPodModel({
       records: { status: "ok", rows: [] },
       sites: { status: "ok", rows: [] },
+      claimable: { status: "ok", rows: [] },
     });
     expect(m.cards).toEqual([]);
     expect(m.failed).toEqual([]);
+    expect(m.offers).toEqual([]);
+    expect(m.offersFailed).toBe(false);
+  });
+});
+
+/**
+ * The founder's pod on 8 Dec 2026: nothing recorded yet, his own apps are
+ * connections he signed in to. They arrive as OFFERS (each with the record the
+ * pod decided), never as made cards; the member page draws only what the
+ * reader made.
+ */
+describe("made by you, and the offers to record", () => {
+  const offer = (name: string, host: string) => ({
+    publicId: `app_${host}`,
+    name,
+    address: `https://${host}`,
+    via: "pod-app" as const,
+    record: {
+      profileSlug: "app",
+      title: name,
+      properties: { appType: "private-app", address: `https://${host}` },
+    },
+  });
+  const FOUNDER: MadeOnPodWire = {
+    records: { status: "ok", rows: [] },
+    sites: { status: "ok", rows: [] },
+    claimable: {
+      status: "ok",
+      rows: [
+        offer("Content Studio", "content-studio.synap.live"),
+        offer("Synap AI Chat", "chat.synap.live"),
+        offer("CRM", "crm.synap.live"),
+      ],
+    },
+  };
+
+  it("an unrecorded app the person connected is an offer, never a made card", () => {
+    const m = madeOnPodModel(FOUNDER);
+    expect(m.cards).toEqual([]);
+    expect(m.offers.map((o) => o.name)).toEqual([
+      "Content Studio",
+      "Synap AI Chat",
+      "CRM",
+    ]);
+    // The click writes what the pod decided, untouched.
+    expect(m.offers[0]!.record).toEqual(
+      FOUNDER.claimable.status === "ok"
+        ? FOUNDER.claimable.rows[0]!.record
+        : null
+    );
+  });
+
+  it("a failed offers read is said, never shown as nothing to record", () => {
+    const m = madeOnPodModel({ ...FOUNDER, claimable: { status: "error" } });
+    expect(m.offersFailed).toBe(true);
+    expect(m.offers).toEqual([]);
+    // The made cards are not failed by it.
+    expect(m.failed).toEqual([]);
+  });
+
+  it("the member page draws only what the reader made", () => {
+    const all = madeOnPodModel(WIRE);
+    const mine = madeOnPodModel(WIRE, { onlyMine: true });
+    expect(all.cards.map((c) => c.key)).toEqual([`record:${REC}`, "site:s1"]);
+    expect(mine.cards.map((c) => c.key)).toEqual(["site:s1"]);
+    expect(mine.cards[0]!.mine).toBe(true);
+  });
+});
+
+describe("shownOffers", () => {
+  it("draws at most OFFER_CAP offers until Show all", () => {
+    const six = ["a", "b", "c", "d", "e", "f"];
+    expect(OFFER_CAP).toBe(3);
+    expect(shownOffers(six, false)).toEqual(["a", "b", "c"]);
+    expect(shownOffers(six, true)).toHaveLength(6);
   });
 });

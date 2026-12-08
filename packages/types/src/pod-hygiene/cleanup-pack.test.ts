@@ -292,7 +292,7 @@ describe("describeCleanupAction (moved from api, same output)", () => {
       "Retire 12 unused kinds"
     );
     expect(describeCleanupAction("withdraw_ask", 3)).toBe(
-      "Withdraw 3 asks left on ended sessions"
+      "Withdraw 3 asks left on ended or idle sessions"
     );
     expect(describeCleanupAction("archive_automation", 1)).toBe(
       "Archive 1 automation that never ran"
@@ -358,9 +358,9 @@ describe("cleanupItemReason", () => {
     expect(cleanupItemReason(bare, NOW)).toBe("Created 64 days ago");
   });
 
-  it("ask: when its session ended and since when it is owed", () => {
+  it("ask: how long its session (ended or idle) has been quiet, and since when it is owed", () => {
     expect(cleanupItemReason(askItem("s1", "brief"), NOW)).toBe(
-      "Its session ended 12 days ago · owed since 3 Aug"
+      "No activity on its session for 12 days · owed since 3 Aug"
     );
   });
 
@@ -388,13 +388,20 @@ describe("cleanupItemReason", () => {
         UNDO
       );
     }
-    // No v2 action has a user-reachable inverse door (FD5); a v3 row flips
-    // with the handler that ships its undo (merge_entities, merge_playbooks,
-    // add_link: pod health W2 lane B).
-    const undoable = new Set(["merge_entities", "merge_playbooks", "add_link"]);
-    expect(Object.values(CLEANUP_ACTION_REVERSIBLE)).toEqual(
-      CLEANUP_PACK_ACTIONS.map((a) => undoable.has(a))
-    );
+    // A row is true only once its handler ships its undo (FD5; v3 rows flip
+    // with the handler that ships their `revert`: lanes B and C of pod
+    // health W2).
+    const UNDO_SHIPPED = [
+      "merge_entities",
+      "merge_playbooks",
+      "add_link",
+      "propose_reaction",
+      "retire_agent",
+      "widen_auto_approve",
+    ];
+    expect(
+      CLEANUP_PACK_ACTIONS.filter((a) => CLEANUP_ACTION_REVERSIBLE[a]).sort()
+    ).toEqual([...UNDO_SHIPPED].sort());
   });
 });
 
@@ -622,19 +629,16 @@ describe("cleanup pack v3", () => {
     for (const action of CLEANUP_PACK_ACTIONS) {
       expect(KEEP_DAYS[CLEANUP_ACTION_SUBJECT_KIND[action]]).toBeGreaterThan(0);
     }
+    // Lanes B and C of pod health W2 ship every v3 action's undo.
     for (const action of [
       "merge_entities",
       "merge_playbooks",
       "add_link",
-    ] as const) {
-      expect(CLEANUP_ACTION_REVERSIBLE[action]).toBe(true);
-    }
-    for (const action of [
       "retire_agent",
       "widen_auto_approve",
       "propose_reaction",
     ] as const) {
-      expect(CLEANUP_ACTION_REVERSIBLE[action]).toBe(false);
+      expect(CLEANUP_ACTION_REVERSIBLE[action]).toBe(true);
     }
   });
 

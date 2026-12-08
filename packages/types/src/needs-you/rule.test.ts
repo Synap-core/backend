@@ -505,13 +505,21 @@ describe("proposals: a message to send outside the pod is a commitment", () => {
     ).toBe("changes_to_review");
   });
 
-  it("a message the pod HOLDS is not the headline; the person's own Later holds", () => {
+  it("a message the pod HOLDS is not the headline", () => {
     expect(classifyPendingProposal({ ...send, held: true }, NOW)).toBe(
       "changes_to_review"
     );
+  });
+
+  it("Later never parks a message to send outside (report bf70fc); another type's Later holds", () => {
+    const later = new Date(NOW + DAY).toISOString();
+    expect(classifyPendingProposal({ ...send, snoozedUntil: later }, NOW)).toBe(
+      "needs_you"
+    );
+    // The discriminating input: the same Later on another type parks it.
     expect(
       classifyPendingProposal(
-        { ...send, snoozedUntil: new Date(NOW + DAY).toISOString() },
+        { ...send, proposalType: "update", snoozedUntil: later },
         NOW
       )
     ).toBe("review_later");

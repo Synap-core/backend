@@ -57,8 +57,22 @@ import { getBoss } from "@synap/events";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
+
+/**
+ * The join rows of the automations COMPOSED into a playbook's runs (they also
+ * fire on its sessions' events): every row but a `starter`. A starter only
+ * STARTS the playbook (its own flow runs it); widening it to the run's events
+ * would let it fire, and start the playbook again, from inside a run.
+ */
+export function composedIntoPlaybookWhere(playbookId: string) {
+  return and(
+    eq(playbookAutomations.playbookId, playbookId),
+    drizzleSql`${playbookAutomations.role} is distinct from ${STARTER_AUTOMATION_ROLE}`
+  );
+}
 
 const MAX_CHAIN_DEPTH = 3;
 
@@ -1490,7 +1504,7 @@ export async function handleAutomationTriggerMatch(job: {
         const joinRows = await db
           .select({ automationId: playbookAutomations.automationId })
           .from(playbookAutomations)
-          .where(eq(playbookAutomations.playbookId, playbookId));
+          .where(composedIntoPlaybookWhere(playbookId));
 
         const playbookAutoIds = Array.from(
           new Set(joinRows.map((r) => r.automationId))

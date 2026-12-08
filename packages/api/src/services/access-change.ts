@@ -211,6 +211,86 @@ function levelsOfReading(r: AccessReading): Record<AccessAreaId, AreaLevel> {
   return out;
 }
 
+/**
+ * The governance check of an agent's limit change, the same as
+ * `agentUsers.update` (`agent.updateCapabilities`, ADMIN_ACTIONS: capabilities
+ * are security-sensitive). null = the actor may write it now; a proposal =
+ * nothing changes until it is approved. Refused: FORBIDDEN.
+ */
+async function agentLimitGate(
+  actorId: string,
+  agentUserId: string,
+  capabilities: readonly string[]
+): Promise<{ proposalId: string | null } | null> {
+  assertAgentCapabilities(capabilities);
+  const perm = await checkPermissionOrPropose({
+    userId: actorId,
+    workspaceId: null,
+    subjectType: "agent",
+    action: "updateCapabilities",
+    data: { agentUserId, capabilities: [...capabilities] },
+  });
+  if ("denied" in perm)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: perm.reason ?? "Denied",
+    });
+  return perm.granted ? null : { proposalId: perm.proposalId ?? null };
+}
+
+/**
+ * Widen an agent's limit (`users.agent_metadata.capabilities`, the governance
+ * gate's rung 1) by these permissions, never narrowing it: an approved access
+ * request widens this second gate as well as the key's grant (ticket 3b7d2b,
+ * founder 7 Dec 2026: "an approval never changes nothing"). A full limit
+ * (`*`) is left as it is. Through the same check and writer as the agent
+ * editor (`agentLimitGate`, `applyAgentCapabilities`). `regrantKeys: false`
+ * stores the limit only (a computer's, whose keys bound the agents it hosts).
+ */
+export async function widenAgentLimit(args: {
+  agentUserId: string;
+  permissions: readonly string[];
+  actorId: string;
+  regrantKeys?: boolean;
+}): Promise<{
+  status: "applied" | "unchanged" | "proposed";
+  proposalId: string | null;
+}> {
+  const [agent] = await db
+    .select({ agentMetadata: users.agentMetadata, userType: users.userType })
+    .from(users)
+    .where(eq(users.id, args.agentUserId))
+    .limit(1);
+  if (!agent || agent.userType !== "agent")
+    return { status: "unchanged", proposalId: null };
+  const caps =
+    ((agent.agentMetadata ?? {}) as { capabilities?: string[] }).capabilities ??
+    null;
+  const draft = agentCapabilitiesToDraft(caps);
+  if (draft.permissions.includes("*"))
+    return { status: "unchanged", proposalId: null };
+  const nextCaps = draftToAgentCapabilities({
+    permissions: [...draft.permissions, ...args.permissions],
+  });
+  const same =
+    JSON.stringify([...(caps ?? [])].sort()) ===
+    JSON.stringify([...nextCaps].sort());
+  if (same) return { status: "unchanged", proposalId: null };
+  const proposed = await agentLimitGate(
+    args.actorId,
+    args.agentUserId,
+    nextCaps
+  );
+  if (proposed) return { status: "proposed", proposalId: proposed.proposalId };
+  await applyAgentCapabilities({
+    agentUserId: args.agentUserId,
+    capabilities: nextCaps,
+    actorId: args.actorId,
+    regrantKeys: args.regrantKeys,
+  });
+  return { status: "applied", proposalId: null };
+}
+
 export async function changeHolderAccess(args: {
   ref: AccessHolderRef;
   change: AccessChangeInput;
@@ -294,25 +374,15 @@ export async function changeHolderAccess(args: {
         JSON.stringify([...(caps ?? [])].sort()) !==
         JSON.stringify([...nextCaps].sort());
       if (capsChanged) {
-        assertAgentCapabilities(nextCaps);
-        // The same governance check as `agentUsers.update`: capabilities are
-        // security-sensitive (`agent.updateCapabilities`, ADMIN_ACTIONS).
-        const perm = await checkPermissionOrPropose({
-          userId: actorId,
-          workspaceId: null,
-          subjectType: "agent",
-          action: "updateCapabilities",
-          data: { agentUserId: target.agent.id, capabilities: nextCaps },
-        });
-        if ("denied" in perm)
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: perm.reason ?? "Denied",
-          });
-        if (!perm.granted)
+        const proposed = await agentLimitGate(
+          actorId,
+          target.agent.id,
+          nextCaps
+        );
+        if (proposed)
           return {
             status: "proposed",
-            proposalId: perm.proposalId ?? null,
+            proposalId: proposed.proposalId,
             described: describeAccessChange(
               before,
               { ...before, ...change.levels },

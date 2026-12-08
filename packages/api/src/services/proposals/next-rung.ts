@@ -70,7 +70,10 @@ import {
   assertProposalVisibleTo,
   visibleProposalIds,
 } from "../../utils/proposal-visibility.js";
-import { applyGovConfigChange } from "./gov-config.js";
+import {
+  applyGovConfigChange,
+  type CleanupPackRuleLineage,
+} from "./gov-config.js";
 import { notifyProposalCreatedOrdered } from "../../notifications/notify-proposal-created-ordered.js";
 
 /** A batch read is per card on one screen, never a scan. */
@@ -369,6 +372,71 @@ function draftOfRow(r: {
 
 type EarnedEvidence = { streak: EarnedStreak; paused: NextRungPaused | null };
 
+/** `proposalEventKey` in SQL: a receipt's dotted type, a pending row's bare verb. */
+const proposalEventKeySql = () =>
+  drizzleSql<string>`case when left(${proposals.proposalType}, length(${proposals.targetType}) + 1) = ${proposals.targetType} || '.' then ${proposals.proposalType} else ${proposals.targetType} || '.' || ${proposals.proposalType} end`;
+/**
+ * The kind the GATE saw (`gateProfileSlug`): a receipt — a reverted one too —
+ * spreads it flat; a reviewed row nests it in the request envelope.
+ */
+const gateProfileSlugSql = () =>
+  drizzleSql<
+    string | null
+  >`nullif(case when ${proposals.data} ? '_autoApprove' then ${proposals.data}->>'profileSlug' else ${proposals.data}->'data'->>'profileSlug' end, '')`;
+const decidedAtSql = () =>
+  drizzleSql`coalesce(${proposals.reviewedAt}, ${proposals.updatedAt}, ${proposals.createdAt})`;
+
+/**
+ * The decisions on ONE grant key (agent × space × exact action × the kind the
+ * gate saw — what the draft would grant), decided since `since`, newest
+ * first, at most `limit`. Only rows that COUNT or BREAK in `earnedStreak`
+ * (approved, rejected, reverted, or undone and re-proposed), as
+ * {@link readEarnedEvidence} reads them. A failed read throws.
+ */
+export async function readGrantKeyDecisions(
+  draft: RuleGrantDraft,
+  since: Date,
+  limit: number
+): Promise<StreakDecision[]> {
+  if (!draft.agentUserId) return [];
+  const eventKey = proposalEventKeySql();
+  const profileSlug = gateProfileSlugSql();
+  const decidedAt = decidedAtSql();
+  const workspaceId =
+    draft.scopeKind === "workspace" ? (draft.workspaceId ?? null) : null;
+  return db
+    .select({
+      status: proposals.status,
+      // Only the keys earnedStreak reads (revertedAt, dispositions), never the
+      // whole payload (rules/read-performance).
+      data: drizzleSql<unknown>`jsonb_build_object('revertedAt', ${proposals.data}->'revertedAt', 'dispositions', ${proposals.data}->'dispositions')`,
+      revisionHistory: proposals.revisionHistory,
+      createdAt: proposals.createdAt,
+      reviewedAt: proposals.reviewedAt,
+      reviewedBy: proposals.reviewedBy,
+    })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.agentUserId, draft.agentUserId),
+        workspaceId
+          ? eq(proposals.workspaceId, workspaceId)
+          : isNull(proposals.workspaceId),
+        drizzleSql`${eventKey} = ${draft.targetPattern}`,
+        draft.targetProfile
+          ? drizzleSql`${profileSlug} = ${draft.targetProfile}`
+          : drizzleSql`${profileSlug} is null`,
+        drizzleSql`${decidedAt} >= ${since.toISOString()}::timestamptz`,
+        or(
+          inArray(proposals.status, ["approved", "rejected", "reverted"]),
+          drizzleSql`${proposals.data} ? 'revertedAt'`
+        )
+      )
+    )
+    .orderBy(drizzleSql`${decidedAt} desc`)
+    .limit(limit);
+}
+
 /**
  * The streak and the pause for each drafted grant, in TWO queries whatever the
  * batch: the newest {@link STREAK_LOOKBACK} decisions per grant key (agent ×
@@ -393,14 +461,9 @@ async function readEarnedEvidence(
   ];
   if (agentIds.length === 0) return new Map();
   try {
-    // `proposalEventKey`: a receipt's dotted type, a pending row's bare verb.
-    const eventKey = drizzleSql<string>`case when left(${proposals.proposalType}, length(${proposals.targetType}) + 1) = ${proposals.targetType} || '.' then ${proposals.proposalType} else ${proposals.targetType} || '.' || ${proposals.proposalType} end`;
-    // The kind the GATE saw (`gateProfileSlug`): a receipt — a reverted one
-    // too — spreads it flat; a reviewed row nests it in the request envelope.
-    const profileSlug = drizzleSql<
-      string | null
-    >`nullif(case when ${proposals.data} ? '_autoApprove' then ${proposals.data}->>'profileSlug' else ${proposals.data}->'data'->>'profileSlug' end, '')`;
-    const decidedAt = drizzleSql`coalesce(${proposals.reviewedAt}, ${proposals.updatedAt}, ${proposals.createdAt})`;
+    const eventKey = proposalEventKeySql();
+    const profileSlug = gateProfileSlugSql();
+    const decidedAt = decidedAtSql();
     const ranked = db
       .select({
         agentUserId: proposals.agentUserId,
@@ -560,7 +623,7 @@ export async function readAlwaysApproved(params: {
 }
 
 /** The identity of a drafted rule — what "already covered" compares. */
-function ruleKey(rule: RuleGrantDraft): string {
+export function ruleKey(rule: RuleGrantDraft): string {
   return [
     rule.agentUserId ?? "",
     rule.scopeKind,
@@ -575,7 +638,7 @@ function ruleKey(rule: RuleGrantDraft): string {
  * would — ONE query for the whole batch (the drafts' agents), matched in
  * memory by {@link ruleKey}. Returns draft key → covering rule id.
  */
-async function findCoveringRules(
+export async function findCoveringRules(
   drafts: readonly RuleGrantDraft[]
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
@@ -736,12 +799,15 @@ export type RuleGrantResult =
  * now through `applyGovConfigChange`; otherwise a pending `settings.update` is
  * filed for the agent's OWNER, applied by that same write on approval.
  * `fromProposalId` is the card it was asked from (lineage), `null` when none.
+ * `fromCleanupPack`: the cleanup pack item that asked for it (`mayGrant`
+ * false only), stored on the request the rule will name as its source.
  */
 export async function fileRuleGrant(params: {
   userId: string;
   rule: RuleGrantDraft;
   mayGrant: boolean;
   fromProposalId: string | null;
+  fromCleanupPack?: CleanupPackRuleLineage;
 }): Promise<RuleGrantResult> {
   const { rule } = params;
   const covering = (await findCoveringRules([rule])).get(ruleKey(rule));
@@ -807,6 +873,9 @@ export async function fileRuleGrant(params: {
       ...spec,
       ...(params.fromProposalId
         ? { nextRungFromProposalId: params.fromProposalId }
+        : {}),
+      ...(params.fromCleanupPack
+        ? { fromCleanupPack: params.fromCleanupPack }
         : {}),
     } as Record<string, unknown>,
     createdBy: params.userId,

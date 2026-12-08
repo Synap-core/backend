@@ -19,8 +19,9 @@
  *   not offer; the second belongs to the automation-health warden). Packs
  *   already filed as v1 still READ, flagged `legacy`.
  * v2, W-B4 (supervision plan, 2026-10-26): two more actions, same schema.
- *   `withdraw_ask` — an ask a session left owed by the person after it ended;
- *   one item per ask (`slot.key`), routed to its session. `archive_automation`
+ *   `withdraw_ask` — an ask a session left owed by the person after it ended
+ *   (or, from 2026-12-08, went stale); one item per ask (`slot.key`), routed
+ *   to its session. `archive_automation`
  *   — the automation-health warden folded in: an enabled, producer-backed
  *   automation that never ran, archived (soft) instead of paused.
  * v3 (`data.schema === 3`, pod health W2, 2026-12-06): six more actions, each
@@ -103,10 +104,23 @@ const LEGACY_ACTION_SUBJECT_KIND = {
   string
 >;
 
-/** Total items in one pack — what a phone can review. */
+/**
+ * Items a pack asks the person to judge one by one — what a phone can review.
+ * Every action counts against it but `withdraw_ask` (`MAX_ASKS_PER_PACK`).
+ */
 export const MAX_ITEMS_PER_PACK = 30;
 /** Per action group. The rest is counted in `truncated`, never dropped silently. */
 export const MAX_ITEMS_PER_ACTION = 15;
+/**
+ * `withdraw_ask` items in one pack, outside `MAX_ITEMS_PER_PACK`: one approval
+ * retires a backlog of moot questions (founder decision a93a7086, Q8). Asks are
+ * not judged one by one the way a merge or a retired kind is: each is a
+ * question nobody is waiting on any more, they read as ONE group ("Withdraw 80
+ * asks…") the person may still leave items out of, a withdrawn ask is kept as
+ * "Withdrawn" (never deleted), and each is checked again at approval. 100 =
+ * the most candidates one agent filing may name (`MAX_PROPOSE_CANDIDATES`).
+ */
+export const MAX_ASKS_PER_PACK = 100;
 /** "Leave out" is a remembered keep for this many days, by subject kind (FD3). */
 export const KEEP_DAYS = {
   kind: 90,
@@ -147,9 +161,12 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   merge_playbooks: true,
   // `relations.delete` of exactly the relation the item created.
   add_link: true,
-  retire_agent: false,
-  widen_auto_approve: false,
-  propose_reaction: false,
+  // Undo: resume the agent (`agentUsers.setPaused`).
+  retire_agent: true,
+  // Undo: withdraw the rule request it filed, or revoke the rule it led to.
+  widen_auto_approve: true,
+  // Undo: re-link with the reactions the link had before.
+  propose_reaction: true,
 };
 
 // ── v3: params, origin, analysis ─────────────────────────────────────────────
@@ -178,7 +195,10 @@ export interface CleanupActionParams {
   add_link: { relationType: string; targetId: string; targetName: string };
   retire_agent: Record<string, never>;
   widen_auto_approve: { rule: CleanupWidenRule };
-  /** A reaction declared on the pair `profileRelationId` (`profile_relations`). */
+  /**
+   * A reaction declared on the pair `profileRelationId` (`profile_relations`,
+   * whose key is the triple): `<sourceKindId>><targetKindId>><relationDefId>`.
+   */
   propose_reaction: {
     profileRelationId: string;
     reaction: RelationReactionDeclaration;
@@ -372,7 +392,7 @@ const ACTION_PHRASE: Record<
   withdraw_ask: {
     verb: "withdraw",
     noun: "ask",
-    qualify: (n) => `${n} left on ended sessions`,
+    qualify: (n) => `${n} left on ended or idle sessions`,
   },
   archive_automation: {
     verb: "archive",
@@ -518,7 +538,9 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
     case "retire_agent":
       return idleLine(evidence, now);
     case "withdraw_ask": {
-      return `Its session ended ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} ago · owed since ${shortDate(evidence.createdAt, now)}`;
+      // Its session ended, or the reaper marked it idle: either way the
+      // evidence is when it was last active.
+      return `No activity on its session for ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} · owed since ${shortDate(evidence.createdAt, now)}`;
     }
     case "archive_automation": {
       return `Never ran · created ${daysPhrase(wholeDaysBetween(evidence.createdAt, now))} ago`;

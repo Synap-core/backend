@@ -13,7 +13,10 @@
  *     total, being-worked (live things with open work), needs-you from
  *     the grouped needs-you read, and the headline by the first reason that
  *     holds (needs_you → being_worked → stuck → recent);
- *   - a failed sub-read is null, never 0; an unknown produced slug is left out.
+ *   - a failed sub-read is null, never 0; an unknown produced slug is left out;
+ *   - MADE (D4): a declared kind with NO lifecycle (`intent.produces`, or an
+ *     output kind of the space's own live playbooks) is counted under `made`:
+ *     created in the space within 14 days, newest creation; one grouped read.
  *  moving
  *   - things with open work (subject session, in-flight worker target,
  *     scheduled prep), visible to the caller, the work under each with its
@@ -24,7 +27,7 @@
  * proves it equals `signals.count` per scope — this pins that the home asks
  * it ONCE, for every space and kind on the page).
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -843,6 +846,179 @@ describe("lifecycle.home — pod-wide things (homes X1, review #5)", () => {
   });
 });
 
+describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
+  const SOIREE = randomUUID();
+  const VENUE = randomUUID();
+  const HOST = randomUUID();
+  const made: string[] = [];
+  async function thing(
+    ws: string | null,
+    profileId: string,
+    type: string,
+    createdDaysAgo: number,
+    deleted = false
+  ): Promise<string> {
+    const id = randomUUID();
+    const createdAt = daysAgo(createdDaysAgo);
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, profile_id, title, properties, created_at, deleted_at)
+       values ($1,$2,$3,$4,$5,'x','{}'::jsonb,$6,$7)`,
+      [id, USER, ws, type, profileId, createdAt, deleted ? createdAt : null]
+    );
+    made.push(id);
+    return createdAt;
+  }
+  async function playbook(
+    ws: string | null,
+    o: { outputs?: string[]; stageOutputs?: string[]; status?: string }
+  ): Promise<void> {
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, expected_outputs, stages, status, created_at, updated_at)
+       values (gen_random_uuid(),$1,$2,'P','g',$3::jsonb,$4::jsonb,$5,now(),now())`,
+      [
+        ws,
+        USER,
+        JSON.stringify((o.outputs ?? []).map((kind) => ({ key: kind, kind }))),
+        JSON.stringify([
+          { key: "s1", name: "Do" },
+          {
+            key: "s2",
+            name: "Make",
+            expectedOutputs: (o.stageOutputs ?? []).map((kind) => ({
+              key: kind,
+              kind,
+            })),
+          },
+        ]),
+        o.status ?? "active",
+      ]
+    );
+  }
+  const collector = (name: string) =>
+    space(name, {
+      settings: {
+        intent: {
+          label: "Evenings",
+          produces: ["soiree", "host"],
+          source: "template",
+        },
+      },
+    });
+  let BORDEAUX = "";
+  let newest = "";
+
+  beforeAll(async () => {
+    // soiree + venue: kinds with NO lifecycle; host: a role with none.
+    await q(
+      `insert into profiles (id, slug, display_name, plural, profile_kind, entity_scope, is_active) values
+         ($1,'soiree','Soirée','Soirées','kind','workspace',true),
+         ($2,'venue','Venue','Venues','kind','workspace',true),
+         ($3,'host','Host','Hosts','role','workspace',true)`,
+      [SOIREE, VENUE, HOST]
+    );
+    BORDEAUX = await collector("Bordeaux");
+    // Its playbook declares a kind WITH a lifecycle (deal), one without
+    // (venue, on a stage) and an artifact word that is no kind (document).
+    await playbook(BORDEAUX, {
+      outputs: ["deal"],
+      stageOutputs: ["venue", "document"],
+    });
+    // Declarations that say nothing about Bordeaux: an archived playbook of
+    // its own, and a pod-wide one — both naming `person` (no lifecycle).
+    await playbook(BORDEAUX, { stageOutputs: ["person"], status: "archived" });
+    await playbook(null, { outputs: ["person"] });
+    await thing(BORDEAUX, PERSON, "person", 1);
+
+    newest = await thing(BORDEAUX, SOIREE, "soiree", 1);
+    await thing(BORDEAUX, SOIREE, "soiree", 3);
+    await thing(BORDEAUX, SOIREE, "soiree", 20); // outside the 14 days
+    await thing(BORDEAUX, SOIREE, "soiree", 0, true); // deleted
+    await thing(MISC, SOIREE, "soiree", 0); // made in another space
+  });
+
+  it("counts a declared kind with no lifecycle as MADE in the last 14 days; a kind with one stays a pipeline", async () => {
+    const home = await caller().home();
+    const bordeaux = home.spaces.find((s) => s.workspaceId === BORDEAUX)!;
+    // No pipeline: neither the no-lifecycle kinds nor the playbook's `deal`
+    // (a kind with a lifecycle keeps today's rule: only `produces` pipes it).
+    expect(bordeaux.produces).toEqual([]);
+    expect(bordeaux.kind).toBe("library");
+    // intent.produces first, then the playbook's kinds; the role, the
+    // lifecycle kind, the artifact word, the archived and the pod-wide
+    // playbooks' `person` are not made here.
+    expect(bordeaux.made).toEqual([
+      {
+        profileSlug: "soiree",
+        label: "Soirée",
+        plural: "Soirées",
+        count: 2,
+        windowDays: 14,
+        latestAt: newest,
+      },
+      {
+        profileSlug: "venue",
+        label: "Venue",
+        plural: "Venues",
+        count: 0,
+        windowDays: 14,
+        latestAt: null,
+      },
+    ]);
+    // A space that declares no such kind carries no `made` at all.
+    for (const ws of [DEV, MISC, LIB]) {
+      const s = home.spaces.find((x) => x.workspaceId === ws)!;
+      expect("made" in s).toBe(false);
+    }
+  });
+
+  it("ONE grouped read for every space: a second collector adds only its pipeline attempt", async () => {
+    const homeReads = async () => {
+      const spy = vi.spyOn(h.client!, "query");
+      try {
+        spy.mockClear();
+        h.lifecycleReads = 0;
+        await caller().home();
+        return spy.mock.calls.length + h.lifecycleReads;
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const one = await homeReads();
+    const second = await collector("Bordeaux two");
+    try {
+      await playbook(second, { stageOutputs: ["venue"] });
+      await thing(second, SOIREE, "soiree", 2);
+      const two = await homeReads();
+      // The extra reads are the lifecycle declaration reads of its two
+      // produced slugs (`soiree`, `host`: the pipeline attempt every produced
+      // slug had before D4). The playbook outputs and the made counts are
+      // each ONE read for the whole page: a read per space would add more.
+      expect(two - one).toBe(2);
+      const s = (await caller().home()).spaces.find(
+        (x) => x.workspaceId === second
+      )!;
+      expect(s.made?.map((m) => [m.profileSlug, m.count])).toEqual([
+        ["soiree", 1],
+        ["venue", 0],
+      ]);
+    } finally {
+      await q(`update workspaces set archived_at = now() where id = $1`, [
+        second,
+      ]);
+    }
+  });
+
+  afterAll(async () => {
+    await q(
+      `update entities set deleted_at = now() where id = any($1::uuid[])`,
+      [made]
+    );
+    await q(`update workspaces set archived_at = now() where id = $1`, [
+      BORDEAUX,
+    ]);
+  });
+});
+
 describe("lifecycle.home cost (homes review Q-S4)", () => {
   /**
    * Reads one home issues: SQL queries PLUS the lifecycle declaration reads
@@ -901,7 +1077,9 @@ describe("lifecycle.home cost (homes review Q-S4)", () => {
 // 2 SQL + 1 lifecycle declaration read (counted since the final review #6;
 // it was there all along, the ratchet could not see it).
 const HOME_QUERIES_PER_KIND = 3;
-const HOME_QUERIES_FIXTURE = 26;
+// +2 for D4 (made): the space playbooks' output kinds and the made counts,
+// ONE read each per home, never per space or kind (26 before).
+const HOME_QUERIES_FIXTURE = 28;
 
 describe("lifecycle.moving", () => {
   it("things with open work, the work under each, most urgent first", async () => {

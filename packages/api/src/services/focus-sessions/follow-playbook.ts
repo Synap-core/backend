@@ -72,16 +72,20 @@ import {
   insertPlaybookRun,
   starterHolder,
   setRunStatus,
+  oweSlotTransitions,
+  workUnitActorOf,
 } from "@synap/database";
 import type { FocusSession } from "@synap/database";
 import {
   collectPlaybookCriteria,
   criteriaOverflow,
+  isAbsentParamValue,
   mergeCriteria,
   readCriteria,
   readPlaybookParams,
   validatePlaybookParams,
   type ExpectedOutput,
+  type PlaybookParam,
   type PlaybookStage,
   type SessionCriterion,
 } from "@synap/playbooks";
@@ -90,7 +94,13 @@ import {
   nameSharedKeyOutputs,
   LIVE_RUN_STATUSES,
 } from "@synap-core/types/units";
-import { paramOwedSlots, PARAM_SLOT_CIRCUMSTANCE } from "./param-slots.js";
+import {
+  missingParamsRefusal,
+  paramOwedSlots,
+  PARAM_SLOT_CIRCUMSTANCE,
+  retireSuppliedParamSlots,
+  suppliedParamNames,
+} from "./param-slots.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import {
@@ -99,6 +109,7 @@ import {
   getLinksFor,
 } from "../links/links-service.js";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
+import { carrySlotKeys } from "./slot-keys.js";
 import { playbookSlotsMissingFrom } from "./playbook-slots.js";
 import { stageSlotsThrough } from "./stage-slots.js";
 import {
@@ -211,12 +222,25 @@ export interface FollowPlaybookParams {
    * carried, so following twice (or following after a `start` that supplied
    * some) accumulates rather than replaces.
    *
-   * An unanswered REQUIRED param becomes an owed slot, never a refusal, for the
-   * same reason it does on the start door: this session's instruction is its
-   * own `goal`, not the playbook's rendered template, so nothing is mutilated
-   * by the gap. A MISTYPED value IS refused — that is a malformed call.
+   * An unanswered REQUIRED param of a PERSON's follow becomes an owed slot, for
+   * the same reason it does on the start door: this session's instruction is
+   * its own `goal`, not the playbook's rendered template, so nothing is
+   * mutilated by the gap. An AGENT's follow is REFUSED instead (E3, held on
+   * this door by decision a93a7086 Q4): the agent was given the job of
+   * supplying it. A value the session already carries counts as answered. A
+   * MISTYPED value IS refused — that is a malformed call.
+   *
+   * A value given here retires the owed slot still asking for it
+   * (`retireSuppliedParamSlots`, finding 08c8dd19).
    */
   params?: Record<string, unknown>;
+  /**
+   * The agent that ASKED for this follow when it is not the caller: the
+   * approval executor replays an agent's proposed follow as the session's
+   * owner (no `agentUserId`, so no second membrane), and E3 still holds for
+   * it (decision a93a7086 Q4).
+   */
+  requestedByAgentUserId?: string | null;
 }
 
 function stageKeysOf(playbook: { stages: unknown }): string[] {
@@ -296,6 +320,25 @@ async function checkGateRecordHolds(
 
 /** Thrown inside the follow's transaction to roll it back as a refusal. */
 class CriteriaOverflowError extends Error {}
+
+/** The run params a session row already carries (`metadata.params`). Pure. */
+function storedRunParams(metadata: unknown): Record<string, unknown> {
+  const stored = (metadata as Record<string, unknown> | null | undefined)?.[
+    RUN_PARAMS_METADATA_KEY
+  ];
+  return stored && typeof stored === "object" && !Array.isArray(stored)
+    ? (stored as Record<string, unknown>)
+    : {};
+}
+
+/** The required params neither this call nor the row answers. Pure. */
+function missingAfterStored(
+  missing: readonly PlaybookParam[],
+  metadata: unknown
+): PlaybookParam[] {
+  const stored = storedRunParams(metadata);
+  return missing.filter((p) => isAbsentParamValue(stored[p.name]));
+}
 
 /**
  * ATTACH or RELEASE. The ONE implementation behind all three doors (tRPC
@@ -397,8 +440,8 @@ export async function followPlaybook(
 
   // PARAMS — validated before anything is written, with the one pure
   // validator. A mistyped value is a malformed call and refuses here; an
-  // unanswered required one becomes an owed slot below (see
-  // `FollowPlaybookParams.params`).
+  // unanswered required one is refused for an agent and owed by a person
+  // (see `FollowPlaybookParams.params`).
   const paramResolution = validatePlaybookParams(
     readPlaybookParams(playbook.params),
     params.params
@@ -410,6 +453,26 @@ export async function followPlaybook(
       reason: first!.options
         ? `"${first!.name}" must be one of ${first!.options.map((o) => `"${o}"`).join(", ")} — got "${first!.received}". Nothing was changed.`
         : `"${first!.name}" must be a ${first!.type} — got "${first!.received}". Nothing was changed.`,
+    };
+  }
+
+  // E3 (founder, 2026-10-27), held on the follow path by decision a93a7086
+  // Q4 (8 Dec 2026): a required param an AGENT's follow leaves unanswered
+  // goes back to that agent before anything is written or proposed, never a
+  // slot in the person's Needs you (`param-slots.ts`). A person's own follow
+  // still owes it below. A value the session already carries (its start, an
+  // earlier follow, an answer) is an answer, not a gap.
+  const stillMissing = missingAfterStored(
+    paramResolution.missingRequired,
+    session.metadata
+  );
+  if (
+    (agentUserId || params.requestedByAgentUserId) &&
+    stillMissing.length > 0
+  ) {
+    return {
+      status: "refused",
+      reason: missingParamsRefusal(stillMissing, playbook.name, "follow"),
     };
   }
 
@@ -496,8 +559,10 @@ export async function followPlaybook(
     )
       ? (locked.expectedOutputs as ExpectedOutput[])
       : [];
+    // Read again from the LOCKED row: an answer that landed since the check
+    // above is an answer, never a second card.
     const paramSlots: ExpectedOutput[] = paramOwedSlots(
-      paramResolution.missingRequired,
+      missingAfterStored(paramResolution.missingRequired, locked?.metadata),
       playbook.name,
       followedAt,
       PARAM_SLOT_CIRCUMSTANCE.followed
@@ -520,31 +585,61 @@ export async function followPlaybook(
       ...currentOutputs,
       ...playbookAdded,
     ]);
-    // Merged by label like the playbook's own slots, so following twice does
+    // Deduped by label like the playbook's own slots, so following twice does
     // not file the same question again.
-    const added = [
-      ...playbookAdded,
-      ...stageAdded,
-      ...paramSlots.filter(
-        (slot) =>
-          !currentOutputs.some(
-            (o) =>
-              normalizeExpectedLabel(o?.label) ===
-              normalizeExpectedLabel(slot.label)
-          )
-      ),
-    ];
+    const newParamSlots = paramSlots.filter(
+      (slot) =>
+        !currentOutputs.some(
+          (o) =>
+            normalizeExpectedLabel(o?.label) ===
+            normalizeExpectedLabel(slot.label)
+        )
+    );
+    const added = [...playbookAdded, ...stageAdded, ...newParamSlots];
     // Through the ONE merge, with the stored array echoed verbatim: every
     // receipt on a live slot (a delegation, an `owedSince` clock, an
     // approval's lineage) is carried forward, and the playbook's slots land
     // as the new, pending declarations they are.
-    const nextOutputs = mergeExpectedOutputs(currentOutputs, [
-      ...currentOutputs,
-      ...added,
+    //
+    // The PARAM slots are this door's own filing, so they are appended AFTER
+    // the merge, keyed by `carrySlotKeys`: the merge strips the server-stamped
+    // `paramName` from a slot it reads as new, and a param card without it
+    // could neither write its answer into the params nor be retired when the
+    // value arrives (finding 08c8dd19). The other filing doors
+    // (`createFocusSession`, the run funnel) stamp it at birth the same way.
+    const merged = carrySlotKeys(currentOutputs, [
+      ...mergeExpectedOutputs(currentOutputs, [
+        ...currentOutputs,
+        ...playbookAdded,
+        ...stageAdded,
+      ]),
+      ...newParamSlots,
     ]);
+    // A value this follow gives (or the row already holds) retires the owed
+    // slot still asking for it: a re-follow with the answer leaves no card
+    // open (decision a93a7086 Q4, finding 08c8dd19).
+    const nextOutputs =
+      retireSuppliedParamSlots(
+        merged,
+        suppliedParamNames({
+          ...storedRunParams(locked?.metadata),
+          ...paramResolution.declaredValues,
+        }),
+        new Date(followedAt)
+      ) ?? merged;
     blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
     outputsBefore = currentOutputs;
     outputsAfter = nextOutputs;
+    // A slot whose derived status moved (a param slot retired above) owes its
+    // transition in this same transaction; slots that only appear owe none.
+    await oweSlotTransitions(tx, {
+      sessionId,
+      before: currentOutputs,
+      after: nextOutputs,
+      actor: workUnitActorOf(userId, agentUserId ?? null),
+      reason:
+        "The value it asked for was given when the session followed its playbook.",
+    });
 
     const [row] = await tx
       .update(focusSessions)

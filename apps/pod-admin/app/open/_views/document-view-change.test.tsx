@@ -15,8 +15,9 @@
  *   - waiting: the page drawn ONCE, before the bar, nothing of it after;
  *     also when the waiting list has not caught up with the request;
  *   - read again after a decision: nothing guessed while it answers;
- *   - decided: one slim line, the reason and the note inside "What
- *     changed", then the live page filling the window;
+ *   - decided: ONE line with a door to the request's details (rule
+ *     89d5beaa: the page has no history line), nothing else of the
+ *     request, then the live page filling the window;
  *   - a decision on the page reads the request again.
  */
 import { createElement } from "react";
@@ -380,28 +381,24 @@ describe("an HTML page's update, decided, on the page's own /open page", () => {
     state.document = livePage(PAGE_AFTER);
   });
 
-  it("one slim line; who asked, the reason and the note inside 'What changed'; then the live page, filling", () => {
+  it("ONE line with a door to its details, nothing else of the request; then the live page, filling", () => {
     const main = body(render());
     expect(main).toContain('data-decided-line="approved"');
-    const foldAt = main.indexOf("data-what-changed");
-    expect(foldAt).toBeGreaterThan(main.indexOf("data-decided-line"));
     const liveAt = main.indexOf(LIVE);
-    expect(liveAt).toBeGreaterThan(foldAt);
-    const fold = main.slice(foldAt, liveAt);
-    expect(fold).toContain(NOTE);
-    expect(text(fold)).toContain(REASON);
-    // Nothing about the request outside its fold.
-    const outside = main.slice(0, foldAt) + main.slice(liveAt);
-    expect(outside).not.toContain(NOTE);
-    expect(text(outside)).not.toContain(REASON);
+    expect(liveAt).toBeGreaterThan(main.indexOf("data-decided-line"));
+    const top = main.slice(0, liveAt);
+    expect(top).toContain(`data-request-details="${ids.CHANGE}"`);
+    // Who asked, the change, the reason and the note: on its details page.
+    expect(top).not.toContain("data-what-changed");
+    expect(top).not.toContain("data-head-part");
+    expect(main).not.toContain(NOTE);
+    expect(text(main)).not.toContain(REASON);
     expect(main).not.toContain(BAR);
     expect(presses.has(APPROVE)).toBe(false);
-    // Then the live page, once, filling the window, after the fold.
+    // Then the live page, once, filling the window.
+    expect(iframes(main)).toHaveLength(1);
     const after = main.slice(liveAt);
-    expect(iframes(after)).toHaveLength(1);
     expect(after).toMatch(/data-frame-fill=""[^>]*>\s*<iframe\b/);
     expect(after).toContain("NEW-HEADLINE");
-    // The change in the fold never fills.
-    expect(main.slice(0, liveAt)).not.toContain("data-frame-fill");
   });
 });

@@ -4871,7 +4871,7 @@ export function toolDefinitions() {
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
         "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
         '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
-        "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).\n" +
+        "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
         'EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").\n' +
@@ -6414,6 +6414,39 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_ignore_health_finding",
+      group: "spaces",
+      // `workspaces.setHealthIgnore`: the workspace/update gate (ADMIN floor).
+      access: fence.WRITE,
+      annotations: {
+        title: "Ignore a space health finding",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        'Record that a space health finding is KNOWN AND ACCEPTED, so synap_diagnose lists it under `ignored` with your reason instead of as open (it is never hidden: its tier stays counted as "n ignored"). Use it only for a finding someone has decided to live with, never to silence one nobody has read. `key` is the finding\'s `key` from synap_diagnose (e.g. "relation-as-property:deal.owner") or a check id (every non-error finding of that check; an `error` is never covered by a check id: ignore it by its own key). A `reason` is REQUIRED: one honest sentence on why it is accepted. `clear: true` removes the ignore. A key the health check cannot produce is refused with the valid forms. Governed: an agent always proposes and the person approves — `proposed` is success. A space you cannot see answers "Workspace not found".',
+      input: z.object({
+        workspaceId: z.string().describe("Workspace UUID"),
+        key: z
+          .string()
+          .describe(
+            "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck)."
+          ),
+        reason: z
+          .string()
+          .optional()
+          .describe("Why it is accepted. Required, unless clear is true."),
+        clear: z.boolean().optional().describe("true = remove this ignore."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why, in the person's words — shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
       name: "synap_update_space_brief",
       group: "spaces",
       access: fence.WRITE,
@@ -7210,8 +7243,8 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED: the `reason` is recorded and feeds that agent's scorecard. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
-        "There is deliberately NO approve tool: approval is the HUMAN step (an agent key that approved its own write would be self-approving) — point the user at the proposal's review link instead. Rejecting is safe by the same logic in reverse: it only PREVENTS a change from landing, so it carries no self-approval or undo risk.",
+        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
+        "There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
       input: z.object({
         proposalId: z
           .string()

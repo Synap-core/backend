@@ -44,9 +44,12 @@ export const CONSOLE_PAGES = {
   // Tools and Rules open to members, read-only (decision 8ec6b558): their
   // reads are floored on the caller (pod-admin route-policy).
   rules: { path: "/rules", audience: "member", focus: true, verb: "see-all" },
+  // Automations, Members and Marketplace open to members (Lane M, decision
+  // 8ec6b558): read-only lists floored on the caller; a member's install is
+  // a request (pod-admin route-policy says how, page by page).
   automations: {
     path: "/automations",
-    audience: "admin",
+    audience: "member",
     focus: true,
     verb: "see-all",
   },
@@ -90,14 +93,19 @@ export const CONSOLE_PAGES = {
     verb: "see-all",
   },
   keys: { path: "/keys", audience: "admin", focus: true, verb: "see-all" },
-  members: { path: "/members", audience: "admin", focus: true, verb: "manage" },
+  members: {
+    path: "/members",
+    audience: "member",
+    focus: true,
+    verb: "manage",
+  },
   sources: { path: "/sources", audience: "admin", focus: true, verb: "manage" },
   // What is ON the pod: capabilities, their actions, skills (`?tab=` installed
   // · actions · skills; `?focus=<capabilityId>` on installed and actions).
   tools: { path: "/tools", audience: "member", focus: true, verb: "manage" },
   marketplace: {
     path: "/marketplace",
-    audience: "admin",
+    audience: "member",
     focus: true,
     verb: "manage",
   },

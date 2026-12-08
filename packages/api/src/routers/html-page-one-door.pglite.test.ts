@@ -363,6 +363,73 @@ describe("every HTML entry point writes through the ONE page door", () => {
   }
 });
 
+/**
+ * Finding 24f75df1 (founder, 8 Dec 2026): a page that declares no reads is
+ * STORED as declaring none (`reads: []`, so the frame read door refuses every
+ * read it makes), never left undeclared (no `reads`, which the read door
+ * answers for every op as the viewer: the default older pages keep). Rules
+ * out "an entry point that forgets `reads` makes a page that reads
+ * everything". Negative control: the door's old spread
+ * (`...(checked.reads ? { reads } : {})`) turns every row here red.
+ */
+describe("a page that declares no reads is stored as one that reads nothing", () => {
+  for (const [name, make] of Object.entries(ENTRY_POINTS)) {
+    it(`${name}: stored with reads: [], never undeclared`, async () => {
+      const made = await make(PAGE.replace("Pipeline", `${name} no reads`));
+      const page = await pageOf(made.documentId);
+      expect(page.type).toBe("html");
+      expect(page.metadata).toHaveProperty("reads");
+      expect(page.metadata?.reads).toEqual([]);
+    });
+  }
+
+  it("an agent's page filed with no reads: its approval stores reads: []", async () => {
+    h.verdict = "proposed";
+    const res = await hubPost({
+      workspaceId: WS,
+      html: PAGE.replace("Pipeline", "Proposed, no reads"),
+      name: "Proposed, no reads",
+    });
+    expect(res.status).toBe(202);
+    const data = h.gates.at(-1)!.data as Record<string, unknown>;
+    h.verdict = "granted";
+    const proposalId = randomUUID();
+    const result = await proposalExecRegistry
+      .resolveExact("document/create")!
+      .execute({
+        proposal: {
+          id: proposalId,
+          workspaceId: WS,
+          targetId: data.id,
+          subjectUserId: OWNER,
+          data: { data },
+        },
+        payload: null,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {},
+        deps: {
+          emitProposalReviewed: vi.fn(),
+          reportProposalOutcome: vi.fn(),
+        },
+      } as never);
+    expect(result).toMatchObject({ success: true, primaryId: data.id });
+    expect((await pageOf(data.id as string)).metadata?.reads).toEqual([]);
+  });
+
+  it("a reads key smuggled in metadata is never what is stored", async () => {
+    const made = await createHtmlPage(db, eventRepository, {
+      ownerUserId: OWNER,
+      workspaceId: WS,
+      title: "Smuggled reads",
+      content: PAGE.replace("Pipeline", "Smuggled reads"),
+      metadata: { reads: [{ op: "entities.list" }] },
+      provenance: { createdByKind: "human" },
+    });
+    expect((await pageOf(made.id)).metadata?.reads).toEqual([]);
+  });
+});
+
 describe("the cell routes still hand back a cell the place door accepts", () => {
   for (const name of [
     "Hub POST /cell-instances/html",

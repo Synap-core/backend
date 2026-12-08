@@ -117,11 +117,21 @@ function Dot() {
   );
 }
 
+/**
+ * The request's own page, as a details page (`?details=1`): the full
+ * request, never the object it opens on. The door a decided request's line
+ * on its object gives to everything about it.
+ */
+export function requestDetailsHref(proposalId: string): string {
+  return `${openIn({ kind: "object", objectKind: "proposal", id: proposalId }).href}?details=1`;
+}
+
 export function DecidedLine({
   view,
   proposalId,
   decidedAt,
   open,
+  details = null,
   onUndone,
 }: {
   view: DecidedLineView;
@@ -130,6 +140,12 @@ export function DecidedLine({
   decidedAt: string | Date | null;
   /** The document's door, once it exists. */
   open: { kind: string; id: string } | null;
+  /**
+   * The request whose details page the line opens (`?details=1`): on an
+   * object's page with no history line, where the request is otherwise
+   * said by this line alone.
+   */
+  details?: string | null;
   /** The pod answered the Undo: the host reads the request again. */
   onUndone: () => void;
 }) {
@@ -169,6 +185,18 @@ export function DecidedLine({
         </>
       )}
       {view.rule && <RuleDoors ruleId={view.rule.id} onUndone={onUndone} />}
+      {details && (
+        <>
+          <Dot />
+          <Link
+            data-request-details={details}
+            href={requestDetailsHref(details)}
+            className="text-[13px] text-foreground/80 underline-offset-2 hover:underline"
+          >
+            {proposalPageT()("decided.details")}
+          </Link>
+        </>
+      )}
       {open && (
         <>
           <Dot />

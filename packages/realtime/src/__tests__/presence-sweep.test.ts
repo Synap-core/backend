@@ -110,6 +110,28 @@ describe("sweepPresenceSocket", () => {
     );
   });
 
+  it("keeps a presence ticket's socket: its spent ticket is not re-shown, the ticket sweep holds it (0488)", async () => {
+    // The ticket was claimed at the handshake: shown again it is refused.
+    verifyHandshakeUser.mockResolvedValue({
+      ok: false,
+      error:
+        "Realtime auth: a presence ticket opens only its person's /presence room",
+    });
+    const s = socket(
+      { kind: "user", userId: "u1", selfRoomOnly: true },
+      { userId: "u1", token: `synap_pt_${"p".repeat(43)}` },
+      ["user:u1"]
+    );
+    expect(await sweepPresenceSocket(s)).toEqual({
+      disconnected: false,
+      left: [],
+    });
+    expect(verifyHandshakeUser).not.toHaveBeenCalled();
+    // CONTROL: the same refusal on a session socket disconnects it.
+    const plain = socket(user, { userId: "u1", token: "t" }, ["user:u1"]);
+    expect((await sweepPresenceSocket(plain)).disconnected).toBe(true);
+  });
+
   it("disconnects an API-key socket whose key was revoked", async () => {
     allowed.add("workspace:ws1");
     validateRealtimeApiKey.mockResolvedValue(null);

@@ -65,6 +65,7 @@ import {
   type FallbackContext,
 } from "./rendered-object";
 import { forgetHostModules } from "./use-host-modules";
+import { FIT_FRAME_INITIAL_HEIGHT } from "./fit-height";
 import { installHostModulesForTest } from "./host-modules-fixture";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
@@ -448,6 +449,25 @@ SynapWidget.onInit(async function (init) {
     const frames = iframes(drawRecord({ ...company, slot: "entity-detail" }));
     expect(frames).toHaveLength(1);
     expect(srcdoc(frames[0]!)).toContain(`var ENTITY = "${ENTITY}";`);
+  });
+
+  it("the card fits its own height; the detail keeps the page's inline height (founder dogfood, 8 Dec 2026)", () => {
+    // A 120 px company card sat in a 626 px frame: the card slot measures
+    // its page and starts small, the detail slot is unchanged.
+    const [card] = iframes(drawRecord(company));
+    expect(card).toContain(` style="height:${FIT_FRAME_INITIAL_HEIGHT}px"`);
+    expect(card).not.toContain("min-h-[420px]");
+    expect(srcdoc(card!)).toContain('type: "synap:resize"');
+    reads.effective = {
+      data: {
+        "entity-detail": { kind: "cell", cellKey: HTML_CARD },
+        sources: { "entity-detail": "pod" },
+      },
+    };
+    const [detail] = iframes(drawRecord({ ...company, slot: "entity-detail" }));
+    expect(detail).toContain("min-h-[420px]");
+    expect(detail).not.toMatch(/\sstyle="height:/);
+    expect(srcdoc(detail!)).not.toContain('type: "synap:resize"');
   });
 
   it("a page too large to run, or a cell with no source, keeps the record's own content", () => {

@@ -37,6 +37,7 @@ import {
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
   and,
+  workUnitActorOf,
 } from "@synap/database";
 import {
   readPackItems,
@@ -85,6 +86,11 @@ import {
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
 import { applyOutputMutations } from "../../../services/focus-sessions/update-session.js";
 import { owedAsks } from "../../../services/discover/loose-ends.js";
+import { ASK_SETTLED_SESSION_STATUSES } from "../../../services/pod-hygiene/cleanup-pack.js";
+
+/** The slot transition's reason when an approved cleanup pack withdraws an ask. */
+export const CLEANUP_PACK_WITHDRAW_REASON =
+  "Withdrawn by an approved cleanup pack: nobody was waiting on it any more.";
 import { loadRunCounts } from "../../../services/proposals/automation-health.js";
 
 type ItemOutcome = StoredItemOutcome & {
@@ -312,10 +318,14 @@ async function applyPackItem(
         .from(focusSessions)
         .where(eq(focusSessions.id, targetId));
       if (!session) throw new Error("Session no longer exists");
-      if (session.status !== "closed" && session.status !== "failed") {
+      // Ended, or still stale: a stale session a write reopened since the
+      // pack was filed reads `active` again and keeps its asks.
+      if (!ASK_SETTLED_SESSION_STATUSES.includes(session.status)) {
         throw new Error("Its session is running again");
       }
       // Under the row lock: withdrawn only while the person still owes it.
+      // The slot is kept, stamped "Withdrawn" (never deleted), and its
+      // transition names the person who approved and why.
       const withdrawn = await updateExpectedOutputsLocked(
         targetId,
         (current) => {
@@ -328,6 +338,10 @@ async function applyPackItem(
           return applied.retireOutput?.result === "retired"
             ? applied.outputs
             : null;
+        },
+        {
+          actor: workUnitActorOf(ctx.approverUserId, null),
+          reason: CLEANUP_PACK_WITHDRAW_REASON,
         }
       );
       if (!withdrawn) throw new Error("No longer owed");

@@ -12,6 +12,7 @@ import {
   and,
   db,
   eq,
+  focusSessions,
   getActingAgentUserId,
   getRequestGrant,
   getWorkspaceMembership,
@@ -25,6 +26,7 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { isAgentCaller } from "../../services/library/agent-door.js";
 import {
   makesCellLive,
@@ -34,6 +36,7 @@ import {
   proposalSessionIds,
   unreadableProposalSessionIds,
 } from "../../services/proposals/session-content-redaction.js";
+import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 
 export type ProposalApprovalPolicy =
   "admins_only" | "any_editor" | "owner_and_admins";
@@ -116,8 +119,25 @@ export function reviewAuthorityRequirement(
   policy: ProposalApprovalPolicy,
   proposal?: { targetType?: string | null; proposalType?: string | null }
 ): string {
-  if (proposal && proposalMakesCellLive(proposal)) return "admin";
+  if (
+    proposal &&
+    (proposalMakesCellLive(proposal) || proposalInstallsPackage(proposal))
+  ) {
+    return "admin";
+  }
   return policy === "any_editor" ? "editor" : "admin";
+}
+
+/**
+ * Does approving this proposal install a marketplace package (the install
+ * rung of the ladder)? Only `capability.install`: the request a member's
+ * install becomes (`personInstallsDirectly`, marketplace-install.ts) and an
+ * agent's install.
+ */
+export function proposalInstallsPackage(proposal: {
+  proposalType?: string | null;
+}): boolean {
+  return proposal.proposalType === "capability.install";
 }
 
 /**
@@ -344,6 +364,24 @@ export function computeCanReviewApprovalFromFacts(args: {
         : { allowed: false, reason: "not-authorized" };
     }
     return roleMakesCellLive(facts.memberRole)
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
+  }
+
+  // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
+  // installing a package is decided by a pod admin (pod-wide) or an owner or
+  // admin of its space, exactly who installs directly
+  // (`personInstallsDirectly`), whoever proposed it. Without it the owner
+  // rung below admitted the member who asked (or who owns the asking agent),
+  // so the request approved itself. Both purposes, like the cell rung (one
+  // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  if (proposalInstallsPackage(proposal)) {
+    if (!proposal.workspaceId) {
+      return facts.viewerIsPodAdmin
+        ? { allowed: true, reason: "admin" }
+        : { allowed: false, reason: "not-authorized" };
+    }
+    return isSpaceManageRole(facts.memberRole)
       ? { allowed: true, reason: "admin" }
       : { allowed: false, reason: "not-authorized" };
   }
@@ -876,14 +914,29 @@ export async function assertCanReviewProposal(args: {
    * project (D3), and an omitted project read as "none" — refusing every
    * project-bounded key on every proposal that has one (PR #29 re-review).
    */
-  proposal: ReviewedProposal & { projectId: string | null };
+  proposal: ReviewedProposal & {
+    projectId: string | null;
+    /**
+     * Its status, read by the agent reject rule ({@link
+     * readAnothersRequestStanding}: only a PENDING request of another agent
+     * may be rejected by an agent). Absent reads as not pending: a door that
+     * does not pass it gets the stricter verdict.
+     */
+    status?: string | null;
+  };
   userId: string;
   action: "reject" | "reopen";
   /** `rosterReadFor(ctx)` — see `computeCanReviewApproval`. */
   roster: boolean;
 }): Promise<void> {
   const { proposal, userId, action, roster } = args;
-  assertAgentKeyMayReject(proposal, action);
+  assertAgentKeyMayReject(
+    proposal,
+    action,
+    undefined,
+    undefined,
+    await readAnothersRequestStanding(proposal, action)
+  );
   // D3: the key decides only where its grant reaches — the proposal's own
   // space, project and object. Its own author (an agent discarding its own
   // work) is the one exception, as for revise.
@@ -1020,29 +1073,139 @@ export function refuseAgentProposalApprover(ctx: {
 }
 
 /**
- * An AGENT key granted `proposal.reject` may decline only the proposals IT
- * authored (`proposals.agentUserId` = the request's acting agent) — withdrawing
- * or discarding its own work. Declining a person's or another agent's proposal
- * is a review decision, and the AI's limits never include review. A person's
- * key, a signed-in session and an UNBOUNDED full-access (`*`) key are
- * unchanged. A `*` pinned to spaces, projects or objects is not full access
- * (S1, `isFullAccessGrant`): an app's own agent holds exactly that when its
- * person ticks "Full access" in a space (apps = agents, 2026-10-26), and it
- * still declines only its own work. Every reject-verb door (reject,
- * batchReject, rejectItem, restoreItem, reopen; MCP and Hub reject delegate
- * to `reject`) reaches it through `assertCanReviewProposal`.
+ * How long another agent's filer must have been silent (no call on any of its
+ * keys, `loadAgentPresence`) before an agent may reject its pending request
+ * (report e09a9c, plan W5 default, 7 Dec 2026).
+ */
+export const FILER_INACTIVE_AFTER_DAYS = 14;
+
+/**
+ * THE agent reject rule, as one sentence: the refusal says it, and
+ * `synap_reject_proposal`'s description says it word for word (a test reads
+ * both, `agent-reject-rule.pglite.test.ts`). Report e09a9c: the tool text
+ * said "Another's is REJECTED" while this floor refused every one.
+ */
+export const AGENT_REJECT_RULE = `An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for ${FILER_INACTIVE_AFTER_DAYS} days; a person decides every other one.`;
+
+/** What the reject rule reads of another agent's request ({@link readAnothersRequestStanding}). */
+export interface AnothersRequestStanding {
+  /** It is still pending (a failed or decided one is a person's). */
+  pending: boolean;
+  /** Its session has ended (`isTerminalSessionStatus`); false with no session. */
+  sessionEnded: boolean;
+  /** The filer's latest call on any of its keys; null = never seen (not measured). */
+  filerLastSeenAt: string | null;
+  now: Date;
+}
+
+/**
+ * May an agent reject ANOTHER agent's request with this standing? Only a
+ * pending one, and only when nobody is left to answer for it: its session
+ * ended, or its filer has been inactive {@link FILER_INACTIVE_AFTER_DAYS}
+ * days. A filer never seen is not measured, never "inactive". Pure.
+ */
+export function anothersRequestIsOrphaned(s: AnothersRequestStanding): boolean {
+  if (!s.pending) return false;
+  if (s.sessionEnded) return true;
+  if (!s.filerLastSeenAt) return false;
+  const seen = Date.parse(s.filerLastSeenAt);
+  return (
+    Number.isFinite(seen) &&
+    s.now.getTime() - seen > FILER_INACTIVE_AFTER_DAYS * 24 * 3_600_000
+  );
+}
+
+/**
+ * Read the standing of another agent's request, ONLY when the reject rule
+ * needs it: an agent key that is not full access, rejecting (never reopening)
+ * a request another agent filed. Null otherwise, so a person's reject and an
+ * agent's own withdraw read nothing more. Two point reads (its session's
+ * status, its filer's key use); a failed read throws: "orphaned" and "could
+ * not tell" are different facts, and the floor then refuses.
+ */
+export async function readAnothersRequestStanding(
+  proposal: {
+    agentUserId?: string | null;
+    sessionId?: string | null;
+    status?: string | null;
+  },
+  act: string,
+  actingAgentUserId: string | undefined = getActingAgentUserId(),
+  grant: KeyGrant | undefined = getRequestGrant(),
+  now: Date = new Date()
+): Promise<AnothersRequestStanding | null> {
+  if (act !== "reject") return null;
+  if (!grant || !actingAgentUserId || isFullAccessGrant(grant)) return null;
+  const filer = proposal.agentUserId;
+  if (!filer || filer === actingAgentUserId) return null;
+  const pending = proposal.status === "pending";
+  if (!pending) {
+    return { pending, sessionEnded: false, filerLastSeenAt: null, now };
+  }
+  // Lazy: suites that mock `@synap/database` load this module without the
+  // presence read's exports.
+  const { loadAgentPresence } =
+    await import("../../services/agent-presence.js");
+  const [session, presence] = await Promise.all([
+    proposal.sessionId
+      ? db
+          .select({ status: focusSessions.status })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, proposal.sessionId))
+          .limit(1)
+          .then((rows) => rows[0] ?? null)
+      : Promise.resolve(null),
+    loadAgentPresence([filer], now),
+  ]);
+  return {
+    pending,
+    sessionEnded: session ? isTerminalSessionStatus(session.status) : false,
+    filerLastSeenAt: presence.get(filer)?.lastSeenAt ?? null,
+    now,
+  };
+}
+
+/**
+ * An AGENT key granted `proposal.reject` may decline the proposals IT
+ * authored (`proposals.agentUserId` = the request's acting agent) —
+ * withdrawing or discarding its own work — and, by {@link AGENT_REJECT_RULE},
+ * another agent's PENDING request that nobody is left to answer for (its
+ * session ended, or its filer has been inactive {@link
+ * FILER_INACTIVE_AFTER_DAYS} days: `standing`, read by {@link
+ * readAnothersRequestStanding}). Declining a person's proposal, or another
+ * agent's live one, is a review decision, and the AI's limits never include
+ * review. A person's key, a signed-in session and an UNBOUNDED full-access
+ * (`*`) key are unchanged. A `*` pinned to spaces, projects or objects is not
+ * full access (S1, `isFullAccessGrant`): an app's own agent holds exactly
+ * that when its person ticks "Full access" in a space (apps = agents,
+ * 2026-10-26), and it is held to the same rule. Every reject-verb door
+ * (reject, batchReject, rejectItem, restoreItem, reopen; MCP and Hub reject
+ * delegate to `reject`) reaches it through `assertCanReviewProposal`; only
+ * `reject` and `batchReject` pass the status the rule reads, so the item
+ * doors and reopen stay own-only.
  */
 export function assertAgentKeyMayReject(
   proposal: { agentUserId?: string | null },
   act: string,
   actingAgentUserId: string | undefined = getActingAgentUserId(),
-  grant: KeyGrant | undefined = getRequestGrant()
+  grant: KeyGrant | undefined = getRequestGrant(),
+  standing: AnothersRequestStanding | null = null
 ): void {
   if (!grant || !actingAgentUserId || isFullAccessGrant(grant)) return;
   if (proposal.agentUserId === actingAgentUserId) return;
+  if (
+    act === "reject" &&
+    proposal.agentUserId &&
+    standing &&
+    anothersRequestIsOrphaned(standing)
+  )
+    return;
   throw new TRPCError({
     code: "FORBIDDEN",
-    message: `This agent may only ${act} its own proposals. A person decides the others.`,
+    message:
+      act === "reject"
+        ? `This agent may not reject this proposal. ${AGENT_REJECT_RULE}`
+        : `This agent may only ${act} its own proposals. A person decides the others.`,
   });
 }
 

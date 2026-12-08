@@ -59,6 +59,7 @@
     "synap_get_work_release": 946,
     "synap_governance": 671,
     "synap_grant_profile_access": 1186,
+    "synap_ignore_health_finding": 1940,
     "synap_inspect_surface": 1407,
     "synap_link_entities": 1927,
     "synap_list_agents": 1523,

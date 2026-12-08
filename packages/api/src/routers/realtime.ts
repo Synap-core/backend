@@ -26,10 +26,24 @@
  * person (a reconnecting editor asks one per attempt). The mutation's input
  * is logged by the audit middleware; the issue by the line below, as the Hub
  * door logs its own.
+ *
+ * `realtime.presenceTicket` (0488, decision 9e1e17fb) — the same session's
+ * ticket to its person's OWN `/presence` room (`user:<id>`), so pod admin's
+ * needs-you badge and pages refresh when what they count changes
+ * (`notification:new`, `focus_session:updated`, a pod-wide
+ * `proposal:reviewed`) instead of polling every minute. No input: it names no
+ * room, the `/presence` gate admits it to its person's own room and refuses
+ * every other (`packages/realtime/src/presence-auth.ts`). Same ticket rules:
+ * 60 s, one use, bound to this Kratos session (the ticket sweep drops the
+ * socket when it expires or the person loses the pod); its own budget of 60
+ * a minute (one per connect or reconnect). Refused like the room ticket:
+ * `PRESENCE_TICKET_AGENT`, `PRESENCE_TICKET_NOT_A_SESSION`.
  */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
+import { db } from "@synap/database";
+import { mintPresenceTicket } from "@synap/database/realtime-room-tickets";
 import { router, protectedProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import {
@@ -43,6 +57,13 @@ const logger = createLogger({ module: "realtime-room-ticket" });
 /** The session ticket door's budget, per person. */
 export const SESSION_ROOM_TICKET_LIMIT: UserRateLimit = {
   name: "room-ticket",
+  max: 60,
+  windowMs: 60_000,
+};
+
+/** The presence ticket door's budget, per person (its own window). */
+export const PRESENCE_TICKET_LIMIT: UserRateLimit = {
+  name: "presence-ticket",
   max: 60,
   windowMs: 60_000,
 };
@@ -63,6 +84,53 @@ function refuse(reasonCode: string, message: string): never {
   });
 }
 
+/**
+ * The Kratos session asking for a ticket: its id (the socket is bound to it)
+ * and its expiry. Anything but a person's own browser session (a key, a Hub
+ * caller, a Synap app's device session, a session with no id) is refused with
+ * `<prefix>_NOT_A_SESSION`.
+ */
+function browserSessionOf(
+  ctx: {
+    isHubProtocol?: unknown;
+    keyType?: unknown;
+    sessionKind?: unknown;
+    session?: unknown;
+  },
+  prefix: "ROOM_TICKET" | "PRESENCE_TICKET"
+): { id: string; expiresAt: Date | null } {
+  const session = ctx.session as
+    { id?: unknown; device?: unknown; expires_at?: unknown } | null | undefined;
+  // The socket is bound to this Kratos session: one with no id cannot
+  // be bound, and is refused like any other non-session caller.
+  const kratosSessionId = session?.id;
+  if (
+    ctx.isHubProtocol ||
+    ctx.keyType ||
+    !session ||
+    session.device ||
+    ctx.sessionKind !== "kratos" ||
+    typeof kratosSessionId !== "string" ||
+    kratosSessionId.length === 0
+  ) {
+    refuse(
+      `${prefix}_NOT_A_SESSION`,
+      "This ticket is for a signed-in browser session. An app's connection uses the Hub room-ticket door; the Synap app opens the room with its own token."
+    );
+  }
+  const sessionExpiry =
+    typeof session.expires_at === "string" || session.expires_at instanceof Date
+      ? new Date(session.expires_at)
+      : null;
+  return {
+    id: kratosSessionId,
+    expiresAt:
+      sessionExpiry && !Number.isNaN(sessionExpiry.getTime())
+        ? sessionExpiry
+        : null,
+  };
+}
+
 export const realtimeRouter = router({
   roomTicket: protectedProcedure
     .use(userRateLimitMiddleware(SESSION_ROOM_TICKET_LIMIT))
@@ -74,37 +142,10 @@ export const realtimeRouter = router({
           "An agent cannot open a live room: its changes go through proposals."
         );
       }
-      // The socket is bound to this Kratos session: one with no id cannot
-      // be bound, and is refused like any other non-session caller.
-      const kratosSessionId = (
-        ctx.session as { id?: unknown } | null | undefined
-      )?.id;
-      if (
-        ctx.isHubProtocol ||
-        ctx.keyType ||
-        !ctx.session ||
-        ctx.session.device ||
-        ctx.sessionKind !== "kratos" ||
-        typeof kratosSessionId !== "string" ||
-        kratosSessionId.length === 0
-      ) {
-        refuse(
-          "ROOM_TICKET_NOT_A_SESSION",
-          "This ticket is for a signed-in browser session. An app's connection uses the Hub room-ticket door; the Synap app opens the room with its own token."
-        );
-      }
-      const sessionExpiry = ctx.session.expires_at
-        ? new Date(ctx.session.expires_at)
-        : null;
+      const session = browserSessionOf(ctx, "ROOM_TICKET");
       const out = await issueSessionRoomTicket({
         userId: requireUserId(ctx.userId),
-        session: {
-          id: kratosSessionId,
-          expiresAt:
-            sessionExpiry && !Number.isNaN(sessionExpiry.getTime())
-              ? sessionExpiry
-              : null,
-        },
+        session,
         documentId: input.documentId,
         forCell: input.forCell,
         access: input.access,
@@ -137,6 +178,26 @@ export const realtimeRouter = router({
         documentId: out.documentId,
         room: out.room,
         access: out.access,
+      };
+    }),
+
+  presenceTicket: protectedProcedure
+    .use(userRateLimitMiddleware(PRESENCE_TICKET_LIMIT))
+    .mutation(async ({ ctx }) => {
+      if (ctx.agentUserId) {
+        refuse(
+          "PRESENCE_TICKET_AGENT",
+          "An agent does not hold a browser's live connection: it reads the pod through its own doors."
+        );
+      }
+      const session = browserSessionOf(ctx, "PRESENCE_TICKET");
+      const userId = requireUserId(ctx.userId);
+      const out = await mintPresenceTicket(db, { userId, session });
+      logger.info({ userId }, "realtime presence ticket issued (session)");
+      return {
+        ticket: out.ticket,
+        expiresAt: out.expiresAt.toISOString(),
+        userId,
       };
     }),
 });

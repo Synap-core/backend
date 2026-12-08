@@ -3,8 +3,9 @@
  *
  * Three tiers, decided by pathname alone:
  *
- *   • public     — the proxy never runs (`MATCHER_EXCLUDED_PREFIXES`): sign-in,
- *                  recovery, setup, invites, `/api/*`, static assets.
+ *   • public     — the proxy never gates (`MATCHER_EXCLUDED_PREFIXES`): sign-in,
+ *                  recovery, setup, invites, `/api/*`, static assets. On the
+ *                  public pages it only adds the frame policy (`frame-csp.ts`).
  *   • signed-in  — any Kratos session: the self-service receivers
  *                  (`isSelfService`) and the member console (`/home`,
  *                  `/review`, D8).
@@ -37,7 +38,7 @@ export const MATCHER_EXCLUDED_PREFIXES = [
   "invite",
 ] as const;
 
-/** True when the proxy never sees this path (no session check, no role check). */
+/** True when the proxy never gates this path (no session check, no role check). */
 export function isMatcherExcluded(pathname: string): boolean {
   const rest = pathname.replace(/^\//, "");
   return MATCHER_EXCLUDED_PREFIXES.some((p) => rest.startsWith(p));
@@ -167,10 +168,62 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // The page makes no write; a row opens `/open/skill/<id>`, which re-checks.
   // So it grants no reach.
   "/rules",
+  // Spaces, as a member's grid (Lane M audit, decision 8ec6b558): the page
+  // reads `workspaces.overview`, floored on the caller (`userVisibleWhere`
+  // spaces, entities they may read, projects they may see), never the pod
+  // admin's `adminOverview`. A member's card opens `/open/workspace/<id>`
+  // (the space's map, user-floored), and create / archive / delete are not
+  // drawn for them (each is re-checked server-side anyway). No reach.
+  "/workspaces",
+  // Projects, as a member's grid: `projects.cards`, floored like
+  // `projects.list` (owner, space member or project member; used spaces
+  // through `userVisibleWhere`), never `adminList`. A card opens
+  // `/open/project/<id>`, which re-checks. No reach.
+  "/projects",
+  // Processes, read-only: `playbooks.processes` is floored (scopedDb,
+  // process-read.ts); space names come from `workspaces.list` (their
+  // memberships), never `adminListAll`. A row opens `/open/playbook/<id>`.
+  "/processes",
+  // Automations: `automations.listPage` (scopedDb predicate), `runs.groups`
+  // and `skills.listReactionRules` (caller's userId), `playbooks.processes`
+  // are floored; space names from `workspaces.list`. Its writes are the
+  // member's own acts, re-checked on the loaded row
+  // (`automations.pause` / `activate` / `trigger`: `assertWorkspaceWrite`);
+  // the pod's own rules (`skills.setReactionRule`) are not switchable by a
+  // member here. A row opens `/open/automation/<id>`, which re-checks. No
+  // reach.
+  "/automations",
+  // Members, read-only: `workspaces.listPodMembers` lists the humans of the
+  // caller's own spaces. Pod admins (an `adminListAll` read), pending
+  // invites (owner-only), Add people and the member drawer (admin acts) are
+  // not drawn for a member. No reach.
+  "/members",
+  // Marketplace, Catalog only: `marketplace.list` is `readableBy` the
+  // caller. Its Updates and Sources views (pod admin reads) are not drawn
+  // for a member, and a member's install is a request
+  // (`personInstallsDirectly`, decided by the install rung). No reach.
+  "/marketplace",
 ]);
 
+/**
+ * Member pages one segment under a member list: the page of one catalog
+ * package (`/marketplace/<slug>`, its reads are `marketplace.get` /
+ * `marketplace.list`, `readableBy` the caller; its install is a request for
+ * a member). Never a sibling page the list also holds (`except`): the
+ * Marketplace's Updates (`/marketplace/updates`) stays admin.
+ */
+const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
+  parent: string;
+  except: readonly string[];
+}> = [{ parent: "/marketplace", except: ["updates"] }];
+
 export function isMemberConsolePath(path: string): boolean {
-  return MEMBER_CONSOLE_PATHS.has(path);
+  if (MEMBER_CONSOLE_PATHS.has(path)) return true;
+  return MEMBER_CONSOLE_CHILDREN.some(({ parent, except }) => {
+    if (!path.startsWith(`${parent}/`)) return false;
+    const rest = path.slice(parent.length + 1);
+    return rest.length > 0 && !rest.includes("/") && !except.includes(rest);
+  });
 }
 
 /**

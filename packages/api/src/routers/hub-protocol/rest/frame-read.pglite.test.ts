@@ -23,6 +23,10 @@
  *    still not a page: 404 (rules out "any text document is a page");
  *  - a cell that declares nothing: answered, logged declared=false (the
  *    backward-compatible default, rules out "undeclared = refused");
+ *  - a page written NOW by the page door with no reads (stored `[]`): 403
+ *    (rules out "a new page that forgets its reads reads everything"), while
+ *    a page stored before with no reads is still answered, logged
+ *    declared=false (rules out "older pages broke");
  *  - a person's own unsaved draft (`{kind:"draft", draftId}`, a preview):
  *    answered with that person's access in the host's lens, logged
  *    surface_kind "draft" declared=false (rules out "a draft reads nothing"
@@ -179,7 +183,20 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => undefined }),
 }));
-vi.mock("@synap/storage", () => ({ storage: {} }));
+// Only what the HTML page door writes with (a page made through
+// `createHtmlPage` below); no read of stored bytes is stubbed.
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => ({
+      url: key,
+      path: key,
+      size: Buffer.byteLength(body),
+      checksum: "sha256:test",
+    }),
+  },
+}));
 vi.mock("../../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
 }));
@@ -190,6 +207,7 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
+import { createHtmlPage, db, eventRepository } from "@synap/database";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerFrameReadRoutes } from "./frame-read.js";
 import type { HubHono, HubVariables } from "./_shared.js";
@@ -515,6 +533,56 @@ describe("a cell that declares nothing (the default, founder-overridable)", () =
     expect(idsOf(await res.json())).toEqual([P_A]);
     expect(await lastLog()).toMatchObject({
       surface_key: "cell:pkg:open",
+      allowed: true,
+      declared: false,
+    });
+  });
+});
+
+/**
+ * Finding 24f75df1 (founder, 8 Dec 2026): a NEW page that declares no reads
+ * reads nothing, while a page stored before (no `reads` in its metadata)
+ * keeps being answered as before. The new page is written through the REAL
+ * page door (`createHtmlPage`), so this rules out "the door still stores an
+ * undeclared page" end to end. Negative control: the door's old spread
+ * (`...(checked.reads ? { reads } : {})`) makes the first row 200.
+ */
+describe("a page that declares no reads (new: reads nothing; older: answered)", () => {
+  it("a page written now by the page door with no reads: 403 FRAME_READ_UNDECLARED, nothing answered", async () => {
+    const made = await createHtmlPage(db, eventRepository, {
+      ownerUserId: A,
+      workspaceId: WA,
+      title: "New page, no reads",
+      content: "<!doctype html><p>reads?</p>",
+      provenance: { createdByKind: "ai_agent", agentUserId: A },
+    });
+    const res = await read({
+      surface: { kind: "document", id: made.id },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain(D_A);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "document",
+      surface_key: made.id,
+      allowed: false,
+    });
+  });
+
+  it("a page stored before, with no reads: still answered as the viewer, logged declared=false", async () => {
+    const res = await read({
+      surface: { kind: "document", id: C_PAGE },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_C]);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "document",
+      surface_key: C_PAGE,
       allowed: true,
       declared: false,
     });

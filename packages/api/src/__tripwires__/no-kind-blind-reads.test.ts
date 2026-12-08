@@ -92,8 +92,10 @@ const FROZEN: Record<string, number> = {
   // eq(entities.type, APP_KIND): `app` is a system PRIMARY kind no role is
   // ever worn as (an app is never a hat on a person or company), the same
   // sanctioned literal-kind case as `event` above. `made-on-pod.ts` lists the
-  // records; `propose-app-from-playbook.ts` finds a playbook's own record.
-  "packages/api/src/services/made-on-pod.ts": 1,
+  // records (and, for the reader's "Record it as yours" offers, the reader's
+  // own records, backend#1704); `propose-app-from-playbook.ts` finds a
+  // playbook's own record.
+  "packages/api/src/services/made-on-pod.ts": 2,
   "packages/api/src/services/playbook-app/propose-app-from-playbook.ts": 1,
 };
 
