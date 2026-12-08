@@ -34,7 +34,7 @@ import type {
 } from "@synap-core/types/renderer-resolution";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { DrawFailure } from "../object/content/draw-failure";
-import { isInstalledFrameCell } from "../object/content/renderer-switch-model";
+import { isInstalledCell } from "../object/content/renderer-switch-model";
 import type { ObjectRendererState } from "../object/content/use-object-renderer";
 
 /** The Home subject of a space or a project. */
@@ -68,7 +68,7 @@ export function homeState(read: ObjectRendererState): HomeState {
   const { resolution, status } = read;
   if (resolution.kind === "cell") {
     const key = resolution.ref.cellKey;
-    if (typeof key === "string" && isInstalledFrameCell(status, key)) {
+    if (typeof key === "string" && isInstalledCell(status, key)) {
       return { state: "cell", cellKey: key };
     }
     return { state: "undrawable" };

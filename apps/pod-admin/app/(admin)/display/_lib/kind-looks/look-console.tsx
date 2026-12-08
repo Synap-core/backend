@@ -431,8 +431,9 @@ export function LookCanvas({
   ) : (
     <div className="mx-auto flex max-w-xl flex-col gap-5">
       {(["entity-card", "entity-detail"] as const).map((slot) => {
-        // Pod admin draws only frame cells: a chosen cell it cannot draw is
-        // named, never passed off as Synap's default look.
+        // Pod admin draws a module cell or an HTML page cell; a chosen cell
+        // it cannot draw (no source, a page too large to run) is named,
+        // never passed off as Synap's default look.
         const part = slot === "entity-card" ? look.card : look.detail;
         return (
           <figure key={slot} className="flex flex-col gap-2">

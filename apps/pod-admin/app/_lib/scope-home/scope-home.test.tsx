@@ -366,6 +366,32 @@ describe("the model", () => {
     ).toEqual({ state: "undrawable" });
   });
 
+  it("a bound HTML page cell (runtime direct) draws, as CellByKey runs it", () => {
+    expect(
+      homeState({
+        state: "resolved",
+        resolution: {
+          kind: "cell",
+          ref: { kind: "cell", cellKey: "generated:space-cockpit" },
+          via: "binding",
+          readFailed: false,
+        },
+        status: {
+          bundle: null,
+          defaults: {},
+          installed: [
+            {
+              key: "generated:space-cockpit",
+              runtime: "direct",
+              contentKind: "widget",
+              viewTypes: [],
+            },
+          ],
+        },
+      })
+    ).toEqual({ state: "cell", cellKey: "generated:space-cockpit" });
+  });
+
   it("speaks through its catalog, French included", () => {
     expect(catalogProblems(SCOPE_HOME_CATALOGS)).toEqual([]);
   });

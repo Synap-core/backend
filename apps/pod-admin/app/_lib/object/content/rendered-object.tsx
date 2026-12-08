@@ -63,9 +63,12 @@ import { frameT, type RendererWordSubject } from "./frame-copy";
 import { readFailure, type DrawFailure } from "./draw-failure";
 import {
   HIDDEN_CODES,
+  cellEmbedRead,
   moduleCellSource,
   type ModuleCellSource,
 } from "./markdown-model";
+import { HtmlFrame } from "./html-frame";
+import { moduleFrameAnchor } from "./use-frame-context";
 import {
   DrawFailed,
   ModuleFrame,
@@ -74,8 +77,6 @@ import {
   type ModuleFrameIdentity,
 } from "./module-frame";
 import { useHostModules } from "./use-host-modules";
-import { type RenderersStatus } from "./use-object-renderer";
-import { isInstalledFrameCell } from "./renderer-switch-model";
 import {
   BASIC_PICK,
   choosePick,
@@ -257,10 +258,16 @@ export function ModuleCell({
 }
 
 /**
- * One cell by its type key, read on the viewer's own floor. A cell that is
- * not a module frame cell (or not visible) draws `fallback`; a failed read is
- * an error with Try again and its cause, never the fallback alone: the
- * fallback sits under it, so the page's door stays.
+ * One cell by its type key, read on the viewer's own floor, drawn as the
+ * cell's own page draws it (`CellRun`, `cell-view.tsx`): a module cell in the
+ * module frame, an HTML page cell (a kind's card written for the widget host,
+ * `generated:company-card`) in the page frame, its reads asked as the cell
+ * (`{kind: "cell", typeKey}`) and anchored to what it draws, so the widget
+ * host's `context.entityId` is the record (founder dogfood, 7 Dec 2026: every
+ * HTML card on a record drew Synap's default look). A cell pod admin cannot
+ * run (no source, a page too large to run) or cannot see draws `fallback`; a
+ * failed read is an error with Try again and its cause, never the fallback
+ * alone: the fallback sits under it, so the page's door stays.
  */
 export function CellByKey({
   cellKey,
@@ -333,10 +340,32 @@ export function CellByKey({
   if (query.isLoading) {
     return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
   }
-  if (!source) return <>{fallback}</>;
+  // Not a module: an HTML page small enough to run, or nothing pod admin runs.
+  const read = source
+    ? null
+    : cellEmbedRead({ isLoading: false, error: null, data: query.data });
+  const page = read?.state === "page" && !read.tooLarge ? read : null;
   // A proposed state goes ONLY to a cell that declared it can draw one.
   if (proposed && !cellDeclaresInput(query.data, "proposed"))
     return <>{fallback}</>;
+  if (page) {
+    return (
+      <div className="flex flex-col gap-2">
+        <HtmlFrame
+          html={page.html}
+          // The host's lens (the record's space); else the cell's own.
+          workspaceId={workspaceId ?? page.workspaceId}
+          title={title}
+          fill={fill}
+          surface={{ kind: "cell", typeKey: cellKey }}
+          anchor={moduleFrameAnchor(identity)}
+          refusedAction={basicDoor}
+        />
+        {footer && <div className="flex justify-end">{footer}</div>}
+      </div>
+    );
+  }
+  if (!source) return <>{fallback}</>;
   return (
     <div className="flex flex-col gap-2">
       <ModuleCell
@@ -358,21 +387,6 @@ export function CellByKey({
       {footer && <div className="flex justify-end">{footer}</div>}
     </div>
   );
-}
-
-/**
- * The resolved cell's key when pod admin can run it: one of the pod's
- * installed FRAME cells. A binding to a cell only another host draws (the
- * desktop's own `entity-detail-task`) is not a frame here: the page keeps its
- * identity card rather than reading a source it cannot run.
- */
-export function drawableCellKey(
-  ref: { cellKey?: unknown },
-  status: RenderersStatus
-): string | null {
-  const key = typeof ref.cellKey === "string" ? ref.cellKey : null;
-  if (!key) return null;
-  return isInstalledFrameCell(status, key) ? key : null;
 }
 
 /**

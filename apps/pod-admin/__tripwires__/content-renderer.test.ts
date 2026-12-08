@@ -276,6 +276,18 @@ describe("content is drawn, never injected", () => {
       "_lib",
       "cell-version-preview.tsx"
     );
+    // A record's card or detail whose resolved cell is an HTML page (a
+    // kind's card written for the widget host, `generated:company-card`)
+    // runs it in the same bridged frame, asked as the cell and anchored to
+    // the record (`CellByKey`; founder dogfood, 7 Dec 2026:
+    // `rendered-object.test.tsx`).
+    const renderedSite = join(
+      "app",
+      "_lib",
+      "object",
+      "content",
+      "rendered-object.tsx"
+    );
     expect(sites.sort()).toEqual(
       [
         pageSite,
@@ -284,6 +296,7 @@ describe("content is drawn, never injected", () => {
         connectedSite,
         cellPage,
         versionPreview,
+        renderedSite,
         ...proposalSites,
       ].sort()
     );
@@ -298,8 +311,14 @@ describe("content is drawn, never injected", () => {
     );
     // Non-vacuity: the scan sees the wrapper the Display console uses.
     expect(html.wrappers).toContain("CellRun");
+    // ...and the record's renderer (`CellByKey`), placed directly by the
+    // space map and Storage's forecast (each a bundle cell, a module; a page
+    // would draw in the page frame there too).
+    expect(html.wrappers).toContain("CellByKey");
     expect(html.mounters).toEqual(
       [
+        join("app", "_lib", "space-map", "space-map.tsx"),
+        join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
         join(
           "app",
           "(admin)",
