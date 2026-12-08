@@ -68,6 +68,7 @@ export const PDF_REFUSAL_CODES = {
   notAPdf: "NOT_A_PDF",
   unsupportedType: "UNSUPPORTED_TYPE",
   noSpace: "PDF_NO_SPACE",
+  resultNotKept: "PDF_RESULT_NOT_KEPT",
 } as const;
 
 /**
