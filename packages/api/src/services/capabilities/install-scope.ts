@@ -143,9 +143,11 @@ export async function mayInstallAt(
  * `POST /capabilities/apply`): the caller may apply this definition only
  * where they may install it. Refused otherwise (FORBIDDEN), never filed: an
  * inline definition cannot ride a `capability.install` request (its approval
- * re-reads the package from the catalog), and the clients already turn this
- * refusal into the pod's install request (`POST /installations/request`,
- * the Marketplace's "Ask to install").
+ * re-reads the package from the catalog). The request door is the
+ * marketplace install (`marketplace.install`, `market.install`, or
+ * `POST /installations/request` with computer "pod", which synap-cli files
+ * when it may not apply): each goes through `runMarketInstall` and files a
+ * `capability.install` request.
  */
 export async function assertMayApplyCapabilityDefinition(input: {
   userId: string;

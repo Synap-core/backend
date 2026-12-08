@@ -56,6 +56,7 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { listMachines } from "../machine-roster.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import { deepEqual } from "../capabilities/market-source.js";
 import {
   applyInstallationRequest,
@@ -847,6 +848,17 @@ export async function requestInstallation(
       );
     manifest = catalog.installable.manifest;
     kind = catalog.installable.kind;
+    // Adding it from the catalog lands it pod-wide (`addCatalogCapability`),
+    // which only a pod admin may approve (the install rung, finding
+    // 15f4851e). The approval also runs on this person's computer, which a
+    // pod admin cannot act on, so a member's ask that needs the addition
+    // could never be approved: say so now instead of filing it.
+    if (!(await isPodAdmin(input.userId)))
+      return refused(
+        403,
+        "DENIED",
+        `${key} is not on the pod yet, and adding it to the pod is a pod admin's to decide. Ask to install it from the Marketplace first, then ask again for your computer.`
+      );
     addition = {
       slug: key,
       name: catalog.name,
