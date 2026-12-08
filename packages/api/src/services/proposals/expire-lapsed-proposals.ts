@@ -315,6 +315,17 @@ export function selectLapsedGuestIds(
     .map((r) => r.id);
 }
 
+/** The agent type of a form actor (written only by the forms door). */
+const FORM_ACTOR_AGENT_TYPE = "form:%";
+
+/**
+ * A guest's submission, as SQL: filed by a form actor. It keeps its own clock
+ * (the form's `retentionDays`, {@link selectLapsedGuestIds}), so the
+ * unanswered rule never ends it early. `EXISTS`, not `NOT IN`, so a row with
+ * no actor is not a guest's.
+ */
+const isGuestSubmissionSql = drizzleSql<boolean>`EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${proposals.agentUserId} AND ${users.agentType} LIKE ${FORM_ACTOR_AGENT_TYPE})`;
+
 /** Pending guest proposals whose own expiry passed (query half). */
 async function findLapsedGuestProposals(
   now: Date
@@ -322,7 +333,7 @@ async function findLapsedGuestProposals(
   const formActors = db
     .select({ id: users.id })
     .from(users)
-    .where(like(users.agentType, "form:%"));
+    .where(like(users.agentType, FORM_ACTOR_AGENT_TYPE));
   const rows = (await db
     .select({
       id: proposals.id,
@@ -424,6 +435,10 @@ export async function expireFailedRowsOfEndedSessions(
  * again if you still need it."), never silently: `list_proposals` and every
  * history say so, and the job it was filed in gets one line in its room
  * ({@link unansweredRoomLine}).
+ *
+ * A guest's submission to a public form never ends here: it carries its own
+ * clock, the form's `retentionDays` (1 to 365, default 30), and its answers
+ * are scrubbed when it expires, so 14 days would break the owner's setting.
  */
 
 /** What the decision reads of one pending request: no payload, three keys. */
@@ -544,8 +559,8 @@ async function tellRoomsOfUnanswered(
 /**
  * Expire the pending requests that ended unanswered ({@link
  * selectUnansweredIds}). Bounded: only pending rows filed before the limit,
- * gates left out in SQL, and no payload read (the verb, the last revision's
- * time and the newest Later are projected). The write re-asserts `pending`
+ * gates and guests' submissions left out in SQL, and no payload read (the
+ * verb, the last revision's time and the newest Later are projected). The write re-asserts `pending`
  * and that nobody set it aside since the read, so a person's Later or
  * decision in between always wins. Returns the ids it moved.
  */
@@ -570,7 +585,8 @@ export async function expireUnansweredRequests(
       and(
         eq(proposals.status, ProposalStatus.PENDING),
         lt(proposals.createdAt, cutoff),
-        notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES])
+        notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES]),
+        drizzleSql`NOT ${isGuestSubmissionSql}`
       )
     );
   const ids = selectUnansweredIds(candidates, now);

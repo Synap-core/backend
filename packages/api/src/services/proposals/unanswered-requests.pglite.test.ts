@@ -20,7 +20,10 @@
  *  - a stage gate, an access request and a merge question filed 20 days
  *    ago: kept (rules out "every pending row": a gate waits for its answer,
  *    access and merge keep their own rules);
- *  - an approved row of 20 days: untouched (rules out "any status").
+ *  - an approved row of 20 days: untouched (rules out "any status");
+ *  - a guest's submission to a public form filed 20 days ago, its own
+ *    retention not yet over: kept (rules out "a guest's answers end before
+ *    the form's retention").
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -101,6 +104,7 @@ const OWNER = randomUUID();
 const AGENT = randomUUID();
 const SESSION = randomUUID();
 const CHANNEL = randomUUID();
+const FORM_ACTOR = randomUUID();
 
 async function request(opts: {
   filedDaysAgo: number;
@@ -108,6 +112,9 @@ async function request(opts: {
   targetType?: string;
   status?: string;
   revisedDaysAgo?: number;
+  agentUserId?: string;
+  sessionId?: string | null;
+  expiresInDays?: number;
 }): Promise<string> {
   const id = randomUUID();
   const revisions =
@@ -116,18 +123,19 @@ async function request(opts: {
       : [{ at: daysAgo(opts.revisedDaysAgo).toISOString(), by: OWNER }];
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, data,
-       created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
-     values ($1, $2, $3, $4, 'target-1', '{}'::jsonb, $5, $5, $6, $7, $8::jsonb, $9)`,
+       created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at, expires_at)
+     values ($1, $2, $3, $4, 'target-1', '{}'::jsonb, $5, $5, $6, $7, $8::jsonb, $9, $10)`,
     [
       id,
       opts.status ?? "pending",
       opts.proposalType ?? "update",
       opts.targetType ?? "entity",
-      AGENT,
+      opts.agentUserId ?? AGENT,
       OWNER,
-      SESSION,
+      opts.sessionId === undefined ? SESSION : opts.sessionId,
       JSON.stringify(revisions),
       daysAgo(opts.filedDaysAgo),
+      opts.expiresInDays === undefined ? null : daysAgo(-opts.expiresInDays),
     ]
   );
   return id;
@@ -158,6 +166,11 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, user_type) values ($1, 'o@x.test', 'human')`,
     [OWNER]
+  );
+  // A public form's actor: the forms door writes `form:<id>` as its type.
+  await q(
+    `insert into users (id, email, user_type, agent_type) values ($1, 'f@x.test', 'agent', 'form:contact')`,
+    [FORM_ACTOR]
   );
   await q(
     `insert into focus_sessions (id, user_id, goal, status, channel_id) values ($1, $2, 'Draft the follow-ups', 'active', $3)`,
@@ -191,6 +204,14 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
     });
     const merge = await request({ filedDaysAgo: 20, proposalType: "merge" });
     const decided = await request({ filedDaysAgo: 20, status: "approved" });
+    // The form keeps answers 30 days: 20 days in, its own clock still runs.
+    const guest = await request({
+      filedDaysAgo: 20,
+      proposalType: "create",
+      agentUserId: FORM_ACTOR,
+      sessionId: null,
+      expiresInDays: 10,
+    });
 
     const result = await expireLapsedProposals(NOW);
 
@@ -207,6 +228,7 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
       gate,
       access,
       merge,
+      guest,
     ]) {
       expect((await rowOf(id)).status, id).toBe("pending");
     }
