@@ -22,6 +22,8 @@ import {
   ForecastSection,
   RoomSection,
   type RoomState,
+  StorageStateLine,
+  storageState,
 } from "./_lib/storage-view";
 
 export default function StoragePage() {
@@ -55,6 +57,7 @@ export default function StoragePage() {
     <PageShell>
       <PageHeader title={t("title")} description={t("description")} />
       <div className="flex flex-col gap-4">
+        <StorageStateLine state={storageState(view)} />
         <ForecastSection
           placement={bundleCellPlacement(status, FORECAST_CELL)}
           onRetry={() => void status.refetch()}

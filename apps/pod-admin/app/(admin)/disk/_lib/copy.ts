@@ -8,6 +8,13 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   title: "Storage",
   description: "Where this pod’s disk is heading, and what you can free on it.",
+  "state.unknown": "The server has not sent its disk readings yet.",
+  "state.full":
+    "A disk is full in about {days, plural, one {# day} other {# days}}.",
+  "state.low": "A disk is low on free space.",
+  "state.room":
+    "Room for about {days, plural, one {# day} other {# days}} at the pace of the last two weeks.",
+  "state.calm": "No disk is filling up.",
   "forecast.title": "Where it is heading",
   "forecast.frame": "Disk forecast",
   "forecast.plan.title": "The disk forecast comes with a Synap plan",
@@ -27,7 +34,7 @@ export const en = {
   "use.hint":
     "Measured hourly from what the pod already knows; nothing walks your files.",
   "use.disk.data": "Data disk",
-  "use.disk.docker": "Docker disk",
+  "use.disk.docker": "Apps disk",
   "use.disk.other": "Disk “{label}”",
   "use.disk.line": "{used} used of {total} · {free} free",
   "use.cat.database": "Database",
@@ -48,6 +55,14 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   title: "Stockage",
   description: "Où va le disque de ce pod, et ce que vous pouvez y libérer.",
+  "state.unknown":
+    "Le serveur n’a pas encore envoyé les mesures de ses disques.",
+  "state.full":
+    "Un disque sera plein dans environ {days, plural, one {# jour} other {# jours}}.",
+  "state.low": "Un disque manque de place libre.",
+  "state.room":
+    "De la place pour environ {days, plural, one {# jour} other {# jours}} au rythme des deux dernières semaines.",
+  "state.calm": "Aucun disque ne se remplit.",
   "forecast.title": "Où il va",
   "forecast.frame": "Prévision du disque",
   "forecast.plan.title": "La prévision du disque vient avec une offre Synap",
@@ -68,7 +83,7 @@ export const fr: Catalog<typeof en> = {
   "use.hint":
     "Mesuré chaque heure à partir de ce que le pod sait déjà ; rien ne parcourt vos fichiers.",
   "use.disk.data": "Disque des données",
-  "use.disk.docker": "Disque Docker",
+  "use.disk.docker": "Disque des applications",
   "use.disk.other": "Disque « {label} »",
   "use.disk.line": "{used} utilisés sur {total} · {free} libres",
   "use.cat.database": "Base de données",
