@@ -18,8 +18,16 @@
  *   - `run`        — ONE run's detail page (an automation run or a playbook
  *                    run: the prober tells which; both are stored as `run`).
  *   - `home`       — the Home of ONE workspace or ONE project: what its page
- *                    opens on (wave eb60e1fd, founder 7 Dec 2026). The space
- *                    map draws it when nothing is bound.
+ *                    opens on (wave eb60e1fd, founder 7 Dec 2026). RETIRED
+ *                    as a store (lane H3, founder 8 Dec 2026, design "Home:
+ *                    one door"): the target still parses, so a door may name
+ *                    it, but its writes are aliases onto the ONE Home store,
+ *                    the surface attached in the scope's `detail` slot
+ *                    (`services/surfaces/scope-home.ts`; `setProfileRenderer`
+ *                    and `synap_promote_cell_to_renderer` route there), and
+ *                    no resolution reads a `renderer_bindings` row for a
+ *                    Home. The conversion `h3.surfaces.scope-home` moved and
+ *                    revoked the rows that existed.
  *
  * Every target in `renderer_bindings` takes the four scopes (`RENDERER_SCOPES`:
  * workspace, pod, user, and project since 0487); a capability page-set only

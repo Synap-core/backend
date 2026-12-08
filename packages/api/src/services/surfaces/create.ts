@@ -44,6 +44,7 @@ import {
   attachmentMetaProblem,
   insertAttachment,
   replaceSlot,
+  isScopeHomeSlot,
   surfaceShapeProblem,
   type SurfaceActor,
   type SurfaceDenied,
@@ -211,7 +212,12 @@ export async function createSurface(
     bodyWorkspaceId: bodyWs,
     ...(input.slot ? { slot: input.slot } : {}),
     ...(input.label?.trim() ? { label: input.label.trim() } : {}),
-    ...(options.replaceSlot && input.slot ? { replaceSlot: true } : {}),
+    // A space's or a project's Home (its `detail` slot) holds one look: a
+    // surface made there always replaces the one it had (lane H3).
+    ...((options.replaceSlot || isScopeHomeSlot(input.anchor, input.slot)) &&
+    input.slot
+      ? { replaceSlot: true }
+      : {}),
   };
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,

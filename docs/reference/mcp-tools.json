@@ -8397,7 +8397,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill(\"system/synap/from-intent\").\nCall it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).\nDEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n\nEXAMPLES: synap_load_skill(\"system/synap/multi-entity-capture\").\nALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: \"proposed\"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. \"Queued that for your review: [Review proposal](<reviewUrl>)\" — never report a proposed write as simply done, and never withhold the link.\n`status: \"partial\"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\nA REJECTION is a CORRECT outcome — do not retry it: `status: \"rejected\"` with reason \"already-known\" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), \"no-durable-content\" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.",
+      "description": "THE write door for everything worth remembering, in whatever shape you have it: never classify first, send as much structure as you have.\n• `text` alone → free text, AI-structured into the right entities (the raw text is kept as provenance).\n• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill(\"system/synap/from-intent\").\nCall it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\nDEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n\nEXAMPLES: synap_load_skill(\"system/synap/multi-entity-capture\").\nALWAYS returns the same receipt: { status, scope: { workspaceId, projectId, sessionId }, writeReceipt }. `status: \"proposed\"` is SUCCESS, not an error — writeReceipt.reviewUrl is a clickable link you MUST surface as a markdown link in your reply, e.g. \"Queued that for your review: [Review proposal](<reviewUrl>)\" — never report a proposed write as simply done, and never withhold the link.\n`status: \"partial\"` means the entities landed but at least one `relations[]` edge did NOT — the failed edges are named in `relationsFailed[]` with a reason. Do not report a partial capture as done: say which edges did not land. Usual cause: a `type` naming no relation def; re-send those edges with a real slug.\nA REJECTION is a CORRECT outcome — do not retry it: `status: \"rejected\"` with reason \"already-known\" (a lone entity carrying nothing but identity signals that already resolve to an existing one — its id is returned; re-send with content / extra properties / relations to ENRICH it instead), \"no-durable-content\" (nothing storable was sent). When the AI structurer is DOWN the text lane no longer rejects — it saves your text as a plain unstructured note and returns `degraded: true` with a `degradedNotice`: the note LANDED, but it is NOT the person/task/decision it describes, so relay that notice to the user instead of reporting a normal capture.",
       "parameters": [
         {
           "name": "text",
@@ -11539,13 +11539,19 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Set what a Space opens on: a cell (cellKey, from synap_list_cells for that workspace: e.g. an app cell made with synap_create_cell), a website (url; with podAppClientId when it is a pod app signing in with Synap), or clear:true for the space's own home. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+      "description": "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
       "parameters": [
         {
           "name": "workspaceId",
           "type": "string",
           "required": true,
           "description": "Workspace UUID"
+        },
+        {
+          "name": "viewId",
+          "type": "string",
+          "required": false,
+          "description": "The view to open on: a bento, board or whiteboard."
         },
         {
           "name": "cellKey",
@@ -11594,6 +11600,10 @@
         "type": "object",
         "properties": {
           "workspaceId": { "type": "string", "description": "Workspace UUID" },
+          "viewId": {
+            "description": "The view to open on: a bento, board or whiteboard.",
+            "type": "string"
+          },
           "cellKey": {
             "description": "The cell to open on, e.g. 'cell:crm:pipeline' or 'generated:lead-desk'.",
             "type": "string"
@@ -13295,7 +13305,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED: the `reason` is recorded and feeds that agent's scorecard. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. There is deliberately NO approve tool: approval is the HUMAN step (an agent key that approved its own write would be self-approving) — point the user at the proposal's review link instead. Rejecting is safe by the same logic in reverse: it only PREVENTS a change from landing, so it carries no self-approval or undo risk.",
+      "description": "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
       "parameters": [
         {
           "name": "proposalId",

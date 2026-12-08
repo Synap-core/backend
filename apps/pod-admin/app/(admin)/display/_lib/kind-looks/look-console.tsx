@@ -470,7 +470,12 @@ export function LookCanvas({
                     Icon={Icon}
                     color={color}
                     label={
-                      part.cellKey
+                      // Only a part someone CHOSE names its cell: Synap's
+                      // default also answers a cell key (its built-in
+                      // cell, `__entity-block`), and that part is drawn
+                      // by Synap's default look, not by "a cell pod admin
+                      // can't draw" (founder dogfood, 8 Dec 2026).
+                      part.cellKey && !isDefaultPart(part)
                         ? t("preview.appDraws", { name: part.name })
                         : t("preview.default")
                     }

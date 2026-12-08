@@ -297,6 +297,10 @@ export const OUTPUT_RETIRED_REASONS = [
   // proposed decision asks; the asks raised before that rule retire here
   // (api `services/decisions/retire-unasked-decision-asks.ts`).
   "not_asked",
+  // A playbook param slot whose value ARRIVED by another door (a re-follow's
+  // params, the goal's params, an answer to a sibling slot): the question is
+  // moot (decision a93a7086 Q4, api `focus-sessions/param-slots.ts`).
+  "param_supplied",
 ] as const;
 
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];

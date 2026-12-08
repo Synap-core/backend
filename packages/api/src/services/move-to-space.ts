@@ -50,6 +50,7 @@ import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { readPlaybookProcess } from "../schemas/playbook-process.js";
 import { linkRefsOf } from "./playbooks/playbook-links.js";
+import { STARTER_ROLE } from "./playbooks/playbook-automation-links.js";
 
 export const MOVABLE_TYPES = ["playbook", "automation", "view"] as const;
 export const SHAREABLE_TYPES = ["playbook", "skill"] as const;
@@ -383,7 +384,14 @@ async function planMove(
             automations,
             eq(automations.id, playbookAutomations.automationId)
           )
-          .where(eq(playbookAutomations.playbookId, object.id))
+          .where(
+            and(
+              eq(playbookAutomations.playbookId, object.id),
+              // A `starter` only references the playbook (its own flow runs
+              // it): never carried; `playbookDependants` checks it as a runner.
+              drizzleSql`${playbookAutomations.role} is distinct from ${STARTER_ROLE}`
+            )
+          )
       : [];
   const carried = carriedRows.filter(
     (a) => a.workspaceId === object.workspaceId

@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { isIngestOnlyAutomation } from "../ingest-only-run.js";
+import {
+  isIngestOnlyAutomation,
+  nodeNeedsRunSession,
+} from "../ingest-only-run.js";
 
 const INGEST = {
   dataContract: {
@@ -148,5 +151,56 @@ describe("isIngestOnlyAutomation: decided from declared facts only", () => {
     expect(
       isIngestOnlyAutomation({ metadata: INGEST, flowDefinition: null })
     ).toBe(false);
+  });
+});
+
+describe("nodeNeedsRunSession: a run opens a session only when someone must work in it (R9)", () => {
+  /** Every node type of "A pull request moves its change" (builder.yaml). */
+  const PR_MOVES_CHANGE = [
+    node("t", "trigger"),
+    node("route", "switch", { expression: "{{trigger.payload.event}}" }),
+    node("into-default", "condition", { expression: "true" }),
+    node("upsert", "output", { outputType: "entity_create" }),
+    node("when-draft", "select", { when: true, ifTrue: "a", ifFalse: "b" }),
+    node("move", "output", { outputType: "entity_update" }),
+    node("find", "query", { profileSlug: "change" }),
+    node("open-change", "guard", { checks: [] }),
+  ];
+
+  it("routing, reading, waiting and an entity write need no session to run", () => {
+    expect(PR_MOVES_CHANGE.length).toBeGreaterThan(5);
+    for (const n of [
+      ...PR_MOVES_CHANGE,
+      node("wait", "delay", { duration: "5m" }),
+    ]) {
+      expect(nodeNeedsRunSession(n), JSON.stringify(n)).toBe(false);
+    }
+    // What only stores stays session-free too.
+    for (const n of GITHUB_DEV_LOOP.nodes) {
+      expect(nodeNeedsRunSession(n)).toBe(false);
+    }
+  });
+
+  it("a node a person or agent works in, or one not classified, needs the session", () => {
+    for (const n of [
+      node("x", "command", { commandId: "c" }),
+      node("x", "capability", {}),
+      node("x", "skill", {}),
+      node("x", "playbook_run", {}),
+      node("x", "sub_automation", {}),
+      node("x", "loop", {}),
+      node("x", "fetch", {}),
+      node("x", "output", { outputType: "notification" }),
+      node("x", "output", { outputType: "channel_message" }),
+      node("x", "output", { outputType: "session_update" }),
+      node("x", "output", { outputType: "complete_outcome" }),
+      node("x", "output", { outputType: "facet_update" }),
+      node("x", "output", { outputType: "relation_create" }),
+      node("x", "output", { outputType: "webhook" }),
+      node("x", "output", {}),
+      node("x", "some_future_node", {}),
+    ]) {
+      expect(nodeNeedsRunSession(n), JSON.stringify(n)).toBe(true);
+    }
   });
 });

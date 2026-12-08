@@ -91,7 +91,7 @@ export function GraphMapView({
       return <MapAbsent map={map} plan door={door} />;
     case "cell":
       return (
-        <div className="h-[520px] min-h-[360px] overflow-hidden rounded-lg">
+        <div className="h-[720px] min-h-[480px] overflow-hidden rounded-lg">
           <CellByKey
             cellKey={placement.cellKey}
             identity={NO_FILTERS}

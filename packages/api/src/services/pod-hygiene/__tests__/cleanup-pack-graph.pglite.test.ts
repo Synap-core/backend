@@ -888,10 +888,16 @@ describe("merge_playbooks", () => {
       reason: "An enabled automation runs it: Weekly ship",
     });
     await q(`delete from automations where id = $1`, [byName]);
-    await automation({
+    const byId = await automation({
       name: "By id",
       nodes: [runNode({ playbookId: loser })],
     });
+    // Its `starter` row (the write door's, for the Process read) does not make
+    // it one of the loser's own: it still runs it.
+    await q(
+      `insert into playbook_automations (id, playbook_id, automation_id, role) values ($1, $2, $3, 'starter')`,
+      [randomUUID(), loser, byId]
+    );
     expect(await inspect("merge_playbooks", loser, params)).toEqual({
       ok: false,
       reason: "An enabled automation runs it: By id",

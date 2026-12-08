@@ -4871,7 +4871,7 @@ export function toolDefinitions() {
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
         "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
         '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
-        "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).\n" +
+        "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
         'EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").\n' +
@@ -6380,9 +6380,13 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Set what a Space opens on: a cell (cellKey, from synap_list_cells for that workspace: e.g. an app cell made with synap_create_cell), a website (url; with podAppClientId when it is a pod app signing in with Synap), or clear:true for the space's own home. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+        "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
       input: z.object({
         workspaceId: z.string().describe("Workspace UUID"),
+        viewId: z
+          .string()
+          .optional()
+          .describe("The view to open on: a bento, board or whiteboard."),
         cellKey: z
           .string()
           .optional()
@@ -7239,8 +7243,8 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED: the `reason` is recorded and feeds that agent's scorecard. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
-        "There is deliberately NO approve tool: approval is the HUMAN step (an agent key that approved its own write would be self-approving) — point the user at the proposal's review link instead. Rejecting is safe by the same logic in reverse: it only PREVENTS a change from landing, so it carries no self-approval or undo risk.",
+        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
+        "There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
       input: z.object({
         proposalId: z
           .string()

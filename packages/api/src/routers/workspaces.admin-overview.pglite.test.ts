@@ -290,3 +290,44 @@ describe("workspaces.adminOverview", () => {
     expect(list.find((s) => s.id === WS_BRAND)?.feeds).toHaveLength(4);
   });
 });
+
+/**
+ * `workspaces.overview` — the same cards for a pod member (decision 8ec6b558).
+ * OTHER is a member of Sales only and owns nothing. The discriminating rows,
+ * each named by the admin read above: Brand and Bare (spaces OTHER is not
+ * in), Launch (a pod-personal project of MEMBER that uses Sales) and Sales'
+ * source edge to Brand. The member's read must name none of them.
+ */
+describe("workspaces.overview", () => {
+  it("a member reads only their spaces, without projects or edges they may not see", async () => {
+    const mine = await caller(OTHER).overview();
+    expect(mine.map((s) => s.id)).toEqual([WS_SALES]);
+    expect(mine[0]).toMatchObject({
+      name: "Sales",
+      memberCount: 2,
+      entityCount: 3,
+      kindCount: 2,
+      linkedProjects: [],
+      readsFrom: [],
+      feeds: [],
+    });
+  });
+
+  it("the owner of every space reads them all, with the project they own", async () => {
+    const mine = await caller(MEMBER).overview();
+    const sales = mine.find((s) => s.id === WS_SALES);
+    expect(mine.map((s) => s.id)).toEqual(
+      expect.arrayContaining([WS_SALES, WS_BRAND, WS_BARE])
+    );
+    expect(sales?.linkedProjects).toEqual([
+      { id: P_LAUNCH, name: "Launch", colorSlot: 7 },
+    ]);
+    expect(sales?.readsFrom).toEqual([WS_BRAND]);
+  });
+
+  it("the whole-pod read still refuses a member", async () => {
+    await expect(caller(OTHER).adminOverview()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+});

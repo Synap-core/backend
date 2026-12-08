@@ -1,0 +1,264 @@
+/**
+ * The console's needs-you reads kept live (`attention-live.ts`, decision
+ * 9e1e17fb), driven through a fake socket.io socket.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - each of `notification:new`, `proposal:reviewed`, `focus_session:updated`
+ *    refreshes `signals.count`, `signals.list` and `proposals.list` once
+ *    (rules out "one of the three is missed", the browser's frozen-badge
+ *    defect); another event refreshes nothing;
+ *  - a burst folds into one leading and one trailing refresh a second
+ *    (rules out "a refresh per push" and "the last push is dropped");
+ *  - a reconnect refreshes, the first connect does not;
+ *  - every connect asks a FRESH presence ticket (`auth` is a function) and
+ *    hands `{ userId, token }`; a failed or unusable ticket hands an empty
+ *    auth (the pod refuses that attempt), never a throw;
+ *  - a refused handshake is tried again later (15 s, doubling); a transport
+ *    failure socket.io retries itself is left to it;
+ *  - the pod closing the socket (its 10-minute max age; socket.io does not
+ *    come back by itself) reconnects at once with a FRESH ticket; a pod that
+ *    closes it again within a minute is asked on the back-off, never in a
+ *    loop; a transport drop is left to socket.io;
+ *  - stopping disconnects and refreshes nothing after.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ATTENTION_EVENTS,
+  attentionRetryDelay,
+  startAttentionLive,
+  type AttentionCaches,
+  type AttentionSocket,
+} from "./attention-live";
+
+type AuthCallback = (data: Record<string, unknown>) => void;
+
+class FakeSocket implements AttentionSocket {
+  handlers = new Map<string, Array<(...args: unknown[]) => void>>();
+  active = true;
+  connect = vi.fn();
+  disconnect = vi.fn();
+  on(event: string, listener: (...args: unknown[]) => void) {
+    const list = this.handlers.get(event) ?? [];
+    list.push(listener);
+    this.handlers.set(event, list);
+    return this;
+  }
+  emit(event: string, ...args: unknown[]) {
+    for (const l of this.handlers.get(event) ?? []) l(...args);
+  }
+}
+
+function caches() {
+  const count = vi.fn();
+  const list = vi.fn();
+  const proposals = vi.fn();
+  const bag: AttentionCaches = {
+    signals: { count: { invalidate: count }, list: { invalidate: list } },
+    proposals: { list: { invalidate: proposals } },
+  };
+  /** How many times each of the three reads was refreshed. */
+  const refreshed = () => [
+    count.mock.calls.length,
+    list.mock.calls.length,
+    proposals.mock.calls.length,
+  ];
+  return { bag, refreshed };
+}
+
+async function start(
+  askTicket: () => Promise<unknown> = async () => ({
+    ticket: "synap_pt_abc",
+    userId: "person-1",
+  })
+) {
+  const socket = new FakeSocket();
+  const c = caches();
+  let auth: ((cb: AuthCallback) => void) | null = null;
+  const ask = vi.fn(askTicket);
+  const stop = startAttentionLive({
+    askTicket: ask,
+    caches: c.bag,
+    open: (a) => {
+      auth = a;
+      return socket;
+    },
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  return { socket, ...c, stop, ask, auth: () => auth! };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("startAttentionLive", () => {
+  it("opens the socket and connects it once wired", async () => {
+    const { socket } = await start();
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    for (const event of ATTENTION_EVENTS)
+      expect(socket.handlers.has(event), event).toBe(true);
+  });
+
+  it.each(ATTENTION_EVENTS)(
+    "%s refreshes the three needs-you reads once",
+    async (event) => {
+      const { socket, refreshed } = await start();
+      socket.emit(event, { any: "payload" });
+      expect(refreshed()).toEqual([1, 1, 1]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(refreshed()).toEqual([1, 1, 1]);
+    }
+  );
+
+  it("CONTROL: another event refreshes nothing", async () => {
+    const { socket, refreshed } = await start();
+    socket.emit("chat:message", {});
+    socket.emit("presence:init", {});
+    expect(refreshed()).toEqual([0, 0, 0]);
+  });
+
+  it("a burst folds into one leading and one trailing refresh a second", async () => {
+    const { socket, refreshed } = await start();
+    for (let i = 0; i < 5; i++) socket.emit("notification:new", {});
+    socket.emit("focus_session:updated", {});
+    expect(refreshed()).toEqual([1, 1, 1]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(refreshed()).toEqual([2, 2, 2]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(refreshed()).toEqual([2, 2, 2]);
+    // A later push, after the window: at once again.
+    socket.emit("proposal:reviewed", {});
+    expect(refreshed()).toEqual([3, 3, 3]);
+  });
+
+  it("a reconnect refreshes; the first connect does not", async () => {
+    const { socket, refreshed } = await start();
+    socket.emit("connect");
+    expect(refreshed()).toEqual([0, 0, 0]);
+    socket.emit("disconnect", "transport close");
+    socket.emit("connect");
+    expect(refreshed()).toEqual([1, 1, 1]);
+  });
+
+  it("every connect asks a fresh ticket and hands { userId, token }", async () => {
+    const { auth, ask } = await start();
+    const first = vi.fn();
+    const second = vi.fn();
+    auth()(first);
+    auth()(second);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(first).toHaveBeenCalledWith({
+      userId: "person-1",
+      token: "synap_pt_abc",
+    });
+    expect(second).toHaveBeenCalledWith({
+      userId: "person-1",
+      token: "synap_pt_abc",
+    });
+  });
+
+  it("a failed or unusable ticket hands an empty auth, never a throw", async () => {
+    for (const askTicket of [
+      async () => {
+        throw new Error("TOO_MANY_REQUESTS");
+      },
+      async () => ({ ticket: "synap_rt_room", userId: "person-1" }),
+      async () => null,
+    ]) {
+      const { auth } = await start(askTicket);
+      const cb = vi.fn();
+      auth()(cb);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cb).toHaveBeenCalledWith({});
+    }
+  });
+
+  it("a refused handshake is tried again later; a transport failure is socket.io's", async () => {
+    const { socket } = await start();
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    // Transport failure: socket.io is still retrying by itself.
+    socket.emit("connect_error", new Error("xhr poll error"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    // The pod refused the handshake: socket.io stops; we ask again later.
+    socket.active = false;
+    socket.emit("connect_error", new Error("Realtime auth: invalid session"));
+    await vi.advanceTimersByTimeAsync(attentionRetryDelay(0) - 1);
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.connect).toHaveBeenCalledTimes(2);
+    socket.emit("connect_error", new Error("refused again"));
+    await vi.advanceTimersByTimeAsync(attentionRetryDelay(1));
+    expect(socket.connect).toHaveBeenCalledTimes(3);
+    expect(attentionRetryDelay(1)).toBe(2 * attentionRetryDelay(0));
+    expect(attentionRetryDelay(20)).toBe(300_000);
+  });
+
+  it("reconnects at once with a FRESH ticket after the pod closes the socket at its max age", async () => {
+    let n = 0;
+    const { socket, auth, ask, refreshed } = await start(async () => ({
+      ticket: `synap_pt_${++n}`,
+      userId: "person-1",
+    }));
+    // From here, socket.io's connect calls `auth` (as it does on each attempt).
+    const handshakes: Record<string, unknown>[] = [];
+    socket.connect.mockImplementation(() =>
+      auth()((d) => {
+        handshakes.push(d);
+      })
+    );
+    socket.emit("connect");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    socket.emit("disconnect", "io server disconnect");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.connect).toHaveBeenCalledTimes(2);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(handshakes).toEqual([{ userId: "person-1", token: "synap_pt_1" }]);
+    // Back: what changed meanwhile is refreshed once.
+    socket.emit("connect");
+    expect(refreshed()).toEqual([1, 1, 1]);
+    // The next max age: another fresh ticket, never the spent one.
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    socket.emit("disconnect", "io server disconnect");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(handshakes.at(-1)).toEqual({
+      userId: "person-1",
+      token: "synap_pt_2",
+    });
+  });
+
+  it("a pod that closes the socket again within a minute is asked on the back-off, never in a loop", async () => {
+    const { socket } = await start();
+    socket.emit("connect");
+    await vi.advanceTimersByTimeAsync(5_000);
+    socket.emit("disconnect", "io server disconnect");
+    await vi.advanceTimersByTimeAsync(attentionRetryDelay(0) - 1);
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it("CONTROL: a transport drop is left to socket.io's own reconnection", async () => {
+    const { socket } = await start();
+    socket.emit("connect");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    socket.emit("disconnect", "transport close");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(socket.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("stopping disconnects, and nothing refreshes after", async () => {
+    const { socket, refreshed, stop } = await start();
+    socket.emit("notification:new", {});
+    socket.emit("notification:new", {});
+    stop();
+    expect(socket.disconnect).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    socket.emit("notification:new", {});
+    expect(refreshed()).toEqual([1, 1, 1]);
+  });
+});

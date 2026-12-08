@@ -151,6 +151,11 @@ export const CELL_BRIDGE_READ_OPS = {
   "kinds.map": [],
   "data.map": ["kind", "limit", "offset"],
   "engine.map": [],
+  // What the pod holds, BY KIND (frame contract 19): each kind's count and
+  // how the things of two kinds link, with how many links
+  // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
+  // host's space when it names one, else the viewer's whole floor.
+  "data.kinds": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -286,6 +291,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "kinds.map": "refused",
   "data.map": "refused",
   "engine.map": "refused",
+  // What the pod holds by kind (frame contract 19): the same whole-pod or
+  // whole-space overview, not proven to narrow to a project.
+  "data.kinds": "refused",
 };
 
 /**
@@ -569,9 +577,10 @@ export function playbooksListAnswer(answer: unknown): {
  * `expectedOutputs` in stage order, first seen first. A slot with no kind
  * names none. A kind is the slot's own word (a record kind such as `post`,
  * or an artifact such as `document`, `pull_request`), unmapped: the reader
- * decides which of them are kinds of its space. At most 30.
+ * decides which of them are kinds of its space. At most 30. THE rule: the
+ * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it.
  */
-function playbookOutputKinds(p: Record<string, unknown>): string[] {
+export function playbookOutputKinds(p: Record<string, unknown>): string[] {
   const slots = [
     ...(Array.isArray(p.expectedOutputs) ? p.expectedOutputs : []),
     ...(Array.isArray(p.stages) ? p.stages : [])

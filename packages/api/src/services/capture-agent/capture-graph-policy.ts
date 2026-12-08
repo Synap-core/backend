@@ -74,87 +74,107 @@ export function captureGraphEventKeys(
   operations: CompositeProposalOperation[]
 ): CaptureGraphEventKey[] {
   const keys = new Map<string, CaptureGraphEventKey>();
-  const add = (key: CaptureGraphEventKey) => {
-    const mapKey = `${key.subjectType}.${key.action}::${key.subjectProfileSlug ?? ""}::${key.subjectUoValidated ?? ""}`;
-    if (!keys.has(mapKey)) keys.set(mapKey, key);
-  };
   for (const op of operations) {
-    if (op.op === "create_entity") {
-      const props = op.properties as Record<string, unknown> | undefined;
-      const subjectUoValidated =
-        typeof props?.uo_validated === "boolean"
-          ? props.uo_validated
-          : undefined;
-      add({
-        subjectType: "entity",
-        action: "create",
-        subjectProfileSlug: op.profileSlug,
-        ...(subjectUoValidated !== undefined ? { subjectUoValidated } : {}),
-      });
-      if (op.facets && op.facets.length > 0)
-        add({ subjectType: "facet", action: "attach" });
-    } else if (op.op === "create_session") {
-      // The SAME keys the direct session door judges: `createFocusSession`
-      // gates `focus_session.create`, and a create-time blocker is judged as
-      // `link.create` by `addCreateTimeBlockers` (the parent edge is not
-      // separately governed there, so it is not here).
-      add({ subjectType: "focus_session", action: "create" });
-      if (
-        (op.blockedByRefs?.length ?? 0) > 0 ||
-        (op.blockedBySessionIds?.length ?? 0) > 0
-      ) {
-        add({ subjectType: "link", action: "create" });
-      }
-    } else if (op.op === "create_project") {
-      add({ subjectType: "project", action: "create" });
-    } else if (op.op === "create_track") {
-      // The SAME keys the start-goal door judges (`startTrack` gates
-      // `track.create`); a goal waiting on a goal is `link.create` on the
-      // governed dependency door.
-      add({ subjectType: "track", action: "create" });
-      if (
-        (op.blockedByRefs?.length ?? 0) + (op.blockedByTrackIds?.length ?? 0) >
-        0
-      ) {
-        add({ subjectType: "link", action: "create" });
-      }
-    } else if (op.op === "create_document") {
-      add({ subjectType: "document", action: "create" });
-      // Attaching it as an entity's body is a governed entity update on the
-      // direct door (`synap_create_document` → `entities.update`).
-      if (op.entityRef || op.entityId) {
-        add({ subjectType: "entity", action: "update" });
-      }
-    } else if (op.op === "create_link") {
-      // `POST /links` judges every edge as `link.create` — a step waiting on
-      // a decision or a goal included (the governed dependency door).
-      add({ subjectType: "link", action: "create" });
-    } else if (op.op === "update_session") {
-      // The SAME key the session update door judges.
-      add({ subjectType: "focus_session", action: "update" });
-    } else if (op.op === "remove_link") {
-      // The SAME key `DELETE /links` and the dependency door judge.
-      add({ subjectType: "link", action: "delete" });
-    } else if (op.op in COMPOSITE_OP_GATE_PAIRS) {
-      // Every other op is judged on the door its arm performs, the ONE map the
-      // gate-pair derivation reads (`COMPOSITE_OP_GATE_PAIRS`).
-      const pair =
-        COMPOSITE_OP_GATE_PAIRS[op.op as keyof typeof COMPOSITE_OP_GATE_PAIRS];
-      add({ subjectType: pair.subjectType, action: pair.action });
-    } else {
-      // FAIL CLOSED. The SAME defect class as the hardcoded gate pair this
-      // wave removed: an op arm this function does not recognise produced NO
-      // key, so the evaluator never scored it — and since the caller only
-      // needs every EMITTED key to say `execute`, a graph of (entity + an
-      // unknown arm) would auto-apply the unknown arm ungoverned. Silence is
-      // exactly the wrong answer here; unreachable via the typed union, and
-      // that is the point — a new arm must be mapped, not defaulted.
-      throw new Error(
-        `captureGraphEventKeys: unrecognized composite operation "${
-          (op as { op?: unknown }).op
-        }" — map it to a governed (subjectType, action) pair before it can be auto-applied.`
-      );
+    for (const key of compositeOpEventKeys(op)) {
+      const mapKey = `${key.subjectType}.${key.action}::${key.subjectProfileSlug ?? ""}::${key.subjectUoValidated ?? ""}`;
+      if (!keys.has(mapKey)) keys.set(mapKey, key);
     }
   }
   return [...keys.values()];
+}
+
+/**
+ * The `(subjectType, action)` keys ONE op exercises: the door its arm
+ * performs. The one per-op derivation, read by the governance scoring above
+ * and by the fence that checks a space-limited key's plan step by step
+ * (`fenced-capture-graph.ts`), so the two can never judge a step on
+ * different doors.
+ */
+export function compositeOpEventKeys(
+  op: CompositeProposalOperation
+): CaptureGraphEventKey[] {
+  const keys: CaptureGraphEventKey[] = [];
+  const add = (key: CaptureGraphEventKey) => {
+    if (
+      !keys.some(
+        (k) => k.subjectType === key.subjectType && k.action === key.action
+      )
+    )
+      keys.push(key);
+  };
+  if (op.op === "create_entity") {
+    const props = op.properties as Record<string, unknown> | undefined;
+    const subjectUoValidated =
+      typeof props?.uo_validated === "boolean" ? props.uo_validated : undefined;
+    add({
+      subjectType: "entity",
+      action: "create",
+      subjectProfileSlug: op.profileSlug,
+      ...(subjectUoValidated !== undefined ? { subjectUoValidated } : {}),
+    });
+    if (op.facets && op.facets.length > 0)
+      add({ subjectType: "facet", action: "attach" });
+  } else if (op.op === "create_session") {
+    // The SAME keys the direct session door judges: `createFocusSession`
+    // gates `focus_session.create`, and a create-time blocker is judged as
+    // `link.create` by `addCreateTimeBlockers` (the parent edge is not
+    // separately governed there, so it is not here).
+    add({ subjectType: "focus_session", action: "create" });
+    if (
+      (op.blockedByRefs?.length ?? 0) > 0 ||
+      (op.blockedBySessionIds?.length ?? 0) > 0
+    ) {
+      add({ subjectType: "link", action: "create" });
+    }
+  } else if (op.op === "create_project") {
+    add({ subjectType: "project", action: "create" });
+  } else if (op.op === "create_track") {
+    // The SAME keys the start-goal door judges (`startTrack` gates
+    // `track.create`); a goal waiting on a goal is `link.create` on the
+    // governed dependency door.
+    add({ subjectType: "track", action: "create" });
+    if (
+      (op.blockedByRefs?.length ?? 0) + (op.blockedByTrackIds?.length ?? 0) >
+      0
+    ) {
+      add({ subjectType: "link", action: "create" });
+    }
+  } else if (op.op === "create_document") {
+    add({ subjectType: "document", action: "create" });
+    // Attaching it as an entity's body is a governed entity update on the
+    // direct door (`synap_create_document` → `entities.update`).
+    if (op.entityRef || op.entityId) {
+      add({ subjectType: "entity", action: "update" });
+    }
+  } else if (op.op === "create_link") {
+    // `POST /links` judges every edge as `link.create` — a step waiting on
+    // a decision or a goal included (the governed dependency door).
+    add({ subjectType: "link", action: "create" });
+  } else if (op.op === "update_session") {
+    // The SAME key the session update door judges.
+    add({ subjectType: "focus_session", action: "update" });
+  } else if (op.op === "remove_link") {
+    // The SAME key `DELETE /links` and the dependency door judge.
+    add({ subjectType: "link", action: "delete" });
+  } else if (op.op in COMPOSITE_OP_GATE_PAIRS) {
+    // Every other op is judged on the door its arm performs, the ONE map the
+    // gate-pair derivation reads (`COMPOSITE_OP_GATE_PAIRS`).
+    const pair =
+      COMPOSITE_OP_GATE_PAIRS[op.op as keyof typeof COMPOSITE_OP_GATE_PAIRS];
+    add({ subjectType: pair.subjectType, action: pair.action });
+  } else {
+    // FAIL CLOSED. The SAME defect class as the hardcoded gate pair this
+    // wave removed: an op arm this function does not recognise produced NO
+    // key, so the evaluator never scored it — and since the caller only
+    // needs every EMITTED key to say `execute`, a graph of (entity + an
+    // unknown arm) would auto-apply the unknown arm ungoverned. Silence is
+    // exactly the wrong answer here; unreachable via the typed union, and
+    // that is the point — a new arm must be mapped, not defaulted.
+    throw new Error(
+      `captureGraphEventKeys: unrecognized composite operation "${
+        (op as { op?: unknown }).op
+      }" — map it to a governed (subjectType, action) pair before it can be auto-applied.`
+    );
+  }
+  return keys;
 }

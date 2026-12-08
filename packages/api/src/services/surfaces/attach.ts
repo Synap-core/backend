@@ -567,6 +567,22 @@ async function gate(
   };
 }
 
+/**
+ * Whether an attachment is the HOME of a space or a project: its `detail`
+ * slot (lane H3, design "Home: one door"). That slot holds ONE look, so a
+ * write there always replaces the one it had (`replaceSlot`): a scope never
+ * carries two concurrent Homes.
+ */
+export function isScopeHomeSlot(
+  anchor: SurfaceAnchor,
+  slot: string | null | undefined
+): boolean {
+  return (
+    (anchor.kind === "workspace" || anchor.kind === "project") &&
+    slot === "detail"
+  );
+}
+
 /** What the gate and the approval read: the edge and its metadata. */
 function attachData(
   title: string,
@@ -623,14 +639,35 @@ export async function attachSurface(
     attachData(title, name, input.anchor, input.surface, input)
   );
   if (!g.go) return g.result;
-  const written = await insertAttachment({
-    anchor: input.anchor,
-    surface: input.surface,
-    workspaceId: valid.workspaceId,
-    createdBy: actor.userId,
-    meta: input,
-    attribution: { agentUserId: actor.agentUserId, proposalId: g.receiptId },
-  });
+  const written = isScopeHomeSlot(input.anchor, input.slot)
+    ? await replaceSlot({
+        anchor: input.anchor,
+        slot: "detail",
+        surface: input.surface,
+        workspaceId: valid.workspaceId,
+        userId: actor.userId,
+        label: input.label ?? null,
+        attribution: {
+          agentUserId: actor.agentUserId,
+          proposalId: g.receiptId,
+        },
+      }).then((r) => ({
+        // Honest: a new edge, or an existing one that moved into the Home
+        // slot, changed the Home; an edge already there changed nothing.
+        inserted: r.inserted || r.moved,
+        linkId: r.linkId!,
+      }))
+    : await insertAttachment({
+        anchor: input.anchor,
+        surface: input.surface,
+        workspaceId: valid.workspaceId,
+        createdBy: actor.userId,
+        meta: input,
+        attribution: {
+          agentUserId: actor.agentUserId,
+          proposalId: g.receiptId,
+        },
+      });
   if (written.inserted) {
     await stampAutoApprovedCreate({
       receiptId: g.receiptId,
@@ -736,6 +773,18 @@ export async function applyApprovedSurfaceLink(input: {
   };
   const problem = attachmentMetaProblem(meta);
   if (problem) return { ok: false, why: problem };
+  if (isScopeHomeSlot(anchor, meta.slot)) {
+    await replaceSlot({
+      anchor,
+      slot: "detail",
+      surface,
+      workspaceId: valid.workspaceId,
+      userId: input.ownerUserId,
+      label: meta.label ?? null,
+      attribution,
+    });
+    return { ok: true, rows: 1 };
+  }
   const written = await insertAttachment({
     anchor,
     surface,
@@ -1074,11 +1123,20 @@ export async function replaceSlot(input: {
   label?: string | null;
   toType?: SurfaceRef["type"];
   attribution?: { agentUserId?: string | null; proposalId?: string | null };
-}): Promise<{ linkId: string | null; removed: number }> {
+}): Promise<{
+  linkId: string | null;
+  removed: number;
+  /** A new edge was written. */
+  inserted: boolean;
+  /** The surface was already attached in ANOTHER slot: its edge moved here. */
+  moved: boolean;
+}> {
   const attribution = input.attribution ?? {};
   const out = await db.transaction(async (tx) => {
     const events: LinkEvent[] = [];
     let linkId: string | null = null;
+    let inserted = false;
+    let moved = false;
     if (input.surface) {
       await input.makeSurface?.(tx);
       const written = await writeAttachment(tx, {
@@ -1091,6 +1149,26 @@ export async function replaceSlot(input: {
       });
       events.push(...written.events);
       linkId = written.linkId;
+      inserted = written.inserted;
+      if (!written.inserted) {
+        // The surface already hangs on this object (one edge per pair):
+        // a board pinned there, say. It must BECOME the slot's look, or the
+        // slot is emptied below while the door reports success. Its edge
+        // moves into the slot; nothing is duplicated.
+        const moveRows = await tx
+          .update(links)
+          .set({
+            metadata: drizzleSql`(${links.metadata} - 'slot') || jsonb_build_object('slot', ${input.slot}::text)`,
+          })
+          .where(
+            and(
+              eq(links.id, written.linkId),
+              drizzleSql`coalesce(${links.metadata}->>'slot', '') <> ${input.slot}`
+            )
+          )
+          .returning({ id: links.id });
+        moved = moveRows.length > 0;
+      }
     }
     const previous = (
       await tx
@@ -1137,10 +1215,15 @@ export async function replaceSlot(input: {
           and not exists (select 1 from relations r
             where r.source_cell_id = c.id or r.target_cell_id = c.id)`);
     }
-    return { linkId, removed, events };
+    return { linkId, removed, events, inserted, moved };
   });
   emit(out.events);
-  return { linkId: out.linkId, removed: out.removed };
+  return {
+    linkId: out.linkId,
+    removed: out.removed,
+    inserted: out.inserted,
+    moved: out.moved,
+  };
 }
 
 /**

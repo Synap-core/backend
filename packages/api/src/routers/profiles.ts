@@ -2222,6 +2222,7 @@ export const profilesRouter = router({
 
       await setProfileRenderer({
         userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
         workspaceId: ctx.workspaceId,
         profileSlug: input.profileSlug,
         slot,

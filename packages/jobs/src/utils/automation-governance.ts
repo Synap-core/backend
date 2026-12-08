@@ -161,6 +161,13 @@ export interface AutomationGovernanceOpts {
   /** The focus session this run opened (see openRunSession) — stamped onto
    *  the created proposal so it groups under the session's reviewable card. */
   sessionId?: string;
+  /**
+   * Opens the run's session when it has none yet (founder decision d475fb8c
+   * R9: a run opens a session only when a person or agent must work in it).
+   * Called only to file a PENDING proposal, after its step-run dedup; a write
+   * that is granted or denied never opens one.
+   */
+  openSession?: () => Promise<string | undefined>;
   /** Workflow attribution (D3a): the executing step run + flow node id, stamped
    *  onto the proposal so a rejected proposal traces to the exact step. */
   stepRunId?: string;
@@ -203,6 +210,7 @@ export async function checkAutomationWriteOrPropose(
     automationRunId,
     correlationId,
     sessionId,
+    openSession,
     stepRunId,
     nodeId,
     producerAgentUserId,
@@ -327,6 +335,7 @@ export async function checkAutomationWriteOrPropose(
           automationRunId,
           correlationId,
           sessionId,
+          openSession,
           stepRunId,
           nodeId,
         });
@@ -370,6 +379,7 @@ export async function checkAutomationWriteOrPropose(
       automationRunId,
       correlationId,
       sessionId,
+      openSession,
       stepRunId,
       nodeId,
     });
@@ -740,6 +750,9 @@ async function proposeAutomationWrite(opts: {
   /** The focus session this run opened — stamped onto the proposal row so it
    *  groups under the session's reviewable card. */
   sessionId?: string;
+  /** Opens the run's session when `sessionId` is absent (see
+   *  AutomationGovernanceOpts.openSession). */
+  openSession?: () => Promise<string | undefined>;
   /** Workflow attribution (D3a): the executing step run + flow node id. */
   stepRunId?: string;
   nodeId?: string;
@@ -764,7 +777,6 @@ async function proposeAutomationWrite(opts: {
     governanceReason,
     automationRunId,
     correlationId,
-    sessionId,
     stepRunId,
     nodeId,
   } = opts;
@@ -787,6 +799,10 @@ async function proposeAutomationWrite(opts: {
       return { proposed: true, proposalId: existing.id, deduped: true };
     }
   }
+
+  // A person must review this write: the run opens its session now, if it
+  // has none yet, so the proposal groups under it (decision d475fb8c R9).
+  const sessionId = opts.sessionId ?? (await opts.openSession?.());
 
   const singularType = subjectType.endsWith("s")
     ? subjectType.slice(0, -1)

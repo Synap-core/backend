@@ -692,14 +692,18 @@ const coreProcedures = {
       // would approve into a blank first screen. The check reads the space's
       // cells, so a caller the gate would deny is refused first and never
       // learns which cells the space holds (the views.create order).
-      if (input.primarySurface?.kind === "cell") {
+      if (
+        input.primarySurface?.kind === "cell" ||
+        input.primarySurface?.kind === "view"
+      ) {
         const preview = await previewPermissionDecision(gateOpts);
         if (preview.decision === "deny") {
           throw new TRPCError({ code: "FORBIDDEN", message: preview.reason });
         }
         await assertPrimarySurfaceOpens(
           input.workspaceId,
-          input.primarySurface
+          input.primarySurface,
+          ctx.userId
         );
       }
 
@@ -722,6 +726,7 @@ const coreProcedures = {
         workspaceId: input.workspaceId,
         primarySurface: input.primarySurface,
         userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
       });
 
       auditLog({
@@ -1298,6 +1303,17 @@ const coreProcedures = {
   adminOverview: podAdminProcedure.query(() => readAdminSpaceOverview()),
 
   /**
+   * The same cards for anyone signed in, floored on the caller (decision
+   * 8ec6b558: a pod member's Spaces grid): only the spaces they may see
+   * (`userVisibleWhere`), the entities they may read there, the projects they
+   * may see and edges between visible spaces (`readAdminSpaceOverview`'s
+   * viewer branch). `adminOverview` stays the pod admin's whole-pod read.
+   */
+  overview: protectedProcedure.query(({ ctx }) =>
+    readAdminSpaceOverview({ userId: ctx.userId })
+  ),
+
+  /**
    * Admin: force-delete any workspace (pod-admin only)
    *
    * Blocked for system workspaces (systemSlug set in settings).
@@ -1453,6 +1469,7 @@ export const workspacesRouter = router({
   adminGet: coreProcedures.adminGet,
   adminListAll: coreProcedures.adminListAll,
   adminOverview: coreProcedures.adminOverview,
+  overview: coreProcedures.overview,
   adminDelete: coreProcedures.adminDelete,
   addMember: inviteProcedures.addMember,
   listMembers: inviteProcedures.listMembers,
