@@ -90,6 +90,8 @@ export const ASK_LIMITS = {
   lookedAtIdMaxChars: 200,
   /** "What it unblocks" — one line on a human-owned slot (decision E). */
   unblocksMaxChars: 200,
+  /** The asker's own "why" on a human-owned slot. */
+  whyMaxChars: 500,
   /** "What the answer does" — one line on the ticket (`consequence`). */
   consequenceMaxChars: 200,
   /** The asker's own handle for one ticket (`dedupeKey`). */
@@ -684,17 +686,25 @@ const stakesField = {
 // ─── The ticket: urgency, deadline, consequence, dedupe ──────────────────────
 
 /**
- * The asker's HINT of how soon (founder, 2026-11-04, research 353be97e §4.1):
- *   `today`    — the default (absent reads `today`): no lowering;
- *   `whenever` — no hurry: the ask ranks lower (P2 at most).
- * A hint only: the pod derives the priority from facts (`needsYouPriority`,
- * `../needs-you/priority.ts`), and `urgency` can only LOWER it, never raise it.
- * There is no louder value on purpose: "it matters within the hour" is
- * `answerBy`, a fact. The priority RANKS the feed, and an ask due within the
- * hour (P0) is the one ask push that breaks through Focus
- * (`pushInterruptionLevel`, `../push/index.ts`).
+ * The asker's HINT of how soon, and the question's SEVERITY TIER (founder,
+ * 2026-11-04, research 353be97e §4.1; tiers: plan b4e8769a P9, approved
+ * 8 Dec 2026, decision 7ee679af). Loudest first:
+ *   `now`      — it blocks the agent's work now. The one tier meant to
+ *                interrupt once the batching lands (P9: the others arrive in
+ *                a few set batches per day). TODAY it ranks like `today`:
+ *                nothing reads it yet, so it raises nothing;
+ *   `today`    — decide today: the default (absent reads `today`), no lowering;
+ *   `whenever` — FYI, no hurry: the ask ranks lower (P2 at most).
+ * One field, not a second "severity" beside it: the tier IS how soon, and two
+ * fields would let an ask say `now` and `whenever` at once.
+ *
+ * Still a hint: the pod derives the priority from facts (`needsYouPriority`,
+ * `../needs-you/priority.ts`), and `urgency` only LOWERS it there. "It matters
+ * within the hour" stays `answerBy`, a fact. The priority RANKS the feed, and
+ * an ask due within the hour (P0) is the one ask push that breaks through
+ * Focus (`pushInterruptionLevel`, `../push/index.ts`).
  */
-export const ASK_URGENCIES = ["today", "whenever"] as const;
+export const ASK_URGENCIES = ["now", "today", "whenever"] as const;
 export type AskUrgency = (typeof ASK_URGENCIES)[number];
 
 /** True for an ISO-8601 instant with an offset that names a real moment (the one shape: `isIsoInstant`, `../lifecycle/hold`). */
@@ -733,7 +743,7 @@ const ticketFields = {
     .enum(ASK_URGENCIES)
     .optional()
     .describe(
-      "How soon, as a hint: today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+      "How soon, as a hint: now (it blocks your work) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
     ),
   answerBy: z
     .string()
@@ -1792,6 +1802,9 @@ export {
   effectiveAskCause,
   effectiveSlotUnblocks,
   ASK_UNBLOCKS_DEFAULT,
+  ASK_TEMPLATE_TEXTS,
+  isAskTemplateText,
+  describeResolvesWhen,
   stripAskVerbPrefix,
   askTextRestates,
   stripLeadingRestatement,
@@ -1826,6 +1839,33 @@ export {
   type ChooseRecommendation,
   type ActView,
 } from "./card.js";
+
+/**
+ * The question's own life as slot fields (subject key, resolvesWhen, lapse,
+ * the two receipts) — see `./slot-fields.ts`. The envelope built on them is
+ * `@synap-core/types/ask/envelope`, never re-exported here (`./envelope.ts`).
+ */
+export {
+  ASK_SUBJECT_KEY_MAX_CHARS,
+  ASK_ON_LAPSE,
+  RESOLVES_WHEN_DATE_PREFIX,
+  RESOLVES_WHEN_MOVES_MAX_CHARS,
+  AskSubjectKeySchema,
+  AskResolvesWhenSchema,
+  AskLapsesAtSchema,
+  AskOnLapseSchema,
+  AskResolvedBySchema,
+  AskMergedIntoSchema,
+  isAskSubjectKey,
+  normalizeAskSubjectKey,
+  parseResolvesWhen,
+  resolvesWhenProblem,
+  type AskResolvesWhen,
+  type AskOnLapse,
+  type AskResolvedBy,
+  type AskMergedInto,
+  type ResolvesWhenTarget,
+} from "./slot-fields.js";
 
 /** A room post's marker and its one reader — see `./room-post.ts`. */
 export {
