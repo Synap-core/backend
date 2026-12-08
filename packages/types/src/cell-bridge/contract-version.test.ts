@@ -39,7 +39,8 @@ import {
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
  * the ops of a proposed state; from 11 also the formats of a proposed body;
  * from 12 also the module door's messages; from 13 also the most kit layers
- * a bundle may carry; from 16 also the engine page defaults.
+ * a bundle may carry; from 16 also the engine page defaults; 17 adds the
+ * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -57,6 +58,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   14: "623798f004bba8b2bf3876fd02a48a53d8e54ec276e92357a000b7b1d77d95cc",
   15: "0a62a64b8f30a2730867155f73b48897a0a85552f84ed10703e4b27b39e357c6",
   16: "53567ec9649b54c555825de1c5cf5fe51759d18b1354b60e6af4731ad15f3c1f",
+  17: "5dd3ca8d681943d1932ddd4b42fa72293b68f5429fb7d932c7222c80c8a542d8",
 };
 
 describe("the frame contract's version", () => {

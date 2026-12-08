@@ -139,6 +139,18 @@ export const CELL_BRIDGE_READ_OPS = {
   // admin's read only. Lean (`podForecastsAnswer`); a failed read is an
   // error, never "nothing to forecast".
   "pod.forecasts": [],
+  // The pod's MAPS (frame contract 17, graph consolidation step 7): lean
+  // networks a graph cell draws (`graph-maps.ts`). `kinds.map`: the kinds and
+  // roles the viewer reads, the relations declared between kinds and the
+  // kinds each role applies to, with a count per kind. `data.map`: the
+  // System Map's bounded entity graph (`graph.getSystemMapEntityGraph`),
+  // narrowed to one `kind` when asked, one page of at most 250 things.
+  // `engine.map`: the playbooks, automations and tools, an automation linked
+  // to each playbook it runs and a playbook to each tool it is granted. In
+  // the host's space when it names one, else the viewer's whole floor.
+  "kinds.map": [],
+  "data.map": ["kind", "limit", "offset"],
+  "engine.map": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;

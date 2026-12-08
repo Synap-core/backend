@@ -21,6 +21,7 @@
  * read" with Retry on the card that needs it, never a 0.
  */
 
+import type { ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { ChevronRight, CircleCheck } from "lucide-react";
 import Link from "next/link";
@@ -154,7 +155,14 @@ function useSectionReads(want: ReadonlySet<ReadKey>): {
   };
 }
 
-export function SectionHub({ id }: { id: HubSectionId }) {
+export function SectionHub({
+  id,
+  map,
+}: {
+  id: HubSectionId;
+  /** The section's map, after Now: a cell of the renderer bundle (`GraphMapSection`). */
+  map?: ReactNode;
+}) {
   const role = useConsoleRole();
   const locale = useConsoleLocale();
   const t = useT(CATALOGS);
@@ -230,6 +238,8 @@ export function SectionHub({ id }: { id: HubSectionId }) {
               ))}
             </ul>
           </section>
+
+          {map}
 
           {dashboard.next.length > 0 && (
             <section className="flex flex-col gap-2">
