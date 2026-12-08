@@ -1262,7 +1262,7 @@ THE write door for everything worth remembering, in whatever shape you have it: 
 • `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.
 • `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.
 • + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").
-Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).
+Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).
 DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.
 
 EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").

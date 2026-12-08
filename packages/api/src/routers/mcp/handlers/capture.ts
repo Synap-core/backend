@@ -819,6 +819,7 @@ const captureHandler = async (
           "identity dedup against EXISTING entities: a match links instead of creating, so its properties would not be validated at write time",
           "workspace re-routing of a lens-less graph: slugs and profiles were checked against the lens you sent (pod-wide base layer when none), a routed workspace may accept more",
           "governance: whether the write auto-applies or is proposed",
+          "a key limited to spaces: whether its grant allows each step where it lands (checked when you file: a refused step is named and nothing is filed)",
         ],
       });
     }
@@ -918,6 +919,8 @@ const captureHandler = async (
 
     const { submitCaptureGraph } =
       await import("../../../services/capture-agent/submit-capture-graph.js");
+    const { FencedPlanStepError } =
+      await import("../../../services/capture-agent/fenced-capture-graph.js");
     const { buildCaptureNarrativeSummary } =
       await import("../../../services/capture-agent/capture-narrative.js");
     const graphSummary = args.summary
@@ -1044,6 +1047,11 @@ const captureHandler = async (
     } catch (err) {
       logger.warn({ err, userId }, "capture: pending text scan failed");
     }
+    // A key limited to spaces that files a step outside them is refused at
+    // filing (`FencedPlanStepError`): the step and its failure class named,
+    // nothing filed. Caught on the call, never by a `try` block around it: the
+    // field-parity and intake-wiring tripwires read the block that CONTAINS
+    // this call as the door that forwards its result.
     const graphResult = await submitCaptureGraph({
       ...(graphIntake.intake.sourceDocumentIds.length
         ? { sourceDocumentIds: graphIntake.intake.sourceDocumentIds }
@@ -1078,7 +1086,14 @@ const captureHandler = async (
       ...(captureNormalizedText
         ? { rawSource: { rawText: captureRawText } }
         : {}),
+    }).catch((err: unknown) => {
+      if (err instanceof FencedPlanStepError) return err;
+      throw err;
     });
+    if (graphResult instanceof FencedPlanStepError)
+      return toolError(
+        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others.`
+      );
     // The terminal is policy-derived: `applied` (materialized now, whitelisted
     // graph), `partial` (entities landed, at least one submitted relation did
     // NOT) or `proposed` (pending review).
