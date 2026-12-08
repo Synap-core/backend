@@ -90,12 +90,14 @@ describe("backup plan door", () => {
     expect(v.plan.files).toEqual({ enabled: true, destinations: ["offsite"] });
   });
 
-  it("a host that never reported has no places (base null); an unreadable report fails the read", async () => {
+  it("a host that never reported: the places are unknown (null), never none; an unreadable report fails the read", async () => {
     const absent = await readPlan(
       harness({ readBase: async () => ({ read: "absent" }) })
     );
     expect(absent.base).toBeNull();
-    expect(absent.plan.database.destinations).toEqual([]);
+    expect(absent.placesKnown).toBe(false);
+    expect(absent.plan.database.destinations).toBeNull();
+    expect(absent.plan.files.destinations).toBeNull();
     const err = await refusal(
       readPlan(
         harness({
@@ -104,6 +106,73 @@ describe("backup plan door", () => {
       )
     );
     expect(err.code).toBe("base_unreadable");
+  });
+
+  it("no base.json: a save keeps the places, never turns off-site copies off, and says unknown (finding cfb51850)", async () => {
+    const h = harness({ readBase: async () => ({ read: "absent" }) });
+    const { plan } = await readPlan(h);
+    // A page that drew "no places" sends empty lists: they are not taken.
+    const sent = {
+      ...plan,
+      database: {
+        ...plan.database,
+        everyMinutes: 360 as const,
+        destinations: [],
+      },
+      files: { ...plan.files, destinations: [] },
+    };
+    const r = await savePlan(sent, false, stale, h);
+    expect(r.moves).toEqual([]);
+    expect(r.placesKnown).toBe(false);
+    expect(r.plan.database.destinations).toBeNull();
+    expect(h.storedWrites[0].database.everyMinutes).toBe(360);
+    expect(renderHostPlan(h.host[0], NOW).database.offsite).toBeNull();
+    expect(renderHostPlan(h.host[0], NOW).files.offsite).toBeNull();
+
+    // A plan saved while the vault was known keeps it when base.json goes.
+    const kept = harness({
+      readBase: async () => ({ read: "absent" }),
+      stored: {
+        version: 1,
+        enabled: true,
+        database: {
+          enabled: true,
+          everyMinutes: 60,
+          destinations: ["offsite"],
+        },
+        files: { enabled: true, destinations: ["offsite"] },
+        drill: { everyDays: 7 },
+      },
+    });
+    const cur = (await readPlan(kept)).plan;
+    await savePlan(
+      {
+        ...cur,
+        database: { ...cur.database, destinations: [] },
+        files: { ...cur.files, destinations: [] },
+      },
+      false,
+      stale,
+      kept
+    );
+    expect(kept.storedWrites[0].database.destinations).toEqual(["offsite"]);
+    expect(renderHostPlan(kept.host[0], NOW).database.offsite).toBe(true);
+  });
+
+  it("a scope saved while the places were unknown takes every place once the host reports", async () => {
+    const v = await readPlan(
+      harness({
+        stored: {
+          version: 1,
+          enabled: true,
+          database: { enabled: true, everyMinutes: 60, destinations: null },
+          files: { enabled: true, destinations: null },
+          drill: { everyDays: 7 },
+        },
+      })
+    );
+    expect(v.placesKnown).toBe(true);
+    expect(v.plan.database.destinations).toEqual(["offsite"]);
   });
 
   it("a weakening move is first answered confirm_required, with the moves, even on a fresh sign-in; nothing is written", async () => {

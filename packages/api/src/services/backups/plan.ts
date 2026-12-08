@@ -30,8 +30,13 @@ export type DrillEveryDays = (typeof DRILL_EVERY_DAYS)[number];
 
 export interface BackupScopePlan {
   enabled: boolean;
-  /** Ids of off-host destinations (`BackupDestination.id`). */
-  destinations: string[];
+  /**
+   * Ids of off-host destinations (`BackupDestination.id`). `null`: not known,
+   * because the host has not said where its off-site copies go (no
+   * base.json, or an unreadable one: finding cfb51850). Unknown is never
+   * "none": the host then keeps doing what `.env` says.
+   */
+  destinations: string[] | null;
 }
 
 export interface BackupPlan {
@@ -63,9 +68,12 @@ export interface BackupBase {
 export const DEFAULT_EVERY_MINUTES: BackupEveryMinutes = 60;
 export const DEFAULT_DRILL_EVERY_DAYS: DrillEveryDays = 7;
 
-/** The plan of a pod that never saved one: everything on, every place. */
+/**
+ * The plan of a pod that never saved one: everything on, every place the
+ * host reports, or `null` (unknown) when it has not reported.
+ */
 export function defaultBackupPlan(base: BackupBase | null): BackupPlan {
-  const all = (base?.destinations ?? []).map((d) => d.id);
+  const all = base ? base.destinations.map((d) => d.id) : null;
   return {
     version: 1,
     enabled: true,
@@ -80,10 +88,13 @@ export function defaultBackupPlan(base: BackupBase | null): BackupPlan {
 }
 
 const bool = (v: unknown): v is boolean => typeof v === "boolean";
-const ids = (v: unknown): string[] | null =>
-  Array.isArray(v) && v.every((x) => typeof x === "string" && x.length > 0)
-    ? [...new Set(v as string[])]
-    : null;
+/** A list of ids, `null` (unknown), or `undefined` when it is neither. */
+const ids = (v: unknown): string[] | null | undefined =>
+  v === null
+    ? null
+    : Array.isArray(v) && v.every((x) => typeof x === "string" && x.length > 0)
+      ? [...new Set(v as string[])]
+      : undefined;
 
 /**
  * The stored plan, or null when the blob is not one (absent, or written by
@@ -101,8 +112,8 @@ export function parseBackupPlan(raw: unknown): BackupPlan | null {
   if (
     !bool(db.enabled) ||
     !bool(fl.enabled) ||
-    !dbDest ||
-    !flDest ||
+    dbDest === undefined ||
+    flDest === undefined ||
     !BACKUP_EVERY_MINUTES.includes(db.everyMinutes as BackupEveryMinutes) ||
     !DRILL_EVERY_DAYS.includes(dr.everyDays as DrillEveryDays)
   )
@@ -162,7 +173,10 @@ export function checkBackupPlan(
   base: BackupBase | null
 ): PlanProblem | null {
   const known = new Set((base?.destinations ?? []).map((d) => d.id));
-  for (const id of [...plan.database.destinations, ...plan.files.destinations])
+  for (const id of [
+    ...(plan.database.destinations ?? []),
+    ...(plan.files.destinations ?? []),
+  ])
     if (!known.has(id)) return "unknown_destination";
   if (plan.files.enabled && !plan.database.enabled)
     return "files_need_database";
@@ -191,15 +205,12 @@ export function weakeningMoves(
   if (before.database.enabled && !after.database.enabled)
     out.push("database_off");
   if (before.files.enabled && !after.files.enabled) out.push("files_off");
-  if (
-    before.database.destinations.length > 0 &&
-    after.database.destinations.length === 0
-  )
+  // Only a known list counts: an unknown one (`null`) is never "removed".
+  const emptied = (a: string[] | null, b: string[] | null) =>
+    a !== null && a.length > 0 && b !== null && b.length === 0;
+  if (emptied(before.database.destinations, after.database.destinations))
     out.push("database_last_offsite_removed");
-  if (
-    before.files.destinations.length > 0 &&
-    after.files.destinations.length === 0
-  )
+  if (emptied(before.files.destinations, after.files.destinations))
     out.push("files_last_offsite_removed");
   return out;
 }
@@ -213,8 +224,9 @@ export interface HostBackupPlan {
   version: 1;
   writtenAt: string;
   enabled: boolean;
-  database: { enabled: boolean; everySeconds: number; offsite: boolean };
-  files: { enabled: boolean; offsite: boolean };
+  /** `offsite: null`: not known here, the host keeps what `.env` says. */
+  database: { enabled: boolean; everySeconds: number; offsite: boolean | null };
+  files: { enabled: boolean; offsite: boolean | null };
   drill: { everySeconds: number };
 }
 
@@ -226,12 +238,15 @@ export function renderHostPlan(plan: BackupPlan, now: Date): HostBackupPlan {
     database: {
       enabled: plan.database.enabled,
       everySeconds: plan.database.everyMinutes * 60,
-      offsite: plan.database.destinations.length > 0,
+      offsite: offsiteOf(plan.database.destinations),
     },
     files: {
       enabled: plan.files.enabled,
-      offsite: plan.files.destinations.length > 0,
+      offsite: offsiteOf(plan.files.destinations),
     },
     drill: { everySeconds: plan.drill.everyDays * 86_400 },
   };
 }
+
+const offsiteOf = (d: string[] | null): boolean | null =>
+  d === null ? null : d.length > 0;

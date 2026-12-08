@@ -45,6 +45,7 @@ import {
   DRILL_DAYS,
   EVERY_MINUTES,
   copiesStayHere,
+  placesUnknown,
   leadMove,
   placesToAdd,
   scopePlaces,
@@ -336,44 +337,43 @@ function ScopeCard({
             <span className="text-[12.5px] text-foreground/65">
               {t("where.label")}
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {here ? (
-                <Chip size="sm" variant="flat">
-                  {tn(destinationNameKey(null))}
-                </Chip>
-              ) : (
-                places.map((p) => (
-                  <PlaceChip
-                    key={p.id}
-                    place={p}
-                    saving={saving}
-                    onRemove={() => handlers.onRemovePlace(scope, p.id)}
-                  />
-                ))
-              )}
-              {!here &&
-                (toAdd.length > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="light"
-                    isDisabled={saving}
-                    onPress={() => handlers.onAddPlace(scope, toAdd[0].id)}
-                  >
-                    {`+ ${tn(destinationNameKey(toAdd[0]))}`}
-                  </Button>
+            {placesUnknown(view) ? (
+              <p className="text-[12.5px]">{t("where.unknown")}</p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {here ? (
+                  <Chip size="sm" variant="flat">
+                    {tn(destinationNameKey(null))}
+                  </Chip>
                 ) : (
-                  <Link
-                    href={ADD_PLACE_HREF}
-                    className="rounded-md px-2 py-1 text-[12.5px] text-primary hover:underline"
-                  >
-                    {t("where.add")}
-                  </Link>
-                ))}
-            </div>
-            {here && view.base === null && (
-              <p className="text-[12px] text-foreground/65">
-                {t("where.none")}
-              </p>
+                  places.map((p) => (
+                    <PlaceChip
+                      key={p.id}
+                      place={p}
+                      saving={saving}
+                      onRemove={() => handlers.onRemovePlace(scope, p.id)}
+                    />
+                  ))
+                )}
+                {!here &&
+                  (toAdd.length > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="light"
+                      isDisabled={saving}
+                      onPress={() => handlers.onAddPlace(scope, toAdd[0].id)}
+                    >
+                      {`+ ${tn(destinationNameKey(toAdd[0]))}`}
+                    </Button>
+                  ) : (
+                    <Link
+                      href={ADD_PLACE_HREF}
+                      className="rounded-md px-2 py-1 text-[12.5px] text-primary hover:underline"
+                    >
+                      {t("where.add")}
+                    </Link>
+                  ))}
+              </div>
             )}
           </div>
           {here && scope === "database" && (

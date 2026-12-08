@@ -45,7 +45,8 @@ const deps: PlanDoorDeps = {
   now: () => new Date(),
 };
 
-const destinationIds = z.array(z.string().min(1).max(40)).max(8);
+/** `null`: the places are not known (the host has not said). */
+const destinationIds = z.array(z.string().min(1).max(40)).max(8).nullable();
 
 export const backupPlanInput = z.object({
   version: z.literal(1),

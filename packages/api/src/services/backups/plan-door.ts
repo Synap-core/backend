@@ -45,8 +45,14 @@ export interface PlanView {
   plan: BackupPlan;
   /** `default`: nothing saved yet, this is what the host does by default. */
   source: "saved" | "default";
-  /** null when the backup loop has not reported yet (a fresh pod). */
+  /**
+   * null when the backup loop has not said where its off-site copies go (a
+   * fresh pod, or base.json unreadable): the places are then unknown, never
+   * "none" (finding cfb51850).
+   */
   base: BackupBase | null;
+  /** false with `base: null`: the page says the places are not known yet. */
+  placesKnown: boolean;
 }
 
 /** A refusal the page turns into words by its code. */
@@ -74,12 +80,32 @@ async function baseOf(deps: PlanDoorDeps): Promise<BackupBase | null> {
   return r.read === "ok" ? r.base : null;
 }
 
+/** Places the host now reports, for a scope saved while they were unknown. */
+function resolveUnknown(plan: BackupPlan, base: BackupBase | null): BackupPlan {
+  if (!base) return plan;
+  const all = base.destinations.map((d) => d.id);
+  return {
+    ...plan,
+    database: {
+      ...plan.database,
+      destinations: plan.database.destinations ?? all,
+    },
+    files: { ...plan.files, destinations: plan.files.destinations ?? all },
+  };
+}
+
 export async function readPlan(deps: PlanDoorDeps): Promise<PlanView> {
   const base = await baseOf(deps);
   const stored = parseBackupPlan(await deps.readStored());
+  const placesKnown = base !== null;
   return stored
-    ? { plan: stored, source: "saved", base }
-    : { plan: defaultBackupPlan(base), source: "default", base };
+    ? { plan: resolveUnknown(stored, base), source: "saved", base, placesKnown }
+    : {
+        plan: defaultBackupPlan(base),
+        source: "default",
+        base,
+        placesKnown,
+      };
 }
 
 export async function savePlan(
@@ -89,6 +115,17 @@ export async function savePlan(
   deps: PlanDoorDeps
 ): Promise<PlanView & { moves: WeakeningMove[] }> {
   const current = await readPlan(deps);
+  // Places unknown (finding cfb51850): the save keeps the current places,
+  // whatever it was sent; no weakening move is ever built on an unknown.
+  if (!current.placesKnown)
+    next = {
+      ...next,
+      database: {
+        ...next.database,
+        destinations: current.plan.database.destinations,
+      },
+      files: { ...next.files, destinations: current.plan.files.destinations },
+    };
   const problem = checkBackupPlan(next, current.base);
   if (problem) throw new PlanRefusal(problem);
   const moves = weakeningMoves(current.plan, next);
@@ -110,5 +147,11 @@ export async function savePlan(
     await deps.writeHostPlan(current.plan).catch(() => undefined);
     throw new PlanRefusal("store_write_failed");
   }
-  return { plan: next, source: "saved", base: current.base, moves };
+  return {
+    plan: next,
+    source: "saved",
+    base: current.base,
+    placesKnown: current.placesKnown,
+    moves,
+  };
 }

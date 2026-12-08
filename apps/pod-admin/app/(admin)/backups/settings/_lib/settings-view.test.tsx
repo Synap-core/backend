@@ -64,6 +64,7 @@ function view(over: Partial<PlanView> = {}): PlanView {
   return {
     source: "default",
     base: { sampledAt: "2026-12-08T11:00:00Z", destinations: [VAULT] },
+    placesKnown: true,
     plan: {
       version: 1,
       enabled: true,
@@ -164,10 +165,28 @@ describe("Backups › Settings (variant B)", () => {
     }
   });
 
-  it("the host never reported: said, and copies stay here", () => {
-    const html = render(ready(view({ base: null })));
-    expect(html).toContain("This server has not said yet where it can copy to");
-    expect(html).toContain(ADD_OFFSITE);
+  it("the host never said where its off-site copies go: said, no place control, no filled button (finding cfb51850)", () => {
+    const v = view();
+    const html = render(
+      ready(
+        view({
+          base: null,
+          placesKnown: false,
+          plan: {
+            ...v.plan,
+            database: { ...v.plan.database, destinations: null },
+            files: { ...v.plan.files, destinations: null },
+          },
+        })
+      )
+    );
+    expect(html).toContain(
+      "The server has not said where its off-site copies go yet."
+    );
+    expect(html).not.toContain(ADD_OFFSITE);
+    expect(html).not.toContain('aria-label="Remove');
+    expect(html).not.toContain("This server");
+    expect(controls(html)).toBe(4);
   });
 
   it("a place removed from files is offered back by name", () => {

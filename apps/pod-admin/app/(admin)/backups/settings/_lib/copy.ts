@@ -27,8 +27,8 @@ export const en = {
   "where.label": "Where",
   "where.remove": "Remove {place}",
   "where.add": "+ Add",
-  "where.none":
-    "This server has not said yet where it can copy to. Copies stay on this server until it does.",
+  "where.unknown":
+    "The server has not said where its off-site copies go yet. They go on as set on the server.",
   "where.addOffsite": "Add a copy off this machine",
   "off.hint": "Not copied.",
   "keep.title": "How long copies are kept",
@@ -112,8 +112,8 @@ export const fr: Catalog<typeof en> = {
   "where.label": "Où",
   "where.remove": "Retirer {place}",
   "where.add": "+ Ajouter",
-  "where.none":
-    "Ce serveur n’a pas encore dit où il peut copier. Les copies restent sur ce serveur en attendant.",
+  "where.unknown":
+    "Le serveur n’a pas encore dit où vont ses copies hors site. Elles continuent comme réglé sur le serveur.",
   "where.addOffsite": "Ajouter une copie hors de cette machine",
   "off.hint": "Pas copié.",
   "keep.title": "Combien de temps les copies sont gardées",

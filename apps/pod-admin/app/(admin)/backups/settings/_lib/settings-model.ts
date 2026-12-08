@@ -30,20 +30,29 @@ export function placesOf(view: PlanView): Place[] {
   return view.base?.destinations ?? [];
 }
 
+/**
+ * The host has not said where its off-site copies go (finding cfb51850):
+ * the places are unknown, never "none"; the page says so and offers no
+ * place control.
+ */
+export function placesUnknown(view: PlanView): boolean {
+  return !view.placesKnown;
+}
+
 /** A pod with no off-host place: the self-hosted state, one filled button. */
 export function copiesStayHere(view: PlanView): boolean {
-  return placesOf(view).length === 0;
+  return view.placesKnown && placesOf(view).length === 0;
 }
 
 /** The places a scope copies to, in the host's order. */
 export function scopePlaces(view: PlanView, scope: Scope): Place[] {
-  const chosen = new Set(view.plan[scope].destinations);
+  const chosen = new Set(view.plan[scope].destinations ?? []);
   return placesOf(view).filter((p) => chosen.has(p.id));
 }
 
 /** The places a scope does not copy to yet (what its "+ Add" offers first). */
 export function placesToAdd(view: PlanView, scope: Scope): Place[] {
-  const chosen = new Set(view.plan[scope].destinations);
+  const chosen = new Set(view.plan[scope].destinations ?? []);
   return placesOf(view).filter((p) => !chosen.has(p.id));
 }
 
@@ -69,19 +78,17 @@ export function removePlace(plan: Plan, scope: Scope, id: string): Plan {
     ...plan,
     [scope]: {
       ...plan[scope],
-      destinations: plan[scope].destinations.filter((d) => d !== id),
+      destinations: (plan[scope].destinations ?? []).filter((d) => d !== id),
     },
   };
 }
 
 export function addPlace(plan: Plan, scope: Scope, id: string): Plan {
-  if (plan[scope].destinations.includes(id)) return plan;
+  const now = plan[scope].destinations ?? [];
+  if (now.includes(id)) return plan;
   return {
     ...plan,
-    [scope]: {
-      ...plan[scope],
-      destinations: [...plan[scope].destinations, id],
-    },
+    [scope]: { ...plan[scope], destinations: [...now, id] },
   };
 }
 

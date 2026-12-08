@@ -283,6 +283,23 @@ plan true true 3600 false true; : > "$RUNS_LOG"; run 6 144
     && ok "base.json: a registered pod's b2 repository is Synap's vault (id offsite)" || bad "base.json vault: $(cat "$T/state/backup-plan/base.json" 2>&1)"
 grep -q "local only — the backup plan keeps copies on this server" "$RUNS_LOG" && ! grep -q "restic must not run" "$RUNS_LOG" \
     && ok "plan: database off-host off → recorded local only, nothing pushed" || { bad "offsite off: $(cat "$RUNS_LOG")"; cat "$T/out"; }
+# offsite unknown (null: the backend did not know the places, finding
+# cfb51850) is never "off": the plan stays valid and .env decides (a push is
+# tried here: the repository is set, so not "local only").
+plan true true 3600 null true; : > "$RUNS_LOG"; : > "$SLEEP_LOG"; run 6 145
+! grep -q "the backup plan keeps copies on this server" "$RUNS_LOG" && grep -q "'backup'" "$RUNS_LOG" && [ "$(tail -n 1 "$SLEEP_LOG")" = 3600 ] \
+    && ok "plan: off-host unknown (null) → the plan holds and .env decides, never local only" || { bad "offsite null: $(cat "$RUNS_LOG")"; cat "$T/out"; }
+# The backend owns state/backup-plan/ (finding d40fbb18): a symlink it plants
+# at the old temp path, or at base.json itself, is never written through.
+echo canary > "$T/canary"; rm -f "$T/state/backup-plan/base.json"
+ln -s "$T/canary" "$T/state/backup-plan/.base.json.tmp"; run 6 146
+[ "$(cat "$T/canary")" = canary ] && [ -f "$T/state/backup-plan/base.json" ] && [ ! -L "$T/state/backup-plan/base.json" ] \
+    && ok "base.json: a symlink planted at the temp path is not written through; base.json is a regular file" \
+    || bad "symlink at tmp: canary=$(cat "$T/canary") base=$(ls -l "$T/state/backup-plan/")"
+rm -f "$T/state/backup-plan/base.json" "$T/state/backup-plan/.base.json.tmp"; ln -s "$T/canary" "$T/state/backup-plan/base.json"; run 6 147
+[ "$(cat "$T/canary")" = canary ] && [ -f "$T/state/backup-plan/base.json" ] && [ ! -L "$T/state/backup-plan/base.json" ] \
+    && ok "base.json: a symlink planted at base.json is replaced, the canary untouched" \
+    || bad "symlink at base.json: canary=$(cat "$T/canary") base=$(ls -l "$T/state/backup-plan/")"
 : > "$T/deploy/.env"; rm -f "$T/state/registration.json" "$PLAN"
 
 echo; echo "RESULTS PASS=$PASS FAIL=$FAIL"

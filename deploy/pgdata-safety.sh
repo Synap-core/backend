@@ -1364,7 +1364,8 @@ PY
 #   base.json  written HERE every cycle: the off-host places .env gives (never
 #              a secret: the repository URL without user:password);
 #   plan.json  written by the backend when a pod admin saves Backups › Settings:
-#              on/off, how often, off-host or not, how often to drill.
+#              on/off, how often, off-host or not (null: not known, .env
+#              rules; finding cfb51850), how often to drill.
 # A backup must run when the backend is down, so this loop reads the file, never
 # the backend. No plan.json, or one that is not a valid version 1: .env rules,
 # exactly as before.
@@ -1380,10 +1381,11 @@ import json, sys
 try:
     p = json.load(open(sys.argv[1]))
     b = lambda v: isinstance(v, bool)
+    bn = lambda v: v is None or isinstance(v, bool)
     n = lambda v, lo: isinstance(v, int) and not isinstance(v, bool) and v >= lo
     d, f, r = p["database"], p["files"], p["drill"]
-    if not (p.get("version") == 1 and b(p["enabled"]) and b(d["enabled"]) and b(d["offsite"])
-            and n(d["everySeconds"], 60) and b(f["enabled"]) and b(f["offsite"])
+    if not (p.get("version") == 1 and b(p["enabled"]) and b(d["enabled"]) and bn(d["offsite"])
+            and n(d["everySeconds"], 60) and b(f["enabled"]) and bn(f["offsite"])
             and n(r["everySeconds"], 3600)):
         sys.exit(0)
     v = p
@@ -1391,7 +1393,8 @@ try:
         v = v[k]
 except Exception:
     sys.exit(0)
-print(("true" if v else "false") if isinstance(v, bool) else v)
+if v is not None:
+    print(("true" if v else "false") if isinstance(v, bool) else v)
 PY
 }
 
@@ -1417,21 +1420,31 @@ _bk_files_offsite() {
 # base.json: what this host can copy to. `synap` is Synap's vault (the
 # control plane's b2 delivery on a registered pod, _bk_auto_init_due's rule);
 # any other repository is the person's own.
+#
+# This runs as root, and the backend owns state/backup-plan/ (finding
+# d40fbb18): a temp file there could be swapped for a symlink and written
+# through. So the file is made in state/backup/ (root's, 0700, the same
+# filesystem: the ./state mount), by mktemp (O_EXCL, a fresh name), and
+# renamed into place: rename(2) replaces whatever stands at base.json, a
+# planted symlink included, and never writes through it.
 _bk_plan_base_write() {
-    local d repo kind=repository
-    d="$(_bk_plan_dir)"
+    local d own tmp repo kind=repository
+    d="$(_bk_plan_dir)"; own="$(_bk_state_dir)/backup"
     mkdir -p "$d" 2>/dev/null || return 0
     chmod 755 "$d" 2>/dev/null || true
     if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" "$d" 2>/dev/null || true; fi
+    (umask 077 && mkdir -p "$own") 2>/dev/null || return 0
+    [ -d "$own" ] && [ ! -L "$own" ] || return 0
+    tmp="$(mktemp "$own/.base.json.XXXXXX" 2>/dev/null)" || return 0
     repo="$(_bk_cfg BACKUP_REPOSITORY)"
     case "$repo" in b2:*) [ -e "$(_bk_state_dir)/registration.json" ] && kind=synap ;; esac
     python3 -c '
 import json, sys
 dest = [{"id": "offsite", "kind": sys.argv[2], "display": sys.argv[3]}] if sys.argv[4] else []
 print(json.dumps({"version": 1, "sampledAt": sys.argv[1], "destinations": dest}))
-' "$(_bk_now)" "$kind" "$(_bk_repo_display)" "$repo" > "$d/.base.json.tmp" 2>/dev/null \
-        && chmod 644 "$d/.base.json.tmp" && mv -f "$d/.base.json.tmp" "$d/base.json" \
-        || rm -f "$d/.base.json.tmp"
+' "$(_bk_now)" "$kind" "$(_bk_repo_display)" "$repo" > "$tmp" 2>/dev/null \
+        && chmod 644 "$tmp" && mv -f -T "$tmp" "$d/base.json" 2>/dev/null \
+        || rm -f "$tmp"
 }
 
 backup_loop() {
