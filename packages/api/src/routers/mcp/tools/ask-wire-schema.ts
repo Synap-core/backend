@@ -13,7 +13,7 @@
  * ask-wire-schema.test.ts.
  */
 import { z } from "zod";
-import { ASK_CHOOSE_PRESENTATIONS } from "@synap-core/types/ask";
+import { ASK_CHOOSE_PRESENTATIONS, ASK_URGENCIES } from "@synap-core/types/ask";
 import { wireInputSchema } from "../tool-input.js";
 
 export const ASK_SKILL_REF = "system/synap/asks";
@@ -61,7 +61,9 @@ export const ASK_INPUT = z
     ),
     risk: z.enum(["high", "medium", "low"]).optional(),
     stakes: z.enum(["routine", "commitment"]).optional(),
-    urgency: z.enum(["today", "whenever"]).optional(),
+    // Derived, never re-typed: `now` (P9) reached the strict schema while a
+    // hand copy here still offered two (mcp-slot-schema-parity caught it).
+    urgency: z.enum(ASK_URGENCIES).optional(),
     answerBy: z.string().optional().describe("ISO-8601 with offset"),
     consequence: z.string().optional().describe("what the answer will DO"),
     reversible: z.boolean().optional(),
