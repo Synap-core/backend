@@ -25,6 +25,9 @@ const h = vi.hoisted(() => ({
   })),
   propose: vi.fn(async (_input: Record<string, unknown>) => ({ id: "p-1" })),
   cacheReads: 0,
+  // The person asking: a pod admin installs, a member asks (decision 8ec6b558).
+  podAdmin: true,
+  spaceRole: undefined as string | undefined,
 }));
 
 vi.mock("../renderers/official-renderer-bundle.js", () => ({
@@ -35,6 +38,10 @@ vi.mock("../../utils/permission-check.js", () => ({
 }));
 vi.mock("../../utils/tier-check.js", () => ({
   assertPackageTierAccess: async () => undefined,
+}));
+vi.mock("../../utils/workspace-role.js", () => ({
+  isPodAdmin: async () => h.podAdmin,
+  getWorkspaceRole: async () => h.spaceRole,
 }));
 vi.mock("./market-sources.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -74,7 +81,11 @@ vi.mock("@synap/database", async (importOriginal) => ({
   },
 }));
 
-import { applyMarketInstall, runMarketInstall } from "./marketplace-install.js";
+import {
+  applyMarketInstall,
+  personInstallsDirectly,
+  runMarketInstall,
+} from "./marketplace-install.js";
 import { BUILTIN_VERB_PARAM_SCHEMAS } from "./builtin-verbs.js";
 
 const base = {
@@ -86,6 +97,8 @@ const base = {
 
 beforeEach(() => {
   h.official = true;
+  h.podAdmin = true;
+  h.spaceRole = undefined;
   h.installOfficial.mockClear();
   h.propose.mockClear();
   h.cacheReads = 0;
@@ -158,6 +171,50 @@ describe("market.install kind renderer-bundle", () => {
       version: null,
       userId: "approver",
     });
+  });
+
+  it("a pod member's install is a request: nothing installs until it is approved", async () => {
+    // Decision 8ec6b558: a member opens the Marketplace, and their install
+    // is a request. Before it, a member's console install applied pod-wide
+    // (finding 15f4851e).
+    h.podAdmin = false;
+    const out = await runMarketInstall({ ...base, version: "h-1" });
+    expect(out).toMatchObject({ status: "proposed", proposalId: "p-1" });
+    expect(h.installOfficial).not.toHaveBeenCalled();
+    expect(h.propose.mock.calls[0]![0]).toMatchObject({
+      userId: "user-1",
+      workspaceId: null,
+      proposalType: "capability.install",
+    });
+  });
+
+  it("a space editor asks; a space owner or admin installs into their space", async () => {
+    h.podAdmin = false;
+    h.spaceRole = "editor";
+    const asked = await runMarketInstall({ ...base, workspaceId: "ws-1" });
+    expect(asked).toMatchObject({ status: "proposed" });
+    expect(h.propose.mock.calls[0]![0]).toMatchObject({ workspaceId: "ws-1" });
+    expect(h.installOfficial).not.toHaveBeenCalled();
+
+    for (const role of ["owner", "admin"]) {
+      h.spaceRole = role;
+      const out = await runMarketInstall({ ...base, workspaceId: "ws-1" });
+      expect(out.status, role).toBe("installed");
+    }
+    expect(h.installOfficial).toHaveBeenCalledTimes(2);
+  });
+
+  it("personInstallsDirectly: a pod admin anywhere, a space manager in their space only", async () => {
+    h.podAdmin = true;
+    expect(await personInstallsDirectly("u", null)).toBe(true);
+    h.podAdmin = false;
+    h.spaceRole = "owner";
+    expect(await personInstallsDirectly("u", null)).toBe(false);
+    expect(await personInstallsDirectly("u", "ws-1")).toBe(true);
+    h.spaceRole = "viewer";
+    expect(await personInstallsDirectly("u", "ws-1")).toBe(false);
+    h.spaceRole = undefined;
+    expect(await personInstallsDirectly("u", "ws-1")).toBe(false);
   });
 
   it("the verb's param schema accepts the kind", () => {

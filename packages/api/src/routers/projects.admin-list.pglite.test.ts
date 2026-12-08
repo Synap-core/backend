@@ -222,3 +222,67 @@ describe("projects.adminList", () => {
     expect(h.queries).toBe(before);
   });
 });
+
+/**
+ * `projects.cards` — the same cards for a pod member (decision 8ec6b558), on
+ * the same pod. Runs last: it adds a project in Brand, and the admin tests
+ * above count the whole pod.
+ *
+ * The discriminating rows: a project of a space the member is NOT in (Launch,
+ * in Sales), a pod-personal project of someone else (Empty), and, on the
+ * project they DO see, a used space they are not in (Sales). The admin read
+ * names each one; the member's must not.
+ */
+describe("projects.cards", () => {
+  const OUTSIDER = "human-outsider";
+  const P_BRAND = randomUUID();
+
+  it("a member reads only the projects they may see, and only the used spaces they may see", async () => {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), WS_B, OUTSIDER]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, created_at)
+       values ($1, $2, $3, 'Brand refresh', 'active', '2026-12-05T00:00:00Z')`,
+      [P_BRAND, MEMBER, WS_B]
+    );
+    await addGoal(P_BRAND, "active");
+    await addGoal(P_BRAND, "completed");
+    await addLink(P_BRAND, WS_A, "uses", "2026-12-06T00:00:00Z");
+    await addLink(P_BRAND, WS_B, "uses", "2026-12-07T00:00:00Z");
+
+    // The admin read names everything: the control the floor is measured on.
+    const all = await caller(ADMIN).adminList();
+    expect(all.map((p) => p.id)).toEqual(
+      expect.arrayContaining([P_BRAND, P_FULL, P_EMPTY])
+    );
+    expect(all.find((p) => p.id === P_BRAND)?.usedWorkspaces).toEqual([
+      { id: WS_A, name: "Sales" },
+      { id: WS_B, name: "Brand" },
+    ]);
+
+    const mine = await caller(OUTSIDER).cards();
+    expect(mine.map((p) => p.id)).toEqual([P_BRAND]);
+    expect(mine[0]).toMatchObject({
+      name: "Brand refresh",
+      workspaceId: WS_B,
+      openGoalCount: 1,
+      goalCount: 2,
+      usedWorkspaces: [{ id: WS_B, name: "Brand" }],
+    });
+  });
+
+  it("the owner reads their own projects through the same floor", async () => {
+    const mine = await caller(MEMBER).cards();
+    expect(mine.map((p) => p.id)).toEqual(
+      expect.arrayContaining([P_BRAND, P_FULL, P_EMPTY])
+    );
+  });
+
+  it("the whole-pod read still refuses a member", async () => {
+    await expect(caller(OUTSIDER).adminList()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+});

@@ -1178,6 +1178,17 @@ const coreProcedures = {
   adminOverview: podAdminProcedure.query(() => readAdminSpaceOverview()),
 
   /**
+   * The same cards for anyone signed in, floored on the caller (decision
+   * 8ec6b558: a pod member's Spaces grid): only the spaces they may see
+   * (`userVisibleWhere`), the entities they may read there, the projects they
+   * may see and edges between visible spaces (`readAdminSpaceOverview`'s
+   * viewer branch). `adminOverview` stays the pod admin's whole-pod read.
+   */
+  overview: protectedProcedure.query(({ ctx }) =>
+    readAdminSpaceOverview({ userId: ctx.userId })
+  ),
+
+  /**
    * Admin: force-delete any workspace (pod-admin only)
    *
    * Blocked for system workspaces (systemSlug set in settings).
@@ -1332,6 +1343,7 @@ export const workspacesRouter = router({
   adminGet: coreProcedures.adminGet,
   adminListAll: coreProcedures.adminListAll,
   adminOverview: coreProcedures.adminOverview,
+  overview: coreProcedures.overview,
   adminDelete: coreProcedures.adminDelete,
   addMember: inviteProcedures.addMember,
   listMembers: inviteProcedures.listMembers,
