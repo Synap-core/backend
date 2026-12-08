@@ -159,3 +159,42 @@ describe("ViewRepository", () => {
     });
   });
 });
+
+describe("ViewRepository.update judges scopeProfileIds by the TYPE's category", () => {
+  const repo = () => {
+    const eventRepo = { append: vi.fn() } as unknown as EventRepository;
+    return new ViewRepository(mockDb, eventRepo);
+  };
+
+  beforeEach(() => {
+    mockDb.update.mockReturnValue({
+      set: vi.fn().mockReturnValue({
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([{ id: "view-1" }]),
+        }),
+      }),
+    });
+  });
+
+  it("an old pipeline row stored 'structured' may clear its scope", async () => {
+    mockDb.query.views.findFirst.mockResolvedValue({
+      id: "view-1",
+      type: "pipeline",
+      category: "structured",
+    });
+    await expect(
+      repo().update("view-1", { scopeProfileIds: [] }, "user-1")
+    ).resolves.toBeDefined();
+  });
+
+  it("CONTROL: a table (structured by type) still refuses an empty scope, whatever is stored", async () => {
+    mockDb.query.views.findFirst.mockResolvedValue({
+      id: "view-1",
+      type: "table",
+      category: "composite",
+    });
+    await expect(
+      repo().update("view-1", { scopeProfileIds: [] }, "user-1")
+    ).rejects.toThrow(/scopeProfileIds/);
+  });
+});

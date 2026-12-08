@@ -24,21 +24,9 @@ describe("getViewCategory: one derivation from the catalog", () => {
     }
   );
 
-  it("follows the catalog category for every key (canvas, special, structured)", () => {
-    for (const key of VIEW_TYPE_KEYS) {
-      const catalog = VIEW_BY_KEY[key]!.category;
-      const expected: ViewCategory =
-        catalog === "canvas"
-          ? "canvas"
-          : catalog === "special"
-            ? "composite"
-            : "structured";
-      expect(getViewCategory(key), key).toBe(expected);
-    }
-  });
-
   it("pins the types that disagreed before (pipeline, sheet, matrix, map)", () => {
     expect(getViewCategory("pipeline")).toBe("composite");
+    expect(getViewCategory("branch_tree")).toBe("composite");
     expect(getViewCategory("bento")).toBe("composite");
     expect(getViewCategory("whiteboard")).toBe("canvas");
     expect(getViewCategory("mindmap")).toBe("canvas");

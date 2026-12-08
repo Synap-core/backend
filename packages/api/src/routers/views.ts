@@ -2265,7 +2265,7 @@ export const viewsRouter = router({
       await assertViewAccess(view, ctx.userId, "read");
 
       // Only structured views have columns
-      if (view.category !== "structured") {
+      if (getViewCategory(view.type) !== "structured") {
         return { columns: [] };
       }
 
