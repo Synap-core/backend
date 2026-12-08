@@ -475,8 +475,10 @@ export interface AcquireMediaInput {
   maxBytes?: number;
   /**
    * RAISES the buffered bound for this call (default
-   * `FILE_BUFFERED_MAX_BYTES`): only a connector's attachments pass it
-   * (`CONNECTOR_BUFFERED_MAX_BYTES`). A type's own smaller ceiling still holds.
+   * `FILE_BUFFERED_MAX_BYTES`): only a connector's attachments
+   * (`CONNECTOR_BUFFERED_MAX_BYTES`) and the PDF verbs' engine output pass it
+   * (the door's `MediaPolicy.bufferedMaxBytes`). A type's own smaller ceiling
+   * still holds.
    */
   bufferedMaxBytes?: number;
   httpsOnly: boolean;
