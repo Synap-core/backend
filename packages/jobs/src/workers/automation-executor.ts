@@ -160,6 +160,16 @@ import type {
   StepContext,
 } from "./automation-executor-types.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+
+/**
+ * How deep a `sub_automation` step may nest a run, synchronously. Looser than
+ * THE cap (`MAX_AUTOMATION_CHAIN_DEPTH`, where the event matcher stops) by
+ * two links, as it has always been (5); defined from it so the two move
+ * together (reactions plan R1). Whether it should equal the cap is a decision,
+ * not this refactor.
+ */
+const SUB_AUTOMATION_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH + 2;
 
 // ── Backward-compat re-exports ───────────────────────────────────────────────
 // Every symbol this file used to define directly and export now lives in one
@@ -1858,8 +1868,10 @@ async function executeAutomationFlow(params: {
 
               // Recursion guard
               const currentChainDepth = automationContext.chainDepth ?? 0;
-              if (currentChainDepth >= 5) {
-                throw new Error("Maximum automation chain depth (5) exceeded");
+              if (currentChainDepth >= SUB_AUTOMATION_MAX_CHAIN_DEPTH) {
+                throw new Error(
+                  `Maximum automation chain depth (${SUB_AUTOMATION_MAX_CHAIN_DEPTH}) exceeded`
+                );
               }
               if (automationContext.chainAutomationIds?.includes(targetId)) {
                 throw new Error(

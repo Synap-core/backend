@@ -38,9 +38,14 @@ import type {
   TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 
-/** How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps it short). */
-export const MAX_REACTION_DEPTH = 3;
+/**
+ * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
+ * it short): THE chain-depth cap, the same one the automation matcher stops
+ * at (`MAX_AUTOMATION_CHAIN_DEPTH`, reactions plan R1).
+ */
+export const MAX_REACTION_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;
 
 /** WHEN: the move a reaction listens to. Empty `to` and `category` = any move. */
 export interface ReactionWhen {

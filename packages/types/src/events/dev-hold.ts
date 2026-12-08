@@ -126,12 +126,24 @@ export interface HoldDevRun {
  * WHICH fact ended a dev hold, so the resume can say what happened, not only
  * that "it is in": a PR merged or closed, its required checks' verdict (with
  * the run), main green, a devbox job's verdict (with the run), AI back.
+ * `eventId` names the `events` row of that fact, so the wake can cite it;
+ * absent when the reader did not select row ids.
  */
-export type HoldDevSettled =
+export type HoldDevSettled = (
   | { by: "merged" | "closed" }
   | { by: "checks"; verdict: "red" | "green"; run: HoldDevRun }
   | { by: "main_green" }
-  | { by: "job"; verdict: "passed" | "failed"; run: HoldDevRun };
+  | { by: "job"; verdict: "passed" | "failed"; run: HoldDevRun }
+) & { eventId?: string };
+
+/** The `eventId` a settled fact carries: its row's id, when the row has one. */
+function factOf(row: DevLoopEventRowLike | null | undefined): {
+  eventId?: string;
+} {
+  return typeof row?.id === "string" && row.id.length > 0
+    ? { eventId: row.id }
+    : {};
+}
 
 /** Where a failed run broke, as the producer posted it; null when it sent none. */
 export function holdRunFailureOf(data: Record<string, unknown>) {
@@ -162,7 +174,7 @@ function checksRun(
   ref: { repo: string; number: number },
   sinceMs: number,
   rows: readonly DevLoopEventRowLike[]
-): { verdict: string | null; run: HoldDevRun } | null {
+): { verdict: string | null; run: HoldDevRun; eventId?: string } | null {
   const run = newest(
     rows,
     (row, data) =>
@@ -182,7 +194,34 @@ function checksRun(
   return {
     verdict: checks.success ? checks.data.verdict : null,
     run: runOf(run.data, checks.success ? (checks.data.failing ?? []) : []),
+    ...factOf(run.row),
   };
+}
+
+/**
+ * The fact that recorded a PR's end (`merged` or `closed`, as the fold read
+ * it): the newest such event about the PR, for its row id.
+ */
+function prEndRow(
+  ref: { repo: string; number: number },
+  state: "merged" | "closed",
+  rows: readonly DevLoopEventRowLike[]
+): DevLoopEventRowLike | null {
+  const type =
+    state === "merged"
+      ? DEV_LOOP_EVENT_TYPES.prMerged
+      : DEV_LOOP_EVENT_TYPES.prClosed;
+  return (
+    newest(
+      rows,
+      (row, data) =>
+        row.type === type &&
+        typeof data.repo === "string" &&
+        typeof data.number === "number" &&
+        samePullRequest(ref, { repo: data.repo, number: data.number }),
+      (row) => new Date(row.timestamp).getTime()
+    )?.row ?? null
+  );
 }
 
 /**
@@ -251,7 +290,12 @@ export function holdSettled(
         const checks = checksRun(ref, sinceMs, rows);
         const want = CHECKS_VERDICT[until.to];
         return checks?.verdict === want
-          ? { by: "checks", verdict: want, run: checks.run }
+          ? {
+              by: "checks",
+              verdict: want,
+              run: checks.run,
+              ...(checks.eventId ? { eventId: checks.eventId } : {}),
+            }
           : null;
       }
       const facts = foldPullRequestState(ref, rows);
@@ -259,17 +303,25 @@ export function holdSettled(
         // The PR's end comes first: a red recorded before it merged or
         // closed is no longer what the waiter must act on.
         const end = facts?.state;
-        if (end === "merged" || end === "closed") return { by: end };
+        if (end === "merged" || end === "closed") {
+          return { by: end, ...factOf(prEndRow(ref, end, rows)) };
+        }
         const checks = checksRun(ref, sinceMs, rows);
         return checks?.verdict === "red"
-          ? { by: "checks", verdict: "red", run: checks.run }
+          ? {
+              by: "checks",
+              verdict: "red",
+              run: checks.run,
+              ...(checks.eventId ? { eventId: checks.eventId } : {}),
+            }
           : null;
       }
       if (!facts) return null;
       const want = until.to ?? "merged";
       if (facts.state !== want) return null;
       if (want === "merged" && facts.intoDefault === false) return null;
-      return { by: want === "closed" ? "closed" : "merged" };
+      const by = want === "closed" ? "closed" : "merged";
+      return { by, ...factOf(prEndRow(ref, by, rows)) };
     }
     case "main": {
       const repo = ref.repo.toLowerCase();
@@ -284,7 +336,9 @@ export function holdSettled(
         (_row, data) => Date.parse(data.observedAt as string)
       );
       const main = seen ? record(seen.data.main) : null;
-      return main?.health === "ok" ? { by: "main_green" } : null;
+      return main?.health === "ok"
+        ? { by: "main_green", ...factOf(seen?.row) }
+        : null;
     }
     case "job": {
       const workflow = devboxJobWorkflow(ref.name);
@@ -301,7 +355,7 @@ export function holdSettled(
       const verdict = ciVerdictOf(run.data.status as string);
       if (!verdict) return null;
       if (until.to != null && verdict !== until.to) return null;
-      return { by: "job", verdict, run: runOf(run.data) };
+      return { by: "job", verdict, run: runOf(run.data), ...factOf(run.row) };
     }
   }
 }
@@ -322,6 +376,21 @@ export function holdEndedNote({ ref, settled }: HoldEnded): {
   line: string;
   untrusted: string | null;
 } {
+  const note = endedNote(ref, settled);
+  // The fact's own record, so the woken agent can read it. A row id is the
+  // pod's own token; anything else is not printed in the pod's line.
+  return settled.eventId && EVENT_ID_RE.test(settled.eventId)
+    ? { ...note, line: `${note.line} Event: ${settled.eventId}.` }
+    : note;
+}
+
+/** An `events` row id the pod may print in its own line: one plain token. */
+const EVENT_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+
+function endedNote(
+  ref: HoldDevEventRef,
+  settled: HoldDevSettled
+): { line: string; untrusted: string | null } {
   const name = holdDevRefLabel(ref);
   switch (settled.by) {
     case "merged":

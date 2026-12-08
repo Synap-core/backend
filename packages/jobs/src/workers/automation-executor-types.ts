@@ -4,17 +4,18 @@
  * module — and the main worker — can depend on the SAME `StepContext` /
  * `ExecutionPayload` shape without a circular import.
  */
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 
 export interface ExecutionPayload {
   runId: string;
   automationId: string;
   workspaceId: string;
-  automationContext: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId: string;
-    chainAutomationIds: string[];
+  /**
+   * The run's chain: the ONE cause record's wire form, every link named,
+   * plus what rides along with the run (none of it read by the depth or
+   * cycle guard).
+   */
+  automationContext: Required<AutomationChainCause> & {
     /**
      * The `events` row that fired this run (`automation_runs.trigger_event_id`,
      * 0256). Absent for cron / manual / webhook runs, which have no triggering

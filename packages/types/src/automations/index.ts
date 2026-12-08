@@ -12,6 +12,7 @@
 // (`packages/database/src/wire-parity/`). Nothing here imports the database.
 import type { AutomationNodeBase, OutputNodeDef } from "./flow.js";
 import type { AutomationRun } from "./rows.js";
+import type { AutomationChainCause } from "../lifecycle/index.js";
 
 export type {
   Automation,
@@ -93,25 +94,19 @@ export interface CreateAutomationInput {
 // ── Execution context (chain tracking) ──────────────────────────────────────
 
 /**
- * Metadata injected into events emitted by automation execution.
- * Used to prevent circular triggers and track execution chains.
+ * Metadata injected into events emitted by automation execution: the ONE
+ * cause record (`TransitionCause`) under its wire names. Kept as an alias of
+ * {@link AutomationChainCause}; declare nothing new here.
  */
-export interface AutomationExecutionContext {
-  /** The run that emitted this event */
-  automationRunId: string;
-  /** The automation definition ID */
-  automationId: string;
-  /** How deep in the automation→event→automation chain (starts at 1) */
-  chainDepth: number;
-  /** The run that triggered this chain (if cascading) */
-  rootRunId?: string;
-  /** All automation IDs in the current chain (for cycle detection) */
-  chainAutomationIds?: string[];
-}
+export type AutomationExecutionContext = AutomationChainCause;
 
 /**
- * Maximum chain depth before the trigger matcher refuses to create a new run.
- * Prevents infinite loops where automation A triggers automation B triggers A.
+ * THE chain-depth cap: how many caused links deep a chain may go, whatever
+ * carries it. The trigger matcher refuses a new run at this depth, the
+ * reactions engine (`MAX_REACTION_DEPTH`) a move deeper than it, and the agent
+ * wake stops one link before it. Prevents infinite loops where automation A
+ * triggers automation B triggers A. The only numeric depth cap in the jobs and
+ * events packages (tripwire `one-chain-depth-constant`).
  */
 export const MAX_AUTOMATION_CHAIN_DEPTH = 3;
 

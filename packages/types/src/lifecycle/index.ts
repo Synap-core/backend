@@ -101,12 +101,67 @@ export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
  * it is. Absent on a move nobody's move caused. It says why, never whether: the
  * reactions guards read its chain and depth, the history shows it, and it is
  * never part of what makes a move a move.
+ *
+ * THE ONE CAUSE RECORD (reactions plan R1): an automation's hop is the same
+ * record. On the wire it still travels under its older names
+ * (`automationContext`, {@link AutomationChainCause}), read as this record
+ * through {@link causeOfAutomationChain}. The chain is capped by
+ * `MAX_AUTOMATION_CHAIN_DEPTH` (`@synap-core/types/automations`).
  */
 export interface TransitionCause {
+  /** The rule that fired: a reaction's id, or an automation's id. */
   reactionId?: string;
+  /** What fired it: a move's transition, or the automation run that wrote. */
   transitionId: string;
+  /** The chain's first link: the first move's transition, or the root run. */
   chainId: string;
+  /** How many links deep: 1 for the first caused move. */
   depth: number;
+  /**
+   * The automations already in this chain, the self-cycle list: an automation
+   * named here never fires again in the same chain. Automation hops only.
+   */
+  seenAutomationIds?: string[];
+}
+
+/**
+ * The cause record as an automation's hop carries it on the wire
+ * (`automationContext` on an emit, an execution job, a playbook run, and
+ * `automationChainContext` in a session's metadata). The same record under
+ * its older names, kept so payloads already queued or stored still read:
+ * `chainDepth` is `depth`, `rootRunId` is `chainId`, `automationId` is
+ * `reactionId`, `automationRunId` is `transitionId`, `chainAutomationIds` is
+ * `seenAutomationIds`. The only type that declares `chainDepth`
+ * (tripwire `one-cause-shape`); read it as a cause with
+ * {@link causeOfAutomationChain}.
+ */
+export interface AutomationChainCause {
+  /** The run that wrote. */
+  automationRunId: string;
+  /** The automation that run belongs to. */
+  automationId: string;
+  /** How many automation hops deep (`TransitionCause.depth`). */
+  chainDepth: number;
+  /** The run that began the chain (`TransitionCause.chainId`). */
+  rootRunId?: TransitionCause["chainId"];
+  /** The self-cycle list (`TransitionCause.seenAutomationIds`). */
+  chainAutomationIds?: string[];
+}
+
+/**
+ * Read an automation's hop as THE cause record. A hop with no root run is
+ * its own chain's root; one with no list has seen no automation yet.
+ */
+export function causeOfAutomationChain(
+  hop: AutomationChainCause
+): TransitionCause {
+  return {
+    reactionId: hop.automationId,
+    transitionId: hop.automationRunId,
+    chainId: hop.rootRunId ?? hop.automationRunId,
+    depth: hop.chainDepth,
+    seenAutomationIds: hop.chainAutomationIds ?? [],
+  };
 }
 
 /**

@@ -129,6 +129,8 @@ export type LiveOnPodMark =
 
 /** One recorded event, as the reader hands it over. */
 export interface DevLoopEventRowLike {
+  /** The `events` row's id, when the reader selected it. */
+  id?: string;
   type: string;
   timestamp: Date | string;
   data: unknown;

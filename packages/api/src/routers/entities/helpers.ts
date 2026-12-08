@@ -9,6 +9,7 @@
  */
 
 import { PROPOSAL_SOURCES } from "@synap-core/types/proposals";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 import { z } from "zod";
 import {
   db,
@@ -350,6 +351,8 @@ export const FACET_SOURCE_ENUM = z.enum(PROPOSAL_SOURCES).optional();
  * Automation chain-tracking context, mirroring `SideEffectPayload["automationContext"]`.
  * Accepted as an optional input field on the facet doors so an automation-triggered
  * facet write threads its chainDepth into the cycle guard instead of restarting at 0.
+ * It validates the ONE cause record's wire form (`AutomationChainCause`), pinned
+ * both ways at compile time below.
  */
 export const AUTOMATION_CONTEXT_INPUT = z
   .object({
@@ -360,6 +363,18 @@ export const AUTOMATION_CONTEXT_INPUT = z
     chainAutomationIds: z.array(z.string()).optional(),
   })
   .optional();
+
+type _AutomationContextInput = NonNullable<
+  z.infer<typeof AUTOMATION_CONTEXT_INPUT>
+>;
+type _AutomationContextInputIsTheRecord = [
+  _AutomationContextInput,
+  AutomationChainCause,
+] extends [AutomationChainCause, _AutomationContextInput]
+  ? true
+  : never;
+const _automationContextInputIsTheRecord: _AutomationContextInputIsTheRecord = true;
+void _automationContextInputIsTheRecord;
 
 /**
  * Bounded-concurrency guard for the fire-and-forget `registerIdentitySignals`

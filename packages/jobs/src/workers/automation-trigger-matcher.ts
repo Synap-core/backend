@@ -4,11 +4,12 @@
  * Matches incoming events against active automation triggers.
  * Creates automation_runs when a match is found and enqueues execution.
  *
- * Circular trigger prevention:
- * 1. Events carry automationContext with chainDepth and chainAutomationIds
- * 2. If chainDepth >= MAX_CHAIN_DEPTH, skip all matching
- * 3. If the automation ID is already in chainAutomationIds, skip (self-cycle)
- * 4. If no automationContext, chainDepth starts at 0 (user-originated event)
+ * Circular trigger prevention (the chain is read as the ONE cause record,
+ * `TransitionCause`, through `causeOfAutomationChain`):
+ * 1. Events carry automationContext (the cause record's wire form)
+ * 2. If its depth >= MAX_CHAIN_DEPTH, skip all matching
+ * 3. If the automation ID is already in its self-cycle list, skip
+ * 4. If no automationContext, the depth starts at 0 (user-originated event)
  */
 
 import { createHash } from "node:crypto";
@@ -41,9 +42,14 @@ import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter
 import {
   AUTOMATION_SKIP_REASONS,
   DAILY_CAP_WINDOW_MS,
+  MAX_AUTOMATION_CHAIN_DEPTH,
   readMaxRunsPerDay,
   readAutomationAudience,
 } from "@synap-core/types/automations";
+import {
+  causeOfAutomationChain,
+  type AutomationChainCause,
+} from "@synap-core/types/lifecycle";
 import {
   DEPENDENCY_LINK_TYPE,
   RELATION_DEPENDENCY_TYPES,
@@ -74,7 +80,8 @@ export function composedIntoPlaybookWhere(playbookId: string) {
   );
 }
 
-const MAX_CHAIN_DEPTH = 3;
+/** THE chain-depth cap (`MAX_AUTOMATION_CHAIN_DEPTH`), shared with the reactions engine. */
+const MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;
 
 /**
  * MIRROR of `FOCUS_SESSION_CLOSED_EVENT_TYPE`, whose SSOT is
@@ -262,13 +269,8 @@ interface TriggerMatchPayload {
    */
   workspaceId: string | null;
   data?: Record<string, unknown>;
-  automationContext?: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
-  };
+  /** The chain this event belongs to: the cause record's wire form. */
+  automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the matcher resolves the
    * session's playbook and ALSO selects automations linked to that playbook, so
@@ -1288,15 +1290,7 @@ async function deriveSessionChainContext(
       columns: { metadata: true },
     });
     const stamped = (session?.metadata as Record<string, unknown> | undefined)
-      ?.automationChainContext as
-      | {
-          automationRunId?: string;
-          automationId?: string;
-          chainDepth?: number;
-          rootRunId?: string;
-          chainAutomationIds?: string[];
-        }
-      | undefined;
+      ?.automationChainContext as Partial<AutomationChainCause> | undefined;
     if (!stamped?.automationId || !stamped?.automationRunId) return undefined;
     return {
       automationRunId: stamped.automationRunId,
@@ -1352,7 +1346,12 @@ export async function handleAutomationTriggerMatch(job: {
   }
 
   // ── Chain depth check ──────────────────────────────────────────────────
-  const currentDepth = effectiveContext?.chainDepth ?? 0;
+  // The chain read as THE cause record (reactions plan R1): its depth, its
+  // root run (`chainId`) and its self-cycle list.
+  const cause = effectiveContext
+    ? causeOfAutomationChain(effectiveContext)
+    : null;
+  const currentDepth = cause?.depth ?? 0;
   if (currentDepth >= MAX_CHAIN_DEPTH) {
     logger.warn(
       {
@@ -1366,7 +1365,7 @@ export async function handleAutomationTriggerMatch(job: {
     return;
   }
 
-  const chainIds = new Set(effectiveContext?.chainAutomationIds ?? []);
+  const chainIds = new Set(cause?.seenAutomationIds ?? []);
 
   // ── Process engine (no automation row involved) ────────────────────────
   // A subject entering a status moves its open runs to the matching stage; a
@@ -1702,8 +1701,7 @@ export async function handleAutomationTriggerMatch(job: {
 
   const boss = getBoss();
 
-  const rootRunId =
-    effectiveContext?.rootRunId ?? effectiveContext?.automationRunId;
+  const rootRunId = cause?.chainId;
 
   // ── THE run-creation door ──────────────────────────────────────────────
   // Insert the automation_run row, enqueue automation-execute, bump stats.

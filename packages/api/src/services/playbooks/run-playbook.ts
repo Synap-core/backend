@@ -48,6 +48,7 @@ import {
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 import type {
   FocusSession,
   PlaybookRun,
@@ -169,14 +170,10 @@ const logger = createLogger({ module: "run-playbook" });
  * floor). Stamped onto the session so the agent's downstream Hub writes — which
  * carry the session but no automationContext — re-derive their true chain depth
  * in the trigger matcher, closing the depth-guard hole across the agent boundary.
- * Only the scheduled (automation) path supplies it.
+ * Only the scheduled (automation) path supplies it. The ONE cause record's
+ * wire form (`AutomationChainCause`), every link named.
  */
-export interface RunChainContext {
-  automationRunId: string;
-  automationId: string;
-  chainDepth: number;
-  rootRunId: string;
-  chainAutomationIds: string[];
+export type RunChainContext = Required<AutomationChainCause> & {
   /**
    * The `events` row that fired the automation whose run spawned this session
    * (`automation_runs.trigger_event_id`, 0256). Absent for a cron, manual or
@@ -196,7 +193,7 @@ export interface RunChainContext {
    * (`settleParentAutomationRunFromChild`, @synap/jobs).
    */
   stepRunId?: string;
-}
+};
 
 export interface RunPlaybookInput {
   /** Resolve the playbook by id; when absent, `playbookName` is used. */

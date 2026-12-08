@@ -38,6 +38,8 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { PolicyBlockedError } from "./automation-governance.js";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "agent-wake" });
 
@@ -116,9 +118,10 @@ export function getAgentWaker(): AgentWaker | null {
  * turn as its own hop (depth + 1), so a chain that starts at depth 0 gets ONE
  * agent wake, its consequent automation runs at depth 2, and a wake there is
  * refused. A chain is thus bounded at one — at most two — agent turns total,
- * whatever the fan-out.
+ * whatever the fan-out. Defined from THE cap (`MAX_AUTOMATION_CHAIN_DEPTH`),
+ * one link inside it, so the two can never drift apart (reactions plan R1).
  */
-export const AGENT_WAKE_MAX_CHAIN_DEPTH = 2;
+export const AGENT_WAKE_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH - 1;
 
 /**
  * Wall-clock ceiling for the WHOLE causal chain, measured from the ROOT run's
@@ -149,16 +152,14 @@ export class AgentWakeBudgetExhaustedError extends PolicyBlockedError {
   }
 }
 
-export interface AgentWakeChain {
-  /** Hop counter maintained along the whole causal chain by the matcher. */
-  chainDepth: number;
-  /** Correlation id of the causal chain — the ROOT `automation_runs.id`. */
-  rootRunId: string;
-  /** This run — the wall-clock fallback when the root row is unreadable. */
-  automationRunId: string;
-  automationId: string;
-  chainAutomationIds?: string[];
-}
+/**
+ * The causal chain a wake rides: the ONE cause record's wire form. Its
+ * `chainDepth` is the hop counter the matcher keeps along the whole chain;
+ * `rootRunId` (required here) its correlation id, the ROOT
+ * `automation_runs.id`; `automationRunId` this run, the wall-clock fallback
+ * when the root row is unreadable.
+ */
+export type AgentWakeChain = AutomationChainCause & { rootRunId: string };
 
 /**
  * Resolve the requested agent selector to a real, ACTIVE agent slug — or throw.
