@@ -133,19 +133,18 @@ const WRITE: Record<
     }
     await setProfileRenderer({
       userId: USER,
-      workspaceId: null,
+      // A Home has no personal rung (founder, 8 Dec 2026): it is written for
+      // the space itself, whose owner the writer is (`OBJECT.home`).
+      workspaceId: target.kind === "home" ? target.id : null,
       // What the door passes (`synap_promote_cell_to_renderer`): the row's
       // subject kind, a home's being the kind its id opens as.
       profileSlug: await bindingSubjectKindOf(target, USER),
       subjectId: target.kind === "profile" ? null : target.id,
       slot,
       ref: { kind: "cell", cellKey, props: {} },
-      // A personal binding: no role floor to stand up, same store and reader.
-      // A Home has no personal rung (founder, 8 Dec 2026): it is written for
-      // the space itself, whose owner the writer is (`OBJECT.home`).
-      ...(target.kind === "home"
-        ? { scope: "workspace" as const, workspaceId: target.id }
-        : { scope: "user" as const }),
+      // A personal binding: no role floor to stand up, same store and reader
+      // (a Home: the space's own scope, above).
+      scope: target.kind === "home" ? "workspace" : "user",
     });
   },
   capability_pages: async (target, slot, cellKey) => {
@@ -266,7 +265,7 @@ describe("renderer targets have a resolver", () => {
         userId: USER,
         workspaceId: null,
       });
-      if (kind === "home") {
+      if (target.kind === "home") {
         // RETIRED as a store (lane H3, design "Home: one door"): the home
         // target's door is an alias onto the ONE Home store, the cell attached
         // in the scope's `detail` slot. So its binding reader answers nothing,
