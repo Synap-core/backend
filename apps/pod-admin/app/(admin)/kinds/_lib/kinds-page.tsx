@@ -53,7 +53,9 @@ import {
   kindRows,
   retireOutcome,
   schemaFindings,
+  shownTidyItems,
   tidyItems,
+  TIDY_ROW_CAP,
   type TidyItem,
 } from "./kinds-model";
 import { kindsT } from "./copy";
@@ -376,6 +378,7 @@ function TidySection({
   onRetire: (item: TidyItem) => void;
 }) {
   const t = kindsT();
+  const [showAll, setShowAll] = useState(false);
   // `null` on a phone: the mobile app cannot open the desktop Data app, so the
   // row offers no dead link and the line beneath the list says why. Every row
   // opens the same Data app, so one attempt covers them: a click that opened
@@ -397,13 +400,14 @@ function TidySection({
     );
   if (items.length === 0) return null;
   const anyInApp = items.some((i) => i.action.kind === "app");
+  const shown = shownTidyItems(items, showAll);
   return (
     <SectionCard
       title={t("tidy.title")}
       hint={t("tidy.hint", { n: items.length })}
     >
       <ul className="-mx-2 flex flex-col">
-        {items.map((item) => {
+        {shown.map((item) => {
           const outcome = outcomes[item.key];
           return (
             <li
@@ -475,6 +479,18 @@ function TidySection({
           );
         })}
       </ul>
+      {!showAll && items.length > TIDY_ROW_CAP && (
+        <div className="pt-1">
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => setShowAll(true)}
+          >
+            {t("tidy.showAll", { n: items.length })}
+          </Button>
+        </div>
+      )}
       {anyInApp && (
         <div className="pt-2 text-[12px] empty:hidden">
           <ExitFallback exit={DATA_APP} />

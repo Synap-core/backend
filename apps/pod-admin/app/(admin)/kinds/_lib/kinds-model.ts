@@ -212,6 +212,18 @@ export function recordsLine(row: KindRow): string {
 
 // ── Needs tidying ────────────────────────────────────────────────────────────
 
+/**
+ * How many tidying rows show before "Show all" (rules/ui-composition: a list
+ * is capped). The kind cards are the page's object; an uncapped list of 84
+ * empty kinds pushed them off the first screen (founder dogfood, 8 Dec 2026).
+ */
+export const TIDY_ROW_CAP = 3;
+
+/** The rows to draw: the first `TIDY_ROW_CAP`, or all once asked for. */
+export function shownTidyItems<T>(items: readonly T[], showAll: boolean): T[] {
+  return showAll ? [...items] : items.slice(0, TIDY_ROW_CAP);
+}
+
 export type TidyAction =
   /** `profiles.proposeRetire` in the kind's own space — goes to Review. */
   | { kind: "retire"; profileId: string; workspaceId: string }
