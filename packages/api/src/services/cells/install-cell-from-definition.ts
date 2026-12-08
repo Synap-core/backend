@@ -158,6 +158,11 @@ export interface InstallCellFromDefinitionInput {
   writes?: CellBridgeDeclaredWrites | null;
   /** With `writes`: a live op may be declared (`DefineCellInput.liveRoomAllowed`). */
   liveRoomAllowed?: true;
+  /**
+   * `defaultConfig` may carry the map-tiles grant
+   * (`DefineCellInput.mapTilesAllowed`): a renderer bundle from Synap only.
+   */
+  mapTilesAllowed?: true;
   /** Renderer bundles only: the cell's config (`{ editorSchema }`). */
   defaultConfig?: Record<string, unknown>;
   userId: string;
@@ -238,6 +243,7 @@ export async function installCellFromDefinition(
     tx: input.tx,
     ...(input.writes !== undefined ? { writes: input.writes } : {}),
     ...(input.liveRoomAllowed ? { liveRoomAllowed: true as const } : {}),
+    ...(input.mapTilesAllowed ? { mapTilesAllowed: true as const } : {}),
     ...(input.defaultConfig !== undefined
       ? { defaultConfig: input.defaultConfig }
       : {}),

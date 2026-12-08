@@ -31,6 +31,12 @@
  *     RENDERER_BUNDLE_ROOM_NOT_SYNAP, nothing written; a write op outside the
  *     ceilings is RENDERER_BUNDLE_INVALID; today's bundle stores no writes
  *     and no config; the host-module read leaves layers out unless asked.
+ *   - MAP TILES: a cell's `mapTiles: true` installs from source `synap` (the
+ *     cell's config holds the grant, which the host reader turns into the
+ *     tile origin); from another source it is refused FORBIDDEN
+ *     RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP, nothing written; a reinstall that
+ *     drops it drops the grant; no other `defineCell` write may state it
+ *     (refused) or keep it (dropped from the row).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -136,13 +142,19 @@ import {
   widgetDefinitionVersions,
 } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
-import { cellDeclaresInput } from "@synap-core/types/cell-bridge";
+import {
+  cellDeclaresInput,
+  cellFrameImageHosts,
+  SYNAP_MAP_TILE_ORIGIN,
+} from "@synap-core/types/cell-bridge";
+import { CellDefinitionError, defineCell } from "../cells/define-cell.js";
 import {
   installRendererBundle,
   rendererSetSha256,
   RENDERER_BUNDLE_HASH_MISMATCH,
   RENDERER_BUNDLE_INSTALL_RACED,
   RENDERER_BUNDLE_INVALID,
+  RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP,
   RENDERER_BUNDLE_REQUIRES_UNMET,
   RENDERER_BUNDLE_ROOM_NOT_SYNAP,
   RENDERER_HOST_SET_TAKEN,
@@ -1117,5 +1129,108 @@ describe("installRendererBundle: one hash, and where the time goes", () => {
     expect(Object.keys(h.logs[0]!.obj.phasesMs as object)).not.toContain(
       "writes"
     );
+  });
+});
+
+describe("map tiles (cell-bridge/map-tiles.ts)", () => {
+  /** Today's bundle, its board cell drawing a map. */
+  function withMap() {
+    const def = bundle();
+    return {
+      ...def,
+      cells: def.cells.map((c) =>
+        c.key === "board" ? { ...c, mapTiles: true } : c
+      ),
+    };
+  }
+  const configOf = async (typeKey: string) =>
+    (
+      await h.client!.query<{ default_config: unknown }>(
+        `select default_config from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0]?.default_config;
+  const BOARD = "cell:synap-renderers:board";
+
+  it("a bundle from Synap stores the grant on the declaring cell only, and a host reads the tile origin from it", async () => {
+    await installRendererBundle(withMap(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    expect(await configOf(BOARD)).toEqual({ mapTiles: true });
+    expect(await configOf("cell:synap-renderers:entity-card")).toEqual({});
+    expect(
+      cellFrameImageHosts({ defaultConfig: await configOf(BOARD) })
+    ).toEqual([SYNAP_MAP_TILE_ORIGIN]);
+    // A bundle states its cells whole: the next version without it drops it.
+    await installRendererBundle(bundle("synap-renderers", "1.0.1"), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.1",
+    });
+    expect(await configOf(BOARD)).toEqual({});
+  });
+
+  it("from any other source, a cell that declares map tiles is refused and nothing is written", async () => {
+    const err = await installRendererBundle(withMap(), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "board",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from renderer_host_modules`)
+    ).toBe(0);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // The same bundle without the map installs from that source.
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    });
+    expect(await configOf(BOARD)).toEqual({});
+  });
+
+  it("no other cell write may state the grant: refused, nothing written", async () => {
+    const err = await defineCell({
+      name: "My map",
+      rendererSource: "export default function M() { return null; }",
+      typeKey: "my-map",
+      workspaceId: null,
+      defaultConfig: { mapTiles: true },
+      userId: "user-1",
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CellDefinitionError);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+  });
+
+  it("any other write to a granted cell drops the grant, and keeps the rest of its config", async () => {
+    await installRendererBundle(withMap(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    await h.client!.query(
+      `update widget_definitions set default_config = default_config || '{"editorSchema": 3}'::jsonb where type_key = $1`,
+      [BOARD]
+    );
+    // "Install then tweak": a new source, no config named.
+    await defineCell({
+      name: "Board",
+      rendererSource: "export default function B2() { return null; }",
+      typeKey: BOARD,
+      workspaceId: null,
+      userId: "user-1",
+    });
+    expect(await configOf(BOARD)).toEqual({ editorSchema: 3 });
   });
 });

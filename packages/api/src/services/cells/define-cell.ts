@@ -38,6 +38,7 @@ import {
   type CellSourceRefusalCode,
 } from "@synap-core/types/renderables";
 import {
+  CELL_FRAME_MAP_TILES_CONFIG_KEY,
   parseDeclaredReads,
   parseDeclaredWrites,
   type CellBridgeDeclaredReads,
@@ -475,6 +476,17 @@ export interface DefineCellInput {
    */
   liveRoomAllowed?: true;
   /**
+   * `true`: `defaultConfig` may carry the map-tiles grant
+   * (`CELL_FRAME_MAP_TILES_CONFIG_KEY`, `@synap-core/types/cell-bridge`
+   * `map-tiles.ts`: the frame may load images from Synap's tile origin). Only
+   * `installRendererBundle` sets it, for a bundle from source `synap`. Every
+   * other write REFUSES a `defaultConfig` that names the key, and DROPS it
+   * from the stored row when it leaves `defaultConfig` out (the content is no
+   * longer what Synap's bundle stated, as `trustLevel` is demoted). Never
+   * taken from a request body.
+   */
+  mapTilesAllowed?: true;
+  /**
    * `"installed"`: a PERSON approved installing this content (the install
    * doors: `installMarketplaceCell` for Hub `POST /cells/install` and its
    * `cell/install` approval, `installCellFromDefinition` for tRPC
@@ -700,6 +712,21 @@ async function writeCell(
     ...(reads === undefined ? {} : { reads }),
     ...(writes === undefined ? {} : { writes }),
   };
+  // The map-tiles grant is Synap's bundle's to state, no one else's.
+  const mapTilesAllowed = input.mapTilesAllowed === true;
+  if (
+    !mapTilesAllowed &&
+    input.defaultConfig !== undefined &&
+    input.defaultConfig !== null &&
+    Object.prototype.hasOwnProperty.call(
+      input.defaultConfig,
+      CELL_FRAME_MAP_TILES_CONFIG_KEY
+    )
+  ) {
+    throw new CellDefinitionError(
+      `defaultConfig.${CELL_FRAME_MAP_TILES_CONFIG_KEY} is set only by a renderer bundle from Synap; remove it from the cell's config.`
+    );
+  }
 
   // `contentKind` (the renderer SLOT) and `viewTypes` (view-renderer AFFINITY)
   // are DIFFERENT axes, but declaring an affinity IS declaring the cell renders
@@ -823,9 +850,18 @@ async function writeCell(
     ...(input.configSchema === undefined
       ? {}
       : { configSchema: input.configSchema }),
-    ...(input.defaultConfig === undefined
-      ? {}
-      : { defaultConfig: input.defaultConfig }),
+    // Omitted: kept, minus the map-tiles grant unless this write may state
+    // it (`DefineCellInput.mapTilesAllowed`): the row's content is no longer
+    // what Synap's bundle stated.
+    ...(input.defaultConfig !== undefined
+      ? { defaultConfig: input.defaultConfig }
+      : mapTilesAllowed
+        ? {}
+        : {
+            defaultConfig: drizzleSql<
+              Record<string, unknown>
+            >`${widgetDefinitions.defaultConfig} - ${CELL_FRAME_MAP_TILES_CONFIG_KEY}::text`,
+          }),
     // `defaultSize` is DELIBERATELY absent from the update set — it always was.
     // It is user-resizable state once a cell is placed, so a source-only
     // re-push (package re-install, agent re-define) must not snap a resized

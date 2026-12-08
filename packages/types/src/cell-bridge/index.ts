@@ -15,8 +15,10 @@
  *      'none'`, `frame-src 'none'`, scripts and styles inline only, images from `data:`/`blob:`,
  *      fonts from `data:`. No remote origin for anything: no CDN. A module
  *      cell's frame (`buildCellModuleFrameCsp`) adds only `blob:` and the
- *      cell's approved hosts. A page that loads code from a URL cannot run,
- *      and says so (`frameNetworkCodeRefusal`).
+ *      cell's approved hosts, and for a Synap cell that draws a map the
+ *      tile origin as an IMAGE source only (`map-tiles.ts`). A page that
+ *      loads code from a URL cannot run, and says so
+ *      (`frameNetworkCodeRefusal`).
  *   3. One data path: the bridge. The page asks `window.synap.query(op,
  *      params)` (`CELL_BRIDGE_SDK`); the host answers ONLY a message whose
  *      source is that frame's window, ONLY an op in `CELL_BRIDGE_READ_OPS`,
@@ -259,6 +261,14 @@ export {
   type HotkeyEventLike,
 } from "./frame-hotkeys.js";
 export { frameExternalOrigins } from "./external-origins.js";
+export {
+  CELL_FRAME_MAP_TILES_CONFIG_KEY,
+  SYNAP_MAP_TILE_ORIGIN,
+  SYNAP_MAP_TILES,
+  cellDeclaresMapTiles,
+  cellFrameImageHosts,
+  withoutMapTilesGrant,
+} from "./map-tiles.js";
 export {
   frameEsmShAt,
   frameMarkupLoads,

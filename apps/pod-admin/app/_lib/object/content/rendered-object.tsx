@@ -236,6 +236,7 @@ export function ModuleCell({
           code={source.code}
           deps={source.deps}
           externalHosts={source.externalHosts}
+          imageHosts={source.imageHosts}
           hostModules={modules.modules}
           identity={identity}
           workspaceId={

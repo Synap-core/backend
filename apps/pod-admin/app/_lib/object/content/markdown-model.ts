@@ -23,6 +23,7 @@ import {
 } from "@synap-core/markdown-core/object-ids";
 import {
   CELL_FRAME_MAX_BYTES,
+  cellFrameImageHosts,
   htmlByteLength,
 } from "@synap-core/types/cell-bridge";
 import {
@@ -389,6 +390,11 @@ export interface ModuleCellSource {
   code: string;
   deps?: Record<string, string>;
   externalHosts?: readonly string[];
+  /**
+   * Origins its frame may load IMAGES from, and nothing else: the map tile
+   * origin for a Synap cell that declared map tiles (`cellFrameImageHosts`).
+   */
+  imageHosts?: readonly string[];
   /** The cell's own space: its lens when the host has none of its own. */
   workspaceId: string | null;
 }
@@ -413,10 +419,12 @@ export function moduleCellSource(def: unknown): ModuleCellSource | null {
   const externalHosts = Array.isArray(d.externalHosts)
     ? d.externalHosts.filter((h): h is string => typeof h === "string")
     : undefined;
+  const imageHosts = cellFrameImageHosts(d);
   return {
     code,
     ...(deps ? { deps } : {}),
     ...(externalHosts ? { externalHosts } : {}),
+    ...(imageHosts.length > 0 ? { imageHosts } : {}),
     workspaceId: typeof d.workspaceId === "string" ? d.workspaceId : null,
   };
 }

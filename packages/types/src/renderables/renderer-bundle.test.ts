@@ -590,3 +590,23 @@ describe("a cell's declared inputs (frame contract v9, the proposed input)", () 
     expect(problem!.message).toContain('"draft" is not an input');
   });
 });
+
+describe("a cell's map tiles (cell-bridge/map-tiles.ts)", () => {
+  const withMapTiles = (mapTiles: unknown) => {
+    const d = bundle() as unknown as { cells: Array<Record<string, unknown>> };
+    d.cells[0]!.mapTiles = mapTiles;
+    return d;
+  };
+
+  it("a cell may declare it draws map tiles, or not, or say nothing", () => {
+    expect(paths(withMapTiles(true))).toEqual([]);
+    expect(paths(withMapTiles(false))).toEqual([]);
+    expect(paths(bundle())).toEqual([]);
+  });
+
+  it("refuses a mapTiles that is not a boolean", () => {
+    for (const mapTiles of ["true", 1, null, {}, ["https://tile.example"]]) {
+      expect(paths(withMapTiles(mapTiles))).toEqual(["cells[0].mapTiles"]);
+    }
+  });
+});

@@ -192,4 +192,17 @@ describe("sync.ts — a PEER POD cannot ship execution or trust", () => {
       "sync.ts reads the PEER's trustLevel. It must be discarded, not defaulted."
     ).toBe(false);
   });
+
+  it("DROPS a peer's map-tiles grant from the cell config — never copied as sent", () => {
+    // Only a Synap renderer bundle installed HERE may state `mapTiles`
+    // (`DefineCellInput.mapTilesAllowed`): a peer's word would open this
+    // pod's frame to an image host.
+    expect(handler).toContain(
+      "defaultConfig: withoutMapTilesGrant(row.defaultConfig)"
+    );
+    expect(
+      /defaultConfig:\s*\(?row\.defaultConfig/.test(handler),
+      "sync.ts copies the PEER's defaultConfig as sent."
+    ).toBe(false);
+  });
 });

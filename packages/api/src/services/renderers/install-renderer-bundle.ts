@@ -42,6 +42,16 @@
  * the cell's config beside its `editorSchema`, where every host reads it
  * (`cellDeclaresInput`) before handing the frame a proposed state.
  *
+ * MAP TILES: a cell's `mapTiles: true` (it draws a map whose raster tiles
+ * come from `SYNAP_MAP_TILES`) is granted only to a bundle from source
+ * `synap` (`FRAME_ROOM_SOURCE`, the same rule as the live room): from any
+ * other source the install is refused FORBIDDEN
+ * RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP, nothing written. Granted, it is stored
+ * in the cell's config (`CELL_FRAME_MAP_TILES_CONFIG_KEY`), where every host
+ * reads it (`cellFrameImageHosts`) to add the tile origin to the frame's
+ * `img-src`, and nothing else. No other cell door may write that key
+ * (`DefineCellInput.mapTilesAllowed`).
+ *
  * KEPT VERSIONS (0449). The same transaction records the definition with
  * the digest computed here (`officialContentHash`, what Synap's index lists)
  * in `renderer_bundle_versions` and on the bundle row, and keeps only the new
@@ -86,6 +96,7 @@ import {
 } from "@synap-core/types/renderables";
 import {
   CELL_FRAME_INPUTS_CONFIG_KEY,
+  CELL_FRAME_MAP_TILES_CONFIG_KEY,
   FRAME_ROOM_OP,
   FRAME_ROOM_SOURCE,
   parseDeclaredWrites,
@@ -111,6 +122,8 @@ export const RENDERER_BUNDLE_REQUIRES_UNMET =
   "RENDERER_BUNDLE_REQUIRES_UNMET" as const;
 export const RENDERER_BUNDLE_ROOM_NOT_SYNAP =
   "RENDERER_BUNDLE_ROOM_NOT_SYNAP" as const;
+export const RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP =
+  "RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP" as const;
 
 /** Serialises renderer bundle installs (`pg_advisory_xact_lock`). */
 const INSTALL_LOCK_KEY = "renderer-bundles:install";
@@ -333,6 +346,21 @@ async function installTimed(
       cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
     });
   }
+  // A map's tile host is Synap's grant (the one origin in `SYNAP_MAP_TILES`),
+  // never a third party's: the same source rule as the live room.
+  const mapTileCells = def.cells
+    .filter((cell) => cell.mapTiles === true)
+    .map((cell) => cell.key);
+  if (mapTileCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only a renderer bundle from Synap may load map tiles: ${mapTileCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${mapTileCells.length === 1 ? "declares" : "declare"} mapTiles. Nothing was installed.`,
+      cause: {
+        reasonCode: RENDERER_BUNDLE_MAP_TILES_NOT_SYNAP,
+        cells: mapTileCells,
+      },
+    });
+  }
   const mismatches = await timer.time("hashCheck", () =>
     rendererBundleHashMismatches(def)
   );
@@ -418,6 +446,9 @@ async function installTimed(
             ...(roomCells.includes(cell.key)
               ? { liveRoomAllowed: true as const }
               : {}),
+            ...(mapTileCells.includes(cell.key)
+              ? { mapTilesAllowed: true as const }
+              : {}),
             // The cell's own declarations a host reads before it runs it:
             // the editor schema its room writes, and the inputs it draws
             // (contract v9, `cellDeclaresInput`). A bundle states its cells
@@ -428,6 +459,11 @@ async function installTimed(
                 : {}),
               ...(cell.inputs !== undefined && cell.inputs.length > 0
                 ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
+                : {}),
+              // A map's tile host (`cellFrameImageHosts`), only from Synap
+              // (checked above). Not declared = none, on an update too.
+              ...(mapTileCells.includes(cell.key)
+                ? { [CELL_FRAME_MAP_TILES_CONFIG_KEY]: true }
                 : {}),
             },
           });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SYNAP_MAP_TILE_ORIGIN } from "@synap-core/types/cell-bridge";
 import {
   CONTENT_PARSE_LIMIT,
   contentHref,
@@ -8,6 +9,7 @@ import {
   objectPage,
   objectRefOf,
   objectRefRead,
+  moduleCellSource,
   prepareContent,
   UNPARSED_PREVIEW_CHARS,
 } from "./markdown-model";
@@ -298,5 +300,33 @@ describe("object references", () => {
     ).toEqual({ state: "failed", retry });
     // An answer with no type is not "nothing here": it is a broken answer.
     expect(objectRefRead({ ...base, data: {} })).toEqual({ state: "failed" });
+  });
+});
+
+describe("moduleCellSource: the frame's image hosts (map tiles)", () => {
+  const row = (defaultConfig: unknown) => ({
+    rendererType: "frame",
+    rendererSource: "export default function Map() { return null; }",
+    workspaceId: null,
+    defaultConfig,
+  });
+
+  it("a row that declared map tiles carries the tile origin as an image host", () => {
+    expect(moduleCellSource(row({ mapTiles: true }))?.imageHosts).toEqual([
+      SYNAP_MAP_TILE_ORIGIN,
+    ]);
+  });
+
+  it("any other row carries no image host", () => {
+    for (const config of [
+      {},
+      { mapTiles: false },
+      { mapTiles: "true" },
+      null,
+    ]) {
+      const source = moduleCellSource(row(config));
+      expect(source).not.toBeNull();
+      expect(source).not.toHaveProperty("imageHosts");
+    }
   });
 });
