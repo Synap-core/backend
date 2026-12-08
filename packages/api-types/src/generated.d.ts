@@ -17822,6 +17822,239 @@ export interface ProposalPartialApply {
 	/** Links waiting for one of those items. */
 	waiting: number;
 }
+declare const FAILURE_ERROR_CLASSES: readonly [
+	"auth",
+	"no_connection",
+	"transient",
+	"permission",
+	"target_missing",
+	"provider",
+	"missing_field",
+	"validation",
+	"conflict",
+	"kind_missing",
+	"not_connected",
+	"do_not_contact",
+	"unknown"
+];
+export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
+/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
+export type SectionOwner = "ai" | "human";
+/** One affected region, before and after — what the reviewer is shown. */
+export interface SectionPreview {
+	/** The section's id, or null for text outside any section. */
+	sectionId: string | null;
+	/** The section's heading (after the patch, else before), or null. */
+	title: string | null;
+	before: string;
+	after: string;
+}
+/** A rename a patch carries: the document's name before and after. */
+export interface PatchRename {
+	before: string;
+	after: string;
+}
+/** What one applied document patch changed — `data.materialized.documentEdit`. */
+export interface DocumentEditRecord {
+	documentId: string;
+	granularity: "body" | "sections";
+	/**
+	 * `sections`: one entry per changed section block (`before` "" = added).
+	 * `body`: one entry, `sectionId` null, the whole content before and after.
+	 * Empty when the patch changed no content (a rename only).
+	 */
+	changes: SectionPreview[];
+	/** The rename the patch made, when it made one. */
+	rename?: PatchRename;
+}
+/** What an undo names when it leaves a part of the document alone. */
+export type DocumentEditTarget = {
+	documentId: string;
+	kind: "document_section";
+	/** null = the whole body (`granularity: "body"`). */
+	sectionId: string | null;
+	title: string | null;
+} | {
+	documentId: string;
+	kind: "document_title";
+};
+/** The same shape as the undo engine's `RevertSkip`, for a document part. */
+export interface DocumentEditSkip {
+	target: DocumentEditTarget;
+	reason: RevertSkipReason;
+	detail: string;
+}
+/**
+ * The complete created-rows record. Extends the shared
+ * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
+ * list a reader needs) with the fields only the api writes and reads.
+ */
+export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
+	/** Facets attached by the run (revert re-checks each row's lineage). */
+	facetIds?: string[];
+	/** Renderer bindings a `bind_renderer` op wrote (revert revokes them while active). */
+	rendererBindingIds?: string[];
+	/**
+	 * Body documents created WITH an entity. They ride the entity's soft delete
+	 * (a restored entity keeps its body), so revert never deletes them on their
+	 * own — unlike `documentIds`, which a document-create proposal owns.
+	 */
+	entityDocumentIds?: string[];
+	/** What merges overwrote on PRE-EXISTING entities, with prior values. */
+	propertyDiffs?: EntityPropertyDiff[];
+	/** Connected plan: session edges created by the run. */
+	linkIds?: string[];
+	/**
+	 * Goals a plan started (`create_track`). A failed plan's compensation drops
+	 * them (`plan-callers.ts`); like the plan's sessions, a later whole revert
+	 * does not.
+	 */
+	trackIds?: string[];
+	/** projectId → the subject entity the run bound it to (its own edge, see safe-revert). */
+	projectSubjectIds?: Record<string, string>;
+	/**
+	 * Config rows an `update_*` op CHANGED (a Library rebuild): the patched
+	 * columns as they were right before the write and right after. Revert
+	 * restores `before` only while every column still holds `after`.
+	 */
+	rowPatches?: RowPatchRecord[];
+	/**
+	 * A document patch's text changes, before and after (`document-edit-undo.ts`):
+	 * Undo puts each `before` back only while the document still holds `after`.
+	 */
+	documentEdit?: DocumentEditRecord;
+	/** ISO time the record was last stamped. */
+	stampedAt?: string;
+	/**
+	 * The same rows, keyed by the op that produced them — what an undo of ONE
+	 * item reads. Key: the op's `ref` (a ref-less entity: the canonical
+	 * `opRef(n)`, n = its ordinal among create_entity ops); a relation
+	 * op has no ref, so it is keyed by the edge it asked for
+	 * (`<sourceRef>-><targetRef>:<type>`), which survives chunking and retries.
+	 */
+	byOp?: Record<string, MaterializedOpRecord>;
+	/**
+	 * How many ops a run that STOPPED part-way was given (a non-plan graph
+	 * whose op threw). Only such a run stamps it and the three fields below,
+	 * together with what DID land (the fields above, the shape a complete run
+	 * stamps), so "N of M filed" is derived from the record, never from the
+	 * status (which stays `approval_failed`). A later stamp without it (a
+	 * complete run) drops all four.
+	 */
+	opCount?: number;
+	/** The op that threw: what it was and why, in the person's words. */
+	failedOp?: MaterializedFailedOp;
+	/** Ops the run never reached, because it stopped at `failedOp`. */
+	notRun?: MaterializedOpRef[];
+	/** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
+	skipped?: MaterializedSkippedOp[];
+	/**
+	 * A capture that applied what it could (`applyWhatItCan`): EVERY member
+	 * that could not be filed, each with its own reason and class (`failedOp`
+	 * is the first of them). They stay pending on the request: approving it
+	 * again (after a fix) files them, and links what already landed
+	 * ({@link resumeStoppedOperations}).
+	 */
+	failedOps?: MaterializedFailedOp[];
+	/** Ops not tried because they wait on a failed member: `on` = its keys. */
+	waiting?: MaterializedWaitingOp[];
+}
+/** One op of a run, addressed the way `byOp` keys it. */
+export interface MaterializedOpRef {
+	/** The `byOp` key (its `ref`, `opRef(n)` for a ref-less entity, the edge for a relation). */
+	key: string;
+	/** Its index in the ops the run was given. */
+	opIndex: number;
+	op: string;
+	/** Its title or name as the op carried it, when it has one. */
+	title?: string;
+}
+export interface MaterializedFailedOp extends MaterializedOpRef {
+	/** The SAFE, classified sentence (the row's `rejectionReason`). */
+	reason: string;
+	/** `data.failure.errorClass` of the same failure. */
+	errorClass: string;
+	/** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
+	kindMissing?: KindMissingDetail;
+	/** For a connection class: the provider to connect. */
+	providerRef?: string;
+}
+export interface MaterializedWaitingOp extends MaterializedOpRef {
+	/** The `byOp` keys of the failed members it waits on. */
+	on: string[];
+}
+export interface MaterializedSkippedOp extends MaterializedOpRef {
+	/** Why it was left out — redacted at write. */
+	reason: string;
+}
+declare const ROW_PATCH_KINDS: readonly [
+	"skill",
+	"rule",
+	"automation",
+	"playbook",
+	"view",
+	"focus_session"
+];
+export type RowPatchKind = (typeof ROW_PATCH_KINDS)[number];
+/** One config row an update changed, with the columns it rewrote. */
+export interface RowPatchRecord {
+	kind: RowPatchKind;
+	id: string;
+	/** Column → value right before the write (only the patched columns). */
+	before: Record<string, unknown>;
+	/** Column → value right after the write. */
+	after: Record<string, unknown>;
+}
+export type UpdateOpName = MaterializeResult["updates"][number]["op"];
+/** What one op produced. `linked`/`preExisting` rows were never this run's. */
+export interface MaterializedOpRecord {
+	op: "bind_renderer" | "create_automation" | "create_cell" | "create_document" | "create_entity" | "create_link" | "create_playbook" | "create_project" | "create_relation" | "create_rule" | "create_session" | "create_skill" | "create_track" | "create_view" | "create_workspace" | "declare_lifecycle" | "define_kind" | "update_session" | UpdateOpName;
+	entityId?: string;
+	linked?: boolean;
+	relationId?: string;
+	preExisting?: boolean;
+	facetIds?: string[];
+	skillId?: string;
+	automationId?: string;
+	ruleId?: string;
+	/** `create_playbook`: the playbook it created. */
+	playbookId?: string;
+	/** `create_workspace`: the space it created. */
+	workspaceId?: string;
+	/** `define_kind` / `declare_lifecycle`: the kind. */
+	profileId?: string;
+	/** `declare_lifecycle`: the status field it declared. */
+	propertyDefId?: string;
+	/** `create_view`: the List it created. */
+	viewId?: string;
+	/** `create_cell`: the cell row it created. */
+	cellId?: string;
+	/** `bind_renderer`: the binding row it wrote. */
+	rendererBindingId?: string;
+	sessionId?: string;
+	projectId?: string;
+	documentId?: string;
+	linkId?: string;
+	/** `create_track`: the goal it started. */
+	trackId?: string;
+	/**
+	 * `update_*`: the row it changed and the fields' values before and after
+	 * (`{before, patch}` — `after` is the patch as it landed). An
+	 * `update_entity` names its row in `entityId` and keeps its diff in the
+	 * record's `propertyDiffs`; a config update carries it here.
+	 */
+	update?: RowPatchRecord;
+	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
+	revertedAt?: string;
+	revertedBy?: string;
+}
+/** One op's real id in an applied composite, by its ref. */
+export type MaterializedIds = Record<string, {
+	id: string;
+	linked?: true;
+	op: string;
+	revertedAt?: string;
+}>;
 export interface StoredCaptureScope {
 	workspaceId: string | null;
 	projectId: string | null;
@@ -17879,6 +18112,12 @@ export interface SubmitCaptureGraphResult {
 	 * once the plan applies. Omitted for a graph with no plan step.
 	 */
 	plan?: {
+		/**
+		 * Applied plans only: each step's ref → the real id it produced (the
+		 * map a proposal read gives once a pending plan applies). Absent while
+		 * pending: refs never map to guessed ids.
+		 */
+		materializedIds?: MaterializedIds;
 		steps: CapturePlanStepReceipt[];
 	};
 	/** The session this proposal was filed in (its room is where it is discussed). */
@@ -20959,22 +21198,6 @@ export interface AskAiAboutProposalResult {
 	/** Whether the agent turn was actually enqueued (see triggerAutoRespond). */
 	triggered: boolean;
 }
-declare const FAILURE_ERROR_CLASSES: readonly [
-	"auth",
-	"no_connection",
-	"transient",
-	"permission",
-	"target_missing",
-	"provider",
-	"missing_field",
-	"validation",
-	"conflict",
-	"kind_missing",
-	"not_connected",
-	"do_not_contact",
-	"unknown"
-];
-export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
 /**
  * THE EFFECT RECEIPT — what the approval ACTUALLY did to storage.
  *
@@ -21339,216 +21562,6 @@ export interface ProposalRepair {
 	 * `proposals.repair` `member`. Absent when no member is waiting on a fix.
 	 */
 	members?: ProposalMemberRepair[];
-}
-/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
-export type SectionOwner = "ai" | "human";
-/** One affected region, before and after — what the reviewer is shown. */
-export interface SectionPreview {
-	/** The section's id, or null for text outside any section. */
-	sectionId: string | null;
-	/** The section's heading (after the patch, else before), or null. */
-	title: string | null;
-	before: string;
-	after: string;
-}
-/** A rename a patch carries: the document's name before and after. */
-export interface PatchRename {
-	before: string;
-	after: string;
-}
-/** What one applied document patch changed — `data.materialized.documentEdit`. */
-export interface DocumentEditRecord {
-	documentId: string;
-	granularity: "body" | "sections";
-	/**
-	 * `sections`: one entry per changed section block (`before` "" = added).
-	 * `body`: one entry, `sectionId` null, the whole content before and after.
-	 * Empty when the patch changed no content (a rename only).
-	 */
-	changes: SectionPreview[];
-	/** The rename the patch made, when it made one. */
-	rename?: PatchRename;
-}
-/** What an undo names when it leaves a part of the document alone. */
-export type DocumentEditTarget = {
-	documentId: string;
-	kind: "document_section";
-	/** null = the whole body (`granularity: "body"`). */
-	sectionId: string | null;
-	title: string | null;
-} | {
-	documentId: string;
-	kind: "document_title";
-};
-/** The same shape as the undo engine's `RevertSkip`, for a document part. */
-export interface DocumentEditSkip {
-	target: DocumentEditTarget;
-	reason: RevertSkipReason;
-	detail: string;
-}
-/**
- * The complete created-rows record. Extends the shared
- * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
- * list a reader needs) with the fields only the api writes and reads.
- */
-export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
-	/** Facets attached by the run (revert re-checks each row's lineage). */
-	facetIds?: string[];
-	/** Renderer bindings a `bind_renderer` op wrote (revert revokes them while active). */
-	rendererBindingIds?: string[];
-	/**
-	 * Body documents created WITH an entity. They ride the entity's soft delete
-	 * (a restored entity keeps its body), so revert never deletes them on their
-	 * own — unlike `documentIds`, which a document-create proposal owns.
-	 */
-	entityDocumentIds?: string[];
-	/** What merges overwrote on PRE-EXISTING entities, with prior values. */
-	propertyDiffs?: EntityPropertyDiff[];
-	/** Connected plan: session edges created by the run. */
-	linkIds?: string[];
-	/**
-	 * Goals a plan started (`create_track`). A failed plan's compensation drops
-	 * them (`plan-callers.ts`); like the plan's sessions, a later whole revert
-	 * does not.
-	 */
-	trackIds?: string[];
-	/** projectId → the subject entity the run bound it to (its own edge, see safe-revert). */
-	projectSubjectIds?: Record<string, string>;
-	/**
-	 * Config rows an `update_*` op CHANGED (a Library rebuild): the patched
-	 * columns as they were right before the write and right after. Revert
-	 * restores `before` only while every column still holds `after`.
-	 */
-	rowPatches?: RowPatchRecord[];
-	/**
-	 * A document patch's text changes, before and after (`document-edit-undo.ts`):
-	 * Undo puts each `before` back only while the document still holds `after`.
-	 */
-	documentEdit?: DocumentEditRecord;
-	/** ISO time the record was last stamped. */
-	stampedAt?: string;
-	/**
-	 * The same rows, keyed by the op that produced them — what an undo of ONE
-	 * item reads. Key: the op's `ref` (a ref-less entity: the canonical
-	 * `opRef(n)`, n = its ordinal among create_entity ops); a relation
-	 * op has no ref, so it is keyed by the edge it asked for
-	 * (`<sourceRef>-><targetRef>:<type>`), which survives chunking and retries.
-	 */
-	byOp?: Record<string, MaterializedOpRecord>;
-	/**
-	 * How many ops a run that STOPPED part-way was given (a non-plan graph
-	 * whose op threw). Only such a run stamps it and the three fields below,
-	 * together with what DID land (the fields above, the shape a complete run
-	 * stamps), so "N of M filed" is derived from the record, never from the
-	 * status (which stays `approval_failed`). A later stamp without it (a
-	 * complete run) drops all four.
-	 */
-	opCount?: number;
-	/** The op that threw: what it was and why, in the person's words. */
-	failedOp?: MaterializedFailedOp;
-	/** Ops the run never reached, because it stopped at `failedOp`. */
-	notRun?: MaterializedOpRef[];
-	/** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
-	skipped?: MaterializedSkippedOp[];
-	/**
-	 * A capture that applied what it could (`applyWhatItCan`): EVERY member
-	 * that could not be filed, each with its own reason and class (`failedOp`
-	 * is the first of them). They stay pending on the request: approving it
-	 * again (after a fix) files them, and links what already landed
-	 * ({@link resumeStoppedOperations}).
-	 */
-	failedOps?: MaterializedFailedOp[];
-	/** Ops not tried because they wait on a failed member: `on` = its keys. */
-	waiting?: MaterializedWaitingOp[];
-}
-/** One op of a run, addressed the way `byOp` keys it. */
-export interface MaterializedOpRef {
-	/** The `byOp` key (its `ref`, `opRef(n)` for a ref-less entity, the edge for a relation). */
-	key: string;
-	/** Its index in the ops the run was given. */
-	opIndex: number;
-	op: string;
-	/** Its title or name as the op carried it, when it has one. */
-	title?: string;
-}
-export interface MaterializedFailedOp extends MaterializedOpRef {
-	/** The SAFE, classified sentence (the row's `rejectionReason`). */
-	reason: string;
-	/** `data.failure.errorClass` of the same failure. */
-	errorClass: string;
-	/** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
-	kindMissing?: KindMissingDetail;
-	/** For a connection class: the provider to connect. */
-	providerRef?: string;
-}
-export interface MaterializedWaitingOp extends MaterializedOpRef {
-	/** The `byOp` keys of the failed members it waits on. */
-	on: string[];
-}
-export interface MaterializedSkippedOp extends MaterializedOpRef {
-	/** Why it was left out — redacted at write. */
-	reason: string;
-}
-declare const ROW_PATCH_KINDS: readonly [
-	"skill",
-	"rule",
-	"automation",
-	"playbook",
-	"view",
-	"focus_session"
-];
-export type RowPatchKind = (typeof ROW_PATCH_KINDS)[number];
-/** One config row an update changed, with the columns it rewrote. */
-export interface RowPatchRecord {
-	kind: RowPatchKind;
-	id: string;
-	/** Column → value right before the write (only the patched columns). */
-	before: Record<string, unknown>;
-	/** Column → value right after the write. */
-	after: Record<string, unknown>;
-}
-export type UpdateOpName = MaterializeResult["updates"][number]["op"];
-/** What one op produced. `linked`/`preExisting` rows were never this run's. */
-export interface MaterializedOpRecord {
-	op: "bind_renderer" | "create_automation" | "create_cell" | "create_document" | "create_entity" | "create_link" | "create_playbook" | "create_project" | "create_relation" | "create_rule" | "create_session" | "create_skill" | "create_track" | "create_view" | "create_workspace" | "declare_lifecycle" | "define_kind" | "update_session" | UpdateOpName;
-	entityId?: string;
-	linked?: boolean;
-	relationId?: string;
-	preExisting?: boolean;
-	facetIds?: string[];
-	skillId?: string;
-	automationId?: string;
-	ruleId?: string;
-	/** `create_playbook`: the playbook it created. */
-	playbookId?: string;
-	/** `create_workspace`: the space it created. */
-	workspaceId?: string;
-	/** `define_kind` / `declare_lifecycle`: the kind. */
-	profileId?: string;
-	/** `declare_lifecycle`: the status field it declared. */
-	propertyDefId?: string;
-	/** `create_view`: the List it created. */
-	viewId?: string;
-	/** `create_cell`: the cell row it created. */
-	cellId?: string;
-	/** `bind_renderer`: the binding row it wrote. */
-	rendererBindingId?: string;
-	sessionId?: string;
-	projectId?: string;
-	documentId?: string;
-	linkId?: string;
-	/** `create_track`: the goal it started. */
-	trackId?: string;
-	/**
-	 * `update_*`: the row it changed and the fields' values before and after
-	 * (`{before, patch}` — `after` is the patch as it landed). An
-	 * `update_entity` names its row in `entityId` and keeps its diff in the
-	 * record's `propertyDiffs`; a config update carries it here.
-	 */
-	update?: RowPatchRecord;
-	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
-	revertedAt?: string;
-	revertedBy?: string;
 }
 export interface RepairMemberResult {
 	/** The revision to approve: the one this fix made, or the one the reader saw. */
