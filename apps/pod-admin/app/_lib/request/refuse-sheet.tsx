@@ -68,32 +68,45 @@ export const RADIO_CARD = {
   description: "text-[12.5px] text-foreground/75",
 };
 
-/** "Refuse…" (an ask) or "Reject…" (a proposal): the same size and tone beside every primary verb. */
+/**
+ * "Refuse…" (an ask) or "Reject…" (a proposal): the same size beside every
+ * primary verb. `tone="quiet"` is the way out drawn on an answer's own row
+ * ("Not now…"): a neutral bordered button, no glyph; the danger tone stays
+ * on the decision bar's Refuse and on the sheet's confirm.
+ */
 export function RefuseTrigger({
   kind,
   label,
+  tone = "refuse",
+  className = "",
   isDisabled,
   onPress,
 }: {
   kind: RefuseKind;
   /**
-   * The trigger's own words, when the card says Refuse another way (a choose
-   * drawn as one recommendation says "Not now"). Absent: the refuse verb.
+   * The trigger's own words, when the card says Refuse another way ("Not
+   * now"). Absent: the refuse verb.
    */
   label?: string;
+  tone?: "refuse" | "quiet";
+  /** The host's placement (a row's shrink, for one). */
+  className?: string;
   isDisabled?: boolean;
   onPress: () => void;
 }) {
+  const quiet = tone === "quiet";
   return (
     <Button
       variant="bordered"
-      className="rq-refuse min-h-11 px-3 sm:px-4"
+      className={`${quiet ? "" : "rq-refuse "}min-h-11 px-3 sm:px-4 ${className}`}
       startContent={
-        <X aria-hidden size={16} className="rq-lead hidden sm:block" />
+        quiet ? undefined : (
+          <X aria-hidden size={16} className="rq-lead hidden sm:block" />
+        )
       }
       isDisabled={isDisabled}
       onPress={onPress}
-      data-refuse-trigger=""
+      data-refuse-trigger={tone}
     >
       {`${label ?? resolveActionLabel(refuseVerb(kind), "imperative")}…`}
     </Button>
@@ -105,6 +118,7 @@ export function RefuseSheet({
   busy,
   pending,
   consequence,
+  deferral = false,
   onRefuse,
   onCancel,
 }: {
@@ -117,12 +131,19 @@ export function RefuseSheet({
    * the card: founder, 8 Dec 2026). Absent: the sheet's general reassurance.
    */
   consequence?: string | null;
+  /**
+   * Opened from "Not now…" (an ask): "Not now" is the reason already picked,
+   * and the confirm says so. The person can pick another.
+   */
+  deferral?: boolean;
   onRefuse: (reason: string | undefined) => void;
   onCancel: () => void;
 }) {
   const t = useT(REQUEST_CATALOGS);
   const legendId = useId();
-  const [picked, setPicked] = useState<ReasonKey | "">("");
+  const [picked, setPicked] = useState<ReasonKey | "">(
+    deferral && kind === "ask" ? "refuse.reason.notNow" : ""
+  );
   const [words_, setWords] = useState("");
   const pickedReason = picked
     ? { label: t(picked), hint: t(`${picked}.hint`) }
@@ -157,6 +178,12 @@ export function RefuseSheet({
         onValueChange={setWords}
         isDisabled={busy}
       />
+      <p
+        data-refuse-consequence=""
+        className="text-[12.5px] text-foreground/80"
+      >
+        {consequence ?? t("refuse.reassure", { verb: refuseVerb(kind) })}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="bordered"
@@ -165,7 +192,9 @@ export function RefuseSheet({
           isDisabled={busy}
           onPress={() => onRefuse(refuseReason(pickedReason, words_))}
         >
-          {t("refuse.confirm", { verb: refuseVerb(kind) })}
+          {deferral && picked === "refuse.reason.notNow"
+            ? t("refuse.confirmNotNow")
+            : t("refuse.confirm", { verb: refuseVerb(kind) })}
         </Button>
         <Button
           variant="light"
@@ -176,12 +205,6 @@ export function RefuseSheet({
           {t("refuse.cancel")}
         </Button>
       </div>
-      <p
-        data-refuse-consequence=""
-        className="text-[12.5px] text-foreground/80"
-      >
-        {consequence ?? t("refuse.reassure", { verb: refuseVerb(kind) })}
-      </p>
     </fieldset>
   );
 }

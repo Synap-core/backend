@@ -3,9 +3,8 @@
 /**
  * THE DECISION BAR of every request (an agent's ask, a proposal): the
  * story's own footer (`RequestStoryView` `footer`), pinned by its host to
- * the bottom of the scroll box, on the card's own surface. It holds the verbs
- * (or what was decided). What refusing an ask does is said in the Refuse
- * sheet, where the person decides (founder, 8 Dec 2026). Nothing else
+ * the bottom of the scroll box, on the card's own surface. It holds the
+ * verbs, or what was decided. Nothing else
  * (founder, 17 Nov 2026, on a phone: "everything except the buttons" goes):
  * who decides is the head's "for you", and "recorded in the Audit log" is
  * said once the decision is made, in its outcome (`RecordedInAuditLog`).

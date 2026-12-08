@@ -100,9 +100,8 @@ describe("RefuseSheet — the reasons fit the request", () => {
     expect(seen).toContain(t("refuse.reassure", { verb: "refuse" }));
   });
 
-  it("an ask's own consequence is said in the sheet, in place of the general line (founder, 8 Dec 2026)", () => {
-    const consequence =
-      "The agent gets this back with your reason and picks its next step.";
+  it("an ask's consequence is said in the sheet, above its buttons, in place of the general line", () => {
+    const consequence = REQUEST_EN["ask.refuseConsequence"];
     const html = renderToStaticMarkup(
       <RefuseSheet
         kind="ask"
@@ -113,10 +112,52 @@ describe("RefuseSheet — the reasons fit the request", () => {
         onCancel={() => {}}
       />
     );
-    const line = html.slice(html.indexOf("data-refuse-consequence"));
-    expect(text(line)).toContain(consequence);
+    const line = html.indexOf("data-refuse-consequence");
+    expect(text(html.slice(line))).toContain(consequence);
+    // Above the confirm: read before the press.
+    expect(line).toBeLessThan(html.indexOf("rq-refuse"));
     // Said once: the general reassurance gives way to it.
     expect(text(html)).not.toContain(t("refuse.reassure", { verb: "refuse" }));
+  });
+
+  it("opened from Not now…: Not now is the picked reason and the confirm says so", () => {
+    const html = renderToStaticMarkup(
+      <RefuseSheet
+        kind="ask"
+        busy={false}
+        pending={false}
+        deferral
+        onRefuse={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    expect(html).toMatch(
+      /type="radio"[^>]*value="refuse.reason.notNow"[^>]*checked|checked=""[^>]*value="refuse.reason.notNow"/
+    );
+    expect(text(html)).toContain(REQUEST_EN["refuse.confirmNotNow"]);
+    expect(text(html)).not.toContain(t("refuse.confirm", { verb: "refuse" }));
+    // Without it nothing is picked for the person.
+    expect(sheet("ask")).not.toMatch(/checked/);
+  });
+
+  it("on an answer's row the trigger is quiet: neutral, no glyph; the danger tone stays on the bar's", () => {
+    const quiet = renderToStaticMarkup(
+      <RefuseTrigger
+        kind="ask"
+        label="Not now"
+        tone="quiet"
+        onPress={() => {}}
+      />
+    );
+    expect(quiet).toContain('data-refuse-trigger="quiet"');
+    expect(quiet).not.toContain("rq-refuse");
+    expect(quiet).not.toContain("<svg");
+    expect(quiet).toContain("min-h-11");
+    const bar = renderToStaticMarkup(
+      <RefuseTrigger kind="ask" onPress={() => {}} />
+    );
+    expect(bar).toContain("rq-refuse");
+    expect(bar).toContain("<svg");
   });
 
   it("the trigger is the vocabulary's verb for the object, never a module-load English copy", () => {

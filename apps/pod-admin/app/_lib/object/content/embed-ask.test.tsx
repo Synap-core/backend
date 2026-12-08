@@ -243,7 +243,7 @@ describe("an open ask", () => {
     );
     expect(answered()).toBe(1);
     // The default card's door to the conversation (under More), which the
-    // embed leaves out; no "Message the AI" on any card (founder, 8 Dec 2026).
+    // embed leaves out; no "Message the AI" on any card.
     expect(text(html)).toContain("Open the conversation");
     expect(text(html)).not.toContain("Message the AI");
   });

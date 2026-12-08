@@ -65,11 +65,6 @@ export interface ControlsProps {
    * the row under it — the same trigger on every mode.
    */
   refuse?: ReactNode;
-  /**
-   * The control's lead answer takes focus when drawn (Review's detail, where
-   * one request is open). Off where several cards share a page.
-   */
-  focusLead?: boolean;
 }
 
 export type ProvideControlProps = ControlsProps & {
