@@ -216,23 +216,29 @@ _pgs_dump_dbs() {
     _pgs_psql "$1" postgres "select datname from pg_database where not datistemplate and datname <> 'postgres' and right(datname, 13) <> '__pre_restore' order by 1"
 }
 
-# $_BK_PRIO (set by backup_run, empty elsewhere) prefixes the dump and its
-# read-back: the hourly dump runs at the lowest priority, a pre-update dump
-# (pgdata_backup) at the normal one, since an update waits on it.
+# $_BK_PRIO and $_BK_DUMP_TIMEOUT (set by backup_run, empty elsewhere) prefix
+# the dump and its read-back: the hourly dump runs at the lowest priority and
+# is time-bounded; a pre-update dump (pgdata_backup) runs at the normal
+# priority, since an update waits on it. A dump or read-back stopped by the
+# time limit returns 124 (the caller names it); any other failure returns 1.
 _pgs_dump_into() {
-    local c="$1" tmp="$2" db dbs
+    local c="$1" tmp="$2" db dbs r
     mkdir -p "$tmp" || return 1
     _pgs_fingerprint "$c" > "$tmp/fingerprint.before" 2>/dev/null || : > "$tmp/fingerprint.before"
     dbs="$(_pgs_dump_dbs "$c")" || {
         _pgs_err "cannot list databases"; return 1; }
     [ -n "$dbs" ] || { _pgs_err "no databases to dump"; return 1; }
     for db in $dbs; do
-        if ! _pgs_x "$c" ${_BK_PRIO:-} pg_dump -U synap -Fc "$db" > "$tmp/$db.dump" 2> "$tmp/$db.dump.log"; then
+        _pgs_x "$c" ${_BK_PRIO:-} ${_BK_DUMP_TIMEOUT:-} pg_dump -U synap -Fc "$db" > "$tmp/$db.dump" 2> "$tmp/$db.dump.log"; r=$?
+        if [ "$r" != 0 ]; then
             cat "$tmp/$db.dump.log" >&2
+            case "$r" in 124|137) [ -n "${_BK_DUMP_TIMEOUT:-}" ] && { _pgs_err "pg_dump of '$db' passed its time limit and was stopped"; return 124; } ;; esac
             _pgs_err "pg_dump failed for '$db'"; return 1
         fi
         _pgs_dump_stderr_shown "$tmp/$db.dump.log" >&2
-        if ! _pgs_xi "$c" ${_BK_PRIO:-} pg_restore -l < "$tmp/$db.dump" > /dev/null; then
+        _pgs_xi "$c" ${_BK_PRIO:-} ${_BK_DUMP_TIMEOUT:-} pg_restore -l < "$tmp/$db.dump" > /dev/null; r=$?
+        if [ "$r" != 0 ]; then
+            case "$r" in 124|137) [ -n "${_BK_DUMP_TIMEOUT:-}" ] && { _pgs_err "reading back the dump of '$db' passed its time limit and was stopped"; return 124; } ;; esac
             _pgs_err "dump of '$db' is unreadable"; return 1
         fi
     done
@@ -873,8 +879,12 @@ _bk_prune_good() {
 # The prefix that runs a command at the lowest CPU and disk priority this
 # container may set (finding 8e977380: the hourly full dump kept the 4-core
 # host at load 15+): `nice -n 19` (raising one's own niceness needs no
-# privilege) and `ionice -c 3`, the idle I/O class (`-c 2 -n 7` when idle is
-# refused). Words for an unquoted prefix; empty when neither tool works.
+# privilege) and `ionice -c 2 -n 7`, the lowest best-effort I/O level (left
+# out when ionice is missing or refused). Not the idle class: under BFQ an
+# idle-class reader can wait for ever on a busy disk, and the dump is now
+# time-bounded, so idle would turn a busy hour into a failed backup (ops
+# review of backend#1634). Words for an unquoted prefix; empty when neither
+# tool works.
 # Limits, said plainly: an I/O class is honoured only by the BFQ scheduler (the
 # founder's pod runs mq-deadline and none: accepted, ignored), and the reads
 # that serve pg_dump happen in the postgres server process, which no client
@@ -883,8 +893,7 @@ _bk_prune_good() {
 _bk_prio() {
     local p=""
     nice -n 19 true 2>/dev/null && p="nice -n 19"
-    if ionice -c 3 true 2>/dev/null; then p="${p:+$p }ionice -c 3"
-    elif ionice -c 2 -n 7 true 2>/dev/null; then p="${p:+$p }ionice -c 2 -n 7"; fi
+    ionice -c 2 -n 7 true 2>/dev/null && p="${p:+$p }ionice -c 2 -n 7"
     printf '%s' "$p"
 }
 
@@ -950,12 +959,22 @@ _bk_heartbeat() {
 # good copies out locally NOR become the newest off-host snapshot).
 # Intentional wipe? remove state/postgres-initialized and backups/postgres/.alarm.
 backup_run() {
-    local trigger="${1:-manual}" c b ts tmp d fp users rest ents last prev suspect started rc sig="" ref since _BK_PRIO=""
+    local trigger="${1:-manual}" c b ts tmp d fp users rest ents last prev suspect started rc sig="" ref since _BK_PRIO="" _BK_DUMP_TIMEOUT="" dlimit why
     c="$(_pgs_container)"; b="$(_bk_backups_dir)"
     _bk_lock backup || return 1
     started="$(_bk_now)"; ts="$(date -u +%Y%m%dT%H%M%SZ)"; tmp="$b/$ts.partial"
     # Inside the backup container only: a host-side docker exec is not ours to lower.
     [ "$c" = direct ] && _BK_PRIO="$(_bk_prio)"
+    # Each database's dump and its read-back are stopped after
+    # BACKUP_DUMP_TIMEOUT_SECONDS (default 1800 = 30 min; a dump of the
+    # founder's 1.1 GB pod takes about 5): TERM at the limit, KILL 60 s
+    # later. A stuck dump must not hold the backup lock and the disk for ever;
+    # it is a FAILED run with its reason, never a success.
+    dlimit="$(_bk_cfg BACKUP_DUMP_TIMEOUT_SECONDS)"; dlimit="${dlimit:-1800}"
+    if [ "$c" = direct ]; then
+        if command -v timeout >/dev/null 2>&1; then _BK_DUMP_TIMEOUT="timeout -k 60 $dlimit"
+        else _pgs_warn "no timeout(1) here: this dump is not time-bounded"; fi
+    fi
     if _pgs_running "$c"; then sig="$(_bk_write_signature "$c")" || sig=""; fi
     if [ "$trigger" = scheduled ] && ref="$(_bk_unchanged "$sig")"; then
         since="$(printf '%s' "${ref##*/}" | sed -n 's/^\([0-9]\{4\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)T\([0-9]\{2\}\)\([0-9]\{2\}\)\([0-9]\{2\}\)Z.*/\1-\2-\3T\4:\5:\6Z/p')"
@@ -965,10 +984,14 @@ backup_run() {
         [ -n "$(_bk_cfg BACKUP_REPOSITORY)" ] && _bk_heartbeat
         _bk_unlock; return 0
     fi
-    if ! _pgs_running "$c" || ! _pgs_dump_into "$c" "$tmp"; then
+    rc=1
+    if _pgs_running "$c"; then _pgs_dump_into "$c" "$tmp"; rc=$?; fi
+    if [ "$rc" != 0 ]; then
         rm -rf "$tmp"
-        _pgs_err "[backup] FAILED — database dump failed; previous dumps kept"
-        _bk_record "$c" backup failed "$started" "" "" "" "" "database dump failed"
+        why="database dump failed"
+        [ "$rc" = 124 ] && why="database dump timed out after ${dlimit}s and was stopped"
+        _pgs_err "[backup] FAILED — $why; previous dumps kept"
+        _bk_record "$c" backup failed "$started" "" "" "" "" "$why"
         _bk_unlock; return 1
     fi
     fp="$(cat "$tmp/fingerprint")"
