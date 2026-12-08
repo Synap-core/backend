@@ -341,6 +341,12 @@ export async function updateExpectedOutputsLocked(
     guard?: (row: {
       status: (typeof focusSessions.$inferSelect)["status"];
     }) => boolean;
+    /** The session's metadata to write with the slots, from the locked row's;
+     *  `undefined` leaves it as it is. */
+    metadata?: (
+      current: unknown,
+      slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
+    ) => Record<string, unknown> | undefined;
   } = {}
 ): Promise<boolean> {
   return await db.transaction(async (tx) => {
@@ -348,6 +354,7 @@ export async function updateExpectedOutputsLocked(
       .select({
         expectedOutputs: focusSessions.expectedOutputs,
         status: focusSessions.status,
+        metadata: focusSessions.metadata,
       })
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
@@ -366,9 +373,17 @@ export async function updateExpectedOutputsLocked(
     // (`slot-keys.ts`), so each door that writes through this lock (a criterion
     // escalation, a block, a delegation, a return) keeps slot identity.
     const next = carrySlotKeys(current, mutated);
+    const metadata = mover.metadata?.(locked.metadata, {
+      before: current,
+      after: next,
+    });
     await tx
       .update(focusSessions)
-      .set({ expectedOutputs: next, updatedAt: new Date() })
+      .set({
+        expectedOutputs: next,
+        ...(metadata ? { metadata } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(focusSessions.id, sessionId));
     // Each slot whose derived status moved owes its transition, in this
     // same transaction (`oweSlotTransitions`).

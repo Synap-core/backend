@@ -456,12 +456,7 @@ export async function followPlaybook(
     };
   }
 
-  // E3 (founder, 2026-10-27), held on the follow path by decision a93a7086
-  // Q4 (8 Dec 2026): a required param an AGENT's follow leaves unanswered
-  // goes back to that agent before anything is written or proposed, never a
-  // slot in the person's Needs you (`param-slots.ts`). A person's own follow
-  // still owes it below. A value the session already carries (its start, an
-  // earlier follow, an answer) is an answer, not a gap.
+  // E3 (decision a93a7086 Q4): see `FollowPlaybookParams.params`.
   const stillMissing = missingAfterStored(
     paramResolution.missingRequired,
     session.metadata
@@ -637,8 +632,7 @@ export async function followPlaybook(
       before: currentOutputs,
       after: nextOutputs,
       actor: workUnitActorOf(userId, agentUserId ?? null),
-      reason:
-        "The value it asked for was given when the session followed its playbook.",
+      reason: "Its value was given.",
     });
 
     const [row] = await tx
