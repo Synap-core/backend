@@ -8117,13 +8117,18 @@ _res_sample() {
 _CLEAN_RESTARTABLE=" backend backend-worker pod-admin realtime typesense minio redis kratos "
 _CLEAN_ID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
-# state/clean: created, and given to the backend's uid (deploy/Dockerfile:
-# nodejs -u 10001), by `synap units install` and every heal tick (a compose up
-# that found it missing made it root's). As root only.
+# The backend's writable dirs beside state/kit: state/clean (host actions) and
+# state/backup-plan (the backup plan, W2a: the backend writes plan.json, the
+# backup loop writes base.json). Created, and given to the backend's uid
+# (deploy/Dockerfile: nodejs -u 10001), by `synap units install` and every heal
+# tick (a compose up that found one missing made it root's). As root only.
 _clean_dir_layout() {
-    mkdir -p state/clean 2>/dev/null || return 0
-    chmod 755 state/clean 2>/dev/null || true
-    if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" state/clean 2>/dev/null || true; fi
+    local d
+    for d in state/clean state/backup-plan; do
+        mkdir -p "$d" 2>/dev/null || continue
+        chmod 755 "$d" 2>/dev/null || true
+        if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" "$d" 2>/dev/null || true; fi
+    done
     return 0
 }
 

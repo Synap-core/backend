@@ -73,7 +73,7 @@ printf '#!/bin/sh\necho dump\n' > "$T/bin/pg_dump"
 printf '#!/bin/sh\ncat >/dev/null; exit 0\n' > "$T/bin/pg_restore"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
 printf '#!/bin/sh\necho "restic must not run without a repository: $*" >> "$RUNS_LOG"; exit 1\n' > "$T/bin/restic"
-printf '#!/bin/sh\nkill -TERM $PPID\n' > "$T/bin/sleep"            # one iteration only
+printf '#!/bin/sh\necho "$*" >> "${SLEEP_LOG:-/dev/null}"; kill -TERM $PPID\n' > "$T/bin/sleep"  # one iteration only (its argument logged)
 # nice / ionice log their argv to $PRIO_LOG, then run the rest (the kernel's
 # answer is not what is tested here: what the script ASKS for is).
 printf '#!/bin/sh\necho "nice $*" >> "$PRIO_LOG"; [ "$1" = -n ] && shift 2; exec "$@"\n' > "$T/bin/nice"
@@ -203,6 +203,17 @@ echo "unchanged since 2000-01-01T00:00:00Z" > "$T/hc/.unchanged"
 hc && ok "a fresh 'unchanged' run → healthy (no new -auto dump needed)" || bad "a fresh .unchanged reads unhealthy: $(cat "$T/hc.sh")"
 touch -t 200001010000 "$T/hc/.unchanged"
 ! hc && ok "an old 'unchanged' marker → unhealthy" || bad "an old .unchanged reads healthy"
+: > "$T/hc/.paused"
+hc && ok "a fresh .paused (the backup plan turned copies off, decision D2) → healthy" || bad "a fresh .paused reads unhealthy"
+touch -t 200001010000 "$T/hc/.paused"
+! hc && ok "an old .paused → unhealthy" || bad "an old .paused reads healthy"
+# The plan's interval: a daily plan's dump 3 h old is fresh; under the
+# .env hour it is not.
+touch -t "$(python3 -c 'import datetime as d; print((d.datetime.now() - d.timedelta(hours=3)).strftime("%Y%m%d%H%M"))')" "$T/hc/20000101T000000Z-auto"
+! hc && ok "a 3 h old dump, no .interval (hourly) → unhealthy" || bad "a 3 h old dump reads healthy on the hourly clock"
+echo 86400 > "$T/hc/.interval"
+hc && ok "a 3 h old dump with the plan's daily .interval → healthy" || bad "the healthcheck ignores .interval: $(cat "$T/hc.sh")"
+rm -f "$T/hc/.interval"
 
 echo "── run lock (flock — a dead holder releases it; mkdir fallback cleared at startup)"
 # flock(1) shim: flock(2) on the INHERITED fd, exactly what util-linux does, so
@@ -237,6 +248,42 @@ mkdir "$T/backups/.backup.lock"; : > "$RUNS_LOG"
 SYNAP_LOCK_IMPL=mkdir run 6 128
 grep -q "'backup', 'ok'" "$RUNS_LOG" && [ ! -e "$T/backups/.backup.lock" ] \
     && ok "mkdir fallback: backup_loop clears its own stale lock at startup" || { bad "mkdir fallback blocked: $(cat "$RUNS_LOG")"; cat "$T/out"; }
+
+echo "── the backup plan (W2a: state/backup-plan/plan.json, design 427051bd §1.3)"
+PLAN="$T/state/backup-plan/plan.json"; mkdir -p "$T/state/backup-plan"
+plan() {  # enabled db_enabled every_s db_offsite files_enabled
+    printf '{"version":1,"writtenAt":"2026-12-08T12:00:00Z","enabled":%s,"database":{"enabled":%s,"everySeconds":%s,"offsite":%s},"files":{"enabled":%s,"offsite":true},"drill":{"everySeconds":604800}}\n' "$@" > "$PLAN"
+}
+export SLEEP_LOG="$T/sleep.log"
+n_before="$(dailies)"; : > "$RUNS_LOG"; : > "$SLEEP_LOG"; rm -f "$T/backups/.paused"
+plan false true 3600 true true; run 6 140
+[ "$(dailies)" = "$n_before" ] && [ -e "$T/backups/.paused" ] && ! grep -q "'backup'" "$RUNS_LOG" \
+    && grep -q "paused by the backup plan: backups are off" "$T/out" \
+    && ok "plan: backups off → no dump, no run row, .paused for the healthcheck, said in the log" \
+    || { bad "plan off: dailies=$(dailies) paused=$(ls -a "$T/backups" | grep -c paused) runs=$(cat "$RUNS_LOG")"; cat "$T/out"; }
+plan true false 3600 true false; run 6 141
+[ "$(dailies)" = "$n_before" ] && grep -q "paused by the backup plan: database copies are off" "$T/out" \
+    && ok "plan: database off → no dump (files ride the database run)" || { bad "db off dumped"; cat "$T/out"; }
+: > "$SLEEP_LOG"; plan true true 21600 true true; run 6 142
+grep -q "'backup', 'ok'" "$RUNS_LOG" && [ ! -e "$T/backups/.paused" ] \
+    && [ "$(tail -n 1 "$SLEEP_LOG")" = 21600 ] && [ "$(cat "$T/backups/.interval")" = 21600 ] \
+    && ok "plan: on, every 6 h → a dump, .paused cleared, the loop sleeps 21600 and the healthcheck's .interval says so" \
+    || { bad "plan 6 h: sleep=$(cat "$SLEEP_LOG") interval=$(cat "$T/backups/.interval" 2>&1) runs=$(cat "$RUNS_LOG")"; cat "$T/out"; }
+: > "$SLEEP_LOG"; echo '{"version":1,"enabled":"yes"}' > "$PLAN"; run 6 143
+[ "$(tail -n 1 "$SLEEP_LOG")" = 3600 ] && grep -q "'backup', 'ok'" "$RUNS_LOG" \
+    && ok "plan: not a valid version 1 → .env rules (BACKUP_INTERVAL_SECONDS, a dump)" || bad "invalid plan: sleep=$(cat "$SLEEP_LOG")"
+# base.json: what this host can copy to. No repository → no places.
+[ "$(python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); print(b["version"], b["destinations"])' "$T/state/backup-plan/base.json" 2>&1)" = "1 []" ] \
+    && ok "base.json: no repository in .env → no off-host places" || bad "base.json: $(cat "$T/state/backup-plan/base.json" 2>&1)"
+# A registered pod's b2 repository is Synap's vault; the plan keeps copies on
+# this server → a dump, recorded local only, restic never called.
+echo "BACKUP_REPOSITORY=b2:synap-vault:pods/p1" > "$T/deploy/.env"; echo '{}' > "$T/state/registration.json"
+plan true true 3600 false true; : > "$RUNS_LOG"; run 6 144
+[ "$(python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); d=b["destinations"][0]; print(d["id"], d["kind"], d["display"])' "$T/state/backup-plan/base.json" 2>&1)" = "offsite synap b2:synap-vault:pods/p1" ] \
+    && ok "base.json: a registered pod's b2 repository is Synap's vault (id offsite)" || bad "base.json vault: $(cat "$T/state/backup-plan/base.json" 2>&1)"
+grep -q "local only — the backup plan keeps copies on this server" "$RUNS_LOG" && ! grep -q "restic must not run" "$RUNS_LOG" \
+    && ok "plan: database off-host off → recorded local only, nothing pushed" || { bad "offsite off: $(cat "$RUNS_LOG")"; cat "$T/out"; }
+: > "$T/deploy/.env"; rm -f "$T/state/registration.json" "$PLAN"
 
 echo; echo "RESULTS PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
