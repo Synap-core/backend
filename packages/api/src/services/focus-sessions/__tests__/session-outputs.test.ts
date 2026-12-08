@@ -561,6 +561,19 @@ describe("joinSessionOutputs — a matched slot is projected WHOLE", () => {
     askCause: { kind: "run" },
     keptOwedAt: "2026-09-08T17:00:00.000Z",
     laterUntil: "2026-09-08T18:00:00.000Z",
+    subjectKey: "deploy-target:eu",
+    resolvesWhen: { moves: "pr:synap-core/backend#1694" },
+    lapsesAt: "2026-09-22T09:00:00.000Z",
+    onLapse: "recommended",
+    resolvedBy: {
+      ref: "pr:synap-core/backend#1694",
+      eventId: "88888888-8888-4888-8888-888888888888",
+      at: "2026-09-10T09:00:00.000Z",
+    },
+    mergedInto: {
+      sessionId: "99999999-9999-4999-8999-999999999999",
+      key: "stripe-account",
+    },
   };
 
   it("carries EVERY declared field onto the matched output", () => {
