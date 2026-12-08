@@ -63,7 +63,7 @@ describe("openIn — web-hosted objects", () => {
 });
 
 describe("openIn — desktop links always carry a fallback", () => {
-  it.each(["workspace", "project"])(
+  it.each(["workspace"])(
     "%s bounces to the desktop app with a download fallback",
     (objectKind) => {
       const exit = openIn({ kind: "object", objectKind, id: ID });
@@ -72,6 +72,15 @@ describe("openIn — desktop links always carry a fallback", () => {
       expect(exit.fallback?.href).toContain("/download/browser");
     }
   );
+
+  it("a project is hosted (lane G2): its link opens its page on its Home", () => {
+    const exit = openIn({ kind: "object", objectKind: "project", id: ID });
+    expect(exit).toEqual({ href: `/open/project/${ID}`, isDesktopLink: false });
+    // "Open in app" still reaches the desktop app.
+    expect(
+      openIn({ kind: "objectInApp", objectKind: "project", id: ID }).href
+    ).toBe(`synap://open/project/${ID}`);
+  });
 
   it("a cell is hosted: its web page runs it, addressed by its key", () => {
     const exit = openIn({

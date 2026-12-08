@@ -99,7 +99,13 @@ function ProjectPageInner() {
 
   const door = (
     <ExitLink
-      exit={openIn({ kind: "object", objectKind: "project", id: project.id })}
+      // `objectInApp`: a project is hosted now, so `object` would be this
+      // very page (`/open/project/<id>` sends a pod admin back here).
+      exit={openIn({
+        kind: "objectInApp",
+        objectKind: "project",
+        id: project.id,
+      })}
       label={t("project.openInApp")}
     />
   );
