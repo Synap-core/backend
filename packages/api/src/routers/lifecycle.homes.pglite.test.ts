@@ -850,20 +850,37 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
   const SOIREE = randomUUID();
   const VENUE = randomUUID();
   const HOST = randomUUID();
+  const DOCUMENT = randomUUID();
+  const FLYER = randomUUID();
   const made: string[] = [];
+  /**
+   * One record. `ws` is its own space; a SHARED kind's row is never stamped
+   * with one (`ws` null) and carries the space it was filed for in `home`
+   * (`home_workspace_id`, set only when `workspace_id` is NULL), as placement
+   * writes it on a pod.
+   */
   async function thing(
     ws: string | null,
     profileId: string,
     type: string,
     createdDaysAgo: number,
-    deleted = false
+    o: { deleted?: boolean; home?: string } = {}
   ): Promise<string> {
     const id = randomUUID();
     const createdAt = daysAgo(createdDaysAgo);
     await q(
-      `insert into entities (id, user_id, workspace_id, type, profile_id, title, properties, created_at, deleted_at)
-       values ($1,$2,$3,$4,$5,'x','{}'::jsonb,$6,$7)`,
-      [id, USER, ws, type, profileId, createdAt, deleted ? createdAt : null]
+      `insert into entities (id, user_id, workspace_id, home_workspace_id, type, profile_id, title, properties, created_at, deleted_at)
+       values ($1,$2,$3,$4,$5,$6,'x','{}'::jsonb,$7,$8)`,
+      [
+        id,
+        USER,
+        ws,
+        o.home ?? null,
+        type,
+        profileId,
+        createdAt,
+        o.deleted ? createdAt : null,
+      ]
     );
     made.push(id);
     return createdAt;
@@ -894,31 +911,34 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
       ]
     );
   }
-  const collector = (name: string) =>
+  const collector = (name: string, produces = ["soiree", "host"]) =>
     space(name, {
       settings: {
-        intent: {
-          label: "Evenings",
-          produces: ["soiree", "host"],
-          source: "template",
-        },
+        intent: { label: "Evenings", produces, source: "template" },
       },
     });
   let BORDEAUX = "";
   let newest = "";
 
   beforeAll(async () => {
-    // soiree + venue: kinds with NO lifecycle; host: a role with none.
+    // Kinds with NO lifecycle, as the live pod holds them (Bordeaux, D4):
+    // `soiree` is SHARED (entity_scope pod: its rows have no space, only the
+    // one they were filed for), `venue` is a space's own kind (the older,
+    // workspace-scoped shape). `host` is a role. `document` IS a kind profile
+    // here, yet a playbook's `document` slot names an artifact (the documents
+    // store), never these records. `flyer` is an inactive profile.
     await q(
       `insert into profiles (id, slug, display_name, plural, profile_kind, entity_scope, is_active) values
-         ($1,'soiree','Soirée','Soirées','kind','workspace',true),
+         ($1,'soiree','Soirée','Soirées','kind','pod',true),
          ($2,'venue','Venue','Venues','kind','workspace',true),
-         ($3,'host','Host','Hosts','role','workspace',true)`,
-      [SOIREE, VENUE, HOST]
+         ($3,'host','Host','Hosts','role','workspace',true),
+         ($4,'document','Document','Documents','kind','pod',true),
+         ($5,'flyer','Flyer','Flyers','kind','workspace',false)`,
+      [SOIREE, VENUE, HOST, DOCUMENT, FLYER]
     );
-    BORDEAUX = await collector("Bordeaux");
+    BORDEAUX = await collector("Bordeaux", ["soiree", "host", "flyer"]);
     // Its playbook declares a kind WITH a lifecycle (deal), one without
-    // (venue, on a stage) and an artifact word that is no kind (document).
+    // (venue, on a stage) and an artifact word (document).
     await playbook(BORDEAUX, {
       outputs: ["deal"],
       stageOutputs: ["venue", "document"],
@@ -928,12 +948,19 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
     await playbook(BORDEAUX, { stageOutputs: ["person"], status: "archived" });
     await playbook(null, { outputs: ["person"] });
     await thing(BORDEAUX, PERSON, "person", 1);
+    // Rows that must NOT count: a `document` record and a `flyer` made here.
+    await thing(BORDEAUX, DOCUMENT, "document", 1);
+    await thing(BORDEAUX, FLYER, "flyer", 1);
 
-    newest = await thing(BORDEAUX, SOIREE, "soiree", 1);
-    await thing(BORDEAUX, SOIREE, "soiree", 3);
-    await thing(BORDEAUX, SOIREE, "soiree", 20); // outside the 14 days
-    await thing(BORDEAUX, SOIREE, "soiree", 0, true); // deleted
-    await thing(MISC, SOIREE, "soiree", 0); // made in another space
+    // Shared soirees: filed for Bordeaux (home), never stamped with it.
+    newest = await thing(null, SOIREE, "soiree", 1, { home: BORDEAUX });
+    await thing(null, SOIREE, "soiree", 3, { home: BORDEAUX });
+    await thing(null, SOIREE, "soiree", 20, { home: BORDEAUX }); // outside
+    await thing(null, SOIREE, "soiree", 0, { home: BORDEAUX, deleted: true });
+    await thing(null, SOIREE, "soiree", 0, { home: MISC }); // filed elsewhere
+    await thing(null, SOIREE, "soiree", 0); // filed for no space
+    // A space's own venue (workspace_id set, no home).
+    await thing(BORDEAUX, VENUE, "venue", 2);
   });
 
   it("counts a declared kind with no lifecycle as MADE in the last 14 days; a kind with one stays a pipeline", async () => {
@@ -943,9 +970,12 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
     // (a kind with a lifecycle keeps today's rule: only `produces` pipes it).
     expect(bordeaux.produces).toEqual([]);
     expect(bordeaux.kind).toBe("library");
-    // intent.produces first, then the playbook's kinds; the role, the
-    // lifecycle kind, the artifact word, the archived and the pod-wide
-    // playbooks' `person` are not made here.
+    // intent.produces first, then the playbook's kinds. The shared soirees
+    // count by the space they were filed for (2: not the old one, the
+    // deleted one, the one filed elsewhere or for no space); the venue by
+    // its own space. The role, the inactive profile, the lifecycle kind, the
+    // artifact word (though a `document` kind with a record here exists) and
+    // the archived and pod-wide playbooks' `person` are not made here.
     expect(bordeaux.made).toEqual([
       {
         profileSlug: "soiree",
@@ -959,9 +989,9 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
         profileSlug: "venue",
         label: "Venue",
         plural: "Venues",
-        count: 0,
+        count: 1,
         windowDays: 14,
-        latestAt: null,
+        latestAt: expect.any(String),
       },
     ]);
     // A space that declares no such kind carries no `made` at all.
@@ -987,7 +1017,7 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
     const second = await collector("Bordeaux two");
     try {
       await playbook(second, { stageOutputs: ["venue"] });
-      await thing(second, SOIREE, "soiree", 2);
+      await thing(null, SOIREE, "soiree", 2, { home: second });
       const two = await homeReads();
       // The extra reads are the lifecycle declaration reads of its two
       // produced slugs (`soiree`, `host`: the pipeline attempt every produced

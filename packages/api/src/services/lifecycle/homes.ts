@@ -44,6 +44,7 @@ import {
   inArray,
   isNull,
   isNotNull,
+  or,
   drizzleSql,
   gte,
   ne,
@@ -69,6 +70,7 @@ import {
   type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
 import {
+  OBJECT_KINDS,
   resolveObjectNoun,
   resolveObjectNounPlural,
   resolveStatusLabel,
@@ -668,14 +670,34 @@ async function playbookOutputKindsBySpace(
 }
 
 /**
+ * Whether a declared output kind names RECORDS (entities) at all. A playbook
+ * slot's kind may be an artifact word (`document`, `view`, `automation`…):
+ * those objects live in their own stores, so counting entities of that slug
+ * would report a false 0. THE object-identity registry (`OBJECT_KINDS`) says
+ * which family each known kind belongs to; a slug it does not know (a space's
+ * own kind, `soiree`) is a profile slug, i.e. records.
+ */
+function isMadeRecordKind(slug: string): boolean {
+  const def = Object.hasOwn(OBJECT_KINDS, slug)
+    ? OBJECT_KINDS[slug]
+    : undefined;
+  return def === undefined || def.category === "entity";
+}
+
+/**
  * MADE (D4): for the candidate (space, slug) pairs of the page, ONE grouped
  * read — the records of each slug created IN each space since `since` (a
  * constant bound) and the newest creation, under the inference's visibility
  * (`kindVisibilityConditions`, narrowed to the project when there is one).
- * Only a KIND that declares NO lifecycle (`declaredLifecycleProfilesStatement`,
- * the inference's own rule) comes back — a slug with a lifecycle, a role, an
- * artifact word (`document`) or a slug the pod does not know returns no row —
- * with a row even when none was made (the left join). A failed read THROWS.
+ * A record's space is its own (`workspace_id`), or — a SHARED kind
+ * (`entityScope: pod`) is never stamped with a space — the space it was filed
+ * for (`home_workspace_id`, set only when `workspace_id` is NULL).
+ * Only an active KIND that declares NO lifecycle
+ * (`declaredLifecycleProfilesStatement`, the inference's own rule) comes back —
+ * a slug with a lifecycle, a role, an inactive profile or a slug the pod does
+ * not know returns no row — with a row even when none was made (the left
+ * join). An artifact word is dropped before (`isMadeRecordKind`). A failed
+ * read THROWS.
  */
 async function countMadeBySpaceAndKind(params: {
   slugs: string[];
@@ -702,10 +724,13 @@ async function countMadeBySpaceAndKind(params: {
     projectId: params.projectId,
     podScopeKind: false,
   });
+  // The space a record was made in: its own, else the one a shared row was
+  // filed for.
+  const madeSpace = drizzleSql`coalesce(${entities.workspaceId}, ${entities.homeWorkspaceId})`;
   const rows = await db
     .select({
       slug: profiles.slug,
-      workspaceId: drizzleSql<string | null>`${entities.workspaceId}::text`,
+      workspaceId: drizzleSql<string | null>`${madeSpace}::text`,
       count: drizzleSql<number>`cast(count(${entities.id}) as integer)`,
       latestAt: drizzleSql<unknown>`max(${entities.createdAt})`,
     })
@@ -714,7 +739,13 @@ async function countMadeBySpaceAndKind(params: {
       entities,
       and(
         eq(entities.profileId, profiles.id),
-        inArray(entities.workspaceId, params.workspaceIds),
+        or(
+          inArray(entities.workspaceId, params.workspaceIds),
+          and(
+            isNull(entities.workspaceId),
+            inArray(entities.homeWorkspaceId, params.workspaceIds)
+          )
+        ),
         isNull(entities.deletedAt),
         gte(entities.createdAt, params.since),
         ...conditions
@@ -724,10 +755,11 @@ async function countMadeBySpaceAndKind(params: {
       and(
         inArray(profiles.slug, params.slugs),
         eq(profiles.profileKind, "kind"),
+        eq(profiles.isActive, true),
         drizzleSql`${profiles.id} not in (${declaredLifecycleProfilesStatement()})`
       )
     )
-    .groupBy(profiles.slug, entities.workspaceId);
+    .groupBy(profiles.slug, madeSpace);
   for (const r of rows) {
     out.kinds.add(r.slug);
     if (!r.workspaceId) continue;
@@ -1059,7 +1091,7 @@ export async function readHome(
         ...(own?.produces ?? []),
         ...(playbookKinds.get(s.id) ?? []),
       ]),
-    ];
+    ].filter(isMadeRecordKind);
     const makes = grant
       ? declared.filter((slug) => grant.readsKindIn(s.id, slug, "kind"))
       : declared;
