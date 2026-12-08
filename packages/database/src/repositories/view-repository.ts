@@ -145,7 +145,7 @@ export class ViewRepository extends BaseRepository<
       });
       if (
         view &&
-        (nextCategory ?? view.category) === "structured" &&
+        (nextCategory ?? getViewCategory(view.type)) === "structured" &&
         (!data.scopeProfileIds || data.scopeProfileIds.length === 0)
       ) {
         throw new Error("scopeProfileIds cannot be empty for structured views");
