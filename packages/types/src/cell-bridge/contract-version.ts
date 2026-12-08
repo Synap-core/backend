@@ -68,5 +68,9 @@
  *      pod-health tick fits, today its disks: value, limit, growth a day,
  *      days left and the history fitted; lean through `podForecastsAnswer`),
  *      a pod admin's pod-wide read
+ *  15  one object of the machinery, by its id: `playbooks.get`,
+ *      `automations.get` (its flow and its recent runs with per-step status),
+ *      `automations.run`, `capabilities.get` (lean answers: `playbookGetAnswer`,
+ *      `automationGetAnswer`, `automationRunAnswer`, `capabilityGetAnswer`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 14;
+export const CELL_BRIDGE_CONTRACT_VERSION = 15;

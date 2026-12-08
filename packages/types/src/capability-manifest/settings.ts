@@ -21,6 +21,7 @@
  *               key          an identifier, the `{setting:<key>}` placeholder
  *               label        what the form shows; description optional
  *               type         text | number | boolean | choice | folder | list
+ *                            | size | duration | app | location
  *               required     the person must give a value (a default counts)
  *               default      a value of the field's type
  *               options      choice / list of choices: the values offered
@@ -38,12 +39,46 @@
  *                            is optional or has a default, never required
  *                            with none; a value is any string of at most 200
  *                            characters (the computer knows the rest)
- *               min / max    number: bounds; `integer` for whole numbers
- *               items        list: `{ type: "choice" }` (with options or
- *                            choicesFrom on the field) or `{ type: "object",
+ *               min / max    number, size, duration: bounds; `integer` for
+ *                            whole numbers (a number; a size and a duration
+ *                            are always whole)
+ *               unit         size: the unit it is shown in (MB, GB, TB;
+ *                            default GB), the value is always BYTES;
+ *                            duration: seconds, minutes or hours (default
+ *                            minutes), the value is always SECONDS
+ *               boundBy      size: `freeSpace` = the form bounds it by the
+ *                            live free space of the computer the setting
+ *                            applies to (the last folder check, read path
+ *                            `forCapability`); the pod checks min/max only
+ *               engine       location (required): `{ setting, itemKind? }`,
+ *                            this capability is the
+ *                            engine on the storage computer and keeps the
+ *                            location's folder in its own `folder` setting
+ *                            of that key (see "A location" below)
+ *               items        list: `{ type: "choice" }` or `{ type: "app" }`
+ *                            (with options or choicesFrom on the field) or
+ *                            `{ type: "object",
  *                            fields }` (text, number, boolean or choice
  *                            sub-fields, at most 8)
  *               maxItems     list: at most this many items (default 100)
+ *
+ * An `app` is a choice whose options carry an icon (`{ value, label?,
+ * icon? }`, the icon a small `data:image/…;base64,` picture), usually read
+ * from the computer (`choicesFrom`, the recipe prints the same objects).
+ *
+ * A `location` is where a tool's data lives: `{ computerId, path }`, one of
+ * the SAME person's computers (the pod refuses another's, as the install
+ * door does) and an absolute folder on it, checked with the folder rules for
+ * that computer's system (`locationPathProblem`: `/…` on macOS and Linux;
+ * no `~`, the folder is named as the storage computer sees it). It has no
+ * default (only the person knows their computers). It never fills a
+ * placeholder: the computer that stores the data reads the folder from its
+ * own `folder` setting, the one `engine.setting` names, which the pod sets
+ * when it ensures the location (install and update): the folder exists and
+ * is writable there (the built-in `computer-files` recipes), the engine is
+ * installed there, and the library whose location is `<computer>:<path>`
+ * exists. `folder` stays valid; a location is the new way to say "where the
+ * data lives" when that may be another computer.
  *
  * A `folder` is a path on the target computer: absolute, `~/…` or
  * `{home}/…`, never with a `..` segment, never a whole root or home
@@ -65,6 +100,14 @@
 
 import { z } from "zod";
 import { isCredentialFieldName } from "../ask/index.js";
+import {
+  DURATION_UNIT_SECONDS,
+  DURATION_UNITS,
+  SIZE_UNIT_BYTES,
+  SIZE_UNITS,
+  type DurationUnit,
+  type SizeUnit,
+} from "../form-spec/index.js";
 
 export const SETTING_TYPES = [
   "text",
@@ -73,17 +116,53 @@ export const SETTING_TYPES = [
   "choice",
   "folder",
   "list",
+  "size",
+  "duration",
+  "app",
+  "location",
 ] as const;
 export type SettingType = (typeof SETTING_TYPES)[number];
 
-/** The scalar types: a `{setting:<key>}` placeholder can only name one of these. */
+/**
+ * The scalar types: a `{setting:<key>}` placeholder can only name one of
+ * these (a size fills its bytes, a duration its seconds). A `location` is an
+ * object and never fills one.
+ */
 export const SCALAR_SETTING_TYPES = [
   "text",
   "number",
   "boolean",
   "choice",
   "folder",
+  "size",
+  "duration",
+  "app",
 ] as const satisfies readonly SettingType[];
+
+// The units a size and a duration are shown in live with the form
+// vocabulary (one table, read by every form surface too).
+export {
+  DURATION_UNIT_SECONDS,
+  DURATION_UNITS,
+  SIZE_UNIT_BYTES,
+  SIZE_UNITS,
+  type DurationUnit,
+  type SizeUnit,
+};
+/** What a `size` may be bounded by, live: the free space where it applies. */
+export const SIZE_BOUNDS = ["freeSpace"] as const;
+/** An app's icon: a small picture inlined as a data URL, at most this long. */
+export const SETTING_ICON_MAX = 16_384;
+const ICON_DATA_URL =
+  /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+/** Why `icon` is not an app icon (a small inlined picture), or null. */
+export function settingIconProblem(icon: unknown): string | null {
+  if (typeof icon !== "string" || icon.length > SETTING_ICON_MAX)
+    return `an icon is a data:image/…;base64 picture of at most ${SETTING_ICON_MAX} characters`;
+  return ICON_DATA_URL.test(icon)
+    ? null
+    : "an icon is a data:image/png|jpeg|webp|gif;base64 picture";
+}
 
 /** The sub-field types of a list of objects. */
 export const SETTING_OBJECT_FIELD_TYPES = [
@@ -155,6 +234,147 @@ export function folderPathProblem(value: unknown): string | null {
   return null;
 }
 
+/** The systems a location's folder is checked for (`users.agent_metadata.platform`). */
+const POSIX_SYSTEMS = new Set(["darwin", "linux"]);
+
+/**
+ * Folders a tool never keeps its data in, per system of the STORAGE
+ * computer: the system's own trees (equal to one, or inside one). macOS
+ * compares without case (its default file system folds case: `/users` is
+ * `/Users`).
+ */
+export const LOCATION_SYSTEM_FOLDERS: Record<
+  "darwin" | "linux",
+  readonly string[]
+> = {
+  darwin: [
+    "/System",
+    "/Library",
+    "/private",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/etc",
+    "/var",
+    "/tmp",
+    "/dev",
+    "/cores",
+    "/Applications",
+  ],
+  linux: [
+    "/etc",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/root",
+    "/run",
+    "/tmp",
+    "/var/lib",
+    "/var/run",
+  ],
+};
+
+/**
+ * Why `path` is not a location's folder on a computer running `os`, or null.
+ * The folder rules of {@link folderPathProblem}, plus, for THAT computer's
+ * system:
+ *   - absolute as it names it (`/…`), never `~` or `{home}` (the folder is
+ *     named as the storage computer sees it; a library's location is
+ *     `<computer>:/path`), with no `.` segment;
+ *   - never a whole home (`/Users/<name>`, `/home/<name>`, `/root`), never a
+ *     whole disk (`/Volumes/<disk>` on macOS, `/mnt/<disk>`, `/media/<user>`
+ *     and `/media/<user>/<disk>` on Linux): a folder INSIDE one is fine
+ *     (`/Volumes/T7/clips`, `/data/screen-library`);
+ *   - never inside the system's own trees ({@link LOCATION_SYSTEM_FOLDERS});
+ *   - on macOS without case (`/users/me` is a whole home too).
+ * A computer whose system is unknown or not macOS or Linux cannot hold a
+ * location yet.
+ */
+export function locationPathProblem(
+  path: unknown,
+  os: string | null | undefined
+): string | null {
+  const bad = folderPathProblem(path);
+  if (bad) return bad;
+  if (!os || !POSIX_SYSTEMS.has(os))
+    return os
+      ? `a folder on macOS or Linux (this computer runs ${os}, which cannot hold a location yet)`
+      : "a folder on a computer whose system is known (it has not reported it yet: run its runner once)";
+  const raw = path as string;
+  if (!raw.startsWith("/"))
+    return "an absolute folder path on that computer (/…), not ~ or {home}";
+  const segments = raw.split("/").filter((s) => s !== "");
+  if (segments.includes(".")) return "a folder path with no . segment";
+  const fold = os === "darwin";
+  const norm = (p: string) => (fold ? p.toLowerCase() : p);
+  const bare = norm(`/${segments.join("/")}`);
+  const parts = norm(segments.join("/")).split("/");
+  const tooBroad =
+    bare === "/" ||
+    (parts.length <= 2 &&
+      (parts[0] === (fold ? "users" : "home") ||
+        (fold && parts[0] === "volumes") ||
+        (!fold && parts[0] === "mnt"))) ||
+    (!fold && parts[0] === "media" && parts.length <= 3) ||
+    bare === "/root";
+  if (tooBroad)
+    return "a folder inside a home or a disk, not the whole of it (the tool may read and write there)";
+  const system = LOCATION_SYSTEM_FOLDERS[os as "darwin" | "linux"].find(
+    (root) => {
+      const r = norm(root);
+      return bare === r || bare.startsWith(`${r}/`);
+    }
+  );
+  if (system)
+    return `a folder outside the system's own folders (${system} belongs to ${os === "darwin" ? "macOS" : "Linux"})`;
+  return null;
+}
+
+/** A location's value: one of the person's computers and an absolute folder on it. */
+export interface LocationValue {
+  computerId: string;
+  path: string;
+}
+const LOCATION_ID_MAX = 200;
+
+/**
+ * Why `value` is not a location by its SHAPE, or null: an object of exactly
+ * `computerId` and `path`, the path an absolute folder (`/…`, no `~`, the
+ * folder rules). Whose computer it is and its system are the pod's to check
+ * (`locationPathProblem` with that computer's system).
+ */
+export function locationShapeProblem(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return "a location: one of your computers and a folder on it ({ computerId, path })";
+  const v = value as Record<string, unknown>;
+  for (const k of Object.keys(v))
+    if (k !== "computerId" && k !== "path")
+      return `a location of computerId and path only (${k} is not one of them)`;
+  if (
+    typeof v.computerId !== "string" ||
+    v.computerId.length === 0 ||
+    v.computerId.length > LOCATION_ID_MAX ||
+    SETTING_CONTROL_CHARS.test(v.computerId)
+  )
+    return "a location that names one of your computers (computerId)";
+  const bad = folderPathProblem(v.path);
+  if (bad) return bad;
+  if (!(v.path as string).startsWith("/"))
+    return "an absolute folder path on that computer (/…), not ~ or {home}";
+  return null;
+}
+
+/** The location a value holds, or null when it is not one. */
+export function asLocation(value: unknown): LocationValue | null {
+  return locationShapeProblem(value) === null ? (value as LocationValue) : null;
+}
+
 /** Text with no control character (a declaration's option value, a login item arg). */
 export const noControlText = (min: number, max: number) =>
   z
@@ -169,6 +389,14 @@ const optionSchema = z
   .object({
     value: noControlText(1, SETTING_CHOICE_MAX),
     label: z.string().min(1).max(200).optional(),
+    /** An app's icon (`settingIconProblem`); only an app's options carry one. */
+    icon: z
+      .string()
+      .max(SETTING_ICON_MAX)
+      .refine((v) => settingIconProblem(v) === null, {
+        message: "an icon is a data:image/png|jpeg|webp|gif;base64 picture",
+      })
+      .optional(),
   })
   .strict();
 
@@ -178,6 +406,46 @@ const choicesFromSchema = z
     recipe: z.string().regex(/^[a-z][a-z0-9-]*$/, "a recipe name"),
   })
   .strict();
+
+/** One choice a `choicesFrom` recipe offered (an app's carries its icon). */
+export interface SettingChoice {
+  value: string;
+  label?: string;
+  icon?: string;
+}
+
+/**
+ * The choices a `choicesFrom` read recipe printed: a JSON array of strings or
+ * of `{ value, label?, icon? }`. A malformed entry is dropped, never the whole
+ * answer; an icon that is not a small inlined picture is dropped from its
+ * choice (the choice stays). At most {@link SETTING_OPTIONS_MAX} kept. Null
+ * when the answer is not an array at all (a FAILED read, never "no choices").
+ */
+export function settingChoicesFromAnswer(
+  output: unknown
+): SettingChoice[] | null {
+  if (!Array.isArray(output)) return null;
+  const out: SettingChoice[] = [];
+  const seen = new Set<string>();
+  for (const raw of output) {
+    const o =
+      typeof raw === "string"
+        ? { value: raw }
+        : raw && typeof raw === "object" && !Array.isArray(raw)
+          ? (raw as Record<string, unknown>)
+          : null;
+    if (!o || choiceProblem(o.value) || seen.has(o.value as string)) continue;
+    seen.add(o.value as string);
+    const choice: SettingChoice = { value: o.value as string };
+    if (typeof o.label === "string" && o.label.trim() !== "")
+      choice.label = o.label.slice(0, 200);
+    if (o.icon !== undefined && settingIconProblem(o.icon) === null)
+      choice.icon = o.icon as string;
+    out.push(choice);
+    if (out.length >= SETTING_OPTIONS_MAX) break;
+  }
+  return out;
+}
 
 const baseField = {
   key: z
@@ -212,9 +480,29 @@ export const settingFieldSchema = z
     min: z.number().optional(),
     max: z.number().optional(),
     integer: z.boolean().optional(),
+    /** size: MB | GB | TB; duration: seconds | minutes | hours (display only). */
+    unit: z.enum([...SIZE_UNITS, ...DURATION_UNITS]).optional(),
+    /** size: bounded live by the free space where it applies. */
+    boundBy: z.enum(SIZE_BOUNDS).optional(),
+    /**
+     * location: this capability is the engine on the storage computer and
+     * keeps the location's folder in its own folder setting `setting`.
+     */
+    engine: z
+      .object({
+        setting: z.string().regex(SETTING_KEY, "a setting key"),
+        /** The kind the library's items are (`itemKind` on its role). */
+        itemKind: z
+          .string()
+          .regex(/^[a-z][a-z0-9-]{0,63}$/, "a kind's slug")
+          .optional(),
+      })
+      .strict()
+      .optional(),
     items: z
       .discriminatedUnion("type", [
         z.object({ type: z.literal("choice") }).strict(),
+        z.object({ type: z.literal("app") }).strict(),
         z
           .object({
             type: z.literal("object"),
@@ -253,11 +541,24 @@ type Problem = [Array<string | number>, string];
 
 /** Does this field take its values from a list (options or a recipe)? */
 function choiceField(f: SettingField | SettingObjectSubField): boolean {
+  const items = (f as SettingField).items?.type;
   return (
     f.type === "choice" ||
-    (f.type === "list" && (f as SettingField).items?.type === "choice")
+    f.type === "app" ||
+    (f.type === "list" && (items === "choice" || items === "app"))
   );
 }
+
+/** Is it an app, or a list of apps (options carry icons)? */
+function appField(f: SettingField | SettingObjectSubField): boolean {
+  return (
+    f.type === "app" ||
+    (f.type === "list" && (f as SettingField).items?.type === "app")
+  );
+}
+
+/** The types that take min and max. */
+const BOUNDED_TYPES: readonly SettingType[] = ["number", "size", "duration"];
 
 /** A setting is never a secret: its key or label named like a credential is refused. */
 function credentialProblem(
@@ -305,8 +606,46 @@ function fieldShapeProblems(
       [...path, "choicesFrom"],
       "a choice from choicesFrom is listed by the computer only once the tool is installed: give it a default or make it optional",
     ]);
-  if (f.type !== "number" && (f.min !== undefined || f.max !== undefined))
-    out.push([path, "min and max are for a number"]);
+  if (
+    !BOUNDED_TYPES.includes(f.type) &&
+    (f.min !== undefined || f.max !== undefined)
+  )
+    out.push([path, "min and max are for a number, a size or a duration"]);
+  if (
+    (f.type === "size" || f.type === "duration") &&
+    ((f.min !== undefined && (!Number.isInteger(f.min) || f.min < 0)) ||
+      (f.max !== undefined && (!Number.isInteger(f.max) || f.max < 0)))
+  )
+    out.push([
+      path,
+      `the bounds of a ${f.type} are whole ${f.type === "size" ? "bytes" : "seconds"}, 0 or more`,
+    ]);
+  if (full.unit !== undefined) {
+    const units: readonly string[] =
+      f.type === "size"
+        ? SIZE_UNITS
+        : f.type === "duration"
+          ? DURATION_UNITS
+          : [];
+    if (!units.includes(full.unit))
+      out.push([
+        [...path, "unit"],
+        units.length > 0
+          ? `a ${f.type} is shown in ${units.join(", ")}`
+          : "unit is for a size or a duration",
+      ]);
+  }
+  if (full.boundBy !== undefined && f.type !== "size")
+    out.push([[...path, "boundBy"], "boundBy is for a size"]);
+  if (full.engine !== undefined && f.type !== "location")
+    out.push([[...path, "engine"], "engine is for a location"]);
+  if (f.type === "location" && f.default !== undefined)
+    out.push([
+      [...path, "default"],
+      "a location has no default: only the person knows their computers",
+    ]);
+  if (!appField(f) && f.options?.some((o) => o.icon !== undefined))
+    out.push([[...path, "options"], "an icon is for an app's options"]);
   if (f.type !== "number" && f.integer !== undefined)
     out.push([[...path, "integer"], "integer is for a number"]);
   if (f.min !== undefined && f.max !== undefined && f.min > f.max)
@@ -354,6 +693,30 @@ export function settingsDeclarationProblems(
       if (bad) out.push([[...path, "default"], bad]);
     }
   });
+  // A location's engine keeps the folder in a folder setting of its own,
+  // which always has a value (the pod sets it on the storage computer).
+  decl.fields.forEach((f, i) => {
+    // Data lives where an engine of this capability runs: a location says
+    // which of its own folder settings keeps it there.
+    if (f.type === "location" && !f.engine)
+      out.push([
+        ["fields", i, "engine"],
+        "a location names its engine: { setting: <the folder setting the storage computer keeps it in> }",
+      ]);
+    const key = f.engine?.setting;
+    if (key === undefined) return;
+    const target = decl.fields.find((x) => x.key === key);
+    if (!target || target.type !== "folder")
+      out.push([
+        ["fields", i, "engine", "setting"],
+        `engine.setting names the folder setting the engine keeps the location in: ${key} is ${target ? `a ${target.type}` : "not declared"}`,
+      ]);
+    else if (!target.required && target.default === undefined)
+      out.push([
+        ["fields", i, "engine", "setting"],
+        `the folder setting ${key} is required or has a default, so the engine always has a folder`,
+      ]);
+  });
   return out;
 }
 
@@ -397,6 +760,24 @@ function valueProblem(
     }
     case "boolean":
       return typeof value === "boolean" ? null : "true or false";
+    case "size":
+    case "duration": {
+      const what = f.type === "size" ? "bytes" : "seconds";
+      if (
+        typeof value !== "number" ||
+        !Number.isSafeInteger(value) ||
+        value < 0
+      )
+        return `a whole number of ${what}, 0 or more`;
+      if (f.min !== undefined && value < f.min)
+        return `at least ${f.min} ${what}`;
+      if (f.max !== undefined && value > f.max)
+        return `at most ${f.max} ${what}`;
+      return null;
+    }
+    case "location":
+      return locationShapeProblem(value);
+    case "app":
     case "choice": {
       const bad = choiceProblem(value);
       if (bad) return bad;
@@ -410,14 +791,14 @@ function valueProblem(
       const max = full.maxItems ?? SETTING_LIST_MAX_ITEMS;
       if (!Array.isArray(value)) return "a list";
       if (value.length > max) return `a list of at most ${max} items`;
-      if (full.items?.type === "choice") {
+      if (full.items?.type === "choice" || full.items?.type === "app") {
         for (const item of value) {
           if (choiceProblem(item)) return "a list of choices";
           if (optionValues && !optionValues.includes(item as string))
             return `a list of: ${optionValues.join(", ")}`;
         }
         if (new Set(value).size !== value.length)
-          return "a list with no repeated choice";
+          return `a list with no repeated ${full.items.type}`;
         return null;
       }
       if (full.items?.type === "object") {
@@ -704,7 +1085,7 @@ export function settingRefProblem(
   if (folderOnly && f.type !== "folder")
     return `{setting:${key}} is a ${f.type}: only a folder setting can name a path here`;
   if (!(SCALAR_SETTING_TYPES as readonly string[]).includes(f.type))
-    return `{setting:${key}} is a list: a placeholder names a single value`;
+    return `{setting:${key}} is a ${f.type}: a placeholder names a single value (text, number, boolean, choice, folder, size, duration or app)`;
   if (!f.required && f.default === undefined)
     return `{setting:${key}} names an optional setting with no default: make it required or give it a default, so the placeholder always has a value`;
   return null;
@@ -751,7 +1132,9 @@ export function settingArgument(key: string, ctx: SettingFillContext): string {
   const f = ctx.declaration?.fields.find((x) => x.key === key);
   if (!f) throw new Error(`the setting ${key} is not declared`);
   if (!(SCALAR_SETTING_TYPES as readonly string[]).includes(f.type))
-    throw new Error(`the setting ${key} is a list: it fills no placeholder`);
+    throw new Error(
+      `the setting ${key} is a ${f.type}: it fills no placeholder`
+    );
   const own = Object.hasOwn(ctx.values, key) ? ctx.values[key] : undefined;
   const value = own ?? f.default;
   if (value === undefined || value === null || typeof value === "object")

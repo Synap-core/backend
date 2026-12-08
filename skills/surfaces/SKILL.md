@@ -312,6 +312,53 @@ SynapWidget.onInit(async (config, context) => {
 
 All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, properties, createdAt, … }`.
 
+#### Every read op
+
+<!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
+
+Frame contract 15. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+
+- `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
+- `entities.get`: `id`
+- `views.list`: `type`, `profileSlug`, `limit`, `offset`
+- `profiles.list`: `creatableOnly`
+- `lifecycle.board`: `profileSlug`, `trackId`, `windowDays`, `firstN`, `column`, `cursor`, `limit`, `workedBy`
+- `flow.of`: `profileSlug`, `profileSlugs`, `trackId`, `windowDays`, `firstN`, `properties`
+- `lifecycle.throughput`: `profileSlug`, `trackId`, `bucket`, `count`
+- `attention.needsYou`: `profileSlug`, `profileSlugs`, `trackId`, `limit`
+- `attention.count`: `profileSlug`, `trackId`
+- `sessions.list`: `profileSlug`, `entityId`, `status`, `kind`, `limit`
+- `lifecycle.home`: no params
+- `lifecycle.moving`: `limit`
+- `documents.get`: `documentId`, `format`
+- `lens.page`: `since`
+- `sessions.get`: `id`
+- `playbook.process`: `playbookId`, `playbookIds`
+- `playbook.scorecard`: `playbookId`
+- `project.pillars`: `id`
+- `views.get`: `id`
+- `views.execute`: `id`, `limit`, `offset`
+- `profiles.get`: `identifier`, `fill`
+- `propertyDefs.list`: `profileId`
+- `lifecycle.get`: `profileSlug`
+- `graph.of`: `id`, `direction`, `type`, `limit`, `offset`
+- `automations.list`: `status`, `limit`, `offset`
+- `automations.runs`: `automationId`, `limit`
+- `playbooks.list`: `status`, `limit`, `cursor`
+- `surfaces.of`: `kind`, `id`
+- `connections.list`: no params
+- `capabilities.list`: `limit`
+- `playbooks.get`: `id`
+- `automations.get`: `id`
+- `automations.run`: `id`
+- `capabilities.get`: `id`
+- `space.health`: no params
+- `pod.forecasts`: no params
+
+<!-- generated:frame-read-ops:end -->
+
+The relations of a thing are a read too, never a copy baked into the page: `graph.of` answers an entity's relations (`id` required; `direction` `source`, `target` or `both`, the default; `type` one relation type; `limit` at most 100).
+
 #### Intent reads (a kind's pipeline, goal, needs-you, sessions)
 
 The same reads a kind's own page makes, so a frame can be that kind's dashboard. The host stamps the lens (the active space and project); a `workspaceId` / `projectId` you pass is ignored. `trackId` narrows to one goal.
@@ -324,6 +371,12 @@ The same reads a kind's own page makes, so a frame can be that kind's dashboard.
 | `attention.needsYou`   | `profileSlug`, `trackId`, `limit`                                                                                         | `{ signals: [{ id, kind, title, count, occurredAt, target }] }`                                                                                                                                                                                                                                                                                              |
 | `attention.count`      | `profileSlug`, `trackId`                                                                                                  | `{ needsYou, decisions, blocked, review, captures, truncated, … }`                                                                                                                                                                                                                                                                                           |
 | `sessions.list`        | `profileSlug` (its things) or `entityId` (one thing), `status`, `kind` (default `work`), `limit`                          | `[{ id, title, goal, status, currentStage, progress, startedAt, … }]`                                                                                                                                                                                                                                                                                        |
+
+**Several kinds or playbooks in one read** (frame contract 8): `flow.of` and `attention.needsYou` take `profileSlugs` instead of `profileSlug`, `playbook.process` takes `playbookIds` instead of `playbookId`: an array of at most 50 keys (never both forms at once). The answer is `{ items: [{ key, status: "ok", answer } | { key, status: "not_found" } | { key, status: "unavailable", code, error }] }`, one item per key in the order asked; a failed key never fails the others. One read counts once against the frame's budget (240 reads a minute per surface), so a map of many kinds stays far under it.
+
+**On a project** (the host names a project as its lens): `entities.list`, `views.list`, `flow.of`, `attention.needsYou`, `automations.list`, `automations.runs`, `playbooks.list`, `surfaces.of`, `connections.list`, `capabilities.list` and `space.health` read every space of the project you can read and answer `{ projectId, spaces: [{ workspaceId, name, status: "ok", answer } | { workspaceId, name, status: "unavailable", error }], omitted }`, each `answer` the op's own one-space answer (a batch answer for a batch read), `name` the space's name (null when it could not be named). `playbook.process` reads the playbook by id, in its own space. `window.synap.open("workspace", id)` opens one of those spaces.
+
+**A space's health** (frame contract 10): `space.health` (no params, one space: refused in no space) answers the findings `synap_diagnose` lists for the space, so a map judges a space the server's way instead of its own: `{ workspaceId, name, derivedAt, tiers: { error, warn, info }, ignoredTiers, checks: [{ id, status, reason, notes, findings: [{ key, tier, what, evidence: [{ kind, id, name, note }], evidenceTotal, fix, recent }], total }], ignored: [{ key, check, tier, what, reason }], ignoredTotal, shed }`. A check's `status` is `ok`, `findings`, `missing` (the space declares nothing for it), `cannot_tell` (capped or withheld: not "none") or `unavailable` (its read failed, `reason` says why); a failed read of the whole space is an error, never "no issues".
 
 ```js
 const board = await SynapWidget.query("lifecycle.board", {

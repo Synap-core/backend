@@ -21,12 +21,34 @@ import { useMemo } from "react";
 import { trpc } from "../../../../lib/trpc";
 
 /**
+ * The engine objects a frame draws on their own page (wave eb60e1fd): a
+ * playbook, an automation, or a run (`playbook_run`, `automation_run`, a
+ * `session`). The pod places each (`surfaces.context`), and the cell reads
+ * WHAT it draws from the anchor alone.
+ */
+export const ENGINE_FRAME_ANCHOR_KINDS = [
+  "playbook",
+  "automation",
+  "playbook_run",
+  "automation_run",
+  "session",
+] as const;
+export type EngineFrameAnchorKind = (typeof ENGINE_FRAME_ANCHOR_KINDS)[number];
+
+/**
  * The object a frame is anchored to. A space or a project is the anchor of a
  * frame that draws it whole (the space map on its console page): its
- * context names every space it spans (`workspaceIds`, frame contract 7).
+ * context names every space it spans (`workspaceIds`, frame contract 7). An
+ * engine object is the anchor of its page's cell.
  */
 export interface FrameAnchor {
-  kind: "entity" | "document" | "view" | "workspace" | "project";
+  kind:
+    | "entity"
+    | "document"
+    | "view"
+    | "workspace"
+    | "project"
+    | EngineFrameAnchorKind;
   id: string;
 }
 
@@ -44,7 +66,7 @@ export type FrameContextState =
  * (a space or a project), else an entity, else a view, else a document.
  */
 export function moduleFrameAnchor(identity: {
-  anchor?: ScopeFrameAnchor;
+  anchor?: FrameAnchor;
   entityId?: string;
   viewId?: string;
   documentId?: string;
@@ -57,13 +79,19 @@ export function moduleFrameAnchor(identity: {
 }
 
 /**
- * Whether a frame cannot run without its context: a frame that draws a space
- * or a project learns WHAT it draws only from it. A failed read is then a
- * failed draw (with Retry), never a frame that runs on nothing. Any other
- * frame still runs, and `context()` answers the error.
+ * Whether a frame cannot run without its context: a frame that draws a space,
+ * a project or an engine object learns WHAT it draws only from it. A failed
+ * read is then a failed draw (with Retry), never a frame that runs on
+ * nothing. Any other frame (an entity, a view, a document: each also named in
+ * its init) still runs, and `context()` answers the error.
  */
 export function contextRequired(anchor: FrameAnchor | null): boolean {
-  return anchor?.kind === "workspace" || anchor?.kind === "project";
+  if (!anchor) return false;
+  return (
+    anchor.kind === "workspace" ||
+    anchor.kind === "project" ||
+    (ENGINE_FRAME_ANCHOR_KINDS as readonly string[]).includes(anchor.kind)
+  );
 }
 
 /**
