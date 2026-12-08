@@ -167,6 +167,11 @@ describe("the automation write door keeps its starter rows", () => {
       `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'activator')`,
       [P3, id]
     );
+    expect(await joinRows(id)).toEqual({
+      [P1]: "starter",
+      [P2]: "starter",
+      [P3]: "activator",
+    });
 
     await caller().delete({ id });
 
