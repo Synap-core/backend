@@ -53701,6 +53701,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				spaces: {
 					kind: "library" | "producing";
 					label: string;
+					made?: {
+						as?: "helper" | undefined;
+						count: number;
+						label: string;
+						latestAt: string | null;
+						plural: string;
+						profileSlug: string;
+						windowDays: number;
+					}[] | undefined;
 					name: string;
 					produces: {
 						as?: "helper" | undefined;
