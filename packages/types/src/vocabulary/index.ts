@@ -3567,6 +3567,8 @@ export const OUTPUT_RETIRED_REASON_LABELS: Readonly<Record<string, string>> = {
   session_ended: "Job ended",
   /** A proposed decision a person wrote asked them with no agent behind it. */
   not_asked: "Not asked by anyone",
+  /** A playbook param's value arrived by another door, so its question is moot. */
+  param_supplied: "Value already given",
 };
 
 /** The human label for a retired reason; unknown values humanize, never leak. */

@@ -283,6 +283,7 @@ async function sessionRow(id: string) {
 let trackId: string;
 /** A fresh track for M2/M5 (M1/M3 file sessions at every stage of `trackId`). */
 let stageTrack: string;
+let stageSession: string;
 
 beforeAll(async () => {
   await h.client!.exec(
@@ -629,6 +630,26 @@ describe("M2 startStageSession + offer", () => {
     expect(
       row.expected_outputs.find((o) => o.kind === PARAM_SLOT_KIND)
     ).toMatchObject({ label: "Answer: Audience", owner: "human" });
+    stageSession = data.id as string;
+  });
+
+  it("the value answered ON THE GOAL retires that owed slot (decision a93a7086 Q4, finding 08c8dd19)", async () => {
+    const done = await setTrackParams({
+      trackId: stageTrack,
+      params: { audience: "founders" },
+      actor: human,
+    });
+    if (done.status === "proposed") throw new Error("unexpected proposal");
+    const slot = (await sessionRow(stageSession)).expected_outputs.find(
+      (o) => o.kind === PARAM_SLOT_KIND
+    );
+    expect(slot).toMatchObject({
+      paramName: "audience",
+      retiredReason: "param_supplied",
+    });
+    expect(typeof slot!.retiredAt).toBe("string");
+    // The session itself is still open work: only the question left.
+    expect((await sessionRow(stageSession)).status).not.toBe("closed");
   });
 
   it("is IDEMPOTENT: the open session filed at the stage comes back as `existing`", async () => {
