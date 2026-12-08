@@ -113,6 +113,12 @@ export interface ToolAuthMethodSource {
   gives?: unknown;
   /** Only a pod admin connects it (one key for the whole pod). */
   podWide?: unknown;
+  /**
+   * The method's own tool config (e.g. `{ providerConfigKey }` for Synap's
+   * App, `{ baseUrl, auth }` for a token), laid over the tool's `config` on
+   * the method's row at install.
+   */
+  config?: unknown;
 }
 
 /** A tool as this rule reads it. */
@@ -285,7 +291,10 @@ function verbToolNames(
  * And for the ways to connect: a tool declaring `methods[]` beside a
  * tool-level `credentialRef` / `authBinding` / `scopes` (which one runs?); an
  * empty `methods[]`; a method without a key, a label, a credentialRef or an
- * `acts`; two methods with one key; a `preference` naming an undeclared key;
+ * `acts`; a method keyed `default` (reserved for the implicit one); a
+ * `per_user` method that is `podWide` or acts as the `bot`; a method `config`
+ * that is not an object; two methods with one key; a `preference` naming an
+ * undeclared key;
  * a verb whose `methods` names a method its tool does not offer, or names
  * none, or whose tool cannot be told; a method no verb of its tool accepts.
  */
@@ -368,6 +377,11 @@ function toolMethodsProblems(
         path: `${at}.key`,
         message: `${mOwner}: key must be a lowercase word (letters, digits, "_"; e.g. "synap_app", "token"): verbs and preference name the method by it.`,
       });
+    else if (key === IMPLICIT_AUTH_METHOD_KEY)
+      out.push({
+        path: `${at}.key`,
+        message: `${mOwner}: the key "${IMPLICIT_AUTH_METHOD_KEY}" is reserved for the one method of a tool that declares no methods[]. Name the way to connect ("synap_app", "token").`,
+      });
     else if (seen.has(key))
       out.push({
         path: `${at}.key`,
@@ -399,6 +413,23 @@ function toolMethodsProblems(
       out.push({
         path: `${at}.podWide`,
         message: `${mOwner}: podWide must be true or false.`,
+      });
+    // per_user = each person's OWN key: it can be neither one key for the
+    // whole pod nor the capability's bot.
+    if (k.authBinding === "per_user" && k.podWide === true)
+      out.push({
+        path: `${at}.podWide`,
+        message: `${mOwner}: podWide (one key a pod admin connects for everyone) contradicts authBinding "per_user" (each person connects their own). Remove one.`,
+      });
+    if (k.authBinding === "per_user" && k.acts === "bot")
+      out.push({
+        path: `${at}.acts`,
+        message: `${mOwner}: acts "bot" contradicts authBinding "per_user": a person's own key acts as that person. Use acts "person", or remove authBinding.`,
+      });
+    if (k.config !== undefined && !isRecord(k.config))
+      out.push({
+        path: `${at}.config`,
+        message: `${mOwner}: config must be an object (the method's own tool config, laid over the tool's config).`,
       });
   });
   if (t.preference === undefined) return;
@@ -547,6 +578,8 @@ export interface ToolAuthMethod {
   acts: ToolAuthMethodActs | null;
   gives: string[];
   podWide: boolean;
+  /** The method's own config (laid over the tool's); null for the implicit method. */
+  config: Record<string, unknown> | null;
 }
 
 /**
@@ -580,6 +613,7 @@ export function toolAuthMethods(t: CapabilityAuthToolSource): ToolAuthMethod[] {
         : null,
       gives: isWordList(c.gives) ? c.gives : [],
       podWide: c.podWide === true,
+      config: !implicit && isRecord(c.config) ? c.config : null,
     };
   };
   if (t.methods === undefined) return [norm(t, IMPLICIT_AUTH_METHOD_KEY, true)];

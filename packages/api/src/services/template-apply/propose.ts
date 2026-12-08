@@ -403,7 +403,7 @@ export async function resolvePackageContents(
     }
   }
   if (definitions.size > 0) {
-    const { deriveConnection } =
+    const { deriveConnection, connectionRefOf, toolConnectRefs } =
       await import("../capabilities/capability-catalog.js");
     // No live connection state: what the capability REQUIRES, not whether
     // this person already connected it.
@@ -416,10 +416,13 @@ export async function resolvePackageContents(
     };
     for (const [key, def] of definitions) {
       const tools = Array.isArray(def.tools)
-        ? (def.tools as Array<{ credentialRef?: string | null }>)
+        ? (def.tools as Array<Parameters<typeof toolConnectRefs>[0] | null>)
         : [];
       const need = deriveConnection(
-        tools.map((t) => t?.credentialRef ?? null),
+        // Several ways to connect: judged by the one that can work.
+        tools.map((t) =>
+          t ? connectionRefOf(toolConnectRefs(t), none) : null
+        ),
         Array.isArray(def.vault) && def.vault.length > 0,
         none
       );

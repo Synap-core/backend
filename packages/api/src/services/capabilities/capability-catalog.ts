@@ -49,7 +49,12 @@ import {
   fetchCPCapabilityTemplateByKey,
 } from "./cp-template-client.js";
 import { READ_ONLY_BUILTIN_VERBS } from "./builtin-verbs.js";
-import { deriveCapabilityAuth } from "@synap-core/types/capability-manifest";
+import {
+  deriveCapabilityAuth,
+  parseCredentialRef,
+  toolAuthMethods,
+  type CapabilityAuthToolSource,
+} from "@synap-core/types/capability-manifest";
 import { approvalRefusesRun } from "@synap/capability-gate";
 
 // ── Contract (matched verbatim by the CLI being built in parallel) ────────────
@@ -551,6 +556,40 @@ export function deriveConnection(
   return { required: false, kind: null, state: "missing" };
 }
 
+/**
+ * The ONE credential ref a tool's connection is judged by, from its ways to
+ * connect (most preferred first; a plain tool has one). With several: the
+ * first one already connected (a live provider connection, or an existing
+ * `vault://` key); else the first that is a key rather than an OAuth provider
+ * (the install params carry a key, so a tool that can run on one never waits
+ * on a provider); else the preferred one. Read by the install precheck, the
+ * catalog card, the review page's setup and the template proposal, so "this
+ * needs a connection" is one rule everywhere (design 26e884d9).
+ */
+export function connectionRefOf(
+  refs: ReadonlyArray<string | null | undefined>,
+  conn: Pick<ConnState, "providerConn" | "vaultExists">
+): string | null {
+  const present = refs.filter((r): r is string => !!r);
+  if (present.length <= 1) return present[0] ?? null;
+  const connected = present.find((r) => {
+    const p = parseCredentialRef(r);
+    if (p?.scheme === "nango") return conn.providerConn.has(p.target);
+    if (p?.scheme === "vault") return conn.vaultExists.has(p.target);
+    return false;
+  });
+  if (connected) return connected;
+  const key = present.find((r) => parseCredentialRef(r)?.scheme !== "nango");
+  return key ?? present[0]!;
+}
+
+/** Every way to connect a definition tool, most preferred first (one for a plain tool). */
+export function toolConnectRefs(
+  t: CapabilityAuthToolSource
+): Array<string | null> {
+  return toolAuthMethods(t).map((m) => m.credentialRef);
+}
+
 // ── Status + next action (the state machine, §3 of the north star) ────────────
 
 function computeInstalledStatus(
@@ -887,8 +926,10 @@ export async function buildCapabilityCatalog(
     )
   );
 
-  // 3. Load member tool + skill rows (the parts the cards fold in).
-  const toolRows =
+  // 3. Load member tool + skill rows (the parts the cards fold in), and in the
+  //    same read the method rows of a member that has several ways to connect
+  //    (its credentials sit there, 0491; they are not members themselves).
+  const toolAndMethodRows =
     memberToolIds.length > 0
       ? await db
           .select({
@@ -899,10 +940,37 @@ export async function buildCapabilityCatalog(
             // The verb catalog is where `intent` is persisted (`skills` has no
             // such column) — without it the card verbs drop the routing axis.
             capabilities: tools.capabilities,
+            methodOf: tools.methodOf,
+            metadata: tools.metadata,
           })
           .from(tools)
-          .where(inArray(tools.id, memberToolIds))
+          .where(
+            or(
+              inArray(tools.id, memberToolIds),
+              inArray(tools.methodOf, memberToolIds)
+            )
+          )
       : [];
+  const memberToolIdSet = new Set(memberToolIds);
+  const toolRows = toolAndMethodRows.filter((t) => memberToolIdSet.has(t.id));
+  /** An anchor's ways to connect, most preferred first (`metadata.authMethod.rank`). */
+  const methodRefsByAnchor = new Map<string, string[]>();
+  {
+    const rankOf = (m: unknown) => {
+      const r = (m as { authMethod?: { rank?: unknown } } | null)?.authMethod
+        ?.rank;
+      return typeof r === "number" ? r : Number.MAX_SAFE_INTEGER;
+    };
+    const methodRows = toolAndMethodRows
+      .filter((t) => t.methodOf && !memberToolIdSet.has(t.id))
+      .sort((a, b) => rankOf(a.metadata) - rankOf(b.metadata));
+    for (const m of methodRows) {
+      if (!m.credentialRef) continue;
+      const list = methodRefsByAnchor.get(m.methodOf!) ?? [];
+      list.push(m.credentialRef);
+      methodRefsByAnchor.set(m.methodOf!, list);
+    }
+  }
   const skillRows =
     memberSkillIds.length > 0
       ? await db
@@ -931,7 +999,7 @@ export async function buildCapabilityCatalog(
   // 5. Connection snapshot — gather every real vault://<id> referenced by member
   //    tools so the secret-existence check is ONE query.
   const vaultSecretIds: string[] = [];
-  for (const t of toolRows) {
+  for (const t of toolAndMethodRows) {
     const m = t.credentialRef ? /^vault:\/\/(.+)$/.exec(t.credentialRef) : null;
     if (m) vaultSecretIds.push(m[1]);
   }
@@ -985,7 +1053,13 @@ export async function buildCapabilityCatalog(
       )
       .map((l) => toolById.get(l.fromId))
       .filter((t): t is NonNullable<typeof t> => !!t);
-    const myToolRefs = myTools.map((t) => t.credentialRef ?? null);
+    // An anchor (several ways to connect) is judged by its method rows.
+    const myToolRefs = myTools.map((t) => {
+      const methodRefs = methodRefsByAnchor.get(t.id);
+      return methodRefs
+        ? connectionRefOf(methodRefs, conn)
+        : (t.credentialRef ?? null);
+    });
     // The gate's own predicate on each tool row: one that is off refuses
     // every run that calls through it (see `toolsOff`).
     const toolsOff = myTools
@@ -1104,7 +1178,9 @@ export async function buildCapabilityCatalog(
     if (installedKeys.has(tpl.key)) continue;
 
     const def = tpl.def;
-    const toolRefs = (def.tools ?? []).map((t) => t.credentialRef ?? null);
+    const toolRefs = (def.tools ?? []).map((t) =>
+      connectionRefOf(toolConnectRefs(t), conn)
+    );
     const hasVaultRequirement = (def.vault?.length ?? 0) > 0;
     const connection = deriveConnection(toolRefs, hasVaultRequirement, conn);
 

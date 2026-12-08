@@ -9,6 +9,10 @@
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
+import {
+  toolMethodRowSpecSchema,
+  writeToolMethodRows,
+} from "../services/capabilities/tool-methods.js";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
@@ -174,6 +178,14 @@ export const toolsRouter = router({
          * `authBinding`). Omitted = "static", the column default.
          */
         authBinding: toolAuthBindingSchema.optional(),
+        /**
+         * Several ways to connect (a capability tool's `methods[]`, design
+         * 26e884d9): this row becomes the ANCHOR (no credential of its own)
+         * and one row per method is written beside it, in the same
+         * transaction or, when proposed, at the approval
+         * (`services/capabilities/tool-methods.ts`).
+         */
+        methods: z.array(toolMethodRowSpecSchema).min(1).optional(),
         executor: z.enum(EXECUTORS).default("is-agent"),
         config: z.record(z.string(), z.unknown()).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
@@ -187,6 +199,12 @@ export const toolsRouter = router({
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       refuseFormRow(input.metadata);
+      if (input.methods && (input.credentialRef || input.authBinding))
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A tool with methods holds no credential of its own: each method carries its credentialRef and authBinding. Remove credentialRef and authBinding, or remove methods.",
+        });
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: input.agentUserId,
@@ -212,6 +230,7 @@ export const toolsRouter = router({
           config: input.config ?? {},
           metadata: input.metadata ?? {},
           workspaceId: input.workspaceId ?? null,
+          ...(input.methods ? { methods: input.methods } : {}),
         },
       });
       if ("denied" in perm && perm.denied)
@@ -224,23 +243,36 @@ export const toolsRouter = router({
         };
 
       const owner = await ownerAndActor(db, userId, input.agentUserId);
-      const [tool] = await db
-        .insert(tools)
-        .values({
-          workspaceId: input.workspaceId ?? null,
-          createdBy: owner.ownerId,
-          agentUserId: owner.agentUserId,
-          name: input.name,
-          description: input.description,
-          kind: input.kind,
-          inputSchema: input.inputSchema ?? {},
-          credentialRef: input.credentialRef,
-          ...(input.authBinding ? { authBinding: input.authBinding } : {}),
-          executor: input.executor,
-          config: input.config ?? {},
-          metadata: input.metadata ?? {},
-        })
-        .returning();
+      // With methods the anchor and its method rows land together (one
+      // transaction); a plain tool is the one insert it always was.
+      const methods = input.methods;
+      const insertTool = async (database: typeof db) => {
+        const [row] = await database
+          .insert(tools)
+          .values({
+            workspaceId: input.workspaceId ?? null,
+            createdBy: owner.ownerId,
+            agentUserId: owner.agentUserId,
+            name: input.name,
+            description: input.description,
+            kind: input.kind,
+            inputSchema: input.inputSchema ?? {},
+            credentialRef: input.credentialRef,
+            ...(input.authBinding ? { authBinding: input.authBinding } : {}),
+            executor: input.executor,
+            config: input.config ?? {},
+            metadata: input.metadata ?? {},
+          })
+          .returning();
+        return row!;
+      };
+      const tool = methods
+        ? await db.transaction(async (tx) => {
+            const row = await insertTool(tx as unknown as typeof db);
+            await writeToolMethodRows(tx, row, methods);
+            return row;
+          })
+        : await insertTool(db);
       emitSideEffects({
         subjectType: "tool",
         action: "create",

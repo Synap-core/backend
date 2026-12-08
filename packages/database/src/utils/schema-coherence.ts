@@ -902,6 +902,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "last_session_id",
     addedBy: "0484_access_refusal_session.sql",
   },
+  // Several ways to connect (0491): the capability installer writes a method
+  // row per way to connect, tied to its anchor tool; a missing column fails
+  // every install of a capability that declares methods[].
+  {
+    table: "tools",
+    column: "method_of",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "tools",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "secrets",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {

@@ -138,6 +138,17 @@ export const ToolDefSchema = z.object({
   authBinding: z.enum(TOOL_AUTH_BINDINGS).optional(),
   /** What the login will be allowed to do (shown to the person; not enforced). */
   scopes: z.array(z.string().min(1)).optional(),
+  /**
+   * Several ways to connect (design 26e884d9): each method carries its own
+   * `credentialRef` / `authBinding` / `scopes`, plus `key`, `label`, `acts`,
+   * `gives`, `podWide` and `config`. Shape-checked by the installer
+   * (`capabilityAuthProblems`), which names every problem at once — a Zod
+   * shape here would report only the first. Without this slot zod stripped
+   * it and a methods[] tool installed with no credential at all.
+   */
+  methods: z.array(z.record(z.string(), z.unknown())).optional(),
+  /** Method keys, most preferred first. Checked by the installer, like `methods`. */
+  preference: z.array(z.string()).optional(),
   executor: z.enum(["is-agent", "external-agent", "hybrid"]).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   // Descriptive behavioral config stored in tool.metadata (the applier passes
@@ -190,6 +201,11 @@ export const SkillDefSchema = z.object({
   executionMode: z.enum(["sync", "async", "box"]).optional(),
   timeoutSeconds: z.number().min(1).max(300).optional(),
   requires: z.array(z.string()).optional(),
+  /**
+   * The method keys of its tool that can serve this verb (absent: every
+   * method). Checked by the installer (`capabilityAuthProblems`).
+   */
+  methods: z.array(z.string()).optional(),
 });
 
 // A PLAYBOOK template the definition seeds — the ONE playbook definition
