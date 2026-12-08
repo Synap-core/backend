@@ -65,6 +65,7 @@ import {
 } from "@synap-core/types/presentation";
 import { emitHubRealtimeEvent } from "../../utils/domain-event-bridge.js";
 import type { ImageFetchResult } from "./fetch-image.js";
+import { COPY_IMAGE_MAX_BYTES } from "@synap-core/types/capability-media";
 import { acquireMediaBytes, type AcquireDeps } from "./acquire-media-bytes.js";
 import { filenameFor, MEDIA_COPY_UPLOAD_KIND } from "./media-copy-documents.js";
 import { liveDocumentIds } from "./live-documents.js";
@@ -238,6 +239,8 @@ export async function runEntityMediaCopy(
             }
           : { url: sourceUrl, kind: "image" },
         kinds: ["image"],
+        // A cover image may be 25 MB (founder, 8 Dec 2026), not the 10 MB default.
+        bufferedMaxBytes: COPY_IMAGE_MAX_BYTES,
         // Entity content, read as written (http too): every hop is still
         // refused off public addresses.
         httpsOnly: false,

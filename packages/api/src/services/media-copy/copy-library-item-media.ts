@@ -59,6 +59,7 @@ import {
   readLibraryItemMedia,
   type LibraryItemMedia,
 } from "@synap-core/types/imports";
+import { COPY_IMAGE_MAX_BYTES } from "@synap-core/types/capability-media";
 import { acquireMediaBytes, type AcquireDeps } from "./acquire-media-bytes.js";
 import { libraryMediaVideoMaxBytes } from "./fetch-video.js";
 import { copyFailureReason } from "./media-plan.js";
@@ -290,6 +291,9 @@ async function copyOne(
       httpsOnly: false,
       // The operator's video cap narrows THE per-type ceiling, never widens it.
       ...(m.kind === "video" ? { maxBytes: libraryMediaVideoMaxBytes() } : {}),
+      // An image may be 25 MB (founder, 8 Dec 2026); a video is streamed under
+      // the table's ceiling and keeps the buffered default for its fallback.
+      ...(m.kind === "image" ? { bufferedMaxBytes: COPY_IMAGE_MAX_BYTES } : {}),
       as: {
         kind: "copy",
         reuse: true,
