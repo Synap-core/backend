@@ -26,6 +26,7 @@ import {
   capabilityGetAnswer,
   playbookGetAnswer,
   capabilitiesListAnswer,
+  dataKindsAnswer,
   dataMapAnswer,
   DATA_MAP_MAX_NODES,
   CELL_BRIDGE_BATCH_MAX,
@@ -704,6 +705,21 @@ export async function runFrameReadOp(
     case "engine.map": {
       const { readEngineMap } = await import("./frame-maps.js");
       return readEngineMap(ctx, workspaceId);
+    }
+    // What the pod holds BY KIND (frame contract 18): the System Map's
+    // overview, the aggregate Library's map reads, in the same lens as
+    // `data.map` (with no space, the viewer's whole floor), folded by
+    // `dataKindsAnswer`: each kind's count and the links between kinds.
+    case "data.kinds": {
+      const { graphRouter } = await import("../../routers/graph.js");
+      return dataKindsAnswer(
+        await graphRouter.createCaller(ctx).getSystemMapOverview(
+          defined({
+            workspaceId: ws,
+            allData: ws ? undefined : true,
+          })
+        )
+      );
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

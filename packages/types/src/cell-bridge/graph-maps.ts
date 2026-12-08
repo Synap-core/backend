@@ -37,7 +37,7 @@ export const KINDS_MAP_MAX_LINKS = 1000;
 /** The most things a `data.map` answer carries (the server's own cap). */
 export const DATA_MAP_MAX_NODES = 250;
 /** The most of each machinery type an `engine.map` answer carries. */
-export const ENGINE_MAP_MAX_PER_TYPE = 100;
+export const ENGINE_MAP_MAX_PER_TYPE = 300;
 /** The most tools an `engine.map` answer carries. */
 export const ENGINE_MAP_MAX_TOOLS = 200;
 /** The most edges an `engine.map` answer carries. */
@@ -273,11 +273,20 @@ export function dataMapAnswer(answer: unknown): DataMapAnswer {
 export type EngineMapNodeType = "playbook" | "automation" | "tool";
 
 export interface EngineMapNode {
+  /**
+   * A row's id; a tool an automation's flow calls by name (a `capability`,
+   * `skill` or `tool` step) is `step:<step type>:<its verb, skill or tool>`,
+   * one node however many automations call it.
+   */
   id: string;
   type: EngineMapNodeType;
   name: string;
   status: string | null;
-  /** A tool's kind (`mcp`, `api`, `capability`...); null for the others. */
+  /**
+   * A tool's kind: a tool row's (`mcp`, `api`...), `capability` for a granted
+   * capability, or the flow step's type (`capability`, `skill`, `tool`) for a
+   * tool an automation calls; null for the others.
+   */
   subtype: string | null;
   workspaceId: string | null;
 }
@@ -286,8 +295,39 @@ export interface EngineMapEdge {
   id: string;
   source: string;
   target: string;
-  /** `runs`: an automation starts the playbook; `grants`: the playbook may use the tool. */
-  relation: "runs" | "grants";
+  /**
+   * `runs`: an automation starts the playbook; `grants`: the playbook may use
+   * the tool; `uses`: an automation's flow calls the tool (a step).
+   */
+  relation: "runs" | "grants" | "uses";
+}
+
+/** The flow step types that call a tool by name, and the data key(s) naming it. */
+const TOOL_STEP_KEYS: Record<string, readonly string[]> = {
+  capability: ["verbId"],
+  skill: ["skillName", "skillId"],
+  tool: ["toolName", "toolId"],
+};
+
+/** A flow step that calls a tool: its node id and the name a person reads; null for any other step. */
+function toolStepOf(
+  step: Record<string, unknown>
+): { id: string; name: string; subtype: string } | null {
+  const type = typeof step.type === "string" ? step.type : "";
+  const keys = TOOL_STEP_KEYS[type];
+  if (!keys) return null;
+  const data = recordOf(step.data);
+  for (const key of keys) {
+    const ref = textOrNull(data[key], 200);
+    if (!ref) continue;
+    // A skill or tool named only by its id reads by the step's label.
+    const name =
+      key === "skillId" || key === "toolId"
+        ? (textOrNull(data.label, 200) ?? ref)
+        : ref;
+    return { id: `step:${type}:${ref}`, name, subtype: type };
+  }
+  return null;
 }
 
 export interface EngineMapAnswer {
@@ -389,6 +429,29 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
         workspaceId: textOrNull(c.workspaceId, 64),
       })),
   ];
+  // The tools the automations' flows call by name (a `capability`, `skill`
+  // or `tool` step): one node per tool, after the granted ones.
+  const toolSteps = new Map<
+    string,
+    { id: string; name: string; subtype: string }
+  >();
+  const stepsOf = (a: Record<string, unknown>) => {
+    const flowNodes = recordOf(a.flowDefinition).nodes;
+    return Array.isArray(flowNodes) ? flowNodes.map(recordOf) : [];
+  };
+  for (const a of automations) {
+    for (const step of stepsOf(a)) {
+      const t = toolStepOf(step);
+      if (t && !toolSteps.has(t.id)) toolSteps.set(t.id, t);
+    }
+  }
+  tools.push(
+    ...[...toolSteps.values()].map((t) => ({
+      ...t,
+      status: null,
+      workspaceId: null,
+    }))
+  );
   for (const t of tools.slice(0, ENGINE_MAP_MAX_TOOLS)) {
     add({ ...t, type: "tool" });
   }
@@ -408,12 +471,13 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     edges.push({ id, source, target, relation });
   };
   for (const a of automations) {
-    const flowNodes = recordOf(a.flowDefinition).nodes;
-    if (Array.isArray(flowNodes)) {
-      for (const n of flowNodes.map(recordOf)) {
-        if (n.type !== "playbook_run") continue;
+    for (const n of stepsOf(a)) {
+      if (n.type === "playbook_run") {
         edge(a.id, recordOf(n.data).playbookId, "runs");
+        continue;
       }
+      const t = toolStepOf(n);
+      if (t) edge(a.id, t.id, "uses");
     }
     // Already-folded rows (`automationsListAnswer`) carry the same steps.
     if (Array.isArray(a.runsPlaybooks)) {
@@ -436,5 +500,93 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       tools.length > ENGINE_MAP_MAX_TOOLS ||
       edges.length > ENGINE_MAP_MAX_EDGES ||
       recordOf(parts.playbooks).nextCursor != null,
+  };
+}
+
+// ── data.kinds ──────────────────────────────────────────────────────────────
+
+/** The most kinds a `data.kinds` answer carries. */
+export const DATA_KINDS_MAX_KINDS = 300;
+/** The most kind-to-kind links a `data.kinds` answer carries. */
+export const DATA_KINDS_MAX_LINKS = 1000;
+
+export interface DataKindsKind {
+  /** The kind's slug. */
+  kind: string;
+  /** How many things of it the viewer reads. */
+  count: number;
+}
+
+export interface DataKindsLink {
+  id: string;
+  /** Kind slugs, both in `kinds`. */
+  source: string;
+  target: string;
+  /** The relation type, or the property slug of a structural link. */
+  relation: string;
+  /** `relation`: links a person or agent made; `property`: fields that name the other thing. */
+  via: "relation" | "property";
+  /** How many links of this relation join a thing of `source` to a thing of `target`. */
+  count: number;
+}
+
+export interface DataKindsAnswer {
+  /** The kinds that hold things, most things first. */
+  kinds: DataKindsKind[];
+  /** How the things of two kinds link, most links first. */
+  links: DataKindsLink[];
+  /** How many things the viewer reads in all. */
+  total: number;
+  /** True when a cap dropped kinds or links. */
+  cut: boolean;
+}
+
+/**
+ * The `data.kinds` answer: what the pod holds, by kind. The System Map's
+ * overview (`graph.getSystemMapOverview`, already folded over the things the
+ * viewer reads): each kind with its count, and each relation type (or
+ * property) that joins things of two kinds, with how many links. A link to a
+ * kind not kept is dropped; a part that is not a list was not read: throws.
+ */
+export function dataKindsAnswer(answer: unknown): DataKindsAnswer {
+  const read = recordOf(answer);
+  const clusters = listOf(read.kindClusters, "The kinds")
+    .map(recordOf)
+    .filter((c) => typeof c.kind === "string" && c.kind.length > 0)
+    .map((c) => ({
+      kind: String(c.kind).slice(0, 100),
+      count: countOrNull(c.count) ?? 0,
+    }))
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
+  const bundles = listOf(read.relationBundles, "The links between kinds");
+  const kinds = clusters.slice(0, DATA_KINDS_MAX_KINDS);
+  const kept = new Set(kinds.map((k) => k.kind));
+  const links: DataKindsLink[] = [];
+  for (const b of bundles.map(recordOf)) {
+    const source = textOrNull(b.sourceKind, 100);
+    const target = textOrNull(b.targetKind, 100);
+    if (!source || !target || !kept.has(source) || !kept.has(target)) continue;
+    const via = b.edgeClass === "structural" ? "property" : "relation";
+    const relation = textOrNull(b.type, 100) ?? "related";
+    links.push({
+      id: `${via === "property" ? "p" : "r"}:${source}:${target}:${relation}`,
+      source,
+      target,
+      relation,
+      via,
+      count: countOrNull(b.count) ?? 0,
+    });
+  }
+  links.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+  const totals = recordOf(read.totals);
+  return {
+    kinds,
+    links: links.slice(0, DATA_KINDS_MAX_LINKS),
+    total:
+      countOrNull(totals.entities) ??
+      clusters.reduce((sum, k) => sum + k.count, 0),
+    cut:
+      clusters.length > DATA_KINDS_MAX_KINDS ||
+      links.length > DATA_KINDS_MAX_LINKS,
   };
 }

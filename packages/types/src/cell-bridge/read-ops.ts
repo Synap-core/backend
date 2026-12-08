@@ -151,6 +151,11 @@ export const CELL_BRIDGE_READ_OPS = {
   "kinds.map": [],
   "data.map": ["kind", "limit", "offset"],
   "engine.map": [],
+  // What the pod holds, BY KIND (frame contract 18): each kind's count and
+  // how the things of two kinds link, with how many links
+  // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
+  // host's space when it names one, else the viewer's whole floor.
+  "data.kinds": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;

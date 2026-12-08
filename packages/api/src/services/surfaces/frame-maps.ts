@@ -1,8 +1,9 @@
 /**
  * The pod's MAPS as a frame reads them (frame contract 17, graph
  * consolidation step 7): `kinds.map` and `engine.map`, each composed from the
- * procedures its rows already come from, called with the VIEWER's own
- * context (`runFrameReadOp` hands it in with the door's lens). The answer is
+ * procedures (or, for the engine's lists, the floors) its rows already come
+ * from, with the VIEWER's own context (`runFrameReadOp` hands it in with the
+ * door's lens). The answer is
  * folded by its allowlist in `@synap-core/types/cell-bridge` (`graph-maps.ts`).
  *
  * Reads that do not wait on each other run together; a read that waits on
@@ -13,11 +14,24 @@
  * the fold, its edge with it.
  */
 
-import { and, eq, getDb, inArray } from "@synap/database";
 import {
+  and,
+  asc,
+  desc,
+  drizzleSql,
+  eq,
+  getDb,
+  inArray,
+  isNull,
+  or,
+  usableInSpaceWhere,
+} from "@synap/database";
+import {
+  automations,
   capabilities,
   links,
   playbookAutomations,
+  playbooks,
   profileRelations,
   tools,
 } from "@synap/database/schema";
@@ -95,8 +109,11 @@ export async function readKindsMap(
 }
 
 /**
- * `engine.map`: the playbooks (`playbooks.listAllPage`) and automations
- * (`automations.list`) the viewer reads, together; then, bounded by the
+ * `engine.map`: the playbooks and automations the viewer reads (the floor
+ * of `playbooks.listAllPage` and `automations.list`, read lean: a list
+ * door's whole rows, goals and schedules are not needed), together, each up
+ * to `ENGINE_MAP_MAX_PER_TYPE`; an automation's tools are the steps its flow
+ * calls (`engineMapAnswer`); then, bounded by the
  * playbooks read, their `playbook_automations` rows and their `grants`
  * edges (through the `links` visibility rule), together; then the granted
  * tools and capabilities the viewer reads, together.
@@ -106,22 +123,83 @@ export async function readEngineMap(
   workspaceId: string | null
 ): Promise<EngineMapAnswer> {
   const userId = viewer(ctx);
-  const [{ playbooksRouter }, { automationsRouter }] = await Promise.all([
-    import("../../routers/playbooks.js"),
-    import("../../routers/automations.js"),
-  ]);
-  const ws = workspaceId ?? undefined;
-  const [playbooks, automations] = await Promise.all([
-    playbooksRouter
-      .createCaller(ctx)
-      .listAllPage({ workspaceId: ws, limit: ENGINE_MAP_MAX_PER_TYPE }),
-    automationsRouter
-      .createCaller(ctx)
-      .list({ workspaceId: ws, limit: ENGINE_MAP_MAX_PER_TYPE }),
-  ]);
-  const playbookIds = playbooks.playbooks.map((p) => p.id);
   const db = await getDb();
   const access = scopedDb(AccessContext.from(ctx));
+  // The playbooks and automations the viewer reads, with the floor and the
+  // narrow-only space filter of `playbooks.listAllPage` and
+  // `automations.list` (pod-wide rows stay in a space), projected to what
+  // the map draws: no stage, trigger setting or flow payload is read but an
+  // automation's steps that name a playbook or a tool, each projected to
+  // its type and the keys naming what it calls. One past the cap, so the
+  // fold can say the map was cut.
+  const flowSteps = drizzleSql<unknown>`(
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'type', step->>'type',
+      'data', jsonb_build_object(
+        'playbookId', step->'data'->>'playbookId',
+        'verbId', step->'data'->>'verbId',
+        'skillId', step->'data'->>'skillId',
+        'skillName', step->'data'->>'skillName',
+        'toolId', step->'data'->>'toolId',
+        'toolName', step->'data'->>'toolName',
+        'label', step->'data'->>'label'
+      )
+    )), '[]'::jsonb)
+    from jsonb_array_elements(
+      case when jsonb_typeof(${automations.flowDefinition}->'nodes') = 'array'
+        then ${automations.flowDefinition}->'nodes' else '[]'::jsonb end
+    ) as step
+    where step->>'type' in ('playbook_run', 'capability', 'skill', 'tool')
+  )`;
+  const [playbookRows, automationRows] = await Promise.all([
+    db
+      .select({
+        id: playbooks.id,
+        name: playbooks.name,
+        status: playbooks.status,
+        workspaceId: playbooks.workspaceId,
+        flowAutomationId: playbooks.flowAutomationId,
+      })
+      .from(playbooks)
+      .where(
+        and(
+          access.predicate(playbooks),
+          workspaceId
+            ? usableInSpaceWhere(playbooks.workspaceId, workspaceId, {
+                type: "playbook",
+                id: playbooks.id,
+              })
+            : undefined
+        )
+      )
+      .orderBy(desc(playbooks.createdAt), asc(playbooks.id))
+      .limit(ENGINE_MAP_MAX_PER_TYPE + 1),
+    db
+      .select({
+        id: automations.id,
+        name: automations.name,
+        status: automations.status,
+        workspaceId: automations.workspaceId,
+        steps: flowSteps,
+      })
+      .from(automations)
+      .where(
+        and(
+          access.predicate(automations),
+          workspaceId
+            ? or(
+                isNull(automations.workspaceId),
+                eq(automations.workspaceId, workspaceId)
+              )
+            : undefined
+        )
+      )
+      .orderBy(desc(automations.updatedAt), asc(automations.id))
+      .limit(ENGINE_MAP_MAX_PER_TYPE + 1),
+  ]);
+  const playbookIds = playbookRows
+    .slice(0, ENGINE_MAP_MAX_PER_TYPE)
+    .map((p) => p.id);
   const [joins, grants] =
     playbookIds.length === 0
       ? [[], []]
@@ -189,8 +267,11 @@ export async function readEngineMap(
           ),
   ]);
   return engineMapAnswer({
-    playbooks,
-    automations,
+    playbooks: { playbooks: playbookRows, nextCursor: null },
+    automations: automationRows.map(({ steps, ...a }) => ({
+      ...a,
+      flowDefinition: { nodes: Array.isArray(steps) ? steps : [] },
+    })),
     joins,
     grants,
     tools: toolRows,

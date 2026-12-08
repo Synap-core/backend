@@ -80,5 +80,8 @@
  *  17  the pod's maps: `kinds.map`, `data.map` (`kind`, `limit`, `offset`)
  *      and `engine.map`, lean networks a graph cell draws (`graph-maps.ts`:
  *      `kindsMapAnswer`, `dataMapAnswer`, `engineMapAnswer`)
+ *  18  what the pod holds by kind: `data.kinds` (each kind's count and how
+ *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
+ *      draws the tools an automation's flow calls (`uses` edges)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 17;
+export const CELL_BRIDGE_CONTRACT_VERSION = 18;

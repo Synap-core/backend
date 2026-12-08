@@ -7569,6 +7569,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "connections.list": readonly [
 	];
+	readonly "data.kinds": readonly [
+	];
 	readonly "data.map": readonly [
 		"kind",
 		"limit",
