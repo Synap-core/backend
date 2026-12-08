@@ -58,7 +58,6 @@ import {
   ChevronRight,
   FileUp,
   TriangleAlert,
-  MessageSquare,
   Plug,
   StickyNote,
   Undo2,
@@ -148,6 +147,7 @@ import { SecretFacts, SecretProvide } from "./secret-provide";
 import { SecretHandedOver } from "./secret-handed-over";
 import { RefuseSheet, RefuseTrigger } from "../../../_lib/request/refuse-sheet";
 import {
+  DECISION_VERB,
   DecisionBarSlot,
   DecisionFooter,
   InDecisionBar,
@@ -193,7 +193,11 @@ export interface AskAnswerProps {
    * own receipt): skip the success toast. Refusals still toast. Default off.
    */
   quietReceipt?: boolean;
-  /** Draw "Message the agent". Off where the card sits inside a document. Default on. */
+  /**
+   * Draw the door to the asker's conversation ("Open the conversation", under
+   * More about this request). Off where the card sits inside a document.
+   * Default on.
+   */
   showTalk?: boolean;
   /**
    * The request's story (Review's detail): the ask is drawn inside it, its
@@ -396,6 +400,13 @@ export function AskAnswer({
     )
     .find((exit) => exit.isDesktopLink);
 
+  // A choose drawn as ONE recommendation draws "Not now…" on its lead's own
+  // row (founder, 8 Dec 2026), in every host: the decision bar keeps no verb
+  // of its own for it.
+  const leadsWithRecommendation =
+    view.control.mode === "choose" &&
+    view.control.presentation === "recommendation" &&
+    view.control.options.some((o) => o.key === view.control.initialKey);
   // "Refuse…", the same trigger on every mode, beside the control's verb.
   const refuseTrigger = (
     <RefuseTrigger
@@ -415,7 +426,11 @@ export function AskAnswer({
       onPress={() => setRefusing(true)}
     />
   );
-  /** What refusing does, one sentence (the shared card's). */
+  /**
+   * What refusing does, one sentence (the shared card's). Said in the Refuse
+   * sheet, where the person decides to refuse, never as a standing line on
+   * the card (founder, 8 Dec 2026).
+   */
   const consequence =
     staleness !== "gone" && !handedOver ? view.refuse.consequence : null;
   const handedOverBlock = handedOver ? (
@@ -424,17 +439,14 @@ export function AskAnswer({
       onDone={() => onSettled("answered")}
     />
   ) : null;
+  // The head: the question, who asked and how old it is right under it, then
+  // the why, unlabelled and clamped to two lines (founder, 8 Dec 2026).
   const headBlock = (
     <div className="flex flex-col gap-2">
       {showHeading && (
         <h3 className="line-clamp-2 text-balance font-heading text-[17px] font-medium leading-snug text-foreground">
           {view.heading}
         </h3>
-      )}
-      {showContext && view.context && (
-        <Section label={ASK_COPY.whyHeading}>
-          <AskContext context={view.context} />
-        </Section>
       )}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-foreground/80">
         {view.asker && !story && (
@@ -451,6 +463,9 @@ export function AskAnswer({
         </span>
         <span className="sr-only">{view.ageFate.spoken}</span>
       </p>
+      {showContext && view.context && (
+        <AskContext context={view.context} clamp />
+      )}
       {view.claimedDone && (
         <p className="text-[13px] text-foreground/80">
           {rt("ask.claimedDone")}
@@ -533,6 +548,7 @@ export function AskAnswer({
               pending={
                 answer.isPending && answer.variables?.value?.type === "declined"
               }
+              consequence={consequence}
               onRefuse={(reason) => {
                 const built = answerCall(seen, { type: "declined", reason });
                 if (!built.ok) {
@@ -573,7 +589,14 @@ export function AskAnswer({
               }
               // In the story, Refuse is the decision bar's (a secret's Give
               // joins it there, `InDecisionBar`); alone, it sits by the verb.
-              refuse={story && !isSecret ? undefined : refuseTrigger}
+              // A recommendation keeps "Not now…" on its lead's row in both.
+              refuse={
+                story && !isSecret && !leadsWithRecommendation
+                  ? undefined
+                  : refuseTrigger
+              }
+              // Review's detail holds one request: its answer takes focus.
+              focusLead={!!story}
               onAnswer={(draft) => {
                 const built = answerCall(seen, draft);
                 if (!built.ok) {
@@ -630,40 +653,39 @@ export function AskAnswer({
       )}
     </>
   );
-  const talkBlock = !showTalk ? null : (
-    <div className="flex flex-col gap-2">
-      {asked && (
-        <>
-          <p className="text-[13px] text-foreground/80">
-            {rt("ask.messageSent")}
-          </p>
-          <ExitLink exit={roomExit} label={rt("ask.openConversation")} />
-        </>
-      )}
-      <MessageAgent
-        busy={busy}
-        sending={askAbout.isPending}
-        gone={staleness === "gone"}
-        onSend={(text) => {
-          setFailure(null);
-          askAbout.mutate({ ...slotCall(seen), note: text });
-        }}
-        sent={askAbout.isSuccess ? askAbout.submittedAt : 0}
-      />
+  // The asker's conversation is its session's room: talking it through
+  // happens there (founder, 8 Dec 2026: no "Message the AI" on the card).
+  // Its door sits under More; once "Ask what for" has gone there, a receipt
+  // says so in plain view, with the door.
+  const conversationDoor = showTalk ? (
+    <div data-ask-conversation="">
+      <ExitLink exit={roomExit} label={rt("ask.openConversation")} />
     </div>
-  );
+  ) : null;
+  const askedReceipt = asked ? (
+    <div role="status" className="flex flex-col gap-1">
+      <p className="text-[13px] text-foreground/80">{rt("ask.messageSent")}</p>
+      <ExitLink exit={roomExit} label={rt("ask.openConversation")} />
+    </div>
+  ) : null;
 
   if (story) {
     // The ask as ONE story (option B), in the frame a proposal uses too: who
     // asked and for what in the head (with the ask's age and what silence
     // does), the question's answer in Now, what it unblocks in Next, the
     // decision bar as the story's footer; what the agent looked at, what it
-    // declared for a secret and talking it through behind Show.
+    // declared for a secret and the conversation behind More.
     // The bar's verbs: Refuse, beside the control's own verb when it has
     // state to keep (a secret's Give lands here through `InDecisionBar`).
-    // Nothing while the Refuse sheet is open or nothing is left to decide.
+    // Nothing while the Refuse sheet is open or nothing is left to decide,
+    // and nothing for a recommendation, whose "Not now…" sits on its lead's
+    // row: then the bar is not drawn at all.
     const barVerbs =
-      !refusing && !isSecret && !handedOverBlock && staleness !== "gone"
+      !refusing &&
+      !isSecret &&
+      !leadsWithRecommendation &&
+      !handedOverBlock &&
+      staleness !== "gone"
         ? refuseTrigger
         : null;
     return (
@@ -692,12 +714,13 @@ export function AskAnswer({
               />
             }
             footer={
-              <DecisionFooter
-                verbs={barVerbs}
-                verbsSlot={setBarSlot}
-                consequence={refusing ? null : consequence}
-                className={`sticky ${barClassName}`}
-              />
+              barVerbs || isSecret ? (
+                <DecisionFooter
+                  verbs={barVerbs}
+                  verbsSlot={setBarSlot}
+                  className={`sticky ${barClassName}`}
+                />
+              ) : undefined
             }
             depth={
               <StoryDepth>
@@ -705,16 +728,14 @@ export function AskAnswer({
                 {secretSheet && (
                   <SecretFacts sheet={secretSheet} sessionId={seen.sessionId} />
                 )}
-                {talkBlock}
+                {conversationDoor}
               </StoryDepth>
             }
           >
-            {(showContext || view.claimedDone) && (
+            {((showContext && view.context) || view.claimedDone) && (
               <div className="flex flex-col gap-2">
                 {showContext && view.context && (
-                  <Section label={ASK_COPY.whyHeading}>
-                    <AskContext context={view.context} />
-                  </Section>
+                  <AskContext context={view.context} clamp />
                 )}
                 {view.claimedDone && (
                   <p className="text-[13px] text-foreground/80">
@@ -724,26 +745,26 @@ export function AskAnswer({
               </div>
             )}
             {handedOverBlock ?? decisionBlock}
+            {askedReceipt}
           </RequestStoryView>
         </div>
       </DecisionBarSlot.Provider>
     );
   }
 
+  // Alone (a session's Needs you, a document): the head, the decision, then
+  // ONE fold for depth, as in Review's story (`StoryDepth`).
+  const hasDepth = view.lookedAt.length > 0 || conversationDoor !== null;
   return (
-    <div className="flex flex-col gap-5 pb-4">
+    <div className="flex flex-col gap-4 pb-4">
       {headBlock}
-      {lookedAtBlock}
       {handedOverBlock ?? decisionBlock}
-      {consequence && !refusing && (
-        <p data-review-refusing="" className="text-[13px] text-foreground/80">
-          {consequence}
-        </p>
-      )}
-      {talkBlock && (
-        <div className="border-t border-foreground/[0.06] pt-4">
-          {talkBlock}
-        </div>
+      {askedReceipt}
+      {hasDepth && (
+        <StoryDepth>
+          {lookedAtBlock}
+          {conversationDoor}
+        </StoryDepth>
       )}
     </div>
   );
@@ -925,12 +946,14 @@ function LookedAtChip({ item }: { item: LookedAtItem }) {
 
 /**
  * The control for the ask's mode, with "Refuse…" in the row under its verb
- * (a secret draws it beside Give itself).
+ * (a secret draws it beside Give itself, a recommendation beside its lead).
  */
 function Controls(props: ControlsProps) {
   const own = <ControlFor {...props} />;
   const inline =
-    props.control.mode === "provide" && props.control.kind === "secret";
+    (props.control.mode === "provide" && props.control.kind === "secret") ||
+    (props.control.mode === "choose" &&
+      props.control.presentation === "recommendation");
   return inline || !props.refuse ? (
     own
   ) : (
@@ -1105,88 +1128,6 @@ function RecommendedChip() {
 }
 
 /**
- * Talk to the agent about this ask in the person's OWN words (founder
- * 2026-10-29: never a template). The message lands in the session room, and
- * the agent that asked hears it (`focusSessions.askAboutSlot`). Collapsed
- * behind one button; the field clears once a message is sent.
- */
-function MessageAgent({
-  busy,
-  sending,
-  gone,
-  sent,
-  onSend,
-}: {
-  busy: boolean;
-  sending: boolean;
-  gone: boolean;
-  /** When the last message was sent (0: none) — clears the field. */
-  sent: number;
-  onSend: (text: string) => void;
-}) {
-  const rt = useT(REQUEST_CATALOGS);
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [clearedFor, setClearedFor] = useState(0);
-  if (sent !== clearedFor) {
-    setClearedFor(sent);
-    if (sent !== 0) setText("");
-  }
-  if (!open) {
-    return (
-      <div>
-        <Button
-          size="sm"
-          variant="flat"
-          startContent={<MessageSquare className="h-3.5 w-3.5" />}
-          isDisabled={busy || gone}
-          onPress={() => setOpen(true)}
-        >
-          {rt("ask.messageAgent")}
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      <Textarea
-        size="sm"
-        minRows={2}
-        label={rt("ask.messageLabel")}
-        value={text}
-        onValueChange={setText}
-        isDisabled={busy}
-        autoFocus
-      />
-      <div className="flex gap-2">
-        <Button
-          size="sm"
-          color="primary"
-          variant="flat"
-          startContent={<MessageSquare className="h-3.5 w-3.5" />}
-          isLoading={sending}
-          isDisabled={busy || gone || text.trim().length === 0}
-          onPress={() => onSend(text.trim())}
-        >
-          {rt("ask.messageSend")}
-        </Button>
-        <Button
-          size="sm"
-          variant="light"
-          isDisabled={sending}
-          onPress={() => {
-            setText("");
-            setOpen(false);
-          }}
-        >
-          {rt("ask.messageCancel")}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/**
  * The optional note to the agent, collapsed behind ONE label until asked for.
  * Opened, the field is labelled with the noun, and no placeholder repeats it.
  */
@@ -1249,14 +1190,25 @@ function CautionMark({ text }: { text: string }) {
   );
 }
 
-/** Under an option's button: the recommended mark, its consequence, its caution. */
-function OptionFacts({ option }: { option: ChooseOptionView }) {
-  if (!option.recommended && !option.description && !option.caution) {
+/**
+ * Under an option's button: the recommended mark, its consequence, its
+ * caution. `marked: false` where the filled button already IS the
+ * recommendation (a recommendation's lead): no chip says it twice.
+ */
+function OptionFacts({
+  option,
+  marked = true,
+}: {
+  option: ChooseOptionView;
+  marked?: boolean;
+}) {
+  const chip = marked && option.recommended;
+  if (!chip && !option.description && !option.caution) {
     return null;
   }
   return (
     <p className="flex flex-wrap items-center gap-1.5 px-0.5 text-[12px] leading-snug text-foreground/70">
-      {option.recommended && <RecommendedChip />}
+      {chip && <RecommendedChip />}
       {option.description && (
         <span className="text-pretty">{option.description}</span>
       )}
@@ -1279,33 +1231,44 @@ function ChooseControl(
 
 /**
  * A choose drawn as ONE recommendation (`presentation: "recommendation"`): the
- * recommended option leads as the one primary action, its consequence and
- * caution under it; every other option folds under one disclosure, each its
- * own secondary action. Refuse ("Not now") stays where every card has it. A
- * native disclosure: keyboard-operable, and it opens without motion.
+ * recommended option leads as the one filled button with "Not now…" beside
+ * it on the same row, and its consequence and caution in one line under the
+ * row; the filled button IS the recommendation, so no chip says it. Every
+ * other option folds under one disclosure, each its own secondary action, and
+ * the person's own words wait behind "Something else…", whose field opens
+ * only when tapped (founder, 8 Dec 2026: no Note field, no Recommended row).
+ * A native disclosure: keyboard-operable, and it opens without motion. Tab
+ * order: the lead, Not now, Other options.
  */
 function RecommendationChoose({
   control,
   busy,
   pending,
   onAnswer,
+  refuse,
+  focusLead,
 }: ControlsProps & {
   control: Extract<AskControlView, { mode: "choose" }>;
 }) {
   const rt = useT(REQUEST_CATALOGS);
-  const [note, setNote] = useState("");
   const [other, setOther] = useState("");
+  const [writing, setWriting] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const lead = control.options.find((o) => o.key === control.initialKey);
   // `presentation` is only set with one recommended option; never guess one.
   if (!lead) {
     return (
-      <ChooseList
-        control={control}
-        busy={busy}
-        pending={pending}
-        onAnswer={onAnswer}
-      />
+      <div className="flex flex-col gap-3">
+        <ChooseList
+          control={control}
+          busy={busy}
+          pending={pending}
+          onAnswer={onAnswer}
+        />
+        {refuse && (
+          <div className="flex flex-wrap items-center gap-2">{refuse}</div>
+        )}
+      </div>
     );
   }
   const others = control.options.filter((o) => o !== lead);
@@ -1315,17 +1278,16 @@ function RecommendationChoose({
     onAnswer(
       key === OTHER_KEY
         ? { type: "choose", key, other }
-        : { type: "choose", key, note }
+        : { type: "choose", key }
     );
   };
   return (
     <div className="flex flex-col gap-3" data-ask-presentation="recommendation">
-      <NoteField value={note} onChange={setNote} busy={busy} />
       <div className="flex min-w-0 flex-col gap-1.5">
-        <div>
+        <div data-ask-lead-row="" className="flex flex-wrap items-center gap-2">
           <Button
             color="primary"
-            className="h-auto min-h-10 max-w-full whitespace-normal py-2 text-left"
+            className={`h-auto max-w-full whitespace-normal py-2 text-left ${DECISION_VERB}`}
             startContent={
               !(pending && picked === lead.key) && (
                 <Check className="h-4 w-4 shrink-0" aria-hidden />
@@ -1334,12 +1296,14 @@ function RecommendationChoose({
             isLoading={pending && picked === lead.key}
             isDisabled={busy}
             onPress={() => send(lead.key)}
+            autoFocus={focusLead}
             data-ask-lead=""
           >
             {lead.label}
           </Button>
+          {refuse}
         </div>
-        <OptionFacts option={lead} />
+        <OptionFacts option={lead} marked={false} />
       </div>
       {folded > 0 && (
         <details
@@ -1372,30 +1336,45 @@ function RecommendationChoose({
                 <OptionFacts option={o} />
               </div>
             ))}
-            {control.allowOther && (
-              <div className="flex flex-col gap-2">
-                <Textarea
-                  size="sm"
-                  minRows={1}
-                  label={rt("ask.ownAnswer")}
-                  value={other}
-                  onValueChange={setOther}
-                  isDisabled={busy}
-                />
+            {control.allowOther &&
+              (writing ? (
+                <div data-ask-other="" className="flex flex-col gap-2">
+                  <Textarea
+                    size="sm"
+                    minRows={1}
+                    label={rt("ask.ownAnswer")}
+                    value={other}
+                    onValueChange={setOther}
+                    isDisabled={busy}
+                    autoFocus
+                  />
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      className="min-h-8"
+                      isLoading={pending && picked === OTHER_KEY}
+                      isDisabled={busy || other.trim().length === 0}
+                      onPress={() => send(OTHER_KEY)}
+                    >
+                      {rt("ask.messageSend")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
                 <div>
                   <Button
                     size="sm"
-                    variant="bordered"
-                    className="min-h-8"
-                    isLoading={pending && picked === OTHER_KEY}
-                    isDisabled={busy || other.trim().length === 0}
-                    onPress={() => send(OTHER_KEY)}
+                    variant="light"
+                    className="-ml-2 min-h-8 text-foreground/80"
+                    isDisabled={busy}
+                    onPress={() => setWriting(true)}
+                    data-ask-other-door=""
                   >
-                    {rt("ask.messageSend")}
+                    {rt("ask.other")}
                   </Button>
                 </div>
-              </div>
-            )}
+              ))}
           </div>
         </details>
       )}

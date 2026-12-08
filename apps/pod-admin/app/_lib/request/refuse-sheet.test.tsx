@@ -100,6 +100,25 @@ describe("RefuseSheet — the reasons fit the request", () => {
     expect(seen).toContain(t("refuse.reassure", { verb: "refuse" }));
   });
 
+  it("an ask's own consequence is said in the sheet, in place of the general line (founder, 8 Dec 2026)", () => {
+    const consequence =
+      "The agent gets this back with your reason and picks its next step.";
+    const html = renderToStaticMarkup(
+      <RefuseSheet
+        kind="ask"
+        busy={false}
+        pending={false}
+        consequence={consequence}
+        onRefuse={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    const line = html.slice(html.indexOf("data-refuse-consequence"));
+    expect(text(line)).toContain(consequence);
+    // Said once: the general reassurance gives way to it.
+    expect(text(html)).not.toContain(t("refuse.reassure", { verb: "refuse" }));
+  });
+
   it("the trigger is the vocabulary's verb for the object, never a module-load English copy", () => {
     const html = renderToStaticMarkup(
       <RefuseTrigger kind="ask" onPress={() => {}} />

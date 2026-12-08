@@ -1,8 +1,9 @@
 /**
  * A why wraps inside the card and keeps its line breaks; a fenced block is a
  * command in its own selectable monospace block. The LinkedIn import ask
- * (3 Nov 2026) put a curl line with a 70-character URL in `why`; the card
- * names the why ("Why") because the steps say "in this card's why".
+ * (3 Nov 2026) put a curl line with a 70-character URL in `why`. On the card
+ * the why follows the question unlabelled, clamped to two lines, with the
+ * rest one "Read more" away (founder, 8 Dec 2026).
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -55,15 +56,35 @@ describe("AskContext", () => {
   });
 });
 
-describe("the ask card draws its why through AskContext, named", () => {
+describe("AskContext clamped: the card's why, two lines at most", () => {
+  it("clamps the why to two lines and keeps every part in the page", () => {
+    const html = renderToStaticMarkup(
+      <AskContext context={`See ${URL_LINE}\nthen answer.`} clamp />
+    );
+    expect(html).toMatch(/data-ask-why-clamped[^>]*class="[^"]*line-clamp-2/);
+    // The rest is clamped, not cut: it is in the page, one "Read more" away.
+    expect(html).toContain(URL_LINE);
+  });
+
+  it("unclamped, nothing is clamped", () => {
+    const html = renderToStaticMarkup(<AskContext context="Short why." />);
+    expect(html).not.toContain("line-clamp-2");
+    expect(html).not.toContain("data-ask-why");
+  });
+});
+
+describe("the ask card draws its why through AskContext, unlabelled and clamped", () => {
   const source = readFileSync(
     new URL("./ask-answer.tsx", import.meta.url),
     "utf8"
   );
 
-  it("labels the why and draws view.context with AskContext", () => {
-    expect(source).toMatch(
-      /<Section label=\{ASK_COPY\.whyHeading\}>\s*<AskContext context=\{view\.context\} \/>/
-    );
+  // Founder, 8 Dec 2026: no "Why" label; the why follows the question, at
+  // most two lines. Both the card alone and Review's story draw it so.
+  it("draws view.context with AskContext, clamped, and never under a Why label", () => {
+    expect(
+      source.match(/<AskContext context=\{view\.context\} clamp \/>/g)
+    ).toHaveLength(2);
+    expect(source).not.toContain("ASK_COPY.whyHeading");
   });
 });

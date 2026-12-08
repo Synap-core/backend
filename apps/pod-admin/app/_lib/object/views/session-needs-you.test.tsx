@@ -897,7 +897,7 @@ function noOtherApp(seenText: string) {
   expect(seenText).not.toMatch(/Relay|Synap app|Open in app/);
 }
 
-describe("Refuse — on every ask mode, with what refusing does (founder D2)", () => {
+describe("Refuse — on every ask mode; what it does is said in its sheet (founder D2, 8 Dec 2026)", () => {
   const SLOT = {
     count: 1,
     groupKey: null,
@@ -923,7 +923,7 @@ describe("Refuse — on every ask mode, with what refusing does (founder D2)", (
     ["no ask", null],
   ];
   it.each(modes)(
-    "%s: Refuse is offered, and says what it does",
+    "%s: Refuse is offered; the card keeps no standing line about it",
     (mode, ask) => {
       const [row] = reviewRows(
         [
@@ -944,11 +944,10 @@ describe("Refuse — on every ask mode, with what refusing does (founder D2)", (
       expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
         true
       );
-      // What refusing does is said once, on its own line, after the verbs.
-      const refusing = html.indexOf("data-review-refusing");
-      expect(refusing).toBeGreaterThanOrEqual(0);
-      expect(count(html, /data-review-refusing/)).toBe(1);
-      expect(text(html.slice(refusing))).toContain(ASK_COPY.refuseConsequence);
+      // What refusing does moved into the Refuse sheet (founder, 8 Dec
+      // 2026: one row less on every card); the card says it nowhere.
+      expect(html).not.toContain("data-review-refusing");
+      expect(text(html)).not.toContain(ASK_COPY.refuseConsequence);
       // Never the old "Reject" verb.
       expect(text(html)).not.toMatch(/\bReject\b/);
     }
@@ -986,8 +985,9 @@ describe("Refuse — on every ask mode, with what refusing does (founder D2)", (
     expect(count(html, new RegExp(refuse))).toBe(1);
     expect(html.indexOf(refuse)).toBeGreaterThan(bar);
     expect(html.slice(now, bar)).not.toContain(refuse);
-    // What refusing does rides the bar too.
-    expect(html.slice(bar)).toContain("data-review-refusing");
+    // What refusing does is the sheet's, not the bar's (founder, 8 Dec 2026).
+    expect(html.slice(bar)).not.toContain("data-review-refusing");
+    expect(text(html)).not.toContain(ASK_COPY.refuseConsequence);
   });
 });
 
@@ -1192,14 +1192,26 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
 
   it("leads with the recommended option as the one primary action, the others folded", () => {
     const html = draw(RECOMMENDATION);
-    // The lead: a primary button carrying the option's words, its
-    // consequence and the recommended mark under it.
+    // The lead: a primary button carrying the option's words, "Not now…"
+    // on the same row, then its consequence under the row. The filled
+    // button IS the recommendation: no chip says it (founder, 8 Dec 2026).
     const lead = buttons.find((b) => b.children === "Apply the safe change") as
       { color?: string; variant?: string } | undefined;
     expect(lead).toMatchObject({ color: "primary" });
     expect(text(html)).toMatch(
-      /Apply the safe change Recommended Nothing stored is touched/
+      new RegExp(
+        `Apply the safe change ${ASK_COPY.notNow}… Nothing stored is touched`
+      )
     );
+    expect(text(html)).not.toContain(ASK_COPY.recommended);
+    const row = html.slice(
+      html.indexOf("data-ask-lead-row"),
+      html.indexOf("Nothing stored is touched")
+    );
+    expect(row).toContain(">Apply the safe change<");
+    expect(row).toContain(`>${ASK_COPY.notNow}…<`);
+    // No Note field: free text waits behind "Something else…".
+    expect(text(html)).not.toContain(ASK_COPY.addNote);
     // No radio list: the choice is not drawn twice.
     expect(text(html)).not.toContain(rt("ask.chooseOne"));
     // The fold: one disclosure, counted, holding every other option and the
@@ -1209,7 +1221,10 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     expect(text(fold)).toContain(ASK_COPY.otherOptions(3));
     expect(text(fold)).toContain("Ask someone else");
     expect(text(fold)).toContain("Apply the bigger change");
-    expect(text(fold)).toContain(rt("ask.ownAnswer"));
+    // The person's own answer is ONE quiet door; its field opens on a tap.
+    expect(text(fold)).toContain(rt("ask.other"));
+    expect(text(fold)).not.toContain(rt("ask.ownAnswer"));
+    expect(fold).not.toContain("<textarea");
     expect(text(fold)).not.toContain("Apply the safe change");
     const other = buttons.find((b) => b.children === "Ask someone else") as
       { variant?: string } | undefined;
@@ -1264,6 +1279,58 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     expect(calls[0]?.[1]).toMatchObject({
       value: { type: "chip", chip: { value: "bigger" } },
     });
+  });
+
+  it("the keyboard meets the lead, Not now, Other options, then More, in that order", () => {
+    const html = draw(RECOMMENDATION);
+    const at = (needle: string) => html.indexOf(needle);
+    const order = [
+      at(">Apply the safe change<"),
+      at(`>${ASK_COPY.notNow}…<`),
+      at("<summary"),
+      at("data-story-depth"),
+    ];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // On a page of several cards, no card takes focus by itself.
+    const lead = buttons.find((b) => b.children === "Apply the safe change") as
+      { autoFocus?: boolean } | undefined;
+    expect(lead?.autoFocus).toBeFalsy();
+  });
+
+  it("no 'Message the AI': the conversation is a door under More about this request", () => {
+    const html = draw(RECOMMENDATION);
+    expect(text(html)).not.toContain("Message the AI");
+    const depth = html.slice(html.indexOf("data-story-depth"));
+    expect(text(depth)).toContain(rt("story.depth"));
+    expect(text(depth)).toContain(rt("ask.openConversation"));
+    expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
+    // The why carries no label (founder, 8 Dec 2026).
+    expect(text(html)).not.toContain(ASK_COPY.whyHeading);
+  });
+
+  it("in Review's story: Not now stays on the lead's row, no bar is drawn, the lead takes focus", () => {
+    const slot = slotFor(RECOMMENDATION);
+    const html = render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+        story={{ story: null, read: { status: "off" } }}
+      />
+    );
+    expect(html).not.toContain("data-review-decision");
+    const row = html.slice(
+      html.indexOf("data-ask-lead-row"),
+      html.indexOf("Nothing stored is touched")
+    );
+    const notNow = new RegExp(`>${ASK_COPY.notNow}…<`);
+    expect(count(row, notNow)).toBe(1);
+    expect(count(html, notNow)).toBe(1);
+    const lead = buttons.find((b) => b.children === "Apply the safe change") as
+      { autoFocus?: boolean } | undefined;
+    expect(lead?.autoFocus).toBe(true);
   });
 
   it("without the field, the radio list is unchanged: no fold, Refuse as before", () => {

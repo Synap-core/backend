@@ -104,12 +104,19 @@ export function RefuseSheet({
   kind,
   busy,
   pending,
+  consequence,
   onRefuse,
   onCancel,
 }: {
   kind: RefuseKind;
   busy: boolean;
   pending: boolean;
+  /**
+   * What refusing THIS request does, in the request's own words (an ask's
+   * card says it here, where the person decides, never as a standing line on
+   * the card: founder, 8 Dec 2026). Absent: the sheet's general reassurance.
+   */
+  consequence?: string | null;
   onRefuse: (reason: string | undefined) => void;
   onCancel: () => void;
 }) {
@@ -169,8 +176,11 @@ export function RefuseSheet({
           {t("refuse.cancel")}
         </Button>
       </div>
-      <p className="text-[12.5px] text-foreground/80">
-        {t("refuse.reassure", { verb: refuseVerb(kind) })}
+      <p
+        data-refuse-consequence=""
+        className="text-[12.5px] text-foreground/80"
+      >
+        {consequence ?? t("refuse.reassure", { verb: refuseVerb(kind) })}
       </p>
     </fieldset>
   );
