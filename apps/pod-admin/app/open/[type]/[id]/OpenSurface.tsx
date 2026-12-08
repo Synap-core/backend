@@ -130,6 +130,12 @@ function OpenSurfaceBody({
       />
     );
   }
+  // `?print=1` on a document: its print view, a rung beside the document's
+  // page (like an attached surface above), so the switch below keeps ONE
+  // component per kind (the proposal-object-pages tripwire reads it).
+  if (print && parsed.status === "host" && parsed.type === "document") {
+    return <DocumentPrintView id={parsed.id} />;
+  }
   switch (parsed.status) {
     case "invalid-id":
       return (
@@ -195,11 +201,7 @@ function OpenSurfaceBody({
             <AgentView id={parsed.id} viewerIsPodAdmin={viewerIsPodAdmin} />
           );
         case "document":
-          return print ? (
-            <DocumentPrintView id={parsed.id} />
-          ) : (
-            <DocumentView id={parsed.id} />
-          );
+          return <DocumentView id={parsed.id} />;
         case "channel":
           return <ChannelView id={parsed.id} />;
         case "track":
