@@ -1091,6 +1091,11 @@ const OBJECT_NOUN_ROWS = {
   // `tool` subject (integrations), so a permission row needs the word the
   // detail page uses (`TOOL_KIND_PLURALS`): "Skills".
   agent_skill: "Skill",
+  // A reference whose kind the author did not write (`[[<id>|Ana]]`, the
+  // `object` marker kind of markdown-core): until the lookup names it, an
+  // unlabelled one reads as this noun. It humanized to "Object" before; the
+  // row gives it its French.
+  object: "Object",
 } satisfies Readonly<Record<string, string>>;
 
 export const OBJECT_NOUNS: Readonly<Record<string, string>> = OBJECT_NOUN_ROWS;
@@ -1150,6 +1155,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   installation: "Installations",
   preference: "Preferences",
   agent_skill: "Skills",
+  object: "Objects",
 };
 
 // A backend-only noun never shares a slug with a registry kind: both live in

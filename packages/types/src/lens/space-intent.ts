@@ -126,6 +126,24 @@ export interface SpaceProducedKindInput {
   as?: "helper";
 }
 
+/**
+ * One kind a space MAKES that has no lifecycle (a collector: an evening, a
+ * venue), as `lifecycle.home` sends it: no pipeline, only what was made
+ * ("made in the last 14 days: 3").
+ */
+export interface SpaceMadeKindInput {
+  profileSlug: string;
+  label: string;
+  plural: string;
+  /** Records of this kind created in this space within `windowDays`. */
+  count: number;
+  windowDays: number;
+  /** The newest creation inside the window (ISO); null = none in it. */
+  latestAt: string | null;
+  /** `helper`: worked here to serve an output, not one (`SpaceKindAs`); absent = an output. */
+  as?: "helper";
+}
+
 /** One space of `lifecycle.home`. */
 export interface SpaceIntentInput {
   workspaceId: string;
@@ -134,6 +152,12 @@ export interface SpaceIntentInput {
   source: "template" | "inferred";
   kind: "producing" | "library";
   produces: readonly SpaceProducedKindInput[];
+  /**
+   * The kinds it declares it makes that have NO lifecycle (`intent.produces`,
+   * then its playbooks' output kinds). Absent = none, or a pod older than this
+   * field. `kind` and `produces` still speak of pipelines only.
+   */
+  made?: readonly SpaceMadeKindInput[];
 }
 
 /** One produced kind's row on a space card — a door to that kind's surface. */

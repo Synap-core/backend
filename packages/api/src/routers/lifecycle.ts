@@ -293,6 +293,20 @@ const producedKindWire = z.object({
   as: z.literal("helper").optional(),
 });
 
+/** A kind a space makes that has no lifecycle (`services/lifecycle/homes.ts` `MadeKind`). */
+const madeKindWire = z.object({
+  profileSlug: z.string(),
+  label: z.string(),
+  plural: z.string(),
+  /** Records of this kind created in this space within `windowDays`. */
+  count: z.number(),
+  windowDays: z.number(),
+  /** The newest creation inside the window (ISO); null = none in it. */
+  latestAt: z.string().nullable(),
+  /** `helper`: worked here to serve an output, not one; absent = an output. */
+  as: z.literal("helper").optional(),
+});
+
 const spaceIntentWire = z.object({
   workspaceId: z.string(),
   name: z.string(),
@@ -300,9 +314,15 @@ const spaceIntentWire = z.object({
   label: z.string(),
   /** `template` = settings.intent; `inferred` = read-time, never stored. */
   source: z.enum(["template", "inferred"]),
-  /** `library` = produces nothing (the template's word, or nothing inferred). */
+  /** `library` = no pipeline kind (`produces` is empty); `made` may still list kinds. */
   kind: z.enum(["producing", "library"]),
   produces: z.array(producedKindWire),
+  /**
+   * The kinds it declares it makes (`intent.produces`, then its own
+   * playbooks' output kinds) that have NO lifecycle (founder decision D4):
+   * no pipeline, only what was made in the window. Absent = none.
+   */
+  made: z.array(madeKindWire).optional(),
 });
 
 const homeWire = z.object({

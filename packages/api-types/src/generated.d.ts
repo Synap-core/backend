@@ -53736,6 +53736,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				spaces: {
 					kind: "library" | "producing";
 					label: string;
+					made?: {
+						as?: "helper" | undefined;
+						count: number;
+						label: string;
+						latestAt: string | null;
+						plural: string;
+						profileSlug: string;
+						windowDays: number;
+					}[] | undefined;
 					name: string;
 					produces: {
 						as?: "helper" | undefined;
@@ -62874,6 +62883,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		presenceTicket: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				expiresAt: string;
+				ticket: string;
+				userId: string;
+			};
+		}>;
 		roomTicket: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				access?: "edit" | "read" | undefined;

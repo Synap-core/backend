@@ -2575,6 +2575,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "kratos_session_id",
     addedBy: "0470_session_room_tickets.sql",
   },
+  // Presence tickets (0488): pod admin's ticket to its own /presence room;
+  // absence means every room ticket mint and claim fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "kind",
+    addedBy: "0488_presence_tickets.sql",
+  },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
   // install and every host-module read would fail (42P01).
