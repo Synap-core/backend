@@ -228,7 +228,7 @@ export async function createHtmlCellInstance(input: {
   userId: string;
   html: string;
   name?: string;
-  /** The page's declared reads (checked by the door); absent = undeclared. */
+  /** The page's declared reads (checked by the door); absent = none: stored `[]`, it reads nothing. */
   reads?: unknown;
   agentUserId?: string | null;
 }): Promise<CellInstanceRow> {
