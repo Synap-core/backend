@@ -3,10 +3,10 @@
  * through the REAL SQL: the owner-floored item read, the bytes-ledger dedup
  * (`findStoredDocumentBySha256`), the locked three-key record on the item,
  * the purge with the item (keep-alive) and the hand-off read the entity copy
- * uses. Downloads go through the REAL guarded fetchers (`fetchExternalImage`,
- * `fetchExternalVideoToSink`) over injected responses; storage is a fake that
- * records what it was given (its own streamed upload is tested in
- * packages/storage).
+ * uses. Downloads go through the REAL byte layer (`acquireMediaBytes`, `as:
+ * copy`: guarded fetch, sniff, the copies' ledger) over injected responses;
+ * storage is a fake that records what it was given (its own streamed upload
+ * is tested in packages/storage).
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -23,8 +23,7 @@ import {
   retryLibraryItemMedia,
   type CopyLibraryItemMediaDeps,
 } from "../copy-library-item-media.js";
-import { fetchExternalImage } from "../fetch-image.js";
-import { fetchExternalVideoToSink } from "../fetch-video.js";
+import type { AcquireDeps } from "../acquire-media-bytes.js";
 import { imageFromLibraryCopy } from "../library-handoff.js";
 import { purgeDeletedLibraryItems } from "../../library/keep-alive.js";
 import { toLibraryItemView } from "../../library/read-model.js";
@@ -168,36 +167,36 @@ interface Harness {
 
 function harness(
   net: ReturnType<typeof web>,
-  over: Partial<CopyLibraryItemMediaDeps> = {}
+  over: Partial<CopyLibraryItemMediaDeps> & {
+    /** Replaces the fake store-only door. */
+    storeBuffer?: unknown;
+  } = {}
 ): Harness {
   const uploads = new Map<string, Buffer>();
   const removed: string[] = [];
   const discarded: string[] = [];
   const stored: Array<Record<string, unknown>> = [];
   const notified: string[] = [];
-  const deps: CopyLibraryItemMediaDeps = {
-    database,
-    notify: (n) => void notified.push(n.itemId),
-    fetchImage: (u) => fetchExternalImage(u, { fetch: net.fetch }),
-    fetchVideo: (u, sink) =>
-      fetchExternalVideoToSink(u, sink, { fetch: net.fetch }),
+  const { storeBuffer, ...rest } = over;
+  const store: NonNullable<AcquireDeps["store"]> = {
     // The store-only door, as a row with the metadata it was handed.
-    store: (async (p: {
-      userId: string;
-      buffer: Buffer;
-      mimeType: string;
-      metadata?: Record<string, unknown>;
-      storedBySystem?: boolean;
-    }) => {
-      stored.push(p as unknown as Record<string, unknown>);
-      const documentId = await insertDoc({
-        user: p.userId,
-        mime: p.mimeType,
-        size: p.buffer.byteLength,
-        metadata: { uploadKind: "file-upload", ...p.metadata },
-      });
-      return { documentId };
-    }) as never,
+    storeBuffer: (storeBuffer ??
+      (async (p: {
+        userId: string;
+        buffer: Buffer;
+        mimeType: string;
+        metadata?: Record<string, unknown>;
+        storedBySystem?: boolean;
+      }) => {
+        stored.push(p as unknown as Record<string, unknown>);
+        const documentId = await insertDoc({
+          user: p.userId,
+          mime: p.mimeType,
+          size: p.buffer.byteLength,
+          metadata: { uploadKind: "file-upload", ...p.metadata },
+        });
+        return { documentId };
+      })) as never,
     uploadStream: async (key, body) => {
       const parts: Buffer[] = [];
       for await (const c of body) parts.push(Buffer.from(c));
@@ -206,17 +205,32 @@ function harness(
       const buf = uploads.get(key)!;
       return { size: buf.byteLength, checksum: `sha256:${sha(buf)}` };
     },
-    adoptStoredObject: async (a) =>
-      insertDoc({
+    adoptStoredObject: (async (a: {
+      userId: string;
+      mimeType: string;
+      size: number;
+      storageKey: string;
+      metadata: Record<string, unknown>;
+    }) => {
+      const documentId = await insertDoc({
         user: a.userId,
         mime: a.mimeType,
         size: a.size,
         storageKey: a.storageKey,
         metadata: { uploadKind: "presigned-upload", ...a.metadata },
-      }),
+      });
+      return { documentId };
+    }) as never,
     removeObject: async (key) => {
       removed.push(key);
     },
+  };
+  const deps: CopyLibraryItemMediaDeps = {
+    database,
+    notify: (n) => void notified.push(n.itemId),
+    // The REAL byte layer, over the injected web and the fake storage; the
+    // copies' ledger reads the PGlite tables (`database` rides along).
+    acquire: { fetch: net.fetch, store, sleep: async () => undefined },
     discard: async (id) => {
       discarded.push(id);
     },
@@ -229,7 +243,7 @@ function harness(
       return new Set(rows.map((r) => r.id));
     },
     now: () => new Date("2026-10-15T10:00:00Z"),
-    ...over,
+    ...rest,
   };
   return { deps, uploads, removed, discarded, stored, notified };
 }
@@ -414,17 +428,13 @@ describe("copyLibraryItemMedia", () => {
     ).toEqual(["blocked", "blocked"]);
   });
 
-  it("a transient failure is retried on the next run, then succeeds and clears the failure", async () => {
+  it("a transient failure is tried again in the run, then on the next run, which succeeds and clears it", async () => {
     const id = await item(A);
-    let first = true;
+    // Three refusals: the run's own attempt and its two in-run retries.
+    let refusals = 3;
     const net = web({
-      [IMG1]: () => {
-        if (first) {
-          first = false;
-          return respond([], { status: 503 });
-        }
-        return respond([PNG]);
-      },
+      [IMG1]: () =>
+        refusals-- > 0 ? respond([], { status: 503 }) : respond([PNG]),
     });
     const h = harness(net);
     await copyLibraryItemMedia(
@@ -447,7 +457,7 @@ describe("copyLibraryItemMedia", () => {
       { userId: A, itemId: id, media: media([IMG1, "image", 0]) },
       h.deps
     );
-    expect(net.hits).toEqual([IMG1, IMG1]);
+    expect(net.hits).toEqual([IMG1, IMG1, IMG1, IMG1]);
   });
 
   it("DEDUP: the same bytes kept again (another item, image or video) reuse the stored document", async () => {
@@ -559,9 +569,9 @@ describe("copyLibraryItemMedia", () => {
       context: { provider: "r2" },
     });
     const h = harness(net, {
-      store: (async () => {
+      storeBuffer: async () => {
         throw unconfigured;
-      }) as never,
+      },
     });
     const r = await copyLibraryItemMedia(
       {

@@ -20,6 +20,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  dataKindsAnswer,
   dataMapAnswer,
   engineMapAnswer,
   kindsMapAnswer,
@@ -418,5 +419,195 @@ describe("engineMapAnswer", () => {
     expect(() => engineMapAnswer({ ...parts, automations: {} })).toThrow(
       /automations could not be read/
     );
+  });
+
+  // Rules out "tools appear only when a playbook is granted one" (the live
+  // pod had no grant, so its engine showed no tool) and "two automations
+  // calling one verb draw it twice".
+  it("draws the tools an automation's flow calls, one node per tool, linked by uses", () => {
+    const map = engineMapAnswer({
+      ...parts,
+      grants: [],
+      tools: [],
+      capabilities: [],
+      automations: {
+        automations: [
+          {
+            id: "au1",
+            name: "Nightly",
+            status: "active",
+            workspaceId: "w",
+            flowDefinition: {
+              nodes: [
+                { id: "t", type: "trigger", data: { label: "Every night" } },
+                {
+                  id: "s1",
+                  type: "capability",
+                  data: {
+                    verbId: "messaging.send",
+                    label: "Tell the team",
+                    parameters: { apiKey: "sk-secret" },
+                  },
+                },
+                {
+                  id: "s2",
+                  type: "skill",
+                  data: { skillId: "sk-1", label: "Summarise the day" },
+                },
+                // A step naming no tool draws nothing.
+                { id: "s3", type: "capability", data: { label: "Empty" } },
+              ],
+            },
+          },
+          {
+            id: "au2",
+            name: "Morning",
+            status: "active",
+            workspaceId: "w",
+            flowDefinition: {
+              nodes: [
+                {
+                  id: "s1",
+                  type: "capability",
+                  data: { verbId: "messaging.send" },
+                },
+                { id: "s2", type: "skill", data: { skillName: "research" } },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const tools = map.nodes.filter((n) => n.type === "tool");
+    expect(tools.map((n) => [n.id, n.name, n.subtype])).toEqual([
+      ["step:capability:messaging.send", "messaging.send", "capability"],
+      ["step:skill:sk-1", "Summarise the day", "skill"],
+      ["step:skill:research", "research", "skill"],
+    ]);
+    expect(
+      map.edges.filter((e) => e.relation === "uses").map((e) => e.id)
+    ).toEqual([
+      "uses:au1:step:capability:messaging.send",
+      "uses:au1:step:skill:sk-1",
+      "uses:au2:step:capability:messaging.send",
+      "uses:au2:step:skill:research",
+    ]);
+    expect(JSON.stringify(map)).not.toContain("sk-secret");
+  });
+});
+
+describe("data.kinds in the op table", () => {
+  it("is a pod-wide read with no params", () => {
+    expect(CELL_BRIDGE_READ_OPS["data.kinds"]).toEqual([]);
+    expect(CELL_BRIDGE_SPACE_READ_OPS.has("data.kinds")).toBe(false);
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("data.kinds")).toBe(false);
+  });
+});
+
+describe("dataKindsAnswer", () => {
+  const overview = {
+    kindClusters: [
+      { kind: "note", count: 3, roles: [{ role: "draft", count: 1 }] },
+      { kind: "person", count: 40, roles: [] },
+      { kind: "company", count: 12, roles: [] },
+    ],
+    relationBundles: [
+      {
+        edgeClass: "semantic",
+        type: "works_at",
+        sourceKind: "person",
+        targetKind: "company",
+        count: 9,
+      },
+      {
+        edgeClass: "structural",
+        type: "about",
+        sourceKind: "note",
+        targetKind: "person",
+        count: 21,
+      },
+      // A kind the answer does not hold: the link is dropped.
+      {
+        edgeClass: "semantic",
+        type: "knows",
+        sourceKind: "person",
+        targetKind: "secret",
+        count: 5,
+      },
+    ],
+    totals: {
+      entities: 55,
+      semanticRelations: 14,
+      structuralLinks: 21,
+      relationBundles: 3,
+    },
+  };
+
+  it("keeps each kind's count and the links between kinds it holds, most first", () => {
+    const answer = dataKindsAnswer(overview);
+    expect(answer.kinds).toEqual([
+      { kind: "person", count: 40 },
+      { kind: "company", count: 12 },
+      { kind: "note", count: 3 },
+    ]);
+    expect(answer.links).toEqual([
+      {
+        id: "p:note:person:about",
+        source: "note",
+        target: "person",
+        relation: "about",
+        via: "property",
+        count: 21,
+      },
+      {
+        id: "r:person:company:works_at",
+        source: "person",
+        target: "company",
+        relation: "works_at",
+        via: "relation",
+        count: 9,
+      },
+    ]);
+    expect(answer.total).toBe(55);
+    expect(answer.cut).toBe(false);
+    // Roles stay out: the answer names kinds and links only.
+    expect(JSON.stringify(answer)).not.toContain("draft");
+  });
+
+  it("caps the kinds, drops the links of a kind left out and says it was cut", () => {
+    const kindClusters = Array.from({ length: 305 }, (_, i) => ({
+      kind: `k${i}`,
+      count: 1000 - i,
+    }));
+    const answer = dataKindsAnswer({
+      kindClusters,
+      relationBundles: [
+        {
+          edgeClass: "semantic",
+          type: "rel",
+          sourceKind: "k0",
+          targetKind: "k304",
+          count: 1,
+        },
+      ],
+      totals: {},
+    });
+    expect(answer.kinds).toHaveLength(300);
+    expect(answer.kinds[0]).toEqual({ kind: "k0", count: 1000 });
+    expect(answer.links).toEqual([]);
+    expect(answer.cut).toBe(true);
+    // Not counted by the server: the sum of every kind read.
+    expect(answer.total).toBe(
+      kindClusters.reduce((sum, k) => sum + k.count, 0)
+    );
+  });
+
+  it("throws on a part that was not read", () => {
+    expect(() =>
+      dataKindsAnswer({ ...overview, kindClusters: undefined })
+    ).toThrow(/kinds could not be read/);
+    expect(() =>
+      dataKindsAnswer({ ...overview, relationBundles: null })
+    ).toThrow(/links between kinds could not be read/);
   });
 });

@@ -18,12 +18,17 @@
  * Pure and dependency-free: importable from `@synap-core/markdown-core/markers`
  * without pulling the markdown parser.
  */
+import { UUID_SOURCE } from "./object-id-pattern.js";
 
 /**
  * The ONE source of truth for the reference-kind list. Both `buildPattern`
  * and `resolvePatternMarkers` drive their per-kind logic off this array, and
  * the native chip renderers import it so their coverage can never drift from
  * the markdown path. Adding an object kind = one edit here.
+ *
+ * `object` is a reference whose kind the author did not write, or wrote as a
+ * word that names no kind here (`[[<id>|Ana]]`, `[[session:<id>|Run 4]]`): the
+ * renderer's lookup says what the id is.
  */
 export const REFERENCE_KINDS = [
   "entity",
@@ -34,6 +39,7 @@ export const REFERENCE_KINDS = [
   "automation",
   "channel",
   "project",
+  "object",
 ] as const;
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number];
 
@@ -59,7 +65,8 @@ export type ReferencePattern =
   | { kind: "widget"; cellKey: string; label: string }
   | IdRef<"automation">
   | IdRef<"channel">
-  | IdRef<"project">;
+  | IdRef<"project">
+  | IdRef<"object">;
 
 export const OPEN_PLACEMENTS = [
   "side",
@@ -101,8 +108,22 @@ export type PatternEventType = PatternEvent;
  * Both `|` and `:` are accepted as the separator between ID and label for
  * backward compatibility with agents trained on the old colon syntax. Only
  * `formatMarker` WRITES a marker, and it always writes `|`.
+ *
+ * The TYPE-LESS forms `[[<uuid>|label]]` and `[[<uuid>]]` read too, as an
+ * `object` reference. The kind group is then empty, so only a uuid followed
+ * by `|` or `]]` is let in (the lookahead): `[[some wiki]]`, `[[abc|x]]` and
+ * `[[<uuid>:x]]` stay plain text.
  */
-const PATTERN_REGEX = /\[\[(\w+):([^\]|:]+)(?:[|:]([^\]]*))?\]\]/g;
+const PATTERN_REGEX = new RegExp(
+  `\\[\\[(?:(\\w+):|(?=${UUID_SOURCE}(?:\\||\\]\\])))([^\\]|:]+)(?:[|:]([^\\]]*))?\\]\\]`,
+  "gi"
+);
+
+/** The kind a type-less marker, or one whose word names no kind, reads as. */
+const OBJECT_KIND = "object" satisfies ReferenceKind;
+
+/** A whole id, for a marker whose kind word names no reference kind. */
+const OBJECT_ID_ONLY = new RegExp(`^${UUID_SOURCE}$`, "i");
 
 /**
  * Escape an arbitrary string so it is safe to embed as the LABEL of a
@@ -145,14 +166,19 @@ export interface ParseResult {
  * Raw regex matches (with position info), for callers that need to
  * reconstruct ordered text/pattern segments — e.g. native chat renderers
  * that interleave plain-text spans with pressable reference chips.
+ * `[0]` the marker, `[1]` its kind word (`object` for a type-less
+ * `[[<uuid>|label]]`, never undefined), `[2]` the id or key, `[3]` the label.
  */
 export function matchInlinePatterns(text: string): RegExpMatchArray[] {
-  return [...text.matchAll(PATTERN_REGEX)];
+  return [...text.matchAll(PATTERN_REGEX)].map((match) => {
+    if (match[1] === undefined) match[1] = OBJECT_KIND;
+    return match;
+  });
 }
 
 export function parseInlinePatterns(text: string): ParseResult {
   const patterns: PatternEvent[] = [];
-  for (const match of text.matchAll(PATTERN_REGEX)) {
+  for (const match of matchInlinePatterns(text)) {
     const [, kind, idOrKey, label = ""] = match;
     const evt = buildPattern(kind!, idOrKey!, label);
     if (evt) patterns.push(evt);
@@ -201,7 +227,11 @@ function buildPattern(
     case "run":
       return { kind: "run", id: idOrKey, label };
     default:
-      return null;
+      // A word that names no kind here (`[[session:<id>|Run 4]]`) in front of
+      // an id still names an object: the renderer's lookup says which.
+      return OBJECT_ID_ONLY.test(idOrKey)
+        ? { kind: OBJECT_KIND, id: idOrKey, label }
+        : null;
   }
 }
 
@@ -240,6 +270,14 @@ export function resolvePatternMarkers(text: string): string {
       const scheme = kind === "person" ? "entity" : kind;
       return `[${label ?? ""}](${scheme}://${id})`;
     }
+  );
+  // A type-less `[[<uuid>|label]]` / `[[<uuid>]]` → an `object://` reference,
+  // the scheme of a reference whose kind nobody wrote: the chip's lookup
+  // names its kind, its label is the words until then.
+  out = out.replace(
+    new RegExp(`\\[\\[(${UUID_SOURCE})(?:\\|([^\\]]*))?\\]\\]`, "gi"),
+    (_, id: string, label: string | undefined) =>
+      `[${label ?? ""}](${OBJECT_KIND}://${id})`
   );
   return out;
 }

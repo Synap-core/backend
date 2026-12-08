@@ -568,7 +568,16 @@ describe("automations flow catalog validation", () => {
     });
 
     expect(result.status).toBe("created");
-    expect(h.insertValues).toHaveLength(1);
+    // The automation, then the `starter` row of the playbook its flow starts
+    // (the Process read's one link, `syncPlaybookRunStarters`).
+    expect(h.insertValues).toHaveLength(2);
+    expect(h.insertValues[1]).toEqual([
+      {
+        playbookId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        automationId: "auto-1",
+        role: "starter",
+      },
+    ]);
   });
 
   // A payload that is VALID per the published MCP JSON Schema but breaks the

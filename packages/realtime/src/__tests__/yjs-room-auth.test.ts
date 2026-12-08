@@ -95,6 +95,8 @@ const mocks = vi.hoisted(() => ({
       apiKeyId: string | null;
       /** A session's ticket (0470): the Kratos session it is bound to. */
       kratosSessionId?: string | null;
+      /** A presence ticket (0488): its person's own /presence room. */
+      kind?: "presence";
       expiresAt: number;
       consumed: boolean;
     }
@@ -160,15 +162,31 @@ vi.mock("@synap/database/realtime-room-tickets", () => {
       typeof raw === "string" &&
       raw.startsWith("synap_rt_") &&
       raw.length > "synap_rt_".length,
+    isPresenceTicket: (raw: unknown) =>
+      typeof raw === "string" &&
+      raw.startsWith("synap_pt_") &&
+      raw.length > "synap_pt_".length,
+    claimPresenceTicket: async (_db: unknown, raw: string) => {
+      const t = live(raw);
+      if (!t || t.kind !== "presence") return null;
+      t.consumed = true;
+      return {
+        userId: t.userId,
+        kratosSessionId: t.kratosSessionId ?? "",
+        sessionExpiresAt: null,
+      };
+    },
     peekRoomTicket: async (_db: unknown, raw: string) => {
       const t = live(raw);
+      if (t?.kind === "presence") return null;
       return t
         ? { userId: t.userId, documentId: t.documentId, access: t.access }
         : null;
     },
     claimRoomTicket: async (_db: unknown, raw: string, documentId: string) => {
       const t = live(raw);
-      if (!t || t.documentId !== documentId) return null;
+      if (!t || t.kind === "presence" || t.documentId !== documentId)
+        return null;
       t.consumed = true;
       return {
         userId: t.userId,
@@ -678,6 +696,45 @@ describe("a signed-in session's room ticket (0470) opens one room, once", () => 
       token: session({ userId: STRANGER }),
     });
     expect(r.err).toBeInstanceOf(Error);
+  });
+});
+
+describe("a presence ticket (0488) never opens a /yjs room", () => {
+  it("is refused at the /yjs handshake, unspent, and never sent to Kratos", async () => {
+    const raw = `synap_pt_${"y".repeat(43)}`;
+    mocks.tickets.set(raw, {
+      userId: EDITOR,
+      documentId: DOC,
+      access: "read",
+      apiKeyId: null,
+      kratosSessionId: "ks-editor",
+      kind: "presence",
+      expiresAt: Date.now() + 60_000,
+      consumed: false,
+    });
+    const r = await connect(DOC, { userId: EDITOR, token: raw });
+    expect(r.err).toBeInstanceOf(Error);
+    expect(r.data.yjsAccess).toBeUndefined();
+    expect(mocks.byToken).not.toHaveBeenCalled();
+    expect(mocks.resolveAccess).not.toHaveBeenCalled();
+    expect(mocks.tickets.get(raw)!.consumed).toBe(false);
+  });
+
+  it("is refused by the default handshake check (the presence sweep's)", async () => {
+    const raw = `synap_pt_${"z".repeat(43)}`;
+    mocks.tickets.set(raw, {
+      userId: EDITOR,
+      documentId: DOC,
+      access: "read",
+      apiKeyId: null,
+      kratosSessionId: "ks-editor",
+      kind: "presence",
+      expiresAt: Date.now() + 60_000,
+      consumed: false,
+    });
+    const r = await verifyHandshakeUser({ userId: EDITOR, token: raw });
+    expect(r.ok).toBe(false);
+    expect(mocks.tickets.get(raw)!.consumed).toBe(false);
   });
 });
 

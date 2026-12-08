@@ -239,6 +239,8 @@ describe("HistoryLineView — the states the design draws", () => {
       close() {},
       decided() {},
       decidedChangeId: null,
+      justDecidedId: null,
+      historyLine: true,
     };
     const html = renderToStaticMarkup(
       <HistoryLineView

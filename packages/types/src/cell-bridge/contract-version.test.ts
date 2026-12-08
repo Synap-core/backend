@@ -41,7 +41,9 @@ import {
  * the ops of a proposed state; from 11 also the formats of a proposed body;
  * from 12 also the module door's messages; from 13 also the most kit layers
  * a bundle may carry; from 16 also the engine page defaults; 17 adds the
- * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table.
+ * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table; 18
+ * adds the project filter (`CELL_BRIDGE_PROJECT_FILTER_OPS`); 19 adds
+ * `data.kinds`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -61,6 +63,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   16: "53567ec9649b54c555825de1c5cf5fe51759d18b1354b60e6af4731ad15f3c1f",
   17: "5dd3ca8d681943d1932ddd4b42fa72293b68f5429fb7d932c7222c80c8a542d8",
   18: "6cad8f27b96c6479f13111350b3ca8203f194befeffc9503ccd55ef79a845647",
+  19: "6680cd787d12b6ffc19d0f84e6b987e3fa3747ca5999fd47068d90e0bc8ccb95",
 };
 
 describe("the frame contract's version", () => {

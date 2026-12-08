@@ -11,6 +11,13 @@
  *     instructions, in the proposed frame, with the one bar;
  *   - Approve reaches `proposals.approve` bound to the revision the page
  *     drew (a skill update acts on its own: page-only, `expectedRevision`).
+ *
+ * The ONE rule of a request on its object (decision 89d5beaa, audit
+ * 7b470540): waiting, the text change and ONE line above the bar, never
+ * the requester chips or a reason section; decided, reached by its address
+ * (a rule's page has no history line), ONE line with a door to the
+ * request's details, then the rule: never "What it made", "Start: …" or
+ * the change folded above it.
  */
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -298,5 +305,54 @@ describe("a change waiting on a rule, drawn and decided on its page", () => {
       proposalId: ids.CHANGE,
       expectedRevision: 1,
     });
+  });
+});
+
+describe("the request on the rule's page, said once", () => {
+  it("waiting: the change, then ONE line who asked, then the bar; no chips, no reason section", () => {
+    const p = { ...ruleEdit(), governanceReason: "agent_policy" };
+    state.waiting = [p];
+    state.proposals[p.id] = p;
+    state.search = `change=${p.id}`;
+    const html = render();
+    expect(html.split("data-change-line").length - 1).toBe(1);
+    const line = html.indexOf("data-change-line");
+    expect(line).toBeGreaterThan(html.indexOf("AFTER-BODY"));
+    expect(html.indexOf("data-review-decision")).toBeGreaterThan(line);
+    expect(html).not.toContain("data-story-head");
+    expect(html).not.toContain("data-head-part");
+    expect(html).not.toContain('aria-label="Why"');
+  });
+
+  it("decided, reached by its address: ONE line with Details, then the rule as it is", () => {
+    const p = {
+      ...ruleEdit(),
+      status: "approved",
+      approverName: "you",
+      reviewedAt: new Date(Date.now() - 60_000),
+      landed: [
+        {
+          id: ids.SKILL,
+          kind: "skill",
+          name: "ui-start",
+          role: "updated",
+          next: null,
+        },
+      ],
+    };
+    state.proposals[p.id] = p;
+    state.search = `change=${p.id}`;
+    const html = render();
+    const live = html.indexOf("LIVE-BODY");
+    expect(live).toBeGreaterThan(-1);
+    const top = html.slice(0, live);
+    expect(top.split("data-decided-line").length - 1).toBe(1);
+    expect(top).toContain(`data-request-details="${ids.CHANGE}"`);
+    expect(top).toContain(`href="/proposal/${ids.CHANGE}?details=1"`);
+    expect(top).not.toContain("data-what-changed");
+    expect(top).not.toContain("data-made");
+    expect(top).not.toContain("data-start-work");
+    expect(top).not.toContain("AFTER-BODY");
+    expect(html).not.toContain("data-review-decision");
   });
 });

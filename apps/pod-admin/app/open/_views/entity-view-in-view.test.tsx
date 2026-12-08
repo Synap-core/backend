@@ -16,6 +16,12 @@
  *   - a cell that did not declare it never runs: the shared field layer (the
  *     object reading) draws the change, each field marked;
  *   - no request frame, no chips: ONE line above the bar says who asked.
+ *
+ * Decided earlier and reached by its address (rule 89d5beaa, audit
+ * 7b470540 §5): the entity's history line holds the request, so nothing is
+ * drawn above the entity; an approved create opened on what it made shows
+ * the entity alone, its ONE next-step mark the body's own (never "What it
+ * made" listing this same entity with a second "Needs you").
  */
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +38,8 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     cell: undefined as unknown,
     /** The renderer bundle's manifest, each module downloaded (decision a2e3315c). */
     manifest: undefined as unknown,
+    /** The work read (`useWorkRead`): carries the entity's next move. */
+    work: undefined as unknown,
   },
   presses: new Map<string, () => void>(),
   calls: { approve: [] as unknown[] },
@@ -67,8 +75,15 @@ vi.mock("../../_lib/object/content/renderer-switch", () => ({
   RendererSwitch: () => null,
 }));
 vi.mock("../../_lib/object/views/work-section", () => ({
-  useWorkRead: () => ({ query: { data: undefined } }),
+  useWorkRead: () => ({ query: { data: state.work } }),
   WorkSection: () => null,
+}));
+/* What the body draws after the record (the decided states reach them). */
+vi.mock("../../_lib/object/surfaces-section", () => ({
+  SurfacesSection: () => null,
+}));
+vi.mock("../../_lib/object/connected-objects", () => ({
+  ConnectedObjects: () => null,
 }));
 
 /* The cell's sandboxed frame, as one element saying what it was handed. */
@@ -252,6 +267,7 @@ vi.mock("../../../lib/trpc", async () => ({
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { forgetHostModules } from "../../_lib/object/content/use-host-modules";
 import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
+import { nextStepOf } from "../../_lib/object/next-step-model";
 import { EntityView } from "./entity-view";
 
 const APPROVE = resolveActionLabel("approve");
@@ -333,6 +349,7 @@ beforeEach(async () => {
   state.proposals = { [ids.CHANGE]: p };
   state.waiting = [p];
   state.cell = detailCell(false);
+  state.work = undefined;
 });
 
 describe("an entity's update, waiting, inside the entity's own view", () => {
@@ -386,5 +403,78 @@ describe("an entity's update, waiting, inside the entity's own view", () => {
     presses.get(APPROVE)!();
     await vi.waitFor(() => expect(calls.approve).toHaveLength(1));
     expect(calls.approve[0]).toMatchObject({ proposalId: ids.CHANGE });
+  });
+});
+
+/** The task an approved create made, its next step owed by the person. */
+function approvedCreate() {
+  const payload = {
+    title: "Ship the onboarding",
+    properties: { owner: "Ada" },
+  };
+  const owed = {
+    action: "answer",
+    reason: "owed_slot",
+    sessionId: ids.AGENT,
+  };
+  return {
+    ...ownerUpdate(),
+    status: "approved",
+    reviewedAt: new Date(Date.now() - 60_000),
+    targetId: null,
+    proposalType: "create",
+    data: { data: payload, changeType: "create", targetType: "entity" },
+    request: { targetType: "entity", changeType: "create", data: payload },
+    review: { changes: [] },
+    landed: [
+      {
+        id: ids.TASK,
+        kind: "entity",
+        name: "Ship the onboarding",
+        role: "created",
+        profileSlug: "task",
+        next: owed,
+      },
+    ],
+  };
+}
+
+describe("an approved create, opened on the entity it made (by its address)", () => {
+  beforeEach(() => {
+    state.proposals = { [ids.CHANGE]: approvedCreate() };
+    state.waiting = [];
+    // The entity's own next step: an answer the person owes.
+    state.work = [
+      {
+        nextMove: {
+          kind: "owed_slot",
+          actor: "user",
+          label: "Answer the brief",
+          sessionId: ids.AGENT,
+        },
+      },
+    ];
+  });
+
+  it("the entity alone: nothing of the request above it, its history line holds it", () => {
+    const html = render();
+    expect(html).not.toContain("data-decided-line");
+    expect(html).not.toContain("data-made");
+    expect(html).not.toContain("data-start-work");
+    expect(html).not.toContain("data-what-changed");
+    expect(html).not.toContain('data-verb="undo"');
+  });
+
+  it("ONE next-step mark on the page: the entity's own", () => {
+    const html = render();
+    expect(html.split("data-next-step").length - 1).toBe(1);
+    expect(html.split("Answer the brief").length - 1).toBe(1);
+    // Its mark ("Needs you"), said once: never again on a row of the request.
+    const mark = nextStepOf(
+      { kind: "entity", id: ids.TASK },
+      { action: "answer", reason: "owed_slot" },
+      "row"
+    )!.pill.label;
+    expect(html.split(`>${mark}<`).length - 1).toBe(1);
   });
 });

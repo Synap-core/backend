@@ -33,11 +33,22 @@
 
 import { TRPCError } from "@trpc/server";
 import { db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
-import { entities } from "@synap/database/schema";
-import type {
-  CompositeCreateEntityOp,
-  CompositeProposalOperation,
+import {
+  automations,
+  entities,
+  focusSessions,
+  playbooks,
+  profiles,
+  skills,
+  views,
+} from "@synap/database/schema";
+import {
+  updateOperationTargetId,
+  type CompositeCreateEntityOp,
+  type CompositeProposalOperation,
 } from "@synap-core/types/proposals";
+import type { FailureErrorClass } from "@synap-core/types/failures";
+import { compositeOpEventKeys } from "./capture-graph-policy.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import {
   grantWriteDenial,
@@ -87,9 +98,112 @@ export async function grantMayLinkRecord(
 }
 
 /**
- * Throws FORBIDDEN when the request's key is limited to spaces and the graph
- * reaches outside its grant. Pins each new entity to the graph's space
- * (mutates `operations`). A no-op for every other caller.
+ * A plan step a space-limited key may not file, refused AT FILING. It names
+ * the step (its position, op and ref) and carries the failure class a client
+ * reads (`permission`, `@synap-core/types/failures`), so the agent learns at
+ * once which step to drop or move, and nothing is filed.
+ */
+export class FencedPlanStepError extends TRPCError {
+  readonly errorClass: FailureErrorClass = "permission";
+  readonly step: { index: number; op: string; ref: string | null };
+  constructor(
+    step: { index: number; op: string; ref: string | null },
+    reason: string
+  ) {
+    super({
+      code: "FORBIDDEN",
+      message: `Step ${step.index + 1} (${step.op}${step.ref ? ` "${step.ref}"` : ""}): ${reason} Nothing was filed.`,
+    });
+    this.step = step;
+  }
+}
+
+/** The space a stored session lives in; undefined = no such session. */
+async function storedSessionSpace(
+  sessionId: string
+): Promise<string | null | undefined> {
+  if (!isUuid(sessionId)) return undefined;
+  const [row] = await db
+    .select({ workspaceId: focusSessions.workspaceId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  return row ? (row.workspaceId ?? null) : undefined;
+}
+
+/** The space a row an update step names lives in; undefined = no such row. */
+async function storedRowSpace(
+  table: "skill" | "automation" | "playbook" | "view" | "profile",
+  id: string
+): Promise<string | null | undefined> {
+  if (!isUuid(id)) return undefined;
+  const one = (rows: Array<{ workspaceId: string | null }>) =>
+    rows[0] ? (rows[0].workspaceId ?? null) : undefined;
+  switch (table) {
+    case "skill":
+      return one(
+        await db
+          .select({ workspaceId: skills.workspaceId })
+          .from(skills)
+          .where(eq(skills.id, id))
+          .limit(1)
+      );
+    case "automation":
+      return one(
+        await db
+          .select({ workspaceId: automations.workspaceId })
+          .from(automations)
+          .where(eq(automations.id, id))
+          .limit(1)
+      );
+    case "playbook":
+      return one(
+        await db
+          .select({ workspaceId: playbooks.workspaceId })
+          .from(playbooks)
+          .where(eq(playbooks.id, id))
+          .limit(1)
+      );
+    case "view":
+      return one(
+        await db
+          .select({ workspaceId: views.workspaceId })
+          .from(views)
+          .where(eq(views.id, id))
+          .limit(1)
+      );
+    case "profile":
+      return one(
+        await db
+          .select({ workspaceId: profiles.workspaceId })
+          .from(profiles)
+          .where(eq(profiles.id, id))
+          .limit(1)
+      );
+  }
+}
+
+/**
+ * Throws when the request's key is limited to spaces and the graph reaches
+ * outside its grant. A no-op for every other caller.
+ *
+ * A space-limited key files a whole PLAN as one request, like any key (W3,
+ * report dab078): each step is checked with the gate's rung 0
+ * (`grantWriteDenial`) on the door its arm performs (`compositeOpEventKeys`,
+ * the one per-op derivation governance scores too), in the space the step
+ * lands in. A step with no space of its own is PINNED to the graph's space
+ * (mutates `operations`), exactly where approval would put it, so nothing
+ * lands pod-wide. A step that lands outside every space, or names a row
+ * outside the key's grant, is refused AT FILING with its position and the
+ * `permission` failure class (`FencedPlanStepError`); nothing is filed.
+ *
+ * Outside every space, so refused for such a key: a new space, a new project
+ * or a goal (pod-level rows) and a step naming one (an existing project the
+ * call files into is checked as where the row is created, as before), a skill / rule for the whole
+ * pod or for a person, a kind read in every space (`entityScope: "pod"`), a
+ * renderer bound for the whole pod, inline role facets, and a rule update.
+ * Rows a step names by id (sessions, records, kinds, skills, playbooks,
+ * views, automations) are checked where they are stored.
  */
 export async function fenceCaptureGraphOperations(
   operations: CompositeProposalOperation[],
@@ -104,60 +218,298 @@ export async function fenceCaptureGraphOperations(
     refuse(
       "A key limited to spaces captures into one of its spaces: name the workspaceId."
     );
+  const space = workspaceId!;
 
-  // A link joins records of THIS graph only: a real record named as an end
-  // would bypass the per-record check below.
-  const graphRefs = new Set(
-    operations.flatMap((op, i) =>
-      op.op === "create_entity" ? [`$op${i}`, ...(op.ref ? [op.ref] : [])] : []
-    )
-  );
-  for (const op of operations) {
-    if (op.op === "create_relation") {
-      if (!graphRefs.has(op.sourceRef) || !graphRefs.has(op.targetRef))
-        refuse(
-          "A key limited to spaces links records of its own capture only."
-        );
-      const denial = await grantWriteDenial(
-        { subjectType: "relation", action: "create", workspaceId },
-        grant
-      );
-      if (denial) refuse(denial);
-      continue;
-    }
-    if (op.op !== "create_entity")
-      refuse(
-        `A key limited to spaces can capture records and links only, not a "${op.op}" step.`
-      );
-    const entityOp = op as CompositeCreateEntityOp;
-    if (entityOp.facets?.length)
-      refuse(
-        "A key limited to spaces cannot add roles through a capture. Add them with POST /entities/:id/facets."
-      );
-    if (entityOp.existingEntityId) {
-      if (
-        !isUuid(entityOp.existingEntityId) ||
-        !(await grantMayLinkRecord(entityOp.existingEntityId, grant))
+  // Refs of THIS graph, by what they name: a step may point at a record, a
+  // session or a kind of the same plan (each checked as its own step).
+  const refsOf = (kinds: readonly string[]) =>
+    new Set(
+      operations.flatMap((op, i) =>
+        kinds.includes(op.op)
+          ? [
+              `$op${i}`,
+              ...("ref" in op && typeof op.ref === "string" ? [op.ref] : []),
+            ]
+          : []
       )
-        refuse(
+    );
+  const recordRefs = refsOf(["create_entity", "update_entity"]);
+  const sessionRefs = refsOf(["create_session"]);
+  const configRefs = refsOf([
+    "create_skill",
+    "create_automation",
+    "create_playbook",
+    "create_view",
+    "create_cell",
+  ]);
+  // The kind of each new record of this plan, by ref (a body attached to one
+  // is an update of a record of that kind).
+  const kindOfRecordRef = new Map<string, string>();
+  operations.forEach((op, i) => {
+    if (op.op !== "create_entity" || op.existingEntityId) return;
+    kindOfRecordRef.set(`$op${i}`, op.profileSlug);
+    if (op.ref) kindOfRecordRef.set(op.ref, op.profileSlug);
+  });
+  // A kind this plan defines, by ref, with the space it is pinned to.
+  const kindSpaceByRef = new Map<string, string>();
+
+  for (let index = 0; index < operations.length; index++) {
+    const op = operations[index]!;
+    const step = {
+      index,
+      op: op.op,
+      ref: "ref" in op && typeof op.ref === "string" ? op.ref : null,
+    };
+    const fail = (reason: string): never => {
+      throw new FencedPlanStepError(step, reason);
+    };
+    const outside = (what: string): never =>
+      fail(
+        `${what} is outside the spaces this key may write in, so a key limited to spaces cannot file it.`
+      );
+    // The gate's rung 0 on every door the step performs, in `where`.
+    const check = async (
+      where: string,
+      data: Record<string, unknown> = {},
+      extra: { projectId?: string | null } = {}
+    ): Promise<void> => {
+      for (const key of compositeOpEventKeys(op)) {
+        const denial = await grantWriteDenial(
+          {
+            subjectType: key.subjectType,
+            action: key.action,
+            workspaceId: where,
+            ...(extra.projectId !== undefined
+              ? { projectId: extra.projectId }
+              : {}),
+            data,
+          },
+          grant
+        );
+        if (denial) fail(denial);
+      }
+    };
+    // A record named by id: the key must be able to edit it where it lives.
+    const recordReachable = async (id: string): Promise<void> => {
+      if (!isUuid(id) || !(await grantMayLinkRecord(id, grant)))
+        fail(
           recordedGrantDenial(
             "This key's grant does not allow linking that existing record."
           )
         );
-      continue;
+    };
+    const recordNamed = async (ref?: string, id?: string): Promise<void> => {
+      if (ref !== undefined && !recordRefs.has(ref))
+        fail(`"${ref}" names no record of this plan.`);
+      if (id !== undefined) await recordReachable(id);
+    };
+    // A session named by id: the key must be able to update it where it lives.
+    const sessionReachable = async (id: string): Promise<void> => {
+      const where = await storedSessionSpace(id);
+      const denial =
+        where === undefined || where === null
+          ? null
+          : await grantWriteDenial(
+              {
+                subjectType: "focus_session",
+                action: "update",
+                workspaceId: where,
+                data: { id },
+              },
+              grant
+            );
+      if (denial) fail(denial);
+      if (where === undefined || where === null)
+        fail(
+          recordedGrantDenial(
+            "This key's grant does not allow naming that existing session."
+          )
+        );
+    };
+    // A NEW project or a goal is pod-level, outside every space. An existing
+    // project (the call-level pin) is checked as where the row is created.
+    const noNewProjectOrGoal = (o: {
+      projectRef?: string;
+      trackRef?: string;
+      trackId?: string;
+    }): void => {
+      if (o.projectRef || o.trackRef || o.trackId)
+        outside("A new project or a goal");
+    };
+    // Where a config step lands: its own space, else the graph's (pinned).
+    const pinSpace = (o: { workspaceRef?: string; workspaceId?: string }) => {
+      if (o.workspaceRef) outside("A new space");
+      o.workspaceId ??= space;
+      return o.workspaceId;
+    };
+
+    switch (op.op) {
+      case "create_entity": {
+        if (op.facets?.length)
+          fail(
+            "A key limited to spaces cannot add roles through a capture. Add them with POST /entities/:id/facets."
+          );
+        noNewProjectOrGoal(op);
+        if (op.existingEntityId) {
+          await recordReachable(op.existingEntityId);
+          break;
+        }
+        op.targetWorkspaceId ??= space;
+        await check(
+          op.targetWorkspaceId,
+          { profileSlug: op.profileSlug },
+          { projectId: op.projectId ?? null }
+        );
+        break;
+      }
+      case "create_relation":
+        // A link joins records of THIS graph only: a real record named as an
+        // end would bypass the per-record check.
+        if (!recordRefs.has(op.sourceRef) || !recordRefs.has(op.targetRef))
+          fail(
+            "A key limited to spaces links records of its own capture only."
+          );
+        await check(space);
+        break;
+      case "update_entity":
+        await recordReachable(op.entityId);
+        break;
+      case "create_session":
+        noNewProjectOrGoal(op);
+        await recordNamed(op.subjectRef, op.subjectEntityId);
+        if (op.parentRef && !sessionRefs.has(op.parentRef))
+          fail(`"${op.parentRef}" names no session of this plan.`);
+        for (const ref of op.blockedByRefs ?? [])
+          if (!sessionRefs.has(ref))
+            fail(`"${ref}" names no session of this plan.`);
+        for (const id of [
+          ...(op.parentSessionId ? [op.parentSessionId] : []),
+          ...(op.blockedBySessionIds ?? []),
+        ])
+          await sessionReachable(id);
+        await check(space, {}, { projectId: op.projectId ?? null });
+        break;
+      case "create_document":
+        await recordNamed(op.entityRef, op.entityId);
+        if (op.sessionRef && !sessionRefs.has(op.sessionRef))
+          fail(`"${op.sessionRef}" names no session of this plan.`);
+        if (op.sessionId) await sessionReachable(op.sessionId);
+        await check(
+          space,
+          op.entityId
+            ? { id: op.entityId }
+            : op.entityRef && kindOfRecordRef.has(op.entityRef)
+              ? { profileSlug: kindOfRecordRef.get(op.entityRef) }
+              : {}
+        );
+        break;
+      case "create_link":
+      case "remove_link": {
+        if (op.toTrackId || ("toTrackRef" in op && op.toTrackRef))
+          outside("A goal");
+        for (const ref of [
+          "fromRef" in op ? op.fromRef : undefined,
+          "toRef" in op ? op.toRef : undefined,
+        ])
+          if (ref !== undefined && !sessionRefs.has(ref))
+            fail(`"${ref}" names no session of this plan.`);
+        for (const id of [op.fromSessionId, op.toSessionId])
+          if (id) await sessionReachable(id);
+        await recordNamed(
+          "toEntityRef" in op ? op.toEntityRef : undefined,
+          op.toEntityId
+        );
+        await check(space);
+        break;
+      }
+      case "update_session":
+        // Its door's own key (`focus_session.update`) where the session lives.
+        await sessionReachable(op.sessionId);
+        break;
+      case "create_skill":
+        if (op.scope !== "workspace")
+          outside("A skill for the whole pod or for one person");
+        await check(space);
+        break;
+      case "create_rule": {
+        if (op.scope?.kind !== "workspace")
+          outside("A rule for the whole pod or for one person");
+        // Its halves are steps of this plan, each checked on its own.
+        for (const ref of [
+          ...(op.factRef ? [op.factRef] : []),
+          ...(op.behaviourRefs ?? []),
+        ])
+          if (!configRefs.has(ref))
+            fail(`"${ref}" names no skill or automation of this plan.`);
+        op.scope.workspaceId ??= space;
+        await check(op.scope.workspaceId);
+        break;
+      }
+      case "create_automation":
+      case "create_playbook":
+      case "create_view":
+      case "create_cell": {
+        const where = pinSpace(op);
+        if (op.op === "create_view") {
+          for (const ref of op.entityRefs ?? [])
+            if (!recordRefs.has(ref)) await recordReachable(ref);
+          if (op.containerRef && !recordRefs.has(op.containerRef))
+            await recordReachable(op.containerRef);
+        }
+        await check(where);
+        break;
+      }
+      case "bind_renderer":
+        if (op.scope !== "workspace")
+          outside("A page renderer for the whole pod");
+        if (op.target?.id || !op.target?.ref || !configRefs.has(op.target.ref))
+          fail(
+            "A key limited to spaces binds a renderer to a page of its own plan only."
+          );
+        await check(pinSpace(op));
+        break;
+      case "define_kind": {
+        if (op.entityScope === "pod") outside("A kind read in every space");
+        const where = pinSpace(op);
+        kindSpaceByRef.set(op.ref, where);
+        await check(where);
+        break;
+      }
+      case "declare_lifecycle": {
+        const where = op.kindRef
+          ? kindSpaceByRef.get(op.kindRef)
+          : op.profileId
+            ? await storedRowSpace("profile", op.profileId)
+            : undefined;
+        if (!where) outside("A lifecycle of a kind with no space of its own");
+        await check(where!, op.profileId ? { id: op.profileId } : {});
+        break;
+      }
+      case "update_skill":
+      case "update_automation":
+      case "update_playbook":
+      case "update_view": {
+        const table = op.op.slice("update_".length) as
+          "skill" | "automation" | "playbook" | "view";
+        const where = await storedRowSpace(table, updateOperationTargetId(op));
+        if (!where) outside(`A ${table} with no space of its own`);
+        await check(where!, { id: updateOperationTargetId(op) });
+        break;
+      }
+      case "create_workspace":
+        outside("A new space");
+        break;
+      case "create_project":
+      case "create_track":
+        outside("A project or a goal");
+        break;
+      default:
+        // update_rule, and any arm added later: refused until someone decides
+        // where it lands (fail closed, never a silent pass).
+        fail(
+          `A key limited to spaces cannot file a "${op.op}" step in a plan yet.`
+        );
     }
-    entityOp.targetWorkspaceId ??= workspaceId!;
-    const denial = await grantWriteDenial(
-      {
-        subjectType: "entity",
-        action: "create",
-        workspaceId: entityOp.targetWorkspaceId,
-        projectId: entityOp.projectId ?? null,
-        data: { profileSlug: entityOp.profileSlug },
-      },
-      grant
-    );
-    if (denial) refuse(denial);
   }
 }
 

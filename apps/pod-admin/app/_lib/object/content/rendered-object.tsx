@@ -282,6 +282,7 @@ export function CellByKey({
   roomDocumentId,
   proposed,
   basicDoor,
+  fit = false,
 }: {
   cellKey: string;
   identity: Omit<ModuleFrameIdentity, "typeKey">;
@@ -307,6 +308,11 @@ export function CellByKey({
   proposed?: CellFrameProposed | null;
   /** Beside a failed draw: the door to the page's basic look (`BasicLookDoor`). */
   basicDoor?: ReactNode;
+  /**
+   * An HTML page cell takes its page's own height, capped (`fit-height`): a
+   * record's card. A page or a record's detail keeps the inline height.
+   */
+  fit?: boolean;
 }) {
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
@@ -360,6 +366,7 @@ export function CellByKey({
           surface={{ kind: "cell", typeKey: cellKey }}
           anchor={moduleFrameAnchor(identity)}
           refusedAction={basicDoor}
+          fit={fit}
         />
         {footer && <div className="flex justify-end">{footer}</div>}
       </div>
@@ -582,6 +589,8 @@ export function RenderedObject({
           roomDocumentId={roomDocumentId}
           proposed={proposed ?? null}
           basicDoor={basicDoor}
+          // A record's card is drawn at its own height, not a page's.
+          fit={subject.kind === "entity" && subject.slot === "entity-card"}
           {...(record ? { cover: fallbackNode } : {})}
         />
       </div>
