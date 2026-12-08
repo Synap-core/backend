@@ -85,5 +85,8 @@
  *      "this space, only what is filed in this project". How each op answers
  *      under it is `CELL_BRIDGE_PROJECT_FILTER_OPS` (filters, unaffected or
  *      refused), which the shape holds from 18.
+ *  19  what the pod holds by kind: `data.kinds` (each kind's count and how
+ *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
+ *      draws the tools an automation's flow calls (`uses` edges)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 18;
+export const CELL_BRIDGE_CONTRACT_VERSION = 19;

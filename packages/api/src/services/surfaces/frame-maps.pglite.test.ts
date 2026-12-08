@@ -65,6 +65,7 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { runFrameReadOp } from "./frame-read-ops.js";
 import type { Context } from "../../types/context.js";
 import type {
+  DataKindsAnswer,
   DataMapAnswer,
   EngineMapAnswer,
   KindsMapAnswer,
@@ -92,8 +93,10 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const asAlice = { authenticated: true, userId: ALICE, workspaceId: null };
-const read = (op: "kinds.map" | "data.map" | "engine.map", p = {}) =>
-  runFrameReadOp(asAlice as unknown as Context, op, p, null);
+const read = (
+  op: "kinds.map" | "data.map" | "engine.map" | "data.kinds",
+  p = {}
+) => runFrameReadOp(asAlice as unknown as Context, op, p, null);
 
 beforeAll(async () => {
   // The read table imports its routers (and so the database) lazily: load
@@ -151,7 +154,14 @@ beforeAll(async () => {
       ALICE,
       W,
       JSON.stringify({
-        nodes: [{ id: "n1", type: "playbook_run", data: { playbookId: PB } }],
+        nodes: [
+          { id: "n1", type: "playbook_run", data: { playbookId: PB } },
+          {
+            id: "n2",
+            type: "capability",
+            data: { verbId: "messaging.send", parameters: { to: "ops@x" } },
+          },
+        ],
         edges: [],
       }),
     ]
@@ -224,15 +234,48 @@ describe("engine.map", () => {
         ["automation", AU],
         ["playbook", PB],
         ["tool", TOOL],
+        ["tool", "step:capability:messaging.send"],
       ].sort()
     );
     expect(map.edges.map((e) => e.id).sort()).toEqual(
-      [`grants:${PB}:${TOOL}`, `runs:${AU}:${PB}`].sort()
+      [
+        `grants:${PB}:${TOOL}`,
+        `runs:${AU}:${PB}`,
+        `uses:${AU}:step:capability:messaging.send`,
+      ].sort()
     );
     const text = JSON.stringify(map);
     expect(text).not.toContain(PB_BOB);
     expect(text).not.toContain(TOOL_BOB);
     expect(text).not.toContain("0 2 * * *");
+    // The step's settings stay on the server: only what it calls crosses.
+    expect(text).not.toContain("ops@x");
+  });
+});
+
+describe("data.kinds", () => {
+  it("counts the viewer's things by kind and the links between kinds", async () => {
+    const map = (await read("data.kinds")) as DataKindsAnswer;
+    expect([...map.kinds].sort((a, b) => a.kind.localeCompare(b.kind))).toEqual(
+      [
+        { kind: "company", count: 1 },
+        { kind: "person", count: 1 },
+      ]
+    );
+    expect(map.links).toEqual([
+      {
+        id: "r:person:company:works_at",
+        source: "person",
+        target: "company",
+        relation: "works_at",
+        via: "relation",
+        count: 1,
+      },
+    ]);
+    expect(map.total).toBe(2);
+    expect(map.cut).toBe(false);
+    // Bob's thing and the link he made to it are not counted.
+    expect(JSON.stringify(map)).not.toContain("knows");
   });
 });
 
