@@ -68,6 +68,11 @@ import {
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import type { PreparedContent } from "./markdown-model";
 import { useFillHeight } from "./fill-height";
+import {
+  FIT_FRAME_INITIAL_HEIGHT,
+  fitHeightFrom,
+  withFitHeight,
+} from "./fit-height";
 
 /**
  * A page that is not run, said as a state: a mark, one short line, the host's
@@ -136,6 +141,7 @@ export function SandboxedFrame({
   fill = false,
   reads,
   themed = false,
+  height,
 }: {
   srcDoc: string;
   title: string;
@@ -151,8 +157,11 @@ export function SandboxedFrame({
   reads?: string;
   /** The page wears the reader's theme: the element paints no white under it (`frameBackdrop`). */
   themed?: boolean;
+  /** A height of its own (a frame that fits its page, `fit-height`) instead of the inline height. */
+  height?: number;
 }) {
   const backdrop = frameBackdrop(themed);
+  const ring = `rounded-lg ${backdrop} ring-1 ring-inset ring-foreground/10`;
   return (
     <iframe
       ref={frameRef}
@@ -164,10 +173,13 @@ export function SandboxedFrame({
       allow=""
       referrerPolicy="no-referrer"
       onLoad={onLoad}
+      style={!fill && height !== undefined ? { height } : undefined}
       className={
         fill
           ? `block h-full w-full ${backdrop}`
-          : `block h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg ${backdrop} ring-1 ring-inset ring-foreground/10`
+          : height !== undefined
+            ? `block w-full ${ring}`
+            : `block h-[min(80vh,900px)] min-h-[420px] w-full ${ring}`
       }
     />
   );
@@ -226,6 +238,7 @@ export function HtmlFrame({
   anchor,
   surface,
   review,
+  fit = false,
 }: {
   html: string;
   /** The page's space: the lens every read is stamped with. */
@@ -268,8 +281,14 @@ export function HtmlFrame({
    * one (scripts only).
    */
   review?: CellFrameReview | null;
+  /**
+   * The frame takes its page's own height, capped (a record's card,
+   * `fit-height`), instead of the inline height. Not with `fill`.
+   */
+  fit?: boolean;
 }) {
   const client = trpc.useUtils().client;
+  const fits = fit && !fill;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   // The box: measured when it fills, and the element Full size shows full
   // screen when the section offers it.
@@ -322,7 +341,7 @@ export function HtmlFrame({
     return {
       themed: wearsTheme,
       srcDoc: wrapHtmlForFrame(
-        withWidgetCompat(html, {
+        withWidgetCompat(fits ? withFitHeight(html) : html, {
           sample: !bridge,
           themed: wearsTheme,
           context: { entityId: widgetEntityId, workspaceId },
@@ -345,6 +364,7 @@ export function HtmlFrame({
     hotkeys,
     widgetEntityId,
     workspaceId,
+    fits,
   ]);
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
   // A new srcdoc (the theme, the brand) is a new first load, not the page
@@ -435,6 +455,19 @@ export function HtmlFrame({
   );
   useFrameHotkeyDoor(frameRef, !left && !refusal, run);
 
+  // A fitting frame takes the height its page posts (`fit-height`), only from
+  // its own frame's window.
+  const [fitHeight, setFitHeight] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!fits || left || refusal) return;
+    const onMessage = (event: MessageEvent) => {
+      const height = fitHeightFrom(event, frameRef.current?.contentWindow);
+      if (height !== null) setFitHeight(height);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [fits, left, refusal, run]);
+
   if (refusal) {
     const t = frameT();
     return (
@@ -449,7 +482,13 @@ export function HtmlFrame({
   // The context is read before the frame is built, so the page runs once,
   // already in its brand (a rebuilt srcdoc would reload, and so tear down, it).
   if (context.state === "loading") {
-    return (
+    return fits ? (
+      <div
+        aria-busy="true"
+        style={{ height: FIT_FRAME_INITIAL_HEIGHT }}
+        className="w-full rounded-lg bg-content2"
+      />
+    ) : (
       <div
         aria-busy="true"
         className="h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg bg-content2"
@@ -489,6 +528,7 @@ export function HtmlFrame({
         fill={filled}
         reads={reads}
         themed={themed}
+        height={fits ? (fitHeight ?? FIT_FRAME_INITIAL_HEIGHT) : undefined}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
           // leaving for another address.

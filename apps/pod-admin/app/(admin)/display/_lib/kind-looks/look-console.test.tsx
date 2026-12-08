@@ -138,6 +138,33 @@ describe("an open look's canvas", () => {
     expect(detail).toContain(en["preview.default"]);
   });
 
+  it("says Synap's default look for a default part that answers its built-in cell key", () => {
+    // The live pod answers a default part WITH a cell key (Synap's built-in
+    // cell): it is still Synap's default, never "a cell pod admin can't
+    // draw" (founder dogfood, 8 Dec 2026, company kind's detail).
+    const out = renderToStaticMarkup(
+      <LookCanvas
+        row={{
+          ...ROW,
+          look: {
+            card: part("Account KPI card", "generated:account-kpi"),
+            detail: {
+              name: "Synap default",
+              source: "default",
+              chosenBy: "builtIn",
+              cellKey: "__entity-block",
+            },
+          },
+        }}
+        view="real"
+        records={records()}
+      />
+    );
+    const detail = out.split('data-fallback="entity-detail"')[1]!;
+    expect(detail).toContain(en["preview.default"]);
+    expect(detail).not.toContain("in the Synap app");
+  });
+
   it("says a kind with no record, and a failed read, never one as the other", () => {
     const none = renderToStaticMarkup(
       <LookCanvas row={ROW} view="real" records={records({ latest: null })} />
