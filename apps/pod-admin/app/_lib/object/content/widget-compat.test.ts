@@ -17,11 +17,15 @@ SynapWidget.onInit(async function (init) {
 });</script></body></html>`;
 
 /** Run the compat script the way the frame does: a window with the bridge's `synap`. */
-function runInFrame(sample: boolean, context?: WidgetContext) {
+function runInFrame(
+  sample: boolean,
+  context?: WidgetContext,
+  answer: unknown = { from: "bridge" }
+) {
   const block = widgetCompatBlock({ sample, context });
   const source = /<script>([\s\S]*)<\/script>/.exec(block)![1]!;
   const win: Record<string, unknown> = {
-    synap: { query: vi.fn(async () => ({ from: "bridge" })), mutate: vi.fn() },
+    synap: { query: vi.fn(async () => answer), mutate: vi.fn() },
   };
   new Function("window", source)(win);
   return win as {
@@ -119,6 +123,56 @@ describe("a card on a record is handed THAT record (founder dogfood, 7 Dec 2026)
       context: { entityId: "</script><script>alert(1)" },
     });
     expect(block.match(/<\/script/gi)).toHaveLength(1);
+  });
+});
+
+describe("a card reads the record itself from entities.get (founder dogfood, 8 Dec 2026)", () => {
+  // The frame read door answers `entities.get` as the procedure does: the
+  // record under `entity`, beside its profile and facets (Morrow, live pod).
+  const MORROW = {
+    id: "26f6b435-d39b-438d-ba72-b60a3b1db8f8",
+    title: "Morrow",
+    properties: { website: "https://morrow.example" },
+  };
+  const DOOR_ANSWER = {
+    entity: MORROW,
+    profile: { slug: "company" },
+    facets: [],
+    externalLinks: [],
+  };
+
+  it("hands the card the record, so it draws Morrow, not 'Unnamed company'", async () => {
+    const win = runInFrame(false, { entityId: MORROW.id }, DOOR_ANSWER);
+    const res = (await win.SynapWidget.query("entities.get", {
+      id: MORROW.id,
+    })) as typeof MORROW;
+    expect(res.title).toBe("Morrow");
+    expect(res.properties.website).toBe("https://morrow.example");
+    expect(win.synap.query).toHaveBeenCalledWith("entities.get", {
+      id: MORROW.id,
+    });
+  });
+
+  it("leaves every other op as the door answers it", async () => {
+    const list = { entities: [MORROW], entity: MORROW };
+    const win = runInFrame(false, undefined, list);
+    expect(
+      await win.SynapWidget.query("entities.list", { profileSlug: "company" })
+    ).toBe(list);
+  });
+
+  it("an answer with no entity object stays as it came (a refusal, a bare record)", async () => {
+    for (const answer of [
+      null,
+      { error: "refused" },
+      { entity: "x" },
+      MORROW,
+    ]) {
+      const win = runInFrame(false, undefined, answer);
+      expect(await win.SynapWidget.query("entities.get", { id: "e" })).toBe(
+        answer
+      );
+    }
   });
 });
 

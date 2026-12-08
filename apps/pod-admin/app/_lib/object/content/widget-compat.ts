@@ -13,6 +13,16 @@
  *     (`{ context }`, and the context as the second argument).
  *   - `SynapWidget.query` / `mutate` forward to `window.synap`, so a card's
  *     reads still go through the host bridge and its floor, never anywhere new.
+ *     One answer is reshaped: `entities.get`. The frame read door answers it
+ *     as the procedure does (`{ entity, profile, facets, … }`), and every
+ *     live card written for the widget host reads the entity itself
+ *     (`res.title`, `res.properties`: company, person, task, decision and
+ *     finding cards, the two bar simulators, read on the live pod 8 Dec
+ *     2026), so a card drew "Unnamed company" for Morrow. `SynapWidget.query`
+ *     hands such a card the `entity` the answer carries; `window.synap.query`
+ *     is untouched. The other ops those cards ask (`entities.list`,
+ *     `lifecycle.board`) are read as the door answers them already
+ *     (`res.entities || res.items`, `board.columns`).
  *   - `navigate`, `resize`, `toast`, `error`, `openPanel`, `onUpdate` and
  *     `subscribe` are accepted and do nothing: pod admin is not the work
  *     surface, so a card's "open this" has nowhere to go here.
@@ -126,7 +136,11 @@ export function widgetCompatBlock({
     subscribe: function () { return none; },
     query: function (operation, params) {
       if (SAMPLE && operation === "entities.get") return Promise.resolve(SAMPLE);
-      return window.synap.query(operation, params);
+      var asked = window.synap.query(operation, params);
+      if (operation !== "entities.get") return asked;
+      return asked.then(function (answer) {
+        return answer && typeof answer === "object" && answer.entity && typeof answer.entity === "object" ? answer.entity : answer;
+      });
     },
     mutate: function (operation, payload) { return window.synap.mutate(operation, payload); }
   };
