@@ -3548,6 +3548,179 @@ async function applyFoldAnchorsIntoAttachments(
       tally(rows[0]?.edges ?? 0, 0, kept[0]?.n ?? 0);
       return counts;
     }
+    case "scope-home": {
+      // A space's or a project's Home into its ONE store, the surface
+      // attached in its `detail` slot (lane H3, design "Home: one door").
+      // Precedence, per scope: an attached Home already there wins (nothing
+      // is written); else the scope's own home binding (a shared scope:
+      // workspace, then project, then pod; newest first); else the space's
+      // start page mirror (`settings.layout.primarySurface`). A cell becomes
+      // a cell instance in the scope's space; a view is attached as itself.
+      // Every live home binding row is then REVOKED (kept, never deleted: the
+      // resolution no longer reads it), and each scope that had one gets ONE
+      // `home.migrated` event naming what it kept and every pointer dropped.
+      // A website or desktop-app start page, a dangling view, a cell with no
+      // space and a kind-wide home row (every space's Home) are not moved:
+      // counted under `anchorsKept`. The mirror stays for the desktop app.
+      await runStatement(
+        tx,
+        `
+        CREATE TEMP TABLE _scope_home_pick ON COMMIT DROP AS
+        WITH has_home AS (
+          SELECT DISTINCT l.from_type AS anchor_kind, l.from_id AS anchor_id
+          FROM links l
+          WHERE l.link_type = 'attaches' AND l.from_type IN ('workspace', 'project')
+            AND l.metadata->>'slot' = 'detail'
+        ),
+        bound AS (
+          SELECT DISTINCT ON (b.subject_kind, b.subject_id)
+                 b.subject_kind AS anchor_kind, b.subject_id AS anchor_id,
+                 b.ref AS r, 'binding'::text AS src, b.id::text AS binding_id,
+                 CASE WHEN b.subject_kind = 'workspace' THEN b.subject_id::uuid
+                      ELSE coalesce(b.workspace_id, p.workspace_id) END AS workspace_id,
+                 b.created_by AS user_id
+          FROM renderer_bindings b
+          LEFT JOIN projects p ON b.subject_kind = 'project' AND p.id::text = b.subject_id
+          WHERE b.subject_kind IN ('workspace', 'project') AND b.subject_id IS NOT NULL
+            AND b.content_kind = 'entity-detail' AND b.surface = 'app'
+            AND b.revoked_at IS NULL AND b.scope_kind::text <> 'user'
+            AND b.ref->>'kind' IN ('cell', 'view')
+          ORDER BY b.subject_kind, b.subject_id,
+                   CASE b.scope_kind::text WHEN 'workspace' THEN 0 WHEN 'project' THEN 1 ELSE 2 END,
+                   b.created_at DESC
+        ),
+        mirror AS (
+          SELECT 'workspace'::text AS anchor_kind, w.id::text AS anchor_id,
+                 w.settings->'layout'->'primarySurface' AS r, 'start-page'::text AS src,
+                 NULL::text AS binding_id, w.id AS workspace_id, w.owner_id AS user_id
+          FROM workspaces w
+          WHERE w.settings->'layout'->'primarySurface'->>'kind' IN ('cell', 'view')
+        ),
+        candidates AS (
+          SELECT * FROM bound
+          UNION ALL
+          SELECT m.* FROM mirror m
+          WHERE NOT EXISTS (
+            SELECT 1 FROM bound b2
+            WHERE b2.anchor_kind = m.anchor_kind AND b2.anchor_id = m.anchor_id)
+        )
+        SELECT c.*, gen_random_uuid() AS cell_id
+        FROM candidates c
+        WHERE NOT EXISTS (
+          SELECT 1 FROM has_home h
+          WHERE h.anchor_kind = c.anchor_kind AND h.anchor_id = c.anchor_id)
+      `
+      );
+      const homeMeta = `jsonb_build_object(
+          'position', (SELECT count(*)::int FROM links lp
+                       WHERE lp.from_type = s.anchor_kind AND lp.from_id = s.anchor_id
+                         AND lp.link_type = 'attaches'),
+          'slot', 'detail', 'migratedFrom', '${op.source}', 'homeFrom', s.src)`;
+      const cellRows = await runStatement<{ cells: number; edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT * FROM _scope_home_pick x
+          WHERE x.r->>'kind' = 'cell' AND coalesce(x.r->>'cellKey', '') <> ''
+            AND x.workspace_id IS NOT NULL
+        ),
+        cells AS (
+          INSERT INTO cell_instances (id, workspace_id, user_id, cell_type, config, created_by_kind, trust_level)
+          SELECT s.cell_id, s.workspace_id, s.user_id, s.r->>'cellKey',
+                 CASE WHEN jsonb_typeof(s.r->'props') = 'object' THEN s.r->'props' ELSE '{}'::jsonb END,
+                 'system', 'trusted'
+          FROM s
+          RETURNING id
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, s.anchor_kind, s.anchor_id, 'cell_instance', s.cell_id::text, 'attaches',
+                 ${homeMeta}, s.user_id
+          FROM s JOIN cells c ON c.id = s.cell_id
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT (SELECT count(*)::int FROM cells) AS cells,
+               (SELECT count(*)::int FROM edges) AS edges
+      `
+      );
+      const viewRows = await runStatement<{ edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (
+          SELECT x.*, x.r->>'viewId' AS view_id FROM _scope_home_pick x
+          WHERE x.r->>'kind' = 'view'
+            AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = x.r->>'viewId')
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, s.anchor_kind, s.anchor_id, 'view', s.view_id, 'attaches',
+                 ${homeMeta}, s.user_id
+          FROM s
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT count(*)::int AS edges FROM edges
+      `
+      );
+      // One event per scope whose home binding rows are dropped: what it
+      // keeps as its Home now, and every pointer revoked (restorable by hand).
+      await runStatement(
+        tx,
+        `
+        INSERT INTO events (type, subject_id, subject_type, data, user_id, source)
+        SELECT 'home.migrated', b.subject_id, b.subject_kind,
+               jsonb_build_object(
+                 'opKey', '${op.opKey}',
+                 'kept', (SELECT jsonb_build_object('type', l.to_type, 'id', l.to_id,
+                                                    'from', coalesce(l.metadata->>'homeFrom', 'attached'))
+                          FROM links l
+                          WHERE l.link_type = 'attaches' AND l.from_type = b.subject_kind
+                            AND l.from_id = b.subject_id AND l.metadata->>'slot' = 'detail'
+                          ORDER BY l.created_at LIMIT 1),
+                 'dropped', jsonb_agg(jsonb_build_object(
+                   'source', 'binding', 'bindingId', b.id::text,
+                   'scope', b.scope_kind::text, 'ref', b.ref) ORDER BY b.created_at)),
+               'system', 'conversion'
+        FROM renderer_bindings b
+        WHERE b.subject_kind IN ('workspace', 'project') AND b.subject_id IS NOT NULL
+          AND b.content_kind = 'entity-detail' AND b.surface = 'app'
+          AND b.revoked_at IS NULL
+        GROUP BY b.subject_kind, b.subject_id
+      `
+      );
+      await runStatement(
+        tx,
+        `
+        UPDATE renderer_bindings SET revoked_at = now()
+        WHERE subject_kind IN ('workspace', 'project') AND subject_id IS NOT NULL
+          AND content_kind = 'entity-detail' AND surface = 'app'
+          AND revoked_at IS NULL
+      `
+      );
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT
+          (SELECT count(*)::int FROM _scope_home_pick x
+           WHERE NOT (
+             (x.r->>'kind' = 'cell' AND coalesce(x.r->>'cellKey', '') <> '' AND x.workspace_id IS NOT NULL)
+             OR (x.r->>'kind' = 'view' AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = x.r->>'viewId'))))
+          + (SELECT count(*)::int FROM workspaces w
+             WHERE w.settings->'layout'->'primarySurface'->>'kind' IN ('url', 'app'))
+          + (SELECT count(*)::int FROM renderer_bindings b
+             WHERE b.subject_kind IN ('workspace', 'project') AND b.subject_id IS NULL
+               AND b.content_kind = 'entity-detail' AND b.revoked_at IS NULL) AS n
+      `
+      );
+      await runStatement(tx, `DROP TABLE IF EXISTS _scope_home_pick`);
+      tally(
+        (cellRows[0]?.edges ?? 0) + (viewRows[0]?.edges ?? 0),
+        cellRows[0]?.cells ?? 0,
+        kept[0]?.n ?? 0
+      );
+      return counts;
+    }
     case "cell-relation": {
       const rows = await runStatement<{ edges: number }>(
         tx,

@@ -83,8 +83,14 @@ export function useHomeState(scope: HomeScope): HomeState {
 export function ScopeHome({
   scope,
   canPickView = true,
+  onChooseHome,
 }: {
   scope: HomeScope;
+  /**
+   * Opens the Home picker: the ONE act of a Home pod admin cannot draw
+   * ("Choose another Home"). Omitted, that state explains with no act.
+   */
+  onChooseHome?: () => void;
   /**
    * The page or bento pick lists the space's views through a pod-admin read
    * (`views.adminList`): a page a member reads (`/open/project/<id>`) leaves
@@ -112,12 +118,12 @@ export function ScopeHome({
           workspaceId={scope.workspaceId}
           title={scope.name}
           fill
-          fallback={<Undrawable />}
+          fallback={<Undrawable scope={scope} onChooseHome={onChooseHome} />}
           subject="cell"
         />
       );
     case "undrawable":
-      return <Undrawable />;
+      return <Undrawable scope={scope} onChooseHome={onChooseHome} />;
     case "surface":
       if (home.surface.type === "view") {
         return (
@@ -133,7 +139,7 @@ export function ScopeHome({
           <HomePage documentId={home.surface.id} title={home.title ?? null} />
         );
       }
-      return <Undrawable />;
+      return <Undrawable scope={scope} onChooseHome={onChooseHome} />;
     case "unbound":
       return (
         <section
@@ -154,13 +160,40 @@ export function ScopeHome({
   }
 }
 
-/** A bound cell this pod cannot run: said, beside the header's Change Home. */
-function Undrawable() {
+/**
+ * A Home pod admin cannot draw (`isDrawableHomeCell`): EXPLAIN, with ONE act
+ * to choose another (lane H3, finding 5d0bc7be). Never a dead block, and
+ * never another surface drawn in its place: the Home stays what was set
+ * until someone changes it. The page header shows no Change Home in this
+ * state, so there is one door, not two.
+ */
+function Undrawable({
+  scope,
+  onChooseHome,
+}: {
+  scope: HomeScope;
+  onChooseHome?: () => void;
+}) {
   const t = useT(SCOPE_HOME_CATALOGS);
   return (
-    <p className="rounded-lg bg-content2 px-3 py-3 text-small text-foreground/85">
-      {t("home.undrawable")}
-    </p>
+    <section
+      aria-label={t("home.undrawable.title", { kind: scope.of })}
+      className="flex flex-col items-start gap-3 rounded-lg bg-content2 px-4 py-4"
+    >
+      <div className="flex flex-col gap-1">
+        <h2 className="text-small font-medium text-foreground">
+          {t("home.undrawable.title", { kind: scope.of })}
+        </h2>
+        <p className="max-w-prose text-small text-foreground/70">
+          {t("home.undrawable")}
+        </p>
+      </div>
+      {onChooseHome && (
+        <Button size="sm" color="primary" onPress={onChooseHome}>
+          {t("home.undrawable.choose")}
+        </Button>
+      )}
+    </section>
   );
 }
 

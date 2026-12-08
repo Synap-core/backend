@@ -57,6 +57,7 @@ import { TRPCError } from "@trpc/server";
 
 import { assertMayBindRenderer } from "./renderer-binding-authz.js";
 import { isPerObjectBindingKind } from "../renderers/renderer-targets.js";
+import type { ScopeHomeChoice } from "../surfaces/scope-home.js";
 import {
   assertRendererRefAllowedForScope,
   bindingProjectOf,
@@ -200,6 +201,76 @@ export interface SetProfileRendererInput {
 }
 
 /**
+ * Whether a renderer write names a scope's Home: one space or one project in
+ * its `detail` slot, in the app (`RENDERER_TARGETS.home` stores its rows
+ * under the kind the id opens as). Such a write goes to the one Home store.
+ */
+export function isHomeBindingTarget(input: {
+  profileSlug: string;
+  subjectId: string | null;
+  slot: RendererSlot;
+  surface?: RendererSurface;
+}): boolean {
+  return (
+    (input.profileSlug === "workspace" || input.profileSlug === "project") &&
+    typeof input.subjectId === "string" &&
+    input.subjectId.length > 0 &&
+    input.slot === "detail" &&
+    (input.surface ?? "app") === "app"
+  );
+}
+
+/** A home write: the ref becomes the scope's Home through `setScopeHome`. */
+async function writeHomeThroughOneDoor(input: {
+  anchor: { kind: "workspace" | "project"; id: string };
+  ref: RendererRef | null;
+  userId: string;
+  sourceProposalId: string | null;
+}): Promise<void> {
+  const { ref } = input;
+  const r = ref as (RendererRef & Record<string, unknown>) | null;
+  let choice: ScopeHomeChoice;
+  if (r === null) {
+    choice = null;
+  } else if (r.kind === "cell" && typeof r.cellKey === "string" && r.cellKey) {
+    choice = {
+      kind: "cell",
+      cellKey: r.cellKey,
+      ...(r.props && typeof r.props === "object"
+        ? { props: r.props as Record<string, unknown> }
+        : {}),
+    };
+  } else if (r.kind === "view" && typeof r.viewId === "string" && r.viewId) {
+    choice = {
+      kind: "view",
+      viewId: r.viewId,
+      ...(typeof r.title === "string" && r.title ? { title: r.title } : {}),
+    };
+  } else {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "A Home is a view, a document or a cell. A website start page is set with synap_set_start_page (url).",
+    });
+  }
+  const { setScopeHome } = await import("../surfaces/scope-home.js");
+  try {
+    await setScopeHome({
+      anchor: input.anchor,
+      choice,
+      userId: input.userId,
+      workspaceId: input.anchor.kind === "workspace" ? input.anchor.id : null,
+      proposalId: input.sourceProposalId,
+    });
+  } catch (err) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
  * Apply a profile renderer write.
  *
  * Caller MUST have gated on intent first (`checkPermissionOrPropose` — agent
@@ -268,6 +339,35 @@ export async function setProfileRenderer(
     "collection" | "entity-detail" | "entity-card" | "entity-profile";
 
   await assertMayBindRenderer({ userId, scope, workspaceId, projectId });
+
+  // A HOME is not a binding any more (lane H3, design "Home: one door"): a
+  // write naming ONE space or project in its `detail` slot is the Home of
+  // that scope, and goes to the one Home store, the surface attached in the
+  // scope's `detail` slot (`setScopeHome`). Every door that reaches here
+  // (`profiles.setRenderer`, `profiles.setProfileRendererOverride`, the
+  // approval of a `profile/renderer.set` proposal) is so an alias onto it.
+  if (isHomeBindingTarget({ profileSlug, subjectId, slot, surface })) {
+    // One shared Home per scope (founder, 8 Dec 2026: no personal Home). A
+    // `user` write was gated as a personal choice: it must not become the
+    // Home everyone sees.
+    if (scope === "user") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "A Home is shared by everyone who opens the space or project: there is no personal Home. Set it for the space or project.",
+      });
+    }
+    await writeHomeThroughOneDoor({
+      anchor: {
+        kind: profileSlug as "workspace" | "project",
+        id: subjectId as string,
+      },
+      ref,
+      userId,
+      sourceProposalId,
+    });
+    return;
+  }
 
   // SURFACE ↔ RENDERER TYPE. An `mcp-app` cell serves outside AI hosts only; a
   // frame/iframe cell is an in-app React/ESM renderer. Handing either to the

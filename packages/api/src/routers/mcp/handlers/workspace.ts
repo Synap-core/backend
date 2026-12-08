@@ -936,14 +936,17 @@ export const workspaceHandlers = {
     }
     // The inputs take "" and blanks: a blank value counts as not given.
     const str = (v: string | undefined) => v?.trim() || undefined;
+    const viewId = str(args.viewId);
     const cellKey = str(args.cellKey);
     const url = str(args.url);
     const clear = args.clear === true;
-    const chosen = [cellKey, url, clear || undefined].filter(Boolean).length;
+    const chosen = [viewId, cellKey, url, clear || undefined].filter(
+      Boolean
+    ).length;
     if (chosen !== 1) {
       return ok({
         error:
-          "Name exactly one start page: cellKey (a cell from synap_list_cells), url (a website, with podAppClientId when it is a pod app), or clear: true (the space's own home).",
+          "Name exactly one start page: viewId (a bento, board or whiteboard), cellKey (a cell from synap_list_cells), url (a website, with podAppClientId when it is a pod app), or clear: true (no Home).",
       });
     }
     const title = str(args.title);
@@ -955,14 +958,18 @@ export const workspaceHandlers = {
     }
     const primarySurface = clear
       ? null
-      : cellKey
-        ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
-        : {
-            kind: "url" as const,
-            url: url!,
-            ...(title ? { title } : {}),
-            ...(podAppClientId ? { podApp: { clientId: podAppClientId } } : {}),
-          };
+      : viewId
+        ? { kind: "view" as const, viewId, ...(title ? { title } : {}) }
+        : cellKey
+          ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
+          : {
+              kind: "url" as const,
+              url: url!,
+              ...(title ? { title } : {}),
+              ...(podAppClientId
+                ? { podApp: { clientId: podAppClientId } }
+                : {}),
+            };
     return ok(
       await setStartPageDoor(opsActor(ctx), {
         workspaceId,

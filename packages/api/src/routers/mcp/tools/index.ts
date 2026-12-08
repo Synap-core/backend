@@ -6380,9 +6380,13 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Set what a Space opens on: a cell (cellKey, from synap_list_cells for that workspace: e.g. an app cell made with synap_create_cell), a website (url; with podAppClientId when it is a pod app signing in with Synap), or clear:true for the space's own home. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+        "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
       input: z.object({
         workspaceId: z.string().describe("Workspace UUID"),
+        viewId: z
+          .string()
+          .optional()
+          .describe("The view to open on: a bento, board or whiteboard."),
         cellKey: z
           .string()
           .optional()

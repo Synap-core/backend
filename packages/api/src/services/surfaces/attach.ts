@@ -567,6 +567,22 @@ async function gate(
   };
 }
 
+/**
+ * Whether an attachment is the HOME of a space or a project: its `detail`
+ * slot (lane H3, design "Home: one door"). That slot holds ONE look, so a
+ * write there always replaces the one it had (`replaceSlot`): a scope never
+ * carries two concurrent Homes.
+ */
+export function isScopeHomeSlot(
+  anchor: SurfaceAnchor,
+  slot: string | null | undefined
+): boolean {
+  return (
+    (anchor.kind === "workspace" || anchor.kind === "project") &&
+    slot === "detail"
+  );
+}
+
 /** What the gate and the approval read: the edge and its metadata. */
 function attachData(
   title: string,
@@ -623,14 +639,30 @@ export async function attachSurface(
     attachData(title, name, input.anchor, input.surface, input)
   );
   if (!g.go) return g.result;
-  const written = await insertAttachment({
-    anchor: input.anchor,
-    surface: input.surface,
-    workspaceId: valid.workspaceId,
-    createdBy: actor.userId,
-    meta: input,
-    attribution: { agentUserId: actor.agentUserId, proposalId: g.receiptId },
-  });
+  const written = isScopeHomeSlot(input.anchor, input.slot)
+    ? await replaceSlot({
+        anchor: input.anchor,
+        slot: "detail",
+        surface: input.surface,
+        workspaceId: valid.workspaceId,
+        userId: actor.userId,
+        label: input.label ?? null,
+        attribution: {
+          agentUserId: actor.agentUserId,
+          proposalId: g.receiptId,
+        },
+      }).then((r) => ({ inserted: true, linkId: r.linkId! }))
+    : await insertAttachment({
+        anchor: input.anchor,
+        surface: input.surface,
+        workspaceId: valid.workspaceId,
+        createdBy: actor.userId,
+        meta: input,
+        attribution: {
+          agentUserId: actor.agentUserId,
+          proposalId: g.receiptId,
+        },
+      });
   if (written.inserted) {
     await stampAutoApprovedCreate({
       receiptId: g.receiptId,
@@ -736,6 +768,18 @@ export async function applyApprovedSurfaceLink(input: {
   };
   const problem = attachmentMetaProblem(meta);
   if (problem) return { ok: false, why: problem };
+  if (isScopeHomeSlot(anchor, meta.slot)) {
+    await replaceSlot({
+      anchor,
+      slot: "detail",
+      surface,
+      workspaceId: valid.workspaceId,
+      userId: input.ownerUserId,
+      label: meta.label ?? null,
+      attribution,
+    });
+    return { ok: true, rows: 1 };
+  }
   const written = await insertAttachment({
     anchor,
     surface,

@@ -1,21 +1,25 @@
 /**
  * A space's Home and an engine object's page read through the ONE door and
  * draw through the ONE resolution (wave eb60e1fd), on PGlite, through the
- * REAL doors:
+ * REAL doors.
  *
+ * ONE HOME STORE (lane H3, design "Home: one door"): a space's Home is the
+ * surface attached to it in its `detail` slot. Every door that sets a Home
+ * is an alias onto it, and none writes the home renderer binding:
  *   - `workspaces.setPrimarySurface` (the browser's route; MCP
- *     `synap_set_start_page` goes through it) writes the space's HOME
- *     binding (`renderer_bindings`, `subject_kind` `workspace`) and its
- *     `primarySurface` mirror;
- *   - `profiles.getEffectiveRenderers` with `profileSlug` = the stored
- *     subject kind and `subjectId` = the object answers it, and a playbook's
- *     attached look (`surfaces.attach`, anchor `playbook`) as `attached`;
- *   - that answer goes through `resolveObjectRenderer` (subjects `home` and
- *     `engine`) as pod admin hands it over.
+ *     `synap_set_start_page` goes through it), which still writes its
+ *     `primarySurface` mirror for the desktop app;
+ *   - `setProfileRenderer` naming the space's Home (`profiles.setRenderer`,
+ *     `profiles.setProfileRendererOverride`, a `profile/renderer.set`
+ *     approval);
+ *   - `surfaces.attach` in the space's `detail` slot, which REPLACES the
+ *     Home it had (one per scope by construction).
+ * `profiles.getEffectiveRenderers` answers the attached Home as `attached`,
+ * and `resolveObjectRenderer` (subject `home`) draws it as pod admin does.
  *
- * Reachability, not shape: what the start-page door wrote must DRAW the
- * Home, a cleared start page must give the space map back, and the mirror
- * must say the same thing.
+ * Reachability, not shape: what each door wrote must DRAW the Home, a
+ * cleared start page must give the host's fallback back, and no door may
+ * leave a `renderer_bindings` row for the space.
  *
  * Governance is stubbed: a person's call is allowed. Not seen: production
  * Postgres constraints, an agent's proposal and its approval replay (the
@@ -79,17 +83,26 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { surfacesRouter } from "../routers/surfaces.js";
 import { profilesRouter } from "../routers/profiles.js";
 import { workspacesRouter } from "../routers/workspaces.js";
+import { setProfileRenderer } from "./profiles/set-profile-renderer.js";
 
 const ALICE = randomUUID();
 const W = randomUUID(); // Alice's space
 const PB = randomUUID(); // a playbook in W
 const BOARD = randomUUID(); // a bento in W: the start page
+const OTHER = randomUUID(); // another bento in W
 const LOOK = randomUUID(); // a cell instance in W: the playbook's own page
 
 const PLAYBOOK_CELL = "cell:acme:playbook-page";
+const HOME_CELL = "cell:acme:space-cockpit";
 const installed: InstalledRenderer[] = [
   {
     key: PLAYBOOK_CELL,
+    runtime: "frame",
+    contentKind: "entity-detail",
+    viewTypes: [],
+  },
+  {
+    key: HOME_CELL,
     runtime: "frame",
     contentKind: "entity-detail",
     viewTypes: [],
@@ -171,8 +184,12 @@ beforeAll(async () => {
     [W, ALICE]
   );
   await q(
-    `insert into views (id, workspace_id, user_id, name, type, category) values ($1,$2,$3,'Pipeline','bento','structured')`,
-    [BOARD, W, ALICE]
+    `insert into views (id, workspace_id, user_id, name, type, category) values ($1,$2,$3,'Pipeline','bento','structured'), ($4,$2,$3,'Cockpit','bento','structured')`,
+    [BOARD, W, ALICE, OTHER]
+  );
+  await q(
+    `insert into widget_definitions (type_key, name, renderer_type, content_kind, is_active) values ($1,'Space cockpit','frame','entity-detail',true)`,
+    [HOME_CELL]
   );
   await q(
     `insert into playbooks (id, name, created_by, goal_template, workspace_id) values ($1,'Qualify a lead',$2,'g',$3)`,
@@ -184,8 +201,28 @@ beforeAll(async () => {
   );
 }, 60_000);
 
-describe("a space's Home is one setting for the start-page door and the resolution", () => {
-  it("unset, the space map draws it", async () => {
+/** The space's Home rows: the attachments in its `detail` slot. */
+async function homeLinks(): Promise<{ to_type: string; to_id: string }[]> {
+  return (
+    await q<{ to_type: string; to_id: string }>(
+      `select to_type, to_id from links where from_type='workspace' and from_id=$1 and link_type='attaches' and metadata->>'slot'='detail'`,
+      [W]
+    )
+  ).rows;
+}
+
+/** Live home bindings of the space: none may ever be written (lane H3). */
+async function homeBindings(): Promise<number> {
+  return (
+    await q<{ n: number }>(
+      `select count(*)::int as n from renderer_bindings where subject_kind='workspace' and subject_id=$1 and revoked_at is null`,
+      [W]
+    )
+  ).rows[0]!.n;
+}
+
+describe("a space's Home is ONE store: every door is an alias onto its detail slot", () => {
+  it("unset, the host's fallback draws it", async () => {
     const { resolution } = await drawn(home, "workspace", W);
     expect(resolution).toEqual({
       kind: "cell",
@@ -195,7 +232,7 @@ describe("a space's Home is one setting for the start-page door and the resoluti
     });
   });
 
-  it("a start page set through setPrimarySurface draws the Home, and the mirror says the same", async () => {
+  it("setPrimarySurface with a view attaches it as the Home; the mirror says the same; no binding", async () => {
     const res = await workspacesRouter
       .createCaller(ctx(ALICE))
       .setPrimarySurface({
@@ -203,41 +240,86 @@ describe("a space's Home is one setting for the start-page door and the resoluti
         primarySurface: { kind: "view", viewId: BOARD, title: "Pipeline" },
       });
     expect(res).toMatchObject({ status: "updated" });
-    const { answer, resolution } = await drawn(home, "workspace", W);
-    expect(resolution).toEqual({
+    expect(await homeLinks()).toEqual([{ to_type: "view", to_id: BOARD }]);
+    const { resolution } = await drawn(home, "workspace", W);
+    expect(resolution).toMatchObject({
       kind: "surface",
       surface: { type: "view", id: BOARD },
-      body: "view",
-      title: "Pipeline",
-      via: "binding",
-      readFailed: false,
-    });
-    // The space's own row answered, not a kind-wide one.
-    expect(answer.bindings?.["entity-detail"]).toEqual({
-      scope: "workspace",
-      subjectId: W,
+      via: "attached-surface",
     });
     expect(await primarySurfaceOf(W)).toEqual({
       kind: "view",
       viewId: BOARD,
       title: "Pipeline",
     });
+    expect(await homeBindings()).toBe(0);
   });
 
-  it("cleared (the space's own home), the space map is back and the mirror is null", async () => {
+  it("setPrimarySurface with a cell REPLACES the Home: one cell instance in the slot, drawn", async () => {
+    await workspacesRouter.createCaller(ctx(ALICE)).setPrimarySurface({
+      workspaceId: W,
+      primarySurface: { kind: "cell", cellKey: HOME_CELL },
+    });
+    const rows = await homeLinks();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.to_type).toBe("cell_instance");
+    const { resolution } = await drawn(home, "workspace", W);
+    expect(resolution).toMatchObject({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: HOME_CELL },
+      via: "attached-surface",
+    });
+    expect(await homeBindings()).toBe(0);
+  });
+
+  it("setProfileRenderer naming the space's Home is the same door: the view replaces the cell", async () => {
+    await setProfileRenderer({
+      userId: ALICE,
+      workspaceId: W,
+      profileSlug: "workspace",
+      subjectId: W,
+      slot: "detail",
+      ref: { kind: "view", viewId: OTHER },
+      scope: "workspace",
+    });
+    expect(await homeLinks()).toEqual([{ to_type: "view", to_id: OTHER }]);
+    expect(await homeBindings()).toBe(0);
+  });
+
+  it("a personal Home is refused: a Home is shared", async () => {
+    await expect(
+      setProfileRenderer({
+        userId: ALICE,
+        workspaceId: W,
+        profileSlug: "workspace",
+        subjectId: W,
+        slot: "detail",
+        ref: { kind: "view", viewId: BOARD },
+        scope: "user",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await homeLinks()).toEqual([{ to_type: "view", to_id: OTHER }]);
+  });
+
+  it("surfaces.attach in the space's detail slot replaces the Home it had (no second, concurrent Home)", async () => {
+    const res = await surfacesRouter.createCaller(ctx(ALICE)).attach({
+      anchor: { kind: "workspace", id: W },
+      surface: { type: "view", id: BOARD },
+      slot: "detail",
+    });
+    expect(res).toMatchObject({ status: "attached" });
+    expect(await homeLinks()).toEqual([{ to_type: "view", to_id: BOARD }]);
+  });
+
+  it("cleared (no Home), the host's fallback is back and the mirror is null", async () => {
     await workspacesRouter
       .createCaller(ctx(ALICE))
       .setPrimarySurface({ workspaceId: W, primarySurface: null });
+    expect(await homeLinks()).toEqual([]);
     const { resolution } = await drawn(home, "workspace", W);
     expect(resolution).toMatchObject({ kind: "cell", via: "host-fallback" });
     expect(await primarySurfaceOf(W)).toBeNull();
-    const live = (
-      await q<{ n: number }>(
-        `select count(*)::int as n from renderer_bindings where subject_kind='workspace' and subject_id=$1 and revoked_at is null`,
-        [W]
-      )
-    ).rows[0]!.n;
-    expect(live).toBe(0);
+    expect(await homeBindings()).toBe(0);
   });
 });
 

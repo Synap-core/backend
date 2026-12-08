@@ -11,6 +11,9 @@
  *                   (the `attached` relation, `services/surfaces/attach.ts`),
  *                   every anchor kind, each surface under its own table's
  *                   floor. The ONE store of an object's attached surfaces.
+ *                   A space's or a project's HOME is its row in the
+ *                   `detail` slot, listed with relation `home` (lane H3,
+ *                   design "Home: one door"); no other row is a Home.
  *   renders         `readBoundRenderer` (the one ladder,
  *                   `getEffectiveRendererWithSource` over `renderer_bindings`
  *                   then the legacy stores) for the anchor's kind, per slot.
@@ -20,13 +23,13 @@
  *   views           `scopedDb` on `views` (the VISIBLE floor,
  *                   `viewReadableWhere`, never owner-only): project pins and
  *                   exposures, a kind's views (`scope_profile_ids`,
- *                   `config.profileSlug`), a space's home boards
- *                   (`metadata.homeScope`, `metadata.scopedSurface`), a
+ *                   `config.profileSlug`), the boards made for a space
+ *                   (`metadata.homeScope`, `metadata.scopedSurface`: listed
+ *                   `pinned`, an empty auto-made one not at all), a
  *                   session's board (`metadata.sessionId`).
  *   profile-bento   `workspaces.settings.profileBentoViewIds[slug]`.
  *   entity-body     the entity's one document (`entities.document_id`).
  *   session-outputs the `artifacts` ledger of a session.
- *   start-page      a space's `settings.layout.primarySurface`.
  *   sites           a project's Site (`resource_shares`, public, 0336).
  *
  * An entity's bento (`system_data.bentoViewId`) and a cell linked to an
@@ -276,11 +279,26 @@ function sourcesFor(
 ): Source[] {
   const { anchor } = loaded;
   // Read FIRST: `dedupe` keeps the first row naming a surface.
+  const isScope = anchor.kind === "workspace" || anchor.kind === "project";
   const out: Source[] = [
     {
       source: "attaches",
-      read: (truncated) =>
-        readAttachedSurfaces(access, anchor, SURFACE_SOURCE_LIMIT, truncated),
+      read: async (truncated) => {
+        const rows = await readAttachedSurfaces(
+          access,
+          anchor,
+          SURFACE_SOURCE_LIMIT,
+          truncated
+        );
+        // A space's or a project's Home is the surface attached in its
+        // `detail` slot: the ONE Home store (lane H3, design "Home: one
+        // door"). It is listed as the `home` row; nothing else is.
+        return isScope
+          ? rows.map((r) =>
+              r.slot === "detail" ? { ...r, relation: "home" as const } : r
+            )
+          : rows;
+      },
     },
   ];
   switch (anchor.kind) {
@@ -314,34 +332,34 @@ function sourcesFor(
       );
       break;
     case "workspace":
-      out.push(
-        {
-          source: "views",
-          read: (truncated) =>
-            readViews(
-              truncated,
-              access,
-              anchor,
-              and(
-                eq(views.workspaceId, anchor.id),
-                or(
-                  drizzleSql`${views.metadata}->>'homeScope' = 'workspace'`,
-                  and(
-                    drizzleSql`${views.metadata}->>'homeScope' = 'user'`,
-                    eq(views.userId, ctx.userId)
-                  ),
-                  and(
-                    drizzleSql`${views.metadata}->>'scopedSurface' = 'true'`,
-                    isNull(views.projectId),
-                    drizzleSql`${views.metadata}->>'sessionId' IS NULL`
-                  )
+      out.push({
+        source: "views",
+        read: (truncated) =>
+          readViews(
+            truncated,
+            access,
+            anchor,
+            and(
+              eq(views.workspaceId, anchor.id),
+              or(
+                drizzleSql`${views.metadata}->>'homeScope' = 'workspace'`,
+                and(
+                  drizzleSql`${views.metadata}->>'homeScope' = 'user'`,
+                  eq(views.userId, ctx.userId)
+                ),
+                and(
+                  drizzleSql`${views.metadata}->>'scopedSurface' = 'true'`,
+                  isNull(views.projectId),
+                  drizzleSql`${views.metadata}->>'sessionId' IS NULL`
                 )
-              )!,
-              () => "home"
-            ),
-        },
-        { source: "start-page", read: () => readStartPage(access, loaded) }
-      );
+              ),
+              NOT_AN_EMPTY_AUTO_BOARD
+            )!,
+            // Boards made for the space (the desktop app's dashboard, its
+            // auto-made boards): candidates for its Home, never its Home.
+            () => "pinned"
+          ),
+      });
       break;
     case "project":
       out.push(
@@ -352,13 +370,10 @@ function sourcesFor(
               truncated,
               access,
               anchor,
-              eq(views.projectId, anchor.id),
-              (v) =>
-                isScopedSurface(v.metadata)
-                  ? "home"
-                  : v.exposedAt
-                    ? "exposed"
-                    : "pinned"
+              and(eq(views.projectId, anchor.id), NOT_AN_EMPTY_AUTO_BOARD)!,
+              // A board made for the project is a candidate for its Home,
+              // never its Home (the one store is its `detail` slot).
+              (v) => (v.exposedAt ? "exposed" : "pinned")
             ),
         },
         { source: "sites", read: () => readSites(access, anchor) }
@@ -400,10 +415,6 @@ function viewBody(type: string): SurfaceBody {
   if (type === "bento") return "bento";
   if (type === "whiteboard") return "whiteboard";
   return "view";
-}
-
-function isScopedSurface(metadata: unknown): boolean {
-  return (metadata as Record<string, unknown> | null)?.scopedSurface === true;
 }
 
 interface ViewRow {
@@ -453,6 +464,23 @@ function documentRow(
     source,
   };
 }
+
+/**
+ * Leaves out the EMPTY boards the desktop app made by itself on first open
+ * (`views.resolveScopedSurface`, `metadata.scopedSurface`): no blocks, no
+ * canvas document, never edited since it was made (founder, 8 Dec 2026, Q3:
+ * project Synap carried 3 such bentos that agents read as its "home"). The
+ * row stays, so the desktop app's resolver finds it and makes no twin; no
+ * list shows it. A whiteboard (it has a canvas document) is always listed.
+ */
+const NOT_AN_EMPTY_AUTO_BOARD = drizzleSql`NOT (
+  coalesce(${views.metadata}->>'scopedSurface', '') = 'true'
+  AND ${views.documentId} IS NULL
+  AND ${views.updatedAt} = ${views.createdAt}
+  AND CASE WHEN jsonb_typeof(${views.config}->'blocks') = 'array'
+    THEN jsonb_array_length(${views.config}->'blocks') = 0
+    ELSE true END
+)`;
 
 const VIEW_COLUMNS = {
   id: true,
@@ -605,69 +633,6 @@ async function readProfileBentos(
     rows.map((r) => r.id!).filter(Boolean)
   );
   return found.map((v) => viewRow(v, loaded.anchor, "home", "profile-bento"));
-}
-
-/** A space's start page (`settings.layout.primarySurface`). */
-async function readStartPage(
-  access: AccessContext,
-  loaded: LoadedAnchor
-): Promise<SurfaceRow[]> {
-  const layout = loaded.workspaceSettings?.layout as
-    { primarySurface?: Record<string, unknown> | null } | undefined;
-  const ps = layout?.primarySurface;
-  if (!ps || typeof ps !== "object") return [];
-  const { anchor } = loaded;
-  const title = typeof ps.title === "string" ? ps.title : "";
-  const base = {
-    relation: "home" as const,
-    anchor,
-    readOnly: false,
-    source: "start-page",
-  };
-  switch (ps.kind) {
-    case "view": {
-      const [v] = await readViewsByIds(access, [String(ps.viewId)]);
-      // A start page naming a view the caller cannot see shows nothing.
-      return v ? [viewRow(v, anchor, "home", "start-page")] : [];
-    }
-    case "cell":
-      return [
-        {
-          ...base,
-          id: String(ps.cellKey),
-          body: "cell",
-          title: title || String(ps.cellKey),
-          cellKey: String(ps.cellKey),
-          openUrl: openLink(anchor.id),
-        },
-      ];
-    case "url":
-      return [
-        {
-          ...base,
-          id: String(ps.url),
-          body: "app",
-          title: title || String(ps.url),
-          openUrl: String(ps.url),
-          readOnly: true,
-        },
-      ];
-    case "app":
-      return [
-        {
-          ...base,
-          id: String(ps.appId),
-          body: "app",
-          title: title || String(ps.appId),
-          openUrl:
-            ps.rendererType === "external" && typeof ps.url === "string"
-              ? ps.url
-              : openLink(anchor.id),
-        },
-      ];
-    default:
-      return [];
-  }
 }
 
 /** What a session produced (the `artifacts` ledger), swept ones left out. */
