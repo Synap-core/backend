@@ -371,6 +371,52 @@ export class WorkspaceRepository extends BaseRepository<
   }
 
   /**
+   * THE ONE WRITER of `settings.healthIgnores` (space health ignores, read by
+   * `space-health.ts`). Records `healthIgnores[key] = { reason }`, or with
+   * `reason: null` removes that key. ONE atomic UPDATE: the new map is built
+   * from the stored one inside the statement, so two concurrent ignores (or an
+   * ignore racing a rename or a start-page change) never lose each other's
+   * write, and every other setting and every other ignore is carried over.
+   * The caller validates the key and the reason (`workspaces.setHealthIgnore`).
+   */
+  async setHealthIgnore(
+    id: string,
+    key: string,
+    reason: string | null,
+    userId: string
+  ): Promise<Workspace> {
+    const stored = sql`CASE
+      WHEN jsonb_typeof(${workspaces.settings}->'healthIgnores') = 'object'
+        THEN ${workspaces.settings}->'healthIgnores'
+      ELSE '{}'::jsonb
+    END`;
+    const next =
+      reason === null
+        ? sql`(${stored}) - ${key}::text`
+        : sql`(${stored}) || jsonb_build_object(${key}::text, jsonb_build_object('reason', ${reason}::text))`;
+    const [workspace] = await this.db
+      .update(workspaces)
+      .set({
+        settings: sql`jsonb_set(
+          COALESCE(${workspaces.settings}, '{}'::jsonb),
+          '{healthIgnores}',
+          ${next},
+          true
+        )`,
+        updatedAt: new Date(),
+      } as Partial<NewWorkspace>)
+      .where(eq(workspaces.id, id))
+      .returning();
+
+    if (!workspace) {
+      throw new Error("Workspace not found");
+    }
+
+    await this.emitWorkspaceCompleted("update", workspace, userId);
+    return workspace;
+  }
+
+  /**
    * THE ONE WRITER of `settings.exposurePolicy` (Sites W2 S3). Called only by
    * the owner's `shares.setPolicy`, which validates the value against the
    * policy schema first. `null` removes the key (back to the code default).

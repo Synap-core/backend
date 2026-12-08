@@ -72,6 +72,9 @@ import { storage } from "@synap/storage";
 import { workspaceRuntimePrimarySurfaceSchema } from "../schemas/workspace-primary-surface.js";
 import { visualIdentitySchema } from "../schemas/visual-identity.js";
 import { assertPrimarySurfaceOpens } from "../services/workspace-primary-surface-check.js";
+import { normalizeHealthIgnore } from "../services/space-contract/space-health.js";
+import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
+import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { applyWorkspaceStartPage } from "../services/workspace-start-page.js";
 import { logger, isPodReadableWorkspace } from "./workspaces/helpers.js";
 import {
@@ -749,6 +752,123 @@ const coreProcedures = {
     }),
 
   /**
+   * Record (or, with `clear`, remove) a space health IGNORE: `settings.
+   * healthIgnores[key] = { reason }`, the store `space-health.ts` reads. The
+   * ONE writer of that key (it is server-owned: a settings save can neither
+   * plant nor erase it). Same shape as `setPrimarySurface`: the ADMIN-floored
+   * `workspace/update` gate (an agent proposes, the person approves), then ONE
+   * atomic jsonb write (`WorkspaceRepository.setHealthIgnore`) that touches
+   * only this key. The reason is required and trimmed (the reader refuses an
+   * ignore without one); the key must be one the health check can produce.
+   */
+  setHealthIgnore: protectedProcedure
+    .input(
+      z.object({
+        workspaceId: z.string().uuid(),
+        /** A finding key or a check id, as `synap_diagnose` lists them. */
+        key: z.string().max(200),
+        /** Why this finding is accepted. Required unless `clear`. */
+        reason: z.string().max(500).optional(),
+        /** Remove the ignore instead of recording it. */
+        clear: z.boolean().optional(),
+        /** Why, in the person's words — shown to the reviewer. */
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      // A space the person cannot see, a space the key's grant does not name
+      // and an id that is nothing are ONE answer (no existence oracle): the
+      // person's floor AND the key's grant, before anything else is said.
+      const [visible] =
+        spacesWithinRequestGrant([input.workspaceId]).length > 0
+          ? await db
+              .select({ id: workspaces.id })
+              .from(workspaces)
+              .where(
+                and(
+                  eq(workspaces.id, input.workspaceId),
+                  userVisibleWhere(workspaces.id, ctx.userId)
+                )
+              )
+              .limit(1)
+          : [];
+      if (!visible) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Workspace not found",
+        });
+      }
+
+      const ignore = normalizeHealthIgnore(input);
+      if ("refusal" in ignore) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: ignore.refusal });
+      }
+
+      const data = {
+        id: input.workspaceId,
+        operation: "set_health_ignore",
+        key: ignore.key,
+        reason: ignore.reason,
+      };
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        subjectType: "workspace" as const,
+        action: "update" as const,
+        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        data,
+      });
+
+      if ("denied" in perm && perm.denied) {
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      }
+      if ("granted" in perm && !perm.granted) {
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Recording a health ignore requires approval."
+          ),
+        };
+      }
+
+      const dbConn = await getDb();
+      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
+      await workspaceRepo.setHealthIgnore(
+        input.workspaceId,
+        ignore.key,
+        ignore.reason,
+        ctx.userId
+      );
+
+      auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data,
+      });
+      emitSideEffects({
+        subjectType: "workspace",
+        action: "update",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
+
+      return {
+        status: "updated" as const,
+        message:
+          ignore.reason === null
+            ? "Health ignore removed."
+            : "Health ignore recorded.",
+      };
+    }),
+
+  /**
    * Set intelligence service for workspace (owner/admin only)
    */
   setIntelligenceService: protectedProcedure
@@ -1325,6 +1445,7 @@ export const workspacesRouter = router({
   get: coreProcedures.get,
   update: coreProcedures.update,
   setPrimarySurface: coreProcedures.setPrimarySurface,
+  setHealthIgnore: coreProcedures.setHealthIgnore,
   setIntelligenceService: coreProcedures.setIntelligenceService,
   updateBrief: briefProcedures.updateBrief,
   delete: coreProcedures.delete,

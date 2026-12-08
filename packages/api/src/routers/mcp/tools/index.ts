@@ -6410,6 +6410,39 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_ignore_health_finding",
+      group: "spaces",
+      // `workspaces.setHealthIgnore`: the workspace/update gate (ADMIN floor).
+      access: fence.WRITE,
+      annotations: {
+        title: "Ignore a space health finding",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        'Record that a space health finding is KNOWN AND ACCEPTED, so synap_diagnose lists it under `ignored` with your reason instead of as open (it is never hidden: its tier stays counted as "n ignored"). Use it only for a finding someone has decided to live with, never to silence one nobody has read. `key` is the finding\'s `key` from synap_diagnose (e.g. "relation-as-property:deal.owner") or a check id (every non-error finding of that check; an `error` is never covered by a check id: ignore it by its own key). A `reason` is REQUIRED: one honest sentence on why it is accepted. `clear: true` removes the ignore. A key the health check cannot produce is refused with the valid forms. Governed: an agent always proposes and the person approves — `proposed` is success. A space you cannot see answers "Workspace not found".',
+      input: z.object({
+        workspaceId: z.string().describe("Workspace UUID"),
+        key: z
+          .string()
+          .describe(
+            "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck)."
+          ),
+        reason: z
+          .string()
+          .optional()
+          .describe("Why it is accepted. Required, unless clear is true."),
+        clear: z.boolean().optional().describe("true = remove this ignore."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why, in the person's words — shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
       name: "synap_update_space_brief",
       group: "spaces",
       access: fence.WRITE,
