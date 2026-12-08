@@ -398,9 +398,11 @@ describe("capabilityAuthProblems: several ways to connect", () => {
     const problems = capabilityAuthProblems(def);
     expect(problems.map((p) => p.path)).toEqual([
       "tools[0].methods[0].authBinding",
+      // per_user on the method that acts as the bot: a person's key acts as them.
+      "tools[0].methods[0].acts",
       "tools[0].methods[1].credentialRef",
     ]);
-    expect(problems[1]!.message).toMatch(
+    expect(problems[2]!.message).toMatch(
       /^Tool "github" method "token": credentialRef "githubTokn" matches no vault\[\] entry/
     );
   });

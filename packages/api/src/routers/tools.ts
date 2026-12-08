@@ -39,7 +39,10 @@ import {
 import type { Tool } from "@synap/database/schema";
 import { requireUserId } from "../utils/user-scoped.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
-import { toolNotRetiredWhere } from "../services/tools/visibility.js";
+import {
+  toolNotMethodRowWhere,
+  toolNotRetiredWhere,
+} from "../services/tools/visibility.js";
 import { toolCapabilityForReader } from "../services/tools/tool-capability.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -119,7 +122,10 @@ export const toolsRouter = router({
           and(
             lens,
             userVisibleWhere(tools.workspaceId, userId),
-            toolNotRetiredWhere()
+            toolNotRetiredWhere(),
+            // A way to connect of a tool (0491) is part of its anchor, never
+            // its own tool in the list.
+            toolNotMethodRowWhere()
           )
         )
         .orderBy(desc(tools.createdAt))

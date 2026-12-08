@@ -112,6 +112,13 @@ import { createCapabilityFromDefinition } from "./create-from-definition.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerToolExecutors } from "../../routers/proposals/executors/tool.js";
+import { setToolApproved } from "./set-tool-approved.js";
+import {
+  toolNotMethodRowWhere,
+  toolNotRetiredWhere,
+} from "../tools/visibility.js";
+import { and as andWhere, asc } from "drizzle-orm";
+import { tools as toolsSchema } from "@synap/database/schema";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -497,5 +504,59 @@ describe("the install precheck reads every way to connect", () => {
   it("a key way beside the OAuth one: installs without the provider (the params carry the key)", async () => {
     await install(githubDefinition(), { token: "ghp_test" });
     expect(await toolRows()).toHaveLength(3);
+  });
+});
+
+/**
+ * Review of backend#1720 (must-fix): a method row (`<tool>:<key>`) showed in
+ * every read that enumerates tools (pod admin's Tools page, the capability
+ * registry) as its own disabled tool, and turning one on made a credentialed
+ * callable tool outside its anchor's governance. The enumerating reads AND in
+ * `toolNotMethodRowWhere()` (source tripwire: `tools/visibility.test.ts`); here
+ * the predicate runs on the rows a real install writes, and the one enable
+ * door (`setToolApproved`, behind tools.setApproved, enableMany and the Hub
+ * approve) refuses a method row.
+ */
+describe("a way to connect is never a tool of its own", () => {
+  it("the enumerating reads' floor keeps the anchor and drops every method row", async () => {
+    await install(githubDefinition(), { token: "ghp_test" });
+    expect((await toolRows()).map((r) => r.name)).toEqual([
+      "github",
+      "github:synap_app",
+      "github:token",
+    ]);
+
+    const db = h.db as {
+      select: (f: unknown) => {
+        from: (t: unknown) => {
+          where: (w: unknown) => {
+            orderBy: (o: unknown) => Promise<Array<{ name: string }>>;
+          };
+        };
+      };
+    };
+    const listed = await db
+      .select({ name: toolsSchema.name })
+      .from(toolsSchema)
+      .where(andWhere(toolNotRetiredWhere(), toolNotMethodRowWhere()))
+      .orderBy(asc(toolsSchema.name));
+    expect(listed.map((r) => r.name)).toEqual(["github"]);
+  });
+
+  it("a method row cannot be turned on by itself", async () => {
+    await install(githubDefinition(), { token: "ghp_test" });
+    const methodRows = (await toolRows()).filter((r) => r.method_of !== null);
+    expect(methodRows).toHaveLength(2);
+
+    for (const row of methodRows) {
+      await expect(
+        setToolApproved({ userId: OWNER, toolId: row.id, approved: true })
+      ).rejects.toThrow(/is a way to connect of another tool/);
+    }
+    expect(
+      (await toolRows())
+        .filter((r) => r.method_of !== null)
+        .map((r) => r.approved)
+    ).toEqual([false, false]);
   });
 });

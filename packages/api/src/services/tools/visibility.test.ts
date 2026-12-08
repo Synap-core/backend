@@ -3,7 +3,7 @@ import { readFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { toolNotRetiredWhere } from "./visibility.js";
+import { toolNotMethodRowWhere, toolNotRetiredWhere } from "./visibility.js";
 
 /**
  * Local Postgres is not available to this suite, so "absent from the registry"
@@ -93,5 +93,41 @@ describe("the discovery reads apply it", () => {
     expect(start).toBeGreaterThan(-1);
     const listRead = src.slice(start, start + 500);
     expect(listRead).toContain("toolNotRetiredWhere()");
+  });
+});
+
+/**
+ * A tool with several ways to connect (0491) is one anchor plus one row per
+ * method. A method row is never its own tool: the enumerating reads drop it.
+ * The rows-level proof (a real install, the predicate run on PGlite, and the
+ * enable door refusing a method row) is in
+ * `capabilities/create-from-definition.auth-methods.pglite.test.ts`.
+ */
+describe("toolNotMethodRowWhere — a way to connect is not a tool of its own", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const read = (p: string): string => readFileSync(join(here, p), "utf8");
+
+  it("keeps only rows with no anchor (method_of IS NULL)", () => {
+    const q = new PgDialect().sqlToQuery(toolNotMethodRowWhere());
+    expect(q.sql.trim()).toBe('"tools"."method_of" is null');
+  });
+
+  it("capability-registry's tool select ANDs it in", () => {
+    const src = read("../capabilities/capability-registry.ts");
+    const start = src.indexOf("const toolRows = await db");
+    expect(start).toBeGreaterThan(-1);
+    const toolRead = src.slice(
+      start,
+      src.indexOf(";", src.indexOf(".where(", start) + 6)
+    );
+    expect(toolRead).toContain("toolNotMethodRowWhere()");
+  });
+
+  it("the tools.list door ANDs it in", () => {
+    const src = read("../../routers/tools.ts");
+    const start = src.indexOf("const rows = await db");
+    expect(start).toBeGreaterThan(-1);
+    const listRead = src.slice(start, src.indexOf(".orderBy(", start));
+    expect(listRead).toContain("toolNotMethodRowWhere()");
   });
 });
