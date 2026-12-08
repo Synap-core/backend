@@ -852,6 +852,8 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
   const HOST = randomUUID();
   const DOCUMENT = randomUUID();
   const FLYER = randomUUID();
+  const TICKET = randomUUID();
+  const SECRET = randomUUID();
   const made: string[] = [];
   /**
    * One record. `ws` is its own space; a SHARED kind's row is never stamped
@@ -887,14 +889,20 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
   }
   async function playbook(
     ws: string | null,
-    o: { outputs?: string[]; stageOutputs?: string[]; status?: string }
-  ): Promise<void> {
+    o: {
+      outputs?: string[];
+      stageOutputs?: string[];
+      status?: string;
+      by?: string;
+    }
+  ): Promise<string> {
+    const id = randomUUID();
     await q(
       `insert into playbooks (id, workspace_id, created_by, name, goal_template, expected_outputs, stages, status, created_at, updated_at)
-       values (gen_random_uuid(),$1,$2,'P','g',$3::jsonb,$4::jsonb,$5,now(),now())`,
+       values ($6,$1,$2,'P','g',$3::jsonb,$4::jsonb,$5,now(),now())`,
       [
         ws,
-        USER,
+        o.by ?? USER,
         JSON.stringify((o.outputs ?? []).map((kind) => ({ key: kind, kind }))),
         JSON.stringify([
           { key: "s1", name: "Do" },
@@ -908,8 +916,10 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
           },
         ]),
         o.status ?? "active",
+        id,
       ]
     );
+    return id;
   }
   const collector = (name: string, produces = ["soiree", "host"]) =>
     space(name, {
@@ -933,8 +943,10 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
          ($2,'venue','Venue','Venues','kind','workspace',true),
          ($3,'host','Host','Hosts','role','workspace',true),
          ($4,'document','Document','Documents','kind','pod',true),
-         ($5,'flyer','Flyer','Flyers','kind','workspace',false)`,
-      [SOIREE, VENUE, HOST, DOCUMENT, FLYER]
+         ($5,'flyer','Flyer','Flyers','kind','workspace',false),
+         ($6,'ticket','Ticket','Tickets','kind','workspace',true),
+         ($7,'secret','Secret','Secrets','kind','workspace',true)`,
+      [SOIREE, VENUE, HOST, DOCUMENT, FLYER, TICKET, SECRET]
     );
     BORDEAUX = await collector("Bordeaux", ["soiree", "host", "flyer"]);
     // Its playbook declares a kind WITH a lifecycle (deal), one without
@@ -947,6 +959,28 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
     // its own, and a pod-wide one — both naming `person` (no lifecycle).
     await playbook(BORDEAUX, { stageOutputs: ["person"], status: "archived" });
     await playbook(null, { outputs: ["person"] });
+    // THE space's playbooks are the contract's set (`spacePlaybooksWhere`):
+    // a playbook homed in a space the caller cannot read but SHARED with
+    // Bordeaux is one of them (its `ticket`); another member's DRAFT homed in
+    // Bordeaux is not (its `secret`), nor is a project-scope blueprint.
+    const shared = await playbook(HIDDEN, {
+      stageOutputs: ["ticket"],
+      by: "other",
+    });
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id, granted_by, granted_at)
+       values ('playbook',$1,$2,'other',now())`,
+      [shared, BORDEAUX]
+    );
+    await playbook(BORDEAUX, {
+      stageOutputs: ["secret"],
+      status: "draft",
+      by: "other",
+    });
+    const blueprint = await playbook(BORDEAUX, { outputs: ["secret"] });
+    await q(`update playbooks set scope = 'project' where id = $1`, [
+      blueprint,
+    ]);
     await thing(BORDEAUX, PERSON, "person", 1);
     // Rows that must NOT count: a `document` record and a `flyer` made here.
     await thing(BORDEAUX, DOCUMENT, "document", 1);
@@ -993,6 +1027,14 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
         windowDays: 14,
         latestAt: expect.any(String),
       },
+      {
+        profileSlug: "ticket",
+        label: "Ticket",
+        plural: "Tickets",
+        count: 0,
+        windowDays: 14,
+        latestAt: null,
+      },
     ]);
     // A space that declares no such kind carries no `made` at all.
     for (const ws of [DEV, MISC, LIB]) {
@@ -1036,6 +1078,32 @@ describe("lifecycle.home — made: a kind with no lifecycle (D4)", () => {
         second,
       ]);
     }
+  });
+
+  it("a key bounded by a grant reads no playbook it cannot read: only the space's intent says what it makes", async () => {
+    // The key reads soiree and venue records in Bordeaux but no playbook:
+    // `venue` (and `ticket`) are declared only by playbooks, so it learns
+    // neither (the raw read handed it every playbook of the space).
+    const home = await runWithGrant(
+      {
+        scopes: [
+          {
+            permissions: [
+              "entity.soiree.read",
+              "entity.venue.read",
+              "entity.ticket.read",
+            ],
+            workspaceIds: [BORDEAUX],
+            projectIds: null,
+            entityIds: null,
+          },
+        ],
+        clientId: null,
+      } as KeyGrant,
+      () => caller().home()
+    );
+    const bordeaux = home.spaces.find((s) => s.workspaceId === BORDEAUX);
+    expect(bordeaux?.made?.map((m) => m.profileSlug)).toEqual(["soiree"]);
   });
 
   afterAll(async () => {
