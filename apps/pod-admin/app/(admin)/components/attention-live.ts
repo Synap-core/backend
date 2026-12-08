@@ -83,7 +83,7 @@ export function attentionRetryDelay(
 ): number {
   return Math.max(
     ATTENTION_RETRY_MIN_MS,
-    Math.floor(random() * attentionRetryCeiling(attempt))
+    attentionRetryCeiling(attempt)
   );
 }
 
