@@ -74,6 +74,7 @@ import {
 import type { SQL } from "@synap/database";
 import {
   classifyOwedAsk,
+  NEEDS_YOU_STOPPED_AFTER_MS,
   type NeedsYouFoldCounts,
   type NeedsYouSlotClass,
 } from "@synap-core/types/needs-you/rule";
@@ -620,6 +621,11 @@ async function withAskerNames(slots: OwedSlot[]): Promise<OwedSlot[]> {
  * for the page ({@link listOwedSlots}) and THE count ({@link countNeedsYouOwed}),
  * so the number and the rows read one population.
  */
+/** `ids` as ONE bound `uuid[]` parameter (never one parameter per id). */
+function uuidArrayParam(ids: readonly string[]): SQL {
+  return drizzleSql`${`{${ids.join(",")}}`}::uuid[]`;
+}
+
 /**
  * Which of `ids` hold an open PR (`sessionIdsBlockingOpenPr`, loaded on first
  * use): the read the page and the count make when the caller shares none.
@@ -717,10 +723,19 @@ export async function listOwedSlots(
           .limit(limit)
       )
     : undefined;
+  // The clocks feed only the rule's class (`projectOwedSlots`), so they read
+  // `events` and room posts since the stopped clock, as the count does: a
+  // constant time bound on the hypertable that never moves the class. Taken
+  // before the class's own clock, so it can only read MORE rows, never fewer.
   const clocks = pageIds
     ? sessionAgentEventClocks(
         "focus_sessions",
-        drizzleSql`SELECT ny_page.id FROM ny_page`
+        drizzleSql`SELECT ny_page.id FROM ny_page`,
+        {
+          since: new Date(
+            (params.now ?? new Date()).getTime() - NEEDS_YOU_STOPPED_AFTER_MS
+          ),
+        }
       )
     : undefined;
   const fields = {
@@ -894,11 +909,23 @@ export async function countNeedsYouOwed(
   const blockingIds = ids.filter((id) => blocking.has(id));
   const blocksOpenPr =
     blockingIds.length > 0
-      ? drizzleSql`${inArray(focusSessions.id, blockingIds)}`
+      ? drizzleSql`focus_sessions.id = ANY(${uuidArrayParam(blockingIds)})`
       : drizzleSql`false`;
-  const clocks = sessionAgentEventClocks("focus_sessions", ids);
+  // The owing ids are bound ONCE (`ny_owing`), read by the clocks and the
+  // slot pass. The clocks read `events` and room posts only since the
+  // stopped clock (a constant time bound on the hypertable): the class
+  // compares them with nothing older, so it never moves
+  // (`sessionAgentEventClocks` `since`, a session with no start excepted).
+  const clocks = sessionAgentEventClocks(
+    "focus_sessions",
+    drizzleSql`SELECT ny_owing.id FROM ny_owing`,
+    { since: new Date(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS) }
+  );
   const cls = needsYouSlotClassSql("focus_sessions", now, blocksOpenPr, clocks);
   const rows = (await db.execute(drizzleSql`
+    WITH ny_owing AS MATERIALIZED (
+      SELECT unnest(${uuidArrayParam(ids)}) AS id
+    )
     SELECT ny_slot.cls AS cls,
            count(*)::int AS n,
            count(DISTINCT ny_slot.session_id)::int AS sessions,
@@ -917,7 +944,7 @@ export async function countNeedsYouOwed(
             CASE WHEN jsonb_typeof(focus_sessions.expected_outputs) = 'array'
                  THEN focus_sessions.expected_outputs ELSE '[]'::jsonb END
           ) AS slot
-         WHERE ${inArray(focusSessions.id, ids)}
+         WHERE focus_sessions.id IN (SELECT ny_owing.id FROM ny_owing)
            -- The page's draft rule: on a draft only a slot that asks (the
            -- page's isDraft is triagePendingWhere, whose exact complement
            -- this is, a NULL origin included).

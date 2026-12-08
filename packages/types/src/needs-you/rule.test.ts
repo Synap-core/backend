@@ -301,6 +301,25 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
     // The agent's own question (a choose, which ends with its session) on
     // ended work stays Stopped, a relay waiting for the tap included: the
     // Stopped arm comes first, Review later takes only what it leaves.
+    // Lead, 8 Dec 2026: an ask that blocks an OPEN PR is live work, ended
+    // session or not: it stays in the headline (and never ages).
+    it("an ask on ended work that blocks an open PR stays in the headline", () => {
+      for (const slot of [
+        { ...ask, ask: { mode: "act" } },
+        { ...ask, owedSince: ago(30 * DAY) },
+        ask,
+      ]) {
+        for (const status of ["closed", "failed", "cancelled"]) {
+          expect(
+            classifyOwedAsk(slot, { ...live, status, blocksOpenPr: true }, NOW)
+          ).toBe("needs_you");
+          expect(classifyOwedAsk(slot, { ...live, status }, NOW)).not.toBe(
+            "needs_you"
+          );
+        }
+      }
+    });
+
     it("the agent's question on ended work stays Stopped, a relay too", () => {
       for (const slot of [ask, { ...ask, pendingRelay: { text: "yes" } }]) {
         for (const status of ["closed", "failed", "cancelled"]) {

@@ -1180,8 +1180,11 @@ export function toolDefinitions() {
           .describe(
             "'summary' (default) returns one compact row per proposal — id, type, target, provenance, and a one-line summary — which is what a LIST is for. 'full' includes the entire `data` payload of every row: only ask for it when you need to inspect a specific proposal's contents, and pair it with a small `limit`."
           ),
+        // `heads-up` files notifications only (decision a93a7086 Q9): no
+        // proposal ever lands in it, so the proposals filter does not offer it.
         package: z
           .enum(REVIEW_PACKAGES)
+          .exclude(["heads-up"])
           .optional()
           .describe(
             "Only proposals of this review package — the decision they ask the person: questions, access, releases, how-things-work (skills, rules, playbooks, automations, governance), data-changes, hand-offs, knowledge, bookkeeping (an agent's notes on its own session)."
@@ -3743,7 +3746,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker, live work no agent is working on right now, under 7 days old or a commitment. Everything else is in a named fold, never dropped: `working` (an agent is on it: it asks when they can), `stopped` (no agent moved the session for 7 days: resume or close it), `review_later` (a real ask over 7 days), `from_system` (no real asker raised it), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
+        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker, live work no agent is working on right now, under 7 days old or a commitment, or any ask that blocks an open PR. Everything else is in a named fold, never dropped: `working` (an agent is on it: it asks when they can), `stopped` (no agent moved the session for 7 days, or the agent's own question on ended work: resume or close it), `review_later` (a real ask over 7 days, or any other ask on a closed, failed or cancelled session, commitments included, unless it blocks an open PR), `from_system` (no real asker raised it: status signals and automation notices too, filed under the `heads-up` review package, never `questions`), `changes_to_review` (pending proposals nothing waits on). The counts are counted over every owed ask, never cut at a page. `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
       input: z.object({
         workspaceId: z
           .string()

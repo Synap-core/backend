@@ -20,7 +20,12 @@
  *   - a commitment aged into Review later (stakes, a secret, a gate, a relay);
  *   - a PLANNED step (forming, P2) read as owing: every class on it is NULL,
  *     before the machine and commitment arms (a gate, a decision ask no
- *     agent filed, a person deliverable, a stopped session).
+ *     agent filed, a person deliverable, a stopped session);
+ *   - the clocks' time bound (`since`, the count's form) moving a class: a
+ *     session with no start whose only clock is old must still read
+ *     stopped (bounded, it would read NULL, live); every row runs bounded;
+ *   - an ask on ended work that blocks an open PR read as Review later
+ *     (lead, 8 Dec 2026: an open PR is live work, it stays in the headline).
  *
  * TEST-ONLY relative import of the authored rule, the
  * `owed-slot-predicate.parity.pglite.test.ts` pattern.
@@ -222,7 +227,7 @@ async function sqlClass(
  */
 async function sqlClassesOnePage(
   page: ReadonlyArray<{ id: string; blocksOpenPr: boolean }>,
-  source: "list" | "query"
+  source: "list" | "query" | "bounded"
 ): Promise<Map<string, string | null>> {
   const list = (ids: readonly string[]) =>
     drizzleSql.join(
@@ -231,9 +236,13 @@ async function sqlClassesOnePage(
     );
   const ids = page.map((p) => p.id);
   const blocking = page.filter((p) => p.blocksOpenPr).map((p) => p.id);
+  // `bounded` is the count's form: events and posts since the stopped clock.
   const clocks = sessionAgentEventClocks(
     "fs",
-    source === "list" ? ids : drizzleSql`SELECT id FROM focus_sessions`
+    source === "query" ? drizzleSql`SELECT id FROM focus_sessions` : ids,
+    source === "bounded"
+      ? { since: new Date(NOW.getTime() - 7 * DAY) }
+      : undefined
   );
   const blocks =
     blocking.length > 0
@@ -408,6 +417,31 @@ const ROWS: ReadonlyArray<{
   {
     rulesOut: "8-day-old evidence read as live",
     session: { startedAt: ago(20 * DAY), agentPostAt: ago(8 * DAY) },
+    slot: ASK,
+  },
+  {
+    rulesOut: "an 8-day-old agent event read as live",
+    session: { startedAt: ago(20 * DAY), agentEventAt: ago(8 * DAY) },
+    slot: ASK,
+  },
+  // ── no start, only an OLD clock: the time bound must not drop it ────────
+  {
+    rulesOut: "no start and only an 8-day-old agent event read as live",
+    session: { startedAt: null, agentEventAt: ago(8 * DAY) },
+    slot: ASK,
+  },
+  {
+    rulesOut: "no start and only an 8-day-old agent post read as live",
+    session: { startedAt: null, agentPostAt: ago(8 * DAY) },
+    slot: ASK,
+  },
+  {
+    rulesOut: "no start, an old event and a fresh post read as stopped",
+    session: {
+      startedAt: null,
+      agentEventAt: ago(9 * DAY),
+      agentPostAt: ago(DAY),
+    },
     slot: ASK,
   },
   ...[
@@ -664,6 +698,18 @@ const ROWS: ReadonlyArray<{
     slot: { ...ASK, status: "done" },
   },
   {
+    rulesOut:
+      "a person's act on CLOSED work blocking an open PR left the headline",
+    session: { ...LIVE, status: "closed", blocksOpenPr: true },
+    slot: { ...ASK, ask: { mode: "act" } },
+  },
+  {
+    rulesOut:
+      "an agent's confirm on CLOSED work blocking an open PR read as Stopped",
+    session: { ...LIVE, status: "closed", blocksOpenPr: true },
+    slot: ASK,
+  },
+  {
     rulesOut: "an open PR rescued a system ask",
     session: { ...LIVE, blocksOpenPr: true },
     slot: { owner: "human", askCause: { kind: "decision" } },
@@ -730,7 +776,7 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
         want: classifyOwedAsk(slot, factsOf(session), NOW),
       });
     }
-    for (const source of ["list", "query"] as const) {
+    for (const source of ["list", "query", "bounded"] as const) {
       const got = await sqlClassesOnePage(page, source);
       expect(
         page.map((p) => ({ source, rulesOut: p.rulesOut, cls: got.get(p.id) }))

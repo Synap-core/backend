@@ -116,31 +116,108 @@ export interface SessionAgentEventClocks {
   workPost: SQL;
 }
 
+/** Options of {@link sessionAgentEventClocks}. */
+export interface SessionAgentEventClocksOptions {
+  /**
+   * Read only the agent events and room posts AT or AFTER this instant: the
+   * constant time bound `events` (a hypertable) needs on a read over many
+   * sessions (`read-performance`). A reader that only CLASSES sessions passes
+   * `now - NEEDS_YOU_STOPPED_AFTER_MS`: the class compares the clocks with
+   * that instant and with the (shorter) working window only, and `GREATEST`
+   * skips the NULL an older-only clock now reads, so the class never moves.
+   * One exception, read unbounded: a session with no `started_at`, whose only
+   * clock may be an old one (stopped by it; NULL would read it live). A reader
+   * that SHOWS the clock values passes nothing: they stay exact.
+   */
+  since?: Date;
+}
+
+/** A Postgres `uuid[]` literal of `ids`: ONE bound parameter for the list. */
+function uuidArray(ids: readonly string[]): SQL {
+  return drizzleSql`${`{${ids.join(",")}}`}::uuid[]`;
+}
+
 /**
  * {@link SessionAgentEventClocks} for the sessions aliased `s` whose ids are
- * `sessionIds`: a list, or SQL selecting them, rendered inside `IN (...)`
- * THREE times (the events pass, the rooms pass, the page rows). So pass SQL
- * that is cheap to repeat: a read of a CTE that holds the page's ids
- * (`SELECT ny_page.id FROM ny_page`, `listOwedSlots`), never the candidates'
- * whole query, which would run three times over every candidate. Name the
- * page, not every session: the pass groups only those.
+ * `sessionIds`: a list, bound ONCE as a `uuid[]` parameter (a materialized
+ * `ny_ev_ids` the passes read), or SQL selecting them, rendered inside
+ * `IN (...)` THREE times (the events pass, the rooms pass, the page rows).
+ * So pass SQL that is cheap to repeat: a read of a CTE that holds the page's
+ * ids (`SELECT ny_page.id FROM ny_page`, `listOwedSlots`), never the
+ * candidates' whole query, which would run three times over every candidate.
+ * Name the page, not every session: the pass groups only those.
  */
 export function sessionAgentEventClocks(
   s: string,
-  sessionIds: readonly string[] | SQL
+  sessionIds: readonly string[] | SQL,
+  opts: SessionAgentEventClocksOptions = {}
 ): SessionAgentEventClocks {
   const list = Array.isArray(sessionIds)
     ? (sessionIds as readonly string[])
     : null;
+  const idsCte = list
+    ? drizzleSql`ny_ev_ids AS MATERIALIZED (
+        SELECT unnest(${uuidArray(list)}) AS id
+      ),`
+    : drizzleSql``;
   const ids = (): SQL =>
-    !list
-      ? (sessionIds as SQL)
-      : list.length > 0
-        ? drizzleSql.join(
-            list.map((id) => drizzleSql`${id}`),
-            drizzleSql`, `
-          )
-        : drizzleSql`NULL`;
+    list ? drizzleSql`SELECT ny_ev_ids.id FROM ny_ev_ids` : (sessionIds as SQL);
+  const since = opts.since ? at(opts.since.getTime()) : null;
+  // Bounded: the recent rows of every session, plus every row of a session
+  // with no start (its old clock decides stopped). UNION ALL, so the bounded
+  // arm keeps its plain time predicate (chunk exclusion on `events`).
+  const noStart = (): SQL => drizzleSql`(
+    SELECT ny_ev_ns.id FROM focus_sessions ny_ev_ns
+     WHERE ny_ev_ns.id IN (${ids()}) AND ny_ev_ns.started_at IS NULL
+  )`;
+  const agentEvents = since
+    ? drizzleSql`(
+        SELECT ny_ev_eb.session_id, ny_ev_eb.timestamp, ny_ev_eb.type
+          FROM events ny_ev_eb
+         WHERE ny_ev_eb.agent_user_id IS NOT NULL
+           AND ny_ev_eb.session_id IN (${ids()})
+           AND ny_ev_eb.timestamp >= ${since}
+        UNION ALL
+        SELECT ny_ev_eo.session_id, ny_ev_eo.timestamp, ny_ev_eo.type
+          FROM events ny_ev_eo
+         WHERE ny_ev_eo.agent_user_id IS NOT NULL
+           AND ny_ev_eo.session_id IN ${noStart()}
+           AND ny_ev_eo.timestamp < ${since}
+      )`
+    : drizzleSql`(
+        SELECT ny_ev_ea.session_id, ny_ev_ea.timestamp, ny_ev_ea.type
+          FROM events ny_ev_ea
+         WHERE ny_ev_ea.agent_user_id IS NOT NULL
+           AND ny_ev_ea.session_id IN (${ids()})
+      )`;
+  const rooms = (sessions: SQL): SQL => drizzleSql`(
+    SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
+     WHERE ny_ev_c.id IN ${sessions}
+  )`;
+  const agentPosts = (m: string, bound: SQL | null, sessions: SQL): SQL => {
+    const a = drizzleSql.raw(m);
+    return drizzleSql`SELECT ${a}.channel_id, ${a}.timestamp, ${a}.metadata
+          FROM messages ${a}
+         WHERE ${a}.author_type = ${MessageAuthorType.AI_AGENT}
+           AND ${notCoordinationPost(m)}
+           AND ${a}.channel_id IN ${rooms(sessions)}
+           ${bound ?? drizzleSql``}`;
+  };
+  const posts = since
+    ? drizzleSql`(
+        ${agentPosts(
+          "ny_ev_mb",
+          drizzleSql`AND ny_ev_mb.timestamp >= ${since}`,
+          drizzleSql`(${ids()})`
+        )}
+        UNION ALL
+        ${agentPosts(
+          "ny_ev_mo",
+          drizzleSql`AND ny_ev_mo.timestamp < ${since}`,
+          noStart()
+        )}
+      )`
+    : drizzleSql`(${agentPosts("ny_ev_ma", null, drizzleSql`(${ids()})`)})`;
   // The page's clocks are a MATERIALIZED CTE inside the joined subquery, so
   // they are computed ONCE per query. A plain subquery is flattened into the
   // caller's query, and the planner may then join each caller row to
@@ -149,7 +226,7 @@ export function sessionAgentEventClocks(
   // ~25 ms). A CTE is never pulled up, whatever plan the caller gets.
   return {
     table: drizzleSql`(
-      WITH ny_ev_page AS MATERIALIZED (
+      WITH ${idsCte} ny_ev_page AS MATERIALIZED (
       SELECT ny_ev_s.id AS session_id,
              ny_ev_e.write_at, ny_ev_e.work_at,
              ny_ev_m.post_at, ny_ev_m.work_post_at
@@ -159,9 +236,7 @@ export function sessionAgentEventClocks(
                  max(ny_ev_ee.timestamp) AS write_at,
                  max(ny_ev_ee.timestamp)
                    FILTER (WHERE ny_ev_ee.type NOT IN (${ASKING_EVENTS})) AS work_at
-            FROM events ny_ev_ee
-           WHERE ny_ev_ee.agent_user_id IS NOT NULL
-             AND ny_ev_ee.session_id IN (${ids()})
+            FROM ${agentEvents} ny_ev_ee
            GROUP BY ny_ev_ee.session_id
         ) ny_ev_e ON ny_ev_e.session_id = ny_ev_s.id
         LEFT JOIN (
@@ -169,13 +244,7 @@ export function sessionAgentEventClocks(
                  max(ny_ev_mm.timestamp) AS post_at,
                  max(ny_ev_mm.timestamp)
                    FILTER (WHERE (ny_ev_mm.metadata->'roomPost'->>'kind') IS DISTINCT FROM ${NEEDS_YOU_QUESTION_POST_KIND}) AS work_post_at
-            FROM messages ny_ev_mm
-           WHERE ny_ev_mm.author_type = ${MessageAuthorType.AI_AGENT}
-             AND ${notCoordinationPost("ny_ev_mm")}
-             AND ny_ev_mm.channel_id IN (
-               SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
-                WHERE ny_ev_c.id IN (${ids()})
-             )
+            FROM ${posts} ny_ev_mm
            GROUP BY ny_ev_mm.channel_id
         ) ny_ev_m ON ny_ev_m.channel_id = ny_ev_s.channel_id
        WHERE ny_ev_s.id IN (${ids()})
@@ -358,8 +427,8 @@ function commitmentSql(): SQL {
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
  * stopped session only an ask that ends with it is Stopped
  * ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
- * Review later (decision a93a7086); a deliverable on a quiet one goes on to
- * the age arm.
+ * Review later (decision a93a7086) unless it blocks an open PR; a deliverable
+ * on a quiet one goes on to the age arm.
  */
 export function needsYouSlotClassSql(
   s: string,
@@ -384,8 +453,10 @@ export function needsYouSlotClassSql(
       WHEN NOT ${realAskerSql()} THEN 'from_system'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'
-      -- An ask on ENDED work is never the headline (decision a93a7086).
+      -- An ask on ENDED work is never the headline (decision a93a7086),
+      -- unless it blocks an open PR: live work, it goes on to the age arm.
       WHEN coalesce(${col(s, "status")} IN (${ENDED_STATUSES}), false)
+        AND NOT coalesce(${blocksOpenPr}, false)
         THEN 'review_later'
       WHEN ${session} = 'working' THEN 'working'
       WHEN slot->>'owedSince' ~ ${ISO_STAMP_PATTERN}

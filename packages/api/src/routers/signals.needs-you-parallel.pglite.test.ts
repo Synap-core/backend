@@ -22,9 +22,9 @@
  *
  * Negative control: with the reads back in sequence (proposals.ts,
  * owed-outputs.ts, proposal-needs-you.ts), (A) goes red; (C) stays
- * green (the answer never changed). (B) is an ORDER, not an overlap: it
- * goes red when the page reads its names before the count's PR fact, or
- * reads that fact a second time.
+ * green (the answer never changed). (B) goes red when the page reads the
+ * PR fact itself instead of reusing the count's (`readNeedsYouOwed` handing
+ * the page the shared read again): two PR-state reads.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -41,8 +41,6 @@ const h = vi.hoisted(() => ({
   open: new Set<string>(),
   /** Owed names reads so far (the page's askers). */
   namesAsked: 0,
-  /** Per PR-state read: how many owed names reads had run before it. */
-  namesAtPrRead: [] as number[],
   /** Per key-computer read: had the PR-state read started meanwhile? */
   keyReadOverlapped: [] as boolean[],
   until: async (pred: () => boolean, ms = 1500): Promise<boolean> => {
@@ -68,7 +66,6 @@ vi.mock("../services/status/status-facts.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   readOpenWorkUnits: async (_reader: unknown, sessionIds: string[]) => {
     h.reads.push([...sessionIds]);
-    h.namesAtPrRead.push(h.namesAsked);
     if (h.fail) throw new Error("PR state read timed out");
     return new Map(
       sessionIds
@@ -211,7 +208,6 @@ beforeEach(() => {
   h.open = new Set([S]);
   h.keyReadOverlapped = [];
   h.namesAsked = 0;
-  h.namesAtPrRead = [];
 });
 
 const allRows = async () => {
@@ -227,13 +223,9 @@ describe("signals.needsYou runs its independent reads together", () => {
 
   it("(B) the owed half reads the open-PR fact once, in its count, and its page reuses it", async () => {
     await allRows();
-    // One PR-state read, made before the page read a single name: the
-    // count's. The page then names its askers without reading it again.
+    // One PR-state read, the count's: the page reuses it, never reads again.
     expect(realReads()).toEqual([[S]]);
-    expect(h.namesAtPrRead.filter((_, i) => h.reads[i]!.length > 0)).toEqual([
-      0,
-    ]);
-    expect(h.namesAsked).toBeGreaterThan(0); // non-vacuity: the page named
+    expect(h.namesAsked).toBeGreaterThan(0); // non-vacuity: the page ran
   });
 
   it("(C) the answer is unchanged: one PR-state read, the fact on both rows, the asker named", async () => {
