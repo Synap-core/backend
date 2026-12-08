@@ -168,6 +168,20 @@ export function kindIcon(
   return BY_NAME[resolveObjectIcon(kind, profile)] ?? Box;
 }
 
+/**
+ * A stored `glyph:<lucide-name>` mark (a project's or a space's icon, parsed by
+ * `parseProjectIcon`) as a component, when this bundle carries it: the kebab
+ * name maps to the same static set the kinds draw from. `null` = not carried,
+ * and the caller draws the initials (the ProjectMark rule), never a cube.
+ */
+export function glyphIcon(name: string): LucideIcon | null {
+  const pascal = name
+    .split("-")
+    .map((part) => (part ? part[0]!.toUpperCase() + part.slice(1) : ""))
+    .join("");
+  return BY_NAME[pascal] ?? null;
+}
+
 /** An object's type mark: its icon, its colour token and its type word. */
 export interface ObjectMark {
   Icon: LucideIcon;

@@ -128,7 +128,8 @@ export function scopeLabel(
 }
 
 /**
- * Where a kind's row opens: the desktop Data app on its Kinds tab, filtered
+ * Where a kind's page sends "Open in app" (a card opens the kind's own page,
+ * `/kinds/[slug]`): the desktop Data app on its Kinds tab, filtered
  * to this slug (`DataApp` reads `tab` and `kindSlugs` as props). A slug is
  * the kind's identity in the app, so twins on one slug open the same view.
  */

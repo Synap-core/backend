@@ -1,23 +1,23 @@
 "use client";
 
 /**
- * Spaces — the index over every space (workspace) on this pod.
+ * Spaces — every space (workspace) on this pod as an "app store" grid
+ * (founder, 6 Dec 2026, decision 8ec6b558): each card says what the space is
+ * (its mark, name, purpose word, two lines, its counts) and what it is linked
+ * to (the projects that use it, the spaces it reads from and feeds), each
+ * chip a door to that page. Shaping in `_lib/spaces-grid-model.ts`.
  *
- * Clicking a row opens `/workspaces/[id]`, which pod-admin serves itself:
- * the space's map, then Overview, Members, API keys, Connections and
- * Governance ("Members, keys & governance" opens its Members tab,
- * `spaceTabHref`). This page answers
- * "what spaces live on this pod?" and "which one do I want to open?".
- * Lifecycle verbs that only a pod admin has (create, archive/restore,
- * delete) live in the row's action menu.
+ * A card opens `/workspaces/[id]`, which pod-admin serves itself: the space's
+ * map, then Overview, Members, API keys, Connections and Governance.
+ * Lifecycle verbs that only a pod admin has (create, archive/restore, delete)
+ * live in the card's action menu.
  *
  * It cannot show a space's *contents* — the app owns that. The exit is
  * resolved by `openIn()` (`lib/open-in.ts`) and, being a `synap://` link,
  * always renders its download fallback beside it.
  *
- * Data source: `workspaces.adminListAll` (podAdmin only). Each row's
- * "Active / Idle / Archived" status is derived from `updatedAt` + a
- * `settings.archivedAt` hint when present.
+ * Data source: `workspaces.adminOverview` (podAdmin only): identity, counts,
+ * linked projects and source edges in one read of four queries.
  */
 
 import {
@@ -33,14 +33,12 @@ import {
   PopoverContent,
   PopoverTrigger,
   Spinner,
-  Switch,
   Textarea,
   Tooltip,
   useDisclosure,
 } from "@heroui/react";
 import {
   ArchiveRestore,
-  Building2,
   ArrowUpRight,
   MoreHorizontal,
   Plus,
@@ -48,87 +46,48 @@ import {
   Trash2,
 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../lib/trpc";
 import { spaceTabHref } from "./[id]/_lib/space-tabs";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
-import { navLabel } from "../../../lib/console-nav";
+import { navHref, navLabel } from "../../../lib/console-nav";
 import { useFocusRow } from "../components/use-focus-row";
 import {
-  ResourceRow,
   ResourceRowEmpty,
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../components/resource-row";
+import { FilterChip, FilterRow } from "../components/filter-chip";
+import { GALLERY_GRID } from "../components/gallery-card";
+import { ColorDot, PlaceCard } from "../components/place-card";
 import { ConfirmModal } from "../components/confirm-modal";
-import { SectionCard } from "../components/section-card";
-import { type StatusKind } from "../components/status-pill";
-import { formatRelative, readableError } from "../../../lib/format";
+import { IdentityMark } from "../../_lib/identity-mark/identity-mark";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { readableError } from "../../../lib/format";
 import { openIn } from "../../../lib/open-in";
 import {
   ExitFallback,
   useAppOpenAttempt,
   usePlacedExit,
 } from "../../../lib/exit-link";
-
-// Pull the workspace shape from the query response so we don't drift.
-// We declare it inline (rather than using `inferRouterOutputs`) because
-// the published `@synap-core/api-types` snapshot lags the live router and
-// re-deriving via TypeScript indexing introduces brittle type plumbing.
-type Workspace = {
-  id: string;
-  name: string;
-  type: string;
-  description: string | null;
-  /** From `WorkspaceSettings` in api-types — we only read a couple of
-   *  optional keys, so a loose record is enough here. */
-  settings: {
-    archivedAt?: unknown;
-    archived?: unknown;
-    systemSlug?: unknown;
-  } & Record<string, unknown>;
-  ownerId: string;
-  subscriptionTier: string | null;
-  subscriptionStatus: string | null;
-  stripeCustomerId: string | null;
-  memberCount: number;
-  createdAt: Date | string;
-  updatedAt: Date | string;
-  /** Top-level archived flag (set by `workspaces.archive`). Older rows
-   *  may only carry `settings.archivedAt`; we honour both. */
-  archivedAt?: Date | string | null;
-};
-
-type WorkspaceStatus = {
-  kind: StatusKind;
-  label: "Active" | "Idle" | "Archived";
-};
-
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-
-function isArchived(ws: Workspace): boolean {
-  if (ws.archivedAt) return true;
-  const settings = (ws.settings ?? {}) as Record<string, unknown>;
-  return Boolean(settings.archivedAt || settings.archived === true);
-}
-
-function deriveStatus(ws: Workspace): WorkspaceStatus {
-  if (isArchived(ws)) {
-    return { kind: "stale", label: "Archived" };
-  }
-  const updated =
-    ws.updatedAt instanceof Date ? ws.updatedAt : new Date(ws.updatedAt);
-  if (Date.now() - updated.getTime() < SEVEN_DAYS_MS) {
-    return { kind: "healthy", label: "Active" };
-  }
-  return { kind: "unknown", label: "Idle" };
-}
+import { SPACES_GRID_CATALOGS } from "./_lib/copy";
+import {
+  filterSpaces,
+  isArchivedSpace,
+  sortSpaces,
+  spaceCounts,
+  spaceFilterOf,
+  spaceFilterValues,
+  spaceLinks,
+  type SpaceFilter,
+  type SpaceOverviewLike,
+} from "./_lib/spaces-grid-model";
 
 // ─── Page ───────────────────────────────────────────────────────────
 
 export default function WorkspacesPage() {
-  // `useFocusRow` (in `WorkspacesInner`) reads useSearchParams, which needs a
+  // `useFocusRow` and the filter read useSearchParams, which needs a
   // Suspense boundary in the App Router.
   return (
     <Suspense fallback={<PageFallback />}>
@@ -138,19 +97,15 @@ export default function WorkspacesPage() {
 }
 
 function WorkspacesInner() {
-  const router = useRouter();
+  const t = useT(SPACES_GRID_CATALOGS);
   const createDisclosure = useDisclosure();
-  const [showArchived, setShowArchived] = useState(false);
+  const filter = spaceFilterOf(useSearchParams().get("show"));
 
-  // adminListAll is `void` input — server returns ALL workspaces
-  // (including archived ones). We filter client-side based on the
-  // toggle, treating any row with `archivedAt` (or legacy
-  // `settings.archivedAt`/`settings.archived === true`) as archived.
-  const query = trpc.workspaces.adminListAll.useQuery(undefined, {
+  const query = trpc.workspaces.adminOverview.useQuery(undefined, {
     staleTime: 30_000,
   });
 
-  // Receives `?focus=<id>` from the search palette; rows carry `data-row-id`.
+  // Receives `?focus=<id>` from the search palette; cards carry `data-row-id`.
   useFocusRow({ ready: !query.isLoading });
 
   // Expired session → login, not a dead "couldn't load" error.
@@ -161,51 +116,38 @@ function WorkspacesInner() {
   }, [query.isError, query.error]);
   const isAuthRedirecting = query.error?.data?.code === "UNAUTHORIZED";
 
-  // The api-types snapshot types `settings` as the structured
-  // WorkspaceSettings interface; we treat it as a loose record here so
-  // we can read optional keys (`archivedAt`, `systemSlug`) without
-  // cluttering the types with optional-everywhere chains.
-  const allWorkspaces = (query.data ?? []) as unknown as Workspace[];
-  const workspaces = useMemo(
-    () =>
-      showArchived
-        ? allWorkspaces
-        : allWorkspaces.filter((ws) => !isArchived(ws)),
-    [allWorkspaces, showArchived]
+  const all = (query.data ?? []) as readonly SpaceOverviewLike[];
+  // The answer's own time, so the counts and the list agree (and stay pure).
+  const now = query.dataUpdatedAt;
+  const counts = useMemo(() => spaceCounts(all, now), [all, now]);
+  const shown = useMemo(
+    () => sortSpaces(filterSpaces(all, filter, now)),
+    [all, filter, now]
   );
+  const byId = useMemo(() => new Map(all.map((s) => [s.id, s])), [all]);
 
-  const stats = useMemo(() => {
-    let active = 0;
-    for (const ws of allWorkspaces) {
-      if (deriveStatus(ws).label === "Active") active += 1;
-    }
-    return { total: allWorkspaces.length, active };
-  }, [allWorkspaces]);
-
-  const archivedCount = useMemo(
-    () => allWorkspaces.filter((ws) => isArchived(ws)).length,
-    [allWorkspaces]
-  );
+  const filterLabel: Record<SpaceFilter, string> = {
+    active: t("filter.active"),
+    inProject: t("filter.inProject"),
+    empty: t("filter.empty"),
+    archived: t("filter.archived"),
+  };
 
   return (
-    <PageShell>
+    <PageShell width="wide">
       <PageHeader
         title={navLabel("spaces")}
-        description="All spaces on this pod. What is inside them is edited in the app."
+        description={t("page.description")}
         actions={
           <>
-            <div className="flex items-center gap-2 rounded-md bg-foreground/[0.04] px-3 py-1.5 ring-1 ring-inset ring-foreground/10">
-              <span className="text-[11.5px] tabular text-foreground/65">
-                <span className="font-medium text-foreground">
-                  {stats.total}
-                </span>{" "}
-                total ·{" "}
-                <span className="font-medium text-foreground">
-                  {stats.active}
-                </span>{" "}
-                active in last 7d
+            {query.isSuccess && (
+              <span className="text-[11.5px] tabular-nums text-foreground/65">
+                {t("summary.line", {
+                  total: counts.all,
+                  active: counts.active,
+                })}
               </span>
-            </div>
+            )}
             <Button
               color="primary"
               variant="solid"
@@ -214,52 +156,49 @@ function WorkspacesInner() {
               startContent={<Plus className="h-3.5 w-3.5" />}
               onPress={createDisclosure.onOpen}
             >
-              Create space
+              {t("action.create")}
             </Button>
           </>
         }
       />
 
-      <SectionCard
-        title="All spaces"
-        hint="Click a row to view details"
-        actions={
-          archivedCount > 0 ? (
-            <label className="flex items-center gap-2 text-[11.5px] text-foreground/65">
-              <Switch
-                size="sm"
-                isSelected={showArchived}
-                onValueChange={setShowArchived}
-                aria-label="Show archived spaces"
-              />
-              Show archived ({archivedCount})
-            </label>
-          ) : null
+      <FilterRow
+        filters={
+          query.isSuccess && spaceFilterValues(counts).length > 0 ? (
+            <FilterChip
+              label={t("filter.label")}
+              allLabel={t("filter.all")}
+              allCount={counts.all}
+              param="show"
+              value={filter}
+              options={spaceFilterValues(counts).map((f) => ({
+                id: f,
+                label: filterLabel[f],
+                count: counts[f],
+              }))}
+            />
+          ) : undefined
         }
-      >
-        {query.isLoading || isAuthRedirecting ? (
-          <ResourceRowSkeleton count={4} />
-        ) : query.isError ? (
-          <ResourceRowError message="Couldn't load spaces." />
-        ) : workspaces.length === 0 ? (
-          <ResourceRowEmpty message="No spaces on this pod yet." />
-        ) : (
-          <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {workspaces.map((ws) => (
-              <div
-                key={ws.id}
-                data-row-id={ws.id}
-                className="rounded-md transition-shadow"
-              >
-                <WorkspaceRow
-                  ws={ws}
-                  onSelect={() => router.push(`/workspaces/${ws.id}`)}
-                />
-              </div>
-            ))}
-          </div>
-        )}
-      </SectionCard>
+      />
+
+      {query.isLoading || isAuthRedirecting ? (
+        <ResourceRowSkeleton count={4} />
+      ) : query.isError ? (
+        <ResourceRowError
+          message={t("state.failed")}
+          onRetry={() => void query.refetch()}
+        />
+      ) : shown.length === 0 ? (
+        <ResourceRowEmpty
+          message={all.length === 0 ? t("state.none") : t("state.noneHere")}
+        />
+      ) : (
+        <div className={GALLERY_GRID}>
+          {shown.map((space) => (
+            <SpaceCard key={space.id} space={space} byId={byId} />
+          ))}
+        </div>
+      )}
 
       <CreateWorkspaceModal
         isOpen={createDisclosure.isOpen}
@@ -269,58 +208,77 @@ function WorkspacesInner() {
   );
 }
 
-// ─── Row ────────────────────────────────────────────────────────────
+// ─── Card ───────────────────────────────────────────────────────────
 
-function WorkspaceRow({
-  ws,
-  onSelect,
+function SpaceCard({
+  space,
+  byId,
 }: {
-  ws: Workspace;
-  onSelect: () => void;
+  space: SpaceOverviewLike;
+  byId: ReadonlyMap<string, SpaceOverviewLike>;
 }) {
-  const status = deriveStatus(ws);
-  const settings = (ws.settings ?? {}) as Record<string, unknown>;
-  const isSystem = typeof settings.systemSlug === "string";
-  const archived = isArchived(ws);
-
-  // The ResourceRow Icon slot is monochrome by design; we use a small
-  // colored chip leading the primary text instead, rendered via the
-  // primary string. Cleaner approach: keep the lucide Building2 icon
-  // and overlay a colored dot via a second element — but ResourceRow
-  // doesn't expose extra slots. Trade-off: we accept the monochrome
-  // icon for now and let the status pill carry the color signal.
+  const t = useT(SPACES_GRID_CATALOGS);
+  const archived = isArchivedSpace(space);
+  const isSystem = space.systemSlug !== null;
+  const links = spaceLinks(space, byId).map((l) => ({
+    key: `${l.kind}:${l.id}`,
+    href:
+      l.kind === "project"
+        ? `/projects/${encodeURIComponent(l.id)}`
+        : `${navHref("spaces")}/${encodeURIComponent(l.id)}`,
+    label:
+      l.kind === "project"
+        ? l.name
+        : t(l.kind === "reads" ? "link.reads" : "link.feeds", {
+            name: l.name,
+          }),
+    mark: <ColorDot color={l.color} />,
+  }));
   return (
-    <div className={archived ? "opacity-60" : undefined}>
-      <ResourceRow
-        Icon={Building2}
-        primary={ws.name}
-        secondary={[
-          `${ws.memberCount} member${ws.memberCount === 1 ? "" : "s"}`,
-          `created ${formatRelative(
-            ws.createdAt instanceof Date ? ws.createdAt : new Date(ws.createdAt)
-          )}`,
-          ws.type,
-        ].join(" · ")}
-        status={status}
-        onSelect={onSelect}
-        actions={
-          <WorkspaceRowActions
-            ws={ws}
-            isSystem={isSystem}
-            archived={archived}
-          />
-        }
-      />
-    </div>
+    <PlaceCard
+      rowId={space.id}
+      href={`${navHref("spaces")}/${encodeURIComponent(space.id)}`}
+      mark={
+        <IdentityMark
+          place={{
+            id: space.id,
+            name: space.name,
+            colorSlot: space.identity.colorSlot ?? null,
+            icon: space.identity.icon ?? null,
+          }}
+        />
+      }
+      title={space.name}
+      pill={space.intentLabel ?? (isSystem ? t("pill.system") : undefined)}
+      description={space.description}
+      stats={[
+        t("stat.entities", { n: space.entityCount }),
+        t("stat.kinds", { n: space.kindCount }),
+        t("stat.members", { n: space.memberCount }),
+      ]}
+      links={links}
+      linksEmpty={t("links.none")}
+      moreLinks={(n) => t("links.more", { n })}
+      dimmed={archived}
+      actions={
+        <WorkspaceRowActions
+          ws={space}
+          isSystem={isSystem}
+          archived={archived}
+        />
+      }
+    />
   );
 }
+
+// ─── Actions ────────────────────────────────────────────────────────
 
 function WorkspaceRowActions({
   ws,
   isSystem,
   archived,
 }: {
-  ws: Workspace;
+  ws: { id: string; name: string };
   isSystem: boolean;
   archived: boolean;
 }) {
@@ -344,6 +302,7 @@ function WorkspaceRowActions({
     onSuccess: (data) => {
       void utils.workspaces.list.invalidate();
       void utils.workspaces.adminListAll.invalidate();
+      void utils.workspaces.adminOverview.invalidate();
       const p = (data as { purged?: Record<string, number> }).purged;
       addToast({
         title: "Space permanently deleted",
@@ -368,6 +327,7 @@ function WorkspaceRowActions({
     onSuccess: (_data, variables) => {
       void utils.workspaces.list.invalidate();
       void utils.workspaces.adminListAll.invalidate();
+      void utils.workspaces.adminOverview.invalidate();
       addToast({
         title: variables.restore ? "Space restored" : "Space archived",
         description: variables.restore
@@ -508,8 +468,8 @@ function WorkspaceRowActions({
         consequence={
           <p>
             Archived spaces stay on the pod but are hidden from the default
-            list. Nothing inside is deleted, and you can restore from the "Show
-            archived" toggle.
+            list. Nothing inside is deleted, and you can restore it from Show ›
+            Archived.
           </p>
         }
         confirmLabel="Archive space"
@@ -618,6 +578,7 @@ function CreateWorkspaceModal({
   const createMutation = trpc.workspaces.create.useMutation({
     onSuccess: () => {
       void utils.workspaces.adminListAll.invalidate();
+      void utils.workspaces.adminOverview.invalidate();
       handleClose();
     },
     onError: (e) => {

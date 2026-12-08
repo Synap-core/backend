@@ -28993,6 +28993,38 @@ export type ProposeRetireResult = {
 	reasons: string[];
 	status: "refused";
 };
+export interface AdminKindLifecycleStep {
+	key: string;
+	/** The authored label; null = the vocabulary's (`resolveStatusLabel`). */
+	label: string | null;
+	category: LifecycleCategory;
+}
+export interface AdminKindLink {
+	relationSlug: string;
+	relationName: string;
+	/** `out`: this kind is the relation's source; `in`: its target. */
+	direction: "in" | "out";
+	otherProfileId: string;
+	otherSlug: string;
+	otherName: string;
+}
+export interface AdminKindProcess {
+	id: string;
+	name: string;
+	status: string;
+}
+export interface AdminKindOverview {
+	profileId: string;
+	slug: string;
+	/** The declared lifecycle's steps in order; null = none declared. */
+	lifecycle: AdminKindLifecycleStep[] | null;
+	/** The relations declared between this kind and another, in display order. */
+	links: AdminKindLink[];
+	/** Spaces holding at least one listable, live record of this slug. */
+	spaceIds: string[];
+	/** Processes (playbooks, archived left out) whose subject is this slug. */
+	processes: AdminKindProcess[];
+}
 /**
  * Where a binding was found. `binding` = a `renderer_bindings` row. `entity`
  * (per-entity override) is deferred (v1).
@@ -60172,6 +60204,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		adminKindsOverview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminKindOverview[];
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;

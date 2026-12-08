@@ -27,6 +27,7 @@ export type NavIconName =
   | "Activity"
   | "Workflow"
   | "Building2"
+  | "FolderKanban"
   | "Shapes"
   | "Database"
   | "ChartPie"
@@ -195,6 +196,16 @@ export const NAV_PAGES = [
     label: "Spaces",
     icon: "Building2",
     kind: "workspace",
+    audience: "admin",
+  },
+  {
+    // Every project as a grid card (decision 8ec6b558); a card opens the
+    // project's own page, `/projects/[id]`, which lights this item up.
+    id: "projects",
+    href: "/projects",
+    label: "Projects",
+    icon: "FolderKanban",
+    kind: "project",
     audience: "admin",
   },
   {
@@ -641,8 +652,6 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    // Projects joins this group with its grid (plan Lane D): today a project
-    // has a page, the pod no list of them.
     id: "work",
     label: "Your work",
     sections: [
@@ -653,6 +662,15 @@ export const NAV_GROUPS = [
         icon: "Building2",
         href: "/workspaces",
         landing: "spaces",
+        pages: [],
+      },
+      {
+        id: "projects",
+        label: "Projects",
+        kind: "project",
+        icon: "FolderKanban",
+        href: "/projects",
+        landing: "projects",
         pages: [],
       },
     ],

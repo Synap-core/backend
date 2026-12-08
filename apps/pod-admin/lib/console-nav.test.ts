@@ -73,7 +73,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
   it("shows an admin every section, present first, in its group", () => {
     expect(sections("admin")).toEqual([
       [null, ["home", "review"]],
-      ["Your work", ["spaces"]],
+      ["Your work", ["spaces", "projects"]],
       ["Your pod", ["display", "data", "engine"]],
       ["Your network", ["apps", "devices", "sources"]],
       ["Running the pod", ["people", "governance", "marketplace", "pod"]],
@@ -323,6 +323,28 @@ describe("SEARCH_DESTINATION", () => {
   it("labels the result chip with the nav's word", () => {
     expect(navLabel(SEARCH_DESTINATION.workspace.nav)).toBe("Spaces");
     expect(navLabel(SEARCH_DESTINATION.issuer.nav)).toBe("Pod security");
+  });
+});
+
+describe("Projects (decision 8ec6b558)", () => {
+  it("is an admin's section in Your work, landing on the grid, never a member's", () => {
+    const work = (role: "admin" | "member") =>
+      navFor(role).find((g) => g.id === "work");
+    const projects = work("admin")?.sections.find(
+      (s) => s.section.id === "projects"
+    );
+    expect(projects?.href).toBe("/projects");
+    expect(projects?.pages).toEqual([]);
+    expect(navItem("projects").audience).toBe("admin");
+    expect(work("member")).toBeUndefined();
+  });
+
+  it("lights Projects up on the grid and on a project's own page", () => {
+    expect(navHref("projects")).toBe("/projects");
+    expect(navLabel("projects")).toBe("Projects");
+    expect(activeNavId("/projects")).toBe("projects");
+    expect(activeNavId("/projects/p-1")).toBe("projects");
+    expect(activeSectionId("/projects/p-1")).toBe("projects");
   });
 });
 
