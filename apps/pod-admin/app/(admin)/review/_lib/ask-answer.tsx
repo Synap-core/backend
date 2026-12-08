@@ -59,7 +59,6 @@ import {
   FileUp,
   TriangleAlert,
   Plug,
-  StickyNote,
   Undo2,
   X,
 } from "lucide-react";
@@ -400,13 +399,10 @@ export function AskAnswer({
     )
     .find((exit) => exit.isDesktopLink);
 
-  // A choose drawn as ONE recommendation draws "Not now…" on its lead's own
-  // row (founder, 8 Dec 2026), in every host: the decision bar keeps no verb
-  // of its own for it.
-  const leadsWithRecommendation =
-    view.control.mode === "choose" &&
-    view.control.presentation === "recommendation" &&
-    view.control.options.some((o) => o.key === view.control.initialKey);
+  // A confirm, a choose and a form draw "Not now…" on their answer's own row
+  // (founder, 8 Dec 2026), in every host: the decision bar keeps no verb of
+  // its own for them.
+  const notNowOnAnswerRow = answersBesideNotNow(view.control);
   // "Refuse…", the same trigger on every mode, beside the control's verb.
   const refuseTrigger = (
     <RefuseTrigger
@@ -415,13 +411,8 @@ export function AskAnswer({
           ? "secret"
           : "ask"
       }
-      // One recommendation's way out reads as a deferral; the sheet is the same.
-      label={
-        view.control.mode === "choose" &&
-        view.control.presentation === "recommendation"
-          ? ASK_COPY.notNow
-          : undefined
-      }
+      // Beside an answer, the way out reads as a deferral; the sheet is the same.
+      label={notNowOnAnswerRow ? ASK_COPY.notNow : undefined}
       isDisabled={busy || staleness === "changed"}
       onPress={() => setRefusing(true)}
     />
@@ -589,9 +580,10 @@ export function AskAnswer({
               }
               // In the story, Refuse is the decision bar's (a secret's Give
               // joins it there, `InDecisionBar`); alone, it sits by the verb.
-              // A recommendation keeps "Not now…" on its lead's row in both.
+              // A confirm, a choose or a form keeps "Not now…" on its
+              // answer's row in both.
               refuse={
-                story && !isSecret && !leadsWithRecommendation
+                story && !isSecret && !notNowOnAnswerRow
                   ? undefined
                   : refuseTrigger
               }
@@ -678,12 +670,12 @@ export function AskAnswer({
     // The bar's verbs: Refuse, beside the control's own verb when it has
     // state to keep (a secret's Give lands here through `InDecisionBar`).
     // Nothing while the Refuse sheet is open or nothing is left to decide,
-    // and nothing for a recommendation, whose "Not now…" sits on its lead's
-    // row: then the bar is not drawn at all.
+    // and nothing for a confirm, a choose or a form, whose "Not now…" sits on
+    // its answer's row: then the bar is not drawn at all.
     const barVerbs =
       !refusing &&
       !isSecret &&
-      !leadsWithRecommendation &&
+      !notNowOnAnswerRow &&
       !handedOverBlock &&
       staleness !== "gone"
         ? refuseTrigger
@@ -945,15 +937,29 @@ function LookedAtChip({ item }: { item: LookedAtItem }) {
 // ─── The controls, one per mode ─────────────────────────────────────────────
 
 /**
- * The control for the ask's mode, with "Refuse…" in the row under its verb
- * (a secret draws it beside Give itself, a recommendation beside its lead).
+ * The modes whose answer row also holds "Not now…" (founder, 8 Dec 2026): a
+ * confirm, a choose (one recommendation or a list) and a form. An act, a
+ * provide and an untyped ask keep "Refuse…" in its own row (a secret draws
+ * it beside Give).
+ */
+function answersBesideNotNow(control: AskControlView): boolean {
+  return (
+    control.mode === "confirm" ||
+    control.mode === "choose" ||
+    control.mode === "form"
+  );
+}
+
+/**
+ * The control for the ask's mode, with "Refuse…" in the row under its verb,
+ * or on the answer's own row where the control draws it (a secret beside
+ * Give, a confirm, a choose and a form beside their answer).
  */
 function Controls(props: ControlsProps) {
   const own = <ControlFor {...props} />;
   const inline =
     (props.control.mode === "provide" && props.control.kind === "secret") ||
-    (props.control.mode === "choose" &&
-      props.control.presentation === "recommendation");
+    answersBesideNotNow(props.control);
   return inline || !props.refuse ? (
     own
   ) : (
@@ -1044,64 +1050,69 @@ function DidThisPair({
   );
 }
 
+/**
+ * Yes / No, with "Not now…" on the same row (founder, 8 Dec 2026): no note
+ * field, and no chip saying which answer the agent picked, since its pick is
+ * the filled button. What each answer does follows the row, one line.
+ */
 function ConfirmControl({
   answers,
   busy,
   pending,
   onAnswer,
+  refuse,
+  focusLead,
 }: ControlsProps & { answers: AskCardAnswer[] }) {
   const rt = useT(REQUEST_CATALOGS);
-  const [note, setNote] = useState("");
   const [picked, setPicked] = useState<boolean | null>(null);
   const press = (confirmed: boolean) => {
     setPicked(confirmed);
-    onAnswer({ type: "confirm", confirmed, note });
+    onAnswer({ type: "confirm", confirmed });
   };
+  const facts = answers.filter((a) => a.description);
   return (
-    <fieldset className="flex flex-col gap-3">
-      <legend className={`mb-2 ${SECTION_LABEL}`}>
-        {rt("ask.yourAnswer")}
-      </legend>
-      {/* Above the pair, as on desktop and phone: a note rides with the
-          answer it qualifies, so it is written before the tap sends it. */}
-      <NoteField value={note} onChange={setNote} busy={busy} />
-      <div className="grid grid-cols-2 gap-2">
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className="sr-only">{rt("ask.yourAnswer")}</legend>
+      <div data-ask-answer-row="" className="flex flex-wrap items-center gap-2">
         {answers.map((a) => {
           const yes = a.key === "yes";
           return (
-            <div key={a.key} className="flex min-w-0 flex-col gap-1.5">
-              <Button
-                // The affirmative answer wears the positive tone; the agent's
-                // pick is the solid one (founder, 2026-10-26).
-                color={a.tone === "positive" ? "success" : "default"}
-                variant={a.recommended ? "solid" : "flat"}
-                className="min-h-10 transition-transform active:scale-[0.96]"
-                startContent={
-                  !(pending && picked === yes) &&
-                  (a.icon === "check" ? (
-                    <Check className="h-4 w-4" aria-hidden />
-                  ) : (
-                    <X className="h-4 w-4" aria-hidden />
-                  ))
-                }
-                isLoading={pending && picked === yes}
-                isDisabled={busy}
-                onPress={() => press(yes)}
-              >
-                {a.label}
-              </Button>
-              {(a.recommended || a.description) && (
-                <p className="flex flex-wrap items-center gap-1.5 px-0.5 text-[12px] leading-snug text-foreground/70">
-                  {a.recommended && <RecommendedChip />}
-                  {a.description && (
-                    <span className="text-pretty">{a.description}</span>
-                  )}
-                </p>
-              )}
-            </div>
+            <Button
+              key={a.key}
+              // The affirmative answer wears the positive tone; the agent's
+              // pick is the solid one (founder, 2026-10-26).
+              color={a.tone === "positive" ? "success" : "default"}
+              variant={a.recommended ? "solid" : "flat"}
+              className={`transition-transform active:scale-[0.96] ${DECISION_VERB}`}
+              startContent={
+                !(pending && picked === yes) &&
+                (a.icon === "check" ? (
+                  <Check className="h-4 w-4" aria-hidden />
+                ) : (
+                  <X className="h-4 w-4" aria-hidden />
+                ))
+              }
+              isLoading={pending && picked === yes}
+              isDisabled={busy}
+              onPress={() => press(yes)}
+              autoFocus={focusLead && a.recommended}
+            >
+              {a.label}
+            </Button>
           );
         })}
+        {refuse}
       </div>
+      {facts.length > 0 && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-0.5 text-[12px] leading-snug text-foreground/70">
+          {facts.map((a) => (
+            <span key={a.key} className="text-pretty">
+              <span className="font-medium text-foreground/80">{a.label}</span>{" "}
+              {a.description}
+            </span>
+          ))}
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -1124,49 +1135,6 @@ function RecommendedChip() {
     >
       {ASK_COPY.recommended}
     </Chip>
-  );
-}
-
-/**
- * The optional note to the agent, collapsed behind ONE label until asked for.
- * Opened, the field is labelled with the noun, and no placeholder repeats it.
- */
-function NoteField({
-  value,
-  onChange,
-  busy,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  busy: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  if (!open) {
-    return (
-      <div>
-        <Button
-          size="sm"
-          variant="light"
-          startContent={<StickyNote className="h-3.5 w-3.5" aria-hidden />}
-          className="-ml-2 text-foreground/70"
-          isDisabled={busy}
-          onPress={() => setOpen(true)}
-        >
-          {ASK_COPY.addNote}
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <Textarea
-      size="sm"
-      minRows={1}
-      label={ASK_COPY.note}
-      value={value}
-      onValueChange={onChange}
-      isDisabled={busy}
-      autoFocus
-    />
   );
 }
 
@@ -1258,17 +1226,13 @@ function RecommendationChoose({
   // `presentation` is only set with one recommended option; never guess one.
   if (!lead) {
     return (
-      <div className="flex flex-col gap-3">
-        <ChooseList
-          control={control}
-          busy={busy}
-          pending={pending}
-          onAnswer={onAnswer}
-        />
-        {refuse && (
-          <div className="flex flex-wrap items-center gap-2">{refuse}</div>
-        )}
-      </div>
+      <ChooseList
+        control={control}
+        busy={busy}
+        pending={pending}
+        onAnswer={onAnswer}
+        refuse={refuse}
+      />
     );
   }
   const others = control.options.filter((o) => o !== lead);
@@ -1382,18 +1346,23 @@ function RecommendationChoose({
   );
 }
 
+/**
+ * A choose as a list: pick one (or "Something else…" in the person's own
+ * words), then Send answer with "Not now…" on its row. No note field
+ * (founder, 8 Dec 2026): free text is "Something else…".
+ */
 function ChooseList({
   control,
   busy,
   pending,
   onAnswer,
-}: Pick<ControlsProps, "busy" | "pending" | "onAnswer"> & {
+  refuse,
+}: Pick<ControlsProps, "busy" | "pending" | "onAnswer" | "refuse"> & {
   control: Extract<AskControlView, { mode: "choose" }>;
 }) {
   const rt = useT(REQUEST_CATALOGS);
   const [key, setKey] = useState<string>(control.initialKey ?? "");
   const [other, setOther] = useState("");
-  const [note, setNote] = useState("");
   const isOther = key === OTHER_KEY;
   const ready = key !== "" && (!isOther || other.trim().length > 0);
   return (
@@ -1434,7 +1403,7 @@ function ChooseList({
           </Radio>
         )}
       </RadioGroup>
-      {isOther ? (
+      {isOther && (
         <Textarea
           size="sm"
           minRows={1}
@@ -1444,30 +1413,19 @@ function ChooseList({
           isDisabled={busy}
           autoFocus
         />
-      ) : (
-        key !== "" && (
-          // Precision rides with the pick: the agent reads "A — <details>".
-          <Textarea
-            size="sm"
-            minRows={1}
-            label={rt("ask.addDetails")}
-            value={note}
-            onValueChange={setNote}
-            isDisabled={busy}
-          />
-        )
       )}
-      <div>
+      <div data-ask-answer-row="" className="flex flex-wrap items-center gap-2">
         <Button
           color="primary"
-          className="min-h-10"
+          className={DECISION_VERB}
           startContent={<Check className="h-4 w-4" />}
           isLoading={pending}
           isDisabled={busy || !ready}
-          onPress={() => onAnswer({ type: "choose", key, other, note })}
+          onPress={() => onAnswer({ type: "choose", key, other })}
         >
           Send answer
         </Button>
+        {refuse}
       </div>
     </div>
   );
@@ -1478,6 +1436,7 @@ function FormControl({
   busy,
   pending,
   onAnswer,
+  refuse,
 }: ControlsProps & { control: Extract<AskControlView, { mode: "form" }> }) {
   const rt = useT(REQUEST_CATALOGS);
   const [draft, setDraft] = useState<FormDraft>(() =>
@@ -1516,16 +1475,18 @@ function FormControl({
           onChange={(v) => set(f.key, v)}
         />
       ))}
-      <div>
+      {/* Send answer with "Not now…" on its row (founder, 8 Dec 2026). */}
+      <div data-ask-answer-row="" className="flex flex-wrap items-center gap-2">
         <Button
           type="submit"
           color="primary"
-          className="min-h-10"
+          className={DECISION_VERB}
           isLoading={pending}
           isDisabled={busy}
         >
           Send answer
         </Button>
+        {refuse}
       </div>
     </form>
   );
