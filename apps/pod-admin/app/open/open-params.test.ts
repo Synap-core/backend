@@ -152,6 +152,28 @@ describe("openRedirect", () => {
     expect(openRedirect(parseOpenParams("project", UUID), false)).toBeNull();
   });
 
+  it("a pod admin's project link keeps its surface: /open draws it, no redirect", () => {
+    const SURFACE = "11111111-2222-4333-8444-555555555555";
+    expect(
+      openRedirect(parseOpenParams("project", UUID), true, null, {
+        surface: SURFACE,
+      })
+    ).toBeNull();
+  });
+
+  it("a pod admin's project link keeps its tab (home or map), and only those", () => {
+    expect(
+      openRedirect(parseOpenParams("project", UUID), true, "data", {
+        tab: "map",
+      })
+    ).toBe(`/projects/${UUID}?layer=data&tab=map`);
+    expect(
+      openRedirect(parseOpenParams("project", UUID), true, null, {
+        tab: "<x>",
+      })
+    ).toBe(`/projects/${UUID}`);
+  });
+
   it("keeps the link's map focus (?layer=) on a space's and a project's page", () => {
     expect(
       openRedirect(parseOpenParams("workspace", UUID), true, "machinery")

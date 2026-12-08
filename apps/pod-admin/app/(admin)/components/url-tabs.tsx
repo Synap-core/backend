@@ -14,7 +14,8 @@ export interface UrlTab {
 /**
  * Underlined tab strip whose active tab lives in a URL query param, so deep
  * links (`?tab=installed`) land on the right tab. The first tab is the default
- * and is encoded by omitting the param. Other params (`?focus=`) survive a
+ * (or `defaultKey`, when the link says which tab it is for, as a map link's
+ * `?layer=` does) and is encoded by omitting the param. Other params (`?focus=`) survive a
  * switch, and the history entry is replaced: a tab is a view of the page, not
  * a place to go back to. Must sit under a Suspense boundary
  * (`useSearchParams`).
@@ -23,14 +24,17 @@ export function UrlTabs({
   param,
   ariaLabel,
   tabs,
+  defaultKey: preferred,
 }: {
   param: string;
   ariaLabel: string;
   tabs: UrlTab[];
+  /** The tab shown when the param is absent; the first tab when unset or unknown. */
+  defaultKey?: string;
 }) {
   const searchParams = useSearchParams();
   const replaceParams = useReplaceParams();
-  const defaultKey = tabs[0].key;
+  const defaultKey = tabs.find((t) => t.key === preferred)?.key ?? tabs[0].key;
   const raw = searchParams.get(param);
   const active = tabs.find((t) => t.key === raw)?.key ?? defaultKey;
 

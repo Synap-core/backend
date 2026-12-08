@@ -113,6 +113,21 @@ describe("/open/project/<id>", () => {
     expect(h.maps).toEqual([]);
   });
 
+  it("a map link (?layer=) opens on the Map tab, focused, not on the Home", () => {
+    h.project = {
+      data: {
+        project: { id: PROJECT, name: "Launch", workspaceId: SPACE },
+      },
+    };
+    renderToStaticMarkup(<ProjectView id={PROJECT} layer="data" />);
+    expect(h.maps).toHaveLength(1);
+    expect(h.maps[0]).toMatchObject({
+      anchor: { kind: "project", id: PROJECT },
+      layer: "data",
+    });
+    expect(h.homes).toEqual([]);
+  });
+
   it("a project the reader cannot see is not found, with no Retry", () => {
     h.project = { error: { data: { code: "NOT_FOUND" } } };
     const out = draw();

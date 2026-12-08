@@ -150,19 +150,29 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
  * `/open`: a space's map drawn there, decision 2fc8b713, `opensOnMap`; a
  * project's Home, `ProjectView`; the agent's receiver page). The link's
  * `?layer=` map focus goes along to a space's and a project's page (plan
- * d6587451; `layer`, already checked by `parseMapLayer`).
+ * d6587451; `layer`, already checked by `parseMapLayer`), and a project's
+ * `?tab=` (`home` or `map`) to its page. A project link that opens on one of
+ * its surfaces (`?surface=`, the link an agent hands back) is never
+ * redirected: the console page has no surface view, so `/open` draws it
+ * (`AttachedSurfaceView`) for an admin too.
  */
 export function openRedirect(
   parsed: ParsedOpen,
   viewerIsPodAdmin: boolean,
-  layer: string | null = null
+  layer: string | null = null,
+  link: { surface?: string | null; tab?: string | null } = {}
 ): string | null {
   const focus = layer ? `?layer=${encodeURIComponent(layer)}` : "";
   if (parsed.status === "host") {
     if (!viewerIsPodAdmin) return null;
     if (parsed.type === "agent") return agentHref(parsed.id);
     if (parsed.type === "project") {
-      return `/projects/${encodeURIComponent(parsed.id)}${focus}`;
+      if (link.surface) return null;
+      const query = new URLSearchParams();
+      if (layer) query.set("layer", layer);
+      if (link.tab === "home" || link.tab === "map") query.set("tab", link.tab);
+      const qs = query.toString();
+      return `/projects/${encodeURIComponent(parsed.id)}${qs ? `?${qs}` : ""}`;
     }
     return null;
   }

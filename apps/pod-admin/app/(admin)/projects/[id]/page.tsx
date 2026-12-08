@@ -40,6 +40,7 @@ import {
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
+import { projectLandingTab } from "../../../_lib/scope-home/model";
 
 export default function ProjectPage() {
   return (
@@ -117,6 +118,8 @@ function ProjectPageInner() {
       <UrlTabs
         param="tab"
         ariaLabel={th("home.tabs.label")}
+        // A map link (`?layer=`) opens on the map, focused.
+        defaultKey={projectLandingTab(layer)}
         tabs={[
           {
             key: "home",

@@ -72,7 +72,7 @@ export default async function OpenPage({
   searchParams,
 }: OpenPageProps) {
   const { type, id } = await params;
-  const { flowType, surface, layer } = await searchParams;
+  const { flowType, surface, layer, tab } = await searchParams;
   // `/open/update/<slug>`: one template update's Review page.
   const update = packageUpdateOpenPath([type, id]);
   if (update) redirect(update);
@@ -94,7 +94,10 @@ export default async function OpenPage({
   // /projects/:id (on its Home), an agent's at /agents/:id: don't draw a card
   // for any.
   const focus = parseMapLayer(layer);
-  const to = openRedirect(parsed, viewerIsPodAdmin, focus);
+  const to = openRedirect(parsed, viewerIsPodAdmin, focus, {
+    surface: parseOpenSurfaceParam(surface),
+    tab: typeof tab === "string" ? tab : null,
+  });
   if (to) redirect(to);
   // Same identity plumbing as /proposal: an object link arriving from an
   // email or a CLI must say which pod it belongs to before it shows content.

@@ -8,12 +8,16 @@
  * Home binding names), drawn by the renderer bundle through `RenderedObject`
  * (`ScopeHome`); with none, the invitation to start one on a whiteboard.
  * Nothing is drawn or created by default. Its map is the next tab (the
- * bundle's `space-map` cell, anchored to the project); the surfaces it
- * carries read beside the body (`SurfacesSection`, each a door: an attached
- * one opens this page on it, `?surface=`).
+ * bundle's `space-map` cell, anchored to the project; a map link's
+ * `?layer=` opens on it); the surfaces it carries read beside the body
+ * (`SurfacesSection`, each a door: an attached one opens this page on it,
+ * `?surface=`). The Home itself, in the project's `detail` slot, is worn by
+ * the page and never listed there (`listedSurfaceRows`), so no Detach in the
+ * list can take it off.
  *
- * A pod admin is sent to the console page (`/projects/<id>`, `openRedirect`),
- * which opens on the same Home. Here the page or bento pick is left out: it
+ * A pod admin is sent to the console page (`/projects/<id>`, `openRedirect`,
+ * with the link's `?layer=` and `?tab=`), which opens on the same Home; a
+ * link that opens on a surface (`?surface=`) stays here for everyone. Here the page or bento pick is left out: it
  * lists the space's views through a pod-admin read.
  *
  * States: loading, not found (no Retry: the link is stale or the reader
@@ -31,6 +35,7 @@ import { SPACE_MAP_CATALOGS } from "../../_lib/space-map/copy";
 import type { SpaceMapLayer } from "../../_lib/space-map/layer";
 import { ScopeHome, type HomeScope } from "../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../_lib/scope-home/copy";
+import { projectLandingTab } from "../../_lib/scope-home/model";
 import { labelForOpenType } from "../open-params";
 import { OpenLoading, OpenObject } from "../open-shell";
 
@@ -96,6 +101,8 @@ export function ProjectView({
         summary: project.description ?? undefined,
         secondaryActions: appLink,
       }}
+      // A map link (`?layer=`) opens on the map, focused.
+      defaultTab={projectLandingTab(layer)}
       tabs={[
         {
           key: "home",
