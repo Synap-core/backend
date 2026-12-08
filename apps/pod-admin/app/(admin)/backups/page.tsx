@@ -15,6 +15,7 @@
 
 import { Button, addToast } from "@heroui/react";
 import { GitBranch } from "lucide-react";
+import Link from "next/link";
 import { useEffect } from "react";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
@@ -45,6 +46,16 @@ export default function BackupsPage() {
       <PageHeader
         title="Backups"
         description="What is copied, where it goes, whether it restores, and the pods this one syncs with."
+        actions={
+          <Button
+            as={Link}
+            href="/backups/settings"
+            size="sm"
+            variant="bordered"
+          >
+            Settings
+          </Button>
+        }
       />
       <div className="flex flex-col gap-4">
         <BackupsCard />

@@ -1,0 +1,213 @@
+/**
+ * Backups › Settings, variant B (ui-design 86437b76; founder 8 Dec 2026).
+ *
+ * The control budget (rules/surfaces "One focus per screen": at most 15
+ * controls, at most one filled button, nav not counted) is COUNTED on the
+ * rendered markup: buttons, links and switches, minus the trail link.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - hosted (an off-host place): 8 controls, no filled button; each place a
+ *    chip with its own remove (rules out "a place you cannot take away");
+ *  - copies stay on this server: 5 controls and exactly one filled button,
+ *    "Add a copy off this machine"; "This server" has no remove and no
+ *    per-card "+ Add" (rules out a dead control and a second door to the
+ *    same flow);
+ *  - a place removed from a scope is offered back by name, one control
+ *    (rules out "removed for good until W2b");
+ *  - a failed read: the failure and Try again, never the cards (rules out
+ *    "a failed read shown as copying nothing");
+ *  - saving says so; a failed save says nothing changed, with its reason and
+ *    Try again;
+ *  - the weakening confirm: the consequence of the widest move, undo, two
+ *    controls; with a stale sign-in, "Sign in again to confirm".
+ */
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/backups/settings",
+}));
+
+import {
+  BackupSettingsView,
+  ConfirmActions,
+  ConfirmBody,
+  type SettingsHandlers,
+  type SettingsState,
+} from "./settings-view";
+import type { PlanView } from "./settings-model";
+
+const noop = () => undefined;
+const handlers: SettingsHandlers = {
+  onRetryRead: noop,
+  onRetrySave: noop,
+  onConfirm: noop,
+  onCancelConfirm: noop,
+  onOpenDrill: noop,
+  onCloseDrill: noop,
+  onPickDrill: noop,
+  onSetScope: noop,
+  onSetEvery: noop,
+  onRemovePlace: noop,
+  onAddPlace: noop,
+};
+
+const VAULT = {
+  id: "offsite",
+  kind: "synap" as const,
+  display: "b2:vault:pods/p1",
+};
+
+function view(over: Partial<PlanView> = {}): PlanView {
+  return {
+    source: "default",
+    base: { sampledAt: "2026-12-08T11:00:00Z", destinations: [VAULT] },
+    plan: {
+      version: 1,
+      enabled: true,
+      database: { enabled: true, everyMinutes: 60, destinations: ["offsite"] },
+      files: { enabled: true, destinations: ["offsite"] },
+      drill: { everyDays: 7 },
+    },
+    ...over,
+  } as PlanView;
+}
+
+function ready(
+  v: PlanView,
+  over: Partial<Extract<SettingsState, { kind: "ready" }>> = {}
+): SettingsState {
+  return {
+    kind: "ready",
+    view: v,
+    saving: false,
+    saveError: undefined,
+    confirm: null,
+    drillOpen: false,
+    ...over,
+  };
+}
+
+const render = (state: SettingsState) =>
+  renderToStaticMarkup(
+    <BackupSettingsView state={state} handlers={handlers} />
+  );
+
+/** Buttons, links (not the trail) and switches in the markup. */
+function controls(html: string): number {
+  const buttons = (html.match(/<button\b/g) ?? []).length;
+  const links = (html.match(/<a\b[^>]*>/g) ?? []).filter(
+    (a) => !a.includes('data-nav="trail"')
+  ).length;
+  const switches = (html.match(/role="switch"/g) ?? []).length;
+  return buttons + links + switches;
+}
+
+const ADD_OFFSITE = "Add a copy off this machine";
+
+describe("Backups › Settings (variant B)", () => {
+  it("hosted: 8 controls at rest, no filled button, each place removable by name", () => {
+    const html = render(ready(view()));
+    expect(controls(html)).toBe(8);
+    expect(controls(html)).toBeLessThanOrEqual(15);
+    expect(html).not.toContain(ADD_OFFSITE);
+    expect(
+      html.match(/aria-label="Stop copying to Synap’s vault"/g)?.length
+    ).toBe(2);
+    expect(html).toContain("Settings and secrets");
+    expect(html).toContain("Always");
+    expect(html).toContain("Every week: the database and 20 sample files");
+  });
+
+  it("copies stay on this server: 5 controls, the one filled button, no remove on This server", () => {
+    const html = render(
+      ready(
+        view({
+          base: { sampledAt: "2026-12-08T11:00:00Z", destinations: [] },
+          plan: {
+            ...view().plan,
+            database: { ...view().plan.database, destinations: [] },
+            files: { ...view().plan.files, destinations: [] },
+          },
+        })
+      )
+    );
+    expect(controls(html)).toBe(5);
+    expect(html.split(ADD_OFFSITE).length - 1).toBe(1);
+    expect(html.match(/This server/g)?.length).toBe(2);
+    expect(html).not.toContain("Stop copying to");
+    expect(html).not.toContain("+ Add");
+  });
+
+  it("the host never reported: said, and copies stay here", () => {
+    const html = render(ready(view({ base: null })));
+    expect(html).toContain("This server has not said yet where it can copy to");
+    expect(html).toContain(ADD_OFFSITE);
+  });
+
+  it("a place removed from files is offered back by name", () => {
+    const v = view();
+    const html = render(
+      ready(
+        view({
+          plan: { ...v.plan, files: { ...v.plan.files, destinations: [] } },
+        })
+      )
+    );
+    expect(html).toContain("+ Synap’s vault");
+    expect(controls(html)).toBe(7);
+  });
+
+  it("a failed read: the failure with Try again, never the cards", () => {
+    const html = render({ kind: "failed", reasonCode: null });
+    expect(html).toContain("Couldn’t read your backup settings.");
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("Database");
+  });
+
+  it("saving says so; a failed save says nothing changed, why, and Try again", () => {
+    expect(render(ready(view(), { saving: true }))).toContain("Saving…");
+    const failed = render(ready(view(), { saveError: "HOST_WRITE_FAILED" }));
+    expect(failed).toContain("Couldn’t save: the change was not applied");
+    expect(failed).toContain("Your settings are as they were.");
+    expect(failed).toContain(
+      "The pod could not hand the plan to the backup service."
+    );
+    expect(controls(failed)).toBe(9);
+  });
+
+  it("the confirm states the widest move's consequence, with undo, in two controls", () => {
+    const body = renderToStaticMarkup(
+      <ConfirmBody move="database_off" reauth={false} />
+    );
+    expect(body).toContain("nothing is copied: not your database");
+    expect(body).toContain("You can turn it back on at any time.");
+    expect(body).not.toContain("Sign in again");
+    const acts = renderToStaticMarkup(
+      <ConfirmActions
+        move="files_off"
+        reauth={false}
+        saving={false}
+        handlers={handlers}
+      />
+    );
+    expect(controls(acts)).toBe(2);
+    expect(acts).toContain("Keep copying");
+    expect(acts).toContain("Stop copying files");
+  });
+
+  it("with a stale sign-in, the confirm asks to sign in again", () => {
+    const body = renderToStaticMarkup(<ConfirmBody move="files_off" reauth />);
+    expect(body).toContain("Sign in again to confirm");
+    const acts = renderToStaticMarkup(
+      <ConfirmActions
+        move="files_off"
+        reauth
+        saving={false}
+        handlers={handlers}
+      />
+    );
+    expect(acts).toContain("Sign in and confirm");
+  });
+});
