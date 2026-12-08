@@ -14,7 +14,9 @@
  *     role `flow`. A schedule is an activator, never a driver: the role
  *     `schedule` rows a retired column left are for the retirement fold only;
  *   - a by-name `playbook_run` node is resolved to an id at save
- *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`).
+ *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`), and each
+ *     playbook a flow starts by id is the join row with role `starter`,
+ *     kept in step by that door (`syncPlaybookRunStarters`; backfill 0489).
  *
  * `playbooks.flow_automation_id` is only CLEARED beside the join row (nothing
  * writes a driver any more; the browser still reads it). The legacy
@@ -25,10 +27,12 @@ import {
   and,
   asc,
   eq,
+  notInArray,
   playbookAutomations,
   playbooks,
   type getDb,
 } from "@synap/database";
+import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 /** A transaction passes too: it is the same database surface. */
@@ -89,6 +93,81 @@ export async function unlinkRetiredScheduleAutomation(
     .update(playbooks)
     .set({ flowAutomationId: null, updatedAt: new Date() })
     .where(eq(playbooks.id, playbookId));
+}
+
+/**
+ * The role of an automation whose OWN flow starts the playbook (a
+ * `playbook_run` node naming it by id). Written and removed only by
+ * `syncPlaybookRunStarters`. It references the playbook; it is not one of its
+ * parts: a playbook's move does not carry it and a merge still counts it as a
+ * dependent (`move-to-space.ts`, `merge-playbooks.ts`), and the trigger
+ * matcher does not widen it to the playbook's sessions.
+ */
+export const STARTER_ROLE = STARTER_AUTOMATION_ROLE;
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * PURE: the playbook ids a flow starts, from its `playbook_run` nodes that
+ * carry an id (a by-name node is stamped with its id at save,
+ * `stampPlaybookRunIds`; one left by name names no row). Lower-cased, unique.
+ */
+export function playbookRunTargets(flow: unknown): string[] {
+  const nodes = (flow as { nodes?: unknown } | null)?.nodes;
+  if (!Array.isArray(nodes)) return [];
+  const out = new Set<string>();
+  for (const node of nodes) {
+    const n = node as { type?: unknown; data?: unknown } | null;
+    if (n?.type !== "playbook_run") continue;
+    const id = (n.data as { playbookId?: unknown } | null)?.playbookId;
+    if (typeof id === "string" && UUID_RE.test(id.trim()))
+      out.add(id.trim().toLowerCase());
+  }
+  return [...out];
+}
+
+/**
+ * Keep an automation's `starter` rows in step with its flow: one row per
+ * playbook its `playbook_run` nodes start; a row of this role whose playbook
+ * the flow no longer starts is removed. A row of ANOTHER role for the same
+ * pair is kept as it is (an activator's automation stays `activator`).
+ * Idempotent. `flow` null = the automation is gone: its starter rows go.
+ */
+export async function syncPlaybookRunStarters(
+  db: Pick<Db, "insert" | "delete">,
+  automationId: string,
+  flow: unknown
+): Promise<void> {
+  const targets = playbookRunTargets(flow);
+  if (targets.length > 0) {
+    await db
+      .insert(playbookAutomations)
+      .values(
+        targets.map((playbookId) => ({
+          playbookId,
+          automationId,
+          role: STARTER_ROLE,
+        }))
+      )
+      .onConflictDoNothing({
+        target: [
+          playbookAutomations.playbookId,
+          playbookAutomations.automationId,
+        ],
+      });
+  }
+  await db
+    .delete(playbookAutomations)
+    .where(
+      and(
+        eq(playbookAutomations.automationId, automationId),
+        eq(playbookAutomations.role, STARTER_ROLE),
+        ...(targets.length > 0
+          ? [notInArray(playbookAutomations.playbookId, targets)]
+          : [])
+      )
+    );
 }
 
 /** Compose an automation into a playbook (the join row; the legacy link is no longer written). */
