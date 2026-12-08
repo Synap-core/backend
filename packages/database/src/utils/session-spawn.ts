@@ -35,7 +35,7 @@
 import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { focusSessions } from "../schema/focus-sessions.js";
-import { links } from "../schema/links.js";
+import { LINK_UNIQUE_EDGE_CONFLICT, links } from "../schema/links.js";
 import { isUuid } from "@synap-core/types/property-render";
 
 export interface RecordSessionSpawnInput {
@@ -116,15 +116,7 @@ export async function recordSessionSpawn(
       createdBy: input.userId,
       metadata: input.forOutput ? { forOutput: input.forOutput } : {},
     })
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    });
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT);
 
   const intent = input.suspendedIntent?.trim();
   if (!intent) return { linked: true, suspendedIntentRecorded: false };

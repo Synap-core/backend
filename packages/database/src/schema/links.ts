@@ -37,6 +37,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
 
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -45,6 +46,8 @@ import {
   timestamp,
   index,
   uniqueIndex,
+  check,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 
@@ -312,6 +315,45 @@ export type LinkType =
    */
   | "attaches";
 
+/**
+ * The STORED state of a link (migration 0491, plan "Links keep their history"
+ * W2 L1; decision 0180ee35: a link is never deleted to express a change of
+ * state). Only these three are stored (plan D1):
+ *
+ *   - `active`   — the relationship holds. The only state the unique edge
+ *                  index covers, so a released pair can be linked again as a
+ *                  NEW row (plan D4) and the old row stays as history.
+ *   - `released` — it held, and was let go (a dependency dropped, an
+ *                  assignment ended). A fact about the LINK, so it is stored,
+ *                  with `released_at` / `released_by` / `release_reason`.
+ *   - `voided`   — it was NEVER true: a link made by mistake (plan P2). Kept,
+ *                  so the record shows the mistake, but no reader may count it.
+ *
+ * NOT stored, derived on read: *settled* (from the target's transition log;
+ * the `settled` snapshot below keeps the first verdict) and *replaced* (a
+ * `replaces` edge, or `replaced_by_link_id`).
+ *
+ * Until the write door lands (plan L2) every writer leaves the default, so
+ * every row is `active` and nothing behaves differently.
+ */
+export const LINK_STATES = ["active", "released", "voided"] as const;
+export type LinkState = (typeof LINK_STATES)[number];
+
+/**
+ * The settle snapshot (`links.settled`): what the TARGET's status log said
+ * when the link settled, saved once (first verdict wins, the worker-target
+ * pattern of `utils/worker-target-result.ts`). `outcome` is the target's
+ * outcome by its own kind's vocabulary (`@synap-core/types/connections`
+ * `DependencyOutcome`, never `open`: an open target has not settled). `at` is
+ * an ISO timestamp; `transitionEventId` the transition that settled it, when
+ * there was one. Null = not settled. No writer yet (plan L3).
+ */
+export interface LinkSettled {
+  outcome: string;
+  at: string;
+  transitionEventId: string | null;
+}
+
 export const links = pgTable(
   "links",
   {
@@ -330,20 +372,100 @@ export const links = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // ── History (0491). See LINK_STATES. ────────────────────────────────────
+    state: text("state").$type<LinkState>().notNull().default("active"),
+    /** Last change of state or content; rows older than 0491 carry `created_at`. */
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    /** When it was released or voided. Null while active. */
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+    /** Who released or voided it: a human or agent-user id, like `created_by`. */
+    releasedBy: text("released_by"),
+    /** Why, in words (a mistake, a re-plan, a reassignment). */
+    releaseReason: text("release_reason"),
+    /** The settle snapshot; null = not settled. See LinkSettled. */
+    settled: jsonb("settled").$type<LinkSettled | null>(),
+    /**
+     * The link that replaces this one (plan P2: a replacement is one event
+     * that points at its successor). Deleting the successor clears it.
+     */
+    replacedByLinkId: uuid("replaced_by_link_id").references(
+      (): AnyPgColumn => links.id,
+      { onDelete: "set null" }
+    ),
+    /**
+     * When the relationship became true in the world, set ONLY when that
+     * differs from `created_at` (when the pod learned it; plan P3). Null =
+     * it became true when it was recorded.
+     */
+    validFrom: timestamp("valid_from", { withTimezone: true }),
   },
   (table) => ({
     fromIdx: index("idx_links_from").on(table.fromType, table.fromId),
     toIdx: index("idx_links_to").on(table.toType, table.toId),
     typeIdx: index("idx_links_type").on(table.linkType),
-    uniqueEdge: uniqueIndex("idx_links_unique_edge").on(
-      table.fromType,
-      table.fromId,
-      table.toType,
-      table.toId,
-      table.linkType
+    /**
+     * ONE ACTIVE edge per (from, to, type). Partial since 0491 (plan D4): a
+     * released or voided row no longer holds the pair, so linking it again
+     * inserts a new row and the old one stays as history. Every
+     * `ON CONFLICT` against it must name the predicate, or Postgres finds no
+     * arbiter and the insert fails: use `LINK_UNIQUE_EDGE_CONFLICT`.
+     */
+    uniqueEdge: uniqueIndex("idx_links_unique_edge")
+      .on(
+        table.fromType,
+        table.fromId,
+        table.toType,
+        table.toId,
+        table.linkType
+      )
+      .where(sql`state = 'active'`),
+    /** Finds the rows that point at a deleted successor (the FK's SET NULL). */
+    replacedByIdx: index("idx_links_replaced_by")
+      .on(table.replacedByLinkId)
+      .where(sql`replaced_by_link_id IS NOT NULL`),
+    stateCheck: check(
+      "links_state_check",
+      sql`state IN ('active', 'released', 'voided')`
     ),
   })
 );
+
+/**
+ * THE conflict target for an insert into `links` that is idempotent on the
+ * edge: `.onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)`.
+ *
+ * `idx_links_unique_edge` is partial (`WHERE state = 'active'`, 0491).
+ * Postgres infers a PARTIAL unique index as the arbiter only when the
+ * conflict clause carries a predicate that implies the index's own, so a bare
+ * column list (`ON CONFLICT (from_type, …, link_type)`) fails with "there is
+ * no unique or exclusion constraint matching the ON CONFLICT specification".
+ *
+ * The predicate is a LITERAL on purpose: a bound parameter (`state = $1`)
+ * cannot be proven to imply the index predicate at plan time, and the insert
+ * fails the same way. It is unqualified because it is read against the insert
+ * target. Drizzle 0.45.2 renders `onConflictDoNothing({ target, where })` as
+ * `ON CONFLICT (<target>) WHERE <where> DO NOTHING`
+ * (`pg-core/query-builders/insert.js`).
+ *
+ * Against a FULL unique index (a pod that has not run 0491 yet, or a test
+ * table built without the predicate) the same clause still infers it: any
+ * unique index on those columns satisfies the predicate.
+ *
+ * Raw SQL spells the same clause:
+ * `ON CONFLICT (from_type, from_id, to_type, to_id, link_type) WHERE state = 'active'`.
+ */
+export const LINK_UNIQUE_EDGE_CONFLICT = {
+  target: [
+    links.fromType,
+    links.fromId,
+    links.toType,
+    links.toId,
+    links.linkType,
+  ],
+  where: sql`state = 'active'`,
+};
 
 export type Link = typeof links.$inferSelect;
 export type NewLink = typeof links.$inferInsert;
