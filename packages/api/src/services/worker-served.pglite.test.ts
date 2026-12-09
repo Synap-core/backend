@@ -167,6 +167,44 @@ describe("recordWorkerServed — the stamp", () => {
     ).toBe(true);
   });
 
+  it("a run's own call (its MCP config: session, process, runner) stamps; a --once run's never (synap-cli#144)", async () => {
+    const run: Record<string, string> = {
+      "x-synap-session": randomUUID(),
+      "x-synap-process": "worker-host:901:1761700000000",
+      "x-synap-runner-state": "busy",
+      "x-synap-runner": "synap-worker/1.5.0",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => run[name],
+        () => recordWorkerServed(key, run["x-synap-runner"], NOW)
+      )
+    ).toBe(true);
+    expect(await stampOf(key)).toEqual({
+      worker_served_at: NOW,
+      worker_served_version: "1.5.0",
+    });
+    const onceKey = randomUUID();
+    await q(
+      `insert into api_keys (id, user_id, key_name, key_prefix, key_hash) values ($1, 'agent-c', 'c', 'synap_hub_live_', $2)`,
+      [onceKey, `hash-${onceKey}`]
+    );
+    const once: Record<string, string> = {
+      ...run,
+      "x-synap-runner-mode": "once",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => once[name],
+        () => recordWorkerServed(onceKey, once["x-synap-runner"], NOW)
+      )
+    ).toBe(false);
+    expect(await stampOf(onceKey)).toEqual({
+      worker_served_at: null,
+      worker_served_version: null,
+    });
+  });
+
   it("no key, no write", async () => {
     expect(await recordWorkerServed(undefined, "synap-worker/0.9.1", NOW)).toBe(
       false

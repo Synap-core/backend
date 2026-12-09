@@ -31188,6 +31188,14 @@ export interface SessionUnitCounts {
 		runnerState: string | null;
 		status: string;
 	} | null;
+	/**
+	 * Handed to an agent nobody runs (0497, `listSessionsNobodyRuns`, the
+	 * Inbox's own read, wait kind `agent_not_running`): THE rule's other
+	 * permission input (`waitsOnYouToRun`). `null` = that read FAILED. Always
+	 * set by `attachPathSections`; absent on a member row (`withViewerRole`):
+	 * starting the agent is the owner's.
+	 */
+	notRunning?: boolean | null;
 }
 export type SessionInteractionType = "triggered" | "updated";
 export interface SessionInteraction {
