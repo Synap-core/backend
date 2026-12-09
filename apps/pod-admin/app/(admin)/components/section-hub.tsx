@@ -17,7 +17,7 @@
  * Data and Engine are drawn around their map instead (decision 573c6a88,
  * `map-section/map-section-page.tsx`): their panel reads this same
  * dashboard (`useSectionDashboard`) and draws its parts (`NeedsRows`,
- * `NowCardView`, `EarlierLink`).
+ * `SummaryCard` — THE card, which `NowCardView` draws too —, `EarlierLink`).
  *
  * What each part says is decided by the pure `buildSectionDashboard`
  * (`section-dashboard-model.ts`); this file only reads and draws. Every read
@@ -27,7 +27,7 @@
  */
 
 import { Button } from "@heroui/react";
-import { ChevronRight, CircleCheck } from "lucide-react";
+import { ChevronRight, CircleCheck, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { formatNumber, formatRelative } from "@synap-core/types/value-format";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
@@ -54,7 +54,6 @@ import { ResourceRowError, ResourceRowSkeleton } from "./resource-row";
 import {
   buildSectionDashboard,
   readsFor,
-  type CardBody,
   type CardTone,
   type NowCard,
   type ReadKey,
@@ -64,7 +63,7 @@ import {
 } from "./section-dashboard-model";
 import type { NeedsYouRow } from "../home/_lib/needs-you";
 import { en, fr } from "./section-hub-copy";
-import { StatusDot, type StatusKind } from "./status-pill";
+import { type StatusKind } from "./status-pill";
 import { useConsoleRole } from "./side-nav-role";
 
 const CATALOGS = { en, fr };
@@ -327,9 +326,162 @@ export function EarlierLink({ href }: { href: string }) {
   );
 }
 
+/** A card's state mark: a tone, said in words (never colour alone). */
+export interface CardState {
+  /** `error`: the red "!" circle; `warning`: the amber triangle; else a dot in the tone. */
+  mark: StatusKind | "error" | "warning";
+  words: string;
+}
+
 /**
- * One page of the section, now. The whole card is ONE door to the page (its
- * name, stretched); Retry sits above the stretched link as its own control.
+ * THE card of a section and of a map's panel (round 2, decision 5e8b28d8:
+ * "the cards for entities and kinds are different … consolidate"): one size
+ * (6.75rem, 5.75rem on a phone), concentric radius, the surface film and a
+ * hairline, no shadow. Top: a mark tile (its glyph on its colour at 32%, or
+ * neutral) and its state mark with words; then its number (or, when nothing
+ * is counted, its one line); then its name. The whole card is ONE door when
+ * it has one (its name, stretched); Retry sits above the stretched link.
+ */
+export function SummaryCard({
+  icon: Icon,
+  tint,
+  name,
+  value,
+  line,
+  state,
+  href,
+  loading = false,
+  failed,
+}: {
+  icon: LucideIcon;
+  /** The mark tile's colour (a CSS colour); null = neutral. */
+  tint: string | null;
+  name: string;
+  /** The number, formatted; null when nothing is counted. */
+  value: string | null;
+  /** Said in the number's place when nothing is counted. */
+  line?: string | null;
+  state?: CardState | null;
+  href?: string | null;
+  loading?: boolean;
+  /** The card's read failed: its words and Retry. */
+  failed?: { words: string; retry: string; onRetry: () => void } | null;
+}) {
+  return (
+    <div
+      className="group relative grid h-[5.75rem] min-w-0 grid-rows-[auto_1fr_auto] rounded-2xl bg-content1 p-3 ring-1 ring-inset ring-foreground/10 transition-colors hover:ring-foreground/20 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40 sm:h-[6.75rem]"
+      data-summary-card
+    >
+      <div className="flex min-w-0 items-center justify-between gap-1.5">
+        <span
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-foreground ${tint ? "" : "bg-foreground/[0.07]"}`}
+          style={
+            tint
+              ? {
+                  background: `color-mix(in oklch, ${tint} 32%, var(--synap-paper))`,
+                }
+              : undefined
+          }
+          aria-hidden
+        >
+          <Icon size={13} />
+        </span>
+        {state && <StateMark state={state} />}
+      </div>
+      {loading ? (
+        <div className="self-end" aria-hidden>
+          <div className="h-6 w-12 rounded bg-foreground/10 shimmer-pulse" />
+        </div>
+      ) : failed ? (
+        <div className="flex items-end justify-between gap-2 self-end">
+          <p className="text-[12px] text-status-down">{failed.words}</p>
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            className="relative z-10 h-7"
+            onPress={failed.onRetry}
+          >
+            {failed.retry}
+          </Button>
+        </div>
+      ) : value !== null ? (
+        <p className="self-end text-[20px] font-semibold leading-tight tabular-nums text-foreground sm:text-[22px]">
+          {value}
+        </p>
+      ) : (
+        <p className="line-clamp-2 self-end text-[12px] leading-snug text-foreground/65">
+          {line}
+        </p>
+      )}
+      {href ? (
+        <Link
+          href={href}
+          prefetch={false}
+          className="truncate pt-0.5 text-[12px] text-foreground/70 after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
+        >
+          {name}
+        </Link>
+      ) : (
+        <span className="truncate pt-0.5 text-[12px] text-foreground/70">
+          {name}
+        </span>
+      )}
+    </div>
+  );
+}
+
+const DOT: Record<StatusKind, string> = {
+  healthy: "bg-status-healthy",
+  stale: "bg-status-stale",
+  down: "bg-status-down",
+  unknown: "bg-status-unknown",
+};
+
+const MARK_TEXT: Record<CardState["mark"], string> = {
+  healthy: "text-status-healthy",
+  stale: "text-status-stale",
+  down: "text-status-down",
+  unknown: "text-foreground/60",
+  error: "text-status-down",
+  warning: "text-status-stale",
+};
+
+/** A state, said: a dot, the red "!" circle or the amber triangle, then its words. */
+export function StateMark({ state }: { state: CardState }) {
+  return (
+    <span
+      className={`inline-flex min-w-0 items-center gap-1 text-[11.5px] leading-snug ${MARK_TEXT[state.mark]}`}
+    >
+      {state.mark === "error" ? (
+        <span
+          className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-status-down text-[9px] font-bold text-background"
+          aria-hidden
+        >
+          !
+        </span>
+      ) : state.mark === "warning" ? (
+        <svg
+          viewBox="0 0 12 11"
+          className="h-3 w-3 shrink-0 fill-current"
+          aria-hidden
+        >
+          <path d="M6 0l6 11H0z" />
+        </svg>
+      ) : (
+        <span
+          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${DOT[state.mark]}`}
+          aria-hidden
+        />
+      )}
+      <span className="truncate">{state.words}</span>
+    </span>
+  );
+}
+
+/**
+ * One page of the section, now, as THE card (`SummaryCard`): the page's
+ * icon, its tone said in words, its live number (or its one line), its name.
  */
 export function NowCardView({
   card,
@@ -341,74 +493,32 @@ export function NowCardView({
   onRetry: (keys: readonly ReadKey[]) => void;
 }) {
   const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
   const { page, body } = card;
   const Icon = NAV_ICONS[page.icon];
-  return (
-    <div className="group relative flex flex-col gap-2 rounded-2xl bg-foreground/[0.04] p-4 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07] has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground/70">
-            <Icon size={14} aria-hidden />
-          </span>
-          <Link
-            href={page.href}
-            prefetch={false}
-            className="truncate text-[13.5px] font-medium tracking-tight text-foreground after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
-          >
-            {name}
-          </Link>
-        </div>
-        {body.kind === "live" && (
-          <StatusDot
-            kind={TONE_KIND[body.tone]}
-            label={t(`tone.${body.tone}`)}
-          />
-        )}
-      </div>
-      <CardBodyView body={body} pageId={page.id} onRetry={onRetry} />
-    </div>
-  );
-}
-
-function CardBodyView({
-  body,
-  pageId,
-  onRetry,
-}: {
-  body: CardBody;
-  pageId: string;
-  onRetry: (keys: readonly ReadKey[]) => void;
-}) {
-  const t = useT(CATALOGS);
-  const locale = useConsoleLocale();
+  const common = { icon: Icon, tint: null, name, href: page.href };
   switch (body.kind) {
     case "loading":
-      return (
-        <div className="mt-auto flex flex-col gap-1.5" aria-hidden>
-          <div className="h-6 w-12 rounded bg-foreground/10 shimmer-pulse" />
-          <div className="h-3 w-40 rounded bg-foreground/10 shimmer-pulse" />
-        </div>
-      );
+      return <SummaryCard {...common} value={null} loading />;
     case "failed":
       return (
-        <div className="mt-auto flex items-center justify-between gap-2">
-          <p className="text-[12px] text-status-down">{t("card.failed")}</p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            className="relative z-10"
-            onPress={() => onRetry(body.retry)}
-          >
-            {t("card.retry")}
-          </Button>
-        </div>
+        <SummaryCard
+          {...common}
+          value={null}
+          failed={{
+            words: t("card.failed"),
+            retry: t("card.retry"),
+            onRetry: () => onRetry(body.retry),
+          }}
+        />
       );
     case "about":
       return (
-        <p className="line-clamp-2 text-[12px] leading-relaxed text-foreground/65">
-          {t(`page.${pageId}` as keyof typeof en)}
-        </p>
+        <SummaryCard
+          {...common}
+          value={null}
+          line={t(`page.${page.id}` as keyof typeof en)}
+        />
       );
     case "live": {
       const caption =
@@ -417,17 +527,25 @@ function CardBodyView({
               when: formatRelative(body.caption.at, Date.now(), { locale }),
             })
           : t(body.caption.key);
+      // A count: the caption is the state's words (when the card has a
+      // tone), else the number alone. No count: the caption is its line.
+      const toned = body.tone !== "neutral";
       return (
-        <div className="mt-auto flex flex-col gap-0.5">
-          {body.count !== null && (
-            <p className="text-[22px] font-semibold leading-tight tabular-nums text-foreground">
-              {formatNumber(body.count, { locale })}
-            </p>
-          )}
-          <p className="line-clamp-2 text-[12px] leading-relaxed text-foreground/65">
-            {caption}
-          </p>
-        </div>
+        <SummaryCard
+          {...common}
+          value={
+            body.count !== null ? formatNumber(body.count, { locale }) : null
+          }
+          line={caption}
+          state={
+            toned
+              ? {
+                  mark: TONE_KIND[body.tone],
+                  words: body.count !== null ? caption : t(`tone.${body.tone}`),
+                }
+              : null
+          }
+        />
       );
     }
   }

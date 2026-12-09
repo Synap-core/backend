@@ -1,35 +1,59 @@
 "use client";
 
 /**
- * The panel beside a section's map (decision 573c6a88, preview baa01864):
- * at rest, the section's title and sentence, Needs you now (capped), its
- * cards, what the map leaves out and Earlier changes; for a selected node,
- * that node's detail, with a Close that returns to rest. What it holds is
- * `map-panel-model.ts`; this file draws it and makes the reads a selected
- * node needs (its latest records or runs), each said failed with Retry,
- * never as empty.
+ * The panel beside a section's map (decision 573c6a88; round 2, decision
+ * 5e8b28d8, preview 8c3004ca, option A): at rest, the section's title and
+ * sentence, Needs you now (capped), its four cards (one card component,
+ * `SummaryCard`, counted from the map's answer: what the map leaves out is
+ * said here, once) and Earlier changes; for a selected node, that node's
+ * detail (an automation read top to bottom), with a Close that returns to
+ * rest. What it holds is `map-panel-model.ts`; this file draws it and makes
+ * the reads a selected node needs (its latest records or runs), each said
+ * failed with Retry, never as empty.
  */
 
 import { Button } from "@heroui/react";
-import { ChevronRight, X } from "lucide-react";
+import {
+  Boxes,
+  ChevronRight,
+  CircleDashed,
+  Clock,
+  Diamond,
+  ListOrdered,
+  PenLine,
+  Shapes,
+  Unlink,
+  UserRound,
+  Workflow,
+  Wrench,
+  X,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { formatRelative } from "@synap-core/types/value-format";
-import type {
-  EngineMapNode,
-  MapSelection,
+import { cloneElement, isValidElement, type ReactNode } from "react";
+import { formatNumber, formatRelative } from "@synap-core/types/value-format";
+import {
+  engineMapFamilyColor,
+  engineMapWhenWords,
+  type EngineMapNode,
+  type MapSelection,
 } from "@synap-core/types/cell-bridge";
+import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
 
 import { navHref, navItem, navSection } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
 import { trpc } from "../../../../lib/trpc";
 import { ResourceRowError, ResourceRowSkeleton } from "../resource-row";
+import type { CardTone } from "../section-dashboard-model";
 import {
   EarlierLink,
   NeedsRows,
-  NowCardView,
+  StateMark,
+  SummaryCard,
   useSectionDashboard,
+  type CardState,
 } from "../section-hub";
 import { en as hubEn, fr as hubFr } from "../section-hub-copy";
 import { StatusPill } from "../status-pill";
@@ -39,18 +63,20 @@ import {
   ITEMS_CAP,
   LINKS_CAP,
   capped,
+  dailyTimeOf,
+  enginePartHref,
   kindName,
   panelRest,
+  restCards,
+  type AutomationFlow,
   type EngineDetail,
   type KindDetail,
+  type MapScope,
   type MapSectionId,
   type PanelState,
-  type UnmappedRow,
-  type UnmappedState,
-  enginePartHref,
-  scopedCards,
-  type MapAnswer,
-  type MapScope,
+  type RestAnswerState,
+  type RestCard,
+  type RestCardKey,
 } from "./map-panel-model";
 
 const CATALOGS = { en, fr };
@@ -120,156 +146,116 @@ function SelectRow({
 
 // ── At rest ─────────────────────────────────────────────────────────────────
 
-function unmappedHref(row: UnmappedRow): string {
-  return navHref(row.page);
-}
+const CARD_ICON: Record<RestCardKey, LucideIcon> = {
+  kinds: Shapes,
+  records: Boxes,
+  notDrawn: CircleDashed,
+  unlinked: Unlink,
+  automations: Zap,
+  processes: Workflow,
+  stepsOnly: ListOrdered,
+  byPerson: UserRound,
+};
 
-export function PanelRest({
-  section,
-  dash,
-  unmapped,
-  onRetryMap,
-}: {
-  section: MapSectionId;
-  dash: Dashboard;
-  unmapped: UnmappedState;
-  /** Read the map's answer again (what it leaves out failed). */
-  onRetryMap: () => void;
-}) {
-  const t = useT(CATALOGS);
-  const th = useT(HUB_CATALOGS);
-  const rest = panelRest(dash.dashboard);
-  const admin = dash.role === "admin";
-  return (
-    <div
-      className="flex flex-col gap-6"
-      data-panel="rest"
-      data-section={section}
-    >
-      <header className="flex flex-col gap-1">
-        <h1
-          tabIndex={-1}
-          data-panel-heading
-          className="font-heading text-[20px] font-medium tracking-tight text-foreground focus-visible:outline-none"
-        >
-          {dash.title}
-        </h1>
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">
-          {dash.about}
-        </p>
-      </header>
+/** The words of the cards no page names. */
+const CARD_WORD: Record<
+  Exclude<RestCardKey, "kinds" | "records" | "automations">,
+  keyof typeof en
+> = {
+  notDrawn: "card.notDrawn",
+  unlinked: "card.unlinked",
+  processes: "card.processes",
+  stepsOnly: "card.stepsOnly",
+  byPerson: "card.byPerson",
+};
 
-      {/* A member sees no health check: their dashboard has no rows to draw. */}
-      {(admin || rest.needs.shown.length > 0) && (
-        <Section title={th("needs.title")}>
-          <NeedsRows
-            dashboard={dash.dashboard}
-            rows={rest.needs.shown}
-            title={dash.title}
-            onRetry={dash.retry}
-          />
-          {rest.needs.more > 0 && (
-            <DoorRow href={navHref("home")}>
-              <span className="text-foreground/65">
-                {t("needs.more", { n: rest.needs.more })}
-              </span>
-            </DoorRow>
-          )}
-        </Section>
-      )}
+const TONE_MARK: Record<CardTone, CardState["mark"]> = {
+  ok: "healthy",
+  attention: "stale",
+  degraded: "down",
+  neutral: "unknown",
+};
 
-      {rest.cards.length > 0 && (
-        <Section title={th("now.title")}>
-          <ul className="grid grid-cols-2 gap-2">
-            {rest.cards.map((card) => (
-              <li key={card.page.id} className="flex flex-col">
-                <NowCardView
-                  card={card}
-                  name={dash.pageName(card.page)}
-                  onRetry={dash.retry}
-                />
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-
-      {unmapped.state === "failed" && (
-        <Section title={t("unmapped.title")}>
-          <ResourceRowError
-            message={t("unmapped.failed")}
-            onRetry={onRetryMap}
-          />
-        </Section>
-      )}
-      {unmapped.state === "ready" && unmapped.rows.length > 0 && (
-        <Section title={t("unmapped.title")}>
-          <div className="-mx-2 flex flex-col">
-            {unmapped.rows.map((row) => (
-              <DoorRow key={row.key} href={unmappedHref(row)}>
-                <span className="min-w-0 flex-1">
-                  {t(`unmapped.${row.key}`, { n: row.count })}
-                </span>
-                <span className="shrink-0 text-foreground/55">
-                  {t("unmapped.show")}
-                </span>
-              </DoorRow>
-            ))}
-          </div>
-        </Section>
-      )}
-
-      {rest.earlier && <EarlierLink href={rest.earlier.href} />}
-    </div>
-  );
+function tintOf(tint: RestCard["tint"]): string | null {
+  return tint === null ? null : engineMapFamilyColor(tint);
 }
 
 /**
- * The section inside a space or a project (decision 573c6a88): its title
- * and sentence, the scope as a chip with the door back to the whole pod,
- * the cards counted from the map's own answer, what the map leaves out. No
- * Needs you now and no Earlier changes: the pod's health checks and audit
- * log are pod-wide, and a pod-wide row under a space's name would lie.
+ * The section at rest, the pod's or a scope's (decision 573c6a88; round 2,
+ * decision 5e8b28d8, option A): its title and sentence (a scope's with the
+ * scope as a chip and the door back to the whole pod), Needs you now (the
+ * pod's only: its health checks are pod-wide), its four cards counted from
+ * the map's own answer (`restCards`: what the map leaves out is said here,
+ * once), Earlier changes (the pod's only). A failed read of the answer is
+ * said with Retry, never as zeros.
  */
-export function ScopedRest({
+export function PanelRest({
   section,
   scope,
   name,
   dash,
-  answer,
-  unmapped,
+  rest,
   onRetryMap,
 }: {
   section: MapSectionId;
-  scope: Exclude<MapScope, { kind: "pod" }>;
-  /** The scope's name; null while it is read. */
+  scope: MapScope;
+  /** A scope's name; null while it is read (the pod: unused). */
   name: string | null;
   dash: Dashboard;
-  answer: MapAnswer | null;
-  unmapped: UnmappedState;
+  rest: RestAnswerState;
+  /** Read the map's answer again (its cards failed). */
   onRetryMap: () => void;
 }) {
   const t = useT(CATALOGS);
-  // The scope's name while it is read, or when its read failed: the scope's
-  // own word ("this space"), never a blank in the sentence or the chip.
+  const th = useT(HUB_CATALOGS);
+  const locale = useConsoleLocale();
+  const member = dash.role === "member";
+  const pod = scope.kind === "pod";
+  const needs = panelRest(dash.dashboard);
+  // The pod's own cards carry the tone its checks give the same page.
+  const toneOf = (page: string): CardTone | null => {
+    const card = dash.dashboard.cards.find((c) => c.page.id === page);
+    return card?.body.kind === "live" && card.body.tone !== "neutral"
+      ? card.body.tone
+      : null;
+  };
+  const cardName = (key: RestCardKey): string => {
+    switch (key) {
+      case "kinds":
+        return member
+          ? t("card.kinds.member")
+          : dash.pageName(navItem("kinds"));
+      case "records":
+        if (scope.kind === "workspace") return t("scope.records.workspace");
+        if (scope.kind === "project") return t("scope.records.project");
+        return member
+          ? t("card.records.member")
+          : dash.pageName(navItem("entities"));
+      case "automations":
+        return dash.pageName(navItem("automations"));
+      default:
+        return t(CARD_WORD[key]);
+    }
+  };
+  const stateOf = (card: RestCard): CardState | null => {
+    if (card.key === "automations")
+      return card.errors > 0
+        ? { mark: "error", words: t("card.errors", { n: card.errors }) }
+        : { mark: "healthy", words: t("card.ok") };
+    if (!pod || member) return null;
+    const tone =
+      card.key === "kinds"
+        ? toneOf("kinds")
+        : card.key === "records"
+          ? toneOf("entities")
+          : null;
+    return tone ? { mark: TONE_MARK[tone], words: th(`tone.${tone}`) } : null;
+  };
   const shown =
     name ??
     t(
       scope.kind === "workspace" ? "scope.this.workspace" : "scope.this.project"
     );
-  const home =
-    scope.kind === "workspace"
-      ? `/workspaces/${encodeURIComponent(scope.id)}`
-      : `/projects/${encodeURIComponent(scope.id)}`;
-  const cardName = (key: ReturnType<typeof scopedCards>[number]["key"]) =>
-    key === "records"
-      ? t(
-          scope.kind === "workspace"
-            ? "scope.records.workspace"
-            : "scope.records.project"
-        )
-      : dash.pageName(navItem(key));
-  const cards = answer ? scopedCards(answer, scope) : null;
   return (
     <div
       className="flex flex-col gap-6"
@@ -286,88 +272,105 @@ export function ScopedRest({
           {dash.title}
         </h1>
         <p className="text-[12.5px] leading-relaxed text-foreground/65">
-          {t(section === "data" ? "scope.about.data" : "scope.about.engine", {
-            name: shown,
-          })}
+          {pod
+            ? dash.about
+            : t(
+                section === "data" ? "scope.about.data" : "scope.about.engine",
+                { name: shown }
+              )}
         </p>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
-          <Link
-            href={home}
-            prefetch={false}
-            className="inline-flex min-h-7 max-w-full items-center truncate rounded-md bg-foreground/[0.06] px-2 text-[12px] text-foreground hover:bg-foreground/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            {t(
-              scope.kind === "workspace" ? "scope.workspace" : "scope.project",
-              { name: shown }
-            )}
-          </Link>
-          <Link
-            href={navSection(section).href}
-            prefetch={false}
-            className="inline-flex min-h-7 items-center gap-1 rounded-md text-[12px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            {t("scope.whole")}
-            <ChevronRight className="h-3 w-3" aria-hidden />
-          </Link>
-        </div>
+        {scope.kind !== "pod" && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+            <Link
+              href={
+                scope.kind === "workspace"
+                  ? `/workspaces/${encodeURIComponent(scope.id)}`
+                  : `/projects/${encodeURIComponent(scope.id)}`
+              }
+              prefetch={false}
+              className="inline-flex min-h-7 max-w-full items-center truncate rounded-md bg-foreground/[0.06] px-2 text-[12px] text-foreground hover:bg-foreground/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              {t(
+                scope.kind === "workspace"
+                  ? "scope.workspace"
+                  : "scope.project",
+                { name: shown }
+              )}
+            </Link>
+            <Link
+              href={navSection(section).href}
+              prefetch={false}
+              className="inline-flex min-h-7 items-center gap-1 rounded-md text-[12px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              {t("scope.whole")}
+              <ChevronRight className="h-3 w-3" aria-hidden />
+            </Link>
+          </div>
+        )}
       </header>
 
-      {cards && cards.length > 0 && (
-        <Section title={t("scope.now")}>
-          <ul className="grid grid-cols-2 gap-2">
-            {cards.map((card) => {
-              const body = (
-                <>
-                  <span className="text-[20px] font-semibold leading-tight tabular-nums text-foreground">
-                    {card.count}
-                  </span>
-                  <span className="text-[12px] text-foreground/65">
-                    {cardName(card.key)}
-                  </span>
-                </>
-              );
-              return (
-                <li key={card.key}>
-                  {card.href ? (
-                    <Link
-                      href={card.href}
-                      prefetch={false}
-                      className="flex flex-col gap-0.5 rounded-2xl bg-foreground/[0.04] p-3 ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                    >
-                      {body}
-                    </Link>
-                  ) : (
-                    <div className="flex flex-col gap-0.5 rounded-2xl bg-foreground/[0.04] p-3 ring-1 ring-inset ring-foreground/10">
-                      {body}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+      {/* A member sees no health check: their dashboard has no rows to draw. */}
+      {pod && (!member || needs.needs.shown.length > 0) && (
+        <Section title={th("needs.title")}>
+          <NeedsRows
+            dashboard={dash.dashboard}
+            rows={needs.needs.shown}
+            title={dash.title}
+            onRetry={dash.retry}
+          />
+          {needs.needs.more > 0 && (
+            <DoorRow href={navHref("home")}>
+              <span className="text-foreground/65">
+                {t("needs.more", { n: needs.needs.more })}
+              </span>
+            </DoorRow>
+          )}
         </Section>
       )}
 
-      {unmapped.state === "failed" && (
-        <Section title={t("unmapped.title")}>
-          <ResourceRowError
-            message={t("unmapped.failed")}
-            onRetry={onRetryMap}
-          />
+      {rest.state !== "absent" && (
+        <Section title={pod ? th("now.title") : t("scope.now")}>
+          {rest.state === "failed" ? (
+            <ResourceRowError
+              message={t("detail.failed")}
+              onRetry={onRetryMap}
+            />
+          ) : (
+            <ul className="grid grid-cols-2 gap-2">
+              {rest.state === "loading"
+                ? [0, 1, 2, 3].map((i) => (
+                    <li key={i}>
+                      <SummaryCard
+                        icon={CARD_ICON.kinds}
+                        tint={null}
+                        name=""
+                        value={null}
+                        loading
+                      />
+                    </li>
+                  ))
+                : restCards(rest.answer, {
+                    scope,
+                    pages: dash.pages,
+                    member,
+                  }).map((card) => (
+                    <li key={card.key} className="min-w-0">
+                      <SummaryCard
+                        icon={CARD_ICON[card.key]}
+                        tint={tintOf(card.tint)}
+                        name={cardName(card.key)}
+                        value={formatNumber(card.count, { locale })}
+                        state={stateOf(card)}
+                        href={card.href}
+                      />
+                    </li>
+                  ))}
+            </ul>
+          )}
         </Section>
       )}
-      {unmapped.state === "ready" && unmapped.rows.length > 0 && (
-        <Section title={t("unmapped.title")}>
-          {/* Said, not doors: the lists they would open show the whole pod. */}
-          <ul className="flex flex-col gap-1">
-            {unmapped.rows.map((row) => (
-              <li key={row.key} className="text-[12.5px] text-foreground/65">
-                {t(`unmapped.${row.key}`, { n: row.count })}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+
+      {pod && needs.earlier && <EarlierLink href={needs.earlier.href} />}
     </div>
   );
 }
@@ -377,16 +380,36 @@ export function ScopedRest({
 function DetailHead({
   title,
   meta,
+  icon: Icon,
+  tint,
   closeLabel,
   onClose,
 }: {
   title: string;
   meta: ReactNode;
+  /** The part's mark tile, in its colour (the engine's parts). */
+  icon?: LucideIcon;
+  tint?: string;
   closeLabel: string;
   onClose: () => void;
 }) {
   return (
     <header className="flex items-start gap-2">
+      {Icon && (
+        <span
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-foreground"
+          style={
+            tint
+              ? {
+                  background: `color-mix(in oklch, ${tint} 32%, var(--synap-paper))`,
+                }
+              : undefined
+          }
+          aria-hidden
+        >
+          <Icon size={14} />
+        </span>
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <h1
           tabIndex={-1}
@@ -477,6 +500,8 @@ function KindPanel({
     <div className="flex flex-col gap-6" data-panel="kind">
       <DetailHead
         title={name}
+        icon={Shapes}
+        tint={engineMapFamilyColor(0)}
         meta={<span>{t("kind.meta", { n: detail.count })}</span>}
         closeLabel={closeLabel}
         onClose={onClose}
@@ -568,6 +593,252 @@ function KindPanel({
   );
 }
 
+/** An engine part's name as a person reads it: an event's are its words. */
+function usePartName(): (node: EngineMapNode) => string {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  return (node) =>
+    node.type === "event" && node.trigger
+      ? engineMapWhenWords(node.trigger, locale, (k) =>
+          resolveObjectNoun(k, locale)
+        ).name
+      : node.name.trim() || t("unnamed");
+}
+
+/** One rung of an automation's read: its mark, its word, what it is. */
+function FlowItem({
+  tint,
+  icon: Icon,
+  label,
+  value,
+  bad = false,
+  last = false,
+  children,
+}: {
+  tint: string | null;
+  icon: LucideIcon;
+  label: string;
+  value?: ReactNode;
+  bad?: boolean;
+  last?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <li className="relative grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-2 pb-3">
+      {!last && (
+        <span
+          className="absolute bottom-0 left-[0.85rem] top-7 w-px bg-foreground/15"
+          aria-hidden
+        />
+      )}
+      <span
+        className={`flex h-7 w-7 items-center justify-center rounded-lg text-foreground ${tint ? "" : "bg-foreground/[0.07]"}`}
+        style={
+          tint
+            ? {
+                background: `color-mix(in oklch, ${tint} 32%, var(--synap-paper))`,
+              }
+            : undefined
+        }
+        aria-hidden
+      >
+        <Icon size={14} />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11.5px] text-foreground/55">{label}</p>
+        {value !== undefined && (
+          <p
+            className={`text-[13px] font-medium leading-snug ${bad ? "text-status-down" : "text-foreground"}`}
+          >
+            {value}
+          </p>
+        )}
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/** A numbered list inside a rung (steps, stages): one surface, rows divided. */
+function FlowList({ children }: { children: ReactNode }) {
+  return (
+    <ol className="mt-1.5 flex flex-col divide-y divide-foreground/[0.07] overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/10">
+      {children}
+    </ol>
+  );
+}
+
+function FlowRow({
+  n,
+  text,
+  aside,
+}: {
+  n: number;
+  text: string;
+  aside?: ReactNode;
+}) {
+  return (
+    <li className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-[12px]">
+      <span className="flex h-[1.1rem] w-[1.1rem] shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[10px] tabular-nums">
+        {n}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{text}</span>
+      {aside}
+    </li>
+  );
+}
+
+/**
+ * An automation read top to bottom (round 2, decision 5e8b28d8): When, If,
+ * then the process it starts with its stages and who does each, or its own
+ * steps with the tool each calls; Writes. Each part a rung, the way the
+ * preview reads it.
+ */
+function FlowStrip({
+  flow,
+  onSelect,
+}: {
+  flow: AutomationFlow;
+  onSelect: (s: MapSelection) => void;
+}) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const when = flow.when;
+  const daily = when?.type === "schedule" ? dailyTimeOf(when.schedule) : null;
+  const whenText = !when
+    ? t("flow.noTrigger")
+    : daily
+      ? t("flow.at", { time: daily })
+      : engineMapWhenWords(when, locale, (k) => resolveObjectNoun(k, locale))
+          .name;
+  const items: ReactNode[] = [];
+  items.push(
+    <FlowItem
+      key="when"
+      tint={engineMapFamilyColor("event")}
+      icon={
+        when?.type === "schedule"
+          ? Clock
+          : when?.type === "manual"
+            ? UserRound
+            : Zap
+      }
+      label={t("flow.when")}
+      value={whenText}
+    />
+  );
+  if (flow.condition)
+    items.push(
+      <FlowItem
+        key="if"
+        tint={null}
+        icon={Diamond}
+        label={t("flow.if")}
+        value={flow.condition}
+      />
+    );
+  if (flow.process) {
+    const process = flow.process;
+    items.push(
+      <FlowItem
+        key="process"
+        tint={engineMapFamilyColor("playbook")}
+        icon={Workflow}
+        label={t("flow.starts")}
+        value={
+          <button
+            type="button"
+            onClick={() => onSelect({ type: "playbook", id: process.id })}
+            className="text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {process.name.trim() || t("unnamed")}
+          </button>
+        }
+      >
+        {flow.stages.length > 0 && (
+          <FlowList>
+            {flow.stages.map((st, i) => (
+              <FlowRow
+                key={`${i}:${st.label}`}
+                n={i + 1}
+                text={st.label}
+                aside={
+                  <span className="shrink-0 text-[11px] text-foreground/55">
+                    {t(`flow.who.${st.who}`)}
+                  </span>
+                }
+              />
+            ))}
+          </FlowList>
+        )}
+      </FlowItem>
+    );
+  } else {
+    items.push(
+      <FlowItem
+        key="steps"
+        tint={engineMapFamilyColor("automation")}
+        icon={ListOrdered}
+        label={t("flow.steps")}
+        {...(flow.steps.length === 0 ? { value: t("flow.steps.none") } : {})}
+      >
+        {flow.steps.length > 0 && (
+          <FlowList>
+            {flow.steps.map((st, i) => (
+              <FlowRow
+                key={`${i}:${st.type}`}
+                n={i + 1}
+                text={st.label?.trim() || humanizeToken(st.type)}
+                aside={
+                  st.tool ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSelect({ type: "tool", id: st.tool!.id })
+                      }
+                      className="inline-flex max-w-[45%] shrink-0 items-center truncate rounded-full px-1.5 text-[11px] text-foreground/70 ring-1 ring-inset ring-foreground/15 hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      {st.tool.name.trim() || t("unnamed")}
+                    </button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </FlowList>
+        )}
+      </FlowItem>
+    );
+  }
+  if (flow.writes.length > 0)
+    items.push(
+      <FlowItem
+        key="writes"
+        tint={engineMapFamilyColor(150)}
+        icon={PenLine}
+        label={t("flow.writes")}
+        value={flow.writes.map((k) => kindName(k, locale)).join(", ")}
+      />
+    );
+  return (
+    <Section title={t("flow.title")}>
+      <ol className="flex flex-col">
+        {items.map((item, i) =>
+          i === items.length - 1 && isValidElement<{ last?: boolean }>(item)
+            ? cloneElement(item, { last: true })
+            : item
+        )}
+      </ol>
+    </Section>
+  );
+}
+
+const PART_ICON: Record<EngineMapNode["type"], LucideIcon> = {
+  event: Zap,
+  automation: Zap,
+  playbook: Workflow,
+  tool: Wrench,
+};
+
 function EnginePanel({
   detail,
   role,
@@ -582,28 +853,64 @@ function EnginePanel({
   closeLabel: string;
 }) {
   const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const partName = usePartName();
   const { node } = detail;
-  const pill =
-    node.type === "tool" ? null : machinePill(node.type, node.status);
   const href = enginePartHref(node, role);
+  const state: CardState | null =
+    node.type === "event"
+      ? null
+      : node.health === "error"
+        ? { mark: "error", words: t("state.error") }
+        : node.health === "warning"
+          ? { mark: "warning", words: t("state.warning") }
+          : { mark: "healthy", words: t("state.ok") };
+  const sub =
+    node.type === "event" && node.trigger
+      ? engineMapWhenWords(node.trigger, locale, (k) =>
+          resolveObjectNoun(k, locale)
+        ).sub
+      : t(`part.${node.type}`);
   return (
     <div className="flex flex-col gap-6" data-panel={node.type}>
       <DetailHead
-        title={node.name.trim() || t("unnamed")}
+        title={partName(node)}
+        icon={PART_ICON[node.type]}
+        tint={engineMapFamilyColor(node.type)}
         meta={
           <>
-            {pill && <StatusPill kind={pill.kind} label={pill.label} />}
-            <span>{t(`part.${node.type}`)}</span>
+            {state && <StateMark state={state} />}
+            <span>
+              {sub}
+              {node.runs
+                ? ` · ${t("detail.runs", { n: node.runs.total })}`
+                : ""}
+            </span>
           </>
         }
         closeLabel={closeLabel}
         onClose={onClose}
       />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button as={Link} href={href} color="primary" size="sm" radius="md">
-          {t(`part.open.${node.type}`)}
-        </Button>
-      </div>
+      {node.type === "automation" && node.health === "error" && (
+        <div className="flex flex-col gap-0.5 rounded-2xl bg-status-down/10 p-3 text-[12.5px] ring-1 ring-inset ring-status-down/40">
+          <p className="text-foreground">
+            {node.runs && node.runs.failed > 0
+              ? t("detail.error", {
+                  failed: node.runs.failed,
+                  total: node.runs.total,
+                })
+              : t("detail.errorNoRuns")}
+          </p>
+        </div>
+      )}
+      {href && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button as={Link} href={href} color="primary" size="sm" radius="md">
+            {t(`part.open.${node.type as "automation" | "playbook" | "tool"}`)}
+          </Button>
+        </div>
+      )}
+      {detail.flow && <FlowStrip flow={detail.flow} onSelect={onSelect} />}
       {detail.groups.map((group) => {
         const { shown, more } = capped(group.rows, LINKS_CAP);
         return (
@@ -623,8 +930,13 @@ function EnginePanel({
                     key={r.id}
                     onSelect={() => onSelect({ type: r.type, id: r.id })}
                   >
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ background: engineMapFamilyColor(r.type) }}
+                      aria-hidden
+                    />
                     <span className="min-w-0 flex-1 truncate">
-                      {r.name.trim() || t("unnamed")}
+                      {partName(r)}
                     </span>
                     <span className="shrink-0 text-foreground/55">
                       {t(`part.${r.type}`)}
@@ -641,7 +953,27 @@ function EnginePanel({
           </Section>
         );
       })}
-      {node.type !== "tool" && <RecentRuns node={node} href={href} />}
+      {node.type === "playbook" && node.stages.length > 0 && (
+        <Section title={t("flow.stages")} count={node.stages.length}>
+          <FlowList>
+            {node.stages.map((st, i) => (
+              <FlowRow
+                key={`${i}:${st.label}`}
+                n={i + 1}
+                text={st.label}
+                aside={
+                  <span className="shrink-0 text-[11px] text-foreground/55">
+                    {t(`flow.who.${st.who}`)}
+                  </span>
+                }
+              />
+            ))}
+          </FlowList>
+        </Section>
+      )}
+      {(node.type === "automation" || node.type === "playbook") && href && (
+        <RecentRuns node={node} href={href} />
+      )}
     </div>
   );
 }

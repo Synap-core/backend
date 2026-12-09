@@ -47,7 +47,7 @@ import { PageHeader, PageShell } from "../page-header";
 import { useSectionDashboard } from "../section-hub";
 import { en as hubEn, fr as hubFr } from "../section-hub-copy";
 import { en, fr } from "./copy";
-import { PanelRest, PanelSelected, ScopedRest } from "./map-panel";
+import { PanelRest, PanelSelected } from "./map-panel";
 import { scopeOf } from "../scope-nav/scope";
 import {
   mapAnswerOf,
@@ -257,21 +257,13 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
             </Button>
           </div>
         )}
-        {panel.mode === "rest" && scope.kind !== "pod" ? (
-          <ScopedRest
+        {panel.mode === "rest" ? (
+          <PanelRest
             section={id}
             scope={scope}
             name={scopeName}
             dash={dash}
-            answer={mapRead.state === "ready" ? mapRead.value : null}
-            unmapped={panel.unmapped}
-            onRetryMap={() => void answer.refetch()}
-          />
-        ) : panel.mode === "rest" ? (
-          <PanelRest
-            section={id}
-            dash={dash}
-            unmapped={panel.unmapped}
+            rest={panel.map}
             onRetryMap={() => void answer.refetch()}
           />
         ) : (
