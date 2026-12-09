@@ -3609,6 +3609,8 @@ export const automationsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const database = await getDb();
       const { getBoss } = await import("@synap/jobs");
+      const { rootRunCause, startAutomationRun } =
+        await import("@synap/jobs/utils/automation-start.js");
 
       const existing = await database.query.automations.findFirst({
         where: eq(automations.id, input.id),
@@ -3764,22 +3766,18 @@ export const automationsRouter = router({
         })
         .returning({ id: automationRuns.id });
 
-      const boss = getBoss();
-      await boss.send("automation-execute", {
+      // Through the one starter: a person's "run now" roots its own chain.
+      await startAutomationRun(getBoss(), {
         runId: run.id,
         automationId: existing.id,
         workspaceId: existing.workspaceId,
-        automationContext: {
-          automationRunId: run.id,
-          automationId: existing.id,
-          chainDepth: 0,
-          rootRunId: run.id,
-          chainAutomationIds: [existing.id],
-          // An agent asked for this run (its own rules let the request
-          // through): the run stays under the automation's agent's rules
-          // even when a person approved its flow (`resolveAutomationPrincipal`).
-          ...(agentUserId ? { requestedByAgentUserId: agentUserId } : {}),
-        },
+        cause: rootRunCause(run.id, existing.id),
+        // An agent asked for this run (its own rules let the request
+        // through): the run stays under the automation's agent's rules
+        // even when a person approved its steps (`resolveAutomationPrincipal`).
+        ...(agentUserId
+          ? { runContext: { requestedByAgentUserId: agentUserId } }
+          : {}),
       });
 
       // The run's focus session is opened by the WORKER (`automation-execute`,

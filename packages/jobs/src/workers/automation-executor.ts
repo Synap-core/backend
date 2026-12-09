@@ -157,18 +157,17 @@ import { resettleAutomationRunFromChildren } from "../utils/automation-parent-se
 
 import type {
   ExecutionPayload,
+  RunChainContext,
   StepContext,
 } from "./automation-executor-types.js";
 import { isUuid } from "@synap-core/types/property-render";
-import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
-
-/**
- * How deep a `sub_automation` step may nest a run, synchronously. Looser than
- * THE cap (`MAX_AUTOMATION_CHAIN_DEPTH`, where the event matcher stops) by
- * two links, as it has always been (5); defined from it so the two move
- * together.
- */
-const SUB_AUTOMATION_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH + 2;
+import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
+import {
+  nestedRunChain,
+  rideAlongOf,
+  runChainContextOf,
+  startAutomationRun,
+} from "../utils/automation-start.js";
 
 // ── Backward-compat re-exports ───────────────────────────────────────────────
 // Every symbol this file used to define directly and export now lives in one
@@ -178,6 +177,8 @@ const SUB_AUTOMATION_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH + 2;
 // wiring in apps/api) keeps working unchanged.
 export type {
   ExecutionPayload,
+  RunChainContext,
+  RunRideAlong,
   StepContext,
   LedgerStepRow,
 } from "./automation-executor-types.js";
@@ -297,7 +298,7 @@ async function executeAutomationFlow(params: {
   workspaceId: string;
   ownerId: string;
   payload: Record<string, unknown>;
-  automationContext: ExecutionPayload["automationContext"];
+  automationContext: RunChainContext;
   completedNodeIds?: string[];
   /** CONFUSED-DEPUTY GUARD: the causal-chain producer (see ExecutionPayload).
    *  Forwarded to `executeOutputStep` → `checkAutomationWriteOrPropose` so an
@@ -368,7 +369,7 @@ async function executeAutomationFlow(params: {
     chainProducerAgentUserId,
     requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
   });
-  const automationContext: ExecutionPayload["automationContext"] = {
+  const automationContext: RunChainContext = {
     ...payloadAutomationContext,
     actorAgentUserId: principal.governedAgentUserId,
     authorAgentUserId: principal.authorAgentUserId,
@@ -517,7 +518,7 @@ async function executeAutomationFlow(params: {
   // Downstream propose calls and the delay-resumption re-enqueue thread THIS —
   // never the raw `automationContext` — so proposals carry the session id.
   // `ensureRunSession` fills its session fields once the run opens one.
-  const runContext: ExecutionPayload["automationContext"] = {
+  const runContext: RunChainContext = {
     ...automationContext,
     focusSessionId: runSessionId,
     focusSessionOwned: sessionOwned,
@@ -1106,17 +1107,19 @@ async function executeAutomationFlow(params: {
                 node.id,
               ];
 
-              // Re-enqueue the rest of the DAG with startAfter — carry runContext
-              // (not the raw automationContext) so the resumed invocation reuses
-              // this run's session instead of opening a second one.
-              const boss = getBoss();
-              await boss.send(
-                "automation-execute",
+              // Re-enqueue the rest of the DAG with startAfter, through the one
+              // starter — carry runContext (not the raw automationContext) so
+              // the resumed invocation reuses this run's session instead of
+              // opening a second one. The chain is the run's own: same depth,
+              // same root, same self-cycle list.
+              await startAutomationRun(
+                getBoss(),
                 {
                   runId,
                   automationId,
                   workspaceId,
-                  automationContext: runContext,
+                  cause: causeOfAutomationChain(runContext),
+                  runContext: rideAlongOf(runContext),
                   completedNodeIds: completedSoFar,
                   // CONFUSED-DEPUTY GUARD: carry the causal-chain producer across
                   // the delay boundary. Omitting it made the resumed invocation
@@ -1865,18 +1868,15 @@ async function executeAutomationFlow(params: {
               if (!targetId)
                 throw new Error("sub_automation node has no automationId");
 
-              // Recursion guard
-              const currentChainDepth = automationContext.chainDepth ?? 0;
-              if (currentChainDepth >= SUB_AUTOMATION_MAX_CHAIN_DEPTH) {
-                throw new Error(
-                  `Maximum automation chain depth (${SUB_AUTOMATION_MAX_CHAIN_DEPTH}) exceeded`
-                );
-              }
-              if (automationContext.chainAutomationIds?.includes(targetId)) {
-                throw new Error(
-                  `Circular automation reference detected: ${targetId}`
-                );
-              }
+              // Nesting guard (MAX_AUTOMATION_NESTING, its own limit) and the
+              // self-cycle guard. The child is one link deeper in this run's
+              // chain, so its writes still count toward the chain cap.
+              const childRunId = randomUUID();
+              const nested = nestedRunChain(automationContext, {
+                runId: childRunId,
+                automationId: targetId,
+              });
+              if (!nested.ok) throw new Error(nested.reason);
 
               // Resolve payload
               const payloadMapping = data.payloadMapping ?? {};
@@ -1899,7 +1899,6 @@ async function executeAutomationFlow(params: {
                 subjectEntityIdFromPayload(resolvedPayload) ??
                 run?.subjectEntityId;
 
-              const childRunId = randomUUID();
               await db.insert(automationRuns).values({
                 id: childRunId,
                 automationId: targetId,
@@ -1930,13 +1929,7 @@ async function executeAutomationFlow(params: {
                 payload: resolvedPayload,
                 automationContext: {
                   ...automationContext,
-                  chainDepth: currentChainDepth + 1,
-                  chainAutomationIds: [
-                    ...(automationContext.chainAutomationIds ?? []),
-                    automationContext.automationId,
-                  ],
-                  automationRunId: childRunId,
-                  automationId: targetId,
+                  ...nested.chain,
                   // A parent judged under an agent's rules (or asked for by
                   // one) hands that agent down: its payload steers the child,
                   // so an AGENT's approved child never runs on its owner's
@@ -2381,10 +2374,12 @@ export async function handleAutomationExecute(job: {
     runId,
     automationId,
     workspaceId,
-    automationContext,
     completedNodeIds,
     producerAgentUserId,
   } = job.data;
+  // The run's chain, read from its cause (or, one release, the older form a
+  // job queued before R2 carries): `utils/automation-start.ts`.
+  const automationContext = runChainContextOf(job.data);
 
   // Look up the automation owner for vault resolution
   const automation = await db.query.automations.findFirst({

@@ -200,11 +200,11 @@ describe("releaseHeldWorkerRuns", () => {
     // The release re-asks with the marker, so the run stays under the
     // automation's agent's rules (`resolveAutomationPrincipal`).
     expect(h.sent[0]).toMatchObject({
-      automationContext: { requestedByAgentUserId: "agent-2" },
+      runContext: { requestedByAgentUserId: "agent-2" },
     });
     expect(
-      (h.sent[1] as { automationContext: Record<string, unknown> })
-        .automationContext.requestedByAgentUserId
+      (h.sent[1] as { runContext?: Record<string, unknown> }).runContext
+        ?.requestedByAgentUserId
     ).toBeUndefined();
   });
 

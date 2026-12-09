@@ -48,9 +48,25 @@ function makeThenable(result: unknown) {
   return p;
 }
 
-const selectSpy = vi.fn((..._args: unknown[]) =>
-  makeThenable(activeAutomationsResult)
-);
+/** What the rate guard's count reads (`{ n }` selects only). */
+let rateCount = 0;
+/** Every `.set(...)` an update was given (a skipped run's row). */
+const runUpdates: Array<Record<string, unknown>> = [];
+
+const selectSpy = vi.fn((...args: unknown[]) => {
+  const shape = args[0] as Record<string, unknown> | undefined;
+  return makeThenable(
+    shape && "n" in shape ? [{ n: rateCount }] : activeAutomationsResult
+  );
+});
+
+/** The `automation-execute` job the one starter sends (R2). */
+type RunJob = {
+  cause: { depth: number; seenAutomationIds: string[] } & Record<
+    string,
+    unknown
+  >;
+};
 
 vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: bossSend }),
@@ -80,7 +96,14 @@ vi.mock("@synap/database", (importOriginal) =>
       },
       select: (...args: unknown[]) => selectSpy(...args),
       insert: () => makeThenable([{ id: "run-child" }]),
-      update: () => makeThenable(undefined),
+      update: () => {
+        const t = makeThenable(undefined);
+        t.set = (values: Record<string, unknown>) => {
+          runUpdates.push(values);
+          return t;
+        };
+        return t;
+      },
     },
     eq: () => ({}),
     and: () => ({}),
@@ -99,6 +122,8 @@ vi.mock("@synap/database", (importOriginal) =>
 
 const { handleAutomationTriggerMatch } =
   await import("./automation-trigger-matcher.js");
+const { MAX_CAUSED_RUNS_PER_OBJECT } =
+  await import("@synap-core/types/automations");
 
 const AGENT_EVENT = {
   eventType: "entity.create.completed",
@@ -142,20 +167,12 @@ describe("F2: automation chain depth floor across the agent boundary", () => {
 
     // A run WAS created and dispatched — depth 2 is below the limit.
     expect(bossSend).toHaveBeenCalledTimes(1);
-    const [queue, payload] = bossSend.mock.calls[0] as [
-      string,
-      {
-        automationContext: { chainDepth: number; chainAutomationIds: string[] };
-      },
-    ];
+    const [queue, payload] = bossSend.mock.calls[0] as [string, RunJob];
     expect(queue).toBe("automation-execute");
     // Depth incremented across the agent boundary: 2 → 3.
-    expect(payload.automationContext.chainDepth).toBe(3);
+    expect(payload.cause.depth).toBe(3);
     // The new automation joins the chain for downstream cycle detection.
-    expect(payload.automationContext.chainAutomationIds).toEqual([
-      "auto-1",
-      "auto-2",
-    ]);
+    expect(payload.cause.seenAutomationIds).toEqual(["auto-1", "auto-2"]);
   });
 
   it("STOPS at MAX_CHAIN_DEPTH (3): a session already at depth 3 matches nothing", async () => {
@@ -206,10 +223,158 @@ describe("F2: automation chain depth floor across the agent boundary", () => {
 
     // depth 0 → still fires; child run is depth 1.
     expect(bossSend).toHaveBeenCalledTimes(1);
-    const [, payload] = bossSend.mock.calls[0] as [
-      string,
-      { automationContext: { chainDepth: number } },
+    const [, payload] = bossSend.mock.calls[0] as [string, RunJob];
+    expect(payload.cause.depth).toBe(1);
+  });
+});
+
+/**
+ * ONE CHAIN ACROSS BOTH ENGINES (reactions plan R2): a reaction's move reaches
+ * the matcher with its cause (`automationTriggerMatchReactor` forwards it),
+ * and the matcher continues the SAME chain from it. Before R2 a reaction's
+ * move reached here with no chain at all, at depth 0.
+ */
+describe("R2: the matcher continues the chain a reaction's move carries", () => {
+  const REACTION_EVENT = {
+    eventType: "entity.create.completed",
+    subjectId: "entity-1",
+    userId: "user-1",
+    workspaceId: "ws-1",
+    data: { profileSlug: "person" },
+  } as const;
+  const reactionCause = (depth: number) => ({
+    reactionId: "builtin:stage-met-advances",
+    transitionId: "t-reaction",
+    chainId: "t-root",
+    depth,
+    seenAutomationIds: ["auto-1"],
+  });
+
+  beforeEach(() => {
+    bossSend.mockClear();
+    selectSpy.mockClear();
+    sessionRow = null;
+    rateCount = 0;
+    activeAutomationsResult = [
+      {
+        id: "auto-2",
+        triggerConfig: { eventPattern: "entity.create.completed" },
+        workspaceId: "ws-1",
+      },
     ];
-    expect(payload.automationContext.chainDepth).toBe(1);
+  });
+
+  it("a reaction's move at depth 2 starts the next run at depth 3, in the same chain", async () => {
+    await handleAutomationTriggerMatch({
+      data: { ...REACTION_EVENT, cause: reactionCause(2) },
+    });
+    expect(bossSend).toHaveBeenCalledTimes(1);
+    const [queue, payload] = bossSend.mock.calls[0] as [string, RunJob];
+    expect(queue).toBe("automation-execute");
+    expect(payload.cause).toEqual({
+      by: "automation",
+      automationId: "auto-2",
+      transitionId: "run-child",
+      chainId: "t-root",
+      depth: 3,
+      seenAutomationIds: ["auto-1", "auto-2"],
+    });
+    // The job carries the cause record, never the older wire form.
+    expect(payload).not.toHaveProperty("automationContext");
+  });
+
+  it("a reaction's move at the cap starts nothing", async () => {
+    await handleAutomationTriggerMatch({
+      data: { ...REACTION_EVENT, cause: reactionCause(3) },
+    });
+    expect(bossSend).not.toHaveBeenCalled();
+    expect(selectSpy).not.toHaveBeenCalled();
+  });
+
+  it("an automation the chain already ran never runs again through a reaction's move", async () => {
+    await handleAutomationTriggerMatch({
+      data: {
+        ...REACTION_EVENT,
+        cause: { ...reactionCause(1), seenAutomationIds: ["auto-2"] },
+      },
+    });
+    expect(bossSend).not.toHaveBeenCalled();
+  });
+
+  it("a job queued before R2 (the older automationContext) still reads as its chain", async () => {
+    await handleAutomationTriggerMatch({
+      data: {
+        ...REACTION_EVENT,
+        automationContext: {
+          automationRunId: "run-0",
+          automationId: "auto-1",
+          chainDepth: 3,
+          rootRunId: "run-0",
+          chainAutomationIds: ["auto-1"],
+        },
+      },
+    });
+    expect(bossSend).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * P5, the caused-runs rate guard: an event a chain caused runs one rule on
+ * one object at most MAX_CAUSED_RUNS_PER_OBJECT times per window. A person's
+ * own event is never limited by it.
+ */
+describe("R2 P5: caused runs per rule per object", () => {
+  const SUBJECT = "11111111-1111-4111-8111-111111111111";
+  const EVENT = {
+    eventType: "entity.update.completed",
+    subjectId: SUBJECT,
+    userId: "user-1",
+    workspaceId: "ws-1",
+    data: { profileSlug: "person" },
+  } as const;
+  const caused = {
+    by: "automation" as const,
+    automationId: "auto-1",
+    transitionId: "run-0",
+    chainId: "run-0",
+    depth: 1,
+    seenAutomationIds: ["auto-1"],
+  };
+
+  beforeEach(() => {
+    bossSend.mockClear();
+    selectSpy.mockClear();
+    sessionRow = null;
+    activeAutomationsResult = [
+      {
+        id: "auto-2",
+        triggerConfig: { eventPattern: "entity.update.completed" },
+        workspaceId: "ws-1",
+      },
+    ];
+  });
+
+  it(`a caused event past ${MAX_CAUSED_RUNS_PER_OBJECT} runs on the object in the window starts nothing`, async () => {
+    rateCount = MAX_CAUSED_RUNS_PER_OBJECT;
+    await handleAutomationTriggerMatch({ data: { ...EVENT, cause: caused } });
+    expect(bossSend).not.toHaveBeenCalled();
+    expect(runUpdates).toContainEqual(
+      expect.objectContaining({
+        status: "skipped",
+        errorMessage: "caused_run_rate_reached",
+      })
+    );
+  });
+
+  it("a caused event under the rate starts its run", async () => {
+    rateCount = MAX_CAUSED_RUNS_PER_OBJECT - 1;
+    await handleAutomationTriggerMatch({ data: { ...EVENT, cause: caused } });
+    expect(bossSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("a person's own event is never limited by it", async () => {
+    rateCount = MAX_CAUSED_RUNS_PER_OBJECT + 5;
+    await handleAutomationTriggerMatch({ data: { ...EVENT } });
+    expect(bossSend).toHaveBeenCalledTimes(1);
   });
 });

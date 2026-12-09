@@ -11,6 +11,8 @@ import {
   OUTCOME_MET_REACTION_ID,
   STAGE_MET_REACTION_ID,
   bornReceiptTransition,
+  chainAllowsNextLink,
+  decideDispatch,
   decideReactionWrites,
   declaredSubjectTypes,
   isReactionEnabled,
@@ -483,5 +485,102 @@ describe("a receipt born decided (pod default 3's other trigger)", () => {
     for (const status of ["approval_failed", "reverted", "pending"]) {
       expect(bornReceiptTransition({ ...row, status })).toBeNull();
     }
+  });
+});
+
+describe("THE dispatcher, shared with the automation matcher (R2)", () => {
+  const automation = (id: string, matches = true) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      candidate: {
+        id,
+        match: () => {
+          calls.push(id);
+          return matches ? { eventType: "e" } : null;
+        },
+      },
+    };
+  };
+
+  it("a reaction's move keeps the chain's cycle list, one link deeper", () => {
+    expect(
+      nextCause("r", {
+        transitionId: "t-2",
+        cause: causeOfAutomationChain({
+          automationRunId: "run-1",
+          automationId: "auto-a",
+          chainDepth: 1,
+          chainAutomationIds: ["auto-a"],
+        }),
+      })
+    ).toEqual({
+      reactionId: "r",
+      transitionId: "t-2",
+      chainId: "run-1",
+      depth: 2,
+      seenAutomationIds: ["auto-a"],
+    });
+  });
+
+  it("one depth gate for both engines: a link may go as deep as the cap, never deeper", () => {
+    expect(chainAllowsNextLink(null)).toBe(true);
+    expect(chainAllowsNextLink({ depth: MAX_REACTION_DEPTH - 1 })).toBe(true);
+    expect(chainAllowsNextLink({ depth: MAX_REACTION_DEPTH })).toBe(false);
+  });
+
+  it("automations, in order: chain depth, then the cycle list, then the trigger (read only past both)", () => {
+    const fresh = automation("fresh");
+    const seen = automation("seen");
+    const nomatch = automation("nomatch", false);
+    const out = decideDispatch({
+      cause: {
+        reactionId: "r",
+        transitionId: "t",
+        chainId: "c",
+        depth: 1,
+        seenAutomationIds: ["seen"],
+      },
+      automations: [fresh.candidate, seen.candidate, nomatch.candidate],
+    });
+    expect(out.runs.map((r) => r.candidate.id)).toEqual(["fresh"]);
+    expect(out.runs[0]!.view).toEqual({ eventType: "e" });
+    expect(out.skippedRuns.map((s) => [s.candidate.id, s.code])).toEqual([
+      ["seen", "cycle"],
+      ["nomatch", "no_match"],
+    ]);
+    // The cycle list is read before the trigger: a seen automation's trigger
+    // is never evaluated.
+    expect(seen.calls).toEqual([]);
+    expect(fresh.calls).toEqual(["fresh"]);
+
+    const deep = automation("deep");
+    const atCap = decideDispatch({
+      cause: {
+        by: "automation",
+        automationId: "x",
+        transitionId: "run",
+        chainId: "c",
+        depth: MAX_REACTION_DEPTH,
+      },
+      automations: [deep.candidate],
+    });
+    expect(atCap.runs).toEqual([]);
+    expect(atCap.skippedRuns[0]).toMatchObject({ code: "chain_depth" });
+    expect(deep.calls).toEqual([]);
+  });
+
+  it("decides both engines' candidates for one event in one call", () => {
+    const out = decideDispatch({
+      cause: null,
+      reactions: {
+        source: SOURCE,
+        planned: [{ reaction: rule("a"), writes: [write("e1", "x")] }],
+        causedBy: null,
+      },
+      automations: [automation("auto").candidate],
+    });
+    expect(out.reactions.decided).toHaveLength(1);
+    expect(out.runs).toHaveLength(1);
   });
 });

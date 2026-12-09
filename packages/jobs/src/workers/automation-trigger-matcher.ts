@@ -4,12 +4,17 @@
  * Matches incoming events against active automation triggers.
  * Creates automation_runs when a match is found and enqueues execution.
  *
- * Circular trigger prevention (the chain is read as a `TransitionCause`
- * through `causeOfAutomationChain`):
- * 1. Events carry automationContext
- * 2. If its depth >= MAX_AUTOMATION_CHAIN_DEPTH, skip all matching
- * 3. If the automation ID is already in its self-cycle list, skip
- * 4. If no automationContext, the depth starts at 0 (user-originated event)
+ * Circular trigger prevention. The event carries its chain as THE cause
+ * record (`cause`: a reaction's move, another automation's write), or, for
+ * one release, the older `automationContext` of a job queued before R2
+ * (`chainCauseOf`). The decisions are the ONE dispatcher's
+ * (`decideDispatch`, `utils/reactions.ts`), shared with the reactions worker:
+ * 1. If the next link would go deeper than MAX_AUTOMATION_CHAIN_DEPTH, skip
+ *    all matching (the same gate a reaction's move takes)
+ * 2. If the automation ID is already in its self-cycle list, skip
+ * 3. If nothing caused the event, the chain starts here (a person's or an
+ *    agent's own act)
+ * Every run is started through the one starter (`utils/automation-start.ts`).
  */
 
 import { createHash } from "node:crypto";
@@ -41,14 +46,17 @@ import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
 import {
   AUTOMATION_SKIP_REASONS,
+  CAUSED_RUN_RATE_WINDOW_MS,
   DAILY_CAP_WINDOW_MS,
-  MAX_AUTOMATION_CHAIN_DEPTH,
+  MAX_CAUSED_RUNS_PER_OBJECT,
   readMaxRunsPerDay,
   readAutomationAudience,
 } from "@synap-core/types/automations";
 import {
-  causeOfAutomationChain,
+  chainCauseOf,
+  isReactionCause,
   type AutomationChainCause,
+  type TransitionCause,
 } from "@synap-core/types/lifecycle";
 import {
   DEPENDENCY_LINK_TYPE,
@@ -60,6 +68,8 @@ import {
 export type { MessageEnvelope };
 import { createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
+import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
+import { nextRunCause, startAutomationRun } from "../utils/automation-start.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -266,6 +276,15 @@ interface TriggerMatchPayload {
    */
   workspaceId: string | null;
   data?: Record<string, unknown>;
+  /**
+   * The chain the event belongs to, as THE cause record: the reaction or the
+   * automation run whose write it is (R2). Absent: nothing caused it.
+   */
+  cause?: TransitionCause;
+  /**
+   * The older wire form of `cause`: READ for one release (jobs queued before
+   * R2), never written. Removed by the R2 follow-up.
+   */
   automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the matcher resolves the
@@ -1092,6 +1111,34 @@ async function isOverDailyCap(input: {
 }
 
 /**
+ * CAUSED-RUNS RATE GUARD (P5, `MAX_CAUSED_RUNS_PER_OBJECT`): how many runs of
+ * this rule on this object ran in the window, excluding the run being
+ * decided. Asked only for an event a chain caused. Indexed reads
+ * (`automation_runs_subject_entity_id_idx`).
+ */
+async function isOverCausedRunRate(input: {
+  automationId: string;
+  subjectEntityId: string;
+  excludeRunId: string;
+}): Promise<{ over: boolean; runs: number }> {
+  const since = new Date(Date.now() - CAUSED_RUN_RATE_WINDOW_MS);
+  const [row] = await db
+    .select({ n: drizzleSql<number>`count(*)::int` })
+    .from(automationRuns)
+    .where(
+      and(
+        eq(automationRuns.subjectEntityId, input.subjectEntityId),
+        eq(automationRuns.automationId, input.automationId),
+        drizzleSql`${automationRuns.startedAt} >= ${since}`,
+        drizzleSql`${automationRuns.status} <> 'skipped'`,
+        drizzleSql`${automationRuns.id} <> ${input.excludeRunId}`
+      )
+    );
+  const runs = row?.n ?? 0;
+  return { over: runs >= MAX_CAUSED_RUNS_PER_OBJECT, runs };
+}
+
+/**
  * The sample projects an event's ENTITY is demo data of (FB1020 B5) — read
  * through the ONE definition the listing rule uses (`sampleProjectIdsOfEntity`,
  * @synap/database utils/listable-entity.ts). Only for the entity families
@@ -1316,7 +1363,6 @@ export async function handleAutomationTriggerMatch(job: {
     userId,
     workspaceId,
     data,
-    automationContext,
     producerAgentUserId,
   } = job.data;
 
@@ -1335,33 +1381,31 @@ export async function handleAutomationTriggerMatch(job: {
   // the agent boundary. When the event has a session and no explicit context,
   // re-derive the chain context stamped on that session at A2AI-trigger time
   // (executePlaybookRun) so the depth + cycle guards see the TRUE chain.
-  let effectiveContext = automationContext;
-  if (!effectiveContext && job.data.sessionId) {
+  // The chain as THE cause record (R2): the event's `cause` (or, one
+  // release, its older `automationContext`), else the one stamped on the
+  // agent's session.
+  let cause = chainCauseOf(job.data);
+  if (!cause && job.data.sessionId) {
     const derived = await deriveSessionChainContext(job.data.sessionId);
-    if (derived) effectiveContext = derived;
+    if (derived) cause = chainCauseOf({ automationContext: derived });
   }
 
   // ── Chain depth check ──────────────────────────────────────────────────
-  // The chain read as a cause: its depth, its root run (`chainId`) and its
-  // self-cycle list.
-  const cause = effectiveContext
-    ? causeOfAutomationChain(effectiveContext)
-    : null;
+  // THE depth gate, the same one a reaction's move takes (`decideDispatch`):
+  // checked once for the event, before process sync, as it always was.
   const currentDepth = cause?.depth ?? 0;
-  if (currentDepth >= MAX_AUTOMATION_CHAIN_DEPTH) {
+  if (!chainAllowsNextLink(cause)) {
     logger.warn(
       {
         eventType,
         workspaceId,
         chainDepth: currentDepth,
-        rootRunId: effectiveContext?.rootRunId,
+        chainId: cause?.chainId,
       },
       "Automation chain depth limit reached — skipping trigger matching"
     );
     return;
   }
-
-  const chainIds = new Set(cause?.seenAutomationIds ?? []);
 
   // ── Process engine (no automation row involved) ────────────────────────
   // A subject entering a status moves its open runs to the matching stage; a
@@ -1697,15 +1741,13 @@ export async function handleAutomationTriggerMatch(job: {
 
   const boss = getBoss();
 
-  const rootRunId = cause?.chainId;
-
   // ── THE run-creation door ──────────────────────────────────────────────
   // Insert the automation_run row, enqueue automation-execute, bump stats.
   // Shared by BOTH the event-matched loop and the webhook-matched loop below,
   // so a webhook-triggered run is byte-identical to an event/cron/manual run:
   // same executor, same governance, run-as-owner via `triggeredBy` (the
   // subscription owner's userId for an inbound webhook, since it carries no
-  // effectiveContext). Do NOT hand-roll a second insertion path.
+  // chain). Do NOT hand-roll a second insertion path.
   async function fireAutomation(
     automationId: string,
     automationWorkspaceId: string | null,
@@ -1763,7 +1805,10 @@ export async function handleAutomationTriggerMatch(job: {
         automationId,
         workspaceId: runWorkspaceId,
         subjectEntityId: runSubjectEntityId,
-        triggeredBy: effectiveContext ? "system" : userId,
+        // A run an automation's chain fired runs as its owner; one fired by
+        // a person's, an agent's or a reaction's move runs as that move's
+        // actor, as before R2 (a reaction's move had no chain then).
+        triggeredBy: cause && !isReactionCause(cause) ? "system" : userId,
         triggerEventId,
         triggerPayload,
         status: "running",
@@ -1827,23 +1872,54 @@ export async function handleAutomationTriggerMatch(job: {
       return;
     }
 
-    // ── Enqueue execution ──────────────────────────────────────────────
-    await boss.send("automation-execute", {
+    // ── Caused-runs rate guard (P5) ─────────────────────────────────────
+    // An event a chain caused (an automation's write, a reaction's move, an
+    // agent's write in a session an automation started) starts at most
+    // MAX_CAUSED_RUNS_PER_OBJECT runs of one rule on one object per window.
+    // A person's own events are never limited here. After the claim, like
+    // the daily cap; the skipped run row is the record.
+    if (cause && runSubjectEntityId) {
+      const rate = await isOverCausedRunRate({
+        automationId,
+        subjectEntityId: runSubjectEntityId,
+        excludeRunId: run.id,
+      });
+      if (rate.over) {
+        await db
+          .update(automationRuns)
+          .set({
+            status: "skipped",
+            errorMessage: AUTOMATION_SKIP_REASONS.causedRunRateReached,
+            completedAt: new Date(),
+          })
+          .where(eq(automationRuns.id, run.id));
+        logger.info(
+          {
+            automationId,
+            eventType,
+            runId: run.id,
+            subjectEntityId: runSubjectEntityId,
+            chainId: cause.chainId,
+            runs: rate.runs,
+          },
+          "Skipping automation fire — caused-runs rate reached on this object"
+        );
+        return;
+      }
+    }
+
+    // ── Enqueue execution, through the one starter ─────────────────────
+    // The run is the next link of the event's chain: one deeper, same chain,
+    // this automation added to the self-cycle list.
+    await startAutomationRun(boss, {
       runId: run.id,
       automationId,
       workspaceId: runWorkspaceId,
-      // Pass chain context so the executor can tag output events
-      automationContext: {
-        automationRunId: run.id,
-        automationId,
-        chainDepth: currentDepth + 1,
-        rootRunId: rootRunId ?? run.id,
-        chainAutomationIds: [...chainIds, automationId],
-        // Provenance ride-along: NOT read by the depth/cycle guard, only carried
-        // so the playbook_run step can stamp it on the spawned session and
-        // back-stamp `events.session_id`. Omitted when there is no event row.
-        ...(triggerEventId ? { triggerEventId } : {}),
-      },
+      cause: nextRunCause(cause, run.id, automationId),
+      // Provenance ride-along: NOT read by the depth/cycle guard, only carried
+      // so the playbook_run step can stamp it on the spawned session and
+      // back-stamp `events.session_id`. Omitted when there is no event row.
+      ...(triggerEventId ? { runContext: { triggerEventId } } : {}),
       // Carry the causal-chain producer so the executor governs THEN-actions
       // against the agent that fired this trigger (closing the confused-deputy
       // hole). `null` for a run with no agent producer (manual/webhook/human).
@@ -1862,30 +1938,38 @@ export async function handleAutomationTriggerMatch(job: {
       .where(eq(automations.id, automationId));
   }
 
-  for (const automation of allAutomations) {
-    // ── Cycle detection ────────────────────────────────────────────────
-    if (chainIds.has(automation.id)) {
+  // ── THE decisions: the one dispatcher (`decideDispatch`) ──────────────
+  // Per automation, in order: chain depth, self-cycle, then THE trigger
+  // decision (sync-origin, pattern, filters, trigger-specific filters, rule
+  // scope: one pure function, shared with suggestions), read only once the
+  // chain gates pass.
+  const eventDecisions = decideDispatch({
+    cause,
+    automations: allAutomations.map((automation) => ({
+      id: automation.id,
+      automation,
+      match: () =>
+        matchingTriggerView({
+          eventType,
+          data,
+          config: automation.triggerConfig as AutomationTriggerConfig,
+          messageEnvelope,
+          scopeFacts,
+          origin: job.data.origin,
+        }),
+    })),
+  });
+  for (const skip of eventDecisions.skippedRuns) {
+    if (skip.code === "cycle") {
       logger.info(
-        { automationId: automation.id, eventType },
+        { automationId: skip.candidate.id, eventType },
         "Skipping automation — already in chain (cycle prevention)"
       );
-      continue;
     }
+  }
 
-    const config = automation.triggerConfig as AutomationTriggerConfig;
-
-    // ── THE trigger decision (sync-origin, pattern, filters, trigger-specific
-    //    filters, rule scope) — one pure function, shared with suggestions ──
-    const view = matchingTriggerView({
-      eventType,
-      data,
-      config,
-      messageEnvelope,
-      scopeFacts,
-      origin: job.data.origin,
-    });
-    if (!view) continue;
-
+  for (const { candidate, view } of eventDecisions.runs) {
+    const { automation } = candidate;
     // ── Create automation run ──────────────────────────────────────────
     logger.info(
       { automationId: automation.id, eventType, chainDepth: currentDepth + 1 },
@@ -1917,14 +2001,22 @@ export async function handleAutomationTriggerMatch(job: {
 
   // ── Fire webhook-matched automations ───────────────────────────────────
   // These matched by subscription id in the DB query above, so there is no
-  // per-automation pattern/filter gate — only the cycle guard (a no-op for a
-  // genuine inbound webhook, which carries an empty chain). The inbound body is
-  // exposed to the flow as `trigger.payload.body` — DATA, never a URL the engine
-  // fetches. No entity subject exists for an external webhook, so the run
-  // degrades to its per-type feed (the intended `per_entity` fallback).
-  for (const automation of webhookAutomations) {
-    if (chainIds.has(automation.id)) continue;
-
+  // per-automation pattern/filter gate — only the chain gates of the same
+  // dispatcher (a no-op for a genuine inbound webhook, which carries an empty
+  // chain). The inbound body is exposed to the steps as `trigger.payload.body`
+  // — DATA, never a URL the engine fetches. No entity subject exists for an
+  // external webhook, so the run degrades to its per-type feed (the intended
+  // `per_entity` fallback).
+  const webhookDecisions = decideDispatch({
+    cause,
+    automations: webhookAutomations.map((automation) => ({
+      id: automation.id,
+      automation,
+      match: () => true as const,
+    })),
+  });
+  for (const { candidate } of webhookDecisions.runs) {
+    const { automation } = candidate;
     logger.info(
       {
         automationId: automation.id,
