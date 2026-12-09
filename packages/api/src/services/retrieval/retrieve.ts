@@ -34,6 +34,7 @@ import {
   BELONGS_TO_PROJECT,
 } from "../../utils/project-scope.js";
 import { embedQuery, hybridRecall, rrf } from "./hybrid-recall.js";
+import { inSpaceEntityWhere } from "./space-lens.js";
 import { recallWindowWhere, type RecallWindow } from "./recall-window.js";
 import { graphExpand, type Seed } from "./graph-signal.js";
 import { latestEventTimestamps } from "./temporal-signal.js";
@@ -167,7 +168,14 @@ export async function fetchOrdered(
   userId: string,
   projectId: string | null | undefined,
   facetVisibilityScope: FacetVisibilityScope,
-  window?: RecallWindow | null
+  window?: RecallWindow | null,
+  /**
+   * The caller's explicit space lens: only rows IN that space survive
+   * (`space-lens.ts`). The last gate over every id source — recall, the graph
+   * signal and the rekey pass — so a neighbour reached through a relation
+   * from an in-space hit cannot carry an out-of-space row into the answer.
+   */
+  workspaceId?: string | null
 ): Promise<EntityRow[]> {
   if (ids.length === 0) return [];
   // Defense-in-depth: gate on the loaded row's userId even though every id
@@ -186,6 +194,7 @@ export async function fetchOrdered(
         // structured): no probe rows, no demo rows unless project-lensed.
         listableEntityWhere({ projectLens: projectId }),
         ...(projectId ? [projectLensWhere(entities.id, projectId)] : []),
+        ...(workspaceId ? [inSpaceEntityWhere(userId, workspaceId)] : []),
         recallWindowWhere(entities.updatedAt, window)
       )
     );
@@ -270,11 +279,11 @@ export async function resolveProjectIds(
 const titleOf = (r: EntityRow): string => r.title ?? "";
 
 /** `ids` in order, keeping those whose row is inside the window. */
-async function keepInWindow(ids: string[], inWindow: SQL): Promise<string[]> {
+async function keepMatching(ids: string[], where: SQL): Promise<string[]> {
   const rows = await db
     .select({ id: entities.id })
     .from(entities)
-    .where(and(inArray(entities.id, ids), inWindow));
+    .where(and(inArray(entities.id, ids), where));
   const kept = new Set(rows.map((r) => r.id));
   return ids.filter((id) => kept.has(id));
 }
@@ -414,14 +423,21 @@ export async function retrieve(
     seedCap: GRAPH_SEED_CAP,
     hops: 2,
   });
-  // A neighbour outside the window must not take a pool slot from a recall
-  // hit inside it (the final read would drop it, leaving the pool short).
+  // A neighbour outside the window, or outside the caller's space lens, must
+  // not take a pool slot from a recall hit inside it (the final read drops it,
+  // leaving the pool short). The graph walks relations with no lens of its own,
+  // so an in-space hit linked to a pod-wide note would otherwise pull it in.
   const inWindow = recallWindowWhere(entities.updatedAt, window);
+  const inLens = workspaceId
+    ? inSpaceEntityWhere(userId, workspaceId)
+    : undefined;
+  const graphKeep =
+    inWindow && inLens ? and(inWindow, inLens) : (inWindow ?? inLens);
   const graphList =
-    inWindow && graphHits.length > 0
-      ? await keepInWindow(
+    graphKeep && graphHits.length > 0
+      ? await keepMatching(
           graphHits.map((h) => h.id),
-          inWindow
+          graphKeep
         )
       : graphHits.map((h) => h.id);
 
@@ -450,7 +466,8 @@ export async function retrieve(
             userId,
             projectId,
             facetVisibilityScope,
-            window
+            window,
+            workspaceId
           );
           return {
             entities: rows2.slice(0, limit) as Record<string, unknown>[],
@@ -480,7 +497,8 @@ export async function retrieve(
     userId,
     projectId,
     facetVisibilityScope,
-    window
+    window,
+    workspaceId
   );
 
   // 4. Rank — resolve the ACTIVE strategy (pod_settings JSONB; default 'baseline'

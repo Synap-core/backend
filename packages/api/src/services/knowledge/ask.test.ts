@@ -301,10 +301,12 @@ describe("ask router", () => {
 
   it("uses the pinned workspace lens for procedural search when provided", async () => {
     await ask({ ...baseParams, workspaceId: "ws-9", query: "how to deploy" });
+    // Read 3x wider under a space: the pod-wide base rows the repository
+    // adds are dropped after (ask-space-lens.test.ts).
     expect(searchFullTextMock).toHaveBeenCalledWith(
       "how to deploy",
       "ws-9",
-      5,
+      15,
       expect.objectContaining({ minMatchedTerms: 2 })
     );
   });
