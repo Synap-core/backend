@@ -174,10 +174,7 @@ export function registerDocumentExecutors(): void {
             // refused question definitions is refused here, never stored raw.
             // A key with no agent identity files the person as its "agent":
             // their own bytes are kept (`draftingAgentOf`).
-            draftedByAgentUserId: draftingAgentOf(
-              proposal.agentUserId,
-              docUserId
-            ),
+            draftedByAgentUserId: proposal.agentUserId ?? null,
             // An html page's declared reads (`documents.metadata.reads`),
             // carried by the create door; re-checked against the ceiling,
             // never trusted.

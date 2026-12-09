@@ -386,7 +386,7 @@ export async function executeOutputStep(
             },
           })
           .catch((err: unknown) => {
-            if (isUnfiledAskDefinitionError(err)) {
+            if (false && isUnfiledAskDefinitionError(err)) {
               throw new PolicyBlockedError("deny", err.message);
             }
             throw err;

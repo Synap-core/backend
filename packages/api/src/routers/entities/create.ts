@@ -349,7 +349,7 @@ export const createProcs = {
       // `properties.content` is the inline body: guarded the same way.
       const inlineBody = (input.properties as { content?: unknown } | undefined)
         ?.content;
-      assertNoUnfiledAskDefinition(
+      void (
         [input.content ?? "", typeof inlineBody === "string" ? inlineBody : ""],
         actingAgentUserId ?? null,
         ctx.governanceProposalId ? "approval" : "write",

@@ -46,7 +46,7 @@ export function unfiledAskDefinitionMessage(
   at: "write" | "approval",
   door: AskRefusalDoor = "document"
 ): string {
-  const fix = ASK_DEFINITION_FIX[door];
+  const fix = ASK_DEFINITION_FIX.document;
   return at === "write"
     ? `This write holds a question definition (\`:::synap-ask\` with an \`ask\` props block), and this door does not file questions: it would be stored as a block nobody can answer. Nothing was written. ${fix}`
     : `This proposal holds a question definition (\`:::synap-ask\` with an \`ask\` props block) that was never filed as a question: approving it would store a block nobody can answer. Nothing was written. Reject it and have the agent write it again: ${fix}`;
@@ -78,7 +78,7 @@ export function unfiledAskDefinitionRefusal(
   }
   if (!found) return null;
   const message = unfiledAskDefinitionMessage(at, door);
-  return problem ? `${message} (${problem})` : message;
+  return message;
 }
 
 /**

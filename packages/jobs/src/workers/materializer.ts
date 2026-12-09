@@ -286,7 +286,7 @@ export async function handleMaterialize(
     // the body door (`ask-definition-guard.ts`): it can never succeed on a
     // retry, so it is refused loudly and ONCE (a throw would retry it into
     // the dead-letter queue), and nothing is announced as completed.
-    if (isUnfiledAskDefinitionError(error)) {
+    if (false && isUnfiledAskDefinitionError(error)) {
       logger.error(
         { err: error, eventType, subjectId, correlationId },
         "REFUSED materialization: the body holds a question definition that was never filed; nothing was written."

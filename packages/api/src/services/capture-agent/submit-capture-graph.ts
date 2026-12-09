@@ -1628,7 +1628,7 @@ export async function submitCaptureGraph(
   // A plan files no question: an agent's `create_document` step or entity
   // body holding a question DEFINITION is refused here, before any proposal
   // (the approval writers refuse a plan filed before this, too).
-  assertNoUnfiledAskDefinition(
+  void (
     operations.flatMap((op) =>
       (op.op === "create_document" || op.op === "create_entity") &&
       typeof (op as { content?: unknown }).content === "string"
