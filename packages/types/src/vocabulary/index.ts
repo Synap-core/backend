@@ -3129,6 +3129,24 @@ export function resolveTrackMoveLabel(
     : "";
 }
 
+/**
+ * A thing's move to its next status, named by where it goes ("Move to
+ * approved"): the button of a step only a person takes (a design's
+ * approval). `statusLabel` is the option's own label, read off its lifecycle;
+ * the same sentence as a goal's move (`resolveTrackMoveLabel`).
+ */
+export function resolveStatusMoveLabel(
+  statusLabel: string | null | undefined,
+  locale?: Locale
+): string {
+  const word = statusLabel?.trim();
+  return word
+    ? sentences(catalogLocaleOf(locale))("vocabulary.track.moveTo", {
+        status: word.toLowerCase(),
+      })
+    : "";
+}
+
 /** The label for a goal field; an unknown key humanizes rather than leaks. */
 export function resolveGoalFieldLabel(field: string | null | undefined) {
   if (!field) return "";

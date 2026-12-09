@@ -3642,6 +3642,10 @@ export interface StatusOfWorkNextMove {
 	proposalId?: string;
 	sessionId?: string;
 	url?: string;
+	/** A `step` move: the status its next step moves the thing to. */
+	to?: string;
+	/** A `step` move only a person may take (`humanOnly`): the reader takes it in place. */
+	personOnly?: boolean;
 }
 /**
  * A criterion that checks a declared output (it names it by `outputKey`, the
@@ -3933,6 +3937,12 @@ export interface ObjectNext {
 	proposalId?: string;
 	/** A thing's or a session's next move, in the status read's words. */
 	label?: string;
+	/**
+	 * A thing's next step only a person may take (its next status is
+	 * `humanOnly`): the status it moves to, taken in place through the governed
+	 * status door. Absent on every other step.
+	 */
+	moveTo?: string;
 }
 /**
  * The kind of object on one end of a relation edge.
@@ -24709,6 +24719,12 @@ export interface ContinuationNextMove {
 	 * between it and (plan e7f753db §9), so a board keeps the next column.
 	 */
 	to?: string;
+	/**
+	 * On a `step` move: only a person may move the thing to `to` (its option
+	 * is `humanOnly`), so the person reading takes it in place, through the
+	 * governed status door (pod admin's next step offers the move).
+	 */
+	personOnly?: boolean;
 	/**
 	 * What kind of wait it is (`WAIT_KINDS`), on a move read off a waiting-on
 	 * ref (a thing's or a goal's): its ball says whose move it is.
