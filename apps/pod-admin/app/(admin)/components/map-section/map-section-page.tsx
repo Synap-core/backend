@@ -40,8 +40,7 @@ import {
   FillBottomGapContext,
   FILL_MIN_HEIGHT,
   FillMinHeightContext,
-  fillHeightOf,
-  scrolledAround,
+  useRemainingHeight,
 } from "../../../_lib/object/content/fill-height";
 import { FrameSelectionProvider } from "../../../_lib/object/content/frame-selection";
 import { PageHeader, PageShell } from "../page-header";
@@ -70,42 +69,6 @@ const SHEET = { low: 0.42, tall: 0.82 } as const;
 const WIDE_GAP = 16;
 /** The map above a phone's sheet: as short as its region, never under this. */
 const PHONE_MAP_MIN = 160;
-
-/**
- * The page's height: the window under where it starts (a banner above it,
- * the member preview's, shortens it), followed as the window resizes.
- */
-function useRemainingHeight(ref: {
-  current: HTMLElement | null;
-}): number | undefined {
-  const [h, setH] = useState<number | undefined>(undefined);
-  useEffect(() => {
-    const measure = () => {
-      const el = ref.current;
-      if (!el) return;
-      setH(
-        fillHeightOf({
-          top: el.getBoundingClientRect().top,
-          scrolled: scrolledAround(el),
-          viewport: window.innerHeight,
-          gap: 0,
-          min: 0,
-        })
-      );
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    const Observer = globalThis.ResizeObserver;
-    const parent = ref.current?.parentElement ?? null;
-    const observer = Observer && parent ? new Observer(measure) : null;
-    if (observer && parent) observer.observe(parent);
-    return () => {
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
-    };
-  }, [ref]);
-  return h;
-}
 
 /** The window's height, followed as it resizes (0 before mount). */
 function useWindowHeight(): number {

@@ -7664,6 +7664,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"offset"
 	];
+	readonly "graph.skeleton": readonly [
+		"version"
+	];
 	readonly "kinds.map": readonly [
 	];
 	readonly "lens.page": readonly [

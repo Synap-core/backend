@@ -202,6 +202,22 @@ export {
   type MapSelection,
   type MapSelectionType,
 } from "./graph-maps.js";
+export {
+  GRAPH_SKELETON_MAX_LINKS,
+  GRAPH_SKELETON_MAX_NODES,
+  GRAPH_SKELETON_TITLE_MAX,
+  GRAPH_SKELETON_VERSION_MAX,
+  graphSkeletonAnswer,
+  graphSkeletonTitle,
+  parseGraphSkeleton,
+  type GraphSkeletonAnswer,
+  type GraphSkeletonEntityRow,
+  type GraphSkeletonNodes,
+  type GraphSkeletonParts,
+  type GraphSkeletonRead,
+  type GraphSkeletonRelationRow,
+  type GraphSkeletonUnchanged,
+} from "./graph-skeleton.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   CELL_BRIDGE_WRITE_REFUSED,

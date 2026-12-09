@@ -1,6 +1,7 @@
 /**
  * The pod's MAPS as a frame reads them (frame contract 17, graph
- * consolidation step 7): `kinds.map` and `engine.map`, each composed from the
+ * consolidation step 7): `kinds.map`, `engine.map` and the whole graph's
+ * skeleton (`graph.skeleton`, frame contract 20), each composed from the
  * procedures (or, for the engine's lists, the floors) its rows already come
  * from, with the VIEWER's own context (`runFrameReadOp` hands it in with the
  * door's lens). The answer is
@@ -22,31 +23,43 @@ import {
   eq,
   getDb,
   inArray,
+  isNotNull,
   isNull,
+  listableEntityWhere,
   or,
   usableInSpaceWhere,
 } from "@synap/database";
 import {
   automations,
   capabilities,
+  entities,
   links,
   playbookAutomations,
   playbooks,
   profileRelations,
+  relations,
   tools,
 } from "@synap/database/schema";
 import {
   ENGINE_MAP_MAX_PER_TYPE,
   ENGINE_MAP_MAX_TOOLS,
+  GRAPH_SKELETON_MAX_LINKS,
+  GRAPH_SKELETON_MAX_NODES,
+  GRAPH_SKELETON_TITLE_MAX,
   KINDS_MAP_MAX_KINDS,
   KINDS_MAP_MAX_LINKS,
   engineMapAnswer,
+  graphSkeletonAnswer,
   kindsMapAnswer,
   type EngineMapAnswer,
+  type GraphSkeletonRead,
   type KindsMapAnswer,
 } from "@synap-core/types/cell-bridge";
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { entityLensWhere } from "../../access/entity-read-floor.js";
+import { projectLensWhere } from "../../utils/project-scope.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import type { Context } from "../../types/context.js";
 
@@ -276,4 +289,139 @@ export async function readEngineMap(
     tools: toolRows,
     capabilities: capabilityRows,
   });
+}
+
+/** Where the whole graph reads: the host's space, a project, or both (a filter). */
+export interface GraphSkeletonLens {
+  /** The host's space; null = the viewer's whole floor. */
+  workspaceId: string | null;
+  /** Only what is filed in this project (a project lens, or a filter in the space). */
+  projectId?: string | null;
+  /**
+   * Only things and relations homed in these spaces: a project lens read by
+   * a caller whose key is bound to a space or granted some (the project's
+   * spaces that caller reads, `callerProjectSpaces`), so the read is never
+   * wider than the caller's single-space read could be. Pod-wide rows are
+   * then left out, as a space's lens leaves them out.
+   */
+  inSpaces?: readonly string[];
+}
+
+/**
+ * `graph.skeleton` (frame contract 20, decision 2329f2e0): every thing the
+ * viewer reads in the lens and the relations between two of them, packed in
+ * columns by `graphSkeletonAnswer`. Two lean reads, together, no JSONB:
+ *
+ *   - the things: id, kind, title cut in SQL, under the System Map's floor
+ *     (`entityLensWhere`, the same resolver `getSystemMapOverview` reads
+ *     with: role-as-lens, no pod-wide rows in a space) and its listing rule
+ *     (`listableEntityWhere`: no probe, no sample unless in the project),
+ *     narrowed to the project when one is named; most recently changed
+ *     first, one past the ceiling so the fold can say it was cut;
+ *   - the relations between two of those things (both ends semi-joined to
+ *     the same floor), under the `relations` visibility rule (`scopedDb`
+ *     predicate: a space's edges follow membership, a pod-wide edge stays
+ *     its author's), in the same lens.
+ *
+ * The fold keeps a relation only when both its ends are things it kept, so
+ * a relation to a thing the viewer does not read never crosses. `total`
+ * is counted only when the ceiling was reached.
+ *
+ * `version` is a digest of the answer's content: exact whatever wrote the
+ * change (no `updated_at` discipline needed) and whoever's floor moved. A
+ * host that passes the current one gets `{ unchanged: true, version }`: the
+ * pod still reads, but nothing is sent, parsed or laid out again.
+ */
+export async function readGraphSkeleton(
+  ctx: Context,
+  lens: GraphSkeletonLens,
+  held: string | undefined,
+  ceilings: { maxNodes?: number; maxLinks?: number } = {}
+): Promise<GraphSkeletonRead> {
+  const userId = viewer(ctx);
+  const maxNodes = ceilings.maxNodes ?? GRAPH_SKELETON_MAX_NODES;
+  const maxLinks = ceilings.maxLinks ?? GRAPH_SKELETON_MAX_LINKS;
+  const workspaceLens = lens.workspaceId ?? undefined;
+  const projectId = lens.projectId ?? undefined;
+  const db = await getDb();
+  const inSpaces = lens.inSpaces;
+  const thingsWhere = and(
+    isNull(entities.deletedAt),
+    entityLensWhere(userId, workspaceLens),
+    inSpaces ? inArray(entities.workspaceId, [...inSpaces]) : undefined,
+    projectId
+      ? and(
+          projectLensWhere(entities.id, projectId),
+          listableEntityWhere({ projectLens: projectId })
+        )
+      : listableEntityWhere({})
+  );
+  const thingIds = db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(thingsWhere);
+  const relationFloor = scopedDb(
+    AccessContext.from(ctx).withLens(workspaceLens)
+  ).predicate(relations);
+  const [things, edges] = await Promise.all([
+    db
+      .select({
+        id: entities.id,
+        type: entities.type,
+        title: drizzleSql<
+          string | null
+        >`left(${entities.title}, ${GRAPH_SKELETON_TITLE_MAX * 2})`,
+      })
+      .from(entities)
+      .where(thingsWhere)
+      .orderBy(desc(entities.updatedAt), asc(entities.id))
+      .limit(maxNodes + 1),
+    db
+      .select({
+        sourceEntityId: relations.sourceEntityId,
+        targetEntityId: relations.targetEntityId,
+        type: relations.type,
+      })
+      .from(relations)
+      .where(
+        and(
+          eq(relations.sourceKind, "entity"),
+          eq(relations.targetKind, "entity"),
+          isNotNull(relations.sourceEntityId),
+          isNotNull(relations.targetEntityId),
+          relationFloor,
+          inSpaces ? inArray(relations.workspaceId, [...inSpaces]) : undefined,
+          // Only relations between two things of the lens: the read is
+          // bounded by the answer's things (a project reads its own links,
+          // not every link of the floor), and the ceiling counts them only.
+          inArray(relations.sourceEntityId, thingIds),
+          inArray(relations.targetEntityId, thingIds)
+        )
+      )
+      .orderBy(desc(relations.createdAt), asc(relations.id))
+      .limit(maxLinks + 1),
+  ]);
+  // Counted only past the ceiling: below it the things read ARE the total.
+  const total =
+    things.length > maxNodes
+      ? ((
+          await db
+            .select({ count: drizzleSql<number>`count(*)::int` })
+            .from(entities)
+            .where(thingsWhere)
+        )[0]?.count ?? things.length)
+      : things.length;
+  const body = graphSkeletonAnswer({
+    entities: things,
+    relations: edges,
+    total,
+    maxNodes,
+    maxLinks,
+  });
+  const version = createHash("sha256")
+    .update(JSON.stringify(body))
+    .digest("base64url")
+    .slice(0, 22);
+  if (held === version) return { unchanged: true, version };
+  return { ...body, version };
 }

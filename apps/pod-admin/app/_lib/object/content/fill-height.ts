@@ -129,3 +129,40 @@ export function useFillHeight(
   }, [fill, ref, gap, min]);
   return fill ? (height ?? min) : undefined;
 }
+
+/**
+ * The page's height: the window under where it starts (a banner above it,
+ * the member preview's, shortens it), followed as the window resizes. A
+ * full-height page (Data, Engine, the Entities graph) sizes its root with it.
+ */
+export function useRemainingHeight(ref: {
+  current: HTMLElement | null;
+}): number | undefined {
+  const [h, setH] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const measure = () => {
+      const el = ref.current;
+      if (!el) return;
+      setH(
+        fillHeightOf({
+          top: el.getBoundingClientRect().top,
+          scrolled: scrolledAround(el),
+          viewport: window.innerHeight,
+          gap: 0,
+          min: 0,
+        })
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const Observer = globalThis.ResizeObserver;
+    const parent = ref.current?.parentElement ?? null;
+    const observer = Observer && parent ? new Observer(measure) : null;
+    if (observer && parent) observer.observe(parent);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  }, [ref]);
+  return h;
+}

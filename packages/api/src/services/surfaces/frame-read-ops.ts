@@ -31,7 +31,9 @@ import {
   mergeEngineMaps,
   type DataKindsAnswer,
   type EngineMapAnswer,
+  type GraphSkeletonRead,
   DATA_MAP_MAX_NODES,
+  GRAPH_SKELETON_VERSION_MAX,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
@@ -61,6 +63,15 @@ type Params = Record<string, CellBridgeParamValue>;
 
 const str = (v: CellBridgeParamValue | undefined): string | undefined =>
   typeof v === "string" ? v : undefined;
+/** The skeleton version a host holds (`graph.skeleton`), when it is one. */
+const heldVersion = (
+  v: CellBridgeParamValue | undefined
+): string | undefined =>
+  typeof v === "string" &&
+  v.length > 0 &&
+  v.length <= GRAPH_SKELETON_VERSION_MAX
+    ? v
+    : undefined;
 const bool = (v: CellBridgeParamValue | undefined): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
 /** An integer in [min, max], or undefined (the procedure's own default). */
@@ -781,6 +792,17 @@ export async function runFrameReadOp(
         )
       );
     }
+    // The WHOLE GRAPH (frame contract 20): every thing the viewer reads in
+    // the lens as a columnar skeleton, in the same lens as `data.kinds`;
+    // under a project filter, what the space holds of the project.
+    case "graph.skeleton": {
+      const { readGraphSkeleton } = await import("./frame-maps.js");
+      return readGraphSkeleton(
+        ctx,
+        { workspaceId, projectId: narrowTo ?? null },
+        heldVersion(p.version)
+      );
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
@@ -874,6 +896,28 @@ export async function readProjectDataKinds(
     await graphRouter
       .createCaller(ctx)
       .getSystemMapOverview({ allData: true, projectId })
+  );
+}
+
+/**
+ * The whole graph of a project (frame contract 20): what is FILED in the
+ * project, read ONCE over the viewer's whole floor, as `data.kinds` is: a
+ * thing homed in one space that wears a role in another is drawn once, a
+ * relation between two of its spaces kept. A caller whose key is bound to a
+ * space or granted some reads only the project's spaces it reads
+ * (`inSpaces`): never wider than its single-space read.
+ */
+export async function readProjectGraphSkeleton(
+  ctx: Context,
+  projectId: string,
+  p: Params,
+  inSpaces?: readonly string[]
+): Promise<GraphSkeletonRead> {
+  const { readGraphSkeleton } = await import("./frame-maps.js");
+  return readGraphSkeleton(
+    ctx,
+    { workspaceId: null, projectId, ...(inSpaces ? { inSpaces } : {}) },
+    heldVersion(p.version)
   );
 }
 

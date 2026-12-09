@@ -739,8 +739,62 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     expect(JSON.stringify(answer)).not.toContain(D_B);
   });
 
+  it("graph.skeleton: what is filed in the project that A reads, through the door", async () => {
+    const res = await read({
+      surface,
+      op: "graph.skeleton",
+      params: {},
+      workspaceId: null,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      nodes: { id: string[] };
+      total: number;
+      version: string;
+    };
+    // D_A only: D_C is not filed in P, D_B is B's.
+    expect(answer.nodes.id).toContain(D_A);
+    expect(answer.nodes.id).not.toContain(D_C);
+    expect(JSON.stringify(answer)).not.toContain(D_B);
+    expect(typeof answer.version).toBe("string");
+    expect(await lastLog()).toMatchObject({
+      op: "graph.skeleton",
+      project_id: P,
+    });
+  });
+
+  it("graph.skeleton: a key bound to WA reads WA's part of the project only, never A's whole floor", async () => {
+    // D_C (A's, in WC) is filed in P for this case only.
+    const FILE_C = randomUUID();
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+      [FILE_C, A, D_C, P]
+    );
+    try {
+      const body = {
+        surface,
+        op: "graph.skeleton",
+        params: {},
+        workspaceId: WA,
+        projectId: P,
+      };
+      const person = await read(body);
+      expect(person.status).toBe(200);
+      const all = (await person.json()) as { nodes: { id: string[] } };
+      expect(all.nodes.id).toEqual(expect.arrayContaining([D_A, D_C]));
+      const bound = await read(body, A, WA);
+      expect(bound.status).toBe(200);
+      const text = JSON.stringify(await bound.json());
+      expect(text).toContain(D_A);
+      expect(text).not.toContain(D_C);
+    } finally {
+      await q(`delete from relations where id = $1`, [FILE_C]);
+    }
+  });
+
   it("a map of a project the viewer cannot see: 403, nothing read", async () => {
-    for (const op of ["engine.map", "data.kinds"]) {
+    for (const op of ["engine.map", "data.kinds", "graph.skeleton"]) {
       const res = await read({
         surface,
         op,
