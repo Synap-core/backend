@@ -172,12 +172,15 @@ export function checkBackupPlan(
   plan: BackupPlan,
   base: BackupBase | null
 ): PlanProblem | null {
-  const known = new Set((base?.destinations ?? []).map((d) => d.id));
-  for (const id of [
-    ...(plan.database.destinations ?? []),
-    ...(plan.files.destinations ?? []),
-  ])
-    if (!known.has(id)) return "unknown_destination";
+  // Places unknown (no base.json): nothing to judge them by, and the door
+  // keeps the current places then (finding cfb51850), never the sent ones.
+  const known = base ? new Set(base.destinations.map((d) => d.id)) : null;
+  if (known)
+    for (const id of [
+      ...(plan.database.destinations ?? []),
+      ...(plan.files.destinations ?? []),
+    ])
+      if (!known.has(id)) return "unknown_destination";
   if (plan.files.enabled && !plan.database.enabled)
     return "files_need_database";
   return null;
