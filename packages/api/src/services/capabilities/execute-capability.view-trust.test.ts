@@ -1,5 +1,5 @@
 /**
- * Seam test: a FRAMED VIEW's capability run (frame contract 22, a command
+ * Seam test: a FRAMED VIEW's capability run (frame contract 23, a command
  * bar's `run_capability`). The door hands `executeCapability` the view's
  * identity (`viewContext`); its trust is resolved here from the pod's own rows
  * (`resolveViewTrust`) and reaches the capability gate as `untrustedView`,

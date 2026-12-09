@@ -183,6 +183,25 @@ describe("openRedirect", () => {
     );
   });
 
+  it("sends a pod admin's automation and playbook link to its console page", () => {
+    expect(openRedirect(parseOpenParams("automation", UUID), true)).toBe(
+      `/automations/${UUID}`
+    );
+    expect(openRedirect(parseOpenParams("playbook", UUID), true)).toBe(
+      `/processes/${UUID}`
+    );
+  });
+
+  it("keeps a member, a ?surface= link and a bad id on /open for automation and playbook", () => {
+    for (const type of ["automation", "playbook"]) {
+      expect(openRedirect(parseOpenParams(type, UUID), false)).toBeNull();
+      expect(
+        openRedirect(parseOpenParams(type, UUID), true, null, { surface: UUID })
+      ).toBeNull();
+      expect(openRedirect(parseOpenParams(type, "builtin:x"), true)).toBeNull();
+    }
+  });
+
   it("draws every other kind", () => {
     for (const type of ["entity", "cell", "widget", "session"]) {
       expect(openRedirect(parseOpenParams(type, UUID), true)).toBeNull();

@@ -3,8 +3,8 @@
 /**
  * THE DECISION BAR of every request (an agent's ask, a proposal): the
  * story's own footer (`RequestStoryView` `footer`), pinned by its host to
- * the bottom of the scroll box, on the card's own surface. It holds the verbs
- * (or what was decided) and, for an ask, what refusing does. Nothing else
+ * the bottom of the scroll box, on the card's own surface. It holds the
+ * verbs, or what was decided. Nothing else
  * (founder, 17 Nov 2026, on a phone: "everything except the buttons" goes):
  * who decides is the head's "for you", and "recorded in the Audit log" is
  * said once the decision is made, in its outcome (`RecordedInAuditLog`).
@@ -90,14 +90,11 @@ export function RecordedInAuditLog() {
 
 export function DecisionFooter({
   verbs,
-  consequence,
   verbsSlot,
   className = "",
 }: {
   /** The verbs, or what was decided. */
   verbs?: ReactNode;
-  /** What refusing does, one sentence (an ask's; a proposal's says it in its Reject step). */
-  consequence?: ReactNode;
   /** Where a control draws its own verb row (`InDecisionBar`), before `verbs`. */
   verbsSlot?: (el: HTMLDivElement | null) => void;
   /** The host's pin (its `bottom`, bleed and padding). */
@@ -107,11 +104,6 @@ export function DecisionFooter({
     <div data-review-decision="" className={`${STORY_FOOTER} ${className}`}>
       {verbsSlot && <div ref={verbsSlot} className="contents" />}
       {verbs}
-      {consequence && (
-        <p data-review-refusing="" className="text-[12.5px] text-foreground/80">
-          {consequence}
-        </p>
-      )}
     </div>
   );
 }

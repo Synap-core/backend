@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The command bar drawn by a renderer cell (frame contract 21,
+ * The command bar drawn by a renderer cell (frame contract 22,
  * `@synap-core/types/cell-bridge` `command-bar.ts`), in an overlay frame that
  * is mounted HIDDEN as soon as the bar exists (after sign-in) and kept warm:
  * ⌘K only shows it, it never waits for a boot.

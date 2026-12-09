@@ -1,5 +1,5 @@
 /**
- * Which bar ⌘K opens (`command-bar-slot.ts`, frame contract 21): the
+ * Which bar ⌘K opens (`command-bar-slot.ts`, frame contract 22): the
  * `command-bar` host slot through pod admin's adapter of the one resolution
  * (`objectRendererState`), the page's context the cell is told, and which
  * bar one opening shows.

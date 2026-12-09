@@ -223,7 +223,7 @@ const CAPABILITY_KINDS = [
  * column, SEPARATE from `workspace_members` (see `ownedWorkspaceIds`): a
  * sovereign/single-user pod's owner may have no member row at all, so a
  * membership-only gate would hard-FORBID them from their own catalogue.
- * Exported for the frame read door's `commands.list` (frame contract 21),
+ * Exported for the frame read door's `commands.list` (frame contract 22),
  * which reads the same registry in a host-named space.
  */
 export async function resolveRegistryLens(
@@ -1142,7 +1142,7 @@ export const capabilitiesRouter = router({
         verbId: z.string(),
         workspaceId: z.string().uuid(),
         /**
-         * The framed view asking (frame contract 22), as pod admin's frame
+         * The framed view asking (frame contract 23), as pod admin's frame
          * host stamps it: its IDENTITY, never its trust. The service
          * resolves the trust from the cell's row; an untrusted view's run is
          * a proposal. Never set by the frame itself.

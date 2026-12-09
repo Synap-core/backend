@@ -345,7 +345,7 @@ export async function setProfileRenderer(
     });
   }
 
-  // A HOST SLOT (the command bar, frame contract 21) is the host's own look,
+  // A HOST SLOT (the command bar, frame contract 22) is the host's own look,
   // drawn in one place: its `detail` slot, whole-kind, in any scope.
   if (isHostSlot(profileSlug) && (slot !== "detail" || subjectId !== null)) {
     throw new TRPCError({
@@ -457,7 +457,7 @@ export async function setProfileRenderer(
     subjectId === null &&
     surface === "app" &&
     !isNonProfileObjectKind(profileSlug) &&
-    // A host slot has no profile row and no legacy key (frame contract 21).
+    // A host slot has no profile row and no legacy key (frame contract 22).
     !isHostSlot(profileSlug);
 
   // A pod default has no "cleared" state in the legacy store (the column and

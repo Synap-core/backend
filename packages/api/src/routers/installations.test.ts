@@ -41,6 +41,7 @@ const h = vi.hoisted(() => ({
       os: "darwin",
       arch: "arm64",
       installsFromPod: true,
+      hostRunnerKey: true,
     },
   ],
 }));

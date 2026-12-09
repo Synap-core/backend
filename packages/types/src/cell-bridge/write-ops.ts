@@ -50,7 +50,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
     targetEntityId: "uuid!",
     type: "slug64!",
   },
-  // RUNS (frame contract 22: the command bar's quick-run). Each goes to the
+  // RUNS (frame contract 23: the command bar's quick-run). Each goes to the
   // ONE door that runs it for a person, stamped with the frame's identity:
   // `playbooks.run` (its launch choice is `resolveRunChoice`, its gate
   // `checkPermissionOrPropose` with the view as issuer) and

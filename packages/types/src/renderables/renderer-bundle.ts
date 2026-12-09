@@ -213,7 +213,7 @@ export interface RendererBundleDefaults {
   automation?: string;
   run?: string;
   /**
-   * The command bar (`HOST_SLOT_DEFAULT_SLOTS`, contract v21): a cell whose
+   * The command bar (`HOST_SLOT_DEFAULT_SLOTS`, contract v22): a cell whose
    * contentKind is `command-bar`, opened by the host on ⌘K.
    */
   "command-bar"?: string;
@@ -232,7 +232,7 @@ export const ENGINE_PAGE_DEFAULT_SLOTS = [
 ] as const;
 
 /**
- * The defaults keys of the HOST's own slots (contract 21): what the host
+ * The defaults keys of the HOST's own slots (contract 22): what the host
  * draws on its own, not an object's page. Each names a cell of the bundle
  * whose contentKind is the slot's own name (`command-bar`: the bar ⌘K opens,
  * founder 7 Dec 2026). Part of the frame contract's shape.

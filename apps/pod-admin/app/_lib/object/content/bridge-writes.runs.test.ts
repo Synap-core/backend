@@ -1,5 +1,5 @@
 /**
- * A frame's RUNS (frame contract 22: the command bar's quick-run) reach the
+ * A frame's RUNS (frame contract 23: the command bar's quick-run) reach the
  * ONE door that runs each for a person, stamped with the frame's view, and
  * the pod's answer reaches the frame as what it said.
  *

@@ -8,7 +8,9 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  "door.time": "Time",
+  // The quiet control on the title row (D1 v2 / D2 v2, founder 7 Dec 2026).
+  "door.time": "History",
+  "door.waits": "A change waits for you",
   "door.title": "Show its requests, versions and comments",
   "panel.label": "Its time",
   "head.waiting": "{n, plural, one {# waiting} other {# waiting}}",
@@ -55,6 +57,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "door.time": "Historique",
+  "door.waits": "Une modification vous attend",
   "door.title": "Afficher ses demandes, ses versions et ses commentaires",
   "panel.label": "Son historique",
   "head.waiting": "{n, plural, one {# en attente} other {# en attente}}",

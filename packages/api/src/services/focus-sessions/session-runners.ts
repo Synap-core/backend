@@ -97,6 +97,7 @@ import {
   type RunnerState,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { loadInstalledAgentTemplates } from "../agent-templates/installed.js";
 import {
   parseModelProvider,
   resolveAgentConversation,
@@ -107,6 +108,8 @@ import {
   RUNNER_STATE_ORDER,
   type LiveRunnerState,
 } from "@synap-core/types/units";
+
+import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
 
 const logger = createLogger({ module: "session-runners" });
 
@@ -509,6 +512,16 @@ export async function reportRunnerState(
         )
       )
       .returning({ sessionId: sessionRunners.sessionId });
+    // A run that ended `done` proves its template's wake and run on this pod;
+    // the stamp reads the ledger row, so it holds only for an owned session.
+    if (ended && run?.verdict === "done") {
+      await stampTemplateTriedOnRunEnd({
+        personId: opts.personId,
+        agentUserId: opts.agentUserId,
+        clientKey,
+        processKey,
+      });
+    }
     return moved.length;
   } catch (err) {
     // Called with `void` by the doors: it must never reject. The failed write
@@ -715,6 +728,10 @@ export async function loadSessionRunnersFor(
     .from(ranked)
     .where(lte(ranked.rank, limit))
     .orderBy(ranked.sessionId, desc(ranked.lastSeenAt));
+  // The reopen door is the installed template's, else the floor's: read only
+  // when there is a runner to draw one for (most sessions have none).
+  const templates =
+    rows.length > 0 ? await loadInstalledAgentTemplates(database) : [];
   const bySession = new Map<string, SessionRunner[]>();
   for (const r of rows) {
     const lastSeenAt = asDate(r.lastSeenAt);
@@ -750,10 +767,10 @@ export async function loadSessionRunnersFor(
       live,
       exitCode: r.exitCode ?? null,
       verdict: r.verdict ?? null,
-      conversation: resolveAgentConversation({
-        clientKey: r.clientKey,
-        conversationCwd: r.cwd,
-      }),
+      conversation: resolveAgentConversation(
+        { clientKey: r.clientKey, conversationCwd: r.cwd },
+        templates
+      ),
     });
     bySession.set(r.sessionId, list);
   }

@@ -62,6 +62,7 @@ import {
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
+import { isUuid } from "@synap-core/types/property-render";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
 import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
@@ -106,7 +107,7 @@ function required(op: string, name: string, v: string | undefined): string {
 }
 /**
  * A narrowing list param (`catalogs`, `collections`, `entityTypes`, frame
- * contract 21): its keys that `allowed` names (every key when it is absent),
+ * contract 22): its keys that `allowed` names (every key when it is absent),
  * or undefined when the frame named none of them (the door's own default).
  */
 function listOfKnown(
@@ -116,6 +117,16 @@ function listOfKnown(
   const keys = cellBridgeListKeys(v) ?? [];
   const known = allowed ? keys.filter((k) => allowed.includes(k)) : keys;
   return known.length > 0 ? known : undefined;
+}
+
+/** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
+function goalParam(op: string, p: Params): string | undefined {
+  const raw = p.trackId;
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !isUuid(raw)) {
+    throw badRequest(`"${op}" trackId is not a goal's id.`);
+  }
+  return raw;
 }
 
 /**
@@ -642,11 +653,11 @@ export async function runFrameReadOp(
             cursor: str(p.cursor),
           })
         ),
-        // Each playbook's declared params (frame contract 21), on request.
+        // Each playbook's declared params (frame contract 22), on request.
         { params: bool(p.params) === true }
       );
     }
-    // ── What the COMMAND BAR reads (frame contract 21): the doors the
+    // ── What the COMMAND BAR reads (frame contract 22): the doors the
     // console's own bar and the desktop's palette already ask, as the viewer.
     case "find.things": {
       // THE find door, as `knowledge.find` calls it: `findForCaller` floors
@@ -734,7 +745,7 @@ export async function runFrameReadOp(
         { workspaceId: lens, userId },
         { limit: null }
       );
-      // Each action with the page it opens on (frame contract 22): its skill,
+      // Each action with the page it opens on (frame contract 23): its skill,
       // else the tool row that owns its verb.
       const actions = projectWithSource(capabilities).map(
         ({ action, source }) => ({
@@ -754,7 +765,7 @@ export async function runFrameReadOp(
         int(p.limit, 1, COMMANDS_FRAME_MAX) ?? COMMANDS_FRAME_MAX
       );
     }
-    // ── ONE ANSWER from the pod (frame contract 22): the recall door, brief.
+    // ── ONE ANSWER from the pod (frame contract 23): the recall door, brief.
     // Floored like every recall (`resolveKnowledgeLens`: the space must be the
     // caller's), lean through `askAnswerAnswer`.
     case "ask.answer": {
@@ -949,6 +960,16 @@ export async function runFrameReadOp(
         heldVersion(p.version)
       );
     }
+    // The WORK GRAPH (frame contract 21): the pod's one work graph
+    // read in the door's lens, folded for a map (`frame-work-graph.ts`).
+    case "work.graph": {
+      const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+      return readFrameWorkGraph(ctx, {
+        workspaceId,
+        projectId: null,
+        trackId: goalParam(op, p),
+      });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
@@ -1065,6 +1086,26 @@ export async function readProjectGraphSkeleton(
     { workspaceId: null, projectId, ...(inSpaces ? { inSpaces } : {}) },
     heldVersion(p.version)
   );
+}
+
+/**
+ * The work graph of a project (frame contract 21): the project's
+ * sessions and every goal of it, read ONCE on the caller's floor (a key bound
+ * to a space reads that space's part of it: `readFrameWorkGraph` clamps the
+ * lens to the binding, as the Hub door does). `trackId` narrows it to one
+ * goal's sessions.
+ */
+export async function readProjectWorkGraph(
+  ctx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+  return readFrameWorkGraph(ctx, {
+    workspaceId: null,
+    projectId,
+    trackId: goalParam("work.graph", p),
+  });
 }
 
 /**

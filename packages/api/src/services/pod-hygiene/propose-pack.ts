@@ -17,7 +17,8 @@
  *      actions); a refusal is reported with its reason. Name, evidence,
  *      facts and snapshot are the inspection's, never the caller's;
  *   4. what survives is capped like the cron's pack (`MAX_ITEMS_PER_ACTION`,
- *      `MAX_ITEMS_PER_PACK`), the rest counted in `truncated`.
+ *      `MAX_ITEMS_PER_PACK`; asks on their own budget, `MAX_ASKS_PER_PACK`),
+ *      the rest counted in `truncated`.
  *
  * Who may file: the pod owner or an admin, or an agent acting for one (a
  * plain member is refused, founder Q4). An analysis pack the same filer left
@@ -80,7 +81,7 @@ import {
 
 const logger = createLogger({ module: "pod-hygiene-propose-pack" });
 
-/** Most candidates one call may name (the pack itself holds MAX_ITEMS_PER_PACK). */
+/** Most candidates one call may name: one pack's ask budget. */
 export const MAX_PROPOSE_CANDIDATES = MAX_ASKS_PER_PACK;
 
 const ANALYSIS_REASONING =

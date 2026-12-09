@@ -4644,9 +4644,25 @@ CREATE TABLE IF NOT EXISTS "links" (
   "created_by"   text,
   "created_at"   timestamptz NOT NULL DEFAULT now()
 );
+-- History (0495): a state, the release facts, a settle snapshot, a successor
+-- and when the link became true (schema/links.ts LINK_STATES).
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "state" text NOT NULL DEFAULT 'active'
+  CONSTRAINT "links_state_check" CHECK ("state" IN ('active', 'released', 'voided'));
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz DEFAULT now();
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "released_at" timestamptz;
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "released_by" text;
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "release_reason" text;
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "settled" jsonb;
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "replaced_by_link_id" uuid
+  REFERENCES "links"("id") ON DELETE SET NULL;
+ALTER TABLE "links" ADD COLUMN IF NOT EXISTS "valid_from" timestamptz;
+CREATE INDEX IF NOT EXISTS "idx_links_replaced_by"
+  ON "links" ("replaced_by_link_id")
+  WHERE "replaced_by_link_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_links_from" ON "links" ("from_type", "from_id");
 CREATE INDEX IF NOT EXISTS "idx_links_to"   ON "links" ("to_type", "to_id");
 CREATE INDEX IF NOT EXISTS "idx_links_type" ON "links" ("link_type");
+-- Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`.
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"
   ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");
 
@@ -6764,6 +6780,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_lifecycle_per_installat
 
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_user_queued"
   ON "host_jobs" ("user_id", "queued_at" DESC);
+
+-- 0498: an agent added from pod admin (`agent_add`) is a host job with no
+-- installation; the computer collects its key once (`key_collected_at`); one
+-- open add per agent.
+ALTER TABLE "host_jobs" ALTER COLUMN "installation_id" DROP NOT NULL;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "key_collected_at" timestamptz;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "collected_key_id" uuid;
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" = 'agent_add');
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_agent_add"
+  ON "host_jobs" (("spec" ->> 'agentUserId'))
+  WHERE "kind" = 'agent_add' AND "status" IN ('queued', 'leased', 'running');
 
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"

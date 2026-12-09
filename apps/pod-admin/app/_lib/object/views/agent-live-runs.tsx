@@ -14,7 +14,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { trpc } from "../../../../lib/trpc";
-import { formatTimestamp } from "../../../../lib/format";
+import { formatDateTime } from "@synap-core/types/value-format";
+import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import {
   ResourceRow,
@@ -35,6 +36,7 @@ const SESSIONS_READ = 50;
 export function AgentLiveRuns({ agentId }: { agentId: string }) {
   const t = objectViewsT();
   const router = useRouter();
+  const locale = useConsoleLocale();
   const [all, setAll] = useState(false);
   const read = trpc.focusSessions.list.useQuery(
     {
@@ -53,7 +55,7 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
   if (read.isLoading) return null;
   if (read.isError || !read.data) {
     return (
-      <SectionCard variant="flat" title={t("run.title")}>
+      <SectionCard variant="flat" title={t("agent.live.title")}>
         <ResourceRowError
           message={t("agent.live.failed")}
           onRetry={() => void read.refetch()}
@@ -68,7 +70,7 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
   return (
     <SectionCard
       variant="flat"
-      title={t("run.title")}
+      title={t("agent.live.title")}
       count={runs.length}
       actions={
         !all && runs.length > LIVE_RUNS_CAP ? (
@@ -98,7 +100,9 @@ export function AgentLiveRuns({ agentId }: { agentId: string }) {
                   <RunMark tone={run.tone} label={run.label} />
                   {run.since && (
                     <span>
-                      {t("run.since", { time: formatTimestamp(run.since) })}
+                      {t("run.since", {
+                        time: formatDateTime(run.since, Date.now(), { locale }),
+                      })}
                     </span>
                   )}
                 </span>

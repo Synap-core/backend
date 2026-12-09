@@ -8,7 +8,7 @@
  *                     with `expectedStatus`)
  *   delete_entity   → entities.delete
  *   create_relation → relations.create
- *   run_playbook    → playbooks.run (frame contract 22: its launch choice
+ *   run_playbook    → playbooks.run (frame contract 23: its launch choice
  *                     `resolveRunChoice`, the view as the gate's issuer)
  *   run_capability  → capabilities.execute (the view's trust resolved by
  *                     the service: an untrusted cell's run proposes)

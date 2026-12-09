@@ -1,5 +1,5 @@
 /**
- * The command bar's contract (frame contract 21): the messages between the
+ * The command bar's contract (frame contract 22): the messages between the
  * host and the warm frame, and the lean answers of what a bar reads.
  */
 import { describe, expect, it } from "vitest";
@@ -253,7 +253,7 @@ describe("the lean answers", () => {
   });
 });
 
-describe("what a command bar runs and asks (frame contract 22)", () => {
+describe("what a command bar runs and asks (frame contract 23)", () => {
   it("an action names the page it opens on, checked", () => {
     const action = {
       verbId: "summarize",

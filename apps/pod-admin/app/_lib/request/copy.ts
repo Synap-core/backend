@@ -61,6 +61,8 @@ export const en = {
   "refuse.reason.notThisWork.hint": "Stop this part of the job",
   "refuse.reasonLabel": "Tell the AI why (optional)",
   "refuse.cancel": "Keep it open",
+  // Opened from "Not now…": the deferral is the picked reason.
+  "refuse.confirmNotNow": "Not now, tell the AI",
   // `verb` is `refuseVerb(kind)`: an ask is refused, a proposal rejected.
   "refuse.confirm":
     "{verb, select, reject {Reject and tell the AI} other {Refuse and tell the AI}}",
@@ -73,17 +75,20 @@ export const en = {
   "ask.movedOnBody": "It was answered, handed back, or the job ended.",
   "ask.claimedDone":
     "The AI says it did this after all. Check before you answer.",
-  "ask.messageAgent": "Message the AI",
+  // What turning an ask down does, said in the Refuse sheet.
+  "ask.refuseConsequence":
+    "The request closes. The AI gets your reason in the conversation and picks its next step.",
+  // The why under the question, clamped to two lines, opened in place.
+  "ask.whyMore": "Read more",
+  "ask.whyLess": "Read less",
   "ask.whatToDo": "What to do",
   "ask.chooseOne": "Your answer · choose one",
   "ask.ownAnswer": "Your own answer",
-  "ask.addDetails": "Add details (optional)",
   "ask.yourAnswer": "Your answer",
   "ask.provideLoading": "Loading what you can hand over",
   "ask.provideUnreadable": "What you can hand over could not be read.",
-  "ask.messageLabel": "Your message to the AI",
-  "ask.messageSend": "Send",
-  "ask.messageCancel": "Cancel",
+  "ask.send": "Send",
+  "ask.sendAnswer": "Send answer",
   "ask.sent": "Answer sent",
   "ask.markedDone": "Marked as done",
   "ask.handedBack": "Handed back to the AI",
@@ -208,6 +213,7 @@ export const fr: Catalog<typeof en> = {
   "refuse.reason.notThisWork.hint": "Arrêtez cette partie du travail",
   "refuse.reasonLabel": "Dites à l’IA pourquoi (facultatif)",
   "refuse.cancel": "Laisser ouvert",
+  "refuse.confirmNotNow": "Pas maintenant, le dire à l’IA",
   "refuse.confirm":
     "{verb, select, reject {Rejeter et le dire à l’IA} other {Refuser et le dire à l’IA}}",
   "refuse.reassure":
@@ -219,17 +225,18 @@ export const fr: Catalog<typeof en> = {
     "Elle a reçu une réponse, a été rendue, ou le travail s’est terminé.",
   "ask.claimedDone":
     "L’IA dit l’avoir fait finalement. Vérifiez avant de répondre.",
-  "ask.messageAgent": "Écrire à l’IA",
+  "ask.refuseConsequence":
+    "La demande se ferme. L’IA reçoit votre raison dans la conversation et choisit la suite.",
+  "ask.whyMore": "Lire la suite",
+  "ask.whyLess": "Réduire",
   "ask.whatToDo": "Ce qu’il faut faire",
   "ask.chooseOne": "Votre réponse · choisissez-en une",
   "ask.ownAnswer": "Votre propre réponse",
-  "ask.addDetails": "Ajouter des détails (facultatif)",
   "ask.yourAnswer": "Votre réponse",
   "ask.provideLoading": "Lecture de ce que vous pouvez fournir",
   "ask.provideUnreadable": "Ce que vous pouvez fournir n’a pas pu être lu.",
-  "ask.messageLabel": "Votre message à l’IA",
-  "ask.messageSend": "Envoyer",
-  "ask.messageCancel": "Annuler",
+  "ask.send": "Envoyer",
+  "ask.sendAnswer": "Envoyer la réponse",
   "ask.sent": "Réponse envoyée",
   "ask.markedDone": "Marqué comme fait",
   "ask.handedBack": "Rendu à l’IA",

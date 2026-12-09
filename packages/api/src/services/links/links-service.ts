@@ -20,6 +20,7 @@ import {
   or,
   inArray,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   playbookAutomations,
 } from "@synap/database";
 import type { Link } from "@synap/database/schema";
@@ -95,15 +96,7 @@ export async function createLink(
       linkType: input.linkType,
       metadata: input.metadata ?? {},
     })
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    })
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning();
 
   return created as Link | undefined;
@@ -134,15 +127,7 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
         metadata: input.metadata ?? {},
       }))
     )
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    })
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning();
 
   return created as Link[];

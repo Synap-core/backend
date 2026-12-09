@@ -3345,7 +3345,7 @@ export const playbooksRouter = router({
          */
         startAnother: z.boolean().optional(),
         /**
-         * The FRAMED VIEW asking (frame contract 22: a command bar drawn by a
+         * The FRAMED VIEW asking (frame contract 23: a command bar drawn by a
          * renderer cell runs a playbook), as pod admin's frame host stamps
          * it: an IDENTITY, never a trust claim. Its trust is resolved below
          * from the pod's own rows (`resolveViewTrust`) and handed to the gate

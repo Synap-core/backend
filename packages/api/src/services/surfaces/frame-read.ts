@@ -169,6 +169,7 @@ import {
   runAcrossProjectSpaces,
   readProjectDataKinds,
   readProjectGraphSkeleton,
+  readProjectWorkGraph,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -1054,7 +1055,7 @@ export async function frameRead(
   }
   // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data and the whole
   // graph are what is filed in the project, read once; Engine one map of
-  // its spaces.
+  // its spaces; the work graph the project's sessions and goals, read once.
   if (
     projectSpaces &&
     input.projectId &&
@@ -1071,6 +1072,9 @@ export async function frameRead(
         params,
         limited ? projectSpaces.ids : undefined
       );
+    }
+    if (op === "work.graph") {
+      return readProjectWorkGraph(ctx, input.projectId, params);
     }
     return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
       runFrameReadOp(ctx, op, params, ws)

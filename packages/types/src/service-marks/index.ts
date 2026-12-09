@@ -294,6 +294,11 @@ export const SERVICE_MARKS = {
     inkMark: true,
     path: null,
   },
+  hermes: {
+    name: "Hermes Agent",
+    inkMark: true,
+    path: null,
+  },
   // Where an action on the outside world lands (a deploy, a tool run, a
   // webhook a host posts from: the outbound flow, plan 3.7). Paths from
   // Simple Icons v16.32.0, like the rest.

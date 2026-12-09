@@ -39,7 +39,10 @@ const DDL = `
     from_type text not null, from_id text not null,
     to_type text not null, to_id text not null, link_type text not null,
     metadata jsonb not null default '{}'::jsonb, created_by text,
-    created_at timestamptz not null default now()
+    created_at timestamptz not null default now(),
+    state text not null default 'active', updated_at timestamptz default now(),
+    released_at timestamptz, released_by text, release_reason text,
+    settled jsonb, replaced_by_link_id uuid, valid_from timestamptz
   );
   create unique index idx_links_unique_edge
     on links (from_type, from_id, to_type, to_id, link_type);

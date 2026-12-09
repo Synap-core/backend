@@ -532,6 +532,23 @@ describe("an installation's notes and mark", () => {
       "postInstallProblem",
     ]);
   });
+
+  // Rules out: a planned install sitting with nothing explaining it (the
+  // founder's first screen-recorder install, 9 Dec 2026).
+  it("a planned install that waits: the pod's why comes first", () => {
+    const text =
+      "Installs from the pod is on for Studio Mac, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.";
+    const r = row({
+      status: "planned",
+      health: null,
+      statusDetail: "screen-recorder needs settings",
+      waiting: { reason: "INSTALLS_KEY_MISSING", text, since: null },
+    });
+    expect(installationNotes(r)).toEqual([
+      { kind: "waiting", text },
+      { kind: "statusDetail", text: "screen-recorder needs settings" },
+    ]);
+  });
 });
 
 describe("afterAnswer — what an install answer reloads and says", () => {

@@ -93,8 +93,12 @@ type ShellKey = keyof typeof en;
 /** The browser's remembered open sections. The ONE place it is named. */
 export const NAV_OPEN_KEY = "pod-console.nav-open";
 
-/** The words of the nav: a group, a section, a page of a section's list. */
-function useNavWords() {
+/**
+ * The words of the nav: a group, a section, a page of a section's list.
+ * Exported for the scope's sidebar (`scope-nav/scope-side-nav.tsx`), which
+ * draws Display, Data and Engine with the same words.
+ */
+export function useNavWords() {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   return {
@@ -180,9 +184,10 @@ function readOpenChoices(): NavOpenChoices {
  * Which section lists are open (`isSectionOpen`). First paint has no choices
  * (server and client alike), so only the active section's list is open; the
  * remembered choices are read once mounted. Storage can be absent or throw:
- * the arrows then still open and close, unremembered.
+ * the arrows then still open and close, unremembered. The scope's sidebar
+ * reads the same choices: a section opened in one is open in the other.
  */
-function useOpenSections(
+export function useOpenSections(
   activeSection: string | null
 ): [(id: string) => boolean, (id: string) => void] {
   const [choices, setChoices] = useState<NavOpenChoices>({});
@@ -416,11 +421,35 @@ function rowIsCurrent(
 }
 
 /**
+ * How a section's row sits in its column. `responsive`: the pod's sidebar,
+ * a rail below lg and when collapsed, wide at lg (CSS, no flash). `wide`:
+ * a column that is always wide (a scope's sidebar, 224px from md).
+ */
+const SECTION_FIT = {
+  responsive: {
+    align:
+      "justify-center px-0 lg:justify-start lg:px-2.5 lg:nav-collapsed:justify-center lg:nav-collapsed:px-0",
+    label: "sr-only truncate lg:not-sr-only lg:nav-collapsed:sr-only",
+    wideOnly: "hidden lg:inline-flex lg:nav-collapsed:hidden",
+    railOnly: "lg:hidden lg:nav-collapsed:block",
+    list: "hidden lg:flex lg:nav-collapsed:hidden",
+  },
+  wide: {
+    align: "justify-start px-2.5",
+    label: "truncate",
+    wideOnly: "inline-flex",
+    railOnly: "hidden",
+    list: "flex",
+  },
+} as const;
+
+/**
  * A section: its row (the link to its page, its badge) and, when it lists
  * pages, the arrow that opens the list beneath it. The rail shows the row's
- * icon only; the list is for the wide sidebar.
+ * icon only; the list is for the wide sidebar. Exported for the scope's
+ * sidebar, which draws Display, Data and Engine with it (`fit="wide"`).
  */
-function SidebarSection({
+export function SidebarSection({
   view,
   label,
   pageLabel,
@@ -431,6 +460,7 @@ function SidebarSection({
   open,
   onToggle,
   rail,
+  fit = "responsive",
 }: {
   view: NavSectionView;
   label: string;
@@ -442,6 +472,7 @@ function SidebarSection({
   open: boolean;
   onToggle: () => void;
   rail: boolean;
+  fit?: keyof typeof SECTION_FIT;
 }) {
   const Icon = NAV_ICONS[view.section.icon];
   const current = rowIsCurrent(view, activeSection, activePage);
@@ -449,8 +480,7 @@ function SidebarSection({
   const hasList = view.pages.length > 0;
   const listId = `nav-list-${view.section.id}`;
   // Wide-only pieces: hidden in the rail (md–lg, or collapsed at lg).
-  const wideOnly = "hidden lg:inline-flex lg:nav-collapsed:hidden";
-  const railOnly = "lg:hidden lg:nav-collapsed:block";
+  const { align, label: labelFit, wideOnly, railOnly, list } = SECTION_FIT[fit];
 
   return (
     <>
@@ -468,8 +498,7 @@ function SidebarSection({
             className={[
               "relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-[13px] tracking-tight transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-              "justify-center px-0 lg:justify-start lg:px-2.5",
-              "lg:nav-collapsed:justify-center lg:nav-collapsed:px-0",
+              align,
               current
                 ? "bg-foreground/[0.07] font-semibold text-foreground"
                 : inside
@@ -478,9 +507,7 @@ function SidebarSection({
             ].join(" ")}
           >
             <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-            <span className="sr-only truncate lg:not-sr-only lg:nav-collapsed:sr-only">
-              {label}
-            </span>
+            <span className={labelFit}>{label}</span>
             {badge && (
               <>
                 <BadgePill badge={badge} className={`ml-auto ${wideOnly}`} />
@@ -520,7 +547,7 @@ function SidebarSection({
       {hasList && open && (
         <ul
           id={listId}
-          className="mb-1 ml-[18px] mt-px hidden flex-col gap-px border-l border-foreground/[0.08] pl-2 lg:flex lg:nav-collapsed:hidden"
+          className={`mb-1 ml-[18px] mt-px flex-col gap-px border-l border-foreground/[0.08] pl-2 ${list}`}
         >
           {view.pages.map((page) => (
             <li key={page.id}>
@@ -742,8 +769,11 @@ function DrawerToggle({
   );
 }
 
-/** A section in the phone drawer: 44px rows, its list beneath its arrow. */
-function DrawerSection({
+/**
+ * A section in the phone drawer: 44px rows, its list beneath its arrow.
+ * Exported for the scope's sidebar sheet.
+ */
+export function DrawerSection({
   view,
   label,
   pageLabel,

@@ -1,7 +1,9 @@
 /**
  * An object's NEXT STEP as pod admin draws it: the step's mark (the pod's one
  * reading, `objectNextMark`) and at most one act. Pod admin runs the pod, so
- * the only act it takes in place is a lifecycle one (Turn on); a request to
+ * the acts it takes in place are lifecycle ones: Turn on, and a thing's move
+ * to a status only a person may give it (a design's approval, `moveTo`,
+ * through the governed status door with the status it was read in); a request to
  * decide opens its review here; any other step (an answer, a failure to look
  * at) is work, so it is one door to the app. A door the place already offers
  * (the object's own page and its "Open in app") is not drawn twice.
@@ -20,6 +22,18 @@ import { unitTonePill } from "../../(admin)/components/status-tone";
 export type NextStepAct =
   /** The governed status door, pressed in place. */
   | { kind: "turn_on"; objectKind: "automation" | "playbook"; id: string }
+  /**
+   * A thing's move to a status only a person may give it, pressed in place
+   * through the governed status door; `from` is the status it was read in
+   * (the move's `expectedStatus`), so a stale page moves nothing.
+   */
+  | {
+      kind: "move";
+      entityId: string;
+      profileSlug: string;
+      from: string;
+      to: string;
+    }
   /** The request that waits for a decision. */
   | { kind: "review"; proposalId: string }
   /** Where the work is done: the app. */
@@ -40,7 +54,7 @@ export interface NextStep {
  * `null` (it needs nothing) draws nothing.
  */
 export function nextStepOf(
-  object: { kind: string; id: string },
+  object: ObjectOfStep,
   next: ObjectNext | null | undefined,
   where: "row" | "itsPage"
 ): NextStep | null {
@@ -63,11 +77,37 @@ export function nextStepOf(
   };
 }
 
+/**
+ * The object a step is read for. A thing names its kind (`profileSlug`) and
+ * the status it was read in, so a move only a person takes is offered in
+ * place; without them that move is not offered.
+ */
+export interface ObjectOfStep {
+  kind: string;
+  id: string;
+  profileSlug?: string | null;
+  status?: string | null;
+}
+
 function actOf(
-  object: { kind: string; id: string },
+  object: ObjectOfStep,
   next: ObjectNext,
   where: "row" | "itsPage"
 ): NextStepAct | null {
+  if (
+    next.moveTo &&
+    object.kind === "entity" &&
+    object.profileSlug &&
+    object.status
+  ) {
+    return {
+      kind: "move",
+      entityId: object.id,
+      profileSlug: object.profileSlug,
+      from: object.status,
+      to: next.moveTo,
+    };
+  }
   if (
     next.action === "turn_on" &&
     (object.kind === "automation" || object.kind === "playbook")

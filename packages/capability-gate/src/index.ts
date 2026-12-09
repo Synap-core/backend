@@ -160,7 +160,7 @@ export interface GateCapabilityExecutionInput {
    * The run was asked for by a FRAMED VIEW whose trust the run door resolved
    * server-side (`resolveViewTrust`) and could not prove: a cell nobody vouched
    * for (`generated`, unknown, or its row unreadable). It always files a
-   * proposal (UNTRUSTED_VIEW, frame contract 22: a command bar drawn by a
+   * proposal (UNTRUSTED_VIEW, frame contract 23: a command bar drawn by a
    * renderer cell runs a capability): the person's own session does not lift
    * it, and a declared read does not either (a read can carry pod text out).
    * Set by the door from the host-stamped view identity, never from a request
@@ -516,7 +516,7 @@ async function decideCapabilityExecution(
     return buildProposeDecision(input, POD_FILE_OUTWARD);
   }
 
-  // ── 0.75 UNTRUSTED VIEW FLOOR (frame contract 22) — a run a framed view asks
+  // ── 0.75 UNTRUSTED VIEW FLOOR (frame contract 23) — a run a framed view asks
   //        for, whose cell is not trusted or installed on this pod, ALWAYS
   //        files a proposal. It precedes the read-only short-circuit (a read
   //        that sends a caller-written body outward is an exfiltration

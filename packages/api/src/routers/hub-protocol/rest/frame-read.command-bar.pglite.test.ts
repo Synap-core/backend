@@ -1,5 +1,5 @@
 /**
- * What a COMMAND BAR drawn by a renderer cell reads (frame contract 21):
+ * What a COMMAND BAR drawn by a renderer cell reads (frame contract 22):
  * `entities.recent`, `playbooks.list` with `params`, `commands.list`,
  * `find.things` and `search.records`, driven through the REAL Hub route
  * `POST /frame/read`, the REAL `frameRead` (surface load, lens check, log)
@@ -423,7 +423,7 @@ describe("commands.list: the actions runnable here, read as the viewer", () => {
       parameters: {},
     });
     expect(actions[0]).not.toHaveProperty("enabled");
-    // Frame contract 22: the page it opens on (its skill).
+    // Frame contract 23: the page it opens on (its skill).
     expect(actions[0]!.opens).toEqual({ kind: "skill", id: "s-1" });
     expect(actions[0]).not.toHaveProperty("connection");
   });
@@ -511,7 +511,7 @@ describe("search.records: the index, as the viewer, lean", () => {
   });
 });
 
-describe("ask.answer: one answer from the recall door, as the viewer (frame contract 22)", () => {
+describe("ask.answer: one answer from the recall door, as the viewer (frame contract 23)", () => {
   it("asks as the member, in the host's space, brief, and answers lean", async () => {
     h.askCalls.length = 0;
     const a = await answer(

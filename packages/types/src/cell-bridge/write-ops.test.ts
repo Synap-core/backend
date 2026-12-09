@@ -25,7 +25,7 @@ describe("the write table", () => {
         "create_relation",
         "delete_entity",
         "update_entity",
-        // Frame contract 22: what a command bar runs.
+        // Frame contract 23: what a command bar runs.
         "run_playbook",
         "run_capability",
       ].sort()
@@ -250,7 +250,7 @@ describe("who may write", () => {
   });
 });
 
-describe("the runs (frame contract 22)", () => {
+describe("the runs (frame contract 23)", () => {
   it("a playbook run names the playbook by id and its params; nothing chooses who runs it", () => {
     expect(
       pickBridgeWritePayload("run_playbook", {

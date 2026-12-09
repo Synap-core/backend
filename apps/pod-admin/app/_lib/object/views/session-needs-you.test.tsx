@@ -29,6 +29,7 @@ const {
   proposalElsewhere,
   calls,
   buttons,
+  ownWords,
   seen,
 } = vi.hoisted(() => {
   const SESSION_ID = "6f1c2c1e-0000-4000-8000-000000000001";
@@ -145,6 +146,8 @@ const {
     ),
     calls: [] as Array<[string, unknown]>,
     buttons: [] as Array<{ children?: unknown; onPress?: () => void }>,
+    /** Each "Something else…" drawn, with where it sends the words. */
+    ownWords: [] as Array<{ onSend: (words: string) => void }>,
     /** What the reads return, per test. */
     seen: {
       /** `focusSessions.provideOptions`: null = still loading. */
@@ -186,6 +189,20 @@ vi.mock("react", async (importOriginal) => {
       init === "" && seen.replyDraft !== null
         ? [seen.replyDraft, () => {}]
         : real.useState(init)) as unknown as typeof real.useState,
+  };
+});
+
+// "Something else…" (its own test: own-words.test.tsx), drawn as its door and
+// handing the test where its words go — node cannot open its field.
+vi.mock("../../../(admin)/review/_lib/own-words", async () => {
+  const { createElement } = await import("react");
+  const { en } = await import("../../request/copy");
+  return {
+    OwnWords: (props: { onSend: (words: string) => void }) => {
+      ownWords.push(props);
+      buttons.push({ children: en["ask.other"] });
+      return createElement("button", { type: "button" }, en["ask.other"]);
+    },
   };
 });
 
@@ -354,6 +371,7 @@ afterEach(() => {
 function render(node: ReactElement): string {
   calls.length = 0;
   buttons.length = 0;
+  ownWords.length = 0;
   return renderToStaticMarkup(node);
 }
 
@@ -370,6 +388,9 @@ describe("Needs you — the session's own asks, answered in place", () => {
     expect(seenText).toContain("Needs you");
     expect(seenText).toContain("Which day do we ship?");
     expect(seenText).toContain("The launch post needs a date.");
+    // The why, unlabelled and clamped.
+    expect(html).toContain("data-ask-why-clamped");
+    expect(seenText).not.toContain(ASK_COPY.whyHeading);
     expect(seenText).toMatch(/Ship Monday .*Ship Friday Recommended/);
     expect(seenText.match(/Recommended/g)).toHaveLength(1);
     // Another session's ask, and a proposal (its own section), are not here.
@@ -436,13 +457,66 @@ describe("Needs you — the session's own asks, answered in place", () => {
       /Decide:|Accept:|An agent|waiting on your answer|Question|Answer the agent/
     );
     expect(seenText).toContain("From a proposed decision");
-    expect(seenText).toMatch(/Yes Recommended Marks it accepted/);
-    expect(seenText).toContain("Marks it rejected");
-    expect(seenText.match(/Add a note/g)).toHaveLength(1);
+    // One row: Yes, No and Not now…; what each does under it. The pick is
+    // the solid button, so no chip says it; no note field.
+    const row = html.slice(
+      html.indexOf("data-ask-answer-row"),
+      html.indexOf("Marks it accepted")
+    );
+    expect(row).toMatch(
+      new RegExp(`>Yes<[\\s\\S]*>No<[\\s\\S]*>${ASK_COPY.notNow}…<`)
+    );
+    expect(seenText).toMatch(/Yes Marks it accepted/);
+    expect(seenText).toContain("No Marks it rejected");
+    expect(seenText).not.toContain(ASK_COPY.recommended);
+    expect(seenText).not.toContain(ASK_COPY.addNote);
+    // The person's own words: one quiet door under the row.
+    expect(buttons.some((b) => b.children === REQUEST_EN["ask.other"])).toBe(
+      true
+    );
+    expect(html).not.toContain("<textarea");
     const yes = buttons.find((b) => b.children === "Yes") as
       { color?: string; variant?: string; startContent?: unknown } | undefined;
     expect(yes).toMatchObject({ color: "success", variant: "solid" });
     expect(yes?.startContent).toBeTruthy();
+  });
+
+  it("a confirm's own words go to the AI in the session room; the request stays open", () => {
+    const slot = {
+      sessionId: SESSION_ID,
+      label: "Ship it on Friday?",
+      sessionTitle: "Launch plan",
+      ask: { mode: "confirm", prompt: "Ship it on Friday?" },
+      why: null,
+      claimedDone: false,
+      blockedReason: "decision",
+      owedSince: null,
+      askerName: null,
+      askCause: null,
+    };
+    render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+      />
+    );
+    expect(ownWords).toHaveLength(1);
+    calls.length = 0;
+    ownWords[0]!.onSend("Yes, but only on staging");
+    // The person's message, never an answer and never a refusal.
+    expect(calls).toEqual([
+      [
+        "focusSessions.askAboutSlot",
+        {
+          sessionId: SESSION_ID,
+          expectedLabel: "Ship it on Friday?",
+          askFingerprint: askFingerprint(slot.ask as unknown as Ask),
+          note: "Yes, but only on staging",
+        },
+      ],
+    ]);
   });
 
   it("answering sends the answer door Review uses, with the slot and the ask the reader saw", () => {
@@ -897,7 +971,7 @@ function noOtherApp(seenText: string) {
   expect(seenText).not.toMatch(/Relay|Synap app|Open in app/);
 }
 
-describe("Refuse — on every ask mode, with what refusing does (founder D2)", () => {
+describe("Turning an ask down — on every mode; what it does is said in its sheet", () => {
   const SLOT = {
     count: 1,
     groupKey: null,
@@ -923,7 +997,7 @@ describe("Refuse — on every ask mode, with what refusing does (founder D2)", (
     ["no ask", null],
   ];
   it.each(modes)(
-    "%s: Refuse is offered, and says what it does",
+    "%s: the way out is offered; the card keeps no standing line about it",
     (mode, ask) => {
       const [row] = reviewRows(
         [
@@ -940,28 +1014,34 @@ describe("Refuse — on every ask mode, with what refusing does (founder D2)", (
           onClose={() => {}}
         />
       );
-      // "Refuse…" opens the reasons: the verb from the vocabulary door.
-      expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
-        true
-      );
-      // What refusing does is said once, on its own line, after the verbs.
-      const refusing = html.indexOf("data-review-refusing");
-      expect(refusing).toBeGreaterThanOrEqual(0);
-      expect(count(html, /data-review-refusing/)).toBe(1);
-      expect(text(html.slice(refusing))).toContain(ASK_COPY.refuseConsequence);
+      // "Not now…" wherever the reason sheet opens; "Refuse…" only for a
+      // secret (this table's provide). Beside an answer for confirm,
+      // choose and form.
+      const label = mode === "provide" ? ASK_COPY.refuse : ASK_COPY.notNow;
+      expect(buttons.some((b) => b.children === `${label}…`)).toBe(true);
+      if (["confirm", "choose", "form"].includes(mode)) {
+        // …on the answer's own row.
+        const row = html.slice(html.indexOf("data-ask-answer-row"));
+        expect(row).toContain(`>${ASK_COPY.notNow}…<`);
+      }
+      // What turning it down does is the Refuse sheet's; the card says it
+      // nowhere.
+      expect(html).not.toContain("data-review-refusing");
+      expect(text(html)).not.toContain(ASK_COPY.refuseConsequence);
+      expect(text(html)).not.toContain(REQUEST_EN["ask.refuseConsequence"]);
       // Never the old "Reject" verb.
       expect(text(html)).not.toMatch(/\bReject\b/);
     }
   );
 
-  it("in the story, Refuse is the decision bar's — never inside Now", () => {
+  it("in the story, an act's way out is the decision bar's — never inside Now", () => {
     const [row] = reviewRows(
       [
         {
           ...SLOT,
           id: "owed:story",
-          title: "Ship it on Friday?",
-          ask: { mode: "confirm", prompt: "Ship it on Friday?" },
+          title: "Rotate the key",
+          ask: { mode: "act", steps: ["Rotate the key"] },
         },
       ] as never,
       new Map()
@@ -976,7 +1056,7 @@ describe("Refuse — on every ask mode, with what refusing does (founder D2)", (
         story={{ story: null, read: { status: "off" } }}
       />
     );
-    const refuse = `>${ASK_COPY.refuse}…<`;
+    const refuse = `>${ASK_COPY.notNow}…<`;
     const now = html.indexOf('data-story-node="now"');
     const bar = html.indexOf("data-review-decision");
     expect(now).toBeGreaterThanOrEqual(0);
@@ -986,8 +1066,50 @@ describe("Refuse — on every ask mode, with what refusing does (founder D2)", (
     expect(count(html, new RegExp(refuse))).toBe(1);
     expect(html.indexOf(refuse)).toBeGreaterThan(bar);
     expect(html.slice(now, bar)).not.toContain(refuse);
-    // What refusing does rides the bar too.
-    expect(html.slice(bar)).toContain("data-review-refusing");
+    // What turning it down does is the sheet's, not the bar's.
+    expect(html.slice(bar)).not.toContain("data-review-refusing");
+    expect(text(html)).not.toContain(ASK_COPY.refuseConsequence);
+  });
+
+  it("in the story, a confirm keeps Not now… on its answer row: no bar, no answer takes focus", () => {
+    const [row] = reviewRows(
+      [
+        {
+          ...SLOT,
+          id: "owed:story-confirm",
+          title: "Ship it on Friday?",
+          ask: {
+            mode: "confirm",
+            prompt: "Ship it on Friday?",
+            yes: { recommended: true },
+          },
+        },
+      ] as never,
+      new Map()
+    );
+    if (row?.detail?.kind !== "ask") throw new Error("expected an ask row");
+    const html = render(
+      <AskAnswer
+        slot={row.detail.slot}
+        live={row.detail.slot}
+        onSettled={() => {}}
+        onClose={() => {}}
+        story={{ story: null, read: { status: "off" } }}
+      />
+    );
+    expect(html).not.toContain("data-review-decision");
+    const notNow = new RegExp(`>${ASK_COPY.notNow}…<`);
+    expect(count(html, notNow)).toBe(1);
+    expect(count(html.slice(html.indexOf("data-ask-answer-row")), notNow)).toBe(
+      1
+    );
+    const yes = buttons.find((b) => b.children === "Yes") as
+      { autoFocus?: boolean } | undefined;
+    const no = buttons.find((b) => b.children === "No") as
+      { autoFocus?: boolean } | undefined;
+    // The drawer focuses the question; the answer is the next Tab stop.
+    expect(yes?.autoFocus).toBeFalsy();
+    expect(no?.autoFocus).toBeFalsy();
   });
 });
 
@@ -1192,14 +1314,26 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
 
   it("leads with the recommended option as the one primary action, the others folded", () => {
     const html = draw(RECOMMENDATION);
-    // The lead: a primary button carrying the option's words, its
-    // consequence and the recommended mark under it.
+    // The lead: a primary button carrying the option's words, "Not now…"
+    // on the same row, then its consequence under the row. The filled
+    // button IS the recommendation: no chip says it.
     const lead = buttons.find((b) => b.children === "Apply the safe change") as
       { color?: string; variant?: string } | undefined;
     expect(lead).toMatchObject({ color: "primary" });
     expect(text(html)).toMatch(
-      /Apply the safe change Recommended Nothing stored is touched/
+      new RegExp(
+        `Apply the safe change ${ASK_COPY.notNow}… Nothing stored is touched`
+      )
     );
+    expect(text(html)).not.toContain(ASK_COPY.recommended);
+    const row = html.slice(
+      html.indexOf("data-ask-lead-row"),
+      html.indexOf("Nothing stored is touched")
+    );
+    expect(row).toContain(">Apply the safe change<");
+    expect(row).toContain(`>${ASK_COPY.notNow}…<`);
+    // No Note field: free text waits behind "Something else…".
+    expect(text(html)).not.toContain(ASK_COPY.addNote);
     // No radio list: the choice is not drawn twice.
     expect(text(html)).not.toContain(rt("ask.chooseOne"));
     // The fold: one disclosure, counted, holding every other option and the
@@ -1209,7 +1343,10 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     expect(text(fold)).toContain(ASK_COPY.otherOptions(3));
     expect(text(fold)).toContain("Ask someone else");
     expect(text(fold)).toContain("Apply the bigger change");
-    expect(text(fold)).toContain(rt("ask.ownAnswer"));
+    // The person's own answer is ONE quiet door; its field opens on a tap.
+    expect(text(fold)).toContain(rt("ask.other"));
+    expect(text(fold)).not.toContain(rt("ask.ownAnswer"));
+    expect(fold).not.toContain("<textarea");
     expect(text(fold)).not.toContain("Apply the safe change");
     const other = buttons.find((b) => b.children === "Ask someone else") as
       { variant?: string } | undefined;
@@ -1266,14 +1403,68 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     });
   });
 
-  it("without the field, the radio list is unchanged: no fold, Refuse as before", () => {
+  it("the keyboard meets the lead, Not now, Other options, then More, in that order", () => {
+    const html = draw(RECOMMENDATION);
+    const at = (needle: string) => html.indexOf(needle);
+    const order = [
+      at(">Apply the safe change<"),
+      at(`>${ASK_COPY.notNow}…<`),
+      at("<summary"),
+      at("data-story-depth"),
+    ];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // On a page of several cards, no card takes focus by itself.
+    const lead = buttons.find((b) => b.children === "Apply the safe change") as
+      { autoFocus?: boolean } | undefined;
+    expect(lead?.autoFocus).toBeFalsy();
+  });
+
+  it("no 'Message the AI': the conversation is a door under More about this request", () => {
+    const html = draw(RECOMMENDATION);
+    expect(text(html)).not.toContain("Message the AI");
+    const depth = html.slice(html.indexOf("data-story-depth"));
+    expect(text(depth)).toContain(rt("story.depth"));
+    expect(text(depth)).toContain(rt("ask.openConversation"));
+    expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
+    // The why carries no label.
+    expect(text(html)).not.toContain(ASK_COPY.whyHeading);
+  });
+
+  it("in Review's story: Not now stays on the lead's row, no bar is drawn", () => {
+    const slot = slotFor(RECOMMENDATION);
+    const html = render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+        story={{ story: null, read: { status: "off" } }}
+      />
+    );
+    expect(html).not.toContain("data-review-decision");
+    const row = html.slice(
+      html.indexOf("data-ask-lead-row"),
+      html.indexOf("Nothing stored is touched")
+    );
+    const notNow = new RegExp(`>${ASK_COPY.notNow}…<`);
+    expect(count(row, notNow)).toBe(1);
+    expect(count(html, notNow)).toBe(1);
+    const lead = buttons.find((b) => b.children === "Apply the safe change") as
+      { autoFocus?: boolean } | undefined;
+    expect(lead?.autoFocus).toBeFalsy();
+  });
+
+  it("without the field, the radio list: no fold, no note, Send answer and Not now… on one row", () => {
     const html = draw({ mode: "choose", options: OPTIONS } as unknown as Ask);
     expect(text(html)).toContain(rt("ask.chooseOne"));
     expect(count(html, /<details/)).toBe(0);
-    expect(buttons.some((b) => b.children === "Send answer")).toBe(true);
-    expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
-      true
+    const row = html.slice(html.indexOf("data-ask-answer-row"));
+    expect(row).toMatch(
+      new RegExp(`>Send answer<[\\s\\S]*>${ASK_COPY.notNow}…<`)
     );
+    // No note field rides with the pick.
+    expect(text(html)).not.toContain("Add details");
     // The caution is carried on the list too.
     expect(text(html)).toContain("Needs a sign-in");
   });

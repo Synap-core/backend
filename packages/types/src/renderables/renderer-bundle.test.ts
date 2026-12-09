@@ -592,7 +592,7 @@ describe("a cell's declared inputs (frame contract v9, the proposed input)", () 
   });
 });
 
-describe("the command bar default (contract 21, a host slot)", () => {
+describe("the command bar default (contract 22, a host slot)", () => {
   const withBar = (contentKind: string) => {
     const d = bundle();
     d.cells.push({
