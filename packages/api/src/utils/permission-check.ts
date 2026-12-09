@@ -32,9 +32,6 @@ import {
   proposals,
   eq,
   and,
-  or,
-  isNull,
-  gt,
   desc,
   drizzleSql,
   entities,
@@ -61,6 +58,7 @@ import {
 } from "@synap-core/types/focus-sessions";
 import {
   resolveAgentGovernanceDecision,
+  resolveEffectiveAgentVerdicts,
   resolveGovernanceLane,
   resolveGovernanceRule,
   resolveOriginTrust,
@@ -80,7 +78,6 @@ import {
 import {
   users,
   workspaces,
-  governanceRules,
   channelMembers,
   messages,
   focusSessions,
@@ -104,6 +101,7 @@ import type {
   RequiredLinkCheck,
 } from "@synap-core/types/proposals";
 import type { ExpectedOutput } from "@synap/playbooks";
+import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
   buildObjectActionTitle,
   resolveActionLabel,
@@ -167,12 +165,19 @@ import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
 import {
+  CELL_LIVE_ROLES,
+  cellLiveRuleMessage,
+  makesCellLive,
+} from "../services/cells/cell-live-rule.js";
+import {
   grantWriteDenial,
   type NamedGrantPermission,
 } from "./grant-write-check.js";
 import {
   decideAgentPolicy,
   findMatchingPattern,
+  matchesActionPattern,
+  GATE_WRITE_DOORS,
   requiredPermissionFor,
   isBlockedFilesystemPath,
   getWorkspaceGovernanceMode,
@@ -701,6 +706,11 @@ export type PermissionResult =
        */
       reasonCode?: string;
       /**
+       * A proposal that cannot apply only: its failure class
+       * (`@synap-core/types/failures`), the class its approval would record.
+       */
+      errorClass?: FailureErrorClass;
+      /**
        * F2 CAP REFUSAL ONLY — the open `settings.update` cap-raise request the
        * refusal filed (or found already open) for this agent. The link is
        * ALSO inlined in `reason`, deliberately: every door surfaces the reason
@@ -749,58 +759,50 @@ type EntityPreviousData = {
 // @synap/governance-policy (imported + re-exported above for back-compat).
 
 /**
- * Resolve the effective governance policy for a workspace.
+ * Resolve the effective governance policy for a workspace: what
+ * `synap_governance` and GET /api/hub/workspaces/:id/governance show.
  *
- * Returns the actual whitelist that would be used at runtime, plus metadata
- * about whether it's the default or a workspace override. Used by:
- *   - GET /api/hub/workspaces/:id/governance (client-facing introspection)
- *   - skills (to tell the user what will be auto-approved vs proposed)
- *
- * HONEST DISPLAY (Governance Rules editor wave): `effective.autoApproveFor` is
- * derived from the `governance_rules` STORE — the SAME store enforcement reads
- * at rung 2.8 — NOT from the raw `settings.aiGovernance.autoApproveFor` JSONB.
- * The JSONB was a stale mirror: per-agent / pod / widen-lane rules never showed
- * up in it, so display could disagree with what actually auto-applies. The
- * enforced set is ADDITIVE: DEFAULT_AUTO_APPROVE (rung 8 code floor) ∪ the
- * workspace-authored `verdict:"auto"` action rules (pod ∪ this workspace,
- * `principal_kind = "any"`), minus any action a `verdict:"propose"` action rule
- * pins back to review. CONTRACT PHASE (Governance Convergence): the raw JSONB
- * sub-key is RETIRED as a write target and no longer read here —
- * `effective.settingsAutoApproveFor` is kept in the response shape for
- * back-compat but is now always null. No write path is touched here — this is a
- * read only.
- *
- * AGENT OVERRIDES (2026-08-15): `autoApproveFor` above is the workspace
- * BASELINE — `principal_kind = "any"` rules only. A `principal_kind = "agent"`
- * rule ALSO resolves at rung 2.8 (above rung 8's DEFAULT_AUTO_APPROVE), so an
- * agent-scoped `verdict:"auto"` grant was ENFORCED while being invisible here —
- * that is exactly how a real drift (`profile.create` auto-approving for one
- * agent) went undetectable from inside the product for days. Those rules are now
- * surfaced as `effective.agentOverrides[]` — a SEPARATE, clearly-labelled field,
- * deliberately NOT merged into `autoApproveFor` (merging would misreport a
- * one-agent grant as a workspace-wide one). Same lens (pod ∪ this workspace),
- * same authz floor, same shared predicate as the Rules editor door.
+ * `effective.autoApproveFor` is the list of keys the engine executes in a lens
+ * (`resolveEffectiveAgentVerdicts`), judged over every gate door, the default
+ * list's exact keys and every exact key a rule of the lens names; a
+ * `<subject>.*` glob that covers none of those keys is judged through one
+ * action no rule names. The lens: with `agentUserId`, that agent's (its rules,
+ * flags, space and computer); without, every AI agent with nothing of its own,
+ * whose per-agent rules stay apart in `effective.agentOverrides`. Neither lens
+ * sees the facts in `lens.excludes`; the dry run (`verdict`) does, for one
+ * write. `effective.settingsAutoApproveFor` is always null (the JSONB sub-key
+ * is retired). A read only.
  */
-export async function getEffectiveGovernance(workspaceId: string): Promise<{
+export async function getEffectiveGovernance(
+  workspaceId: string,
+  opts: { agentUserId?: string | null } = {}
+): Promise<{
   workspaceId: string;
   effective: {
+    /** The event keys the engine executes in this lens (see the docblock). */
     autoApproveFor: readonly string[];
     /** RETIRED back-compat field — always null (the JSONB sub-key is no longer read or written). */
     settingsAutoApproveFor: readonly string[] | null;
-    /** Actions a `verdict:"propose"` rule pins back to review (rules-derived). */
+    /** Actions a `verdict:"propose"` rule for every agent pins back to review. */
     alwaysProposeFor: readonly string[];
-    /** True when the displayed `autoApproveFor` is now derived from the rules store. */
+    /** True: `autoApproveFor` is derived from the engine and the rules store. */
     rulesDerived: boolean;
     /**
      * ACTIVE `principal_kind = "agent"` rules in this lens — per-agent grants
-     * that resolve at rung 2.8 and are therefore ENFORCED but are NOT part of
-     * the workspace baseline above. Never merge these into `autoApproveFor`:
-     * each applies to exactly ONE agent. `provenance` distinguishes an earned
+     * that resolve at rung 2.8. Never merge these into `autoApproveFor`: each
+     * applies to exactly ONE agent. `provenance` distinguishes an earned
      * widening (`sourceProposalId` lineage) from a machine-minted backfill.
      */
     agentOverrides: readonly AgentGovernanceOverride[];
+    /** Whose verdicts `autoApproveFor` lists, and what it cannot see. */
+    lens: {
+      /** The agent asked about, or null: every AI agent with nothing of its own. */
+      agentUserId: string | null;
+      excludes: readonly string[];
+    };
     governanceMode: "default" | "agent-owned";
     proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
+    /** Always true: rung 2.5 proposes every destructive action, in every mode. */
     destructiveAlwaysPropose: boolean;
     destructiveActions: readonly string[];
     navigationPermissions: {
@@ -815,13 +817,51 @@ export async function getEffectiveGovernance(workspaceId: string): Promise<{
     autoApproveFor: readonly string[];
   };
 }> {
-  const [ws] = await db
-    .select({ settings: workspaces.settings })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
+  // The probe a covering-nothing glob is judged through: an action of its
+  // subject that no rule names exactly, so only globs and the default list
+  // can match it, as for any real write under that subject.
+  const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
+  const globProbes = new Map<string, string>();
 
-  const settings = ws?.settings as WorkspaceSettings | undefined;
+  const [effective, agentOverrides] = await Promise.all([
+    resolveEffectiveAgentVerdicts({
+      db,
+      workspaceId,
+      agentUserId: opts.agentUserId ?? null,
+      eventKeys: (rules) => {
+        const ruleTargets = rules
+          .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
+          .map((r) => r.targetPattern);
+        const isExactKey = (p: string) =>
+          p.includes(".") && !p.includes("*") && !p.startsWith("@");
+        const keys = new Set<string>([
+          ...Object.keys(GATE_WRITE_DOORS).map((door) =>
+            door.replace("/", ".")
+          ),
+          ...DEFAULT_AUTO_APPROVE.filter(isExactKey),
+          ...ruleTargets.filter(isExactKey),
+        ]);
+        const covered = [...keys];
+        for (const glob of [...DEFAULT_AUTO_APPROVE, ...ruleTargets]) {
+          // Only `<subject>.*` is a glob the gate's matcher honours (`*.*`
+          // and `*` name no subject: `*.*` matches nothing, `*` is ranked as
+          // a catch-all on the keys above).
+          if (
+            /^[^*.]+\.\*$/.test(glob) &&
+            !covered.some((key) => matchesActionPattern(key, [glob]))
+          ) {
+            globProbes.set(probeOf(glob), glob);
+          }
+        }
+        return [...keys, ...globProbes.keys()];
+      },
+    }),
+    // Agent-principal rules — the SEPARATE field, read through the shared
+    // `governance-rule-reads` module (the Rules editor's predicate and lens).
+    listAgentGovernanceOverrides(workspaceId),
+  ]);
+
+  const settings = effective.settings;
   const governanceMode =
     getWorkspaceGovernanceMode(settings) === "agent-owned"
       ? "agent-owned"
@@ -829,101 +869,55 @@ export async function getEffectiveGovernance(workspaceId: string): Promise<{
   const proposalApprovalPolicy =
     settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
 
-  // Rules-store read (same store enforcement uses at rung 2.8). Workspace
-  // BASELINE = principal "any" (agent-scoped rules are per-agent overrides, not
-  // part of the workspace's displayed baseline), action-target, pod ∪ this
-  // workspace, active only.
-  const ruleRows = await db
-    .select({
-      principalKind: governanceRules.principalKind,
-      targetPattern: governanceRules.targetPattern,
-      verdict: governanceRules.verdict,
-    })
-    .from(governanceRules)
-    .where(
-      and(
-        isNull(governanceRules.revokedAt),
-        or(
-          isNull(governanceRules.expiresAt),
-          gt(governanceRules.expiresAt, new Date())
-        ),
-        eq(governanceRules.principalKind, "any"),
-        eq(governanceRules.targetKind, "action"),
-        // A rule naming ONE object (0420) allows that object only: it is
-        // never the space's baseline for the whole action.
-        isNull(governanceRules.targetSubjectId),
-        or(
-          eq(governanceRules.scopeKind, "pod"),
-          and(
-            eq(governanceRules.scopeKind, "workspace"),
-            eq(governanceRules.workspaceId, workspaceId)
-          )
-        )
-      )
-    );
-
-  // Defence-in-depth: the SQL above already floors on `principal_kind = "any"`
-  // — this in-memory re-check is a no-op against a correct query, but it means
-  // a future query change can never let an AGENT-scoped rule leak into the
-  // workspace-wide `autoApproveFor` baseline. An agent grant applies to ONE
-  // agent; reporting it as the workspace baseline would be a lie. Agent rules
-  // are surfaced separately as `effective.agentOverrides` below.
-  const anyPrincipalRows = ruleRows.filter((r) => r.principalKind === "any");
-
-  const autoRulePatterns = anyPrincipalRows
-    .filter((r) => r.verdict === "auto")
-    .map((r) => r.targetPattern);
+  // The rules every agent gets: never an agent- or class-scoped row, never a
+  // rule naming one object (0420).
+  const everyAgentRows = effective.rules.filter(
+    (r) =>
+      r.principalKind === "any" &&
+      r.targetKind === "action" &&
+      !r.targetSubjectId
+  );
   const proposeRulePatterns = new Set(
-    anyPrincipalRows
+    everyAgentRows
       .filter((r) => r.verdict === "propose")
       .map((r) => r.targetPattern)
   );
 
-  // A person's "Never" (`deny`, 0381) on an action is not auto either.
-  const denyRulePatterns = new Set(
-    anyPrincipalRows
-      .filter((r) => r.verdict === "deny")
-      .map((r) => r.targetPattern)
-  );
-
-  // Additive union (rung 8 default ∪ rung 2.8 auto rules), then subtract any
-  // action a propose or deny rule takes back (exact-pattern match).
-  const effectiveAutoApproveFor = Array.from(
-    new Set<string>([...DEFAULT_AUTO_APPROVE, ...autoRulePatterns])
-  ).filter((p) => !proposeRulePatterns.has(p) && !denyRulePatterns.has(p));
-
-  // Agent-principal rules — the SEPARATE field. Read through the shared
-  // `governance-rule-reads` module (same active predicate + same pod ∪
-  // workspace lens the Rules editor uses), so this display can never drift
-  // from the store enforcement reads.
-  const agentOverrides = await listAgentGovernanceOverrides(workspaceId);
-
-  const hasContributingRules = anyPrincipalRows.length > 0;
+  const effectiveAutoApproveFor = [...effective.verdicts]
+    .filter(([, verdict]) => verdict === "auto")
+    .map(([key]) => globProbes.get(key) ?? key)
+    .sort();
 
   return {
     workspaceId,
     effective: {
       autoApproveFor: effectiveAutoApproveFor,
-      // CONTRACT PHASE (Governance Convergence): the raw
-      // `settings.aiGovernance.autoApproveFor` JSONB sub-key is RETIRED as a
-      // write target and no longer read here — the meaningful, enforced set is
-      // `effective.autoApproveFor` above (rules-derived). This back-compat field
-      // is kept in the response SHAPE but always null (its only consumer,
-      // WorkspaceIntelligenceTabs, is migrated to the rules door).
       settingsAutoApproveFor: null,
       alwaysProposeFor: Array.from(proposeRulePatterns),
       rulesDerived: true,
       agentOverrides,
+      lens: {
+        agentUserId: effective.agentUserId,
+        excludes: [
+          "the daily write ceiling",
+          "a rule narrowed to one kind or one object",
+          "an untrusted channel",
+          "a write the door forces to review (scope, criteria, a possible duplicate, a lifecycle move)",
+        ],
+      },
       governanceMode,
       proposalApprovalPolicy,
-      destructiveAlwaysPropose: governanceMode === "agent-owned",
+      // Rung 2.5 proposes every destructive action in every mode; its only
+      // opt-out (`allowDestructiveAutoApprove`) is set by no caller
+      // (`allow-destructive-never-set.tripwire.test.ts`).
+      destructiveAlwaysPropose: true,
       destructiveActions: DESTRUCTIVE_ACTIONS,
       navigationPermissions: settings?.aiGovernance?.navigationPermissions ?? {
         autoApprove: false,
         allowedResourceTypes: ["entity", "view", "doc", "cell", "channel"],
       },
     },
-    source: hasContributingRules ? "rules" : "default",
+    source: everyAgentRows.length > 0 ? "rules" : "default",
     defaults: {
       autoApproveFor: DEFAULT_AUTO_APPROVE,
     },
@@ -1189,6 +1183,16 @@ export interface PermissionCheckBaseOpts {
    */
   forcePropose?: boolean;
   /**
+   * The reason the ONE resolver gave a MEMBER of this batch, when the caller
+   * forces the batch because that member proposes (`capture.execute`, from
+   * `captureGraphMemberVerdict`). With `forcePropose`, rung 2.1 names it
+   * instead of SCOPE_IDENTITY_CHANGE, so the text capture door files a graph
+   * with the same why the graph door (`submitCaptureGraph`) stores. Words only.
+   * Also a single door's own reason for its force (`updateFocusSession`:
+   * `WITHDRAWS_PERSONS_ASK`).
+   */
+  forcedForMemberReason?: string | null;
+  /**
    * The POD files this proposal on its own, not the person it is filed for
    * (code-core F3, 2026-10-24): a `system:<producer>` author stamped as the
    * row's `createdBy` — the machine marker the codebase already reads
@@ -1215,6 +1219,13 @@ export interface PermissionCheckBaseOpts {
    */
   heldAsDraft?: boolean;
   /**
+   * With `heldAsDraft`: `runPlaybook` holds the whole run (not a one-shot
+   * `generate` run, which makes its model call at once), so the agent's
+   * "writes need approval" switch yields to the draft too. Set ONLY by
+   * `playbooks.run`.
+   */
+  heldBeforeAnyEffect?: boolean;
+  /**
    * The ONE object this write acts on and its version (0420), for a rule that
    * names it: `playbooks.run` passes the playbook and `playbooks.version`.
    * Only a rule naming this subject at this version matches it, and then the
@@ -1230,12 +1241,15 @@ export interface PermissionCheckBaseOpts {
    */
   possibleDuplicate?: boolean;
   /**
-   * The session update's door PROVED the session is the acting agent's OWN
-   * (plan d679e92c C6, founder 2026-10-31): an agent session the agent is on
-   * and no person ever wrote on (`isAgentsOwnSession`, update-session.ts).
-   * Its criteria change then applies directly — with a revertible line in the
-   * room — instead of being floored to a `CRITERIA_CHANGE` proposal. Set ONLY
-   * by `updateFocusSession`; every other floor and rule still decides.
+   * The session update's door PROVED this criteria change is the acting
+   * agent's OWN to make (`isOwnSessionCriteriaChange`, update-session.ts): an
+   * undoable change on a session the agent started that adds no capability
+   * check and edits or drops no criterion its playbook gave or a person may
+   * own. It then applies directly — with a revertible line in the room —
+   * instead of being floored to a `CRITERIA_CHANGE` proposal. Set ONLY by the
+   * two session update doors (`updateFocusSession`, Hub
+   * `PATCH /focus-sessions/:id`), from that one predicate; every other floor
+   * and rule still decides.
    */
   ownSessionCriteria?: boolean;
   /**
@@ -1265,6 +1279,8 @@ export interface PermissionCheckBaseOpts {
     humanOnly: boolean;
     outOfTerminal?: boolean;
     atSessionBirth?: boolean;
+    /** Born in this status (`initialStatusFloor`): `BORN_FINAL`, not `LIFECYCLE_TERMINAL`. */
+    born?: boolean;
   };
   /**
    * An AGENT's write its key's grant does not permit is filed as a PENDING
@@ -1285,6 +1301,15 @@ export interface PermissionCheckBaseOpts {
    * the key from approving its own request holds for agent credentials only.
    */
   proposeBeyondGrant?: boolean;
+  /**
+   * The PERSON asks for a review of their own write: it is filed as a
+   * pending proposal even when their role could apply it, after the grant and
+   * RBAC rungs (a person who may not write at all is still refused). Not a
+   * force: the person chose it. Ignored for an agent (it proposes anyway).
+   * Set ONLY by `cells.versions.sendForReview` (a draft cell version sent for
+   * review by its author, founder 7 Dec 2026).
+   */
+  personRequestsReview?: boolean;
   /**
    * Lifecycle complete escape for focus sessions (pack mode).
    *
@@ -1461,6 +1486,7 @@ interface AnonymousPolicyFacts {
         humanOnly: boolean;
         outOfTerminal?: boolean;
         atSessionBirth?: boolean;
+        born?: boolean;
       }
     | undefined;
   /** rung 2.07 — 4d's pod-admin schema-change floor, resolved on the human principal. */
@@ -1539,9 +1565,6 @@ type ExhaustiveAgentPolicyInput = AgentPolicyInput &
  *   2.8  GOVERNANCE_RULES  — FIRES (previously hand-mirrored here).
  *   3    OWNED WORKSPACE   — NO-OP. Ownership means `workspace.linkedAgentId ===
  *                            agentUserId`; with no agent that can never be true.
- *   4    explicit autoApproveFor — NO-OP by design (`undefined`), so rung 8
- *                            falls back to DEFAULT_AUTO_APPROVE — byte-identical
- *                            to what this path did by hand.
  *   5    writesRequireProposal — NO-OP, **and it has no reachable source**. The
  *                            flag lives ONLY on `users.agentMetadata`
  *                            (schema/users.ts:25); there is no workspace-level
@@ -1553,8 +1576,6 @@ type ExhaustiveAgentPolicyInput = AgentPolicyInput &
  *                            rung 2.8, which DOES now fire correctly (before
  *                            this change the deprecated `aiAutoApprove` toggle
  *                            could silently override it).
- *   6    agent-owned mode + destructive — NO-OP; destructive already returned at
- *                            2.5, so the rung is unreachable regardless.
  *   7    PER-CHANNEL GRANT — NO-OP. `channelCapabilities: undefined`. A grant is
  *                            a per-teammate row keyed on a channel MEMBER; an
  *                            unattributed key is not a member of anything.
@@ -1585,9 +1606,7 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     agentCapabilities: undefined, // rung 1
     subjectKind: undefined, // rung 1 — read only alongside agentCapabilities
     isAgentOwnedWorkspace: undefined, // rung 3
-    autoApproveFor: undefined, // rung 4 → rung 8 uses DEFAULT_AUTO_APPROVE
     writesRequireProposal: undefined, // rung 5 — no reachable source
-    governanceMode: undefined, // rung 6
     channelCapabilities: undefined, // rungs 2.7-tighten + 7
     capabilityGovernance: undefined, // rung 2.7
     capabilityExecMode: undefined, // rung 2.7
@@ -1600,12 +1619,18 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // B6: only an attributed agent's run is held as the person's draft
     // (`runPlaybook` holds on `agentUserId`); an unattributed write never is.
     heldAsDraft: undefined,
+    heldBeforeAnyEffect: undefined,
     // The pod's floor switches yield 2.08 / 2.09 for an ATTRIBUTED agent
     // only: an unattributed write keeps both floors.
     floorsYield: undefined,
     // The host step's second pass judges an agent AS its computer; an
     // unattributed key has no agent and runs on no computer.
     hostPass: undefined,
+    // A batch member's reason comes from the AGENT's member verdict
+    // (`capture.execute` asks it only for an attributed agent).
+    forcedForMemberReason: undefined,
+    // The confused-deputy guard is the automation door's (`@synap/jobs`).
+    setOffAutomation: undefined,
   };
   return input;
 }
@@ -1765,8 +1790,16 @@ async function evaluatePermission(
     }
   }
 
-  // 2. Determine required permission (canonical map in @synap/governance-policy)
-  const requiredPermission = requiredPermissionFor(action);
+  // 2. Determine required permission (canonical map in @synap/governance-policy).
+  // One exception: a PERSON makes a cell version live only as an owner or
+  // admin of its space (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`),
+  // so `cell/define` asks `manage` of a person. An editor then lands on the
+  // "member with an insufficient role" branch below and PROPOSES. An agent
+  // keeps `write`: it always proposes a cell (rung 2.09), and its approval is
+  // owner/admin only (`review-authority.ts`).
+  const cellLiveWrite = makesCellLive(subjectType, action);
+  const requiredPermission =
+    cellLiveWrite && !agentUserId ? "manage" : requiredPermissionFor(action);
 
   // 3-4. Check workspace permission with the person's role: an agent is
   // never a member, it acts through its person's membership.
@@ -1863,8 +1896,11 @@ async function evaluatePermission(
           const policy =
             settings?.aiGovernance?.proposalApprovalPolicy ??
             "owner_and_admins";
-          const reviewerRoles =
-            policy === "any_editor"
+          // A cell version is approved by an owner or admin whatever the
+          // space's policy (the review ladder's cell rung).
+          const reviewerRoles: string[] = cellLiveWrite
+            ? [...CELL_LIVE_ROLES]
+            : policy === "any_editor"
               ? ["owner", "admin", "editor"]
               : ["owner", "admin"];
           const reviewerRows = await db
@@ -1912,8 +1948,70 @@ async function evaluatePermission(
           },
           "Permission denied"
         );
+        // A member refused a cell write reads who can and the route open to
+        // them; a non-member keeps the membership reason.
+        if (cellLiveWrite && result.role && !isMembershipMiss) {
+          return { denied: true, reason: cellLiveRuleMessage("space") };
+        }
         return { denied: true, reason: result.reason || "Permission denied" };
       }
+    }
+
+    // 3b. A PERSON asked for a review of their own write
+    // (`personRequestsReview`): filed as a pending proposal, after the grant
+    // and RBAC rungs above, whatever their role could apply.
+    if (opts.personRequestsReview === true && !agentUserId) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        proposedByUserId: userId,
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason:
+          "Sent for review by its author: it applies once a reviewer approves it.",
+      });
+    }
+
+    // 3c. A TEMPLATE install by someone who is not a pod admin (founder,
+    // 8 Dec 2026: "It is a request: a pod admin approves it"; finding
+    // e5d12f7d): a template reaches the whole pod whatever space it names, so
+    // it is filed as a pending proposal, after the grant and RBAC rungs above
+    // and before any rung that could auto-approve it. The person is the one
+    // asked about, also behind an agent: an agent's template install is
+    // otherwise held only by a floor a pod switch can lift (rung 2.09), and a
+    // rule could then apply it. The install rung of the review ladder lets
+    // only a pod admin decide it (`proposalInstallsPackage`). The rule is
+    // `services/capabilities/install-scope.ts`'s. A pod admin, and their
+    // agents, go on through the ladder as before.
+    const templateRule =
+      subjectType === "workspace"
+        ? await import("../services/capabilities/install-scope.js")
+        : null;
+    if (
+      templateRule &&
+      templateRule.workspaceWriteAppliesTemplate(action, data) &&
+      !(await templateRule.mayInstallTemplate(userId))
+    ) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        ...(agentUserId ? {} : { proposedByUserId: userId }),
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason: templateRule.TEMPLATE_INSTALL_REQUEST_REASON,
+      });
     }
 
     // 4a. Beyond the key's grant, on a door that asks for it (rung 0,
@@ -2246,6 +2344,9 @@ async function evaluatePermission(
               : null,
         subjectUoValidated,
         forcePropose: effectiveForcePropose,
+        ...(opts.forcedForMemberReason
+          ? { forcedForMemberReason: opts.forcedForMemberReason }
+          : {}),
         criteriaChange: isAgentCriteriaChange,
         possibleDuplicate: isAgentPossibleDuplicate,
         lifecycleMove: opts.lifecycleMove,
@@ -2253,6 +2354,7 @@ async function evaluatePermission(
         // forcePropose above wins at 2.1); the proof only reaches the store.
         ownWorkOrganise: opts.ownWorkOrganise,
         heldAsDraft: opts.heldAsDraft,
+        heldBeforeAnyEffect: opts.heldBeforeAnyEffect,
         ...(opts.ruleSubject ? { ruleSubject: opts.ruleSubject } : {}),
         podAdminSchemaChange,
         agentHtmlPage,
@@ -2267,6 +2369,27 @@ async function evaluatePermission(
       });
 
       if (gov.decision === "deny") {
+        // Refused by the agent's own LIMIT (rung 1): recorded like a key's
+        // grant refusal, so it files the key's ONE request and its owner sees
+        // it, and its Allow widens the limit too (ticket 3b7d2b, runs that
+        // could not run 21c5b6 / 2d35c3). Best-effort, never awaited.
+        if (gov.missingPermission) {
+          const missingPermission = gov.missingPermission;
+          // An app's key: recorded, no request (an app's access is changed
+          // on its page), as at the grant rung.
+          const app = !!getRequestGrant()?.clientId;
+          void import("../services/access-requests/refusals.js")
+            .then(({ noteAccessRefusal }) =>
+              noteAccessRefusal({
+                // The calling key, read inside (`getRequestApiKeyId`).
+                keyId: undefined,
+                permissions: [missingPermission],
+                door: "write",
+                app,
+              })
+            )
+            .catch(() => null);
+        }
         return {
           denied: true,
           reason: gov.reason,
@@ -3539,6 +3662,12 @@ export function buildProposalSummary(
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
+    // The other half of the roster (`gateAgentRemoval`): taking one agent off.
+    if (typeof data.removeAgentId === "string") {
+      return name
+        ? `Take ${agent} off ${noun} "${name}"`
+        : `Take ${agent} off a ${noun}`;
+    }
     return name
       ? `Hand ${noun} "${name}" to ${agent}`
       : `Hand a ${noun} to ${agent}`;
@@ -4917,6 +5046,7 @@ async function createProposal(args: {
       denied: true,
       reason: cannotApply.message,
       reasonCode: cannotApply.reasonCode,
+      ...(cannotApply.errorClass ? { errorClass: cannotApply.errorClass } : {}),
     };
   }
   const { proposal, pendingInput, deduped, superseded } = await db.transaction(

@@ -106,10 +106,6 @@ beforeAll(async () => {
     profileKind: "kind",
     applicableKinds: [],
   } as never);
-  vi.spyOn(
-    PropertyIndexService.prototype,
-    "indexEntityProperties"
-  ).mockResolvedValue(undefined as never);
   vi.spyOn(PropertyIndexService.prototype, "reindexEntity").mockResolvedValue(
     undefined as never
   );

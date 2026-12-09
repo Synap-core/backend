@@ -26,7 +26,10 @@ import {
   revokeGuideline,
   nonWidenableFloorAtPod,
   writePodNumberSetting,
+  writePodChoiceSetting,
+  isPodChoiceSettingKey,
   type PodNumberSettingKey,
+  type PodChoiceSettingKey,
   type GovernanceCeilingAxis,
   type ConfigScopeKind,
 } from "@synap/database";
@@ -65,8 +68,14 @@ export interface SettingsUpdateProposalData {
   capabilityId?: string | null;
   text?: string;
   posture?: "auto" | "propose";
-  /** A pod number the governance reads (`POD_NUMBER_SETTINGS`), versioned. */
-  podSetting?: { key: PodNumberSettingKey; value: number };
+  /**
+   * A pod setting the governance reads, versioned: a number
+   * (`POD_NUMBER_SETTINGS`) or one of a choice's options
+   * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
+   */
+  podSetting?:
+    | { key: PodNumberSettingKey; value: number }
+    | { key: PodChoiceSettingKey; value: string };
   // revoke: the id of the row to soft-delete.
   targetId?: string;
   // DISPLAY-ONLY evidence, written by `recommend-raise-proposal-cap.ts` and read
@@ -81,6 +90,22 @@ export interface SettingsUpdateProposalData {
   // (`services/proposals/next-rung.ts`) when the caller may not grant the rule
   // themselves: the card the next rung was asked for from. Never read here.
   nextRungFromProposalId?: string;
+  // AUDIT lineage, written by the cleanup pack's `widen_auto_approve` item
+  // (`services/pod-hygiene/actions/widen-auto-approve.ts`): the rule this
+  // request writes on approval names it as `sourceProposalId`, so the rule
+  // reads back to the pack item, and the agent, that asked for it. Never
+  // read here.
+  fromCleanupPack?: CleanupPackRuleLineage;
+}
+
+/** Which cleanup pack item asked for a rule (`SettingsUpdateProposalData.fromCleanupPack`). */
+export interface CleanupPackRuleLineage {
+  packId: string;
+  itemRef: string;
+  /** `analysis` = an agent's analysis found it; `scan` = the hygiene cron. */
+  origin: "scan" | "analysis";
+  /** The agent that filed the pack, when one did. */
+  filedByAgentUserId: string | null;
 }
 
 /** The store-specific fields, sans the `store`/`op` discriminator. */
@@ -265,13 +290,22 @@ export async function applyGovConfigChange(
       ids = revoked ? [revoked.id] : [];
       rows = revoked ? 1 : 0;
     } else if (spec.podSetting) {
+      const source = sourceProposalId ? `proposal:${sourceProposalId}` : "user";
+      const setting = spec.podSetting;
       try {
-        const written = await writePodNumberSetting(db, {
-          key: spec.podSetting.key,
-          value: spec.podSetting.value,
-          createdBy,
-          source: sourceProposalId ? `proposal:${sourceProposalId}` : "user",
-        });
+        const written = isPodChoiceSettingKey(setting.key)
+          ? await writePodChoiceSetting(db, {
+              key: setting.key,
+              value: String(setting.value),
+              createdBy,
+              source,
+            })
+          : await writePodNumberSetting(db, {
+              key: setting.key,
+              value: Number(setting.value),
+              createdBy,
+              source,
+            });
         ids = [written.id];
         rows = 1;
       } catch (err) {

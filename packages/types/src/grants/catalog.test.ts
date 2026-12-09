@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   GRANT_SUBJECT_CATALOG,
+  GRANT_SUBJECTS_NOT_OFFERED,
   grantPlainAction,
   grantSubjectLabel,
   grantSubjectNoun,
@@ -187,5 +188,66 @@ describe("what a person gives a machine or an agent (Agents and tools)", () => {
       "tool.read",
       "facet.read",
     ]);
+  });
+});
+
+// Founder, 3 Dec 2026: "the UI don't show me all those permissions". A Synap
+// AI chat turn was refused these reads, and the grant editors had no checkbox
+// for `track.read`. The api tripwire `grant-catalog-coverage` pins the whole
+// set to the access layer's read subjects; this pins the words.
+describe("every family a person's AI reads has a checkbox (3 Dec 2026)", () => {
+  const REFUSED = [
+    "project",
+    "session",
+    "track",
+    "proposal",
+    "document",
+    "relation",
+    "preference",
+  ];
+
+  it("offers read on each family a Synap AI turn was refused", () => {
+    for (const subject of REFUSED)
+      expect(grantSubjectSpec(subject)?.actions, subject).toContain("read");
+  });
+
+  it("names a goal Goals, and offers what its doors check", () => {
+    expect(grantSubjectLabel("track")).toBe("Goals");
+    expect(grantSubjectSpec("track")?.actions).toEqual([
+      "read",
+      "create",
+      "update",
+    ]);
+  });
+
+  it("gives every row its own words: no two subjects read the same", () => {
+    const labels = GRANT_SUBJECT_CATALOG.map((s) =>
+      grantSubjectLabel(s.subject)
+    );
+    const twins = labels.filter((l, i) => labels.indexOf(l) !== i);
+    expect(twins).toEqual([]);
+    for (const s of GRANT_SUBJECT_CATALOG) {
+      const label = grantSubjectLabel(s.subject);
+      expect(label, s.subject).not.toMatch(/[_.]/);
+      expect(label, s.subject).toMatch(/^[A-Z]/);
+    }
+  });
+
+  it("never offers a credential, and names why each unoffered family is not", () => {
+    for (const subject of Object.keys(GRANT_SUBJECTS_NOT_OFFERED)) {
+      expect(grantSubjectSpec(subject), subject).toBeUndefined();
+      expect(GRANT_SUBJECTS_NOT_OFFERED[subject]!.length).toBeGreaterThan(10);
+    }
+    expect(Object.keys(GRANT_SUBJECTS_NOT_OFFERED)).toEqual(
+      expect.arrayContaining(["vault", "api_key"])
+    );
+  });
+
+  it("offers a new family read only, so nothing writes until a door checks it", () => {
+    const writes = GRANT_SUBJECT_CATALOG.slice(
+      GRANT_SUBJECT_CATALOG.findIndex((s) => s.subject === "track") + 1
+    );
+    expect(writes.length).toBeGreaterThan(10);
+    for (const s of writes) expect(s.actions, s.subject).toEqual(["read"]);
   });
 });

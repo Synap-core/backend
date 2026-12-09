@@ -6,11 +6,15 @@
 import { describe, expect, it } from "vitest";
 import {
   ATTACHED_LOOKS_KEY,
+  ENGINE_OBJECT_KINDS,
+  HOME_OWNER_KINDS,
   PREFER_LOCAL_FALLBACK_OVER_SYSTEM_DEFAULT,
   RENDERER_RESOLUTION_CASES,
   pickEffectiveRenderer,
   readAttachedLooks,
   readBoundViewCellKey,
+  viewBindingRender,
+  viewConfigWithCellBinding,
   rendererResolutionCaseArgs,
   resolveEntityRendererOverride,
   resolveObjectRenderer,
@@ -22,31 +26,53 @@ describe("RENDERER_RESOLUTION_CASES", () => {
   it("covers every slot and every way a renderer is chosen", () => {
     const subjects = new Set(
       RENDERER_RESOLUTION_CASES.map((c) =>
-        c.input.subject.kind === "view" ? "view" : c.input.subject.slot
+        c.input.subject.kind === "entity"
+          ? c.input.subject.slot
+          : c.input.subject.kind
       )
     );
     expect([...subjects].sort()).toEqual([
+      "document",
+      "engine",
       "entity-card",
       "entity-detail",
+      "home",
       "view",
     ]);
     const vias = new Set(
       RENDERER_RESOLUTION_CASES.map((c) =>
-        c.expected.kind === "cell" ? c.expected.via : c.expected.kind
+        c.expected.kind === "cell" || c.expected.kind === "surface"
+          ? `${c.expected.kind}:${c.expected.via}`
+          : c.expected.kind
       )
     );
     expect([...vias].sort()).toEqual(
       [
-        "attached-surface",
-        "binding",
+        "cell:attached-surface",
+        "cell:binding",
         "builtin",
-        "entity-override",
-        "host-fallback",
+        "cell:entity-override",
+        "cell:host-fallback",
         "none",
-        "system-default",
-        "view-binding",
+        "cell:system-default",
+        "cell:view-binding",
+        "surface:attached-surface",
+        "surface:binding",
       ].sort()
     );
+    // Every engine kind and both home owners have a row of their own.
+    const engineKinds = new Set(
+      RENDERER_RESOLUTION_CASES.flatMap((c) =>
+        c.input.subject.kind === "engine" ? [c.input.subject.objectKind] : []
+      )
+    );
+    expect([...engineKinds].sort()).toEqual([...ENGINE_OBJECT_KINDS].sort());
+    const homeOwners = new Set(
+      RENDERER_RESOLUTION_CASES.flatMap((c) =>
+        c.input.subject.kind === "home" ? [c.input.subject.of] : []
+      )
+    );
+    expect([...homeOwners].sort()).toEqual([...HOME_OWNER_KINDS].sort());
     expect(RENDERER_RESOLUTION_CASES.some((c) => c.expected.readFailed)).toBe(
       true
     );
@@ -341,5 +367,22 @@ describe("the object's own look (attached surfaces, decision D2)", () => {
       },
     });
     expect(looks).toEqual({ "entity-detail": null, "entity-card": null });
+  });
+});
+
+describe("a view's binding: where it is kept, read as both hosts write it", () => {
+  const KEY = "cell:mine:sprint-board";
+  it("the flat field the desktop writes wins; else the nested one", () => {
+    const flat = { rendererRef: { kind: "cell", cellKey: KEY } };
+    expect(viewBindingRender(flat)).toBe(flat);
+    const nested = { render: { rendererRef: { kind: "cell", cellKey: "x" } } };
+    expect(viewBindingRender(nested)).toBe(nested.render);
+    expect(viewBindingRender(undefined)).toBeUndefined();
+    expect(viewBindingRender(["not", "a", "config"])).toBeUndefined();
+  });
+  it("a written cell binding is read back as that cell, the rest kept", () => {
+    const written = viewConfigWithCellBinding({ groupBy: "stage" }, KEY);
+    expect(written.groupBy).toBe("stage");
+    expect(readBoundViewCellKey(viewBindingRender(written))).toBe(KEY);
   });
 });

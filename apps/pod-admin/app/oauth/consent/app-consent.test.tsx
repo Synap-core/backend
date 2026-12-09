@@ -191,8 +191,10 @@ describe("first connect (design A)", () => {
     expect(out).toMatch(/See<\/span> records \(3 kinds\)/);
     expect(out).not.toContain("Customize");
     // One set for both counts: what it reaches under "In" (re-check #1).
+    // Synap Chat declares no template, so goals have no declared space to
+    // stay in under All spaces: still left out, and said with the reason.
     expect(out).toContain(
-      "Not included with every space: goals. Pick spaces to include them."
+      "Not included with every space: goals. The app named none of your spaces for them; pick spaces to include them."
     );
     expect(out).toContain("Decide for you: off (it asked)");
     expect(out).not.toContain("Everywhere in your pod</p>");
@@ -382,6 +384,24 @@ describe("the sheets' choices", () => {
     expect(pick).toContain("All projects");
     expect(pick).toContain("Only the projects I pick");
     expect(pick).toContain("No projects");
+  });
+
+  it("In, All spaces: a read with no pod-wide form stays in the app's declared space, and the sheet says where", () => {
+    // Content OS is made from the app's template (the contract's
+    // `places.read.declaredSpaceIds`).
+    const offer = { ...offerOf(CHAT), declaredReadSpaces: ["w-content"] };
+    const rows = canRows(offer, "person");
+    const all = html(
+      <InChoices
+        draft={firstDraft(offer)}
+        offer={offer}
+        rows={rows}
+        onChange={() => {}}
+      />
+    );
+    expect(all).toContain("Across all your spaces: ");
+    expect(all).toContain("Only in Content OS: goals.");
+    expect(all).not.toContain("With all spaces it still cannot see goals");
   });
 
   it("In, person has no projects: All (none yet, includes later) and No projects; never a disabled pick", () => {

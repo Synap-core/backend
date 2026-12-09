@@ -81,7 +81,10 @@ import { stampUnblocked } from "./block-output.js";
 import { acceptDraftOnEngagement } from "./accept-on-engagement.js";
 import { sendWaitHoldCheck } from "../lifecycle/wait-hold-check.js";
 import { ORCHESTRATOR_APPROVAL_SLOT } from "@synap/jobs/utils/orchestrator-hold.js";
-import { paramValueFromAnswer } from "./param-slots.js";
+import {
+  paramValueFromAnswer,
+  retireSuppliedParamSlots,
+} from "./param-slots.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
@@ -347,7 +350,7 @@ export async function answerExpectedOutput(
           : {}),
       };
       const handBack = params.handBack !== false;
-      const next = stampAnswered(current, chosen.index, answer, handBack);
+      const answered = stampAnswered(current, chosen.index, answer, handBack);
       // A PARAM slot's answer IS the param's value: it lands in the run's
       // params (`RUN_PARAMS_METADATA_KEY`) in the same write, under the same
       // lock, so the answer and the value can never disagree. A value that
@@ -356,6 +359,14 @@ export async function answerExpectedOutput(
       // recorded as the answer and writes no param.
       // (`paramValueFromAnswer` reads a refusal as no value at all.)
       const param = paramValueFromAnswer(before, params.value, text);
+      // Another slot still asking for the SAME param (a goal's and a
+      // playbook's question on one value) is moot now: retired, in this write
+      // (decision a93a7086 Q4). The answered slot carries its answer and is
+      // never touched.
+      const next =
+        (param.status === "value"
+          ? retireSuppliedParamSlots(answered, [param.name], now)
+          : null) ?? answered;
       const metadata =
         param.status === "value"
           ? withRunParam(locked.metadata, param.name, param.value)
@@ -471,7 +482,8 @@ export async function answerExpectedOutput(
       if (planDeclined) result.planDeclined = planDeclined;
     }
     // Every answered confirm/choose IS a decision — filed (or, for a slot
-    // opened for one, updated) as the person's own act. After commit, never
+    // opened for one, updated) as the person's own act; a relayed one is
+    // proposed for them to confirm (founder, 4 Dec 2026). After commit, never
     // inside it: a failed filing must not lose the answer, and it is
     // returned as `failed`, never swallowed (`file-answer-decision.ts`).
     // A refusal decides nothing: no decision is filed or updated (a decision

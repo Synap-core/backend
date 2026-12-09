@@ -39,7 +39,8 @@ permissions:
 #                  and builds the image. Since 2026-10-29 its work runs in four
 #                  parallel "Release gate: <part>" jobs and the job named
 #                  "Release gate" judges them (see the release-gate block below).
-#   full-suite   — the test suites, the floor, the tripwires, the audit.
+#   full-suite   — the test suites, the floor, the tripwires, the audit (of
+#                  what the change adds: scripts/ci/security-audit.mjs).
 # Since 2026-10-29 ("One trunk, three CI tiers") a release needs BOTH, and API
 # e2e and Reference docs too: docker-publish.yml's ci-gate takes only a commit
 # whose post-merge run (event push) had all 5 required checks `success`
@@ -62,18 +63,19 @@ permissions:
 # API surface changed (scripts/ci/affected.mjs). Push to main and release
 # branches always run everything; a pod updates only to a main commit whose
 # post-merge run was all green (docker-publish.yml, ci-gate). A merge queue
-# entry runs the Release gate and EVERY TRIPWIRE on the combined tree, and
-# takes the rest of the Full suite + API e2e from its PR's own run when both
-# concluded `success` there (founder 2026-10-28, "light queue run", #428;
-# every tripwire since 2026-11-12, plan b5820982 §1: two PRs green alone broke
-# main together on a tripwire four times). A tripwire also red on main's
-# latest finished push run does not fail the entry (scripts/ci-changes.mjs
-# "RED AT BASE"). Otherwise it runs the tier of what it changes on top of
-# the main it lands on, on the combined tree. Every required check RUNS on a PR or
+# entry runs the Release gate and the WHOLE FULL SUITE on the combined tree,
+# in up to 12 cost-sized shards, and takes API e2e from its PR's own run when
+# that run's Full suite and API e2e both concluded `success` (founder
+# 2026-12-02, option A: #1466 and #1460, each green alone, broke main
+# together on a normal test; scripts/ci-changes.mjs "THE MERGE QUEUE"). It
+# replaces the light queue run (#428) and its every-tripwire run (plan
+# b5820982 §1). A file also red on main's latest finished push run does not
+# fail the entry (scripts/ci-changes.mjs "RED AT BASE"). Every required check RUNS on a PR or
 # a queue entry: one whose work is not needed passes through a "Not affected"
 # step that names why, never through a skip. An entry whose TREE is the tree
-# its PR's run tested, with all 5 required checks `success` on that run,
-# re-runs nothing (`reuse`, scripts/ci-changes.mjs "SAME TREE"). FAIL-SAFE:
+# its PR's run tested, with all 5 required checks `success` on that run and
+# the FULL tier run there (`Tested scope`), re-runs nothing (`reuse`,
+# scripts/ci-changes.mjs "SAME TREE"). FAIL-SAFE:
 # every job also runs when `changes` itself fails (`needs.changes.result !=
 # 'success'`), and a job skipped by its `if:` reports success to the required
 # check, so a skip must only ever come from a positive decision.
@@ -120,6 +122,7 @@ jobs:
       negctl_tests: ${{ steps.decide.outputs.negctl_tests }}
       hold: ${{ steps.decide.outputs.hold }}
       dependents: ${{ steps.decide.outputs.dependents }}
+      cp_parity: ${{ steps.decide.outputs.cp_parity }}
       reuse: ${{ steps.decide.outputs.reuse }}
     steps:
       # The commit this run tests (for a pull request, GitHub's test merge),
@@ -152,8 +155,14 @@ jobs:
           SELECTION_OUT: ${{ runner.temp }}/selection/selection.json
         run: node scripts/ci-changes.mjs
 
-      # A PR's selected or full tier, or a light queue entry's tripwires (with
-      # the files red on main, `redAtBase`): the plan the shards and the judge read
+      # The tier this run's Full suite runs, in a step NAME beside "Tested
+      # commit": a merge-queue entry reuses only a run of the FULL tier
+      # (scripts/ci-changes.mjs, "SAME TREE"; TESTED_SCOPE_STEP).
+      - name: Tested scope ${{ steps.decide.outputs.scope }}
+        run: echo "this run's Full suite tier is ${{ steps.decide.outputs.scope }}"
+
+      # A PR's selected or full tier, or a queue entry's full tier (with the
+      # files red on main, `redAtBase`): the plan the shards and the judge read
       # (which test files, in which shard, under which report id). One file
       # for all of them, so they cannot disagree; a missing one fails them.
       - name: Upload the test selection
@@ -182,14 +191,16 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
-      # `pnpm audit` (security-audit) needs pnpm, not an install.
+      # `pnpm audit` (security-audit) needs pnpm, not an install. It audits
+      # the head AND, when the head has an advisory, the base (AUDIT_BASE_SHA):
+      # red only for one this change adds (scripts/ci/security-audit.mjs).
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # control-plane-api (door-tool-names) and app-bases (api-types
+      # control-plane-api (cp-pod-tools-drift) and app-bases (api-types
       # freshness) are private: the Reader App's read token, as monorepo-setup.
       - name: Mint control-plane-api read token (GitHub App)
         id: app-token
@@ -213,6 +224,9 @@ jobs:
           CP_READ_TOKEN: ${{ steps.app-token.outputs.token || secrets.CROSS_REPO_TOKEN }}
           CROSS_REPO_TOKEN: ${{ steps.app-token.outputs.token || secrets.CROSS_REPO_TOKEN }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          # security-audit's base: the PR's base, the queue entry's base, the
+          # pushed branch's previous head (a new branch's zeros = no base).
+          AUDIT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node scripts/preflight.mjs --ci --tier=0
 
       - name: Fail on a red check
@@ -336,11 +350,15 @@ jobs:
 
       # @synap/api's `tsc --noEmit` outgrew Node's default heap on the hosted
       # runner (2026-10-23: "JavaScript heap out of memory", exit 134, on main
-      # and on PRs). ubuntu-latest has 16 GB; 6 GB for tsc leaves room.
+      # and on PRs). ubuntu-latest has 16 GB (public repo). 2026-12-07: 6 GB
+      # ran out too (PR #1667, Mark-Compact at ~6046 MB, exit 134) while main
+      # passed just under it; 8 GB leaves the rest of the runner 8 GB. Turbo
+      # passes NODE_OPTIONS through, and this value comes after the 6144 that
+      # packages/api's script puts first, so this one wins.
       - name: Typecheck
         run: pnpm typecheck
         env:
-          NODE_OPTIONS: --max-old-space-size=6144
+          NODE_OPTIONS: --max-old-space-size=8192
 
       # Fail if the generated API-types contract is stale (router changed but
       # @synap-core/api-types/generated.d.ts wasn't regenerated). The frontends
@@ -414,8 +432,8 @@ jobs:
         run: pnpm build
 
       # F11 (26 Nov 2026): a PR that adds or edits an MCP tool went red on the
-      # manifest, the token budget and the door tool names, and only a built
-      # workspace (the devbox) could regenerate them: 4 PRs, hours each. Like
+      # manifest and the token budget, and only a built workspace (the devbox)
+      # could regenerate them: 4 PRs, hours each. Like
       # the API types and the reference docs, hand the regenerated files back
       # as ONE artifact for the tree this run tested (a PR merged with main).
       # CI never commits to a branch. Apply: scripts/ci/apply-ci-artifacts.sh.
@@ -431,14 +449,12 @@ jobs:
         run: |
           pnpm exec tsx src/routers/mcp/tools/gen-manifest.ts
           pnpm exec vitest run src/routers/mcp/tools/token-budget.test.ts
-          pnpm exec tsx src/routers/mcp/gen-door-tool-names.ts
-          pnpm exec prettier --write src/routers/mcp/door-tool-names.generated.ts
       - name: Collect the regenerated MCP files
         id: mcp-drift
         if: always() && github.event_name == 'pull_request' && steps.mcp-regen.outcome == 'success'
         run: |
           mkdir -p "$RUNNER_TEMP/mcp-generated"
-          for f in packages/api/src/routers/mcp/tools/mcp-tools.manifest.json packages/api/src/routers/mcp/tools/token-budget.baseline.json packages/api/src/routers/mcp/door-tool-names.generated.ts; do
+          for f in packages/api/src/routers/mcp/tools/mcp-tools.manifest.json packages/api/src/routers/mcp/tools/token-budget.baseline.json; do
             if ! git diff --quiet -- "$f"; then cp "$f" "$RUNNER_TEMP/mcp-generated/$(basename "$f")"; fi
           done
           if [ -n "$(ls -A "$RUNNER_TEMP/mcp-generated")" ]; then echo "drift=true" >> "$GITHUB_OUTPUT"; else echo "drift=false" >> "$GITHUB_OUTPUT"; fi
@@ -525,7 +541,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
@@ -625,11 +641,11 @@ jobs:
 
   # The Full suite: shard jobs run the tests, one judge job ("Full suite", the
   # required check) reads their reports and applies the ratchet once. A PR's
-  # selection (scope=selected, lane L8) and a light queue entry's tripwires
-  # run in 1 to 8 shards sized from their measured cost (`shards`,
-  # scripts/test-ratchet-shards.mjs planSelection); everything else (main, a
-  # queue entry's full fall-through, `changes` failed) runs the 4-shard
-  # plan. Measured
+  # selection (scope=selected, lane L8) and its full tier run in 1 to 8
+  # shards sized from their measured cost (`shards`,
+  # scripts/test-ratchet-shards.mjs planSelection), a merge-queue entry's full
+  # tier in up to 12 (QUEUE_MAX_SHARDS); everything else (main, a
+  # COMMITTED_PLAN change, `changes` failed) runs the 4-shard plan. Measured
   # 2026-10-27: one job took 65 min, of which packages/api (1,950 files) was
   # ~38 min of critical path; split 4 ways it is ~10 min per shard. Since
   # 2026-10-28 every packages/api file and every other package has a shard from
@@ -712,10 +728,22 @@ jobs:
           TEST_RATCHET_CONCURRENCY: "2"
           TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
 
+      # AN ADVISORY IS MAIN'S RED, NEVER EVERY PR'S (founder, 2026-12-02).
+      # Until then a bare `pnpm audit` here and in Preflight turned EVERY PR
+      # red the day GHSA-37g9-w4hg-h9qr (ws) was published, though none of
+      # them touched a dependency. Red only for a high/critical advisory this
+      # change ADDS against its base (the same base as Preflight's); one
+      # already on the base is printed as main's. Main's advisory is owned by
+      # ONE `security` issue (security-audit.yml) and every release refuses
+      # while it is open (docker-publish.yml, release-checks).
       - name: Security Audit
         if: ${{ !cancelled() && matrix.shard == 1 }}
         timeout-minutes: 5
-        run: pnpm audit --prod --audit-level=high
+        env:
+          # Reads the base's lockfile when the runner's shallow tree lacks it.
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: node scripts/ci/security-audit.mjs compare
 
       # gen-types:check (release gate) only proves the COMMITTED generated.d.ts
       # is fresh — not that the surface reached the PUBLISHED npm tarball, or
@@ -912,7 +940,7 @@ jobs:
         if: ${{ env.RUN_WORK == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ env.RUN_WORK == 'true' }}
         with:
           node-version-file: ".node-version"
@@ -993,7 +1021,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      RUN_WORK: ${{ needs.changes.outputs.reuse != 'true' }}
+      RUN_WORK: ${{ needs.changes.result != 'success' || needs.changes.outputs.reuse != 'true' }}
     steps:
       # A negctl/* branch never merges and runs only its own tests. This
       # required check reports red for it instead of being skipped: a job
@@ -1025,7 +1053,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ env.RUN_WORK == 'true' }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ env.RUN_WORK == 'true' }}
         with:
           node-version-file: ".node-version"
@@ -1355,8 +1383,13 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    # Two halves in ONE required check (founder, 1 Dec 2026, option D of
+    # proposal 0478d70c: no new required check name): the typecheck of
+    # app-bases, browser and relay-app (RUN_WORK), and control-plane-api's
+    # parity tests that read this repo's files (CP_WORK, the last steps).
     env:
       RUN_WORK: ${{ needs.changes.result != 'success' || needs.changes.outputs.dependents != 'false' }}
+      CP_WORK: ${{ github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.cp_parity != 'false') }}
     steps:
       # A red preflight: this required check FAILS without doing the work (a
       # job skipped by its `if:` would report success). See the header.
@@ -1381,9 +1414,12 @@ jobs:
           esac
           echo "Dependent repos typecheck not run: $WHY ($REASON)"
           printf '### Dependent repos typecheck: not affected\n\n%s.\n\n%s.\n' "$WHY" "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CP_WORK" != true ]; then
+            echo "Control plane parity not run: not a pull request with code changes"
+          fi
 
       - name: Checkout Repository
-        if: ${{ env.RUN_WORK == 'true' }}
+        if: ${{ env.RUN_WORK == 'true' || env.CP_WORK == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # app-bases, browser, relay-app: the Reader App's read token.
@@ -1407,7 +1443,7 @@ jobs:
       # companion is never read as "none" (then main would be checked).
       - name: Companion refs
         id: companions
-        if: ${{ env.RUN_WORK == 'true' }}
+        if: ${{ env.RUN_WORK == 'true' || env.CP_WORK == 'true' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
@@ -1420,6 +1456,7 @@ jobs:
             case "$d" in
               browser) echo "browser=$r" >> "$GITHUB_OUTPUT" ;;
               relay-app) echo "relay=$r" >> "$GITHUB_OUTPUT" ;;
+              synap-control-plane-api) echo "cp=$r" >> "$GITHUB_OUTPUT"; layout="$layout $kv" ;;
               *) layout="$layout $kv" ;;
             esac
           done
@@ -1437,6 +1474,10 @@ jobs:
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
           build: "false"
           refs: ${{ steps.companions.outputs.layout }}
+          # app-bases at main (or its Companion / Depends-On), never at the
+          # sibling-pins.json pin the test jobs read: this job measures the
+          # head against the dependents as they are now.
+          read-pins: "false"
 
       - name: Checkout browser
         if: ${{ env.RUN_WORK == 'true' }}
@@ -1569,8 +1610,119 @@ jobs:
             --head-dts "$T/head.d.ts" --base-dts "$T/base.d.ts" \
             --head-list "$T/head.json" --base-list "$T/base.json"
 
+      # CONTROL PLANE PARITY (founder, 1 Dec 2026, option D of proposal
+      # 0478d70c; finding 5d17588f). control-plane-api's parity and drift
+      # tests read this repo's files from ../synap-backend; 30 Nov backend#1466
+      # turned its pod-capability-definition.parity red unseen. Here: the
+      # control-plane-api tests that read a file THIS PR changed run against
+      # its head and its base (scripts/ci/cp-parity.mjs: the read set is
+      # derived from the control-plane-api checkout, never listed here), and
+      # a failure new at head fails this check. control-plane-api is read at
+      # its main (the commit that would go red), or at the PR body's
+      # `Companion: control-plane-api@<branch>`. A merge queue entry and a
+      # push do not run it (as the typecheck half). `!cancelled()`: a red
+      # typecheck does not hide this verdict.
+      - name: Mint control-plane-api read token (GitHub App)
+        id: cp-token
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && needs.preflight.outputs.hold != 'true' && vars.SYNAP_READER_APP_ID != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.SYNAP_READER_APP_ID }}
+          private-key: ${{ secrets.SYNAP_READER_APP_KEY }}
+          owner: Synap-core
+          repositories: control-plane-api
+          permission-contents: read
+
+      - name: Checkout control-plane-api (main, or its Companion)
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Synap-core/control-plane-api
+          ref: ${{ steps.companions.outputs.cp }}
+          token: ${{ steps.cp-token.outputs.token || secrets.CROSS_REPO_TOKEN }}
+          path: .cp-parity-checkout
+          persist-credentials: false
+
+      # The files this PR changes (the tested commit against its first parent,
+      # the base of GitHub's test merge) against the backend paths the
+      # control-plane-api tests read. None: a logged "not affected", no install.
+      - name: "Control plane parity: which control-plane-api tests read what this PR changes"
+        id: cp-affected
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        env:
+          CP_REF: ${{ steps.companions.outputs.cp }}
+        run: |
+          set -euo pipefail
+          BASE=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+          [ -n "$BASE" ] || { echo "::error::the tested commit has no parent to compare with"; exit 1; }
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$BASE"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          echo "control-plane-api: $(git -C .cp-parity-checkout rev-parse HEAD) (${CP_REF:-main})"
+          # --no-renames: a moved file lists its OLD path too (a read path gone).
+          git diff --no-renames --name-only "$BASE" HEAD > "$RUNNER_TEMP/cp-parity-changed.txt"
+          node scripts/ci/cp-parity.mjs affected --cp .cp-parity-checkout --changed "$RUNNER_TEMP/cp-parity-changed.txt"
+
+      # control-plane-api's own Node (its ci.yml: Node 20, pnpm 9).
+      - name: "Control plane parity: Node 20"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+
+      - name: "Control plane parity: pnpm store path"
+        id: cp-store
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        # In the control-plane-api checkout: pnpm reads that repo's config,
+        # not this one's (packageManager pnpm 10).
+        working-directory: .cp-parity-checkout
+        run: echo "path=$(npx -y pnpm@9.15.9 store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: "Control plane parity: pnpm store cache"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ steps.cp-store.outputs.path }}
+          key: ${{ runner.os }}-cp-pnpm9-${{ hashFiles('.cp-parity-checkout/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-cp-pnpm9-
+
+      # Two full backend trees (worktrees of the tested commit and its base:
+      # the typecheck half may have rewritten packages/ in this checkout), and
+      # <root>/synap-backend a symlink re-pointed at each in turn.
+      - name: "Control plane parity: run the tests at head and at base"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        env:
+          BASE: ${{ steps.cp-affected.outputs.base }}
+          TESTS: ${{ steps.cp-affected.outputs.tests }}
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/cp-parity"
+          OUT="$RUNNER_TEMP/dependents/cp-parity"
+          mkdir -p "$ROOT" "$OUT"
+          mv .cp-parity-checkout "$ROOT/synap-control-plane-api"
+          git worktree add -q --detach "$ROOT/backend-head" HEAD
+          git worktree add -q --detach "$ROOT/backend-base" "$BASE"
+          CP_SHA=$(git -C "$ROOT/synap-control-plane-api" rev-parse --short HEAD)
+          (cd "$ROOT/synap-control-plane-api" \
+            && npx -y pnpm@9.15.9 install --frozen-lockfile --reporter=append-only \
+            && npx -y pnpm@9.15.9 --filter @synap-core/token-pricing run build) \
+            || { echo "::error::control-plane-api@$CP_SHA did not install or build: no test ran, so this is not a verdict on the change (control-plane-api's lockfile or the runner); re-run the job, or fix control-plane-api main"; exit 1; }
+          node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-head" --out "$OUT/head.json" --tests "$TESTS"
+          # A red head runs once more: a failure that does not repeat is a flake.
+          if [ "$(cat "$OUT/head.json.exit")" != 0 ]; then
+            node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-head" --out "$OUT/head2.json" --tests "$TESTS"
+          fi
+          node scripts/ci/cp-parity.mjs run --root "$ROOT" --backend "$ROOT/backend-base" --out "$OUT/base.json" --tests "$TESTS"
+
+      - name: "Control plane parity: Verdict (new failures fail; failures also at the base do not)"
+        if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
+        run: |
+          OUT="$RUNNER_TEMP/dependents/cp-parity"
+          node scripts/ci/cp-parity.mjs verdict --root "$RUNNER_TEMP/cp-parity" --head "$OUT/head.json" --head2 "$OUT/head2.json" --base "$OUT/base.json"
+
       - name: Upload the typecheck logs
-        if: ${{ always() && env.RUN_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        if: ${{ always() && (env.RUN_WORK == 'true' || env.CP_WORK == 'true') && needs.preflight.outputs.hold != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependents-typecheck

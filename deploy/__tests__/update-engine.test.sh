@@ -29,6 +29,12 @@
 #               SYNAP_SOURCE_PULL_FIRST=0 → builds (decision ce5fb987); an untracked
 #               file is named and ignored; an unreachable registry is named as such
 #   sourceslow  a build past SYNAP_BUILD_TIMEOUT_SEC is stopped, the update aborted
+#   sourcedisk  a build that leaves under SYNAP_BUILD_MIN_FREE_MB free is stopped
+#   host*       a release whose commit the running host build holds (git ancestry):
+#               the nightly skips it (noop), --release refuses it (a dirty build
+#               too), also when git calls the checkout another user's; a
+#               descendant, an unknown commit, or --from-source's own released
+#               checkout installs; --allow-older-or-same-commit overrides
 #   traefik     SYNAP_EDGE=traefik               → caddy never touched, every service up
 #   eve-unpinned / port80 / skip-edge             → edge refusals + eve pin
 #   kprefer/kgood  rollback kratos.yml: valid .before wins; a broken one → kratos.yml.good (W6-HEAL N5)
@@ -70,6 +76,18 @@ manifest() { # <id> <sha> <digest-char> <last-migration> [bundle-asset bundle-sh
 }
 
 mkdir -p "$TMP/bin" "$TMP/rel"
+# ── fake df: the real one, unless FAKE_DF_AVAIL_KB says how much is free ──────
+REAL_DF="$(command -v df)"
+cat > "$TMP/bin/df" <<D
+#!/usr/bin/env bash
+if [ -n "\${FAKE_DF_AVAIL_KB:-}" ]; then
+  echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+  for a in "\$@"; do case "\$a" in -*) ;; *) echo "fakefs 100000000 1 \$FAKE_DF_AVAIL_KB 99% /" ;; esac; done
+  exit 0
+fi
+exec "$REAL_DF" "\$@"
+D
+chmod +x "$TMP/bin/df"
 # ── fake curl: serves $TMP/rel/<path> for https://rel.test/<path> ──────────────
 # Edge probes (…/health through 127.0.0.1): FAKE_EDGE=down → nothing answers,
 # http-only → only :80 answers (a tunnelled pod); default → https answers.
@@ -93,6 +111,9 @@ C
 cat > "$TMP/bin/docker" <<'D'
 #!/usr/bin/env bash
 F="$FAKE"; echo "$*" >> "$F/log"
+# The engine's run phase at this very call (state/update-run, cwd = deploy dir):
+# the drill reads it to see WHERE the point of no return sits.
+[ -r state/update-run ] && echo "$* :: $(grep -E '^(phase|safe)=' state/update-run | tr '\n' ' ')" >> "$F/phase-log"
 envget() { grep "^$1=" "$FAKE_ENV" | tail -1 | cut -d= -f2-; }
 cur_image() { local v; v="$(envget SYNAP_IMAGE_BACKEND)"; [ -n "$v" ] && echo "$v" || echo "ghcr.io/synap-core/backend:$(envget BACKEND_VERSION)"; }
 stamp_of() { case "$1" in *"$NEW_DIGEST"*) [ -n "${FAKE_STAMP_WRONG:-}" ] && echo "$OLD_SHA" || echo "$NEW_SHA";; synap-dev/*) echo "$LOCAL_SHA";; *) echo "$OLD_SHA";; esac; }
@@ -239,7 +260,9 @@ case "$*" in
   "build "*)
     t=""; prev=""; for a in "$@"; do [ "$prev" = -t ] && t="$a"; prev="$a"; done
     [ -n "${FAKE_BUILD_FAIL:-}" ] && { echo "build failed (injected)" >&2; exit 1; }
-    [ -n "${FAKE_BUILD_SLEEP:-}" ] && exec sleep "$FAKE_BUILD_SLEEP"   # a hung build client
+    # A hung build client. Its command line carries THIS scenario's fake dir, so a
+    # test can find (and stop) its own sleeper without ever touching another run's.
+    [ -n "${FAKE_BUILD_SLEEP:-}" ] && exec -a "fake-build $FAKE" sleep "$FAKE_BUILD_SLEEP"
     echo "$t" >> "$F/images"; exit 0 ;;
   "run --rm --entrypoint sh "*" -c "*)
     # The postgres image's TimescaleDB libraries: FAKE_TSDB_LIBS_NEW for a
@@ -314,6 +337,13 @@ publish() { # <id> <last-migration> [bundle|bundle-caddy|bundle-same]
       awk '{print} /^_ue_install_bundle\(\) \{$/{print "    echo \"engine=$0 handoff=${SYNAP_UE_HANDOFF:-} pid=$$\" >> \"$FAKE/engine_marks\""}' "$HERE/synap" > "$b/synap"
       grep -q 'engine_marks' "$b/synap" || { echo "FAIL - could not mark the release engine"; exit 1; }
     fi
+    # PUBLISH_PRE_FLAG_ENGINE=1: the release's engine predates
+    # --allow-older-or-same-commit (it would read the flag as the release id).
+    if [ -n "${PUBLISH_PRE_FLAG_ENGINE:-}" ]; then
+      awk '/^ *--allow-older-or-same-commit\)$/{skip=2} skip{skip--; next} {print}' "$HERE/synap" > "$b/synap"
+      ! grep -q -- '--allow-older-or-same-commit)$' "$b/synap" && bash -n "$b/synap" \
+        || { echo "FAIL - could not build a release engine without the flag"; exit 1; }
+    fi
     [ "$3" = bundle ] && echo "# release-marker $1" >> "$b/deploy/docker-compose.yml"
     [ "$3" != bundle-same ] && echo "# caddy-marker $1" >> "$b/deploy/Caddyfile"
     echo "new in $1" > "$b/deploy/added-by-$1.txt"
@@ -328,8 +358,10 @@ publish() { # <id> <last-migration> [bundle|bundle-caddy|bundle-same]
 run_update() { # <args...>
   ( cd "$S"; PATH="$TMP/bin:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_RELEASE_BASE_URL=https://rel.test \
     SYNAP_HEALTH_INTERVAL=0 SYNAP_UPDATE_HEALTH_TRIES=2 SYNAP_UPDATE_MIN_FREE_MB=1 SYNAP_UPDATE_MIN_FREE_SOURCE_MB=1 SYNAP_ASSUME_YES=1 \
+    SYNAP_BUILD_MIN_FREE_MB="${SYNAP_BUILD_MIN_FREE_MB:-1}" SYNAP_BUILD_DISK_POLL_SEC="${SYNAP_BUILD_DISK_POLL_SEC:-1}" \
     SYNAP_UPDATE_HEALTHY_WAIT=0 SYNAP_UPDATE_HEALTHY_INTERVAL=0 SYNAP_KRATOS_READY_TRIES=2 SYNAP_KRATOS_READY_INTERVAL=0 \
     SYNAP_UPDATE_EDGE_TRIES=2 SYNAP_UPDATE_EDGE_INTERVAL=0 SYNAP_RELEASE_VERIFY="${SYNAP_RELEASE_VERIFY-warn}" \
+    SYNAP_BUILD_MIN_AVAIL_MB="${SYNAP_BUILD_MIN_AVAIL_MB-0}" SYNAP_BUILD_MAX_MEM_PRESSURE="${SYNAP_BUILD_MAX_MEM_PRESSURE-0}" \
     SYNAP_UPDATE_NOTIFY_CMD="touch '$S/hook-ran'" bash "$REPO/synap" update "$@" ) >"$S/out" 2>&1 </dev/null
 }
 cur_id()  { jq -r .id "$DEPLOY/state/current-release.json" 2>/dev/null; }
@@ -996,6 +1028,96 @@ else
   ok "sourceslow: skipped (no coreutils timeout on this machine; the engine then builds unbounded)"
 fi
 
+# ── 6f. a host build is bounded in DISK (finding 31554d20) ──────────────────
+# 1 Dec 2026: a build that passed the free-space check before it started filled
+# the pod's disk to 0 bytes; search wedged for two days. The build is stopped
+# when the free space drops under SYNAP_BUILD_MIN_FREE_MB, like a failed build.
+setup sourcedisk r1; source_fixture sourcedisk
+started=$SECONDS
+FAKE_BUILD_SLEEP=60 SYNAP_BUILD_TIMEOUT_SEC=25 SYNAP_BUILD_MIN_FREE_MB=2 FAKE_DF_AVAIL_KB=1024 \
+  SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" != 0 ] && [ $((SECONDS - started)) -lt 20 ] \
+  && grep -q "backend image build was stopped: only 1 MB were left" "$S/out" \
+  && ok "sourcedisk: a build that leaves under SYNAP_BUILD_MIN_FREE_MB is stopped at once, and says why" \
+  || { bad "sourcedisk: rc=$rc after $((SECONDS - started)) s"; show; }
+grep -qE "^builder prune -af" "$FAKE/log" && [ "$(cur_id)" = "$R1" ] && cmp -s "$DEPLOY/.env" "$S/env.orig" \
+  && [ "$(last status)" = aborted ] \
+  && ok "sourcedisk: the cache is reset (the space comes back); the release and .env unchanged; recorded aborted" \
+  || bad "sourcedisk: current=$(cur_id) status=$(last status)"
+
+# ── 6g. a host build is refused when the machine cannot carry it (3 Dec 2026) ──
+# perso built for 34 min in a 16 GB container while the Proxmox host was in swap:
+# the pod answered nothing. Two reads before anything is built: MemAvailable, and
+# the memory PRESSURE an LXC reads from its host. SYNAP_PROC_* point them at fixtures.
+printf 'MemTotal: 16777216 kB\nMemAvailable: 1048576 kB\n' > "$TMP/meminfo.low"      # 1024 MB
+printf 'MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n' > "$TMP/meminfo.ok"      # 12288 MB
+printf 'some avg10=50.00 avg60=41.20 avg300=30.00 total=1\nfull avg10=9.00 avg60=7.00 avg300=5.00 total=1\n' > "$TMP/psi.high"
+printf 'some avg10=2.00 avg60=3.10 avg300=4.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n' > "$TMP/psi.low"
+
+setup memlow r1; source_fixture memlow
+SYNAP_BUILD_MIN_AVAIL_MB=6144 SYNAP_PROC_MEMINFO="$TMP/meminfo.low" SYNAP_PROC_PRESSURE="$TMP/psi.low" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" != 0 ] && grep -q "only 1024 MB of memory is available" "$S/out" && grep -q "synap update --release fast" "$S/out" \
+  && ok "memlow: a build is refused with 1024 MB available, and the release path is named" || { bad "memlow: rc=$rc"; show; }
+! grep -q '^build ' "$FAKE/log" && [ "$(cur_id)" = "$R1" ] && ok "memlow: nothing was built and the release is unchanged" || bad "memlow: built or changed: $(grep '^build ' "$FAKE/log" | head -1) cur=$(cur_id)"
+
+setup mempsi r1; source_fixture mempsi
+SYNAP_BUILD_MAX_MEM_PRESSURE=20 SYNAP_PROC_MEMINFO="$TMP/meminfo.ok" SYNAP_PROC_PRESSURE="$TMP/psi.high" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" != 0 ] && grep -q "already under memory pressure (41% " "$S/out" && ! grep -q '^build ' "$FAKE/log" \
+  && ok "mempsi: plenty of free memory but a host at 41% pressure still refuses the build" || { bad "mempsi: rc=$rc"; show; }
+
+# The guard must not over-refuse: enough memory and a calm host reach the build,
+# and a file that cannot be read is no guard at all.
+setup memok r1; source_fixture memok
+SYNAP_BUILD_MIN_AVAIL_MB=6144 SYNAP_BUILD_MAX_MEM_PRESSURE=20 SYNAP_PROC_MEMINFO="$TMP/meminfo.ok" SYNAP_PROC_PRESSURE="$TMP/psi.low" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source
+grep -q '^build ' "$FAKE/log" && ok "memok: 12288 MB available and 3% pressure reach the build" || { bad "memok: no build ran"; show; }
+setup memnone r1; source_fixture memnone
+SYNAP_BUILD_MIN_AVAIL_MB=6144 SYNAP_BUILD_MAX_MEM_PRESSURE=20 SYNAP_PROC_MEMINFO="$TMP/none.meminfo" SYNAP_PROC_PRESSURE="$TMP/none.psi" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source
+grep -q '^build ' "$FAKE/log" && ok "memnone: unreadable meminfo and pressure files are no guard (a macOS dev install builds)" || { bad "memnone: no build ran"; show; }
+setup memoff r1; source_fixture memoff
+SYNAP_BUILD_MIN_AVAIL_MB=0 SYNAP_BUILD_MAX_MEM_PRESSURE=0 SYNAP_PROC_MEMINFO="$TMP/meminfo.low" SYNAP_PROC_PRESSURE="$TMP/psi.high" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source
+grep -q '^build ' "$FAKE/log" && ok "memoff: 0 switches both checks off (the documented override)" || { bad "memoff: no build ran"; show; }
+
+# ── 6h. a running update can be stopped while that changes nothing ───────────
+# The engine says its phase (state/update-run); `synap update --cancel` stops it
+# in a safe phase, and the run records "stopped by an operator". 3 Dec 2026: the
+# only way out of a 34 min build was to find the docker client by hand.
+setup cancelbuild r1; source_fixture cancelbuild
+cp "$DEPLOY/.env" "$S/env.orig"
+# The cleanup below finds the build client by its command line, which carries this
+# scenario's own fake dir: two drills in parallel (or the negative controls) must
+# never see, or kill, each other's sleeper.
+CB_SLEEP=61
+started=$SECONDS
+FAKE_BUILD_SLEEP=$CB_SLEEP SYNAP_SKIP_GIT_SYNC=1 run_update --from-source &
+BG=$!
+for _i in $(seq 1 150); do grep -q '^phase=build$' "$DEPLOY/state/update-run" 2>/dev/null && break; sleep 0.2; done
+grep -q '^phase=build$' "$DEPLOY/state/update-run" 2>/dev/null && grep -q '^safe=1$' "$DEPLOY/state/update-run" && grep -q '^mode=source$' "$DEPLOY/state/update-run" \
+  && ok "cancelbuild: the engine says it is building, and that stopping it is safe" || { bad "cancelbuild: update-run=$(cat "$DEPLOY/state/update-run" 2>/dev/null | tr '\n' ' ')"; }
+cancel_out="$( cd "$S"; PATH="$TMP/bin:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_CANCEL_WAIT_SEC=30 bash "$REPO/synap" update --status 2>&1 </dev/null )"
+case "$cancel_out" in *"An update is running"*"Phase: build"*"Stoppable: yes"*) ok "cancelbuild: --status names the phase and that it can be stopped" ;; *) bad "cancelbuild: --status said: $cancel_out" ;; esac
+cancel_out="$( cd "$S"; PATH="$TMP/bin:$PATH" SYNAP_DEPLOY_DIR="$DEPLOY" SYNAP_CANCEL_WAIT_SEC=30 bash "$REPO/synap" update --cancel 2>&1 </dev/null )"; crc=$?
+wait "$BG" 2>/dev/null
+[ "$crc" = 0 ] && [ $((SECONDS - started)) -lt 45 ] && ok "cancelbuild: --cancel returned 0 and the ${CB_SLEEP} s build did not run its course (${crc}, $((SECONDS - started)) s)" || { bad "cancelbuild: crc=$crc after $((SECONDS - started)) s: $cancel_out"; show; }
+[ "$(last status)" = aborted ] && [ "$(last reason)" = "stopped by an operator (build)" ] \
+  && ok "cancelbuild: the outcome is recorded as aborted, 'stopped by an operator (build)'" || bad "cancelbuild: status=$(last status) reason=$(last reason)"
+[ "$(cur_id)" = "$R1" ] && cmp -s "$DEPLOY/.env" "$S/env.orig" && ! grep -qE "^builder prune -af" "$FAKE/log" \
+  && ok "cancelbuild: the release and .env are unchanged, and the build cache was kept for the retry" || bad "cancelbuild: current=$(cur_id)"
+[ ! -e "$DEPLOY/state/update-run" ] && ! pgrep -f -- "^fake-build ${FAKE} " >/dev/null && ok "cancelbuild: no run file, and the build client is gone" || { bad "cancelbuild: leftover run file or sleeper"; pkill -f -- "^fake-build ${FAKE} " 2>/dev/null; }
+
+# Where the point of no return sits: read from the phase the engine was in at each
+# docker call of a complete release update. The pull and the backup are safe; the
+# migration (the first change to the pod) is not.
+setup phases r1; publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && ok "phases: the release update completed" || { bad "phases: rc=$rc"; show; }
+grep -E '^pull ' "$FAKE/phase-log" | head -1 | grep -q 'phase=pull safe=1' \
+  && ok "phases: the pull runs in phase 'pull', safe" || bad "phases: pull: $(grep -E '^pull ' "$FAKE/phase-log" | head -1)"
+grep -E 'backend-migrate' "$FAKE/phase-log" | head -1 | grep -q 'phase=apply safe=0' \
+  && ok "phases: the migration runs in phase 'apply', NOT safe (a stop is then a rollback)" || bad "phases: migrate: $(grep -E 'backend-migrate' "$FAKE/phase-log" | head -1)"
+! grep -E 'backend-migrate|force-recreate' "$FAKE/phase-log" | grep -q 'safe=1' \
+  && ok "phases: nothing that changes the pod ever runs while the run says safe" || bad "phases: a change ran in a safe phase: $(grep -E 'backend-migrate|force-recreate' "$FAKE/phase-log" | grep 'safe=1' | head -1)"
+[ ! -e "$DEPLOY/state/update-run" ] && ok "phases: the run file is removed when the outcome is recorded" || bad "phases: update-run left behind"
+
 # ── 7. edge=traefik: caddy never touched, every other service comes up ───────
 setup traefik r1; publish "$R2" 0012_new.sql
 echo "SYNAP_EDGE=traefik" >> "$DEPLOY/.env"; cp "$DEPLOY/.env" "$S/env.orig"
@@ -1107,6 +1229,89 @@ run_update --release "$R2"; rc=$?
 setup backport r1; asrel v1.2.5; ascreated "$DEPLOY/state/current-release.json" 2026-10-09T00:00:00Z; publish v1.3.0 0012_new.sql
 run_update --release v1.3.0; rc=$?
 [ "$rc" = 0 ] && [ "$(cur_id)" = v1.3.0 ] && ok "downgrade: v1.2.5 (built later) → v1.3.0 is an upgrade" || { bad "backport: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# ── 9e. a release whose commit the running HOST build already holds ──────────
+# 3 Dec 2026: the nightly fast channel installed main-12ecce9 over a host build
+# of 710332f, its descendant, both at migration 0472 (a host build's createdAt
+# is never compared). The engine reads ancestry from the checkout's own objects.
+host_fixture() { # <scenario> <C1|C2> — checkout C1 → C2; the pod runs a host build of C1 or C2
+  ( cd "$REPO" && git init -q && echo deploy/state/ >> .git/info/exclude && git add -A && git -c user.email=t@t -c user.name=t commit -qm "c1 $1" \
+      && echo "$1" > c2.txt && git add c2.txt && git -c user.email=t@t -c user.name=t commit -qm "c2 $1" ) || bad "$1: git fixture"
+  C1="$(git -C "$REPO" rev-parse HEAD~1)"; C2="$(git -C "$REPO" rev-parse HEAD)"
+  local run="$C2"; [ "$2" = C1 ] && run="$C1"
+  HOST_ID="local-${run:0:12}"
+  jq --arg id "$HOST_ID" --arg sha "$run" '.id = $id | .gitSha = $sha | .source = true | .channel = "local" | .migrations.last = "0012_new.sql"' \
+    "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"
+}
+fast_policy() { # <id> — the nightly: policy auto on channel fast, which points at release <id> (signed)
+  mkdir -p "$TMP/rel/channel-fast"; cp "$TMP/rel/$1/release.json" "$TMP/rel/channel-fast/release.json"
+  echo '{"bundle":"fake"}' > "$TMP/rel/channel-fast/release.json.sigstore.json"
+  echo '{"auto": true, "channel": "fast", "window": "00:00-00:00"}' > "$DEPLOY/state/update-policy.json"
+}
+unchanged() { [ "$(cur_id)" = "$HOST_ID" ] && ! grep -qE "^pull |pg_dump" "$FAKE/log" && cmp -s "$DEPLOY/.env" "$S/env.orig"; }
+setup hostnightly r1; host_fixture hostnightly C2; NEW_SHA="$C1" publish "$R2" 0012_new.sql; fast_policy "$R2"
+PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last to)" = "$HOST_ID" ] \
+  && [ "$(last reason)" = "channel fast offers $R2, older than the running host build $HOST_ID: skipped" ] && unchanged \
+  && grep -q -- "synap update --release $R2 --allow-older-or-same-commit" "$S/out" \
+  && ok "hostbuild: the nightly skips a channel release older than the host build (noop, exit 0, nothing pulled)" || { bad "hostnightly: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+setup hostexplicit r1; host_fixture hostexplicit C2; NEW_SHA="$C1" publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "older than the running host build $HOST_ID" ] && unchanged \
+  && grep -q -- "synap update --release $R2 --allow-older-or-same-commit" "$S/out" \
+  && ok "hostbuild: --release of an ancestor of the host build is refused, naming the override" || { bad "hostexplicit: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+run_update --release "$R2" --force; rc=$?
+[ "$rc" != 0 ] && [ "$(last reason)" = "older than the running host build $HOST_ID" ] && unchanged \
+  && ok "hostbuild: --force alone does not override it" || { bad "hostexplicit --force: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+setup hostsame r1; host_fixture hostsame C2; NEW_SHA="$C2" publish "$R2" 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last to)" = "$HOST_ID" ] && unchanged \
+  && ok "hostbuild: a release of the very commit the host build runs is a noop" || { bad "hostsame: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# A dirty host build (its commit plus local changes) holds more than the release of that commit.
+setup hostdirty r1; host_fixture hostdirty C2; NEW_SHA="$C2" publish "$R2" 0012_new.sql
+HOST_ID="${HOST_ID}-dirty"; jq --arg id "$HOST_ID" '.id = $id' "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"
+run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "older than the running host build $HOST_ID" ] && unchanged \
+  && ok "hostbuild: the release of a dirty host build's commit is refused (it would drop the local changes)" || { bad "hostdirty: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# The timer runs as root and the checkout may be another user's: git then
+# refuses it ("dubious ownership") unless the engine trusts it. Git's own test
+# switch plays that owner; the precondition is checked, so the case cannot pass
+# on a git that ignores the switch.
+setup hostroot r1; host_fixture hostroot C2; NEW_SHA="$C1" publish "$R2" 0012_new.sql; fast_policy "$R2"
+if GIT_TEST_ASSUME_DIFFERENT_OWNER=1 git -C "$REPO" rev-parse HEAD >/dev/null 2>&1; then
+  ok "hostroot: skipped ($(git --version) does not honour GIT_TEST_ASSUME_DIFFERENT_OWNER)"
+else
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+  [ "$rc" = 0 ] && [ "$(last status)" = noop ] && [ "$(last to)" = "$HOST_ID" ] && unchanged \
+    && ok "hostbuild: a checkout git calls another user's still decides (the nightly skips the older release)" || { bad "hostroot: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+fi
+# --from-source whose checkout CI released installs the commit the person
+# checked out, even one the running host build holds (a rollback by checkout).
+setup hostpullfirst r1; host_fixture hostpullfirst C2
+git -C "$REPO" checkout -q --detach "$C1"
+PULL_ID="main-${C1:0:7}"; NEW_SHA="$C1" publish "$PULL_ID" 0012_new.sql bundle
+NEW_SHA="$C1" SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$PULL_ID" ] && ! grep -q '^build ' "$FAKE/log" \
+  && ok "hostbuild: --from-source of a released ancestor applies it (the checkout decides)" || { bad "hostpullfirst: rc=$rc current=$(cur_id)"; show; }
+setup hostnewer r1; host_fixture hostnewer C1; NEW_SHA="$C2" publish "$R2" 0012_new.sql; fast_policy "$R2"
+NEW_SHA="$C2" PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = succeeded ] && [ "$(cur_id)" = "$R2" ] \
+  && ok "hostbuild: the nightly installs a channel release that descends from the host build" || { bad "hostnewer: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+UNKNOWN_SHA="$(printf 'c%.0s' $(seq 1 40))"
+setup hostunknown r1; host_fixture hostunknown C2; NEW_SHA="$UNKNOWN_SHA" publish "$R2" 0012_new.sql
+NEW_SHA="$UNKNOWN_SHA" run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && grep -q "cannot be compared with the running host build's" "$S/out" \
+  && ok "hostbuild: a commit the checkout does not have is not decided: the usual order applies (installed)" || { bad "hostunknown: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# The deliberate rollback: the override installs it, through the release's own
+# engine (handoff), which predates the flag and gets --force instead. The
+# release is also behind the running migrations, so an engine that read the
+# flag as a release id (no --force) would refuse it.
+setup hostrollback r1; host_fixture hostrollback C2
+jq '.migrations.last = "0013_later.sql"' "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"
+NEW_SHA="$C1" PUBLISH_PRE_FLAG_ENGINE=1 publish "$R2" 0012_new.sql bundle
+NEW_SHA="$C1" run_update --release "$R2" --allow-older-or-same-commit; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last status)" = succeeded ] && grep -q "Handing the rest of the update to release $R2" "$S/out" \
+  && ok "hostbuild: --allow-older-or-same-commit installs it, through a release engine that predates the flag" || { bad "hostrollback: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 
 # ── 9d. pg_dump's stderr: TimescaleDB's catalog warnings are not the operator's ─
 # A FULL dump of a TimescaleDB database always warns about the circular foreign

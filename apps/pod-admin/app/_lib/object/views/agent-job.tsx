@@ -1,52 +1,53 @@
 "use client";
 
 /**
- * The Job door on the agent page (0395, plan "Computer once, agents inside"
- * §6-§7): what this agent is FOR on its computer — its job and name, and,
- * for an agent made before seats, the OS user it runs as. Same agent, same
- * key: nothing is re-keyed (`agentUsers.setJob`, person-only, owner-only).
- * Anchored `#job`: a move refused because this agent holds the place links
- * here ("Or give <it> a job", `agent-move.tsx`).
+ * The Duty section of the agent page (0395, plan "Computer once, agents
+ * inside" §6-§7; duties, founder decisions of 30 Nov 2026): what this agent
+ * is FOR, chosen from the pod's duties with the ONE picker (`DutyPicker`),
+ * never typed — and, for an agent made before seats, the OS user it runs as.
+ * Shown for an agent on a computer AND one on no computer. Same agent, same
+ * key: nothing is re-keyed, and the duty never renames it
+ * (`agentUsers.setJob`, person-only, owner-only). Anchored `#job`: a move
+ * refused because this agent holds the place links here.
  */
 
 import { Button, Input } from "@heroui/react";
 import { useState } from "react";
-import {
-  agentRoleSlug,
-  isUnclaimedSeat,
-  seatLine,
-} from "@synap-core/types/agents";
+import { isUnclaimedSeat, seatLine } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
+import { DutyPicker } from "../../duty-picker";
 import { objectViewsT } from "./copy";
 
 export function AgentJob({
   agentUserId,
   computerName,
   role,
-  name,
   seat,
 }: {
   agentUserId: string;
-  computerName: string;
+  /** The computer it runs on; null = it runs on none. */
+  computerName: string | null;
   role: string | null;
-  name: string | null;
   seat: string | null;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
-  const [label, setLabel] = useState(role ? (name ?? "") : "");
+  const [duty, setDuty] = useState<string | null>(role);
   const [osUser, setOsUser] = useState(
     isUnclaimedSeat(seat) ? "" : (seat ?? "")
   );
   const save = trpc.agentUsers.setJob.useMutation({
-    onSuccess: () => void utils.agentUsers.list.invalidate(),
+    onSuccess: () => {
+      void utils.agentUsers.list.invalidate();
+      void utils.agentUsers.roster.invalidate();
+    },
   });
-  const slug = agentRoleSlug(label);
-  const seatEditable = isUnclaimedSeat(seat);
-  const changed =
-    (slug || null) !== role ||
-    (slug && label.trim() !== (name ?? "")) ||
-    (seatEditable && osUser.trim() !== "");
+  // An OS user is a computer's: only an agent on one, made before seats.
+  const seatEditable = !!computerName && isUnclaimedSeat(seat);
+  const changed = duty !== role || (seatEditable && osUser.trim() !== "");
+  const title = computerName
+    ? t("job.title", { computer: computerName })
+    : t("job.titleNoComputer");
   return (
     <section
       id="job"
@@ -54,15 +55,15 @@ export function AgentJob({
       data-testid="agent-job"
     >
       <h2 className="text-tiny font-medium uppercase tracking-wide text-foreground/65">
-        {t("job.title", { computer: computerName })}
+        {title}
       </h2>
-      <Input
-        size="sm"
-        label={t("job.label")}
-        placeholder={t("job.placeholder")}
-        value={label}
-        maxLength={80}
-        onValueChange={setLabel}
+      <DutyPicker
+        value={duty}
+        onChange={(next) => {
+          setDuty(next);
+          save.reset();
+        }}
+        label={title}
         isDisabled={save.isPending}
       />
       {seatEditable ? (
@@ -75,11 +76,11 @@ export function AgentJob({
           onValueChange={setOsUser}
           isDisabled={save.isPending}
         />
-      ) : (
+      ) : computerName && seat ? (
         <p className="text-small text-foreground/65">
           {t("job.runsAs", { seat: seatLine(seat) ?? "" })}
         </p>
-      )}
+      ) : null}
       <p className="text-small text-foreground/65">{t("job.same")}</p>
       {save.error && (
         <p role="alert" className="text-small text-danger">
@@ -95,8 +96,7 @@ export function AgentJob({
         onPress={() =>
           save.mutate({
             agentUserId,
-            role: slug || null,
-            label: slug ? label.trim() : null,
+            role: duty,
             ...(seatEditable && osUser.trim() ? { seat: osUser.trim() } : {}),
           })
         }

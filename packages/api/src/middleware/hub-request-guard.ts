@@ -163,6 +163,10 @@ function exempt(
 export const HUB_REST_EXEMPT_ROUTES: readonly ExemptRoute[] = [
   // stream — SSE (events.ts)
   exempt("GET", "/events/stream", "stream"),
+  // an app's durable chat turn: the SSE of one model turn, and its replay
+  // (routers/hub-protocol/rest/chat.ts)
+  exempt("POST", "/chat/turns", "stream"),
+  exempt("GET", "/chat/turns/:turnId/events", "stream"),
   // long_poll — bounded wait for the person's answer, up to 90 s
   // (services/focus-sessions/wait-for-answers.ts WAIT_MAX_SECONDS)
   exempt("GET", "/focus-sessions/:id/answers/wait", "long_poll"),
@@ -211,29 +215,6 @@ export function classifyHubRestRequest(
     if ((r.method === "*" || r.method === m) && r.pattern.test(rel))
       return r.kind;
   }
-  return null;
-}
-
-/** MCP tools that wait by design (a bounded long-poll, up to 90 s). */
-export const MCP_LONG_POLL_TOOLS: ReadonlySet<string> = new Set([
-  "synap_wait_for_answer",
-]);
-/** MCP tools that may run a model without declaring `openWorldHint`. */
-export const MCP_MODEL_TOOLS: ReadonlySet<string> = new Set(["synap_ask"]);
-
-/**
- * The exemption of one MCP `tools/call`, from the tool's own metadata:
- * `openWorldTools` = the tools that declare `openWorldHint: true`
- * (`openWorldToolNames`, routers/mcp/tools/index.ts).
- */
-export function classifyMcpToolCall(
-  toolName: string | undefined,
-  openWorldTools: ReadonlySet<string>
-): HubGuardExemption | null {
-  if (!toolName) return null;
-  if (MCP_LONG_POLL_TOOLS.has(toolName)) return "long_poll";
-  if (MCP_MODEL_TOOLS.has(toolName) || openWorldTools.has(toolName))
-    return "model";
   return null;
 }
 

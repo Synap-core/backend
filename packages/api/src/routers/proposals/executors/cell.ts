@@ -23,6 +23,7 @@ import {
   declaredFrameIoFields,
   readDeclaredFrameIo,
 } from "../../../services/cells/declared-frame-io.js";
+import { cellLiveRefusal } from "../../../services/cells/cell-live-authority.js";
 import {
   cellDefineScopeRefusal,
   cellInstallRefusal,
@@ -52,9 +53,10 @@ function isSize(v: unknown): v is { w: number; h: number } {
  * own stored payload here as `innerData`.
  */
 export async function applyCellDefineProposal(
-  { proposal, userId, input, deps }: ProposalExecutorArgs,
+  args: ProposalExecutorArgs,
   innerData: Record<string, unknown>
 ) {
+  const { proposal, userId, input } = args;
   const name = innerData.name as string | undefined;
   const rendererSource = innerData.rendererSource as string | undefined;
   if (!name || !rendererSource) {
@@ -153,6 +155,44 @@ export async function applyCellDefineProposal(
     );
   }
 
+  const frameIo = declaredFrameIoOf(innerData);
+
+  // WHO MAKES A CELL LIVE (founder, 7 Dec 2026, `cell-live-rule.ts`): the
+  // approver is an owner or admin of the reviewed space (a pod admin for a
+  // pod-wide cell). The review ladder's cell rung refuses anyone else first;
+  // this holds the rule for every path that reaches the executor.
+  const notLive = await cellLiveRefusal(userId, proposal.workspaceId ?? null);
+  if (notLive) {
+    throw attachFailureMeta(
+      new TRPCError({
+        code: "FORBIDDEN",
+        message: `Couldn't apply — ${notLive.error}`,
+        cause: { reasonCode: notLive.code },
+      }),
+      { errorClass: "conflict" }
+    );
+  }
+
+  // A proposal that NAMES a draft version (`cells.versions.sendForReview`)
+  // applies THAT draft, the immutable version the reviewer was shown, and the
+  // live version it keeps names it (`approved_from`).
+  const namedDraft = await approveNamedDraft(
+    innerData,
+    proposal.workspaceId ?? null,
+    proposedTypeKey,
+    userId,
+    input.proposalId
+  );
+  if (namedDraft) {
+    await markCellProposalApproved(args, input.proposalId);
+    return {
+      success: true,
+      primaryId: namedDraft.cellId,
+      primaryKind: "cell" as const,
+      primaryRole: "updated" as const,
+    };
+  }
+
   const cell = await defineCell({
     name,
     rendererSource,
@@ -226,29 +266,22 @@ export async function applyCellDefineProposal(
     // doors. Re-checked against the ceiling, never trusted: a payload that no
     // longer parses is refused and the proposal stays pending. An agent's
     // approved define stays `generated` (no `trustLevel`): its writes propose.
-    ...declaredFrameIoOf(innerData),
+    // READS = WHAT REVIEW SHOWED (side-effects review 7201a122 FX-5, R-C2):
+    // review runs a candidate with the reads its payload declares and, when
+    // it declares none, reads nothing (`frame-read.ts`, proposal surface).
+    // Approving one that declares none therefore stores `[]` (reads nothing),
+    // never NULL (undeclared: every ceiling op answered) and never the old
+    // declaration of the row it updates. Only this approve path: a person's
+    // own define, Synap's built-ins and package installs (`cell/install`,
+    // `installRendererBundle`) keep NULL as undeclared.
+    ...frameIo,
+    reads: frameIo.reads ?? [],
+    // The version this approval keeps names it (`widget_definition_versions`).
+    proposalId: input.proposalId,
     userId,
   });
 
-  await transitionProposal(db, {
-    to: ProposalStatus.APPROVED,
-    set: {
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      updatedAt: new Date(),
-    },
-    where: eq(proposals.id, input.proposalId),
-  });
-
-  // Report to IS telemetry (fire-and-forget — never blocks)
-  reportApproved(deps, proposal, input.proposalId);
-
-  deps.emitProposalReviewed(
-    input.proposalId,
-    proposal.workspaceId,
-    "approved",
-    userId
-  );
+  await markCellProposalApproved(args, input.proposalId);
   return {
     success: true,
     primaryId: cell.id,
@@ -256,6 +289,137 @@ export async function applyCellDefineProposal(
     primaryKind: "cell" as const,
     primaryRole: cell.changeType,
   };
+}
+
+/** Mark an applied `cell/define` proposal approved and say so. */
+async function markCellProposalApproved(
+  { proposal, userId, deps }: ProposalExecutorArgs,
+  proposalId: string
+): Promise<void> {
+  await transitionProposal(db, {
+    to: ProposalStatus.APPROVED,
+    set: {
+      reviewedBy: userId,
+      reviewedAt: new Date(),
+      updatedAt: new Date(),
+    },
+    where: eq(proposals.id, proposalId),
+  });
+
+  // Report to IS telemetry (fire-and-forget — never blocks)
+  reportApproved(deps, proposal, proposalId);
+
+  deps.emitProposalReviewed(
+    proposalId,
+    proposal.workspaceId,
+    "approved",
+    userId
+  );
+}
+
+/**
+ * Apply the draft a `cell/define` payload names, or null when it names none.
+ * Refused, with nothing written, when the draft is not the reviewed cell's
+ * (another scope or key), or when the payload no longer says what the draft
+ * holds (a `revise` of the proposal changed it: nobody reviewed the draft it
+ * would now apply).
+ */
+async function approveNamedDraft(
+  innerData: Record<string, unknown>,
+  reviewedWorkspaceId: string | null,
+  proposedTypeKey: string | undefined,
+  userId: string,
+  proposalId: string
+): Promise<{ cellId: string } | null> {
+  const {
+    approveCellDraft,
+    cellDefinePayloadMatchesDraft,
+    draftNamedBy,
+    CellVersionError,
+  } = await import("../../../services/cells/cell-version-lifecycle.js");
+  let named: ReturnType<typeof draftNamedBy>;
+  try {
+    named = draftNamedBy(innerData);
+  } catch (err) {
+    if (err instanceof CellVersionError) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+    }
+    throw err;
+  }
+  if (!named) return null;
+  const refuse = (message: string) =>
+    attachFailureMeta(new TRPCError({ code: "CONFLICT", message }), {
+      errorClass: "conflict",
+    });
+  const { widgetDefinitions, widgetDefinitionVersions } =
+    await import("@synap/database/schema");
+  const [cell] = await db
+    .select({
+      id: widgetDefinitions.id,
+      typeKey: widgetDefinitions.typeKey,
+      workspaceId: widgetDefinitions.workspaceId,
+    })
+    .from(widgetDefinitions)
+    .where(eq(widgetDefinitions.id, named.cellId))
+    .limit(1);
+  if (
+    !cell ||
+    (cell.workspaceId ?? null) !== reviewedWorkspaceId ||
+    (proposedTypeKey !== undefined && cell.typeKey !== proposedTypeKey)
+  ) {
+    throw refuse(
+      "This cell proposal names a version of a cell that is not the one it was reviewed for, and nothing was written."
+    );
+  }
+  const [draft] = await db
+    .select({
+      definition: widgetDefinitionVersions.definition,
+      draft: widgetDefinitionVersions.draft,
+    })
+    .from(widgetDefinitionVersions)
+    .where(
+      and(
+        eq(widgetDefinitionVersions.widgetDefinitionId, cell.id),
+        eq(widgetDefinitionVersions.version, named.version)
+      )
+    )
+    .limit(1);
+  if (!draft?.draft) {
+    throw refuse(
+      `This cell proposal names version ${named.version}, which is not a draft of this cell, and nothing was written.`
+    );
+  }
+  if (
+    !cellDefinePayloadMatchesDraft(
+      innerData,
+      cell,
+      named.version,
+      draft.definition as never
+    )
+  ) {
+    throw refuse(
+      `This cell proposal no longer says what draft ${named.version} holds (it was revised since it was sent), and nothing was written. Reject it and send the draft for review again.`
+    );
+  }
+  try {
+    return await approveCellDraft({
+      cellId: cell.id,
+      version: named.version,
+      userId,
+      proposalId,
+    });
+  } catch (err) {
+    if (err instanceof CellVersionError) {
+      throw attachFailureMeta(
+        new TRPCError({
+          code: err.code,
+          message: `Couldn't apply — ${err.message}`,
+        }),
+        { errorClass: "conflict" }
+      );
+    }
+    throw err;
+  }
 }
 
 /** The declared reads / writes a `cell/define` payload carries, re-checked. */

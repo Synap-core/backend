@@ -18,12 +18,17 @@
  * `http.allow_host` as the person (its own checks: a pod admin, a public host
  * name), a sensitive action with the proof of presence; `revoke` removes one
  * (`store: "config_settings"`, the row id).
+ *
+ * `skillHosts` is the other half of "where the pod may call" (pod admin's
+ * Sources): each skill the reader can see that declares its own sandbox
+ * egress list (`skills.metadata.allowedHosts`), projected to that one key.
  */
 
 import { presenceInput } from "../utils/presence-input.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { automations, and, ne, drizzleSql } from "@synap/database";
+import { automations, and, asc, db, eq, ne, drizzleSql } from "@synap/database";
+import { skills } from "@synap/database/schema";
 import {
   router,
   assertPodAdmin,
@@ -41,6 +46,10 @@ import {
 } from "../services/capabilities/http-get-json.js";
 import { httpGetJsonFlowHosts } from "../services/proposals/part-reach.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
+import { visibleSkillsWhere } from "../services/skills/visibility.js";
+
+/** At most this many skills are listed; `truncated` says when there were more. */
+export const SKILL_HOSTS_LIMIT = 200;
 
 const STORE_ENUM = z.enum([
   "governance_rules",
@@ -64,6 +73,8 @@ const setInput = z.object({
       "pending_proposal_cap",
       // 0430: the day's compute spend maximums (opt-in per pod).
       "compute_spend_daily_cents",
+      // 0467: one agent's read-only recipe runs open at once (default 5).
+      "read_recipe_open_runs",
     ])
     .optional(),
   limitValue: z.number().optional(),
@@ -122,6 +133,50 @@ export const govConfigRouter = router({
       })),
       unreadAutomations,
     };
+  }),
+
+  /**
+   * The active skills the reader can see that declare hosts their sandbox may
+   * call (`metadata.allowedHosts`), by name. Reads only that key, never the
+   * whole metadata bag or the skill's code.
+   */
+  skillHosts: protectedProcedure.query(async ({ ctx }) => {
+    // The key `SKILL_METADATA_ALLOWED_HOSTS` (capability-drift.ts) names.
+    const hostsKey = drizzleSql`${skills.metadata} -> 'allowedHosts'`;
+    const rows = await db
+      .select({
+        id: skills.id,
+        name: skills.name,
+        hosts: drizzleSql<unknown>`${hostsKey}`,
+      })
+      .from(skills)
+      .where(
+        and(
+          visibleSkillsWhere(ctx.userId, undefined, { allSpaces: true }),
+          eq(skills.status, "active"),
+          drizzleSql`jsonb_typeof(${hostsKey}) = 'array'`,
+          // Not `jsonb_array_length(...) > 0`: SQL does not short-circuit an
+          // AND, and that function throws on a skill whose value is a scalar.
+          drizzleSql`${hostsKey} <> '[]'::jsonb`
+        )
+      )
+      .orderBy(asc(skills.name))
+      .limit(SKILL_HOSTS_LIMIT + 1);
+    const listed = rows.slice(0, SKILL_HOSTS_LIMIT).flatMap((row) => {
+      const hosts = Array.isArray(row.hosts)
+        ? [
+            ...new Set(
+              row.hosts.filter(
+                (h): h is string => typeof h === "string" && h.length > 0
+              )
+            ),
+          ].sort()
+        : [];
+      return hosts.length > 0
+        ? [{ skillId: row.id, name: row.name, hosts }]
+        : [];
+    });
+    return { skills: listed, truncated: rows.length > SKILL_HOSTS_LIMIT };
   }),
 
   /**

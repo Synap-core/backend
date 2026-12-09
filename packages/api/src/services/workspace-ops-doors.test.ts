@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   ctxs: [] as Array<Record<string, unknown>>,
   archive: vi.fn(),
   update: vi.fn(),
+  ignore: vi.fn(),
   move: vi.fn(),
   grant: vi.fn(),
   homeWs: "33333333-3333-4333-8333-333333333333" as string | null,
@@ -27,7 +28,11 @@ vi.mock("../routers/workspaces.js", () => ({
   workspacesRouter: {
     createCaller: (ctx: Record<string, unknown>) => {
       h.ctxs.push(ctx);
-      return { archive: h.archive, update: h.update };
+      return {
+        archive: h.archive,
+        update: h.update,
+        setHealthIgnore: h.ignore,
+      };
     },
   },
 }));
@@ -71,7 +76,10 @@ import {
   renameWorkspaceDoor,
 } from "./workspace-ops-doors.js";
 import { workspaceHandlers } from "../routers/mcp/handlers/workspace.js";
-import type { McpToolContext } from "../routers/mcp/handlers/shared.js";
+import type {
+  McpToolContext,
+  McpToolHandler,
+} from "../routers/mcp/handlers/shared.js";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const AGENT = "22222222-2222-4222-8222-222222222222";
@@ -88,7 +96,8 @@ const actor = {
 };
 
 beforeEach(() => {
-  for (const fn of [h.archive, h.update, h.move, h.grant]) fn.mockReset();
+  for (const fn of [h.archive, h.update, h.ignore, h.move, h.grant])
+    fn.mockReset();
   h.ctxs = [];
   h.homeWs = WS;
 });
@@ -156,7 +165,9 @@ describe("workspace-ops doors → governed procedures", () => {
 
 describe("MCP tools call the doors", () => {
   const call = async (tool: string, args: Record<string, unknown>) => {
-    const res = await workspaceHandlers[tool]!({
+    const res = await (workspaceHandlers as Record<string, McpToolHandler>)[
+      tool
+    ]!({
       toolName: tool,
       args,
       userId: USER,
@@ -187,6 +198,38 @@ describe("MCP tools call the doors", () => {
     expect(h.update).toHaveBeenCalledWith({ id: WS, name: "N" });
     expect(
       await call("synap_update_workspace", { workspaceId: WS })
+    ).toHaveProperty("error");
+  });
+
+  it("synap_ignore_health_finding forwards key, reason and reasoning with the acting agent; clear drops the reason", async () => {
+    h.ignore.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    expect(
+      await call("synap_ignore_health_finding", {
+        workspaceId: WS,
+        key: "relation-as-property:deal.owner",
+        reason: "global def",
+        reasoning: "decision",
+      })
+    ).toMatchObject({ status: "proposed", proposalId: "p" });
+    expect(h.ignore).toHaveBeenCalledWith({
+      workspaceId: WS,
+      key: "relation-as-property:deal.owner",
+      reason: "global def",
+      reasoning: "decision",
+    });
+    expect(h.ctxs[0]).toMatchObject({ agentUserId: AGENT, workspaceId: WS });
+    await call("synap_ignore_health_finding", {
+      workspaceId: WS,
+      key: "always-on-skills",
+      clear: true,
+    });
+    expect(h.ignore).toHaveBeenLastCalledWith({
+      workspaceId: WS,
+      key: "always-on-skills",
+      clear: true,
+    });
+    expect(
+      await call("synap_ignore_health_finding", { key: "always-on-skills" })
     ).toHaveProperty("error");
   });
 

@@ -21,6 +21,7 @@ creative-loop.md
 graph-gardening.md
 next-action.md
 reading.md
+libraries.md
 multi-entity-capture.md
 worked-examples.md
 crm.md
@@ -30,6 +31,7 @@ inline-patterns.md
 focus-sessions.md
 automations.md
 diagnostics.md
+pod-health.md
 workspace-design.md
 workspace-edges.md
 more.md
@@ -43,3 +45,4 @@ processes.md
 mcp-remote-servers.md
 hand-off.md
 asks.md
+layers.md

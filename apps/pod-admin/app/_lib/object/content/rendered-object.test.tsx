@@ -11,7 +11,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CELL_MODULE_FRAME_SANDBOX } from "@synap-core/types/cell-bridge";
+import {
+  CELL_FRAME_SANDBOX,
+  CELL_MODULE_FRAME_SANDBOX,
+  proposedDocumentCreate,
+} from "@synap-core/types/cell-bridge";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 
@@ -46,7 +50,7 @@ vi.mock("../../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: query(() => reads.status),
-      hostModules: query(() => reads.modules),
+      hostModuleManifest: query(() => reads.modules),
     },
     profiles: { getEffectiveRenderers: query(() => reads.effective) },
     widgetDefinitions: { get: query(() => reads.cell, "cell") },
@@ -57,9 +61,12 @@ import {
   ModuleCell,
   RenderedObject,
   RendererNotice,
+  type AttachedLookToDraw,
   type FallbackContext,
 } from "./rendered-object";
 import { forgetHostModules } from "./use-host-modules";
+import { FIT_FRAME_INITIAL_HEIGHT, rememberFitHeight } from "./fit-height";
+import { installHostModulesForTest } from "./host-modules-fixture";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const iframes = (m: string) => m.match(/<iframe\b[^>]*>/gi) ?? [];
@@ -83,17 +90,13 @@ const STATUS = {
     },
   ],
 };
+/** The bundle's host modules, read through its manifest (decision a2e3315c). */
 const MODULES = {
-  notModified: false,
-  setSha256: "s1",
-  modules: {
-    react: "r",
-    reactDom: "rd",
-    reactDomClient: "rdc",
-    jsxRuntime: "jsx",
-    tokensCss: ":root{}",
-  },
-  kitExports: [],
+  react: "r",
+  reactDom: "rd",
+  reactDomClient: "rdc",
+  jsxRuntime: "jsx",
+  tokensCss: ":root{}",
 };
 const CELL = {
   typeKey: BOARD,
@@ -140,12 +143,12 @@ const drawRecord = (subject: RendererSubject = detail) =>
     />
   );
 
-beforeEach(() => {
+beforeEach(async () => {
   forgetHostModules();
   reads.status = { data: STATUS };
   reads.effective = {};
   reads.cell = { data: CELL };
-  reads.modules = { data: MODULES };
+  reads.modules = { data: await installHostModulesForTest(MODULES) };
   reads.asked = [];
 });
 
@@ -357,6 +360,271 @@ describe("a record's slot never waits on a renderer that cannot come", () => {
   });
 });
 
+describe("a kind's HTML card on a record (founder dogfood, 7 Dec 2026)", () => {
+  // The pod's own answer on build 74eafc2b: Company's card is bound to the
+  // HTML cell `generated:company-card`, stored `iframe` (runtime `direct`),
+  // written for the widget host and declaring no reads.
+  const HTML_CARD = "generated:company-card";
+  const CARD_PAGE = `<!DOCTYPE html><html><body><div id="root">Loading…</div><script>
+SynapWidget.onInit(async function (init) {
+  var res = await SynapWidget.query('entities.get', { id: init.context.entityId });
+  document.getElementById('root').textContent = res.title;
+});</script></body></html>`;
+  const company: RendererSubject = {
+    kind: "entity",
+    slot: "entity-card",
+    entityId: ENTITY,
+    profileSlug: "company",
+  };
+  const unescape = (s: string) =>
+    s
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#x27;/g, "'")
+      .replace(/&amp;/g, "&");
+  const srcdoc = (frame: string) =>
+    unescape(/\ssrcdoc="([^"]*)"/i.exec(frame)?.[1] ?? "");
+
+  beforeEach(() => {
+    reads.status = {
+      data: {
+        ...STATUS,
+        installed: [
+          ...STATUS.installed,
+          {
+            key: HTML_CARD,
+            runtime: "direct",
+            contentKind: "entity-card",
+            viewTypes: [],
+          },
+        ],
+      },
+    };
+    reads.effective = {
+      data: {
+        "entity-card": { kind: "cell", cellKey: HTML_CARD },
+        sources: { "entity-card": "pod" },
+      },
+    };
+    reads.cell = {
+      data: {
+        typeKey: HTML_CARD,
+        rendererType: "iframe",
+        rendererSource: CARD_PAGE,
+        reads: null,
+        workspaceId: null,
+      },
+    };
+  });
+
+  it("draws the card in the page frame, asked as the cell, with the record as its widget context", () => {
+    const out = drawRecord(company);
+    const frames = iframes(out);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toContain(`sandbox="${CELL_FRAME_SANDBOX}"`);
+    expect(frames[0]).toContain(`data-frame-reads="cell:${HTML_CARD}"`);
+    const doc = srcdoc(frames[0]!);
+    // The card's own code runs, after the widget host it calls.
+    expect(doc).toContain("SynapWidget.onInit(async function (init)");
+    expect(doc.indexOf("window.SynapWidget = {")).toBeLessThan(
+      doc.indexOf("SynapWidget.onInit(async function (init)")
+    );
+    // `onInit`'s context is THIS record, in the record's space.
+    expect(doc).toContain(`var ENTITY = "${ENTITY}";`);
+    expect(doc).toContain('workspaceId: "ws-1"');
+    // Never the preview's sample person.
+    expect(doc).toContain("var SAMPLE = null;");
+    expect(out).not.toContain("IDENTITY-CARD");
+    expect(reads.asked).toEqual([`cell:{"typeKey":"${HTML_CARD}"}`]);
+  });
+
+  it("the same on the record's page (its detail slot)", () => {
+    reads.effective = {
+      data: {
+        "entity-detail": { kind: "cell", cellKey: HTML_CARD },
+        sources: { "entity-detail": "pod" },
+      },
+    };
+    const frames = iframes(drawRecord({ ...company, slot: "entity-detail" }));
+    expect(frames).toHaveLength(1);
+    expect(srcdoc(frames[0]!)).toContain(`var ENTITY = "${ENTITY}";`);
+  });
+
+  it("the card fits its own height; the detail keeps the page's inline height (founder dogfood, 8 Dec 2026)", () => {
+    // A 120 px company card sat in a 626 px frame: the card slot measures
+    // its page and starts small, the detail slot is unchanged.
+    const [card] = iframes(drawRecord(company));
+    expect(card).toContain(` style="height:${FIT_FRAME_INITIAL_HEIGHT}px"`);
+    expect(card).not.toContain("min-h-[420px]");
+    expect(srcdoc(card!)).toContain('type: "synap:resize"');
+    reads.effective = {
+      data: {
+        "entity-detail": { kind: "cell", cellKey: HTML_CARD },
+        sources: { "entity-detail": "pod" },
+      },
+    };
+    const [detail] = iframes(drawRecord({ ...company, slot: "entity-detail" }));
+    expect(detail).toContain("min-h-[420px]");
+    expect(detail).not.toMatch(/\sstyle="height:/);
+    expect(srcdoc(detail!)).not.toContain('type: "synap:resize"');
+  });
+
+  it("the next card of the same cell starts at the height the last one took: a list does not jump", () => {
+    rememberFitHeight(`cell:${HTML_CARD}`, 212);
+    const [card] = iframes(drawRecord(company));
+    expect(card).toContain(' style="height:212px"');
+  });
+
+  it("a page too large to run, or a cell with no source, keeps the record's own content", () => {
+    reads.cell = {
+      data: {
+        typeKey: HTML_CARD,
+        rendererType: "iframe",
+        rendererSource: "",
+        workspaceId: null,
+      },
+    };
+    const noSource = drawRecord(company);
+    expect(iframes(noSource)).toHaveLength(0);
+    expect(noSource).toContain("<p>IDENTITY-CARD</p>");
+    reads.cell = {
+      data: {
+        typeKey: HTML_CARD,
+        rendererType: "iframe",
+        rendererSource: `<!DOCTYPE html><p>${"x".repeat(2_100_000)}</p>`,
+        workspaceId: null,
+      },
+    };
+    const tooLarge = drawRecord(company);
+    expect(iframes(tooLarge)).toHaveLength(0);
+    expect(tooLarge).toContain("<p>IDENTITY-CARD</p>");
+  });
+
+  it("where an editor checks the look, a page too large to run says so above the record's own card", () => {
+    reads.cell = {
+      data: {
+        typeKey: HTML_CARD,
+        rendererType: "iframe",
+        rendererSource: `<!DOCTYPE html><p>${"x".repeat(2_100_000)}</p>`,
+        workspaceId: null,
+      },
+    };
+    const checked = html(
+      <RenderedObject
+        subject={company}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        sayTooLarge
+      />
+    );
+    expect(iframes(checked)).toHaveLength(0);
+    expect(checked).toContain("Too large to draw here");
+    expect(checked).toContain("<p>IDENTITY-CARD</p>");
+    // A reader's record page keeps the card alone.
+    expect(drawRecord(company)).not.toContain("Too large to draw here");
+  });
+
+  it("a module card on the same record still runs in the module frame, unchanged", () => {
+    reads.effective = {
+      data: {
+        "entity-card": { kind: "cell", cellKey: BOARD, props: {} },
+        sources: { "entity-card": "profile" },
+      },
+    };
+    reads.cell = { data: CELL };
+    const out = drawRecord(company);
+    const frames = iframes(out);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toContain(`sandbox="${CELL_MODULE_FRAME_SANDBOX}"`);
+    // Hidden under the record's own content until it is ready, as before.
+    expect(frames[0]).toContain('aria-hidden="true"');
+    expect(out).toContain("IDENTITY-CARD");
+  });
+
+  it("a proposed state never runs the card (it declared no `proposed` input)", () => {
+    const out = html(
+      <RenderedObject
+        subject={company}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        proposed={{
+          op: "update",
+          fields: [
+            {
+              path: "title",
+              op: "change",
+              before: "Acme",
+              after: "Acme 2",
+              drift: "unchanged",
+            },
+          ],
+        }}
+      />
+    );
+    expect(iframes(out)).toHaveLength(0);
+    expect(out).toContain("<p>IDENTITY-CARD</p>");
+  });
+});
+
+describe("a record that opens on a page attached to it (its kind's attached page)", () => {
+  const PAGE = "33333333-3333-4333-8333-333333333333";
+  const opensOnPage = {
+    data: {
+      "entity-detail": null,
+      sources: { "entity-detail": "default" },
+      attached: {
+        "entity-detail": {
+          surface: { type: "document", id: PAGE },
+          body: "html",
+          title: "Storage page, 3 variants",
+        },
+        "entity-card": null,
+      },
+    },
+  };
+  const drawWithLook = (
+    look?: (l: AttachedLookToDraw) => ReactElement | null
+  ) =>
+    html(
+      <RenderedObject
+        subject={detail}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        {...(look ? { attachedLook: look } : {})}
+      />
+    );
+  const showPage = (l: AttachedLookToDraw) => (
+    <p>
+      PAGE:{l.surface.id}:{l.body}:{l.title}
+    </p>
+  );
+
+  it("the page's drawing of the attached page replaces its own content", () => {
+    reads.effective = opensOnPage;
+    expect(drawWithLook(showPage)).toBe(
+      `<p>PAGE:${PAGE}:html:Storage page, 3 variants</p>`
+    );
+  });
+
+  it("on a pod with no renderer bundle too: the page needs no cell", () => {
+    reads.status = { data: { bundle: null, defaults: {}, installed: [] } };
+    reads.effective = opensOnPage;
+    expect(drawWithLook(showPage)).toBe(
+      `<p>PAGE:${PAGE}:html:Storage page, 3 variants</p>`
+    );
+  });
+
+  it("a page that does not draw it (null), or one with no drawing, keeps its own content", () => {
+    reads.effective = opensOnPage;
+    expect(drawWithLook(() => null)).toBe("<p>IDENTITY-CARD</p>");
+    expect(drawWithLook()).toBe("<p>IDENTITY-CARD</p>");
+  });
+});
+
 describe("ModuleCell — refused and not installed", () => {
   const source = {
     code: 'import { Card } from "@synap/kit";\nexport default function C() { return null; }',
@@ -397,5 +665,127 @@ describe("RendererNotice", () => {
     const out = html(<RendererNotice action={<a href="/x">DOOR</a>} />);
     expect(out).toContain("Synap’s renderers aren’t on this pod.");
     expect(out).toContain("DOOR");
+  });
+});
+
+describe("a proposed state (frame contract v9): only a cell that declared it draws it", () => {
+  const PROPOSED = {
+    op: "update" as const,
+    fields: [
+      {
+        path: "properties.website",
+        op: "change" as const,
+        before: "https://old.example",
+        after: "https://acme.example",
+        drift: "unchanged" as const,
+      },
+    ],
+  };
+  const bound = () => {
+    reads.effective = {
+      data: {
+        "entity-detail": { kind: "cell", cellKey: BOARD, props: {} },
+        sources: { "entity-detail": "profile" },
+      },
+    };
+  };
+  const drawProposed = () =>
+    html(
+      <RenderedObject
+        subject={detail}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        proposed={PROPOSED}
+      />
+    );
+
+  it("a cell that did not declare it is never mounted: the page's own drawing", () => {
+    bound();
+    const out = drawProposed();
+    // The page's own drawing, in the resolved cell's place; no frame at all.
+    expect(out).toContain("<p>IDENTITY-CARD</p>");
+    expect(iframes(out)).toHaveLength(0);
+    expect(out).not.toContain('aria-busy="true"');
+    // A declaration anywhere but its stored config does not count.
+    reads.cell = { data: { ...CELL, inputs: ["proposed"] } };
+    expect(iframes(drawProposed())).toHaveLength(0);
+    reads.cell = {
+      data: { ...CELL, defaultConfig: { inputs: ["proposed", "draft"] } },
+    };
+    expect(iframes(drawProposed())).toHaveLength(0);
+  });
+
+  it("a cell that declared it runs, under the page's own drawing until ready", () => {
+    bound();
+    reads.cell = {
+      data: { ...CELL, defaultConfig: { inputs: ["proposed"] } },
+    };
+    const out = drawProposed();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).toContain("IDENTITY-CARD");
+  });
+
+  it("the same cell draws the object as it is when no proposed state is asked", () => {
+    bound();
+    expect(iframes(drawRecord())).toHaveLength(1);
+  });
+});
+
+describe("a document a request would create (frame contract 11): no id, its body handed over", () => {
+  const DOC_CELL = "cell:synap-renderers:document";
+  const created: RendererSubject = {
+    kind: "document",
+    documentId: "",
+    documentType: "markdown",
+  };
+  const drawCreate = () =>
+    html(
+      <RenderedObject
+        subject={created}
+        workspaceId="ws-1"
+        title="Launch plan"
+        fallback={FALLBACK}
+        proposed={proposedDocumentCreate({
+          title: "Launch plan",
+          markdown: "# Launch plan",
+        })}
+      />
+    );
+  beforeEach(() => {
+    reads.status = {
+      data: {
+        ...STATUS,
+        defaults: { document: "document" },
+        installed: [
+          {
+            key: DOC_CELL,
+            runtime: "frame",
+            contentKind: "document",
+            viewTypes: [],
+          },
+        ],
+      },
+    };
+  });
+
+  it("the document cell runs only when it declared the proposed input; else the page's own drawing", () => {
+    reads.cell = { data: { ...CELL, typeKey: DOC_CELL } };
+    let out = drawCreate();
+    expect(iframes(out)).toHaveLength(0);
+    expect(out).toContain("IDENTITY-CARD");
+    reads.cell = {
+      data: {
+        ...CELL,
+        typeKey: DOC_CELL,
+        defaultConfig: { inputs: ["proposed"] },
+      },
+    };
+    out = drawCreate();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).not.toContain("IDENTITY-CARD");
+    expect(reads.asked).toContain(
+      `cell:${JSON.stringify({ typeKey: DOC_CELL })}`
+    );
   });
 });

@@ -326,6 +326,17 @@
       "capability": null
     }
   },
+  "synap/pod-health": {
+    "teachesTools": ["synap_diagnose", "synap_run_capability"],
+    "skillGroup": "govern",
+    "alwaysOn": false,
+    "summary": "Analyze pod health (owner or admin): read the work and reactions marks (pod_health.read_section, the same read as synap_diagnose type work / reactions), look closer, file ONE cleanup pack (pod_hygiene.propose_pack, evidence or inconclusive per item), never apply anything, report in the room.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "synap/workspace-design": {
     "teachesTools": [
       "create_workspace",
@@ -417,6 +428,17 @@
     "skillGroup": "core",
     "alwaysOn": false,
     "summary": "Lenses: workspace vs project vs pod-wide scoping.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "synap/layers": {
+    "teachesTools": [],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "The four layers (data, displays, engine, sources), their order, and the display every new object gets offered.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1104,7 +1126,7 @@
     "teachesTools": ["create_document", "update_document", "create_surface"],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "HTML artifacts: create, attach, edit, declared reads, window.synap.context, brand; what is not available yet.",
+    "summary": "HTML artifacts: create, attach, edit, declared reads, window.synap.context, brand tokens, block edits (replace_block).",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1236,6 +1258,17 @@
     "skillGroup": "core",
     "alwaysOn": false,
     "summary": "Asks: the full shapes of an ask (confirm, choose with followUp and media, form, act, provide) and its shared fields, with examples.",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "synap/libraries": {
+    "teachesTools": ["synap_search_library", "synap_find", "synap_ask"],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "Libraries: find a library (find's libraries catalog, ask's pointer), read its card, search inside it with search_library; the Personal library is one of them.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,

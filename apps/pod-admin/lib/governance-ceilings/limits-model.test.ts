@@ -3,6 +3,9 @@ import {
   EMPTY_LIMIT_DRAFT,
   LIMIT_VALUE_MAX,
   createLimitInput,
+  defaultLimitLines,
+  limitAxis,
+  limitCountsToday,
   limitEndsAt,
   limitSpaceId,
   limitUsage,
@@ -109,6 +112,7 @@ describe("parseLimitValue", () => {
 describe("createLimitInput", () => {
   it("builds a pod-wide limit on every agent", () => {
     expect(createLimitInput({ ...EMPTY_LIMIT_DRAFT, value: "100" })).toEqual({
+      axis: "daily_write_count",
       principalKind: "any",
       scopeKind: "pod",
       limitValue: 100,
@@ -118,6 +122,7 @@ describe("createLimitInput", () => {
   it("builds one agent's limit in one space", () => {
     expect(
       createLimitInput({
+        axis: "daily_write_count",
         who: "agent",
         agentUserId: "a1",
         where: "space",
@@ -125,6 +130,7 @@ describe("createLimitInput", () => {
         value: "20",
       })
     ).toEqual({
+      axis: "daily_write_count",
       principalKind: "agent",
       agentUserId: "a1",
       scopeKind: "workspace",
@@ -141,5 +147,74 @@ describe("createLimitInput", () => {
     expect(
       createLimitInput({ ...EMPTY_LIMIT_DRAFT, where: "space", value: "5" })
     ).toBeNull();
+  });
+
+  it("builds a read-only runs limit on its own axis (0467)", () => {
+    expect(
+      createLimitInput({
+        ...EMPTY_LIMIT_DRAFT,
+        axis: "read_recipe_open_runs",
+        value: "3",
+      })
+    ).toEqual({
+      axis: "read_recipe_open_runs",
+      principalKind: "any",
+      scopeKind: "pod",
+      limitValue: 3,
+    });
+  });
+});
+
+// 0467 (founder, 30 Nov 2026: "Make it a real setting"): the read-only runs
+// one agent may have open is a limit on this page, beside the daily writes.
+describe("which limit a row is", () => {
+  it("reads the two axes of this page; a row with none is the daily write limit", () => {
+    expect(limitAxis(row())).toBe("daily_write_count");
+    expect(limitAxis(row({ axis: "read_recipe_open_runs" }))).toBe(
+      "read_recipe_open_runs"
+    );
+    // An axis another door sets is drawn by its own name, never as writes.
+    expect(limitAxis(row({ axis: "worker_pending_approvals" }))).toBe("other");
+  });
+
+  it("only the daily write limit counts today's use", () => {
+    expect(limitCountsToday("daily_write_count")).toBe(true);
+    expect(limitCountsToday("read_recipe_open_runs")).toBe(false);
+    expect(limitCountsToday("other")).toBe(false);
+  });
+});
+
+describe("defaultLimitLines", () => {
+  const defaults = [
+    { axis: "daily_write_count", value: null },
+    { axis: "read_recipe_open_runs", value: 5 },
+  ];
+
+  it("shows the read-only runs default (5); the daily writes have none to show", () => {
+    expect(defaultLimitLines([], defaults)).toEqual([
+      { axis: "read_recipe_open_runs", value: 5 },
+    ]);
+  });
+
+  it("a pod-wide limit for every agent replaces the default; a narrower one does not", () => {
+    const podWide = row({
+      axis: "read_recipe_open_runs",
+      principalKind: "any",
+      scopeKind: "pod",
+      limitValue: 8,
+    });
+    expect(defaultLimitLines([podWide], defaults)).toEqual([]);
+    const oneAgent = row({ axis: "read_recipe_open_runs", limitValue: 2 });
+    expect(defaultLimitLines([oneAgent], defaults)).toEqual([
+      { axis: "read_recipe_open_runs", value: 5 },
+    ]);
+    // A daily write limit does not replace the read default.
+    expect(
+      defaultLimitLines([row({ principalKind: "any" })], defaults)
+    ).toHaveLength(1);
+  });
+
+  it("an unread list of defaults shows none (never a guessed number)", () => {
+    expect(defaultLimitLines([], undefined)).toEqual([]);
   });
 });

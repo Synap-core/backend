@@ -34,6 +34,8 @@ export const WAIT_KINDS = [
   "try_it",
   "access",
   "decide",
+  // a handed session no runner serves: starting it is the person's move
+  "agent_not_running",
   // the ball is theirs
   "their_reply",
   "their_document",
@@ -84,6 +86,7 @@ export const WAIT_KIND_BALL = {
   try_it: "me",
   access: "me",
   decide: "me",
+  agent_not_running: "me",
   their_reply: "them",
   their_document: "them",
   signature: "them",
@@ -155,6 +158,7 @@ export const WAIT_KIND_FROM = {
   ai: {
     credits_low: "payment",
     credits_empty: "payment",
+    limit_reached: "payment",
     suspended: "payment",
     not_entitled: "payment",
     budget_paused: "vendor",

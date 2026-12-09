@@ -4,7 +4,7 @@
  * Playbooks & Capability Substrate — the session-template store.
  * A Playbook is CONFIGURATION (a template of a Session): goal + params +
  * granted capabilities + input-strategy + channel-spec + expected outputs +
- * optional schedule + executor target.
+ * activators (its schedule among them) + executor target.
  *
  * Governance: every create / update / archive flows through
  * `checkPermissionOrPropose({ subjectType: "playbook", action })` and the
@@ -97,8 +97,8 @@ import {
 } from "../schemas/playbook-process.js";
 import { sessionCriteriaSchema } from "../schemas/session-criteria.js";
 import {
+  foldScheduleInput,
   playbookScheduleInputSchema,
-  retiredScheduleRefusal,
 } from "../schemas/playbook-schedule.js";
 import {
   playbookDefinitionSchema,
@@ -203,7 +203,7 @@ import { resolvePlaybookRunWriteWorkspace } from "../services/playbooks/resolve-
 import { computePlaybookScorecard } from "@synap/jobs/utils/playbook-scorecard.js";
 import {
   addPlaybookAutomation,
-  readDriverAutomationId,
+  readFlowAutomationId,
 } from "../services/playbooks/playbook-automation-links.js";
 import {
   listProcesses,
@@ -472,8 +472,8 @@ const linkEndpointTypeSchema = z.enum([
 
 // The richer JSONB shapes (params/inputStrategy/channelSpec/expectedOutputs)
 // conform to @synap/playbooks contracts; stored loosely and validated at the
-// domain boundary, so accept them as open JSON here. `stages` and `schedule`
-// are the exceptions — validated by their own schemas (../schemas/).
+// domain boundary, so accept them as open JSON here. `stages` is the
+// exception — validated by its own schema (../schemas/).
 const jsonRecord = z.record(z.string(), z.unknown());
 
 /**
@@ -568,13 +568,18 @@ async function assertNoPlaybookLinkCycle(self: {
   }
 }
 
-/** The retired `schedule` input is refused when it could never fire. */
-function refuseUnfoldableSchedule(
+/** The retired `schedule` input as the activator it says (`foldScheduleInput`), or refused. */
+function foldScheduleOrRefuse(
   schedule: unknown,
   subjectProfile: unknown
-): void {
-  const reason = retiredScheduleRefusal(schedule, subjectProfile);
-  if (reason) throw new TRPCError({ code: "BAD_REQUEST", message: reason });
+): z.infer<typeof updateInputSchema>["subjectProfile"] {
+  const folded = foldScheduleInput(schedule, subjectProfile);
+  if ("error" in folded) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: folded.error });
+  }
+  return (folded.subjectProfile ?? undefined) as z.infer<
+    typeof updateInputSchema
+  >["subjectProfile"];
 }
 
 /**
@@ -2220,8 +2225,12 @@ export const playbooksRouter = router({
       // approval replay and the insert all carry the same stored shape.
       input.subjectProfile = foldProcessDeclarationsOrRefuse(input);
       if (input.schedule) {
-        refuseUnfoldableSchedule(input.schedule, input.subjectProfile ?? null);
+        input.subjectProfile = foldScheduleOrRefuse(
+          input.schedule,
+          input.subjectProfile ?? null
+        );
       }
+      delete input.schedule;
       await assertNoPlaybookLinkCycle({
         id: input.proposedPlaybookId ?? null,
         name: input.name,
@@ -2338,7 +2347,6 @@ export const playbooksRouter = router({
           tools: input.tools,
           guidance: input.guidance,
           subjectProfile: input.subjectProfile,
-          schedule: input.schedule,
           metadata: input.metadata,
           executor: input.executor,
           status: input.status,
@@ -2489,7 +2497,6 @@ export const playbooksRouter = router({
               tools: input.tools ?? [],
               guidance: input.guidance ?? [],
               subjectProfile: input.subjectProfile ?? null,
-              schedule: input.schedule ?? null,
               metadata: input.metadata ?? {},
               executor: input.executor,
               status: input.status ?? "draft",
@@ -2529,13 +2536,12 @@ export const playbooksRouter = router({
         );
       }
 
-      // Side-effects only for a true insert. A 23505 reuse must NOT re-materialize
-      // cron automations or re-attach a context skill (would spam those too).
+      // Side-effects only for a true insert. A 23505 reuse must NOT recompile
+      // activator rules or re-attach a context skill (would spam those too).
       if (!reused) {
         warnUnresolvedGoalReferences(created);
 
-        // Declared activators (a retired `schedule` folded into one) →
-        // governed rules (the ONE rule door), linked as `activator`.
+        // Declared activators → governed rules (the ONE rule door).
         await convergeActivatorsAfterWrite(created.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
@@ -2545,7 +2551,7 @@ export const playbooksRouter = router({
         // playbook" instruction as a non-runnable `instruction` skill and link it
         // playbook→skill via a non-grant `documents` edge (kept OUT of the
         // grantable/runnable set so it's never executed). Rides the playbook's
-        // approval exactly like the cron automation above (this direct-create path
+        // approval exactly like the activator rules above (this direct-create path
         // is only reached AFTER checkPermissionOrPropose granted).
         //
         // TWO TRUST BOUNDARIES, deliberately separate: approving the PLAYBOOK is
@@ -2662,12 +2668,16 @@ export const playbooksRouter = router({
           existing.subjectProfile
         ) as typeof input.subjectProfile;
       }
+      // A `schedule` input (folded) or `null` replaces a schedule still in the
+      // retired column: one clock (`clearRetiredSchedule`, in the write below).
+      const clearsRetiredSchedule = input.schedule !== undefined;
       if (input.schedule) {
-        refuseUnfoldableSchedule(
+        input.subjectProfile = foldScheduleOrRefuse(
           input.schedule,
           input.subjectProfile ?? existing.subjectProfile
         );
       }
+      delete input.schedule;
       // 2b'. A loop of links / steps is refused (the create door's rule):
       // on a change of what it follows, its steps or its name, and when it
       // becomes active again (an archived playbook was outside the walk).
@@ -2847,13 +2857,14 @@ export const playbooksRouter = router({
           ...(input.subjectProfile !== undefined
             ? { subjectProfile: input.subjectProfile }
             : {}),
-          ...(input.schedule !== undefined ? { schedule: input.schedule } : {}),
           ...(input.executor !== undefined ? { executor: input.executor } : {}),
           ...(input.status !== undefined ? { status: input.status } : {}),
           ...(input.scope !== undefined ? { scope: input.scope } : {}),
           ...(input.runner !== undefined ? { runner: input.runner } : {}),
           ...(input.requires !== undefined ? { requires: input.requires } : {}),
           ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+          // Replayed as `null`: the approval clears the retired column too.
+          ...(clearsRetiredSchedule ? { schedule: null } : {}),
         },
       });
 
@@ -2893,7 +2904,6 @@ export const playbooksRouter = router({
       if (input.guidance !== undefined) set.guidance = input.guidance;
       if (input.subjectProfile !== undefined)
         set.subjectProfile = input.subjectProfile;
-      if (input.schedule !== undefined) set.schedule = input.schedule;
       if (input.executor !== undefined) set.executor = input.executor;
       if (input.status !== undefined) set.status = input.status;
       if (input.scope !== undefined) set.scope = input.scope;
@@ -2922,6 +2932,11 @@ export const playbooksRouter = router({
       let updated: Playbook;
       try {
         updated = await database.transaction(async (tx) => {
+          if (clearsRetiredSchedule) {
+            const { clearRetiredSchedule } =
+              await import("../services/playbooks/retired-schedule.js");
+            await clearRetiredSchedule(tx, input.id);
+          }
           const [row] = await tx
             .update(playbooks)
             .set(set)
@@ -2952,12 +2967,11 @@ export const playbooksRouter = router({
 
       warnUnresolvedGoalReferences(updated);
 
-      // Activators live in `subjectProfile`, their rule prose names the
-      // playbook, only an ACTIVE playbook declares them, and a retired
-      // `schedule` is folded into one — converge when any of them moved
+      // Activators live in `subjectProfile` (a retired `schedule` input was
+      // folded into it above), their rule prose names the playbook, and only
+      // an ACTIVE playbook declares them — converge when any of them moved
       // (idempotent otherwise).
       if (
-        input.schedule !== undefined ||
         input.subjectProfile !== undefined ||
         input.name !== undefined ||
         (input.status !== undefined && input.status !== existing.status)
@@ -3626,6 +3640,10 @@ export const playbooksRouter = router({
         });
       }
 
+      const heldWhole =
+        !!input.agentUserId &&
+        !approvedReplay &&
+        playbook.executor !== "generate";
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         // The approver's own check on an approved replay (see `approvedReplay`);
@@ -3641,6 +3659,10 @@ export const playbooksRouter = router({
         // e3c39721 §5: the draft was unreachable). Floors and rules above the
         // default still propose. Not on a replay: its approval was the accept.
         ...(input.agentUserId && !approvedReplay ? { heldAsDraft: true } : {}),
+        // Held WHOLE only when `runPlaybook` holds it: a one-shot
+        // (`executor: "generate"`) makes its model call at once, so an agent
+        // whose writes need approval must still be asked (rung 5).
+        ...(heldWhole ? { heldBeforeAnyEffect: true } : {}),
         // Pre-approval (founder, 10 Nov 2026): a rule a person made for THIS
         // playbook at THIS version may lift that hold; the grant then says so
         // (`preApprovedByRuleId`). A broad rule never does.
@@ -3857,8 +3879,8 @@ export const playbooksRouter = router({
 
   /**
    * Get the flow graph for a playbook (Option-C model: playbook references an
-   * automation that owns the flow definition: its driving automation, the
-   * `schedule`/`flow` row in `playbook_automations`, 0425).
+   * automation that owns the flow definition: its canvas flow, the `flow`
+   * row in `playbook_automations`, 0425; a schedule is an activator).
    *
    * If it has one → load that automation's flowDefinition.
    * If NOT set → return a lazy starter graph (NOT persisted) seeded from the
@@ -3930,10 +3952,11 @@ export const playbooksRouter = router({
         });
       }
 
-      // Existing automation → return its persisted flow. The driving
-      // automation is the playbook's `schedule`/`flow` join row (0425).
+      // Existing automation → return its persisted canvas flow: the
+      // playbook's `flow` join row (0425). A schedule is an activator, never
+      // a flow.
       const database = await getDb();
-      const driverId = await readDriverAutomationId(database, playbook.id);
+      const driverId = await readFlowAutomationId(database, playbook.id);
       if (driverId) {
         const automation = await database.query.automations.findFirst({
           where: eq(automations.id, driverId),

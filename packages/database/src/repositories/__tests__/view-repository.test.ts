@@ -113,6 +113,41 @@ describe("ViewRepository", () => {
     });
   });
 
+  describe("category follows the type (one derivation)", () => {
+    const setArg = (n: number) => {
+      const chain = mockDb[n === 0 ? "update" : "insert"].mock.results[0]
+        ?.value as { set?: ReturnType<typeof vi.fn> };
+      return chain.set!.mock.calls[0]![0] as { category?: string };
+    };
+
+    it.each([
+      ["pipeline", "composite"],
+      ["bento", "composite"],
+      ["whiteboard", "canvas"],
+      ["table", "structured"],
+      ["sheet", "structured"],
+    ])("update to type %s recomputes category %s", async (type, category) => {
+      await viewRepo.update("view-1", { type }, "user-1");
+      expect(setArg(0).category).toBe(category);
+    });
+
+    it("an update that leaves the type alone does not touch category", async () => {
+      await viewRepo.update("view-1", { name: "x" }, "user-1");
+      expect(setArg(0)).not.toHaveProperty("category");
+    });
+
+    it("create stores the derived category (pipeline is composite, not structured)", async () => {
+      await viewRepo.create(
+        { name: "P", type: "pipeline", workspaceId: "ws-1" } as never,
+        "user-1"
+      );
+      const chain = mockDb.insert.mock.results[0]?.value as {
+        values: ReturnType<typeof vi.fn>;
+      };
+      expect(chain.values.mock.calls[0]![0].category).toBe("composite");
+    });
+  });
+
   describe("delete", () => {
     it("should delete view and emit completed event", async () => {
       await viewRepo.delete("view-1", "user-1");
@@ -122,5 +157,44 @@ describe("ViewRepository", () => {
         })
       );
     });
+  });
+});
+
+describe("ViewRepository.update judges scopeProfileIds by the TYPE's category", () => {
+  const repo = () => {
+    const eventRepo = { append: vi.fn() } as unknown as EventRepository;
+    return new ViewRepository(mockDb, eventRepo);
+  };
+
+  beforeEach(() => {
+    mockDb.update.mockReturnValue({
+      set: vi.fn().mockReturnValue({
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([{ id: "view-1" }]),
+        }),
+      }),
+    });
+  });
+
+  it("an old pipeline row stored 'structured' may clear its scope", async () => {
+    mockDb.query.views.findFirst.mockResolvedValue({
+      id: "view-1",
+      type: "pipeline",
+      category: "structured",
+    });
+    await expect(
+      repo().update("view-1", { scopeProfileIds: [] }, "user-1")
+    ).resolves.toBeDefined();
+  });
+
+  it("CONTROL: a table (structured by type) still refuses an empty scope, whatever is stored", async () => {
+    mockDb.query.views.findFirst.mockResolvedValue({
+      id: "view-1",
+      type: "table",
+      category: "composite",
+    });
+    await expect(
+      repo().update("view-1", { scopeProfileIds: [] }, "user-1")
+    ).rejects.toThrow(/scopeProfileIds/);
   });
 });

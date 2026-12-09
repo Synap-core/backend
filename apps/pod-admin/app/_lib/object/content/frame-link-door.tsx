@@ -30,6 +30,8 @@ import {
   handleFrameOpen,
 } from "./html-frame-links";
 import { frameT } from "./frame-copy";
+import { useBeside } from "../../beside/beside-host";
+import { handleFrameSelection, useFrameSelection } from "./frame-selection";
 
 /**
  * Listens to the frame's link messages while `live`, and returns the
@@ -41,19 +43,35 @@ export function useFrameLinkDoor(
   run: number
 ): ReactNode {
   const [asking, setAsking] = useState<FrameExternalLink | null>(null);
-  const env = useMemo(() => browserFrameLinkEnv(setAsking), []);
+  // Inside a beside host, an object the page opens goes beside the page
+  // (`handleFrameOpen` asks it first); outside one, the page changes.
+  const beside = useBeside();
+  const besideOpen = beside?.open;
+  // Beside a map that shows its selected node (Data, Engine): a node's click
+  // selects it there instead of opening it (`frame-selection.ts`).
+  const selection = useFrameSelection();
+  const env = useMemo(
+    () => ({
+      ...browserFrameLinkEnv(setAsking),
+      // Beside a map with its own panel, nothing opens beside too: one
+      // side panel per screen (an object the map opens changes the page).
+      ...(besideOpen && !selection ? { beside: besideOpen } : {}),
+    }),
+    [besideOpen, selection]
+  );
 
   useEffect(() => {
     if (!live) return;
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current?.contentWindow ?? null;
+      if (selection && handleFrameSelection(event, frame, selection)) return;
       if (!handleFrameLink(event, frame, env)) {
         handleFrameOpen(event, frame, env);
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frameRef, live, run, env]);
+  }, [frameRef, live, run, env, selection]);
 
   const t = frameT();
   return (

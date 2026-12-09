@@ -21,6 +21,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { ABSTRACT_INTENTS } from "@synap-core/types/capability-intents";
+import { TOOL_AUTH_BINDINGS } from "@synap-core/types/capability-manifest";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 
 /** The kind of integration a Tool represents. */
@@ -39,6 +40,11 @@ export type ToolExecutorRef = "is-agent" | "external-agent" | "hybrid";
  *                `entity(subjectId) --provides_credential--> secret` link.
  * Dynamic bindings let ONE tool ("Email", "LinkedIn") run against many accounts.
  */
+// The ONE list is TOOL_AUTH_BINDINGS (@synap-core/types/capability-manifest):
+// the column, the install check and the capability manifest read it. This
+// union is spelled out so @synap-core/api-types keeps exporting the name (an
+// alias derived from the const is inlined away by its bundler); the column's
+// `satisfies` below fails the build if the list gains a value it lacks.
 export type ToolAuthBinding =
   "static" | "per_user" | "per_agent" | "per_entity";
 
@@ -142,11 +148,22 @@ export const tools = pgTable(
     credentialRef: text("credential_ref"),
     /** How the credential is resolved at execution — see ToolAuthBinding. */
     authBinding: text("auth_binding", {
-      enum: ["static", "per_user", "per_agent", "per_entity"],
+      enum: TOOL_AUTH_BINDINGS satisfies readonly ToolAuthBinding[],
     })
       .$type<ToolAuthBinding>()
       .notNull()
       .default("static"),
+    /**
+     * SEVERAL WAYS TO CONNECT (0491, design 26e884d9). A capability tool that
+     * declares `methods[]` installs as ONE anchor row (its name, governance,
+     * grants, verb catalog; the proposal target; `methodOf` NULL, no
+     * credentialRef) plus ONE row per method, each carrying that method's
+     * credentialRef, binding and config, `methodOf` = the anchor's id (FK in
+     * SQL, ON DELETE CASCADE) and `authMethod` = the method key. A plain tool
+     * leaves both NULL: it is its own one implicit method.
+     */
+    methodOf: uuid("method_of"),
+    authMethod: text("auth_method"),
     executor: text("executor", {
       enum: ["is-agent", "external-agent", "hybrid"],
     })
@@ -203,6 +220,10 @@ export const tools = pgTable(
     podwideCredentialRefIdx: uniqueIndex("idx_tools_podwide_credential_ref")
       .on(table.credentialRef)
       .where(sql`credential_ref IS NOT NULL AND workspace_id IS NULL`),
+    // One row per method of an anchor (0491).
+    methodOfIdx: uniqueIndex("idx_tools_method_of_auth_method")
+      .on(table.methodOf, table.authMethod)
+      .where(sql`method_of IS NOT NULL`),
   })
 );
 

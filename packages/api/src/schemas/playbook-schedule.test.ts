@@ -1,12 +1,10 @@
 /**
  * The retired `schedule` → the `schedule` activator it says, or why none can,
- * and the door's refusal of one that could never fire.
+ * and the door's fold of the retired input (or its refusal of one that could
+ * never fire).
  */
 import { describe, expect, it } from "vitest";
-import {
-  retiredScheduleRefusal,
-  scheduleActivatorOf,
-} from "./playbook-schedule.js";
+import { foldScheduleInput, scheduleActivatorOf } from "./playbook-schedule.js";
 
 describe("scheduleActivatorOf", () => {
   it("no cron is no schedule", () => {
@@ -72,25 +70,52 @@ describe("scheduleActivatorOf", () => {
   });
 });
 
-describe("retiredScheduleRefusal", () => {
-  it("passes a schedule the pass folds, and the one already declared", () => {
+describe("foldScheduleInput", () => {
+  const DECLARED = {
+    activators: [{ on: "schedule", cron: "0 8 * * *", mode: "run" }],
+  };
+
+  it("appends the activator a new schedule says, keeping the stored subject", () => {
     expect(
-      retiredScheduleRefusal({ cron: "0 8 * * *", enabled: true }, null)
-    ).toBeNull();
-    expect(
-      retiredScheduleRefusal(
+      foldScheduleInput(
         { cron: "0 8 * * *", enabled: true },
-        { activators: [{ on: "schedule", cron: "0 8 * * *", mode: "run" }] }
+        { profileSlug: "deal", statusProperty: "deal-status" }
       )
-    ).toBeNull();
+    ).toEqual({
+      subjectProfile: {
+        profileSlug: "deal",
+        statusProperty: "deal-status",
+        activators: [
+          {
+            on: "schedule",
+            cron: "0 8 * * *",
+            timezone: "UTC",
+            mode: "run",
+            size: "per_thing",
+          },
+        ],
+      },
+    });
   });
 
-  it("refuses a second clock beside a declared schedule activator", () => {
+  it("no schedule, or the one already declared, leaves the subject as it is", () => {
+    expect(foldScheduleInput(null, DECLARED)).toEqual({
+      subjectProfile: DECLARED,
+    });
     expect(
-      retiredScheduleRefusal(
-        { cron: "0 9 * * *", enabled: true },
-        { activators: [{ on: "schedule", cron: "0 8 * * *", mode: "run" }] }
-      )
-    ).not.toBeNull();
+      foldScheduleInput({ cron: "0 8 * * *", enabled: true }, DECLARED)
+    ).toEqual({ subjectProfile: DECLARED });
+  });
+
+  it("refuses a second clock, a pause of a declared one, and what cannot fire", () => {
+    expect(
+      foldScheduleInput({ cron: "0 9 * * *", enabled: true }, DECLARED)
+    ).toEqual({ error: expect.stringContaining("activator") });
+    expect(
+      foldScheduleInput({ cron: "0 8 * * *", enabled: false }, DECLARED)
+    ).toEqual({ error: expect.stringContaining("pause its worker") });
+    expect(
+      foldScheduleInput({ cron: "*/15 * * * *", enabled: true }, null)
+    ).toEqual({ error: expect.stringContaining("cron") });
   });
 });

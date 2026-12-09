@@ -23,7 +23,11 @@ import {
   decodeStructureProgressFrame,
   type StructureProgressEvent,
 } from "@synap-core/types/capture";
-import { isDelegationHeaders } from "@synap/database/is-delegation";
+import {
+  IS_DELEGATION_HEADER,
+  isDelegationHeaders,
+  mintIsDelegationToken,
+} from "@synap/database/is-delegation";
 import type { AgentTurnOverrides } from "@synap/database";
 
 import { iterateISChatStream, iterateSSEDataFrames } from "./is-chat-stream.js";
@@ -96,6 +100,23 @@ export interface McpServerConfig {
  */
 export type TurnContext = Record<string, unknown>;
 
+/**
+ * The stored personality Synap AI wears on one turn (the pod's `personalities`
+ * row, resolved by the pod: the turn's pick, else the channel's, else the
+ * space's; design 880e6ec7). The IS mirrors it (`StoredPersonalitySchema`):
+ * instructions it wears, skills it loads by slug, context it reads first, a
+ * tool EMPHASIS (never a grant) and a model-tier HINT (never a model).
+ */
+export interface TurnPersonalityBody {
+  slug: string;
+  name: string;
+  instructions: string;
+  skills: string[];
+  contextRefs: { kind: string; id: string }[];
+  toolEmphasis: string[];
+  modelTier: string | null;
+}
+
 export interface IntelligenceHubRequest {
   query: string;
   threadId: string;
@@ -118,6 +139,14 @@ export interface IntelligenceHubRequest {
   sourceMessageId?: string;
   /** Per-human AI agent user ID — used for proposal attribution in hub-protocol tool calls */
   agentUserId?: string;
+  /**
+   * An app started this turn (the Hub app turn door, `ctx.appTurn`): its
+   * delegation is marked `ceiling_required`, so the hub bounds the turn by the
+   * person's Synap AI ceiling alone, and a delegation that cannot be signed
+   * THROWS (the turn is refused) instead of sending none, which would let the
+   * IS fall back to its stored key. Never sent in the request body.
+   */
+  ceilingRequired?: boolean;
   // Data Pod credentials for Hub Protocol access
   dataPodUrl?: string;
   dataPodApiKey?: string;
@@ -135,6 +164,8 @@ export interface IntelligenceHubRequest {
    * not look or the read failed, and the IS reads it from the pod itself.
    */
   agentOverrides?: AgentTurnOverrides | null;
+  /** The stored personality this turn wears; omitted = none. */
+  personality?: TurnPersonalityBody;
   /** Entity context: channel is scoped to this entity (thread + contextObjectType='entity') */
   contextObjectType?: string;
   contextObjectId?: string;
@@ -275,6 +306,7 @@ export function buildChatRequestBody(
     ...(request.agentOverrides !== undefined
       ? { agentOverrides: request.agentOverrides }
       : {}),
+    ...(request.personality ? { personality: request.personality } : {}),
     channelKind: request.channelKind,
     focusSessionId: request.focusSessionId,
     contextObjectType: request.contextEntityId
@@ -540,6 +572,7 @@ const ACCOUNT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "not_entitled",
   // The IS account gate (cached Control Plane billing state).
   "credits_empty",
+  "spend_limit_reached",
   "access_suspended",
   "account_inactive",
   "llm_budget_exceeded",
@@ -617,18 +650,27 @@ export class IntelligenceHubClient {
    * D4: the per-turn delegation the IS sends back on every hub call of this
    * turn — `sub` = the operator the caller resolved (`request.userId`, the
    * TurnPrincipal), `aud` = this service. Minted once per call (a retry
-   * re-sends the same turn); `{}` when this pod cannot sign yet.
+   * re-sends the same turn); `{}` when this pod cannot sign yet. An app's turn
+   * (`ceilingRequired`) is marked so and never goes unsigned: it throws.
    */
   private turnDelegationHeaders(
     request: IntelligenceHubRequest
   ): Record<string, string> {
-    return isDelegationHeaders({
+    const grant = {
       isUrl: this.baseUrl,
       operatorUserId: request.userId,
       agentUserId: request.agentUserId,
       channelId: request.threadId,
       runId: request.requestId,
-    });
+    };
+    return request.ceilingRequired
+      ? {
+          [IS_DELEGATION_HEADER]: mintIsDelegationToken({
+            ...grant,
+            ceilingRequired: true,
+          }),
+        }
+      : isDelegationHeaders(grant);
   }
 
   /**
@@ -743,16 +785,18 @@ export class IntelligenceHubClient {
   }
 
   /**
-   * Generate embedding for text
+   * Generate embedding for text. `model` = the pod's embedding model
+   * (`readPodEmbeddingModel`), run by the IS on the pod's own provider; omit
+   * it to let the IS use its default.
    */
-  async generateEmbedding(text: string): Promise<number[]> {
+  async generateEmbedding(text: string, model?: string): Promise<number[]> {
     const response = await fetchWithTimeout(`${this.baseUrl}/api/embeddings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-API-Key": this.apiKey,
       },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, ...(model ? { model } : {}) }),
     });
 
     if (!response.ok) {
@@ -779,6 +823,9 @@ export class IntelligenceHubClient {
       );
     }
 
+    // Before the fetch: an app turn whose delegation cannot be signed is
+    // refused here, never counted as an unreachable IS.
+    const delegation = this.turnDelegationHeaders(request);
     let response: Response;
     try {
       response = await fetchWithTimeout(
@@ -789,7 +836,7 @@ export class IntelligenceHubClient {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
             "X-API-Key": this.apiKey,
-            ...this.turnDelegationHeaders(request),
+            ...delegation,
             ...(request.requestId ? { "X-Request-Id": request.requestId } : {}),
             ...(request.billingChannel
               ? { "X-Synap-Channel": request.billingChannel }

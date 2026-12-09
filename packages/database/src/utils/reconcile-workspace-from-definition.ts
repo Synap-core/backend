@@ -40,8 +40,8 @@
  *     pod-wide profile are added as WORKSPACE OVERLAYS (workspace_id = this ws)
  *     so they never leak to sibling workspaces.
  *   • Views are find-or-create-by-name (the create path blind-inserts → would
- *     duplicate every run); bento/flow views are skipped here (bento dashboards
- *     have their own idempotent `ensureProfileBento` path).
+ *     duplicate every run); bento/flow views are skipped here (a bento comes
+ *     only from the create path, when the template declares one).
  *   • Settings (capabilities/subtype/visibility) are merged additively.
  *
  * `dryRun: true` computes the full diff without writing — use it to preview.
@@ -107,10 +107,15 @@ import {
   resolvePropertyTargetProfiles,
   type PropertyTargetResolutionReport,
 } from "./resolve-property-target-profiles.js";
+import {
+  resolvePropertyRelationDefs,
+  type PropertyRelationResolutionReport,
+} from "./resolve-property-relation-defs.js";
 import { createLogger } from "@synap-core/core";
 import { writeTemplateState } from "./template-state.js";
 import { projectTemplateIntent } from "./workspace-intent.js";
 import { insertAutomation } from "./insert-automation.js";
+import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
   installTemplateDocuments,
   resolveDocumentSidebarItem,
@@ -303,6 +308,14 @@ export interface ReconcileReport {
      * `resolve-property-target-profiles.ts`.
      */
     targets: PropertyTargetResolutionReport;
+    /**
+     * `entity_id` properties whose declared `relation` (a relation_def slug)
+     * was written to `property_defs.relation_def_id`, so their values link
+     * through the property sync; `refused` says why a declaration was not
+     * applied. Optional so older report fixtures stay valid. See
+     * `resolve-property-relation-defs.ts`.
+     */
+    relations?: PropertyRelationResolutionReport;
   };
   views: { added: string[]; skipped: string[]; deferred: string[] };
   /**
@@ -678,6 +691,7 @@ export async function reconcileWorkspaceFromDefinition(
 
   // ── 2. Profiles + property-defs (mirrors the create-path additive pass) ─────
   const profileMap: Record<string, string> = {};
+  const foreignProfileSlugs = new Set<string>();
   for (const profile of definition.profiles ?? []) {
     // Same normalization as the create door — through the ONE shared, typed,
     // case-insensitive door. A local uppercase-keyed map here is what silently
@@ -747,6 +761,9 @@ export async function reconcileWorkspaceFromDefinition(
     if (resolution.reused) {
       report.profiles.reused.push(profile.slug);
       if (resolution.promoted) report.profiles.promoted.push(profile.slug);
+      // A profile another space (or the pod) owns: its base defs are shared.
+      if (resolution.profile && resolution.profile.workspaceId !== workspaceId)
+        foreignProfileSlugs.add(profile.slug);
     }
     if (!resolved) {
       // Create the profile. A DEFERRED promotion lands here too — a same-slug
@@ -1693,7 +1710,12 @@ export async function reconcileWorkspaceFromDefinition(
         eq(automations.workspaceId, workspaceId),
         drizzleSql`lower(${automations.name}) = lower(${auto.name})`
       ),
-      columns: { id: true, metadata: true, version: true },
+      columns: {
+        id: true,
+        metadata: true,
+        version: true,
+        flowDefinition: true,
+      },
     });
 
     if (!existing) {
@@ -1730,6 +1752,14 @@ export async function reconcileWorkspaceFromDefinition(
           report.automations.skipped.push(auto.name);
           continue;
         }
+        if (inserted) {
+          await syncPlaybookRunStarters(
+            dbConn,
+            inserted.id,
+            flowDefinition,
+            "new"
+          );
+        }
       }
       report.automations.created.push(auto.name);
       continue;
@@ -1762,6 +1792,13 @@ export async function reconcileWorkspaceFromDefinition(
           updatedAt: new Date(),
         })
         .where(eq(automations.id, existing.id));
+      // The `starter` rows follow the overwritten flow (the one writer).
+      await syncPlaybookRunStarters(
+        dbConn,
+        existing.id,
+        flowDefinition,
+        existing.flowDefinition
+      );
     }
   }
 
@@ -1833,6 +1870,37 @@ export async function reconcileWorkspaceFromDefinition(
         });
       }
     }
+  }
+
+  // ── 10. Property relations — after every relation-def step above ────────────
+  // A property's declared `relation` becomes its `relation_def_id`, so the
+  // property sync links each new value. A slug nothing resolves is refused
+  // (reported, never set). Idempotent. See `resolve-property-relation-defs.ts`.
+  report.properties.relations = await resolvePropertyRelationDefs({
+    definition,
+    workspaceId,
+    profileMap,
+    foreignProfileSlugs,
+    propDefRepo,
+    relDefRepo,
+    dryRun,
+  });
+  if (report.properties.relations.set.length > 0) {
+    logger.info(
+      {
+        workspaceId,
+        set: report.properties.relations.set.length,
+        replaced: report.properties.relations.set.filter((e) => e.replaced)
+          .length,
+      },
+      "property relations set"
+    );
+  }
+  if (report.properties.relations.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: report.properties.relations.refused },
+      "property relations refused — those properties link nothing"
+    );
   }
 
   logger.info(

@@ -500,7 +500,8 @@ export const CaptureStructureResponseSchema = z
      * made, `failureClass` — the pod's AI failure class (`quota`,
      * `bad_request`, `upstream`, …) that says whether retrying can help — and
      * `action`, the payer action the IS stated on an account refusal
-     * (`top_up` | `upgrade` | `fix_payment` | `ask_admin` | `none`).
+     * (`top_up` | `upgrade` | `fix_payment` | `raise_limit` | `ask_admin` |
+     * `none`).
      * Never the IS body. Open strings: the vocabularies may grow.
      */
     degradedDetail: z

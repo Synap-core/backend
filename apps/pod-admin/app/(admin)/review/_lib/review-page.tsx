@@ -22,7 +22,8 @@
  * `?group=work|agent|time` picks the grouping; `?focus=<id>`
  * opens that row's decision (a row, its target, or any proposal id);
  * `?session=<id>` narrows every view to one session — the door a proposal's
- * review offers to "what else from this session waits for you". From
+ * review offers to "what else from this session waits for you";
+ * `?ids=<a>,<b>` opens a review set an agent handed over (`review-set.tsx`). From
  * `lg` up the decision docks beside the list (the list at most 470 px, the
  * request's story the rest, D7); below, it opens in a drawer.
  * An agent's question is answered in the same place (`ask-answer.tsx`);
@@ -104,8 +105,10 @@ import { useRequestContext } from "../../../_lib/request/use-request-context";
 import { reviewRowView, tileNoun } from "./review-row-view";
 import { useAllowRequestFromRow } from "../../../_lib/access/use-allow-request";
 import { SessionFilter } from "./review-session-filter";
+import { ReviewSetPage } from "./review-set";
 import { nextRowKey } from "./ask-detail";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
 import { en, fr } from "./copy";
 import {
   batchApproveReceipt,
@@ -139,7 +142,17 @@ function groupByOf(param: string | null, saved: ReviewGroupBy): ReviewGroupBy {
   return isReviewGroupBy(param) ? param : saved;
 }
 
+/** `?ids=` opens a review set an agent handed over; anything else, the queue. */
 export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
+  const set = useSearchParams().get("ids");
+  return set !== null ? (
+    <ReviewSetPage param={set} />
+  ) : (
+    <ReviewQueuePage viewer={viewer} />
+  );
+}
+
+function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const t = useT(CATALOGS);
   const title = t("title");
   const searchParams = useSearchParams();
@@ -157,7 +170,8 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
   const scope = sessionId ? { sessionId } : {};
   const signals = trpc.signals.list.useQuery(
     { lens: "needs-you", limit: NEEDS_YOU_PAGE_LIMIT, ...scope },
-    { staleTime: 15_000, refetchInterval: 60_000 }
+    // Live through `useAttentionLive`; the poll is the fallback.
+    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
   const count = useNeedsYouCount();
   const pending = trpc.proposals.list.useQuery(
@@ -176,6 +190,7 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
         id: p.id,
         proposalType: p.proposalType,
         targetType: p.targetType,
+        targetId: p.targetId,
         viewerCanReview: p.viewerCanReview,
         appName: p.appName,
         agentName: p.agentName,

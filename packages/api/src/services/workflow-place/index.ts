@@ -587,6 +587,10 @@ export async function getWorkflowPlaceFeed(
       data: events.data,
       correlationId: events.correlationId,
     })
+    // read-guard: a newest-first keyset page (order by timestamp desc, limit
+    // page+1) has no honest constant lower bound: its window is the whole
+    // history of the workflow's sessions, and the ordered read stops after
+    // one page. The cursor is an UPPER bound only.
     .from(events)
     .where(
       and(

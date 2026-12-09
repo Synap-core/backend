@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   }>,
   isCap: 16_000,
   outputs: [] as Array<Record<string, unknown>>,
+  pending: [] as Array<Record<string, unknown>>,
   rowsByTable: new Map<unknown, Record<string, unknown>[]>(),
   bodies: new Map<string, string>(),
   outputsThrow: false,
@@ -113,7 +114,7 @@ vi.mock("../../object-graph/graph-service.js", () => ({
 vi.mock("../session-outputs.js", () => ({
   listSessionOutputs: vi.fn(async () => {
     if (h.outputsThrow) throw new Error("outputs read failed");
-    return { outputs: h.outputs, pendingExpected: [] };
+    return { outputs: h.outputs, pendingExpected: h.pending };
   }),
 }));
 vi.mock("./record.js", async (importOriginal) => {
@@ -177,6 +178,7 @@ beforeEach(() => {
     })
   );
   h.outputsThrow = false;
+  h.pending = [];
   h.roomThrow = false;
   h.roomRefused = false;
   h.roomRows = [];
@@ -256,6 +258,50 @@ describe("judge rung — material is the work, not the labels", () => {
       key: "mapped",
       status: "skipped",
     });
+  });
+});
+
+/**
+ * Ticket 0b401e: an outcome pointed at a document made outside the session
+ * (`synap doc create`) by its `ref`; no artifact row joined it, so the judge
+ * said "not in the material" and graded unmeasured. A declared output's ref
+ * is now read like produced work, through the same floor.
+ */
+describe("judge rung — a declared output's ref is read like produced work", () => {
+  const PLAN_ID = "aaaaaaaa-1111-4111-8111-111111111111";
+  const planRow = {
+    id: PLAN_ID,
+    title: "Linkage plan",
+    type: "markdown",
+    mimeType: "text/markdown",
+    storageKey: "k/plan.md",
+  };
+  beforeEach(() => {
+    h.pending = [
+      {
+        kind: "document",
+        label: "Linkage plan",
+        ref: { kind: "document", id: PLAN_ID },
+      },
+    ];
+    h.bodies.set(
+      "k/plan.md",
+      "## Plan\n- every door mapped: hub/sessions.ts:88"
+    );
+  });
+
+  it("the document an outcome points at reaches the judge, under its slot", async () => {
+    h.rowsByTable.set(documents, [...h.rowsByTable.get(documents)!, planRow]);
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    const { material } = h.judgeCalls[0]!;
+    expect(material).toContain("hub/sessions.ts:88");
+    expect(material).toContain('(for "Linkage plan")');
+    expect(material).toContain("graph-service.ts:1601");
+  });
+
+  it("a ref the owner cannot read (floored out) is still dropped", async () => {
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    expect(h.judgeCalls[0]!.material).not.toContain("hub/sessions.ts:88");
   });
 });
 

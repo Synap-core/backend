@@ -63,6 +63,7 @@ import {
   loadTeamRosterForCapture,
 } from "../team-roster-context.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import {
   resolveProfileDescription,
   resolveProfileIcon,
@@ -83,12 +84,24 @@ import {
   spacePurposeLine,
   type BuiltSpaceBrief,
 } from "./space-brief.js";
+import { readSpaceContractShared } from "../space-contract/space-start-read.js";
+import {
+  buildSpaceStart,
+  type SpaceStart,
+} from "../space-contract/space-start.js";
+import type { SpaceContract } from "../space-contract/space-contract.js";
+import { createLogger } from "@synap-core/core";
 import {
   ONE_SPACE_PER_DOMAIN_REFLEX,
   ONE_SPACE_PER_DOMAIN_RULE,
 } from "../one-space-per-domain.js";
 import { isHiddenAsArchived } from "../../utils/workspace-archived.js";
 import { clip } from "../../utils/section-excerpt.js";
+
+const logger = createLogger({ module: "discover" });
+
+/** Orient waits this long for the contract; then `start` says it took too long. */
+const CONTRACT_ORIENT_TIMEOUT_MS = 2_500;
 
 export type DiscoverDetail = "light" | "full";
 
@@ -512,6 +525,24 @@ interface DiscoverResult {
    * with a workspaceId. See `space-brief.ts`.
    */
   brief?: BuiltSpaceBrief | { status: "unavailable" };
+  /**
+   * The pinned space's CONTRACT (what the space is: objects and their paths,
+   * rules and their readers, side spaces, surfaces, governance, automations),
+   * derived from existing reads: `services/space-contract`. Present only on a
+   * `detail: "full"` orient pinned to a space; `{ status: "unavailable" }`
+   * when the derivation itself failed (each field also names its own state).
+   */
+  contract?: SpaceContract | { status: "unavailable"; error: string };
+  /**
+   * The pinned space's START BLOCK (L2): the small, never-trimmed read of what
+   * to do first: purpose, the path of the main object and who moves each step,
+   * what waits on a person, rules with their readers, always-on skills, side
+   * spaces. Derived from the same contract as `contract`, each part marked
+   * derived / missing / unavailable. Present on any orient pinned to a space
+   * that lists workspaces; `{ status: "unavailable", error }` when the
+   * derivation failed (never an empty block).
+   */
+  start?: SpaceStart | { status: "unavailable"; error: string };
   me: { userId: string; scopes: string[] };
   detail: DiscoverDetail;
   projects: DiscoverProject[];
@@ -836,10 +867,17 @@ export async function discover(
   // collapsed wsIds to [] and every section below then fell out empty *by
   // construction*, reporting an inaccessible workspace as an empty pod.
   const wsIds = await getUserAccessibleWorkspaceIds(userId);
-  if (workspaceId && !wsIds.includes(workspaceId)) {
-    throw await workspaceNotAccessible(workspaceId, wsIds);
+  // The pin REVEALS the space's own content (brief, contract, start block),
+  // read with raw `db` the grant seam never reaches: the key's grant must name
+  // the space as well as the person's floor. A refused pin answers as one that
+  // does not exist, and its candidates are the granted spaces only. The
+  // unpinned lens (workspaces[], counts, the team roster) is the granted
+  // spaces too: each row carries a space's purpose, goal or people.
+  const pinnable = spacesWithinRequestGrant(wsIds);
+  if (workspaceId && !pinnable.includes(workspaceId)) {
+    throw await workspaceNotAccessible(workspaceId, pinnable);
   }
-  const lensWsIds = workspaceId ? [workspaceId] : wsIds;
+  const lensWsIds = workspaceId ? [workspaceId] : pinnable;
 
   // The briefing reads below need nothing the workspace and project sections
   // compute, so they START here and run beside them; each is awaited where its
@@ -1161,7 +1199,42 @@ export async function discover(
   const pinnedRow = workspaceId
     ? wsRaw.find((w) => w.id === workspaceId)
     : undefined;
-  const [who, startHere, brief] = await Promise.all([
+  // TWO reads of the shared, kept contract (`space-start-read.ts`): the START
+  // scope feeds `start` (the main kind's flow only, warm on almost every call),
+  // and on a full orient the FULL scope feeds `contract`, apart: a slow full
+  // read never takes `start` down with it. Each failure is named on its own
+  // part. The pin was checked above (person's floor and key grant), so the
+  // reads skip their own access re-check.
+  const contractReader = {
+    userId,
+    agentUserId: params.agentUserId ?? null,
+    isHubProtocol: true,
+  };
+  const readContractPart = (scope: "start" | "full") =>
+    workspaceId && want("workspaces")
+      ? readSpaceContractShared(contractReader, workspaceId, {
+          scope,
+          accessChecked: true,
+          timeoutMs: CONTRACT_ORIENT_TIMEOUT_MS,
+        }).then(
+          (c) => ({ ok: true as const, c }),
+          (err: unknown) => {
+            // Named, never swallowed: a wrong read must not look like "no contract".
+            logger.warn(
+              { err, workspaceId, scope },
+              "orient: space contract NOT derived: unavailable"
+            );
+            return {
+              ok: false as const,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        )
+      : Promise.resolve(undefined);
+  const contractRead = readContractPart("start");
+  const fullContractRead =
+    detail === "full" ? readContractPart("full") : Promise.resolve(undefined);
+  const [who, startHere, brief, contractOut, fullOut] = await Promise.all([
     whoRead,
     startHereRead,
     workspaceId
@@ -1174,11 +1247,36 @@ export async function discover(
           ranked,
         })
       : Promise.resolve(undefined),
+    contractRead,
+    fullContractRead,
   ]);
+  const unavailableMark = (error: string) => ({
+    status: "unavailable" as const,
+    error,
+  });
+  const contract =
+    fullOut && detail === "full"
+      ? fullOut.ok
+        ? fullOut.c
+        : unavailableMark(fullOut.error)
+      : undefined;
+  let start: SpaceStart | ReturnType<typeof unavailableMark> | undefined;
+  if (contractOut) {
+    try {
+      start = contractOut.ok
+        ? buildSpaceStart(contractOut.c)
+        : unavailableMark(contractOut.error);
+    } catch (err) {
+      logger.warn({ err, workspaceId }, "orient: start block NOT built");
+      start = unavailableMark(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   const result: DiscoverResult = {
     startHere,
+    ...(start ? { start } : {}),
     ...(brief ? { brief } : {}),
+    ...(contract ? { contract } : {}),
     me: { userId, scopes: authScopes },
     detail,
     projects: projectsOut,

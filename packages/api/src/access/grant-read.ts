@@ -56,10 +56,14 @@ import {
 } from "@synap/database";
 // Its own subpath: a test that mocks the `@synap/database` barrel must still
 // load the real hook (a module-load call into a mock export broke 6 suites).
-import { registerGrantReadProvider } from "@synap/database/grant-read-hook";
+import {
+  getTurnChannelId,
+  registerGrantReadProvider,
+} from "@synap/database/grant-read-hook";
 import {
   agentConfigs,
   apiKeys,
+  personalities,
   artifacts,
   automationRuns,
   automations,
@@ -408,6 +412,10 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
   [userPreferences, spec("preference", {})], // no id / workspace column
   [userResourceState, spec("preference", {})], // no id / workspace column
   [agentConfigs, spec("agent", agentConfigs)],
+  // A personality (0471): the person's roster of ways Synap AI works, read
+  // under `agent` like the agents themselves. No id or workspace column a
+  // grant narrows by: an id- or space-restricted grant reads none.
+  [personalities, spec("agent", {})],
   // Credentials: never readable through a grant unless named explicitly.
   [secrets, spec("vault", secrets)],
   [apiKeys, spec("apiKey", apiKeys)],
@@ -609,10 +617,23 @@ export function keyGrantReadClause(
   return clauses.length === 1 ? clauses[0] : or(...clauses);
 }
 
-/** The ambient request's grant clause for `table` (undefined = no grant). */
+/**
+ * The ambient request's grant clause for `table` (undefined = no grant).
+ *
+ * A bounded AI-service turn also reads the ONE channel the pod signed it for
+ * (`getTurnChannelId`, entered only by `authenticateIsDelegation`): its grant
+ * names what the AI may read of the pod, never the conversation it answers
+ * in, so without this the turn's own thread read as "Thread not found" though
+ * the fence admits it (`isDelegationDoorAllowed`). Only that channel's row is
+ * added; every caller ANDs this with the person's own channel floor.
+ */
 export function grantReadPredicate(table: object): SQL | undefined {
   const grant = getRequestGrant();
-  return grant ? keyGrantReadClause(table, grant) : undefined;
+  if (!grant) return undefined;
+  const clause = keyGrantReadClause(table, grant);
+  const turnChannel =
+    table === channels && clause ? getTurnChannelId() : undefined;
+  return turnChannel ? or(clause, eq(channels.id, turnChannel)) : clause;
 }
 
 // Database-level visibility helpers (e.g. ownerPrivateVisibleWhere) cannot

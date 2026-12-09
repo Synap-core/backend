@@ -121,6 +121,11 @@ const {
     createdAt: new Date("2026-10-24T08:00:00.000Z"),
     agentActorName: "Claude-code",
     data: {},
+    // What `proposals.list` stamps on each row.
+    viewerCanReview: true,
+    revisionHistory: [],
+    class: "objectWork",
+    revertable: true,
   });
   return {
     SESSION_ID,
@@ -146,6 +151,10 @@ const {
       provide: null as unknown,
       signals: [] as unknown[],
       proposals: [] as unknown[],
+      /** `chat.getMessages`: the room's latest messages, newest first. */
+      room: [] as unknown[],
+      /** What the reply box holds (null = React's own empty start). */
+      replyDraft: null as string | null,
       /** A read that failed: with no data yet, or a poll after a good read. */
       failed: { signals: null, proposals: null } as Record<
         "signals" | "proposals",
@@ -155,10 +164,30 @@ const {
   };
 });
 
+vi.mock("../../presence/use-approve", () => ({
+  useBatchApproveProposals: () => ({
+    mutateAsync: async () => ({ results: [] }),
+    isPending: false,
+  }),
+}));
+
 vi.mock("next/navigation", () => ({
   usePathname: () => `/sessions/${SESSION_ID}`,
   useRouter: () => ({ replace() {}, push() {} }),
 }));
+
+// The reply box's text, forced so a static render can press Send reply with
+// words in it; every other state is React's.
+vi.mock("react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("react")>();
+  return {
+    ...real,
+    useState: ((init: unknown) =>
+      init === "" && seen.replyDraft !== null
+        ? [seen.replyDraft, () => {}]
+        : real.useState(init)) as unknown as typeof real.useState,
+  };
+});
 
 // The real controls, with Button swapped for one that hands its press
 // handler to the test — node has no DOM to click in.
@@ -222,9 +251,26 @@ vi.mock("../../../../lib/trpc", () => {
           },
         },
       },
+      presence: {
+        sensitivity: { useQuery: () => ({ data: undefined }) },
+      },
+      chat: {
+        getMessages: {
+          useQuery: (input: unknown) => {
+            calls.push(["chat.getMessages", input]);
+            return {
+              data: { messages: seen.room, hasMore: false },
+              isLoading: false,
+              error: null,
+              refetch() {},
+            };
+          },
+        },
+        sendMessage: door("chat.sendMessage"),
+      },
       proposals: {
         list: {
-          useQuery: (input: { sessionId?: string }) => {
+          useQuery: (input: { sessionId?: string; proposalIds?: string[] }) => {
             calls.push(["proposals.list", input]);
             const all = seen.proposals as Array<{ id: string }>;
             const failed = seen.failed.proposals;
@@ -235,7 +281,9 @@ vi.mock("../../../../lib/trpc", () => {
                   : {
                       items: input.sessionId
                         ? all.filter((p) => p.id === proposalHere.id)
-                        : all,
+                        : input.proposalIds
+                          ? all.filter((p) => input.proposalIds!.includes(p.id))
+                          : all,
                       pagination: { hasMore: false },
                     },
               isLoading: false,
@@ -261,6 +309,7 @@ vi.mock("../../../../lib/trpc", () => {
           }),
         },
         attestOutput: door("focusSessions.attestOutput"),
+        grade: door("focusSessions.grade"),
         unblockOutput: door("focusSessions.unblockOutput"),
         askAboutSlot: door("focusSessions.askAboutSlot"),
       },
@@ -298,6 +347,8 @@ const count = (haystack: string, needle: RegExp) =>
 afterEach(() => {
   seen.failed.signals = null;
   seen.failed.proposals = null;
+  seen.room = [];
+  seen.replyDraft = null;
 });
 
 function render(node: ReactElement): string {
@@ -462,8 +513,11 @@ describe("Proposed changes — this session's pending proposals", () => {
     expect(html).toContain(`href="/proposal/${proposalHere.id}"`);
     expect(seenText).not.toContain("Another session's task");
     expect(html).not.toContain(proposalElsewhere.id);
-    // Decided on its review page, never from the row.
-    expect(seenText).not.toMatch(/\bApprove\b/);
+    // A row is decided on its review page, never from the row itself: the
+    // only approve on the section is its ONE "Approve all N" (founder, 3 Dec
+    // 2026), which asks to confirm before it sends.
+    expect(seenText.match(/\bApprove\b/g)).toHaveLength(1);
+    expect(seenText).toContain("Approve all 1");
   });
 
   it('names an entity proposal by its kind, not the generic "Entity"', () => {
@@ -509,6 +563,49 @@ describe("Proposed changes — this session's pending proposals", () => {
   });
 });
 
+describe("Proposed changes over a review set (`/review?ids=`)", () => {
+  const skill = {
+    ...proposalHere,
+    id: "7a000000-0000-4000-8000-000000000003",
+    targetType: "skill",
+    targetName: "Post to LinkedIn",
+  };
+  const gone = "7a000000-0000-4000-8000-000000000009";
+
+  it("reads exactly the set, sweeps only what the shared rule takes, and lists the rest apart, each a door", () => {
+    seen.proposals = [proposalHere, proposalElsewhere, skill];
+    const ids = [proposalHere.id, skill.id, gone];
+    const html = render(<ProposedChangesSection proposalIds={ids} />);
+    expect(calls).toContainEqual([
+      "proposals.list",
+      expect.objectContaining({ proposalIds: ids, status: "pending" }),
+    ]);
+    const seenText = text(html);
+    // The page-only skill is not in the one press: Approve all takes 1.
+    expect(seenText).toContain("Approve all 1");
+    expect(seenText).toMatch(
+      /Needs its own review.*Post to LinkedIn.*Decided on its own page/
+    );
+    expect(html).toContain(`href="/proposal/${skill.id}"`);
+    expect(seenText).not.toContain("Another session's task");
+    // Named in the set, not listed: said, never folded into the count.
+    expect(seenText).toContain("1 of this set no longer waits for you");
+  });
+
+  it("a set with nothing left says so; a failed read says it failed", () => {
+    seen.proposals = [];
+    expect(
+      text(render(<ProposedChangesSection proposalIds={[gone]} />))
+    ).toContain("Nothing in this set waits for you.");
+    seen.failed.proposals = "first-read";
+    const failed = text(
+      render(<ProposedChangesSection proposalIds={[gone]} />)
+    );
+    expect(failed).toContain("This set couldn’t be read.");
+    expect(failed).not.toContain("Nothing in this set waits for you.");
+  });
+});
+
 /**
  * Layout A (founder, 2026-10-28): an escalated criterion is graded under the
  * criterion in the session's rail, through the same answer card, and Needs
@@ -542,20 +639,30 @@ describe("A criterion's grade — once, in the rail", () => {
     expect(railed).toContain("1 waiting on you");
   });
 
-  it("a row pod admin cannot act on says where to act, beside its door into the app", () => {
-    // Founder, 2026-11-01 (decision 869b2cd6): a bare "Open in app" told the
-    // reader nothing about why nothing could be done here.
+  it("a check handed over with another ask is graded here, Pass or Fail, through the grade door", () => {
     seen.signals = [owedHere, criterionSlotOpenAsk];
     const html = render(<NeedsYouSection sessionId={SESSION_ID} />);
     const seenText = text(html);
     expect(seenText).toContain("The Rules page turns a draft rule on");
-    expect(count(html, /data-acted-elsewhere/)).toBe(1);
-    const row = text(html.slice(html.indexOf("data-acted-elsewhere")));
-    const where = row.indexOf("Act on it in Relay or the Synap app.");
-    expect(where).toBeGreaterThan(-1);
-    expect(row.indexOf("Open in app")).toBeGreaterThan(where);
-    // The ask answered in place carries no such line.
-    expect(seenText.split("Act on it in Relay").length).toBe(2);
+    expect(count(html, /data-owed-act="grade"/)).toBe(1);
+    expect(seenText).toContain("Grade this check yourself:");
+    noOtherApp(seenText);
+    const fail = buttons.find((b) => b.children === "Fail")?.onPress;
+    expect(fail).toBeTypeOf("function");
+    fail!();
+    // The owner's verdict, never the answer door (which would mark the slot
+    // done while the verdict never moved).
+    expect(calls).toContainEqual([
+      "focusSessions.grade",
+      {
+        sessionId: SESSION_ID,
+        criterionKey: "activate-draft-rule",
+        verdict: "fail",
+      },
+    ]);
+    expect(calls.some(([name]) => name === "focusSessions.answerOutput")).toBe(
+      false
+    );
   });
 
   it("with only railed grades left, Needs you draws nothing", () => {
@@ -637,6 +744,158 @@ describe("A criterion's grade — once, in the rail", () => {
     ).toBe("");
   });
 });
+
+describe("Needs you acts on every card here, never in another app (founder, 7 Dec 2026)", () => {
+  const CHANNEL_ID = "6f1c2c1e-0000-4000-8000-0000000000c1";
+  const about = (over: Record<string, unknown>) => ({
+    count: 1,
+    groupKey: `session:${SESSION_ID}`,
+    ageBucket: "recent",
+    repeatCount: 1,
+    occurredAt: "2026-12-06T21:47:12.099Z",
+    category: "ai",
+    target: { kind: "session", id: SESSION_ID },
+    sessionTitle: "Pod admin sidebar rebuild",
+    ...over,
+  });
+  // The founder's card (7 Dec 2026): the pointer an AI's room question leaves.
+  const pointer = about({
+    id: "notification:pointer",
+    kind: "notification",
+    notificationType: "session.needs_you",
+    title: "Needs you: Pod admin sidebar rebuild",
+  });
+  const roomQuestion = (
+    id: string,
+    content: string,
+    roomPost: Record<string, unknown>
+  ) => ({
+    id,
+    role: "assistant",
+    authorType: "ai_agent",
+    content,
+    timestamp: "2026-12-06T21:47:00.000Z",
+    metadata: { roomPost },
+  });
+
+  it("an AI's question in the work's conversation is shown, and answered by a reply posted to that room", () => {
+    seen.signals = [pointer];
+    seen.room = [
+      {
+        id: "m4",
+        role: "user",
+        authorType: "user",
+        content: "Looking now",
+        timestamp: "2026-12-06T21:48:00.000Z",
+        metadata: null,
+      },
+      roomQuestion("m3", "Which sidebar order do we keep?", {
+        kind: "question",
+      }),
+      roomQuestion("m2", "Already answered: the icon set", {
+        kind: "question",
+        answer: {
+          messageId: "m2a",
+          answeredBy: "u1",
+          answeredAt: "2026-12-06T20:00:00.000Z",
+          text: "Lucide",
+        },
+      }),
+      roomQuestion("m1", "Withdrawn: the colour", {
+        kind: "question",
+        closed: { reason: "withdrawn", at: "2026-12-06T19:00:00.000Z" },
+      }),
+    ];
+    const html = render(
+      <NeedsYouSection sessionId={SESSION_ID} channelId={CHANNEL_ID} />
+    );
+    const seenText = text(html);
+    expect(count(html, /data-owed-act="reply"/)).toBe(1);
+    expect(seenText).toContain("The AI asks you:");
+    expect(seenText).toContain("Which sidebar order do we keep?");
+    expect(seenText).not.toContain("Already answered");
+    expect(seenText).not.toContain("Withdrawn: the colour");
+    noOtherApp(seenText);
+    // The room panel's own read: one query key, one request.
+    expect(calls).toContainEqual([
+      "chat.getMessages",
+      { threadId: CHANNEL_ID, limit: 30 },
+    ]);
+
+    seen.replyDraft = "Keep the current order";
+    render(<NeedsYouSection sessionId={SESSION_ID} channelId={CHANNEL_ID} />);
+    const send = buttons.find((b) => b.children === "Send reply")?.onPress;
+    expect(send).toBeTypeOf("function");
+    send!();
+    // The door the phone and desktop composers post through: the pod records
+    // the owner's reply as the answer to the newest open question.
+    expect(calls).toContainEqual([
+      "chat.sendMessage",
+      { channelId: CHANNEL_ID, content: "Keep the current order" },
+    ]);
+  });
+
+  it("a question older than the read is still answered by the reply", () => {
+    seen.signals = [pointer];
+    seen.room = [];
+    const seenText = text(
+      render(<NeedsYouSection sessionId={SESSION_ID} channelId={CHANNEL_ID} />)
+    );
+    expect(seenText).toContain(
+      "The AI asked you a question in its conversation. Your reply answers it."
+    );
+    expect(buttons.some((b) => b.children === "Send reply")).toBe(true);
+    noOtherApp(seenText);
+  });
+
+  it("a row about the work itself offers the work's own next move, through the page's move door", () => {
+    seen.signals = [
+      about({
+        id: "review:s",
+        kind: "session-review",
+        title: "Pod admin sidebar rebuild",
+      }),
+    ];
+    const picked: string[] = [];
+    const html = render(
+      <NeedsYouSection
+        sessionId={SESSION_ID}
+        nextMove={{
+          move: { key: "close", door: "close", label: "Close", confirm: true },
+          pending: null,
+          onPick: (m) => picked.push(m.key),
+        }}
+      />
+    );
+    expect(count(html, /data-owed-act="move"/)).toBe(1);
+    noOtherApp(text(html));
+    const close = buttons.find((b) => b.children === "Close")?.onPress;
+    expect(close).toBeTypeOf("function");
+    close!();
+    expect(picked).toEqual(["close"]);
+  });
+
+  it("a computer waiting in its own terminal says so, and sends nobody elsewhere", () => {
+    seen.signals = [
+      about({
+        id: "permission:s",
+        kind: "session-permission",
+        title: "Pod admin sidebar rebuild",
+        why: "Waiting for your permission",
+      }),
+    ];
+    const html = render(<NeedsYouSection sessionId={SESSION_ID} />);
+    expect(count(html, /data-owed-act="terminal"/)).toBe(1);
+    const seenText = text(html);
+    expect(seenText).toContain("in the terminal on the computer where it runs");
+    noOtherApp(seenText);
+  });
+});
+
+/** No card tells the reader to go act in another app. */
+function noOtherApp(seenText: string) {
+  expect(seenText).not.toMatch(/Relay|Synap app|Open in app/);
+}
 
 describe("Refuse — on every ask mode, with what refusing does (founder D2)", () => {
   const SLOT = {
@@ -883,5 +1142,139 @@ describe("SecretProvide — the secret ask as one decision", () => {
     expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
       true
     );
+  });
+});
+
+describe("A choose drawn as one recommendation (`presentation: recommendation`)", () => {
+  const OPTIONS = [
+    { label: "Ask someone else", value: "elsewhere" },
+    {
+      label: "Apply the safe change",
+      value: "safe",
+      recommended: true,
+      description: "Nothing stored is touched",
+    },
+    {
+      label: "Apply the bigger change",
+      value: "bigger",
+      caution: "Needs a sign-in",
+    },
+  ];
+  const slotFor = (ask: Ask) => ({
+    sessionId: SESSION_ID,
+    label: "How do we make room?",
+    sessionTitle: "Care",
+    ask,
+    why: null,
+    claimedDone: false,
+    blockedReason: "decision",
+    owedSince: null,
+    askerName: null,
+    askCause: null,
+  });
+  const draw = (ask: Ask) => {
+    const slot = slotFor(ask);
+    return render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+      />
+    );
+  };
+  const RECOMMENDATION = {
+    mode: "choose",
+    presentation: "recommendation",
+    options: OPTIONS,
+  } as unknown as Ask;
+  const rt = createT("en", REQUEST_CATALOGS);
+
+  it("leads with the recommended option as the one primary action, the others folded", () => {
+    const html = draw(RECOMMENDATION);
+    // The lead: a primary button carrying the option's words, its
+    // consequence and the recommended mark under it.
+    const lead = buttons.find((b) => b.children === "Apply the safe change") as
+      { color?: string; variant?: string } | undefined;
+    expect(lead).toMatchObject({ color: "primary" });
+    expect(text(html)).toMatch(
+      /Apply the safe change Recommended Nothing stored is touched/
+    );
+    // No radio list: the choice is not drawn twice.
+    expect(text(html)).not.toContain(rt("ask.chooseOne"));
+    // The fold: one disclosure, counted, holding every other option and the
+    // person's own answer, and never the lead.
+    expect(count(html, /<details/)).toBe(1);
+    const fold = html.slice(html.indexOf("<details"));
+    expect(text(fold)).toContain(ASK_COPY.otherOptions(3));
+    expect(text(fold)).toContain("Ask someone else");
+    expect(text(fold)).toContain("Apply the bigger change");
+    expect(text(fold)).toContain(rt("ask.ownAnswer"));
+    expect(text(fold)).not.toContain("Apply the safe change");
+    const other = buttons.find((b) => b.children === "Ask someone else") as
+      { variant?: string } | undefined;
+    expect(other).toMatchObject({ variant: "bordered" });
+    // Refuse stays, said as a deferral.
+    expect(buttons.some((b) => b.children === `${ASK_COPY.notNow}…`)).toBe(
+      true
+    );
+    expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
+      false
+    );
+  });
+
+  it("the risky option shows its caution as a mark with its words", () => {
+    const html = draw(RECOMMENDATION);
+    // The words sit inside the mark (with its glyph), not beside it.
+    expect(html).toMatch(
+      /data-ask-caution[^>]*>(?:(?!<\/span><\/span>)[\s\S])*<svg(?:(?!<\/span><\/span>)[\s\S])*Needs a sign-in<\/span><\/span>/
+    );
+  });
+
+  it("pressing the lead answers with that option, through the one answer door", () => {
+    draw(RECOMMENDATION);
+    const lead = buttons.find((b) => b.children === "Apply the safe change");
+    calls.length = 0;
+    lead!.onPress!();
+    expect(calls).toEqual([
+      [
+        "focusSessions.answerOutput",
+        {
+          sessionId: SESSION_ID,
+          expectedLabel: "How do we make room?",
+          value: {
+            type: "chip",
+            chip: {
+              label: "Apply the safe change",
+              value: "safe",
+              recommended: true,
+              description: "Nothing stored is touched",
+            },
+          },
+          askFingerprint: askFingerprint(RECOMMENDATION),
+        },
+      ],
+    ]);
+  });
+
+  it("pressing a folded option answers with it", () => {
+    draw(RECOMMENDATION);
+    calls.length = 0;
+    buttons.find((b) => b.children === "Apply the bigger change")!.onPress!();
+    expect(calls[0]?.[1]).toMatchObject({
+      value: { type: "chip", chip: { value: "bigger" } },
+    });
+  });
+
+  it("without the field, the radio list is unchanged: no fold, Refuse as before", () => {
+    const html = draw({ mode: "choose", options: OPTIONS } as unknown as Ask);
+    expect(text(html)).toContain(rt("ask.chooseOne"));
+    expect(count(html, /<details/)).toBe(0);
+    expect(buttons.some((b) => b.children === "Send answer")).toBe(true);
+    expect(buttons.some((b) => b.children === `${ASK_COPY.refuse}…`)).toBe(
+      true
+    );
+    // The caution is carried on the list too.
+    expect(text(html)).toContain("Needs a sign-in");
   });
 });

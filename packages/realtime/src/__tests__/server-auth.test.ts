@@ -222,9 +222,9 @@ describe("validateRealtimeApiKey — Phase 3A handshake", () => {
 
 // ─── Handshake middleware — the userId path stays intact ────────────────────
 //
-// The middleware itself is inline in server.ts. We validate the contract
-// at the spec level (rather than re-importing the full server with all its
-// side effects).
+// The middleware's admission now lives in presence-auth.ts (0488), driven for
+// real by presence-auth.test.ts. We validate the contract here at the spec
+// level (rather than re-importing the full server with all its side effects).
 //
 // The contract under test:
 //   • `userId` only → principal.kind === "user", principal.userId === userId

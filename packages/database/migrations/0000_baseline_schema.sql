@@ -522,6 +522,11 @@ CREATE INDEX IF NOT EXISTS "idx_events_app_id"
   ON "events" ("app_id", "timestamp")
   WHERE "app_id" IS NOT NULL;
 
+-- Dev-loop facts read by type over a time range (migration 0474): PR facts,
+-- CI runs, deploys, repo snapshots, a session's devbox jobs.
+CREATE INDEX IF NOT EXISTS "idx_events_type_timestamp"
+  ON "events" ("type", "timestamp");
+
 -- ─── 4. profiles + profile_workspace_access ──────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS "profiles" (
@@ -858,6 +863,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "documents_upload_storage_key_unique"
 CREATE INDEX IF NOT EXISTS "documents_library_items_idx"
   ON "documents" ("user_id", "created_at" DESC, "id")
   WHERE "deleted_at" IS NULL AND "metadata" ? 'importItem';
+-- The one door for outside media's bytes ledger (mirrors 0483).
+CREATE INDEX IF NOT EXISTS "documents_user_held_media_sha256_idx"
+  ON "documents" ("user_id", (("metadata" #>> '{heldMedia,sha256}')))
+  WHERE "deleted_at" IS NULL;
 
 CREATE TABLE IF NOT EXISTS "document_versions" (
   "id"          uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2248,6 +2257,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "proposals_agent_dedup_uq"
   ON "proposals" ("dedup_hash")
   WHERE status = 'pending' AND agent_user_id IS NOT NULL AND dedup_hash IS NOT NULL;
 
+-- 0490: pending requests by filing time (the expiry sweep's bound).
+CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
+  ON "proposals" ("created_at")
+  WHERE "status" = 'pending';
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
@@ -2538,7 +2552,8 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
--- `tool_profile` + `tool_groups`: 0407.
+-- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
+-- `tried_at`: 0496.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2553,6 +2568,16 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "practices"    jsonb   NOT NULL DEFAULT '{"skills":[]}',
   "tool_profile" text,
   "tool_groups"  jsonb   NOT NULL DEFAULT '[]',
+  "mcp"          jsonb,
+  "accepts"      jsonb,
+  "run"          jsonb,
+  "requires"     jsonb,
+  "timeout_seconds" integer,
+  "launch"       jsonb,
+  "reopen"       jsonb,
+  "doors"        jsonb,
+  "tried_hash"   text,
+  "tried_at"     timestamp with time zone,
   "metadata"     jsonb   NOT NULL DEFAULT '{}',
   "created_at"   timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"   timestamp with time zone NOT NULL DEFAULT now()
@@ -3055,6 +3080,10 @@ CREATE TABLE IF NOT EXISTS "secrets" (
   "connection_state"       text,
   "auth_fail_count"        integer NOT NULL DEFAULT 0,
   "last_auth_error_at"     timestamp with time zone,
+  "granted_scopes"         text[],
+  "scopes_source"          text,
+  "scopes_read_at"         timestamp with time zone,
+  "auth_method"            text,
   "deleted_at"             timestamp with time zone,
   "deleted_by"             text,
   "created_at"             timestamp with time zone NOT NULL DEFAULT now(),
@@ -3120,6 +3149,12 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "is_pod_wide"   boolean NOT NULL 
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "connection_state"   text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_fail_count"    integer NOT NULL DEFAULT 0;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "last_auth_error_at" timestamp with time zone;
+-- What a connection may reach (0485): the scopes its provider granted.
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "granted_scopes" text[];
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_source"  text;
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_read_at" timestamp with time zone;
+-- Which way to connect a credential serves (0491).
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_method" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide") WHERE "is_default" AND "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_capability" ON "secrets" ("capability_id") WHERE "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_context" ON "secrets" ("context_type", "context_id");
@@ -3571,9 +3606,31 @@ ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "status" text NOT NULL
 ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "fallback" text;
 ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "placements" jsonb;
 ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "anchor_kinds" jsonb;
+-- The kept version the row holds now (0480): widget_definition_versions.version.
+-- NULL = none describes it (a row replicated from another pod).
+ALTER TABLE "widget_definitions" ADD COLUMN IF NOT EXISTS "live_version" integer;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "widget_def_type_key_workspace_uniq"
   ON "widget_definitions" ("type_key", "workspace_id");
+
+-- widget_definition_versions (0480): every kept version of a cell definition.
+-- Append-only, written by defineCell in the transaction of the write it
+-- records. No foreign key (a kept version outlives the row, as for playbooks).
+CREATE TABLE IF NOT EXISTS "widget_definition_versions" (
+  "widget_definition_id" uuid        NOT NULL,
+  "version"              integer     NOT NULL,
+  "definition"           jsonb       NOT NULL,
+  "content_sha256"       text,
+  "created_by"           text,
+  "proposal_id"          uuid,
+  "created_at"           timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY ("widget_definition_id", "version")
+);
+
+-- Draft versions (0482): a draft is kept beside the live one and never moves
+-- the pointer; a version made live from a draft names it.
+ALTER TABLE "widget_definition_versions" ADD COLUMN IF NOT EXISTS "draft" boolean NOT NULL DEFAULT false;
+ALTER TABLE "widget_definition_versions" ADD COLUMN IF NOT EXISTS "approved_from" integer;
 
 -- frame_read_log (0456): one row per read a framed surface asked the frame
 -- read door for, answered or refused. No foreign key (an append log).
@@ -3587,7 +3644,10 @@ CREATE TABLE IF NOT EXISTS "frame_read_log" (
   "params_hash"  text NOT NULL,
   "allowed"      boolean NOT NULL,
   "declared"     boolean NOT NULL,
-  "at"           timestamp with time zone NOT NULL DEFAULT now()
+  "at"           timestamp with time zone NOT NULL DEFAULT now(),
+  -- 0473: the project lens and how many of its spaces the read ran in.
+  "project_id"   uuid,
+  "spaces_read"  integer
 );
 CREATE INDEX IF NOT EXISTS "frame_read_log_surface_idx"
   ON "frame_read_log" ("surface_kind", "surface_key", "at");
@@ -4488,6 +4548,11 @@ CREATE INDEX IF NOT EXISTS "idx_tools_agent_user_id" ON "tools" ("agent_user_id"
 DROP INDEX IF EXISTS "idx_tools_provider_cred";
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_tools_podwide_credential_ref" ON "tools" ("credential_ref")
   WHERE credential_ref IS NOT NULL AND workspace_id IS NULL;
+-- Several ways to connect (mig 0491): a method row points at its anchor tool.
+ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "method_of" uuid REFERENCES "tools"("id") ON DELETE CASCADE;
+ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "auth_method" text;
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_tools_method_of_auth_method" ON "tools" ("method_of", "auth_method")
+  WHERE method_of IS NOT NULL;
 
 -- Capability CONTAINERS (mig 0147) — named bundles grouping tools/skills/built-ins.
 -- Parts attach via `links`: part --member_of--> capability. Born NOT approved.
@@ -5048,6 +5113,8 @@ ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'worker_irreversible_
 ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'linkedin_invitations_daily';
 ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'linkedin_actions_daily';
 ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'compute_spend_daily_cents';
+-- 0467: one agent's read-only recipe runs open at once for one person.
+ALTER TYPE governance_ceiling_axis ADD VALUE IF NOT EXISTS 'read_recipe_open_runs';
 CREATE TABLE IF NOT EXISTS "governance_ceilings" (
   "id"                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "axis"                governance_ceiling_axis NOT NULL,
@@ -5181,7 +5248,7 @@ CREATE INDEX IF NOT EXISTS "idx_playbooks_scope" ON "playbooks" ("scope");
 -- with NO writer, so resolution is byte-identical until a later wave adds the
 -- write doors. Full rationale in migrations/0243_renderer_bindings.sql.
 DO $$ BEGIN
-  CREATE TYPE renderer_binding_scope AS ENUM ('user', 'workspace', 'pod');
+  CREATE TYPE renderer_binding_scope AS ENUM ('user', 'workspace', 'pod', 'project');  -- 0487: project
 EXCEPTION WHEN duplicate_object THEN null;
 END $$;
 
@@ -5190,6 +5257,9 @@ CREATE TABLE IF NOT EXISTS "renderer_bindings" (
   "scope_kind"          renderer_binding_scope NOT NULL,
   "user_id"             text,
   "workspace_id"        uuid REFERENCES "workspaces"("id") ON DELETE CASCADE,
+  -- 0487: set when scope_kind = 'project'. Plain column here: `projects` is
+  -- created by 0151, not this baseline, so its FK is added by 0487 only.
+  "project_id"          uuid,
   "subject_kind"        text NOT NULL,   -- entity: the profile slug; else the object-nav kind
   "subject_id"          text,            -- NULL = the whole kind
   "content_kind"        text NOT NULL,   -- entity-detail | entity-card | entity-profile | collection
@@ -5206,6 +5276,7 @@ DO $$ BEGIN
     CHECK (
       (scope_kind = 'user'      AND user_id IS NOT NULL) OR
       (scope_kind = 'workspace' AND workspace_id IS NOT NULL) OR
+      (scope_kind::text = 'project' AND project_id IS NOT NULL) OR
       (scope_kind = 'pod')
     );
 EXCEPTION WHEN duplicate_object THEN null;
@@ -5216,6 +5287,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "renderer_bindings_active_unique"
     "scope_kind",
     coalesce("user_id", ''),
     coalesce("workspace_id"::text, ''),
+    coalesce("project_id"::text, ''),
     "subject_kind",
     coalesce("subject_id", ''),
     "content_kind",
@@ -5229,6 +5301,10 @@ CREATE INDEX IF NOT EXISTS "renderer_bindings_subject_idx"
 
 CREATE INDEX IF NOT EXISTS "renderer_bindings_source_proposal_idx"
   ON "renderer_bindings" ("source_proposal_id");
+
+CREATE INDEX IF NOT EXISTS "renderer_bindings_project_idx"
+  ON "renderer_bindings" ("project_id")
+  WHERE "project_id" IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- Calendar feed tokens (0255)
@@ -5418,19 +5494,38 @@ CREATE INDEX IF NOT EXISTS "compute_leases_created_idx"
 CREATE INDEX IF NOT EXISTS "compute_leases_resource_idx"
   ON "compute_leases" ("user_id", "resource_id") WHERE "state" = 'active';
 
--- Realtime room tickets (0438): a pod app's single-use, 60 s ticket for ONE
--- document's live Yjs room (sha256 only). Mirrors 0438.
+-- Realtime room tickets (0438): a single-use, 60 s ticket for ONE document's
+-- live Yjs room (sha256 only), held by a pod app's connection key or, from
+-- 0470, by a signed-in Kratos session for one cell (`for_cell`,
+-- `kratos_session_id`, `session_expires_at`). Mirrors 0438 + 0470.
 CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   "ticket_hash"  text        PRIMARY KEY,
   "user_id"      text        NOT NULL,
-  "document_id"  uuid        NOT NULL,
+  "kind"         text        NOT NULL DEFAULT 'room',
+  "document_id"  uuid,
   "access"       text        NOT NULL,
-  "api_key_id"   uuid        NOT NULL,
+  "api_key_id"   uuid,
+  "for_cell"     text,
+  "kratos_session_id"  text,
+  "session_expires_at" timestamptz,
   "expires_at"   timestamptz NOT NULL,
   "consumed_at"  timestamptz,
   "created_at"   timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT "realtime_room_tickets_access_check"
-    CHECK ("access" IN ('read', 'edit'))
+    CHECK ("access" IN ('read', 'edit')),
+  CONSTRAINT "realtime_room_tickets_holder_check"
+    CHECK (
+      ("api_key_id" IS NOT NULL AND "for_cell" IS NULL AND "kratos_session_id" IS NULL)
+      OR ("api_key_id" IS NULL AND "kratos_session_id" IS NOT NULL
+          AND ("for_cell" IS NOT NULL OR "kind" = 'presence'))
+    ),
+  CONSTRAINT "realtime_room_tickets_kind_check"
+    CHECK (
+      ("kind" = 'room' AND "document_id" IS NOT NULL)
+      OR ("kind" = 'presence' AND "document_id" IS NULL AND "api_key_id" IS NULL
+          AND "for_cell" IS NULL AND "kratos_session_id" IS NOT NULL
+          AND "access" = 'read')
+    )
 );
 CREATE INDEX IF NOT EXISTS "realtime_room_tickets_expires_idx"
   ON "realtime_room_tickets" ("expires_at");
@@ -5506,6 +5601,9 @@ CREATE TABLE IF NOT EXISTS "renderer_bundle_updates" (
   "paused_at"           timestamptz,
   "updated_at"          timestamptz NOT NULL DEFAULT now()
 );
+-- 0481: the soak counts from the oldest version the pod has waited on.
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_version" text;
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_published_at" timestamptz;
 
 -- Account recovery codes (0294). Pod-local one-time look-up secrets; only a
 -- scrypt hash is stored. One batch per user; used_at NULL = unused.
@@ -5645,6 +5743,257 @@ CREATE INDEX IF NOT EXISTS "entities_profile_status_category_idx"
 CREATE INDEX IF NOT EXISTS "entity_facets_profile_status_category_idx"
   ON "entity_facets" ("profile_id", "status_category") WHERE "deleted_at" IS NULL;
 
+-- 0477: the temporal role — which date property says when a profile's records
+-- happen (at | start | end | due), one per role per profile; and the safe
+-- date cast the window read and the index backfill use.
+ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "temporal_role" text;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_properties_temporal_role_check') THEN
+    ALTER TABLE "profile_properties" ADD CONSTRAINT "profile_properties_temporal_role_check"
+      CHECK ("temporal_role" IS NULL OR "temporal_role" IN ('at','start','end','due'));
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS "profile_properties_one_temporal_role_uniq"
+  ON "profile_properties" ("profile_id", "temporal_role")
+  WHERE "temporal_role" IS NOT NULL;
+CREATE OR REPLACE FUNCTION synap_try_timestamptz(v text) RETURNS timestamptz
+  LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN
+    RETURN NULL;
+  END IF;
+  RETURN v::timestamptz;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
+-- 0479: the database keeps entity_property_index (trigger on entities, one
+-- door synap_index_entity); one date parser; value_day for all-day dates.
+CREATE OR REPLACE FUNCTION synap_try_timestamptz(v text) RETURNS timestamptz
+  LANGUAGE plpgsql STABLE SET timezone TO 'UTC' AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN
+    RETURN NULL;
+  END IF;
+  RETURN v::timestamptz;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION synap_try_day(v text) RETURNS date
+  LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN
+    RETURN NULL;
+  END IF;
+  RETURN v::date;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
+ALTER TABLE "entity_property_index" ADD COLUMN IF NOT EXISTS "value_day" date;
+
+CREATE OR REPLACE FUNCTION synap_property_is_indexed(p_slug text, p_value_type text, p_role text)
+  RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT (p_role IS NOT NULL AND p_value_type = 'date')
+      OR p_slug = ANY (ARRAY['title', 'status', 'priority', 'assignee', 'email', 'discord-handle'])
+$$;
+
+CREATE OR REPLACE FUNCTION synap_indexed_defs(p_profile uuid, p_workspace uuid)
+  RETURNS TABLE (def_id uuid, slug text, value_type text)
+  LANGUAGE sql STABLE AS $$
+  WITH RECURSIVE chain AS (
+    SELECT id, parent_profile_id, 0 AS depth FROM profiles WHERE id = p_profile
+    UNION ALL
+    SELECT p.id, p.parent_profile_id, c.depth + 1
+      FROM profiles p JOIN chain c ON p.id = c.parent_profile_id
+     WHERE c.depth < 16
+  ),
+  linked AS (
+    SELECT pd.id AS def_id, pd.slug, pd.value_type, pp.temporal_role,
+           pp.display_order, c.depth
+      FROM chain c
+      JOIN profile_properties pp ON pp.profile_id = c.id
+      JOIN property_defs pd ON pd.id = pp.property_def_id
+     WHERE pd.workspace_id IS NULL OR pd.workspace_id = p_workspace
+  ),
+  def_of AS (
+    SELECT DISTINCT ON (slug) slug, def_id, value_type
+      FROM linked
+     ORDER BY slug, depth DESC, display_order, def_id
+  ),
+  role_of AS (
+    SELECT DISTINCT ON (slug) slug, temporal_role
+      FROM linked
+     WHERE temporal_role IS NOT NULL
+     ORDER BY slug, depth ASC, display_order, def_id
+  )
+  SELECT d.def_id, d.slug, d.value_type
+    FROM def_of d
+    LEFT JOIN role_of r ON r.slug = d.slug
+   WHERE synap_property_is_indexed(d.slug, d.value_type, r.temporal_role)
+$$;
+
+CREATE OR REPLACE FUNCTION synap_index_entity(p_entity uuid) RETURNS void
+  LANGUAGE plpgsql AS $$
+DECLARE
+  e_profile uuid;
+  e_workspace uuid;
+  e_props jsonb;
+  e_deleted timestamptz;
+BEGIN
+  SELECT profile_id, workspace_id, properties, deleted_at
+    INTO e_profile, e_workspace, e_props, e_deleted
+    FROM entities WHERE id = p_entity FOR UPDATE;
+  DELETE FROM entity_property_index WHERE entity_id = p_entity;
+  -- A record with no kind, a deleted one or a missing one has no rows.
+  IF e_profile IS NULL OR e_deleted IS NOT NULL OR e_props IS NULL THEN
+    RETURN;
+  END IF;
+  INSERT INTO entity_property_index (
+    entity_id, property_def_id, value_text, value_num, value_bool,
+    value_ts, value_day, value_entity_id, value_jsonb)
+  SELECT p_entity, d.def_id,
+         CASE WHEN d.value_type IN ('string', 'entity_id')
+                   AND jsonb_typeof(x.v) IN ('string', 'number', 'boolean')
+              THEN x.v #>> '{}' END,
+         CASE WHEN d.value_type = 'number' AND jsonb_typeof(x.v) = 'number'
+              THEN (x.v #>> '{}')::numeric
+              WHEN d.value_type = 'number' AND jsonb_typeof(x.v) = 'string'
+                   AND (x.v #>> '{}') ~ '^\s*-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?\s*$'
+              THEN trim(x.v #>> '{}')::numeric END,
+         CASE WHEN d.value_type = 'boolean' AND jsonb_typeof(x.v) = 'boolean'
+              THEN (x.v #>> '{}')::boolean END,
+         CASE WHEN d.value_type = 'date'
+              THEN synap_try_timestamptz(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'date'
+              THEN synap_try_day(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'entity_id'
+                   AND (x.v #>> '{}') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+              THEN (x.v #>> '{}')::uuid END,
+         CASE WHEN d.value_type NOT IN ('string', 'number', 'boolean', 'date', 'entity_id')
+              THEN x.v END
+    FROM synap_indexed_defs(e_profile, e_workspace) d
+    CROSS JOIN LATERAL (SELECT e_props -> d.slug AS v) x
+   WHERE x.v IS NOT NULL
+     AND jsonb_typeof(x.v) <> 'null'
+     AND (d.value_type <> 'date' OR synap_try_timestamptz(x.v #>> '{}') IS NOT NULL)
+     AND (d.value_type NOT IN ('string', 'entity_id', 'number', 'boolean')
+          OR jsonb_typeof(x.v) IN ('string', 'number', 'boolean'))
+  ON CONFLICT (entity_id, property_def_id) DO UPDATE
+     SET value_text = EXCLUDED.value_text, value_num = EXCLUDED.value_num,
+         value_bool = EXCLUDED.value_bool, value_ts = EXCLUDED.value_ts,
+         value_day = EXCLUDED.value_day,
+         value_entity_id = EXCLUDED.value_entity_id,
+         value_jsonb = EXCLUDED.value_jsonb;
+END $$;
+
+CREATE OR REPLACE FUNCTION synap_entities_keep_property_index() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM synap_index_entity(NEW.id);
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER entities_property_index_insert
+  AFTER INSERT ON entities
+  FOR EACH ROW EXECUTE FUNCTION synap_entities_keep_property_index();
+
+CREATE OR REPLACE TRIGGER entities_property_index_update
+  AFTER UPDATE OF properties, profile_id, workspace_id, deleted_at ON entities
+  FOR EACH ROW
+  WHEN (OLD.properties IS DISTINCT FROM NEW.properties
+        OR OLD.profile_id IS DISTINCT FROM NEW.profile_id
+        OR OLD.workspace_id IS DISTINCT FROM NEW.workspace_id
+        OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
+  EXECUTE FUNCTION synap_entities_keep_property_index();
+
+-- 0492: the index keeps a long string to 2000 bytes and never fails on a
+-- number that overflows (synap_index_text, synap_try_numeric).
+CREATE OR REPLACE FUNCTION synap_index_text(v text) RETURNS text
+  LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  r text;
+BEGIN
+  IF v IS NULL OR octet_length(v) <= 2000 THEN
+    RETURN v;
+  END IF;
+  r := left(v, 2000);
+  IF octet_length(r) > 2000 THEN
+    r := left(r, (2000 * length(r)) / octet_length(r));
+  END IF;
+  WHILE octet_length(r) > 2000 LOOP
+    r := left(r, length(r) - 1);
+  END LOOP;
+  RETURN r;
+END $$;
+
+CREATE OR REPLACE FUNCTION synap_try_numeric(v text) RETURNS numeric
+  LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^\s*-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?\s*$' THEN
+    RETURN NULL;
+  END IF;
+  RETURN trim(v)::numeric;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION synap_index_entity(p_entity uuid) RETURNS void
+  LANGUAGE plpgsql AS $$
+DECLARE
+  e_profile uuid;
+  e_workspace uuid;
+  e_props jsonb;
+  e_deleted timestamptz;
+BEGIN
+  SELECT profile_id, workspace_id, properties, deleted_at
+    INTO e_profile, e_workspace, e_props, e_deleted
+    FROM entities WHERE id = p_entity FOR UPDATE;
+  DELETE FROM entity_property_index WHERE entity_id = p_entity;
+  -- A record with no kind, a deleted one or a missing one has no rows.
+  IF e_profile IS NULL OR e_deleted IS NOT NULL OR e_props IS NULL THEN
+    RETURN;
+  END IF;
+  INSERT INTO entity_property_index (
+    entity_id, property_def_id, value_text, value_num, value_bool,
+    value_ts, value_day, value_entity_id, value_jsonb)
+  SELECT p_entity, d.def_id,
+         CASE WHEN d.value_type IN ('string', 'entity_id')
+                   AND jsonb_typeof(x.v) IN ('string', 'number', 'boolean')
+              THEN synap_index_text(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'number'
+                   AND jsonb_typeof(x.v) IN ('number', 'string')
+              THEN synap_try_numeric(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'boolean' AND jsonb_typeof(x.v) = 'boolean'
+              THEN (x.v #>> '{}')::boolean END,
+         CASE WHEN d.value_type = 'date'
+              THEN synap_try_timestamptz(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'date'
+              THEN synap_try_day(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'entity_id'
+                   AND (x.v #>> '{}') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+              THEN (x.v #>> '{}')::uuid END,
+         CASE WHEN d.value_type NOT IN ('string', 'number', 'boolean', 'date', 'entity_id')
+              THEN x.v END
+    FROM synap_indexed_defs(e_profile, e_workspace) d
+    CROSS JOIN LATERAL (SELECT e_props -> d.slug AS v) x
+   WHERE x.v IS NOT NULL
+     AND jsonb_typeof(x.v) <> 'null'
+     AND (d.value_type <> 'date' OR synap_try_timestamptz(x.v #>> '{}') IS NOT NULL)
+     AND (d.value_type NOT IN ('string', 'entity_id', 'number', 'boolean')
+          OR jsonb_typeof(x.v) IN ('string', 'number', 'boolean'))
+  ON CONFLICT (entity_id, property_def_id) DO UPDATE
+     SET value_text = EXCLUDED.value_text, value_num = EXCLUDED.value_num,
+         value_bool = EXCLUDED.value_bool, value_ts = EXCLUDED.value_ts,
+         value_day = EXCLUDED.value_day,
+         value_entity_id = EXCLUDED.value_entity_id,
+         value_jsonb = EXCLUDED.value_jsonb;
+END $$;
+
+
+
 -- 0323: (profile_id, status) for the board / lifecycle.list value groups, and
 -- the worker reads' focus_sessions(metadata->>'automationId') expression index.
 CREATE INDEX IF NOT EXISTS "entities_profile_status_idx"
@@ -5773,7 +6122,7 @@ END $$;
 -- session × client conversation holding its change-feed wait). Telemetry,
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
--- + 0384 (state) + 0389 (model, provider).
+-- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -5792,6 +6141,9 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "state_reported_at"  timestamptz,
   "model"              text,
   "provider"           text,
+  "exit_code"          text,
+  "verdict"            text,
+  "launched_by"        text,
   "first_seen_at"   timestamptz NOT NULL DEFAULT now(),
   "last_seen_at"    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("session_id", "client_key", "process_key")
@@ -6261,6 +6613,11 @@ CREATE INDEX IF NOT EXISTS "idx_installations_capability"
   ON "installations" ("capability_id")
   WHERE "capability_id" IS NOT NULL;
 
+-- 0478: what the person entered for this tool on this computer, checked
+-- against the manifest's settings declaration; `{}` when it declares none.
+ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "settings" jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE "installations" ADD COLUMN IF NOT EXISTS "locations" jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 CREATE TABLE IF NOT EXISTS "installation_bindings" (
   "id"                     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   "installation_id"        uuid        NOT NULL REFERENCES "installations"("id") ON DELETE CASCADE,
@@ -6407,6 +6764,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_lifecycle_per_installat
 
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_user_queued"
   ON "host_jobs" ("user_id", "queued_at" DESC);
+
+-- A person's relay files and a computer's folder checks (0486).
+CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"
+  ON "host_jobs" ("user_id", "queued_at")
+  WHERE ("spec" ->> 'relayFile') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "idx_host_jobs_builtin"
+  ON "host_jobs" ("machine_user_id", "finished_at")
+  WHERE ("spec" ->> 'builtin') IS NOT NULL;
 
 -- intent_defaults (0409): retired by 0426 (no code declares it); dropped by a
 -- later contract-step migration once 0426 has shipped (forward-only).
@@ -6568,6 +6934,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "access_refusals_key_set_uidx"
   ON "access_refusals" ("api_key_id", "permissions_key");
 CREATE INDEX IF NOT EXISTS "access_refusals_user_seen_idx"
   ON "access_refusals" ("user_id", "last_seen_at");
+-- 0484: the session the latest refusal was made in (a run reads its own).
+ALTER TABLE "access_refusals" ADD COLUMN IF NOT EXISTS "last_session_id" uuid;
+CREATE INDEX IF NOT EXISTS "access_refusals_session_idx"
+  ON "access_refusals" ("last_session_id") WHERE "last_session_id" IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS "access_requests" (
   "id"                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -6587,3 +6957,90 @@ CREATE UNIQUE INDEX IF NOT EXISTS "access_requests_open_key_uidx"
   ON "access_requests" ("api_key_id") WHERE "status" = 'open';
 CREATE INDEX IF NOT EXISTS "access_requests_status_idx"
   ON "access_requests" ("status", "updated_at");
+
+-- 0469: agent duties — what an agent is for, chosen from a catalog. The
+-- official rows and the backfill of values already held are 0469's (it runs
+-- after the baseline on a new pod); the baseline only carries the table.
+CREATE TABLE IF NOT EXISTS "agent_duties" (
+  "id"                 uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
+  "slug"               text    NOT NULL,
+  "label"              text    NOT NULL,
+  "sentence"           text,
+  "skills"             jsonb   NOT NULL DEFAULT '[]',
+  "write_mode"         text,
+  "worker"             boolean NOT NULL DEFAULT false,
+  "source"             text    NOT NULL DEFAULT 'pod',
+  "created_by_user_id" text,
+  "metadata"           jsonb   NOT NULL DEFAULT '{}',
+  "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  "updated_at"         timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "agent_duties_slug_unique"
+  ON "agent_duties" ("slug");
+
+-- 0471: personalities, slice 1 (design 880e6ec7, decision 5c657b30): a stored
+-- way Synap AI works, picked on a chat turn. The four lenses are seeded by
+-- 0471 itself (it runs on a fresh pod too: it is not in the legacy list above).
+CREATE TABLE IF NOT EXISTS "personalities" (
+  "id"                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "slug"               text NOT NULL,
+  "name"               text NOT NULL,
+  "icon"               text,
+  "description"        text,
+  "instructions"       text NOT NULL DEFAULT '',
+  "skills"             text[] NOT NULL DEFAULT '{}'::text[],
+  "context_refs"       jsonb NOT NULL DEFAULT '[]'::jsonb,
+  "tool_emphasis"      text[] NOT NULL DEFAULT '{}'::text[],
+  "model_tier"         text,
+  "scope"              text NOT NULL DEFAULT 'person',
+  "owner_user_id"      text,
+  "origin"             text NOT NULL DEFAULT 'person',
+  "updated_by_user_id" text,
+  "archived_at"        timestamp with time zone,
+  "created_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  "updated_at"         timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "personalities_scope_check"
+    CHECK ("scope" IN ('pod', 'person')),
+  CONSTRAINT "personalities_owner_check"
+    CHECK (("scope" = 'pod' AND "owner_user_id" IS NULL)
+        OR ("scope" = 'person' AND "owner_user_id" IS NOT NULL)),
+  CONSTRAINT "personalities_origin_check"
+    CHECK ("origin" IN ('system', 'person', 'package')),
+  CONSTRAINT "personalities_model_tier_check"
+    CHECK ("model_tier" IS NULL
+        OR "model_tier" IN ('free', 'balanced', 'advanced', 'complex')),
+  CONSTRAINT "personalities_slug_check"
+    CHECK ("slug" ~ '^[a-z0-9][a-z0-9-]{0,62}$')
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "personalities_pod_slug_uidx"
+  ON "personalities" ("slug") WHERE "scope" = 'pod';
+CREATE UNIQUE INDEX IF NOT EXISTS "personalities_person_slug_uidx"
+  ON "personalities" ("owner_user_id", "slug") WHERE "scope" = 'person';
+CREATE INDEX IF NOT EXISTS "personalities_owner_idx"
+  ON "personalities" ("owner_user_id");
+
+-- 0476: pod health snapshots — one stored reading per health metric per tick
+-- (plan 8e355eba, W1). Written by the health tick, read by diagnose
+-- `work` / `reactions`.
+CREATE TABLE IF NOT EXISTS "health_snapshots" (
+  "id"          uuid             PRIMARY KEY DEFAULT gen_random_uuid(),
+  "metric_key"  text             NOT NULL,
+  "section"     text             NOT NULL,
+  "value"       double precision,
+  "numerator"   bigint,
+  "denominator" bigint,
+  "exact"       boolean          NOT NULL DEFAULT true,
+  "mark"        text             NOT NULL,
+  "reason"      text             NOT NULL,
+  "detail"      jsonb            NOT NULL DEFAULT '{}',
+  "at"          timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "health_snapshots_mark_check"
+    CHECK ("mark" IN ('ok', 'attention', 'degraded', 'neutral'))
+);
+
+CREATE INDEX IF NOT EXISTS "health_snapshots_key_at_idx"
+  ON "health_snapshots" ("metric_key", "at" DESC);
+CREATE INDEX IF NOT EXISTS "health_snapshots_at_idx"
+  ON "health_snapshots" ("at");

@@ -30,7 +30,7 @@ vi.mock("../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: answered(() => renderers.status),
-      hostModules: answered(
+      hostModuleManifest: answered(
         () => renderers.modules,
         () => renderers.modulesError
       ),
@@ -40,7 +40,10 @@ vi.mock("../../../lib/trpc", () => ({
         () => renderers.cell,
         () => renderers.cellError
       ),
+      // The header's renderer switch: the cells' names.
+      listMeta: answered(() => []),
     },
+    workspaces: { list: answered(() => []) },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
       get: {
@@ -69,6 +72,7 @@ vi.mock("../../../lib/trpc", () => ({
 
 import { CELL_MODULE_FRAME_SANDBOX } from "@synap-core/types/cell-bridge";
 import { ViewView } from "./view-view";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { describeView, viewKind, widgetCount } from "./view-summary";
 import { pipelineSnapshot, type FlowLike } from "./view-pipeline-model";
@@ -369,21 +373,17 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
       },
     ],
   };
-  beforeEach(() => {
+  beforeEach(async () => {
     setAmbientCatalogLocale("en");
     renderers.status = INSTALLED;
-    renderers.modules = {
-      notModified: false,
-      setSha256: "s1",
-      modules: {
-        react: "r",
-        reactDom: "rd",
-        reactDomClient: "rdc",
-        jsxRuntime: "jsx",
-        tokensCss: ":root{}",
-      },
-      kitExports: [],
-    };
+    // The bundle's manifest, each module downloaded (decision a2e3315c).
+    renderers.modules = await installHostModulesForTest({
+      react: "r",
+      reactDom: "rd",
+      reactDomClient: "rdc",
+      jsxRuntime: "jsx",
+      tokensCss: ":root{}",
+    });
     renderers.cell = {
       typeKey: BOARD,
       rendererType: "frame",
@@ -420,10 +420,10 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).toContain('data-reader="fill"');
-    // The bar: the mark, the title, Share and the ⋯ menu.
+    // The bar: the mark, the title, Copy link and the ⋯ menu.
     expect(out).toContain("<svg");
     expect(out).toMatch(/<h1[^>]*>Finding pipeline<\/h1>/);
-    expect(out).toContain("Share");
+    expect(out).toContain("Copy link");
     expect(out).toContain('aria-label="More about Finding pipeline"');
     // No receiver card around it: the card's page and its facts grid are gone.
     expect(out).not.toContain("min-h-screen");

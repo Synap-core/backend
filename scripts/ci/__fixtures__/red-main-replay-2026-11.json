@@ -1,0 +1,440 @@
+{
+ "source": "Red main episodes of backend, 31 Oct - 30 Nov 2026, whose culprit record said revertable (records read 1 Dec 2026 from the \"Red main: culprit\" check runs; each red commit named once). truth = the cause the fix PR states. changedFailing = the PR's changed files (gh api pulls/<n>/files) that are among the failing files. failsFrom = what a probe returns, per failing file, under ONE sibling layout: a PR number = fails at that merge and every later commit of the range, passes before it; \"base\" = fails at the last all-green main too (a sibling repo or the environment); null = passes when run alone. probeEvidence says whether that is observed in a bisect log or derived from the fix PR.",
+ "episodes": [
+  {
+   "redSha": "fcc8e29b108e12bb8a4bfe03c612579ff2d27102",
+   "runId": 41345581046,
+   "lastGreen": "07912ba061b01839762f012542e3e75b3c1fab48",
+   "candidates": [
+    {
+     "sha": "eb7b9379d4bfe18078dde9522bde44bb3aa0f961",
+     "pr": 629,
+     "changedFailing": []
+    },
+    {
+     "sha": "fcc8e29b108e12bb8a4bfe03c612579ff2d27102",
+     "pr": 634,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/api/src/routers/proposals/__tests__/execute-executors.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 629,
+    "how": "bisect: fails at eb7b9379d, passes at the last all-green main, and failed again on a repeat",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": 629,
+    "cause": "own miss",
+    "fixPrs": [
+     643
+    ]
+   },
+   "failsFrom": 629,
+   "probeEvidence": "observed + derived: bisect failed at #629 twice; fix #643 says #629 moved the guard the test scans"
+  },
+  {
+   "redSha": "fc86b562d915c56d5905d6565e8744d1795556c0",
+   "runId": 41388876932,
+   "lastGreen": "dd2fd3a4a71961b7c0e336129df0f14526e077a0",
+   "candidates": [
+    {
+     "sha": "fc86b562d915c56d5905d6565e8744d1795556c0",
+     "pr": 653,
+     "changedFailing": [
+      "packages/types/src/property-render/uuid-one-check.tripwire.test.ts"
+     ]
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/types/src/property-render/uuid-one-check.tripwire.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 653,
+    "how": "the only commit since the last all-green main",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "clash #642+#653",
+    "fixPrs": [
+     655
+    ]
+   },
+   "failsFrom": 653,
+   "probeEvidence": "derived: main at #642 (the last all-green main) was green; red at #653, which changed the failing tripwire"
+  },
+  {
+   "redSha": "37694ffc5fc6924c531b645771b1fc51a2e8b7e1",
+   "runId": 41669094286,
+   "lastGreen": "a474032c8e442cff18010e962c42b1b3c5362518",
+   "candidates": [
+    {
+     "sha": "37694ffc5fc6924c531b645771b1fc51a2e8b7e1",
+     "pr": 689,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/api/src/__tripwires__/grant-door-classification.tripwire.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 689,
+    "how": "the only commit since the last all-green main",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": 689,
+    "cause": "own miss",
+    "fixPrs": [
+     720
+    ]
+   },
+   "failsFrom": 689,
+   "probeEvidence": "derived: fix #720 classifies the tool #689 added"
+  },
+  {
+   "redSha": "2cb0712bed4c57f5694276cda1858f18257add2e",
+   "runId": 42014620946,
+   "lastGreen": "8f55ea7b63fdf6bb89238c0213bc62309f2571c2",
+   "candidates": [
+    {
+     "sha": "2cb0712bed4c57f5694276cda1858f18257add2e",
+     "pr": 819,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/api/src/routers/mcp/door-tool-names.freshness.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 819,
+    "how": "the only commit since the last all-green main",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "sibling drift: control-plane-api 1f6d4ef6",
+    "fixPrs": [
+     825
+    ]
+   },
+   "failsFrom": "base",
+   "probeEvidence": "derived: fix #825 says the CP file shape broke the parser at any backend commit"
+  },
+  {
+   "redSha": "7dfed19b91cea20dcb4dc1c59419c77ce585baa2",
+   "runId": 42060455892,
+   "lastGreen": "e8f71c70ffeff0980d10fe41cad1f99cfa0028e5",
+   "candidates": [
+    {
+     "sha": "a0f032359892cc9794605676cd383af20a53edae",
+     "pr": 830,
+     "changedFailing": []
+    },
+    {
+     "sha": "4b3f96be2df6c1b78191a3f50d9bf7b58b4c9e0a",
+     "pr": 832,
+     "changedFailing": []
+    },
+    {
+     "sha": "6e16cb8629944e1734c159cd453e09d837347657",
+     "pr": 833,
+     "changedFailing": [
+      "apps/pod-admin/__tripwires__/presence-approve-doors.test.ts"
+     ]
+    },
+    {
+     "sha": "7dfed19b91cea20dcb4dc1c59419c77ce585baa2",
+     "pr": 837,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "apps/pod-admin/__tripwires__/presence-approve-doors.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 833,
+    "how": "bisect: fails at 6e16cb862, passes at 4b3f96be2 (its first parent on main), and failed again on a repeat",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "clash #827+#828, caught by the tripwire #833 changed",
+    "fixPrs": [
+     840
+    ]
+   },
+   "failsFrom": 833,
+   "probeEvidence": "observed: bisect failed at #833 twice, passed at #832"
+  },
+  {
+   "redSha": "94a90330cb9c3401d9d7a5df0b871cf64a9cc7dc",
+   "runId": 42126553031,
+   "lastGreen": "132e83ae13fcc1efc981d4ddded7f51bb18f371a",
+   "candidates": [
+    {
+     "sha": "9cef7d242fcb5062015871b26447a18a4c7452b9",
+     "pr": 852,
+     "changedFailing": []
+    },
+    {
+     "sha": "94a90330cb9c3401d9d7a5df0b871cf64a9cc7dc",
+     "pr": 854,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/api/src/services/capabilities/declared-read-only.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    },
+    {
+     "file": "packages/api/src/__tripwires__/shipped-capability-templates-appliable.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    },
+    {
+     "file": "packages/api/src/services/automations/config-automation-seeds.validate.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    },
+    {
+     "file": "packages/api/src/services/capabilities/claude-managed-agents-template.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    },
+    {
+     "file": "packages/api/src/services/capabilities/backblaze-b2-template.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 852,
+    "how": "bisect: fails at 9cef7d242, passes at the last all-green main, and failed again on a repeat",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "sibling drift: control-plane-api 2c755f8e deleted the seeds",
+    "fixPrs": [
+     859,
+     870
+    ]
+   },
+   "failsFrom": "base",
+   "probeEvidence": "observed: fails at both range commits (bisect job 127605378529); derived: the deleted CP path fails at any backend commit"
+  },
+  {
+   "redSha": "e27832e0e0651992931d3e6375a8b05e0b4ed38b",
+   "runId": 44197364492,
+   "lastGreen": "332b00666e321bc337e6039a90ec0c7439da4bdd",
+   "candidates": [
+    {
+     "sha": "e27832e0e0651992931d3e6375a8b05e0b4ed38b",
+     "pr": 1117,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/api/src/__tripwires__/template-intent-install-doors.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 1117,
+    "how": "the only commit since the last all-green main",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "sibling drift: app-bases c2bd5df66",
+    "fixPrs": [
+     1140
+    ]
+   },
+   "failsFrom": "base",
+   "probeEvidence": "derived: fix #1140 \"Not #1117\": the app-bases catalog moved"
+  },
+  {
+   "redSha": "cf965005c19f45cd70fb9063739e53b706014637",
+   "runId": 44554534559,
+   "lastGreen": "5027b5a38e751edbd5328898ed03238ef32ae8fb",
+   "candidates": [
+    {
+     "sha": "cf965005c19f45cd70fb9063739e53b706014637",
+     "pr": 1184,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "apps/pod-admin/__tripwires__/ochre-tokens.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 1184,
+    "how": "the only commit since the last all-green main",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "sibling drift: app-bases eb34a1458 (tokens)",
+    "fixPrs": [
+     1193
+    ]
+   },
+   "failsFrom": "base",
+   "probeEvidence": "derived: fix #1193 copies the moved SSOT"
+  },
+  {
+   "redSha": "ae5729eba69fc1a92f8db83554252598ffb4c838",
+   "runId": 45305460920,
+   "lastGreen": "fc2fb9482387f548aa32c8e1e3fb2bd55e88dea9",
+   "candidates": [
+    {
+     "sha": "ae5729eba69fc1a92f8db83554252598ffb4c838",
+     "pr": 1296,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "apps/pod-admin/__tripwires__/ochre-tokens.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 1296,
+    "how": "the only commit since the last all-green main",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "sibling drift: app-bases eb34a145 / dd3cba23 (tokens)",
+    "fixPrs": [
+     1299
+    ]
+   },
+   "failsFrom": "base",
+   "probeEvidence": "derived: fix #1299 \"Culprit: not a backend commit\""
+  },
+  {
+   "redSha": "212fc51f21b69463499b7d32f531b04f153e3d7c",
+   "runId": 46167404618,
+   "lastGreen": "960a8ff683abb986cf23538db1da4b6d000e40c1",
+   "candidates": [
+    {
+     "sha": "212fc51f21b69463499b7d32f531b04f153e3d7c",
+     "pr": 1371,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/api/src/routers/relations.create-idempotent.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 1371,
+    "how": "the only commit since the last all-green main",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "flake: fixed-name workspace on a contended shard",
+    "fixPrs": [
+     1398
+    ]
+   },
+   "failsFrom": null,
+   "probeEvidence": "INFERRED from fix #1398: the run failed on a contended shard, its retry on the leftover fixed-name row; a fresh probe database has neither"
+  },
+  {
+   "redSha": "2c109408f7f6dc1c09e52f75049983b7d90ea3f9",
+   "runId": 46477080092,
+   "lastGreen": "e22780912c322601c22c0ffd9e1aa0ac16443428",
+   "candidates": [
+    {
+     "sha": "5657822d798aa484d2dcbfb7677a6851eebc28a6",
+     "pr": 1467,
+     "changedFailing": []
+    },
+    {
+     "sha": "4e95610271353830b802fbd3a47b359883caa04f",
+     "pr": 1468,
+     "changedFailing": []
+    },
+    {
+     "sha": "751e9a27252da54633f8ffa409f1098f4ca13c33",
+     "pr": 1466,
+     "changedFailing": [
+      "packages/api/src/services/capabilities/create-from-definition.auth-declaration.test.ts"
+     ]
+    },
+    {
+     "sha": "e70ab9997d00affd2091e23cc585adf304d31c63",
+     "pr": 1460,
+     "changedFailing": []
+    },
+    {
+     "sha": "2c109408f7f6dc1c09e52f75049983b7d90ea3f9",
+     "pr": 1455,
+     "changedFailing": []
+    }
+   ],
+   "failing": [
+    {
+     "file": "packages/api/src/services/capabilities/create-from-definition.auth-declaration.test.ts",
+     "kind": "test",
+     "check": "Full suite"
+    }
+   ],
+   "recorded": {
+    "blamed": 1466,
+    "how": "bisect: fails at 751e9a272, passes at 4e9561027 (its first parent on main), and failed again on a repeat",
+    "revertable": true
+   },
+   "truth": {
+    "culprit": null,
+    "cause": "clash #1466+#1460",
+    "fixPrs": [
+     1470
+    ]
+   },
+   "failsFrom": 1466,
+   "probeEvidence": "observed: bisect failed at #1466 twice, passed at #1468"
+  }
+ ]
+}

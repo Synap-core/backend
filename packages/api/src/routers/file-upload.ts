@@ -14,11 +14,14 @@ import { Hono } from "hono";
 import { randomUUID } from "crypto";
 import { createLogger } from "@synap-core/core";
 import { storage } from "@synap/storage";
+// The subpath, not the barrel: tests replace the barrel with a mock storage.
+import { signedGetWindow } from "@synap/storage/signed-get";
 import {
   db,
   eq,
   entities,
   documents,
+  documentReadColumns,
   materializeEntity,
   resolveImportEntityPlacement,
   eventRepository,
@@ -42,11 +45,21 @@ import {
   parsePresignedUploadKey,
 } from "./file-upload-presign.js";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  FILE_BUFFERED_MAX_BYTES,
+  maxBufferedUploadBytes,
+  maxUploadBytesForMimeType,
+} from "@synap-core/types/capability-media";
 
 const logger = createLogger({ module: "file-upload" });
 
-/** Max file size: 10 MB */
-export const MAX_FILE_SIZE = 10 * 1024 * 1024;
+/**
+ * Max buffered file size: 10 MB. THE value and the per-type table (contract
+ * C4) live in `@synap-core/types/capability-media`, read by the upload doors
+ * and the one door for outside media alike.
+ */
+export const MAX_FILE_SIZE = FILE_BUFFERED_MAX_BYTES;
+export { maxUploadBytesForMimeType, maxBufferedUploadBytes };
 
 /** Allowed MIME type prefixes and exact types */
 const ALLOWED_MIME_TYPES = new Set([
@@ -85,25 +98,13 @@ export function isAllowedMimeType(mimeType: string): boolean {
   return ALLOWED_MIME_TYPES.has(mimeType);
 }
 
-const MB = 1024 * 1024;
-
 /**
- * Per-mime upload ceiling (contract C4). The buffered multipart doors are still
- * bounded by {@link MAX_FILE_SIZE} (the API holds the whole body in memory);
- * anything larger goes through the presigned lane (`file-upload-presign.ts`),
- * where the bytes go straight to object storage.
+ * THE sentence for a type the store does not accept: every upload door
+ * (multipart, base64, presigned request and finalize, `synap_request_upload`,
+ * the import units) and the one door for outside media say it the same way.
  */
-export function maxUploadBytesForMimeType(mimeType: string): number {
-  if (mimeType.startsWith("video/")) return 500 * MB;
-  if (mimeType.startsWith("audio/")) return 100 * MB;
-  if (mimeType === "application/zip") return 200 * MB;
-  if (mimeType.startsWith("font/")) return 5 * MB;
-  return MAX_FILE_SIZE;
-}
-
-/** Byte cap of the buffered (multipart / base64) doors for this mime. */
-export function maxBufferedUploadBytes(mimeType: string): number {
-  return Math.min(MAX_FILE_SIZE, maxUploadBytesForMimeType(mimeType));
+export function mimeTypeNotAllowedMessage(mimeType: string): string {
+  return `MIME type not allowed: ${mimeType}`;
 }
 
 /** `brand-asset.asset-kind` for an upload's mime (contract C3). */
@@ -347,7 +348,7 @@ export async function storeDocumentFromBuffer(params: {
   // Re-read the inserted row so the return keeps the FULL `documents` record its
   // callers expect (title/type/metadata/…), not just the id the service returns.
   const [document] = await db
-    .select()
+    .select(documentReadColumns)
     .from(documents)
     .where(eq(documents.id, result.documentId as string))
     .limit(1);
@@ -585,7 +586,7 @@ fileUploadApp.post("/upload", async (c) => {
     // Validate MIME type
     const mimeType = file.type || "application/octet-stream";
     if (!isAllowedMimeType(mimeType)) {
-      return c.json({ error: `MIME type not allowed: ${mimeType}` }, 415);
+      return c.json({ error: mimeTypeNotAllowedMessage(mimeType) }, 415);
     }
 
     // Validate file size — this door buffers the body, so it is capped at the
@@ -860,14 +861,18 @@ fileUploadApp.get("/documents/:documentId/url", async (c) => {
     }
 
     const expiresInSeconds = FILE_URL_DEFAULT_TTL_SECONDS;
+    // Read BEFORE signing: the signer floors to a window (`signedGetWindow`),
+    // so the URL's real expiry is never earlier than the one said here.
+    const signedAt = new Date();
     const url = await storage.getSignedUrl(
       document.storageKey,
       expiresInSeconds,
       { contentType: document.mimeType }
     );
-    const expiresAt = new Date(
-      Date.now() + expiresInSeconds * 1000
-    ).toISOString();
+    const expiresAt = signedGetWindow(
+      expiresInSeconds,
+      signedAt
+    ).expiresAt.toISOString();
 
     // `mimeType`: a stored media ref may carry no mime (an entityRef, an
     // upload), and drawability is decided on the SERVED type, so the door
@@ -995,12 +1000,16 @@ export async function signFileEntityUrl(
 
   const expiresInSeconds =
     opts.expiresInSeconds ?? FILE_URL_DEFAULT_TTL_SECONDS;
+  // Read BEFORE signing: the signer floors to a window (`signedGetWindow`),
+  // so the URL's real expiry is never earlier than the one said here.
+  const signedAt = new Date();
   const url = await storage.getSignedUrl(entity.storageKey, expiresInSeconds, {
     contentType: entity.mimeType,
   });
-  const expiresAt = new Date(
-    Date.now() + expiresInSeconds * 1000
-  ).toISOString();
+  const expiresAt = signedGetWindow(
+    expiresInSeconds,
+    signedAt
+  ).expiresAt.toISOString();
   return {
     ok: true,
     body: { url, expiresAt, mimeType: entity.mimeType },

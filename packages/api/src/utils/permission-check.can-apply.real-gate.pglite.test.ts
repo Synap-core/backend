@@ -2,8 +2,8 @@
  * THE ONE FILING CHECK through the REAL gate (plan 8032a127 D1):
  * `checkPermissionOrPropose` → the agent's policy proposes → `createProposal`
  * asks `proposalCannotApply` before its transaction → a proposal its approval
- * would refuse comes back as the gate's `{ denied, reason, reasonCode }`, and
- * NO proposals row is written. On PGlite with every @synap/database table;
+ * would refuse comes back as the gate's `{ denied, reason, reasonCode,
+ * errorClass }`, and NO proposals row is written. On PGlite with every @synap/database table;
  * only the event append and side effects are stubbed.
  *
  * The kind is `command/execute`: it always proposes for an agent (rung 2.06,
@@ -176,6 +176,8 @@ describe("the gate answers a proposal that cannot apply with its denial (createP
       reason:
         "Shell substitution (backticks, $()) is not allowed. Run commands directly.",
       reasonCode: "COMMAND_REFUSED",
+      // The class its approval would record (`@synap-core/types/failures`).
+      errorClass: "validation",
     });
     expect(await proposalRows()).toEqual([]);
   });

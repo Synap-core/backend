@@ -14,6 +14,7 @@ import {
   type AgentWriteMode,
 } from "@synap-core/types/agents";
 import { ReceiverShell } from "../_lib/receiver-shell";
+import { DutyPicker } from "../_lib/duty-picker";
 import { formatRelative } from "../../lib/format";
 import {
   approveDecision,
@@ -220,6 +221,7 @@ export function DeviceFlow({
           onAgentWriteMode={setAgentWriteMode}
           actions={actions}
           onActions={setActions}
+          dutyPicker={(slot) => <DutyPicker {...slot} />}
           busy={busy}
           error={error}
           onApprove={() => void decide("approve")}

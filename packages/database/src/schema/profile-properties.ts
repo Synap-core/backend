@@ -9,6 +9,7 @@ import {
   pgTable,
   uuid,
   boolean,
+  text,
   jsonb,
   integer,
   primaryKey,
@@ -19,6 +20,7 @@ import { sql } from "drizzle-orm";
 import { profiles } from "./profiles.js";
 import { propertyDefs } from "./property-defs.js";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
+import type { TemporalRole } from "../utils/temporal-role.js";
 
 export const profileProperties = pgTable(
   "profile_properties",
@@ -43,6 +45,14 @@ export const profileProperties = pgTable(
     // on profile_id WHERE is_lifecycle). Its options live on the def at
     // `constraints.enumOptions` (`utils/property-enum.ts`, the one mapper).
     isLifecycle: boolean("is_lifecycle").default(false).notNull(),
+
+    // TEMPORAL ROLE (0477, decision 34706bfd): this DATE property says when
+    // the profile's records happen — `at | start | end | due`
+    // (`utils/temporal-role.ts`). Null = no role (a history date, or not a
+    // date). At most one property per role per profile —
+    // `profile_properties_one_temporal_role_uniq`. Declared through
+    // `declareTemporalRole` (`services/temporal/declare-temporal-role.ts`).
+    temporalRole: text("temporal_role").$type<TemporalRole>(),
   },
   (table) => ({
     pk: primaryKey({ columns: [table.profileId, table.propertyDefId] }),
@@ -53,6 +63,11 @@ export const profileProperties = pgTable(
     oneLifecycleUniq: uniqueIndex("profile_properties_one_lifecycle_uniq")
       .on(table.profileId)
       .where(sql`${table.isLifecycle}`),
+    oneTemporalRoleUniq: uniqueIndex(
+      "profile_properties_one_temporal_role_uniq"
+    )
+      .on(table.profileId, table.temporalRole)
+      .where(sql`${table.temporalRole} IS NOT NULL`),
   })
 );
 

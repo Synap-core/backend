@@ -1,0 +1,131 @@
+"use client";
+
+/**
+ * A frame that FILLS: it takes the height left under it in the window. Both
+ * frames use it: a module cell drawn as a page's body (`module-frame`) and a
+ * stored HTML page read full size on its own page (`html-frame`). Moved here
+ * from `module-frame` so the two share it instead of each measuring.
+ */
+
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type RefObject,
+} from "react";
+
+/** A filling frame never draws shorter than this. */
+export const FILL_MIN_HEIGHT = 420;
+/** Under a filling frame: the card's and the page's own bottom padding. */
+const FILL_BOTTOM_GAP = 96;
+
+/**
+ * The space a filling frame leaves under it in the window. The receiver card
+ * needs `FILL_BOTTOM_GAP`; a frame with no card around it (the `/open`
+ * reader, whose body owns the scroll) provides its own bottom padding, so the
+ * view ends at the window's foot instead of a band of empty page above it.
+ */
+export const FillBottomGapContext = createContext(FILL_BOTTOM_GAP);
+
+/**
+ * The shortest a filling frame draws. A page whose region is smaller than
+ * `FILL_MIN_HEIGHT` by design (the map above a phone's bottom sheet,
+ * decision 573c6a88) lowers it, so the frame fits its region instead of
+ * running under what sits below it.
+ */
+export const FillMinHeightContext = createContext(FILL_MIN_HEIGHT);
+
+/**
+ * The height a filling frame takes: the window under where its top SITS,
+ * however far its page is scrolled (`scrolled`: the scroll of every box
+ * around it, the reader's body or the window), never shorter than
+ * `FILL_MIN_HEIGHT`. Pure.
+ */
+export function fillHeightOf(input: {
+  /** The box's top as drawn now (`getBoundingClientRect().top`). */
+  top: number;
+  /** How far the boxes around it are scrolled, summed. */
+  scrolled: number;
+  /** The window's height. */
+  viewport: number;
+  /** The space left under the frame (`FillBottomGapContext`). */
+  gap: number;
+  /** The shortest it draws (`FillMinHeightContext`); default `FILL_MIN_HEIGHT`. */
+  min?: number;
+}): number {
+  return Math.max(
+    input.min ?? FILL_MIN_HEIGHT,
+    input.viewport - (input.top + input.scrolled) - input.gap
+  );
+}
+
+/** The slice of an element the measure reads (a DOM element is one). */
+export interface FillNode {
+  parentElement: FillNode | null;
+  scrollTop: number;
+}
+
+/**
+ * The box and every box around it, nearest first. Any of them changing size
+ * means what sits above the frame grew or shrank (a request above it that
+ * read again and folded, a section that opened): the frame is measured again
+ * then, so it never keeps a height measured under content that is gone
+ * (founder, 7 Dec 2026: the approved page cut short at its minimum).
+ */
+export function fillAncestors<T extends FillNode>(el: T): T[] {
+  const out: T[] = [];
+  for (let n: FillNode | null = el; n; n = n.parentElement) out.push(n as T);
+  return out;
+}
+
+/** How far the boxes around `el` are scrolled, summed (the window's own included). */
+export function scrolledAround(el: FillNode): number {
+  let sum = 0;
+  for (let n = el.parentElement; n; n = n.parentElement) sum += n.scrollTop;
+  return sum;
+}
+
+/**
+ * A filling frame takes the height left under it in the window. Measured on
+ * mount, on a window resize, and whenever the box or a box around it changes
+ * size: shown again (a page whose Read body was hidden under Source: a hidden
+ * box has no layout, so it is never measured, and a resize while it was
+ * hidden is caught up the moment it shows), or moved by what sits above it.
+ */
+export function useFillHeight(
+  ref: RefObject<HTMLElement | null>,
+  fill: boolean
+): number | undefined {
+  const [height, setHeight] = useState<number | undefined>(undefined);
+  const gap = useContext(FillBottomGapContext);
+  const min = useContext(FillMinHeightContext);
+  useEffect(() => {
+    if (!fill) return;
+    const measure = () => {
+      const el = ref.current;
+      if (!el || el.getClientRects().length === 0) return;
+      setHeight(
+        fillHeightOf({
+          top: el.getBoundingClientRect().top,
+          scrolled: scrolledAround(el),
+          viewport: window.innerHeight,
+          gap,
+          min,
+        })
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const Observer = globalThis.ResizeObserver;
+    const observer =
+      Observer && ref.current ? new Observer(() => measure()) : null;
+    if (observer && ref.current)
+      for (const el of fillAncestors(ref.current)) observer.observe(el);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  }, [fill, ref, gap, min]);
+  return fill ? (height ?? min) : undefined;
+}

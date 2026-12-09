@@ -49,6 +49,7 @@
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { isNestedEnvelope } from "@synap-core/types/proposals";
+import type { FailureErrorClass } from "@synap-core/types/failures";
 
 const logger = createLogger({ module: "proposal-can-apply" });
 
@@ -78,16 +79,38 @@ export type CanApplyReader = Pick<
   "select"
 >;
 
-/** Why it cannot apply: the approval's own sentence, and a stable code. */
+/**
+ * Why it cannot apply: the approval's own sentence, a stable code, and its
+ * failure class (`@synap-core/types/failures`), so the caller learns at once
+ * what kind of fix it needs (the class an approval failure would record).
+ */
 export interface CanApplyRefusal {
   reasonCode: string;
   message: string;
+  /** Absent from an entry = `validation`; filled by {@link proposalCannotApply}. */
+  errorClass?: FailureErrorClass;
 }
 
 type CanApplyCheck = (
   payload: Record<string, unknown>,
   input: CanApplyInput
 ) => Promise<CanApplyRefusal | null>;
+
+/** The record an entity change names is gone: refused with `target_missing`. */
+async function entityTargetRefusal(
+  payload: Record<string, unknown>,
+  input: CanApplyInput
+): Promise<CanApplyRefusal | null> {
+  const { assertEntityTargetLive, entityTargetIdOf } =
+    await import("./entity-target.js");
+  return refusalOfThrow(
+    "TARGET_MISSING",
+    assertEntityTargetLive({
+      entityId: entityTargetIdOf(payload, input.targetId),
+      database: input.reader,
+    })
+  );
+}
 
 /** A playbook payload the approval's replay (`playbooks.create` / `.update`) refuses. */
 async function playbookRefusal(
@@ -118,8 +141,10 @@ async function playbookRefusal(
 /**
  * The entries. Each calls the function its approval runs:
  *   capability.run       → `recipeRunRefusalAtFiling` → `planRecipeRun`, which
- *                          the approval's `queueRecipeRun` runs (a recipe run
- *                          only; every other capability files as before)
+ *                          the approval's `queueRecipeRun` runs (a recipe run);
+ *                          `libraryAddRefusalAtFiling` → `prepareAdd`, which
+ *                          the approval's `addToLibrary` runs (an add to a
+ *                          library); every other capability files as before
  *   playbook/create|update → `assertRevisedPlaybookPayload` → the definition
  *                          check `playbooks.create` / `.update` run when the
  *                          approval replays them
@@ -127,7 +152,41 @@ async function playbookRefusal(
  *                          runs before it executes
  *   focus_session/update → `detectServerStampedWrites`, which the approval's
  *                          `mergeExpectedOutputs` runs (a slot list only)
+ *   entity/create        → `kindForCreate`, which `entities.create` runs when
+ *                          the approval replays it (kind_missing)
+ *   entity/update|delete → `assertEntityTargetLive`, which both executors run
+ *                          before they replay the door (target_missing)
+ * A refusal carries its failure class (`errorClass`): an entry that throws
+ * the approval's own error is classed by the approval's own classifier.
  */
+/**
+ * A shared check that THROWS (as the approval does) read as a refusal: the
+ * thrown sentence, `reasonCode`, and the class the approval's failure
+ * classifier gives that error (`classifyThrownFailure`). Anything that is
+ * not a TRPCError is a read that failed: re-thrown, so it files as before.
+ */
+async function refusalOfThrow(
+  reasonCode: string,
+  check: Promise<unknown>
+): Promise<CanApplyRefusal | null> {
+  try {
+    await check;
+    return null;
+  } catch (err) {
+    if (!(err instanceof TRPCError)) throw err;
+    const { classifyThrownFailure } =
+      await import("../../routers/proposals/failure-classification.js");
+    return {
+      reasonCode,
+      message: err.message,
+      errorClass: classifyThrownFailure(err).errorClass,
+    };
+  }
+}
+
+/** The builtin verb that adds to a library (`services/libraries/add.ts`). */
+const LIBRARY_ADD_VERB = "library.add";
+
 const CAN_APPLY: Readonly<Record<string, CanApplyCheck>> = {
   "capability.run": async (payload, input) => {
     const skillId = payload.skillId;
@@ -140,14 +199,28 @@ const CAN_APPLY: Readonly<Record<string, CanApplyCheck>> = {
       .limit(1);
     const { RUN_RECIPE_VERB } =
       await import("../host-jobs/hosted-verb-rules.js");
-    if (!skill || skill.kind !== "builtin" || skill.name !== RUN_RECIPE_VERB)
+    if (
+      !skill ||
+      skill.kind !== "builtin" ||
+      (skill.name !== RUN_RECIPE_VERB && skill.name !== LIBRARY_ADD_VERB)
+    )
       return null;
-    const { recipeRunRefusalAtFiling } =
+    const { recipeRunRefusalAtFiling, libraryAddRefusalAtFiling } =
       await import("../capabilities/builtin-verbs.js");
     const parameters =
       payload.parameters && typeof payload.parameters === "object"
         ? (payload.parameters as Record<string, unknown>)
         : {};
+    // An add to a library: the same checks its run makes (`prepareAdd`).
+    if (skill.name === LIBRARY_ADD_VERB)
+      return libraryAddRefusalAtFiling(parameters, {
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+        agentUserId: input.agentUserId ?? null,
+        sessionId: input.sessionId ?? null,
+        verbId: skill.id,
+        verbName: skill.name,
+      });
     return recipeRunRefusalAtFiling(parameters, {
       userId: input.userId,
       workspaceId: input.workspaceId,
@@ -157,6 +230,36 @@ const CAN_APPLY: Readonly<Record<string, CanApplyCheck>> = {
       verbName: skill.name,
     });
   },
+  // A record whose kind is not available in its space: the create door's own
+  // kind check (`kindForCreate`), which the approval's replay of
+  // `entities.create` runs. No slug: left to the approval (it says so).
+  "entity/create": async (payload, input) => {
+    const profileSlug = payload.profileSlug;
+    if (typeof profileSlug !== "string" || !profileSlug) return null;
+    const { resolveMaterializedEntityWorkspaceId } =
+      await import("@synap/database");
+    const { kindForCreate } = await import("../profiles/kind-for-create.js");
+    return refusalOfThrow(
+      "KIND_MISSING",
+      kindForCreate({
+        profileSlug,
+        userId: input.userId,
+        // Where the approval lands it (`executors/entity.ts`, I3).
+        workspaceId: resolveMaterializedEntityWorkspaceId(
+          payload,
+          input.workspaceId
+        ),
+        database: input.reader,
+        // Its spaces are read through the pool: not inside a filing
+        // transaction (a single-connection database would wait on it).
+        whereElse: !input.reader,
+      })
+    );
+  },
+  // A change to a record that is gone (`assertEntityTargetLive`, which both
+  // approvals run before they replay the door).
+  "entity/update": (payload, input) => entityTargetRefusal(payload, input),
+  "entity/delete": (payload, input) => entityTargetRefusal(payload, input),
   "playbook/create": (payload) => playbookRefusal("create", payload),
   "playbook/update": (payload) => playbookRefusal("update", payload),
   "command/execute": async (payload) => {
@@ -223,7 +326,10 @@ export async function proposalCannotApply(
   const check = canApplyCheckFor(input.targetType, input.proposalType);
   if (!check) return null;
   try {
-    return await check(payloadOf(input.data), input);
+    const refusal = await check(payloadOf(input.data), input);
+    return refusal
+      ? { ...refusal, errorClass: refusal.errorClass ?? "validation" }
+      : null;
   } catch (err) {
     logger.warn(
       {
@@ -245,16 +351,22 @@ export async function proposalCannotApply(
  */
 export class ProposalCannotApplyError extends TRPCError {
   readonly reasonCode: string;
+  readonly errorClass: FailureErrorClass;
   constructor(refusal: CanApplyRefusal) {
     super({ code: "BAD_REQUEST", message: refusal.message });
     this.name = "ProposalCannotApplyError";
     this.reasonCode = refusal.reasonCode;
+    this.errorClass = refusal.errorClass ?? "validation";
   }
 }
 
 /** The refusal a filing threw, or null for any other error. */
 export function filingRefusalOf(err: unknown): CanApplyRefusal | null {
   return err instanceof ProposalCannotApplyError
-    ? { reasonCode: err.reasonCode, message: err.message }
+    ? {
+        reasonCode: err.reasonCode,
+        message: err.message,
+        errorClass: err.errorClass,
+      }
     : null;
 }

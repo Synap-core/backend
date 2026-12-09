@@ -1,0 +1,159 @@
+/**
+ * The side nav draws sections (decision 8ec6b558): the groups' words, each
+ * section's row, and the list of the section you are in, open on first
+ * paint, its page marked current. A member gets their own rows only.
+ *
+ * Not covered: the arrow's click and the browser's remembered lists (no
+ * browser here); `useOpenSections` reads and writes `NAV_OPEN_KEY` once
+ * mounted.
+ */
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+
+let pathname = "/members";
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
+  useRouter: () => ({ replace() {}, push() {} }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("./side-nav-badges", () => ({
+  useConsoleBadges: () => ({ review: { count: 3, text: "3", tone: "review" } }),
+}));
+
+import { en } from "./copy";
+import { isSectionOpen, SideNav, toggleSectionChoice } from "./side-nav";
+import { ConsoleRoleProvider } from "./side-nav-role";
+
+function draw(role: "admin" | "member", at: string): string {
+  pathname = at;
+  return renderToStaticMarkup(
+    <ConsoleRoleProvider role={role}>
+      <SideNav />
+    </ConsoleRoleProvider>
+  );
+}
+
+/** The `<a>` tags of the markup, by href. */
+function link(html: string, href: string): string | null {
+  const anchors = html.match(/<a [^>]*>/g) ?? [];
+  expect(anchors.length).toBeGreaterThan(0);
+  return anchors.find((a) => a.includes(`href="${href}"`)) ?? null;
+}
+
+describe("the side nav's sections", () => {
+  it("draws an admin's groups and sections, without the All tools switch", () => {
+    const html = draw("admin", "/home");
+    for (const key of [
+      "nav.group.work",
+      "nav.group.pod",
+      "nav.group.network",
+      "nav.group.running",
+    ] as const) {
+      expect(html, key).toContain(en[key]);
+    }
+    for (const href of ["/data", "/engine", "/people", "/governance", "/pod"]) {
+      expect(link(html, href), href).not.toBeNull();
+    }
+    expect(html).not.toContain("All tools");
+  });
+
+  it("opens the list of the section you are in, its page current and its row not", () => {
+    const html = draw("admin", "/members");
+    expect(link(html, "/members")).toContain('aria-current="page"');
+    expect(link(html, "/people")).not.toContain("aria-current");
+    // The arrow of People says its list is open; Pod's list is closed.
+    expect(html).toMatch(
+      /aria-expanded="true" aria-controls="nav-list-people"/
+    );
+    // A closed list is not in the page: its arrow names no element.
+    const podArrow = html.match(
+      /<button[^>]*aria-label="Show the pages in Pod"[^>]*>/
+    )?.[0];
+    expect(podArrow).toContain('aria-expanded="false"');
+    expect(podArrow).not.toContain("aria-controls");
+    expect(link(html, "/audit"), "a closed list draws no rows").toBeNull();
+  });
+
+  it("marks a section's own page current on its row", () => {
+    const html = draw("admin", "/pod");
+    expect(link(html, "/pod")).toContain('aria-current="page"');
+  });
+
+  it("badges a section with its landing page's badge", () => {
+    const html = draw("admin", "/home");
+    const requests = html.match(/<a [^>]*href="\/review"[^>]*>[\s\S]*?<\/a>/);
+    expect(requests?.[0]).toContain(">3<");
+  });
+
+  it("gives a member their own rows and the pages whose reads are floored, only", () => {
+    const html = draw("member", "/home");
+    expect(link(html, "/my-devices")).not.toBeNull();
+    expect(link(html, "/my-connections")).not.toBeNull();
+    // Each section leads a member to the first page it opens to them (Lanes
+    // C and M); the sections' own pages stay admin pages.
+    for (const href of [
+      "/workspaces",
+      "/projects",
+      "/processes",
+      "/rules",
+      "/members",
+      "/marketplace",
+    ]) {
+      expect(link(html, href), href).not.toBeNull();
+    }
+    for (const href of [
+      "/pod",
+      "/data",
+      "/display",
+      "/devices",
+      "/applications",
+      "/sources",
+      "/engine",
+      "/people",
+      "/governance",
+      "/agents",
+    ]) {
+      expect(link(html, href), href).toBeNull();
+    }
+  });
+
+  it("marks Display's part, not Display's row, on a part's page", () => {
+    const html = draw("admin", "/display/views");
+    expect(link(html, "/display/views")).toContain('aria-current="page"');
+    expect(link(html, "/display")).not.toContain("aria-current");
+  });
+
+  it("lights Requests on History, the past one step behind the present", () => {
+    const html = draw("admin", "/history");
+    expect(link(html, "/review")).toContain('aria-current="page"');
+    expect(link(html, "/history"), "History has no row").toBeNull();
+  });
+
+  it("marks a member's own Devices row current on their devices page", () => {
+    const html = draw("member", "/my-devices");
+    expect(link(html, "/my-devices")).toContain('aria-current="page"');
+  });
+});
+
+describe("which section lists are open", () => {
+  it("opens the section you are in, and only it, until an arrow is pressed", () => {
+    expect(isSectionOpen({}, "people", "people")).toBe(true);
+    expect(isSectionOpen({}, "pod", "people")).toBe(false);
+    expect(isSectionOpen({}, "pod", null)).toBe(false);
+  });
+
+  it("remembers only what the arrows chose: visiting a section never pins it open", () => {
+    // Open Pod by its arrow while on People, then move to Data.
+    const choices = toggleSectionChoice({}, "pod", "people");
+    expect(choices).toEqual({ pod: true });
+    expect(isSectionOpen(choices, "pod", "data")).toBe(true);
+    // People was open only because you were in it.
+    expect(isSectionOpen(choices, "people", "data")).toBe(false);
+  });
+
+  it("closes the section you are in when its arrow says so, and keeps it closed", () => {
+    const choices = toggleSectionChoice({}, "people", "people");
+    expect(choices).toEqual({ people: false });
+    expect(isSectionOpen(choices, "people", "people")).toBe(false);
+  });
+});

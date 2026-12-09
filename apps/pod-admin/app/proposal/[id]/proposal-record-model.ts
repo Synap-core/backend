@@ -57,6 +57,8 @@ import {
   type PreparedContent,
 } from "../../_lib/object/content/markdown-model";
 import type { ProposalChangeInput } from "./proposal-review-model";
+import { objectTextPath } from "@synap-core/types/proposals/readings";
+import { textPairOf } from "./document-layer-model";
 
 /** An object the pod resolved from an id in the payload (`objectRefs`). */
 export interface ResolvedRef {
@@ -115,10 +117,16 @@ export interface ProposedRecord {
    * clipped field.
    */
   body?: string;
+  /**
+   * The object's own text rewritten (a rule's or a skill's instructions),
+   * both sides on the request: drawn as the text with its changes in place,
+   * never as a field (design fe9803a4 slice 1b).
+   */
+  bodyChange?: TextChange;
 }
 
-/** How many fields a card shows before "Show all N fields". */
-export const RECORD_FIELDS_SHOWN = 9;
+/** How many fields a card shows before "Show all N fields" (one cap, shared). */
+export { RECORD_FIELDS_SHOWN } from "@synap-core/types/proposals/readings";
 
 /**
  * What approving lets RUN or lets an agent READ, before anything else: a
@@ -541,6 +549,8 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
   let kind = input.kind ?? null;
   const fields: RecordField[] = [];
   let body: string | undefined;
+  let bodyChange: TextChange | undefined;
+  const textPath = objectTextPath(kind, input.changes);
 
   for (const change of input.changes) {
     const isProperty = change.path.startsWith("properties.");
@@ -572,6 +582,22 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
     ) {
       body = change.after;
       continue;
+    }
+
+    // The object's own text (a rule's or a skill's instructions): the text
+    // itself, never a "Body" field. Whole for a create, or for an update the
+    // pod sent no before for; its changes in place when both sides are known.
+    if (change.path === textPath) {
+      const pair = textPairOf({
+        op,
+        before: change.before,
+        after: change.after,
+      });
+      if (pair) {
+        if ("change" in pair) bodyChange = pair.change;
+        else body = pair.whole;
+        continue;
+      }
     }
 
     const def = isProperty ? defs.get(key) : undefined;
@@ -645,7 +671,13 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
     });
   }
 
-  if (!title && !kind && fields.length === 0 && body === undefined) {
+  if (
+    !title &&
+    !kind &&
+    fields.length === 0 &&
+    body === undefined &&
+    bodyChange === undefined
+  ) {
     return null;
   }
   const rank = (f: RecordField) => {
@@ -660,6 +692,7 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
     op,
     fields,
     ...(body !== undefined ? { body } : {}),
+    ...(bodyChange !== undefined ? { bodyChange } : {}),
   };
 }
 
@@ -815,7 +848,11 @@ export function withoutSelfRefs(
 
 /** Whether an inline record has anything left to draw (fields or a body). */
 export function recordHasContent(record: ProposedRecord): boolean {
-  return record.fields.length > 0 || record.body !== undefined;
+  return (
+    record.fields.length > 0 ||
+    record.body !== undefined ||
+    record.bodyChange !== undefined
+  );
 }
 
 /** Two stored values are the same (deep, as the pod serialised them). */

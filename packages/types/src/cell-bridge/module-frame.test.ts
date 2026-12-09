@@ -9,6 +9,8 @@ import {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
+  CELL_FRAME_REVIEW_SANDBOX,
+  CELL_FRAME_SANDBOX,
   CELL_FRAME_CHANNEL_SCRIPT,
   FRAME_BLOB_URLS_SCRIPT,
   FRAME_IMPORT_MAP_SCRIPT,
@@ -17,7 +19,9 @@ import {
   SYNAP_WIDGET_SDK,
   buildCellModuleFrameCsp,
   buildCellModuleFrameSrcdoc,
+  cellFrameSandbox,
   cellModuleHostModulesRefusal,
+  cellModuleKitLayers,
   cellModuleNeedsJsxDev,
   cellModuleNeedsKit,
   cellModuleNetworkRefusal,
@@ -64,6 +68,44 @@ describe("the module frame", () => {
     expect(CELL_FRAME_MOUNT_TIMEOUT_MS).toBe(15_000);
   });
 
+  it("in review it runs scripts only: no browser dialog, never same-origin, never popups", () => {
+    expect(CELL_FRAME_REVIEW_SANDBOX).toBe("allow-scripts");
+    expect(CELL_FRAME_REVIEW_SANDBOX).not.toMatch(
+      /modals|same-origin|popups|top/
+    );
+  });
+
+  // What a host gets when it asks THE sandbox door (`cellFrameSandbox`) for
+  // a frame, read as the browser reads the attribute: a set of grants. Not
+  // covered: whether a host sets the attribute it got (no host runs review
+  // mode yet; that test comes with the first one).
+  it("the sandbox a host is handed: dialogs for an approved module cell, never for a frame in review", () => {
+    const grants = (sandbox: string) => new Set(sandbox.split(/\s+/));
+    const sample = async () => ({});
+    for (const review of [
+      { source: "pod", sample } as const,
+      { source: "pod", sample, withMyData: true } as const,
+      { source: "outside", sample } as const,
+    ]) {
+      for (const frame of ["module", "page"] as const) {
+        const given = grants(cellFrameSandbox(frame, review));
+        expect(given.has("allow-scripts"), `${frame} ${review.source}`).toBe(
+          true
+        );
+        expect(given.has("allow-modals"), `${frame} ${review.source}`).toBe(
+          false
+        );
+        expect([...given].every((g) => g === "allow-scripts")).toBe(true);
+      }
+    }
+    const approved = grants(cellFrameSandbox("module", undefined));
+    expect(approved.has("allow-modals")).toBe(true);
+    expect(cellFrameSandbox("module", undefined)).toBe(
+      CELL_MODULE_FRAME_SANDBOX
+    );
+    expect(cellFrameSandbox("page", undefined)).toBe(CELL_FRAME_SANDBOX);
+  });
+
   it("writes the policy as the FIRST element of the head", () => {
     const srcdoc = buildCellModuleFrameSrcdoc({
       code: CELL,
@@ -95,6 +137,19 @@ describe("the module frame", () => {
     expect(srcdoc).toContain(
       buildCellModuleFrameCsp(["https://api.example.com"])
     );
+  });
+
+  it("a cell in review reaches no host: its approved hosts are not in the policy", () => {
+    const srcdoc = buildCellModuleFrameSrcdoc({
+      code: CELL,
+      language: "module",
+      theme: "light",
+      externalHosts: ["https://api.example.com"],
+      review: true,
+      hostModules: { tokensCss: "" },
+    });
+    expect(srcdoc).toContain(buildCellModuleFrameCsp([]));
+    expect(srcdoc).not.toContain("api.example.com");
   });
 
   it("runs the classic scripts in order: the reply channel, blob URLs, import map, SDKs, ready + init queue, then the module", () => {
@@ -276,5 +331,116 @@ describe("what a module frame needs", () => {
     expect(
       cellModuleHostModulesRefusal('import { A } from "@synap/kit";', noKit)
     ).toMatch(/@synap\/kit/);
+  });
+});
+
+describe("kit layers (frame contract v6)", () => {
+  // A layer built with the base kit external (it imports @synap/kit) ...
+  const EDITOR =
+    'import { Card } from "@synap/kit";\nexport const DocumentEditorFrame = () => Card;';
+  // ... and a self-contained one (it bundles what it uses).
+  const WHITEBOARD = "export const WhiteboardFrame = () => null;";
+  const LAYERED: CellFrameHostModules = {
+    ...MODULES,
+    kitLayers: {
+      editor: EDITOR,
+      whiteboard: WHITEBOARD,
+      charts: "export const Chart = 1;",
+    },
+  };
+  const BOARD = `import { Board } from "@synap/kit";\n${CELL}`;
+  const DOCUMENT = `import { DocumentEditorFrame } from "@synap/kit/editor";\n${CELL}`;
+  const BOARD_DRAWING = `import { WhiteboardFrame } from "@synap/kit/whiteboard";\n${CELL}`;
+  const build = (code: string, hostModules: CellFrameHostModules) =>
+    buildCellModuleFrameSrcdoc({
+      code,
+      language: "react",
+      theme: "light",
+      hostModules,
+    });
+
+  it("reads the layers a cell imports, each once, sorted", () => {
+    expect(cellModuleKitLayers(BOARD)).toEqual([]);
+    expect(cellModuleKitLayers(DOCUMENT)).toEqual(["editor"]);
+    expect(
+      cellModuleKitLayers(
+        `import a from '@synap/kit/editor'; import b from "@synap/kit/charts"; import c from "@synap/kit/editor";`
+      )
+    ).toEqual(["charts", "editor"]);
+    // Not a layer: the base kit, a deeper path, an upper-case name.
+    expect(
+      cellModuleKitLayers(
+        `import a from "@synap/kit"; import b from "@synap/kit/editor/x"; import c from "@synap/kit/Editor";`
+      )
+    ).toEqual([]);
+  });
+
+  it("a frame whose cell imports no layer is byte-identical to before: the host's layers never reach it", () => {
+    for (const code of [CELL, BOARD]) {
+      const withLayers = build(code, LAYERED);
+      expect(withLayers).toBe(build(code, MODULES));
+      expect(
+        Object.keys(payload(withLayers)).some((k) => k.startsWith("kit:"))
+      ).toBe(false);
+      expect(withLayers).not.toContain(utf8ToBase64(EDITOR));
+    }
+  });
+
+  it("a frame whose cell imports a layer carries that layer, and the base kit it imports, and no other layer", () => {
+    const p = payload(build(DOCUMENT, LAYERED));
+    expect(p["kit:editor"]).toBe(EDITOR);
+    expect(p.kit).toBe(MODULES.kit);
+    expect(p["kit:charts"]).toBeUndefined();
+    expect(p["kit:whiteboard"]).toBeUndefined();
+  });
+
+  it("a frame whose only layer is self-contained carries that layer and no kit", () => {
+    const p = payload(build(BOARD_DRAWING, LAYERED));
+    expect(p["kit:whiteboard"]).toBe(WHITEBOARD);
+    expect(p.kit).toBeUndefined();
+    expect(p["kit:editor"]).toBeUndefined();
+  });
+
+  it("refuses a frame whose host lacks a layer it imports, or the base kit a layer needs", () => {
+    expect(cellModuleHostModulesRefusal(DOCUMENT, LAYERED)).toBe(null);
+    expect(cellModuleHostModulesRefusal(DOCUMENT, MODULES)).toMatch(
+      /@synap\/kit\/editor/
+    );
+    const { kit: _kit, ...noKit } = LAYERED;
+    expect(cellModuleHostModulesRefusal(DOCUMENT, noKit)).toMatch(
+      /needs @synap\/kit, which/
+    );
+    // A self-contained layer needs no kit.
+    expect(cellModuleHostModulesRefusal(BOARD_DRAWING, noKit)).toBe(null);
+  });
+
+  it("the import map maps each kit:<layer> blob to @synap/kit/<layer>", () => {
+    const appended: Array<{ type: string; textContent: string }> = [];
+    const fakeWindow = {
+      __synapModuleBlobs: {
+        react: "blob:null/react",
+        kit: "blob:null/kit",
+        "kit:editor": "blob:null/editor",
+      },
+    };
+    const fakeDocument = {
+      createElement: () => ({ type: "", textContent: "" }),
+      head: {
+        appendChild: (t: { type: string; textContent: string }) =>
+          appended.push(t),
+      },
+    };
+    new Function("window", "document", FRAME_IMPORT_MAP_SCRIPT)(
+      fakeWindow,
+      fakeDocument
+    );
+    expect(appended).toHaveLength(1);
+    expect(JSON.parse(appended[0]!.textContent)).toEqual({
+      imports: {
+        react: "blob:null/react",
+        "@synap/kit": "blob:null/kit",
+        "@synap/kit/editor": "blob:null/editor",
+      },
+    });
   });
 });

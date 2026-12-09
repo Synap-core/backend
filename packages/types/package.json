@@ -1,6 +1,6 @@
 {
   "name": "@synap-core/types",
-  "version": "1.12.14",
+  "version": "1.12.17",
   "description": "Shared TypeScript types and Zod schemas for the Synap platform",
   "type": "module",
   "publishConfig": {
@@ -33,6 +33,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./form-spec": {
+      "types": "./dist/form-spec/index.d.ts",
+      "import": "./dist/form-spec/index.js"
+    },
     "./*": {
       "types": "./dist/*/index.d.ts",
       "import": "./dist/*/index.js"
@@ -60,6 +64,10 @@
     "./value-format": {
       "types": "./dist/value-format/index.d.ts",
       "import": "./dist/value-format/index.js"
+    },
+    "./document-template": {
+      "types": "./dist/document-template/index.d.ts",
+      "import": "./dist/document-template/index.js"
     },
     "./grants/grammar": {
       "types": "./dist/grants/grammar.data.d.ts",
@@ -266,6 +274,10 @@
       "types": "./dist/proposals/attention.d.ts",
       "import": "./dist/proposals/attention.js"
     },
+    "./proposals/failure-handling": {
+      "types": "./dist/proposals/failure-handling.d.ts",
+      "import": "./dist/proposals/failure-handling.js"
+    },
     "./proposals/capability-run": {
       "types": "./dist/proposals/capability-run.d.ts",
       "import": "./dist/proposals/capability-run.js"
@@ -277,6 +289,10 @@
     "./proposals/review-package": {
       "types": "./dist/proposals/review-package.d.ts",
       "import": "./dist/proposals/review-package.js"
+    },
+    "./proposals/readings": {
+      "types": "./dist/proposals/readings/index.d.ts",
+      "import": "./dist/proposals/readings/index.js"
     },
     "./text": {
       "types": "./dist/text/index.d.ts",

@@ -20,6 +20,14 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// The acting person owns the pod: a template install is a pod admin's
+// (finding e5d12f7d). Under test here is the apply, not who may run it.
+const podAdmins = vi.hoisted(() => new Set<string>(["user-1"]));
+vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => podAdmins.has(userId),
+}));
+
 const h = vi.hoisted(() => ({
   createdWorkspace: {
     workspaceId: "11111111-1111-4111-8111-111111111111",

@@ -1,0 +1,238 @@
+/**
+ * ORACLE: each tool's `input` (zod, the one source since the zod-first
+ * conversion) derives the JSON Schema each tool advertised BEFORE it, modulo
+ * key order. `__fixtures__/input-schemas.pre-zod.json` is a frozen copy of
+ * every `inputSchema` in the committed manifest at origin/main 611a2ea4,
+ * refrozen at origin/main ec23334f when main was merged in (27 Nov 2026), so
+ * main's own schema changes are the baseline, not differences (the manifest
+ * is regenerated from the zod inputs afterwards, so comparing with it would
+ * be a tautology).
+ *
+ * A difference fails unless `ACCEPTED` lists its path with the reason; an
+ * accepted path that no longer differs fails too (the list cannot rot).
+ * Canonicalised on both sides, because they carry no meaning: key order, the
+ * order of `required`, and an empty `required`.
+ *
+ * Negative control: drop one `.describe(...)`, one `.optional()` or one
+ * `.max(...)` from any tool in `tools/index.ts` and this goes red naming the
+ * path; delete one ACCEPTED entry and it goes red naming that path.
+ */
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { wireTools } from "../define-tool.js";
+
+const FROZEN = JSON.parse(
+  readFileSync(
+    new URL("./__fixtures__/input-schemas.pre-zod.json", import.meta.url),
+    "utf8"
+  )
+) as Record<string, unknown>;
+
+const VACUOUS_OPEN =
+  "an open object's additionalProperties ({} or true) is JSON Schema's default";
+const VACUOUS_KEYS =
+  "propertyNames {type: string} holds for every JSON object key";
+const NULLABLE =
+  "a nullable is written type: [t, 'null'] (same meaning as the anyOf zod emits)";
+const TEXT_EDITS =
+  "textEdits added to the patch in ac87e604, after the manifest was frozen";
+
+const TIME_WINDOW =
+  "window added to synap_get_entities for the cross-kind time window (decision 34706bfd, backend#1577), after the manifest was frozen";
+
+const RESUME_READ =
+  "the resume read (findings 94452a9c, bdd0dd30): the work graph takes a `query` and a `resume` detail, after the manifest was frozen";
+
+const ASK_PRESENTATION =
+  "a choose ask can lead with one recommendation (`presentation`, backend#1678): the one wire ask offers it, after the manifest was frozen";
+
+const WORK_FIT =
+  "an agent's accepted work is matched before a hand-off, and one agent can be taken off a session (`removeAgentId`; decision a47cab7b), after the manifest was frozen";
+
+const LAUNCH =
+  "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
+
+/**
+ * `synap_run_playbook` is now an old name of `synap_start_session` with
+ * `launch: true` (review B2 F5): it keeps its argument NAMES (a missing or an
+ * added one is still a difference), each advertised with start_session's
+ * schema of the input it maps to. Accepted wholesale: only the DESCRIPTIONS
+ * (start_session's words). Each other schema change is listed by path below.
+ */
+const ALIAS_OF_START = (path: string) =>
+  /^synap_run_playbook\.properties\.[^.]+\.description$/.test(path);
+const ALIAS_PLAYBOOK_ID =
+  "start_session's templateId takes null (no suggestions); a launch reads a null as no playbook id, as an absent one";
+const ALIAS_PARENT_FORMAT =
+  "start_session advertises parentSessionId's uuid format (only advertised, `.meta`); the start handler refuses a non-uuid in words, as main's launch did";
+const ALIAS_INTENT_MAX =
+  "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
+
+const ACCEPTED: Record<string, string> = {
+  ...Object.fromEntries(
+    [
+      "properties.launch",
+      "properties.playbookName",
+      "properties.handToAgentId",
+      "properties.runner",
+      "properties.stageRunners",
+      "properties.startAnother",
+      "properties.reasoning",
+      "properties.goal.description",
+      "properties.templateId.description",
+      "required",
+    ].map((p) => [`synap_start_session.${p}`, LAUNCH])
+  ),
+  "synap_run_playbook.properties.playbookId.type": ALIAS_PLAYBOOK_ID,
+  "synap_run_playbook.properties.parentSessionId.format": ALIAS_PARENT_FORMAT,
+  "synap_run_playbook.properties.suspendedIntent.maxLength": ALIAS_INTENT_MAX,
+  "synap_start_session.properties.params.additionalProperties": VACUOUS_OPEN,
+  "synap_update_session.properties.params.additionalProperties": VACUOUS_OPEN,
+  "synap_update_session.properties.addAgentId.description": WORK_FIT,
+  "synap_update_session.properties.removeAgentId": WORK_FIT,
+  // backend#1484 (main, after this fixture was frozen): update's criteria
+  // replace the WHOLE stored list, the playbook's criteria and the session's
+  // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.
+  // Main (space brief intents, after this fixture was frozen) teaches the new
+  // `intents` field in the brief's description.
+  "synap_update_space_brief.properties.brief.description":
+    "main's space-brief intents: the brief's description names `intents`",
+  // The one door for outside media (design a16285af): a URL is held under
+  // THE per-type table (C4) and an image or a video must be what its bytes are.
+  "synap_store_file.properties.sourceUrl.description":
+    "the one door for outside media: the sourceUrl text names the sniff rule; its caps are the tool's",
+  "synap_update_session.properties.criteria.maxItems":
+    "the stored-list cap of backend#1484: playbook criteria plus the session's own (24)",
+  "synap_set_track_params.properties.params.additionalProperties": VACUOUS_OPEN,
+  "synap_create_playbook.properties.expectedOutputs.items.additionalProperties":
+    VACUOUS_OPEN,
+  "synap_create_playbook.properties.stages.items.properties.expectedOutputs.items.additionalProperties":
+    VACUOUS_OPEN,
+  "synap_update_playbook.properties.expectedOutputs.items.additionalProperties":
+    VACUOUS_OPEN,
+  "synap_update_playbook.properties.stages.items.properties.expectedOutputs.items.additionalProperties":
+    VACUOUS_OPEN,
+  "synap_run_capability.properties.parameters.additionalProperties":
+    VACUOUS_OPEN,
+  "synap_run_capability.properties.parameters.propertyNames": VACUOUS_KEYS,
+  "synap_request_installation.properties.settings":
+    "tool install settings (decision 8023c577): an install or update carries the tool's settings",
+  "synap_diagnose.properties.type.enum":
+    "pod health W1 (plan 8e355eba): diagnose types work and reactions",
+  "synap_revise_proposal.properties.patch.description": TEXT_EDITS,
+  "synap_revise_proposal.properties.patch.properties.textEdits": TEXT_EDITS,
+  "synap_revise_proposal.properties.patch.required": TEXT_EDITS,
+  "synap_get_entities.properties.window": TIME_WINDOW,
+  "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
+    "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  "synap_set_start_page.properties.viewId":
+    "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  "synap_create_view.properties.initialContent.description":
+    "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  ...Object.fromEntries(
+    [
+      "properties.scope.enum",
+      "properties.scope.description",
+      "properties.projectId",
+    ].map((p) => [
+      `synap_promote_cell_to_renderer.${p}`,
+      "the renderer project scope (0487, founder 7 Dec 2026): RENDERER_SCOPES gains project, with its projectId, after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      "properties.query",
+      "properties.detail.enum",
+      "properties.detail.description",
+    ].map((p) => [`synap_get_work_graph.${p}`, RESUME_READ])
+  ),
+  ...Object.fromEntries(
+    ["synap_create_rule", "synap_update_rule"].flatMap((tool) => {
+      const s = `${tool}.properties.sentence.properties`;
+      const config = `${s}.actions.items.properties.config`;
+      const type = `${s}.actions.items.properties.type`;
+      return [
+        [`${config}.additionalProperties`, VACUOUS_OPEN],
+        [`${config}.propertyNames`, VACUOUS_KEYS],
+        ...["anyOf", "enum", "type"].map((k) => [`${type}.${k}`, NULLABLE]),
+        ...["anyOf", "properties", "required", "type"].map((k) => [
+          `${s}.trigger.${k}`,
+          NULLABLE,
+        ]),
+      ];
+    })
+  ),
+  ...Object.fromEntries(
+    [
+      "synap_ask_person.properties.ask",
+      "synap_post_message.properties.ask",
+      "synap_start_session.properties.outcomes.items.properties.ask",
+      "synap_update_session.properties.outcomes.items.properties.ask",
+      ...["synap_create_playbook", "synap_update_playbook"].flatMap((tool) => [
+        `${tool}.properties.expectedOutputs.items.properties.ask`,
+        `${tool}.properties.stages.items.properties.expectedOutputs.items.properties.ask`,
+      ]),
+    ].map((ask) => [`${ask}.properties.presentation`, ASK_PRESENTATION])
+  ),
+};
+
+/** Key order, `required` order and an empty `required` carry no meaning. */
+function canon(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(canon);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node).sort(([a], [b]) =>
+    a.localeCompare(b)
+  )) {
+    if (k === "required") {
+      if ((v as string[]).length) out[k] = [...(v as string[])].sort();
+    } else out[k] = k === "enum" || k === "default" ? v : canon(v);
+  }
+  return out;
+}
+
+/** Every path where `a` and `b` differ (a leaf, or a key one side lacks). */
+function differences(a: unknown, b: unknown, path: string): string[] {
+  if (JSON.stringify(a) === JSON.stringify(b)) return [];
+  const isObj = (n: unknown) =>
+    !!n && typeof n === "object" && !Array.isArray(n);
+  if (!isObj(a) || !isObj(b)) return [path];
+  const keys = new Set([
+    ...Object.keys(a as object),
+    ...Object.keys(b as object),
+  ]);
+  return [...keys].flatMap((k) =>
+    differences(
+      (a as Record<string, unknown>)[k],
+      (b as Record<string, unknown>)[k],
+      `${path}.${k}`
+    )
+  );
+}
+
+describe("oracle: the zod inputs derive the JSON Schema the tools advertised", () => {
+  const derived = new Map(wireTools().map((t) => [t.name, t.inputSchema]));
+
+  it("NON-VACUITY: the frozen copy and the derivation both hold every tool, and a change is seen", () => {
+    expect(Object.keys(FROZEN).length).toBeGreaterThan(130);
+    expect(Object.keys(FROZEN).filter((n) => !derived.has(n))).toEqual([]);
+    expect(
+      differences(
+        canon({ type: "object", properties: { a: { type: "string" } } }),
+        canon({ properties: { a: { type: "number" } }, type: "object" }),
+        "t"
+      )
+    ).toEqual(["t.properties.a.type"]);
+  });
+
+  it("every difference is accepted, with its reason, and every accepted one still differs", () => {
+    const found = Object.entries(FROZEN).flatMap(([name, frozen]) =>
+      differences(canon(frozen), canon(derived.get(name)), name)
+    );
+    expect(found.filter((p) => !(p in ACCEPTED) && !ALIAS_OF_START(p))).toEqual(
+      []
+    );
+    expect(found.some(ALIAS_OF_START)).toBe(true);
+    expect(Object.keys(ACCEPTED).filter((p) => !found.includes(p))).toEqual([]);
+  });
+});

@@ -20,7 +20,7 @@ import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-deni
 import { idempotencyMiddleware } from "./hub-protocol/_middleware/idempotency.js";
 import { sessionMiddleware } from "./hub-protocol/_middleware/session.js";
 import { supersedesMiddleware } from "./hub-protocol/_middleware/supersedes.js";
-import { SUPERSEDES_DOORS } from "../services/proposals/supersedes-door.js";
+import { supersedesDoors } from "./mcp/define-tool.js";
 import { hubRequestGuardMiddleware } from "../middleware/hub-request-guard.js";
 import { AuthErrorEnvelopeSchema } from "./hub-protocol/rest/_codecs/auth.js";
 import { registerOpenApiStubs } from "./hub-protocol/rest/_openapi-stubs.js";
@@ -136,7 +136,9 @@ import {
   registerBoxRunsRoutes,
   registerComputerWakesRoutes,
   registerComputerReportRoutes,
+  registerPersonalitiesRoutes,
   registerComputerAgentsRoutes,
+  registerAgentTemplatesRoutes,
   registerHostJobsRoutes,
   registerInstallationsRoutes,
   registerDiagnoseRoutes,
@@ -315,11 +317,11 @@ app.use(
 // ── `supersedes` on the filing doors (plan 8032a127 D3) ────────────────────
 //
 // The routes that file the same requests as the MCP tools taking
-// `supersedes` (`SUPERSEDES_DOORS`, one table for both doors) accept it too,
+// `supersedes` (`supersedes` on each tool's definition) accept it too,
 // through the one function MCP calls (`./hub-protocol/_middleware/
 // supersedes.ts`). AFTER idempotency, so a replay serves the answer that
 // already says what became of the failed proposal; before the routes.
-for (const door of SUPERSEDES_DOORS) {
+for (const door of supersedesDoors()) {
   app.use(door.route, supersedesMiddleware(door.method));
 }
 
@@ -353,7 +355,7 @@ registerDocumentsRoutes(app); // /documents*
 registerProposalsRoutes(app); // /proposals*
 registerSkillsRoutes(app); // /skills/system (static doc)
 registerBriefsRoutes(app); // GET /briefs (AI Teaching Substrate composed teaching briefs)
-registerChatRoutes(app); // POST /chat/stream (an app's chat turn, bounded by its grant)
+registerChatRoutes(app); // /chat/turns (+ events, cancel: an app's durable chat turn) and /chat/stream (deprecated), bounded by its grant
 registerLibraryRoutes(app); // /library/{add,list,search} — first-party Library doors (never agents)
 registerSkillsCrudRoutes(app); // POST/GET /skills (capability-substrate CRUD seam)
 registerToolsRoutes(app); // POST/GET /tools, GET /tools/:id (capability-substrate CRUD seam)
@@ -439,7 +441,9 @@ registerRunsRoutes(app); // /runs/:runId/capture (playbook run capture-back)
 registerBoxRunsRoutes(app); // /box-runs/lease (static first), /box-runs/:id/{heartbeat,uploads,finish} — computer + box.runner
 registerComputerWakesRoutes(app); // /computers/me/wakes — a computer's waker: its lease + which agents to wake
 registerComputerReportRoutes(app); // /computers/me/report — a computer describes itself (its device manifest)
+registerPersonalitiesRoutes(app); // /personalities, /personalities/:slug — what Synap AI can wear on a chat turn
 registerComputerAgentsRoutes(app); // /computers/me/agents/move — a computer binds a computer-less agent it runs
+registerAgentTemplatesRoutes(app); // /agent-templates(/:slug) — the installed agent templates a computer runs
 registerInstallationsRoutes(app); // /installations/request (static first), GET /installations — person/agent; governed installation/request
 registerHostJobsRoutes(app); // /host-jobs/lease (static first), /host-jobs/:id/{heartbeat,report,finish} — computer + host.runner; GET /:id/logs — the owner
 registerDiagnoseRoutes(app); // /diagnose — the THIRD door (mode from payload shape)

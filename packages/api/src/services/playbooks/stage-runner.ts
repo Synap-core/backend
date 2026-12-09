@@ -61,6 +61,7 @@ import {
 } from "@synap/database/schema";
 import {
   passedOverLine,
+  sessionWorkProtocol,
   type RunOn,
   type RunnerPassedOver,
 } from "@synap-core/types/agents";
@@ -515,6 +516,8 @@ async function enterStageUnsafe(p: {
       status: true,
       playbookId: true,
       metadata: true,
+      expectedOutputs: true,
+      stages: true,
     },
     where: eq(focusSessions.id, p.sessionId),
   });
@@ -619,6 +622,8 @@ async function enterStageUnsafe(p: {
       runner,
       requires,
       synapAiAllowed: true,
+      // Only an agent that takes this session's kind of work is picked.
+      work: sessionWorkProtocol(session),
     });
     passedOver = resolved.passedOver;
     const chosen = resolved.chosen;
@@ -841,6 +846,20 @@ async function enterStageUnsafe(p: {
       stageName,
       passedOver,
     });
+  }
+
+  // A tool the pod could not ask for (it needs settings nobody gave, its
+  // definition is broken, the computer cannot take it): said in the room
+  // with the refusal's own words (what to fill), never only on the row.
+  const unasked = Object.entries(report).filter(
+    ([, e]) => e.state === "missing" && e.refused
+  );
+  if (unasked.length > 0) {
+    await roomLine(
+      session,
+      `Step ${stageName} needs ${unasked.map(([k]) => k).join(", ")}, which the pod could not ask you for. ${unasked.map(([, e]) => e.refused).join(" ")}`,
+      `stage-runner:${stageRunId}:unasked`
+    );
   }
 
   if (waitsOnTools) {

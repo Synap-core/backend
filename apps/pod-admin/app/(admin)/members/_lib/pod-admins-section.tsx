@@ -17,6 +17,7 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
+import { useConsoleRole } from "../../components/side-nav-role";
 import type { PodMember } from "./helpers";
 
 export function PodAdminsSection({
@@ -26,8 +27,12 @@ export function PodAdminsSection({
   podMembers: PodMember[] | undefined;
   onOpenMember: (member: PodMember, isPodAdmin: boolean) => void;
 }) {
+  // A pod admin's section: the page draws it only for them, and the read
+  // stays off for anyone else (Lane M), so a member never asks it.
+  const isAdmin = useConsoleRole() === "admin";
   const workspacesQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
+    enabled: isAdmin,
   });
 
   const podAdminWorkspaceId = useMemo(() => {

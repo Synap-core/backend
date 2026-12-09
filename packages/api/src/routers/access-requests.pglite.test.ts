@@ -13,7 +13,9 @@
  *   - requests: one OPEN request per key, merged as refusals arrive; the
  *     agent files explicitly (`synap_request_access`, a narrow key reaches
  *     it) and a refused MCP read names the filed request;
- *   - Allow widens the SAME key id in place; a key its computer holds back
+ *   - Allow widens the SAME key id in place AND its agent's limit (the
+ *     governance gate's rung 1: one approval, both gates, ticket 3b7d2b); a
+ *     write the key holds but the limit refuses is still asked; a key its computer holds back
  *     needs `raiseComputer` (else PRECONDITION_FAILED, nothing written), and
  *     the preview says the limit rises first; Dismiss closes it and a
  *     refusal does not re-file it, while the agent still may;
@@ -78,6 +80,7 @@ import {
   GrantRepository,
   runWithCallingKey,
   runWithGrant,
+  runWithNamedSession,
   type KeyGrant,
 } from "@synap/database";
 import { accessRouter } from "./access.js";
@@ -91,8 +94,11 @@ import { accessHandlers } from "./mcp/handlers/access.js";
 import { refusalWithRequest } from "./mcp/refusal-request.js";
 import { toolCallRefusal } from "./mcp/call-fence.js";
 import { mcpToolAllowed } from "../access/grant-door-fence.js";
+import { toolDefinition } from "./mcp/define-tool.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { signalFromAccessWiden } from "../services/signals/needs-you-union.js";
+import { decideAgentPolicy } from "@synap/governance-policy";
+import { runRefusedPermissions } from "../services/runs/run-access-refusals.js";
 
 const OWNER = "owner-p3";
 const ADMIN = "admin-p3";
@@ -304,6 +310,35 @@ describe("the refusal record", () => {
     expect(open[0]!.permissions).toEqual(["agent.read", "tool.read"]);
   });
 
+  it("records the session the refusal was made in, and a run reads its own (0484)", async () => {
+    const w = await world();
+    const sid = randomUUID();
+    const before = new Date(Date.now() - 60_000);
+    await runWithNamedSession(sid, () =>
+      noteAccessRefusal({
+        keyId: w.macKey,
+        permissions: ["agent.read"],
+        door: "synap_list_agents",
+      })
+    );
+    const [row] = (
+      await h.client!.query<{ last_session_id: string | null }>(
+        `select last_session_id from access_refusals where api_key_id = $1`,
+        [w.macKey]
+      )
+    ).rows;
+    expect(row!.last_session_id).toBe(sid);
+    expect(
+      await runRefusedPermissions({ sessionId: sid, startedAt: before })
+    ).toEqual(["agent.read"]);
+    expect(
+      await runRefusedPermissions({
+        sessionId: randomUUID(),
+        startedAt: before,
+      })
+    ).toEqual([]);
+  });
+
   it("merges a new permission into the key's one open request", async () => {
     const w = await world();
     const first = await noteAccessRefusal({
@@ -375,7 +410,10 @@ describe("synap_request_access and the refused MCP read", () => {
   it("a narrow key reaches it, and it files ONE request for the caller's own key", async () => {
     const w = await world();
     expect(
-      mcpToolAllowed("synap_request_access", false, narrow(["entity.read"]))
+      mcpToolAllowed(
+        toolDefinition("synap_request_access")!.access,
+        narrow(["entity.read"])
+      )
     ).toBe(true);
     const handler = accessHandlers.synap_request_access!;
     const first = body(
@@ -429,7 +467,6 @@ describe("synap_request_access and the refused MCP read", () => {
       said = await refusalWithRequest({
         refusal: refusal!,
         toolName: "synap_list_installations",
-        toolDefs,
         principal,
         keyId: w.macKey,
       });
@@ -501,6 +538,79 @@ describe("access.requests", () => {
     await expect(as(OWNER).requests.allow({ id })).rejects.toMatchObject({
       code: "CONFLICT",
     });
+  });
+
+  it("one approval widens BOTH gates: the key and its agent's limit, so the agent can do what it asked (ticket 3b7d2b)", async () => {
+    const w = await world();
+    const caps = async () =>
+      (
+        await h.client!.query<{ caps: string[] }>(
+          `select agent_metadata->'capabilities' as caps from users where id = $1`,
+          [w.mac]
+        )
+      ).rows[0]!.caps;
+    // The governance gate's own decision (rung 1 reads the stored limit as
+    // the resolver does): what this agent may do, asked of the real engine.
+    const gate = async (subjectType: string, action: string, kind?: string) =>
+      decideAgentPolicy({
+        subjectType,
+        action,
+        agentCapabilities: await caps(),
+        subjectKind: kind ?? null,
+      });
+    // The second gate refuses before: the limit is creating records only.
+    expect(await gate("document", "update")).toMatchObject({
+      verdict: "deny",
+      // AGENT_CAPABILITY_DENIED, spelled out so the negative control loads.
+      reasonCode: "AGENT_CAPABILITY_DENIED",
+      missingPermission: "document.update",
+    });
+    expect((await gate("entity", "create", "task")).verdict).not.toBe("deny");
+    const id = await filed(w.macKey, ["document.update"]);
+    const read = await as(OWNER).requests.get({ id });
+    expect(read.missing).toEqual(["document.update"]);
+
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res.status).toBe("applied");
+    expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+    expect(await livePerms(w.macKey)).toContain("document.update");
+    // The gate now lets through what it asked, and still lets through what
+    // it could already do (whatever spelling the agent editor stores it in).
+    expect((await gate("document", "update")).verdict).not.toBe("deny");
+    expect((await gate("entity", "create", "task")).verdict).not.toBe("deny");
+    expect((await gate("entity", "create")).verdict).not.toBe("deny");
+    // ...and nothing it did not ask.
+    expect((await gate("document", "delete")).verdict).toBe("deny");
+  });
+
+  it("a write the key holds but its agent's limit refuses is still asked, and Allow widens the limit alone", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, ["document.update"]);
+    const id = await filed(w.macKey, ["document.update"]);
+    const read = await as(OWNER).requests.get({ id });
+    expect(read.missing).toEqual(["document.update"]);
+    const keyBefore = await livePerms(w.macKey);
+
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res.status).toBe("applied");
+    expect(res.change).toBeNull();
+    expect(await livePerms(w.macKey)).toEqual(
+      expect.arrayContaining(keyBefore)
+    );
+    const [{ caps }] = (
+      await h.client!.query<{ caps: string[] }>(
+        `select agent_metadata->'capabilities' as caps from users where id = $1`,
+        [w.mac]
+      )
+    ).rows as [{ caps: string[] }];
+    // The gate's own decision now lets the agent do what it asked.
+    expect(
+      decideAgentPolicy({
+        subjectType: "document",
+        action: "update",
+        agentCapabilities: caps,
+      }).verdict
+    ).not.toBe("deny");
   });
 
   it("a key its computer holds back: the preview says the limit rises, and Allow needs raiseComputer", async () => {

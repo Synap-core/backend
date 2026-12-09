@@ -31,6 +31,7 @@ import {
   and,
   isNotNull,
 } from "@synap/database";
+import { createLogger } from "@synap-core/core";
 import {
   readSpaceBrief,
   resolveAuthoredDescription,
@@ -39,6 +40,7 @@ import {
 } from "@synap-core/types/space-brief";
 import type { HubProtocolCaller } from "../../routers/hub-protocol/rest/_shared.js";
 import { resolveProfileDescription } from "../../utils/profile-presentation.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { profileDisplayName, type RankedProfile } from "./profile-ranking.js";
 import { readRankedLensProfiles, type LensProfile } from "./start-here.js";
 
@@ -64,9 +66,61 @@ export const BRIEF_PLAYBOOK_CAP = 8;
  * `space-brief.templates.test.ts` asserts all 26 briefed templates fit:
  * Brand Library 2024 B (sheds starters, blind spots, collect prose; keeps
  * purpose, persona, anchors, rule keys, every kind's prose), CRM 1789 B,
- * largest content-studio 2030 B.
+ * largest content-studio 2030 B. Since 2026-12-01 the PROTECTED BLOCK below
+ * (purpose, persona, `always` skill refs, rule keys) is never shed, so the
+ * same test also prints each protected element's bytes for Content OS, CRM
+ * and Brand Library (`[space-brief parts]`): the budget stays visible.
  */
 export const BRIEF_BUDGET_BYTES = 2048;
+
+/**
+ * THE PROTECTED BLOCK — what `fitBrief` never sheds, whatever the budget:
+ *   - `purpose` and `persona` (what the space is for, and for whom / in which
+ *     voice), each clipped to `BRIEF_PROSE_CAP` (240) characters with "…",
+ *     never removed;
+ *   - the `always` skill refs, as `{ slug, mode }` (their `when` and every
+ *     `on-demand` ref are shed like any other section);
+ *   - the rule KEYS (`rules`; `rulesTotal` says how many exist when capped).
+ * WHY (audit 56cda355, 2026-12-01): the intelligence service prepends a
+ * space's `always` skills from THIS fitted brief (`dynamic-skill-loader.ts`
+ * reads `orient(...).brief.skills`), so a shed `skills` meant Content OS's
+ * creative-director never reached an agent turn; and a pinned orient lost the
+ * space's purpose and rules to keep kind names an agent can re-read with
+ * `list_profiles`.
+ *
+ * A space whose brief fits keeps ALL of it. Only when the brief is still over
+ * budget once everything else has gone does the block shrink, to a FLOOR it
+ * can always keep: the first `BRIEF_ALWAYS_SKILL_CAP` (4) always refs and the
+ * first `BRIEF_RULE_KEY_CAP` (6) rule keys that are at most
+ * `BRIEF_REF_BYTE_CAP` (48) bytes; refs beyond that floor are shed last
+ * first. A ref is never clipped (a clipped slug names no skill). Then
+ * persona and purpose are clipped BY BYTES (whole code points, "…"), never
+ * removed. The budget is UTF-8 bytes of the serialised JSON, so every bound
+ * here is in bytes too: 240 characters of 'é', '"' or CJK are 480-720 B.
+ *
+ * Shed order (what goes, first to last), each step named in `trimmed`:
+ *   1. the `TRIM_LADDER` rungs below;
+ *   2. the tail of `fitBrief`: each kind's prose, `skills.when`,
+ *      `skills.onDemand`, then kind names from the end (their total kept);
+ *   3. the FINAL steps (`FINAL_STEPS`): rule keys and always refs beyond the
+ *      floor; oversized identity strings (a kind's display name, a slug over
+ *      128 B, a root anchor over 200 B, a space name over 120 B); then
+ *      persona and last purpose, clipped by bytes.
+ * After step 3 every field left is bounded, so the brief always fits: worst
+ * case about 1.86 KB (sum in `FINAL_STEPS`; proved by the "floor" test).
+ */
+export const BRIEF_ALWAYS_SKILL_CAP = 4;
+export const BRIEF_RULE_KEY_CAP = 6;
+/** A ref's bytes as serialised, quotes excluded (`jsonBytes`). */
+export const BRIEF_REF_BYTE_CAP = 48;
+/** Last resort only: a kind slug over this many bytes is dropped. */
+const BRIEF_SLUG_BYTE_CAP = 128;
+/** Last resort only: a root anchor over this many bytes is dropped. */
+const BRIEF_ANCHOR_BYTE_CAP = 200;
+/** Last resort only: the space name is clipped to this many bytes. */
+const BRIEF_NAME_BYTE_CAP = 120;
+
+const logger = createLogger({ module: "space-brief" });
 
 interface Unavailable {
   status: "unavailable";
@@ -94,7 +148,10 @@ export interface BuiltSpaceBrief {
   name: string;
   /** `resolveSpacePurpose` — the ONE ladder every door uses. */
   purpose?: string;
-  /** `onboarding.framing` — the voice/expertise to adopt here. */
+  /**
+   * `onboarding.framing` — the voice/expertise to adopt here. Protected:
+   * never shed to fit (clipped to `BRIEF_PROSE_CAP`).
+   */
   persona?: string;
   /**
    * What to read first. `root` = THE entity this space is about (its id once
@@ -104,11 +161,18 @@ export interface BuiltSpaceBrief {
     root?: { kind: string; entityId?: string };
     context?: string[];
   };
-  /** Keys of the rules this space's template installed (the brief's refs). */
+  /**
+   * Keys of the rules this space's template installed (the brief's refs).
+   * Protected: never shed to fit (bounded by `BRIEF_RULE_KEY_CAP`).
+   */
   rules?: string[];
+  /** Present only when `rules` was capped: how many rule keys exist. */
+  rulesTotal?: number;
   /**
    * Skills this space declares. An `always` one is already prepended to a
-   * session started here; the list is how the agent knows the rest.
+   * session started here; the list is how the agent knows the rest. The
+   * `always` refs (`{ slug, mode }`) are protected: never shed to fit; `when`
+   * and the on-demand refs may be (`trimmed`: `skills.when`, `skills.onDemand`).
    */
   skills?: SpaceBriefSkillRef[];
   expertise?: { starters?: string[]; blindSpots?: string[]; bar?: string };
@@ -133,12 +197,45 @@ export interface BuiltSpaceBrief {
   more: string;
 }
 
+/**
+ * `text` cut to at most `cap` UTF-16 units with "…", never splitting a
+ * surrogate pair (a lone `\ud83d` serialises as an escape naming nothing).
+ */
+function clipChars(text: string, cap: number): string {
+  if (text.length <= cap) return text;
+  let head = text.slice(0, cap - 1);
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  return `${head}…`;
+}
+
+/** UTF-8 bytes of `s` serialised as a JSON string, quotes excluded. */
+const jsonBytes = (s: string): number =>
+  Buffer.byteLength(JSON.stringify(s), "utf8") - 2;
+
+/**
+ * `text` cut so it serialises in at most `maxBytes` bytes (`jsonBytes`):
+ * whole code points, "…" (3 B) appended when cut. Never empty: its floor is
+ * "…" alone, even when `maxBytes` is below 3.
+ */
+function clipBytes(text: string, maxBytes: number): string {
+  if (jsonBytes(text) <= maxBytes) return text;
+  let out = "";
+  let used = 0;
+  for (const cp of text) {
+    const n = jsonBytes(cp);
+    if (used + n + 3 > maxBytes) break;
+    out += cp;
+    used += n;
+  }
+  return `${out}…`;
+}
+
 /** Whitespace-collapsed, trimmed, capped — or undefined when empty. */
 function line(value: unknown, cap: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const t = value.replace(/\s+/g, " ").trim();
   if (!t) return undefined;
-  return t.length > cap ? `${t.slice(0, cap - 1)}…` : t;
+  return clipChars(t, cap);
 }
 
 function lines(value: unknown, cap: number): string[] | undefined {
@@ -305,7 +402,7 @@ const shortenKindDescriptions = (b: BuiltSpaceBrief, cap: number): boolean => {
   let changed = false;
   for (const kind of k) {
     if (kind.description && kind.description.length > cap) {
-      kind.description = `${kind.description.slice(0, cap - 1)}…`;
+      kind.description = clipChars(kind.description, cap);
       changed = true;
     }
   }
@@ -344,8 +441,6 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
     "anchors.context",
     (b) => !!b.anchors?.context && (delete b.anchors.context, true),
   ],
-  // Rule keys name rules the pod already applies; a list call re-reads them.
-  ["rules", (b) => !!b.rules && (delete b.rules, true)],
   // The playbook LIST goes before purpose, persona, the root anchor and the
   // kinds (founder order 2026-09-28): its `total` stays, so the agent knows
   // to call list_playbooks. `items: []`, not deleted — synap-cli <= de24716
@@ -360,12 +455,172 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
     },
   ],
   ["keyKinds.description:60", (b) => shortenKindDescriptions(b, 60)],
-  ["persona", (b) => !!b.persona && (delete b.persona, true)],
-  // `skills` is deliberately NOT a rung: see `fitBrief`'s tail, where it is shed
-  // after every kind description and before any kind name.
+  // No rung touches the PROTECTED BLOCK (purpose, persona, rule keys, always
+  // refs): it shrinks only in `FINAL_STEPS`. The shed-able half of `skills`
+  // (`when`, the on-demand refs) goes in `fitBrief`'s tail.
 ];
 
-/** Shed sections until the brief fits; the last resort drops list tails. */
+/**
+ * The indexes of the PROTECTED FLOOR of a ref list: the first `cap` refs of
+ * at most `BRIEF_REF_BYTE_CAP` bytes. Every other ref is beyond the bound.
+ */
+function floorIndexes(refs: readonly string[], cap: number): Set<number> {
+  const keep = new Set<number>();
+  refs.forEach((ref, i) => {
+    if (keep.size < cap && jsonBytes(ref) <= BRIEF_REF_BYTE_CAP) keep.add(i);
+  });
+  return keep;
+}
+
+/**
+ * Drop, last first, the refs beyond the floor while the brief is over
+ * budget. Returns how many went.
+ */
+function shedBeyondFloor<T>(
+  items: T[],
+  ref: (t: T) => string | undefined,
+  cap: number,
+  over: () => boolean,
+  onDrop?: () => void
+): number {
+  const own = items.map((t) => ref(t));
+  const keep = floorIndexes(
+    own.filter((r): r is string => r !== undefined),
+    cap
+  );
+  // Map floor positions (among own refs) back to item indexes.
+  const keepItems = new Set<number>();
+  let j = 0;
+  own.forEach((r, i) => {
+    if (r === undefined) keepItems.add(i);
+    else if (keep.has(j++)) keepItems.add(i);
+  });
+  let dropped = 0;
+  for (let i = items.length - 1; i >= 0 && over(); i--) {
+    if (keepItems.has(i)) continue;
+    onDrop?.();
+    items.splice(i, 1);
+    dropped += 1;
+  }
+  return dropped;
+}
+
+/** Clip `b[key]` by bytes just enough to remove `excess` bytes. */
+function clipToFit(
+  b: BuiltSpaceBrief,
+  key: "persona" | "purpose",
+  excess: number
+): boolean {
+  const v = b[key];
+  if (!v) return false;
+  const c = clipBytes(v, jsonBytes(v) - excess);
+  if (c === v) return false;
+  b[key] = c;
+  return true;
+}
+
+/**
+ * THE FINAL STEPS: they run, in order, only while the brief is still over
+ * budget after the ladder and the tail (so every kind's prose, every `when`,
+ * every on-demand ref and every kind name but one are already gone). Each
+ * step sees the excess with its own name already counted in `trimmed`.
+ *
+ * Once they have all run, every field left is bounded, so the brief fits.
+ * Worst case in UTF-8 bytes, keys and punctuation included: workspaceId 53,
+ * name 130, purpose "…" 16, persona "…" 16, root anchor 220, rule keys 316 +
+ * rulesTotal 30, always refs 315, one kind 184 + keyKindsTotal 33, playbooks
+ * 50, `trimmed` with every step name 345, `more` ~147, braces 1: about
+ * 1 860 B of 2 048. The "floor" test builds that worst case.
+ */
+const FINAL_STEPS: Array<
+  [string, (b: BuiltSpaceBrief, excess: () => number) => boolean]
+> = [
+  [
+    "rules.bounded",
+    (b, excess) => {
+      if (!b.rules) return false;
+      const total = b.rules.length;
+      // `rulesTotal` (the "+k more") lands before the first drop, so the
+      // excess that decides each drop already counts its bytes.
+      const dropped = shedBeyondFloor(
+        b.rules,
+        (r) => r,
+        BRIEF_RULE_KEY_CAP,
+        () => excess() > 0,
+        () => {
+          b.rulesTotal = total;
+        }
+      );
+      if (!dropped) return false;
+      if (!b.rules.length) delete b.rules;
+      logger.warn(
+        { workspaceId: b.workspaceId, droppedRules: dropped },
+        "space brief: over budget — rule keys beyond the floor dropped"
+      );
+      return true;
+    },
+  ],
+  [
+    "skills.always.bounded",
+    (b, excess) => {
+      if (!b.skills) return false;
+      const dropped = shedBeyondFloor(
+        b.skills,
+        (s) => (s.mode === "always" ? s.slug : undefined),
+        BRIEF_ALWAYS_SKILL_CAP,
+        () => excess() > 0
+      );
+      if (!dropped) return false;
+      if (!b.skills.length) delete b.skills;
+      logger.warn(
+        { workspaceId: b.workspaceId, droppedSkills: dropped },
+        "space brief: over budget — always refs beyond the floor dropped"
+      );
+      return true;
+    },
+  ],
+  [
+    "identity.oversized",
+    (b) => {
+      let changed = false;
+      const k = b.keyKinds;
+      if (Array.isArray(k)) {
+        for (const kind of k)
+          if (kind.name !== undefined) {
+            delete kind.name;
+            changed = true;
+          }
+        const kept = k.filter((x) => jsonBytes(x.slug) <= BRIEF_SLUG_BYTE_CAP);
+        if (kept.length < k.length) {
+          b.keyKindsTotal = b.keyKindsTotal ?? k.length;
+          if (kept.length) b.keyKinds = kept;
+          else delete b.keyKinds;
+          changed = true;
+        }
+      }
+      const root = b.anchors?.root;
+      if (root && briefBytes(root) > BRIEF_ANCHOR_BYTE_CAP) {
+        delete b.anchors!.root;
+        if (!Object.keys(b.anchors!).length) delete b.anchors;
+        changed = true;
+      }
+      const name = clipBytes(b.name, BRIEF_NAME_BYTE_CAP);
+      if (name !== b.name) {
+        b.name = name;
+        changed = true;
+      }
+      return changed;
+    },
+  ],
+  ["persona:bytes", (b, excess) => clipToFit(b, "persona", excess())],
+  ["purpose:bytes", (b, excess) => clipToFit(b, "purpose", excess())],
+];
+
+/**
+ * Shed sections until the brief fits, in the documented order (see THE
+ * PROTECTED BLOCK): the ladder, the tail, then `FINAL_STEPS`. The protected
+ * block is never removed: the final steps only shrink it to its floor.
+ */
 export function fitBrief(
   brief: BuiltSpaceBrief,
   budget = BRIEF_BUDGET_BYTES
@@ -378,7 +633,8 @@ export function fitBrief(
     if (shed(b)) trimmed.push(name);
   }
   // Last resort, one item at a time from the tail: kind prose, then the
-  // declared skills, then list tails (keeping their true totals).
+  // shed-able half of the declared skills, then list tails (keeping their
+  // true totals).
   while (size() > budget) {
     const described = Array.isArray(b.keyKinds)
       ? b.keyKinds.filter((k) => k.description)
@@ -400,9 +656,22 @@ export function fitBrief(
     // They used to be the LAST LADDER rung. That was not last: this tail runs
     // after the ladder, and the live Brand brief (2026-10-07, 15 kinds) reached
     // it — so the ladder shed the skill on the one space that declares it.
-    if (b.skills) {
-      delete b.skills;
-      trimmed.push("skills");
+    //
+    // And this tail was not last either (2026-12-01): shedding the WHOLE list
+    // here dropped the `always` ref the IS prepends. Now only the shed-able
+    // half goes: every `when`, then the on-demand refs. The `always` refs are
+    // in the protected block: only `FINAL_STEPS` touches them, down to their
+    // floor.
+    if (b.skills?.some((s) => s.when)) {
+      b.skills = b.skills.map((s) => ({ slug: s.slug, mode: s.mode }));
+      trimmed.push("skills.when");
+      continue;
+    }
+    if (b.skills?.some((s) => s.mode !== "always")) {
+      const always = b.skills.filter((s) => s.mode === "always");
+      if (always.length) b.skills = always;
+      else delete b.skills;
+      trimmed.push("skills.onDemand");
       continue;
     }
     const k = b.keyKinds;
@@ -413,6 +682,23 @@ export function fitBrief(
       continue;
     }
     break;
+  }
+  // The FINAL steps: the protected block down to its floor, then identity
+  // strings. Each sees the excess with its own name already in `trimmed`.
+  for (const [name, step] of FINAL_STEPS) {
+    if (size() <= budget) break;
+    const withName = trimmed.includes(name) ? trimmed : [...trimmed, name];
+    const excess = () => briefBytes({ ...b, trimmed: withName }) - budget;
+    if (step(b, excess)) trimmed.push(name);
+  }
+  if (size() > budget) {
+    // Unreachable: after FINAL_STEPS every field is bounded and the worst
+    // case is about 1 860 B (the "floor" test). Kept as a loud guard should a
+    // new unbounded field be added to the brief without a step for it.
+    logger.error(
+      { workspaceId: b.workspaceId, bytes: size(), budget },
+      "space brief: over budget after every step — a field has no bound"
+    );
   }
   if (trimmed.length) {
     // Keep `more` last on the wire.
@@ -429,9 +715,11 @@ const MORE =
 /**
  * Build the brief for ONE space the caller may already read. Access is the
  * CALLER's job (orient rejects an inaccessible pin; focus resolves among the
- * user's own workspaces) — this never widens it: kinds come from the caller's
- * own listing, counts from the owner-floored aggregate, playbooks from the
- * visibility-floored door.
+ * user's own workspaces), and the caller's includes the key's grant. This
+ * never widens it: kinds come from the caller's own listing, counts from the
+ * owner-floored aggregate, playbooks from the visibility-floored door. As a
+ * last line it answers `unavailable` (never the brief) for a space the
+ * request's key grant does not name.
  *
  * Returns `{ status: "unavailable" }` when the workspace row itself could not
  * be read — the whole brief rests on it.
@@ -446,6 +734,9 @@ export async function buildSpaceBrief(p: {
   /** The lens listing, when the caller already started reading it. */
   ranked?: Promise<Array<RankedProfile<LensProfile>>>;
 }): Promise<BuiltSpaceBrief | Unavailable> {
+  // The row below is read with raw `db`, which the grant seam never reaches.
+  if (spacesWithinRequestGrant([p.workspaceId]).length === 0)
+    return UNAVAILABLE;
   let row = p.workspace;
   try {
     if (!row) {

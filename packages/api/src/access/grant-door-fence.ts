@@ -11,7 +11,7 @@
  *
  * Writes on Hub REST and MCP pass to the gate, whose rung 0 denies an
  * out-of-grant write. Closed by default (R1, 2 Nov 2026): an MCP tool that is
- * not read-only passes only when `MCP_WRITE_TOOL_DOORS` classifies it, and
+ * declares its `access` (`defineTool`: a WRITE or a read door), and
  * every served non-GET Hub route is a declared read, names its gate, or sits
  * in a shrink-only baseline (the classification tripwire). The free-form
  * `POST /proposals` passes no gate, so it runs rung 0 itself on an allowlist
@@ -27,9 +27,9 @@
  * declared subject with no narrowing (every kind, every workspace, project
  * and object) — then the grant would remove no row the door returns, so the
  * door is bounded by it exactly. A door read through the seams is `SEAMED`.
- * Every MCP read tool must be classified (`__tripwires__/
- * grant-door-classification.tripwire.test.ts` derives the set from the live
- * tool list); an unclassified one stays refused.
+ * Every MCP tool declares its door as `access` on its definition (required
+ * by the type; `grant-door-classification.tripwire.test.ts` checks a read
+ * tool never declares WRITE).
  *
  * Inventory + migration order: the W1 grants design of 2026-10-06 (team pod).
  */
@@ -67,8 +67,8 @@ export type FencedReadDoor =
     }
   | { readonly bound: "refused"; readonly reason: string };
 
-const SEAMED: FencedReadDoor = { bound: "seamed" };
-const READS = (...subjects: string[]): FencedReadDoor => ({
+export const SEAMED: FencedReadDoor = { bound: "seamed" };
+export const READS = (...subjects: string[]): FencedReadDoor => ({
   bound: "reads",
   subjects,
 });
@@ -81,7 +81,7 @@ const READS = (...subjects: string[]): FencedReadDoor => ({
  * asks for it and the person ticks it like any permission (founder decision
  * 3, 2026-10-26). A deny-all scope grants nothing.
  */
-const PERSON = (subject: string): FencedReadDoor => ({
+export const PERSON = (subject: string): FencedReadDoor => ({
   bound: "person",
   subject,
 });
@@ -97,7 +97,7 @@ const PERSON = (subject: string): FencedReadDoor => ({
  * (`capability.publish_post.run` admits a `capability … run` door): the route
  * then checks the qualifier and the space it was asked about.
  */
-const NARROWED = (
+export const NARROWED = (
   subject: string,
   full: readonly string[],
   action = "read",
@@ -109,7 +109,7 @@ const NARROWED = (
   action,
   ...(opts.orReadsFull ? { orReadsFull: true } : {}),
 });
-const REFUSED = (reason: string): FencedReadDoor => ({
+export const REFUSED = (reason: string): FencedReadDoor => ({
   bound: "refused",
   reason,
 });
@@ -120,7 +120,21 @@ const REFUSED = (reason: string): FencedReadDoor => ({
  * (`readProfileUnderGrant`), so they share this one declaration. Admitted
  * when one live scope grants `entity.<some kind>.read`, as `/lifecycle`.
  */
-const FLOW_OF = NARROWED("entity", []);
+export const FLOW_OF = NARROWED("entity", []);
+
+/**
+ * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
+ * refused for some arguments and answered for others, so the fence cannot
+ * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
+ * fence admits a key that reads entities, and the service narrows ITSELF to the
+ * grant, per mode (`services/diagnose/fenced-modes.ts` is the one table): the
+ * health of a space the grant names, the review queue, running sessions and the
+ * session and playbook run feeds (each read through the grant, or WITHHELD when
+ * the key does not read that subject), and a summary of those. Every mode that
+ * reads the whole pod throws a refusal naming the mode and what the key may
+ * use; a bare id of any other kind answers as an absent id.
+ */
+export const DIAGNOSE = NARROWED("entity", []);
 
 /**
  * THE HOMES READS (`services/lifecycle/homes.ts`): Hub `GET /lifecycle/home`
@@ -136,7 +150,7 @@ const FLOW_OF = NARROWED("entity", []);
  * person's last-seen stamp; Moving needs `session.read`. Admitted when one
  * live scope grants `entity.<some kind>.read`, as `/lifecycle` and `/flow`.
  */
-const HOMES = NARROWED("entity", []);
+export const HOMES = NARROWED("entity", []);
 
 /**
  * THE PROCESS READ (`services/playbooks/process-read.ts`, Process wave W2):
@@ -183,7 +197,7 @@ export function runsDigestReadableByGrant(
  * MCP `synap_read_board` call the same function, so they share this one
  * declaration.
  */
-const BOARD_SCENE = READS("view", "document", "entity");
+export const BOARD_SCENE = READS("view", "document", "entity");
 /**
  * The surface find (`surfacesForObject`): Hub `GET /surfaces` and MCP
  * `synap_find_surfaces` share it. Most stores go through `scopedDb` (views,
@@ -192,7 +206,7 @@ const BOARD_SCENE = READS("view", "document", "entity");
  * outside the seams, so a fenced key passes only when it reads every subject
  * unnarrowed.
  */
-const SURFACES_FIND = READS(
+export const SURFACES_FIND = READS(
   "view",
   "document",
   "entity",
@@ -210,7 +224,7 @@ const SURFACES_FIND = READS(
  * (the log floored on the caller's spaces), so a fenced key passes only when
  * it reads every subject unnarrowed.
  */
-const SURFACES_INSPECT = READS("view", "document", "cell", "widget");
+export const SURFACES_INSPECT = READS("view", "document", "cell", "widget");
 
 /**
  * ONE proposal by id: tRPC `proposals.get`, the row on the person's
@@ -221,7 +235,7 @@ const SURFACES_INSPECT = READS("view", "document", "cell", "widget");
  * REST (`synap proposals await`, `synap app connect`), where it was refused
  * as undeclared (finding 9a415c59).
  */
-const PROPOSAL_GET = READS("proposal", "entity");
+export const PROPOSAL_GET = READS("proposal", "entity");
 
 /**
  * Load an instruction skill: MCP `synap_load_skill` and its REST twins
@@ -233,7 +247,60 @@ const PROPOSAL_GET = READS("proposal", "entity");
  * REST and MCP answer the same for every key (the CLI's own key was refused
  * `synap skill get` while it could load the same skill over MCP).
  */
-const LOAD_SKILL = READS();
+export const LOAD_SKILL = READS();
+
+/**
+ * THE AI TURN'S SKILLS READ (`GET /agent-skills/executable` and
+ * `/agent-skills/executable/:id`, hub `skills.getSkills` / `getSkill`): what
+ * the AI service's skill loader reads at the start of every turn, the
+ * person's runnable code skills (wrapped as tools) and instruction skills and
+ * rules (put in the prompt). Admitted when one live scope grants
+ * `skill.read`, pinned or not (founder decision 88c51839 #1); the hub door
+ * then keeps only the rows that scope's place reaches
+ * ({@link skillReadableByGrant}): an unpinned scope (or an app's pod-wide
+ * read) reads every skill on the person's floor, a scope pinned to spaces
+ * reads the skills stored in those spaces, never a pod-wide or personal one,
+ * nor a skill shared into the space from elsewhere (fail closed), and a
+ * project or object pin reads none. Asked for a place no scope reaches, the
+ * door refuses, naming 'skill.read', never an empty list.
+ *
+ * Reading a CODE skill under `skill.read` widens nothing: the door returns
+ * the row (its code and declared parameters), the same text `skill.read`
+ * already lets this key read; it runs nothing. When the AI service runs it,
+ * it runs in a V8 isolate (isolated-vm: memory and time caps, no host access
+ * beyond its bridges), and every pod read or write its bridges make goes out
+ * on the SAME turn's delegation (`bindRequestCustomerContext`), so it meets
+ * this fence and the write gate under the same grant. The loader asks for
+ * approved skills only (`approved=true`), so what runs is what the person
+ * approved.
+ */
+const EXECUTABLE_SKILLS = NARROWED("skill", []);
+
+/**
+ * May this request's key read a skill stored in `workspaceId` (`null`: a
+ * pod-wide or personal skill, in no space) through EXECUTABLE_SKILLS? Every
+ * unfenced caller may; a fenced key when one scope grants `skill.read` and
+ * its place reaches there (`grantReadsInSpace`).
+ */
+export function skillReadableByGrant(
+  grant: KeyGrant | null | undefined,
+  workspaceId: string | null
+): boolean {
+  return (
+    !isFencedGrant(grant) || grantReadsInSpace(grant!, ["skill"], workspaceId)
+  );
+}
+
+/**
+ * The refusal of a skills list whose asked place no `skill.read` scope
+ * reaches: a refusal naming the permission, never an empty list.
+ */
+export function skillsOutsideGrantMessage(workspaceId: string | null): string {
+  const where = workspaceId
+    ? ` in space ${workspaceId}`
+    : " outside a space (pod-wide and personal skills)";
+  return `This key's grant does not let it read skills${where}: it needs 'skill.read' there. Nothing was read: this is a refusal, not an empty list. The person can widen this access in pod admin.`;
+}
 
 /**
  * Recall the person's remembered facts (`knowledge_facts`, owner-pinned):
@@ -251,20 +318,26 @@ const MEMORY_RECALL = READS("entity", "preference");
  * every one of them while the same key could call the MCP tools.
  */
 /** The lens map: MCP `synap_orient` and Hub `GET /orient` both call `discover()`. */
-const ORIENT = READS("entity", "project", "session", "proposal", "track");
+export const ORIENT = READS(
+  "entity",
+  "project",
+  "session",
+  "proposal",
+  "track"
+);
 /** The kinds and roles: both call tRPC `profiles.listProfiles`. */
-const LIST_PROFILES = READS("entity");
+export const LIST_PROFILES = READS("entity");
 /** A space's automations: both call tRPC `automations.listAutomations`. */
-const LIST_AUTOMATIONS = READS("automation");
+export const LIST_AUTOMATIONS = READS("automation");
 /** One thread's context: both call tRPC `context.getThreadContext`. */
-const THREAD_CONTEXT = READS("channel", "entity", "document");
+export const THREAD_CONTEXT = READS("channel", "entity", "document");
 /**
  * The person's own personal channel, GET-OR-CREATE: MCP `synap_get_channel`
  * (`channels.ensurePersonal`) and Hub `GET /channels/personal` resolve or
  * create it through the same `resolveOrCreateChannel(…, PERSONAL,
  * orchestrator)`. The door of what it returns: a channel row.
  */
-const GET_CHANNEL = READS("channel");
+export const GET_CHANNEL = READS("channel");
 
 /**
  * The find door (`findForCaller`): MCP `synap_find` and Hub `GET /find` call
@@ -275,12 +348,14 @@ const GET_CHANNEL = READS("channel");
  * documents; `find-objects.ts`) AND the key's grant row by row
  * (`grantReadPredicate`; guarded by
  * `services/capabilities/__tests__/find-objects.grants.pglite.test.ts`),
- * except skills, which have no read subject yet (as LOAD_SKILL). The spaces
+ * except skills, which have no read subject yet (as LOAD_SKILL). The
+ * libraries catalog (`services/libraries/discover.ts`) ANDs the key's grant on
+ * entities and on the Personal library's documents the same way. The spaces
  * catalog reads the person's member spaces (name, purpose, kinds), which no
  * subject here names (`/workspaces` declares entity, project, proposal). A key
  * pinned to a space, project or object never passes it.
  */
-const FIND = READS("tool", "command", "playbook", "automation");
+export const FIND = READS("tool", "command", "playbook", "automation");
 
 /**
  * THE WORKERS READ (`listWorkersDoor`, Hub `GET /workers`): a playbook's
@@ -343,6 +418,63 @@ export function grantReadsInSpace(
         )
     )
   );
+}
+
+/**
+ * What an entity LIST (`GET /entities`, `GET /users/:id/entities`) asks of a
+ * fenced grant that NO scope of it can answer, or `null` when one scope
+ * might return a row. The list reads through the entity floor with the grant
+ * ANDed, so a list the grant cannot reach at all would answer `200 []`: an
+ * empty list where the truth is "not allowed" (finding 88167026: Synap AI
+ * said "zero tasks across the pod"). The door refuses it instead, naming the
+ * permission that would open it (`entity.<kind>.read`).
+ *
+ * Refuse only when certain: a scope reads the list when it reads entities of
+ * `profileSlug` (any kind when none is asked) AND its place reaches the asked
+ * space: anywhere (unbounded, or an app's pod-wide read), spaces that include
+ * it, or a project or object pin (those may hold rows in any space; the floor
+ * narrows them). Without a `workspaceId` any place reaches. A scope whose
+ * place does not parse reaches nothing.
+ */
+export function entityListOutsideGrant(
+  grant: KeyGrant,
+  query: { profileSlug?: string; workspaceId?: string | null }
+): { missing: string; workspaceId: string | null } | null {
+  const holder = holderOfGrant(grant);
+  const workspaceId = query.workspaceId ?? null;
+  const readsKind = (scope: GrantScope): boolean => {
+    const kinds = allowedQualifiers(scope, "entity", "read");
+    if (kinds === "all") return true;
+    return query.profileSlug
+      ? kinds.includes(query.profileSlug)
+      : kinds.length > 0;
+  };
+  const reachesSpace = (scope: GrantScope): boolean => {
+    if (workspaceId === null || scope.projectIds || scope.entityIds)
+      return true;
+    let place: ReturnType<typeof parsePlace>;
+    try {
+      place = parsePlace(scope, holder);
+    } catch {
+      return false; // not a place (PlaceError): it reaches no space
+    }
+    if (place.kind === "unbounded" || place.kind === "pod") return true;
+    return place.kind === "spaces" && place.ids.includes(workspaceId);
+  };
+  if (grant.scopes.some((s) => readsKind(s) && reachesSpace(s))) return null;
+  return {
+    missing: `entity.${query.profileSlug ?? "*"}.read`,
+    workspaceId,
+  };
+}
+
+/** The 403 message of a list {@link entityListOutsideGrant} refused. */
+export function entityListOutsideMessage(refusal: {
+  missing: string;
+  workspaceId: string | null;
+}): string {
+  const where = refusal.workspaceId ? ` in space ${refusal.workspaceId}` : "";
+  return `This key's grant does not let it list these records${where}: it needs '${refusal.missing}'${where ? " there" : ""}. Nothing was read: this is a refusal, not an empty list. The person can widen this access in pod admin.`;
 }
 
 /** Does one live scope grant `<subject>.read`, whatever it is pinned to? */
@@ -468,7 +600,7 @@ export function devicesReadableByGrant(
  * under `installation` like a PERSON door: the person's own rows, which no
  * space holds. MCP `synap_list_installations` is exactly this door.
  */
-const INSTALLATIONS_READ = PERSON("installation");
+export const INSTALLATIONS_READ = PERSON("installation");
 
 /**
  * May this request's key read the person's installations through the owner
@@ -522,6 +654,16 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // ANDed, the filters), with no row read — it counts only what the list door
   // above would return to this key.
   /^\/entities\/counts\/?$/,
+  // The time window (`entities.windowEntities` → `entities.window`,
+  // services/time-window/read-time-window.ts): every row it returns is an
+  // entity read through the list's floor (`entityLensWhere` /
+  // `entityReadVisibleWhere`, the grant ANDed by `userVisibleWhere`, then
+  // `projectLensWhere` and `listableEntityWhere`); a role's date is read only
+  // on a facet under `facetVisibilityConditions` with the request's
+  // `grantSpaces`. It also reads which properties declare a temporal role
+  // (schema, as the list reads a kind's slug). Pinned with a scoped grant in
+  // entities/window.pglite.test.ts.
+  /^\/entities\/window\/?$/,
   // `GET /search` (`search.search`): the same floor as the list door's `q`. Typesense ranks what the PERSON may see, then
   // for a fenced grant the page's entity hits are re-read through the entity read floor and EVERY other hit (documents,
   // views, channels, agents) is dropped (`withinGrantSearchHits`, finding cce86e6b), so a scoped key gets only entity
@@ -921,6 +1063,16 @@ export interface WorkReleaseReach {
   snapshotSpaces: "all" | readonly string[];
   /** The parts it does not reach. Empty when `full`. */
   withheld: readonly WorkReleasePart[];
+  /**
+   * Which recorded PR facts it reads:
+   *  - `"all"`: every fact of every PR its snapshots name (`full`, or a scope
+   *    reading every dev event);
+   *  - `"merge"`: only the MERGE facts (state, when, into the default branch,
+   *    live on this pod) of the PRs drawn as ROWS of the snapshots it reads
+   *    (`prs`, `mergedToday`): PRs it already sees, number, title and url;
+   *  - `"none"`: `pullRequests` is withheld.
+   */
+  factsRead: "all" | "merge" | "none";
 }
 
 /**
@@ -936,6 +1088,16 @@ function scopeReadsDevEvents(scope: GrantScope): boolean {
 }
 
 /**
+ * May this scope RECORD a `dev.*` event (`event.create`, `event.dev.create`,
+ * `*`), whatever its pins? Such a key could post a snapshot of its own naming
+ * any PR, so a snapshot it reads proves nothing about what it already sees.
+ */
+function scopeCreatesDevEvents(scope: GrantScope): boolean {
+  const families = allowedQualifiers(scope, "event", "create");
+  return families === "all" || families.includes("dev");
+}
+
+/**
  * THE release read's rule for a key (founder finding 4d14ce47, 2026-10-30).
  * A key that reads every subject unbounded keeps the whole read. Any other
  * key the fence admitted (`NARROWED("event", …)`) reads:
@@ -946,9 +1108,16 @@ function scopeReadsDevEvents(scope: GrantScope): boolean {
  *    reading `dev` events with no space pin reads every snapshot.
  *  - SESSIONS through their grant clause (`sessionReadableWhere`), when a
  *    scope reads `session`.
- *  - the recorded PR FACTS (`dev.pr_*`, `ci.finished`) only with a scope that
- *    reads every dev event (no space pin): they are recorded anywhere in the
- *    pod, so a pinned key reads each PR as its space's snapshot says.
+ *  - the recorded PR FACTS (`dev.pr_*`, `ci.finished`): they are recorded
+ *    anywhere in the pod (the producers stamp no space). A scope that reads
+ *    every dev event (no space pin) reads them all. A key pinned to spaces
+ *    reads only the MERGE facts (merged or closed, when, into the default
+ *    branch, live on this pod) of the PRs it ALREADY SEES: the rows of the
+ *    snapshots it reads, whose number, title and url it holds (founder,
+ *    option B, 2 Dec 2026). Never their checks, never a PR its snapshots do
+ *    not draw as a row (a `dependsOn` or `fixedBy` reads as the snapshot
+ *    says). Withheld from a key that may itself record dev events: a snapshot
+ *    it wrote could name any PR.
  *  - never the HOLDERS: "working now" is measured from activity anywhere in
  *    the pod (events, proposals, room turns of the session), which a narrowed
  *    key cannot all see, and a partial measure would read "quiet" while an
@@ -961,24 +1130,32 @@ export function workReleaseReach(
     !isFencedGrant(grant) ||
     grantBoundsDoor(READS(...WORK_RELEASE_SUBJECTS), grant!)
   ) {
-    return { full: true, snapshotSpaces: "all", withheld: [] };
+    return {
+      full: true,
+      snapshotSpaces: "all",
+      withheld: [],
+      factsRead: "all",
+    };
   }
   const snapshotScopes = grant!.scopes.filter(scopeReadsDevEvents);
   const snapshotSpaces = snapshotScopes.some((s) => !s.workspaceIds)
     ? "all"
     : [...new Set(snapshotScopes.flatMap((s) => [...s.workspaceIds!]))];
+  const readsSnapshots = snapshotSpaces === "all" || snapshotSpaces.length > 0;
   // DEFAULT-CLOSED: every part is classified here, and `satisfies` makes a
   // part added to `WORK_RELEASE_SOURCE_STATES` without a line below a BUILD
   // error. A part is withheld unless its predicate says the grant reads it.
   const mayRead = {
-    snapshots: () => !(snapshotSpaces !== "all" && snapshotSpaces.length === 0),
+    snapshots: () => readsSnapshots,
     sessions: () => grantReadsSubject(grant!, "session"),
     // Never for a narrowed key (see the rule above).
     holders: () => false,
-    // The recorded PR facts are `dev.*` events from anywhere in the pod: read
-    // only by a scope that reads every dev event; else the rows stay the
-    // snapshot's own.
-    pullRequests: () => snapshotSpaces === "all",
+    // Every fact with a scope reading every dev event; else the merge facts
+    // of its snapshots' rows, only when it reads a snapshot it cannot have
+    // written (see the rule above).
+    pullRequests: () =>
+      snapshotSpaces === "all" ||
+      (readsSnapshots && !grant!.scopes.some(scopeCreatesDevEvents)),
   } satisfies Record<WorkReleasePart, () => boolean>;
   // Derived from the parts themselves, so a part with no predicate at runtime
   // (a stale build) is withheld, never served.
@@ -986,12 +1163,17 @@ export function workReleaseReach(
   const withheld = (
     Object.keys(WORK_RELEASE_SOURCE_STATES) as WorkReleasePart[]
   ).filter((part) => !readable[part]?.());
-  return { full: false, snapshotSpaces, withheld };
+  const factsRead = withheld.includes("pullRequests")
+    ? "none"
+    : snapshotSpaces === "all"
+      ? "all"
+      : "merge";
+  return { full: false, snapshotSpaces, withheld, factsRead };
 }
 
 /**
  * Hub REST GET routes that are AGGREGATE reads (P2b): each DECLARES the grant
- * subjects it reads, like `GRANT_REST_POST_READS` and `MCP_READ_TOOL_DOORS`. A
+ * subjects it reads, like `GRANT_REST_POST_READS` and an MCP tool's `access`. A
  * fenced key passes when one of its scopes reads EVERY declared subject with
  * no narrowing — then the grant would remove no row the route returns. A key
  * pinned to a space / project / object, or missing one subject, is refused.
@@ -1018,6 +1200,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the gate is the verb that lets an app use it, `chat.stream` (an app that
   // may not run a turn has no use for the list), as POST /chat/stream.
   [/^\/ai-providers\/available\/?$/, NARROWED("chat", [], "stream")],
+  // GET /chat/turns/:turnId/events (the replay of an app's durable turn): the
+  // turn is found through the grant's person and refused when its workspace is
+  // beyond `chat.stream` (`findAppTurn`, rest/chat.ts), so the verb that lets an
+  // app run a turn is the verb that lets it follow one.
+  [/^\/chat\/turns\/[^/]+\/events\/?$/, NARROWED("chat", [], "stream")],
   [/^\/messaging\/accounts\/?$/, PERSON("messaging")],
   // How the person's connected tools are doing (finding 67b6c332, founder,
   // 2026-11-17: an agent could not tell whether a Google connection kept
@@ -1041,6 +1228,11 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // space holds, so it is a PERSON door: the app asks for `agent.read` and the
   // person ticks it. `agent` is the subject `agent_configs` reads under.
   [/^\/agent-users\/?$/, PERSON("agent")],
+  // The personalities Synap AI can wear on a chat turn (0471, design
+  // 880e6ec7): the pod-wide ones and the person's own (registry rule on
+  // `personalities`). The person's roster, which no space holds: a PERSON door
+  // on `agent`, the subject `personalities` reads under (grant-read.ts).
+  [/^\/personalities(?:\/[^/]+)?\/?$/, PERSON("agent")],
   // What is installed on the person's computers (installations, 0409). The
   // ROUTE bounds it (`rest/installations.ts`), as the waker poll below: a
   // key whose grant reads `installation` (`installationsReadableByGrant`,
@@ -1213,7 +1405,8 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // `readWorkRelease` (services/dev-loop/work-release.ts), narrowed by the
   // read itself (`workReleaseReach`): a key reading every subject unbounded
   // gets it whole; one pinned to spaces gets the snapshots and sessions its
-  // grant reaches and the rest said withheld. Admitted when one scope reads
+  // grant reaches, the merge facts of the PRs those snapshots list, and the
+  // rest said withheld. Admitted when one scope reads
   // some `event` family. Same as MCP `synap_get_work_release`.
   [/^\/work-release\/?$/, NARROWED("event", WORK_RELEASE_SUBJECTS)],
   // THE needs-you read (`signals.needsYou`), narrowed by the read itself
@@ -1269,6 +1462,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the path undecoded (`decodeURI` leaves `%2F`), so one segment.
   [/^\/agent-skills\/by-slug\/[^/]+\/?$/, LOAD_SKILL],
   [route("/agent-skills/:id"), LOAD_SKILL],
+  // The AI turn's skills: the rows `skill.read` reaches (EXECUTABLE_SKILLS).
+  [/^\/agent-skills\/executable\/?$/, EXECUTABLE_SKILLS],
+  [route("/agent-skills/executable/:id"), EXECUTABLE_SKILLS],
   // The pod's stored cell sources (finding 7da9c21f). `GET /cells` and
   // `GET /cells/:typeKey` read the active frame / iframe `widget_definitions`
   // of one space (person's membership checked) or pod-wide, THROUGH the
@@ -1312,6 +1508,15 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // other key (a person's, an agent's, an app's) is refused there before a
   // row is read, so no grant makes a key a computer's waker.
   [/^\/computers\/me\/wakes\/?$/, SEAMED],
+  // The installed agent templates (`rest/agent-templates.ts`): pod-wide
+  // catalog rows (no space, no grant subject) a computer reads to run the
+  // program it hosts. Its device-flow key is a scoped key (see the waker poll
+  // above), so refusing the door here would refuse every real computer. The
+  // ROUTE admits only a computer's own key or the person's (a person's key or
+  // session), holding `hub-protocol.read`; an agent's, an app's or a
+  // service's key is refused there before a row is read.
+  [/^\/agent-templates\/?$/, SEAMED],
+  [/^\/agent-templates\/.+$/, SEAMED],
   [
     /^\/errors\/[^/]+\/?$/,
     REFUSED("Pod internals: the cause of every server error on the pod."),
@@ -1405,6 +1610,11 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // The route itself checks `chat.stream` in the workspace the turn runs in
   // (`permits`, rest/chat.ts), so it is NARROWED on that gate verb, not READS.
   [/^\/chat\/stream\/?$/, NARROWED("chat", [], "stream")],
+  // POST /chat/turns and POST /chat/turns/:turnId/cancel (an app's DURABLE chat
+  // turn and its cancel). Same gate as /chat/stream: `chat.stream` in the
+  // turn's workspace (`chatStreamPermitted`, rest/chat.ts), and the person's own
+  // AI conversations only.
+  [/^\/chat\/turns(?:\/[^/]+\/cancel)?\/?$/, NARROWED("chat", [], "stream")],
   [
     /^\/knowledge\/(search|ask|answer)\/?$/,
     READS(
@@ -1508,7 +1718,10 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
     route("/skills/:id/dry-run"),
     REFUSED("Runs the skill as you: what it reads is not bounded by a grant."),
   ],
-  [/^\/diagnose\/?$/, REFUSED("Pod internals across every subject.")],
+  // Admitted for a key that reads entities; the SERVICE (`diagnoseRouter`)
+  // answers a fenced key ONE thing, the health of a space its grant names
+  // (`diagnoseFenced`), and refuses every other mode ({@link DIAGNOSE}).
+  [/^\/diagnose\/?$/, DIAGNOSE],
   // Writes no person's row and returns none: it re-reads the public official
   // catalog into the pod's mirror (`cp_catalog_cache`), the run the 10-min
   // schedule makes anyway, single-flight with a 20 s floor. Pod admins only
@@ -1533,261 +1746,10 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   [route("/channels/linkedin-reach/:id"), NARROWED("channel", [])],
 ];
 
-/**
- * Every MCP READ tool (`readOnlyHint: true`), classified. The tripwire derives
- * the live read-tool set and fails on an unclassified or stale entry.
- */
-export const MCP_READ_TOOL_DOORS: Readonly<Record<string, FencedReadDoor>> = {
-  synap_get_entities: SEAMED,
-  synap_get_document: SEAMED,
-  // A file entity's signed URL (+ a small image inline): the ONE signer of
-  // `GET /files/:id/url` (`signFileEntityUrl` → `loadSignableFileEntity`,
-  // the entity read through `scopedDb`, grant ANDed), so a key pinned to
-  // one space reads that space's files and is refused the others.
-  synap_get_file: SEAMED,
-  synap_get_relations: SEAMED,
-  synap_list_tracks: SEAMED,
-  synap_resolve_identity: SEAMED,
-  synap_get_project: SEAMED,
-  synap_list_projects: SEAMED,
-  synap_list_views: SEAMED,
-  // The surface find (`surfacesForObject`, shared with `GET /surfaces`): an
-  // aggregate over several stores, some read outside the seams (workspace
-  // settings, the renderer ladder), so it declares what it reads.
-  synap_find_surfaces: SURFACES_FIND,
-  // The surface inspect (`inspectSurface`, shared with
-  // `GET /surfaces/inspect`): the cell type and the read log are read
-  // outside the seams, so it declares what it reads.
-  synap_inspect_surface: SURFACES_INSPECT,
-  // Same door as `GET /flow` (FLOW_OF): the read narrows itself.
-  synap_get_flow: FLOW_OF,
-  // Same doors as `GET /lifecycle/home` and `/lifecycle/moving` (HOMES).
-  synap_get_home: HOMES,
-  // Same door as `GET /whiteboards/:viewId/scene` (BOARD_SCENE).
-  synap_read_board: BOARD_SCENE,
-  // Aggregate doors: the subjects they read.
-  synap_ask: READS(
-    "entity",
-    "document",
-    "relation",
-    "proposal",
-    "preference",
-    "project"
-  ),
-  synap_orient: ORIENT,
-  // Same door as `GET /find` (FIND).
-  synap_find: FIND,
-  synap_get_entity: READS("entity", "relation", "facet", "document"),
-  synap_get_graph: READS(
-    "entity",
-    "relation",
-    "link",
-    "document",
-    "session",
-    "project"
-  ),
-  synap_list_profiles: LIST_PROFILES,
-  synap_list_workspaces: READS("entity", "project"),
-  synap_get_thread_context: THREAD_CONTEXT,
-  synap_list_proposals: READS("proposal", "entity"),
-  synap_get_proposal: PROPOSAL_GET,
-  synap_list_sessions: READS("session", "project"),
-  synap_needs_you: READS(...NEEDS_YOU_SUBJECTS),
-  // The subjects of `GET /focus-sessions/graph`, read whole: the MCP door
-  // does not narrow (no pod app reads over MCP), the REST door does.
-  synap_get_work_graph: READS(...WORK_GRAPH_SUBJECTS),
-  synap_get_session: READS(
-    "session",
-    "channel",
-    "proposal",
-    "document",
-    "entity"
-  ),
-  synap_revert_session: READS("session", "proposal"),
-  synap_list_playbooks: READS("playbook"),
-  synap_match_playbooks: READS("playbook"),
-  synap_list_capabilities: READS("tool", "command", "playbook", "automation"),
-  // What is installed on the person's computers (`listInstallations`, the
-  // owner floor): the grant read of `GET /installations`.
-  synap_list_installations: INSTALLATIONS_READ,
-  synap_list_automations: LIST_AUTOMATIONS,
-  // A goal's workers (`listWorkerViews`): the goal, its playbooks, the
-  // worker rules and their automation runs, and the approvals they wait on.
-  synap_list_workers: READS("track", "playbook", "automation", "proposal"),
-  synap_list_cells: READS("widget", "view"),
-  // The old name of synap_list_cells (`tool-aliases.ts`): the same read.
-  synap_list_widgets: READS("widget", "view"),
-  synap_template_health: READS("tool", "playbook", "automation", "view"),
-  synap_governance: READS("proposal", "agent", "tool"),
-  // The roster of agents (+ their computers and dispatch tool) for hand-off.
-  synap_list_agents: READS("agent", "tool"),
-  // Same door as `GET /work-release` (GRANT_REST_GET_READS): the read
-  // narrows itself (`workReleaseReach`).
-  synap_get_work_release: NARROWED("event", WORK_RELEASE_SUBJECTS),
-  // The subjects of `GET /timeline`, read whole (the REST door narrows).
-  synap_get_timeline: READS(...TIMELINE_SUBJECTS),
-  synap_export_project_pack: READS(
-    "project",
-    "entity",
-    "document",
-    "relation",
-    "playbook",
-    "view",
-    "track"
-  ),
-  // Skills have no read subject in the read hook (system + the person's own
-  // runbooks): any key that holds a live permission may load one (LOAD_SKILL).
-  synap_load_skill: LOAD_SKILL,
-  synap_diagnose: REFUSED("Pod internals across every subject."),
-};
-
-/** How a non-read-only MCP tool is bounded for a fenced key. */
-export type McpWriteToolDoor = { readonly bound: "write" } | FencedReadDoor;
+/** How an MCP tool is bounded for a fenced key: a write, or a read door. */
+export type McpToolDoor = { readonly bound: "write" } | FencedReadDoor;
 /** A write: it reaches the governed-write gate, whose rung 0 bounds it. */
-const WRITE: McpWriteToolDoor = { bound: "write" };
-
-/**
- * Every MCP tool that is NOT read-only, classified (R1, 2 Nov 2026): a WRITE
- * (bounded by the gate) or, when it returns rows, the read door of what it
- * returns, checked like a read tool's. A tool in neither map is refused to a
- * fenced key (`mcpToolAllowed`, closed by default), and the classification
- * tripwire derives the live tool list and fails on an unclassified or stale
- * entry. That a WRITE tool reaches a gate is not checked here.
- */
-export const MCP_WRITE_TOOL_DOORS: Readonly<Record<string, McpWriteToolDoor>> =
-  {
-    synap_create_entity: WRITE,
-    synap_update_entity: WRITE,
-    synap_update_entities: WRITE,
-    synap_delete_entity: WRITE,
-    synap_create_document: WRITE,
-    synap_update_document: WRITE,
-    synap_request_upload: WRITE,
-    synap_store_file: WRITE,
-    synap_remember_fact: WRITE,
-    synap_link_entities: WRITE,
-    synap_attach_facet: WRITE,
-    synap_detach_facet: WRITE,
-    synap_update_facet: WRITE,
-    synap_define_role: WRITE,
-    synap_define_kind: WRITE,
-    synap_start_session: WRITE,
-    synap_update_session: WRITE,
-    synap_evaluate_session: WRITE,
-    synap_complete_session: WRITE,
-    synap_rerun_session: WRITE,
-    synap_continue_session: WRITE,
-    synap_start_orchestrator: WRITE,
-    // Not read-only only because an agent's read stamps the "Picked up"
-    // receipt: it RETURNS the person's answers and the session's changes. The
-    // same door as its REST twin, GET /focus-sessions/:id/answers/wait
-    // (`waitForSessionAnswers` / `waitForSessionChanges`).
-    synap_wait_for_answer: READS(
-      "session",
-      "channel",
-      "proposal",
-      "event",
-      "link"
-    ),
-    synap_relay_answer: WRITE,
-    synap_ask_person: WRITE,
-    // The dispatcher: the tools/call door unwraps it BEFORE the fence runs
-    // (`routers/mcp/index.ts`), so a fenced key is judged on the tool it
-    // names, never this name. Refused here so that if the name ever did
-    // reach the fence, it would stay closed.
-    synap_call_tool: REFUSED(
-      "A dispatcher: the fence judges the tool it names, never this name."
-    ),
-    synap_create_cell: WRITE,
-    synap_promote_cell_to_renderer: WRITE,
-    // The governed surface create / attach / detach (`surface/*` gate).
-    synap_create_surface: WRITE,
-    synap_attach_surface: WRITE,
-    // Files ONE composite proposal through the governed pending lane; it never
-    // applies anything, and reads only through the playbook get door.
-    synap_propose_app_from_playbook: WRITE,
-    synap_promote_session_to_playbook: WRITE,
-    synap_create_playbook: WRITE,
-    synap_update_playbook: WRITE,
-    synap_set_workspace_focus: WRITE,
-    synap_set_project_focus: WRITE,
-    synap_organize_library: WRITE,
-    synap_capture: WRITE,
-    synap_create_workspace: WRITE,
-    synap_declare_workspace_source: WRITE,
-    synap_create_project: WRITE,
-    synap_start_track: WRITE,
-    synap_start_stage_session: WRITE,
-    synap_advance_track: WRITE,
-    synap_set_track_status: WRITE,
-    synap_reopen_track: WRITE,
-    synap_convert_to_goal: WRITE,
-    synap_enable_worker: WRITE,
-    synap_pause_worker: WRITE,
-    synap_run_worker: WRITE,
-    synap_set_track_participant: WRITE,
-    synap_set_track_params: WRITE,
-    synap_update_track: WRITE,
-    synap_add_track_stage: WRITE,
-    synap_update_project: WRITE,
-    synap_project_use_workspace: WRITE,
-    // Reads the person's membership of the space and whether the key's grant
-    // reaches it; files nothing, returns the answer, never rows.
-    synap_request_workspace_access: WRITE,
-    synap_file_into_project: WRITE,
-    synap_archive_workspace: WRITE,
-    synap_retire_workspace: WRITE,
-    synap_update_workspace: WRITE,
-    // Files the package update through the template-apply gate (rung 0 reads
-    // the key's grant there); before it reads only the package's standing
-    // (slug, versions, spaces), as Hub GET /package-updates does.
-    synap_apply_package_update: WRITE,
-    synap_update_space_brief: WRITE,
-    synap_move_entities: WRITE,
-    synap_retire_field: WRITE,
-    synap_grant_profile_access: WRITE,
-    synap_change_kind_scope: WRITE,
-    // Always files a profile/declare_lifecycle proposal and returns its receipt,
-    // never rows (backend#689).
-    synap_declare_lifecycle: WRITE,
-    // Always files a property_def/change_lifecycle_options proposal (or
-    // refuses), never rows; authority on the loaded def at filing and approval.
-    synap_change_lifecycle_options: WRITE,
-    synap_create_view: WRITE,
-    synap_update_view_content: WRITE,
-    // The board write (`placeOnBoard`): through the gate on the board's own
-    // room floor; it returns ids only. Same as Hub POST
-    // /whiteboards/:viewId/placements (GATED_ELSEWHERE in the tripwire).
-    synap_place_on_board: WRITE,
-    // Hub `views.updateView`: the view.update gate on the loaded view's space.
-    synap_update_view: WRITE,
-    // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
-    synap_set_start_page: WRITE,
-    // Get-OR-create: it RETURNS a channel row, the person's personal channel
-    // (tRPC `channels.ensurePersonal`, owner-wide) or one bound to an object
-    // (`channels.resolveOrCreateChannel`). The door of what it reads.
-    synap_get_channel: GET_CHANNEL,
-    synap_post_message: WRITE,
-    synap_revise_proposal: WRITE,
-    synap_reject_proposal: WRITE,
-    synap_request_deploy_approval: WRITE,
-    synap_run_capability: WRITE,
-    // Files the person's `installation/request` proposal (an agent always
-    // proposes, `proposeBeyondGrant`), or a `capability.install` for the pod.
-    synap_request_installation: WRITE,
-    // Access P3: files or merges ONE request to widen the CALLER'S OWN key
-    // (never another key, never a grant write): a narrow key must reach it,
-    // since a refused key is exactly who asks. The person allows it.
-    synap_request_access: WRITE,
-    synap_create_verb: WRITE,
-    synap_trigger_automation: WRITE,
-    synap_create_automation: WRITE,
-    synap_create_rule: WRITE,
-    synap_update_rule: WRITE,
-    synap_run_playbook: WRITE,
-    synap_create_skill: WRITE,
-    synap_update_skill: WRITE,
-  };
+export const WRITE: McpToolDoor = { bound: "write" };
 
 /** tRPC QUERIES (by procedure path) that read only through a seam. */
 export const GRANT_SAFE_TRPC_QUERIES: ReadonlySet<string> = new Set([
@@ -1844,12 +1806,12 @@ function readDoorMissing(
  */
 export function mcpToolRefusal(
   toolName: string,
-  readOnly: boolean | undefined,
+  door: McpToolDoor | undefined,
   grant: KeyGrant,
   filedRequestId?: string | null,
   reviewUrl?: string | null
 ): string {
-  const missing = mcpToolMissingPermissions(toolName, readOnly, grant);
+  const missing = mcpToolMissingPermissions(door, grant);
   if (!missing) return GRANT_DOOR_UNSUPPORTED;
   const them = missing.length > 1 ? "them" : "it";
   const needs = `This key's grant does not let it call ${toolName}: it needs ${missing.map((p) => `'${p}'`).join(" and ")}.`;
@@ -1865,14 +1827,11 @@ export function mcpToolRefusal(
  * refusal names and what the pod records as the refusal (Access P3).
  */
 export function mcpToolMissingPermissions(
-  toolName: string,
-  readOnly: boolean | undefined,
+  door: McpToolDoor | undefined,
   grant: KeyGrant
 ): string[] | null {
   const missing =
-    readOnly === true
-      ? readDoorMissing(MCP_READ_TOOL_DOORS[toolName], grant)
-      : null;
+    door && door.bound !== "write" ? readDoorMissing(door, grant) : null;
   return missing && missing.length > 0 ? missing : null;
 }
 
@@ -2043,6 +2002,166 @@ export function restDoorAllowed(
 }
 
 /**
+ * What a BOUNDED IS delegation reads beyond its grant's subjects. Only the
+ * delegation door calls this (`authenticateIsDelegation`: the pod signed the
+ * token for one AI service and one turn, keyType `is_internal`); an API key,
+ * an app's token or any other scoped key never reaches it and stays on
+ * `restDoorAllowed` alone. A delegation is bounded when the person set what
+ * their Synap AI may read (a ceiling) or an app's grant rides the turn: those
+ * grants name what the AI may read OF THE POD (`entity.*.read`, …), never the
+ * conversation it answers in nor the AI service's own configuration, so the
+ * fence refused the founder's turn all of them (403, 1 Dec 2026). Each read
+ * below exposes nothing the turn does not already hold:
+ *
+ *  - `GET /threads/:id/context` when `:id` is the channel the pod signed the
+ *    turn for (`channel_id`, `mintIsDelegationToken` in
+ *    `stream-chat-request.ts`): the conversation itself. Any other thread
+ *    stays on THREAD_CONTEXT. The route reads everything else it returns
+ *    through the grant (`context.getThreadContext`: recent entities through
+ *    the entity floor, linked entities and documents through `scopedDb`,
+ *    under `runWithGrant`).
+ *  - `GET /ai-providers/credentials`: the model keys the AI service runs the
+ *    turn with (the operator's own key first, BYOI, then the space's, then
+ *    the pod's). Plaintext is already gated on keyType `is_internal`
+ *    (`PLAINTEXT_KEY_TYPES`, `rest/ai-providers.ts`), which only the AI
+ *    service holds, and that same service holds the pod's unbounded stored
+ *    key: no reader gains a secret it could not already read.
+ *  - `GET /briefs`: the advisory text that teaches the AI the tools it was
+ *    offered (`composeCapabilityBrief`). With `?workspaceId=` it carries
+ *    that space's governance posture, which is space data: admitted only for
+ *    a space the grant reaches (`grantReachesSpace`); another space is
+ *    refused, naming it, never answered with its posture. The route also
+ *    requires the operator to be a member of the space.
+ *  - `GET /discover`: the kinds catalog (schemas and the relation
+ *    vocabulary), admitted when the grant reads every kind unbounded
+ *    (`READS("entity")`), because the summary tier counts each kind's
+ *    records over the person's floor: with every kind readable those counts
+ *    are within the grant; a grant pinned to a space or limited to some kinds
+ *    stays refused (`READS("entity", "relation_def")` below).
+ *  - `GET /sessions/active` and `GET /compacted-states/latest` when their
+ *    `?channelId=` is the turn's channel: the conversation's own memory (the
+ *    AI service's session rows and their compacted summaries, keyed by that
+ *    channel only). Both routes floor the channel by the person's channel
+ *    visibility, which admits the turn's channel beside the grant
+ *    (`grantReadPredicate`). Any other channel stays refused.
+ *
+ * The skill catalog (`GET /agent-skills`, LOAD_SKILL) needs nothing here: it
+ * declares no subject, so any live grant already passes it. GET only.
+ */
+const TURN_THREAD_CONTEXT = new RegExp(`^/threads/(${ID})/context/?$`);
+const BRIEFS = /^\/briefs\/?$/;
+const IS_RUNTIME_READS: readonly RegExp[] = [
+  /^\/ai-providers\/credentials\/?$/,
+  BRIEFS,
+];
+/** The conversation's own memory, asked by `?channelId=`. */
+const TURN_CHANNEL_MEMORY: readonly RegExp[] = [
+  /^\/sessions\/active\/?$/,
+  /^\/compacted-states\/latest\/?$/,
+];
+export function isDelegationDoorAllowed(
+  method: string,
+  path: string,
+  turnChannelId: string | null | undefined,
+  grant: KeyGrant,
+  workspaceId?: string | null,
+  askedChannelId?: string | null
+): boolean {
+  const m = method.toUpperCase();
+  if (m !== "GET" && m !== "HEAD") return false;
+  if (IS_RUNTIME_READS.some((r) => r.test(path)))
+    return (
+      !BRIEFS.test(path) ||
+      !workspaceId ||
+      grantReachesSpace(grant, workspaceId)
+    );
+  if (/^\/discover\/?$/.test(path))
+    return grantBoundsDoor(READS("entity"), grant);
+  const isTurnChannel = (id: string | null | undefined) =>
+    Boolean(id) &&
+    Boolean(turnChannelId) &&
+    id!.toLowerCase() === turnChannelId!.toLowerCase();
+  if (TURN_CHANNEL_MEMORY.some((r) => r.test(path)))
+    return isTurnChannel(askedChannelId);
+  const match = TURN_THREAD_CONTEXT.exec(path);
+  return match !== null && isTurnChannel(match[1]);
+}
+
+/**
+ * Does one live scope of the grant reach space `workspaceId`: anywhere
+ * (unbounded, or an app's pod-wide read) or spaces that include it? A scope
+ * pinned to projects or objects, one with no permission, or one whose place
+ * does not parse reaches no space (fail closed), as `grantReadsInSpace`.
+ */
+function grantReachesSpace(grant: KeyGrant, workspaceId: string): boolean {
+  const holder = holderOfGrant(grant);
+  return grant.scopes.some((scope) => {
+    if (scope.permissions.length === 0) return false;
+    if (scope.projectIds || scope.entityIds) return false;
+    let place: ReturnType<typeof parsePlace>;
+    try {
+      place = parsePlace(scope, holder);
+    } catch {
+      return false; // not a place (PlaceError): it reaches no space
+    }
+    if (place.kind === "unbounded" || place.kind === "pod") return true;
+    return place.kind === "spaces" && place.ids.includes(workspaceId);
+  });
+}
+
+/**
+ * What a bounded IS delegation is told when the fence refuses it: tool briefs
+ * for a space its grant does not reach name that space; anything else is
+ * {@link restDoorRefusal}.
+ */
+export function isDelegationDoorRefusal(
+  method: string,
+  path: string,
+  grant: KeyGrant,
+  workspaceId?: string | null
+): { error: string; missing?: string[] } {
+  if (
+    BRIEFS.test(path) &&
+    workspaceId &&
+    !grantReachesSpace(grant, workspaceId)
+  )
+    return {
+      error: `This turn's grant does not reach space ${workspaceId}: the tool briefs carry that space's governance, so they are not read there. Nothing was read: this is a refusal, not an empty answer. The person can widen what their AI may reach in pod admin.`,
+    };
+  return restDoorRefusal(method, path, grant);
+}
+
+/**
+ * What a fenced key is told when `restDoorAllowed` refuses it. A classified
+ * read door that the grant does not reach names the permissions that would
+ * open it ("it needs 'project.read'"), as the MCP refusal does
+ * (`mcpToolRefusal`): "does not support scoped keys yet" sent the agent and
+ * the person looking for a missing feature when the fix was one permission
+ * (knowledge 10bc6340). Any other refusal (an unclassified door, a pinned
+ * key on an aggregate door) keeps {@link GRANT_DOOR_UNSUPPORTED}.
+ */
+export function restDoorRefusal(
+  method: string,
+  path: string,
+  grant: KeyGrant
+): { error: string; missing?: string[] } {
+  const m = method.toUpperCase();
+  const door =
+    m === "GET" || m === "HEAD"
+      ? GRANT_REST_GET_READS.find(([r]) => r.test(path))?.[1]
+      : m === "POST"
+        ? GRANT_REST_POST_READS.find(([r]) => r.test(path))?.[1]
+        : undefined;
+  const missing = readDoorMissing(door, grant);
+  if (!missing || missing.length === 0)
+    return { error: GRANT_DOOR_UNSUPPORTED };
+  return {
+    error: `This key's grant does not let it read this: it needs ${missing.map((p) => `'${p}'`).join(" and ")}. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.`,
+    missing,
+  };
+}
+
+/**
  * The unclassified write baseline (`grant-door-write-baseline.ts`) as
  * matchers: `METHOD /path/:param` → the method and a regex of the path
  * relative to /api/hub, each `:param` standing for one segment. The
@@ -2081,20 +2200,15 @@ export const APP_PERSON_WRITE_UNSUPPORTED =
   "This door does not take an app's sign-in yet: it does not check what you allowed this app to do. Nothing was changed. Do this in your pod, or through a door the app's access covers.";
 
 /**
- * MCP: may a scoped key call this listed tool? A read tool through its door
- * (`MCP_READ_TOOL_DOORS`); any other tool as `MCP_WRITE_TOOL_DOORS` classifies
- * it: a write passes to the gate, a row-returning one through its door, and an
- * unclassified one is refused (closed by default). A name no tool carries is
- * never asked: the caller lets MCP answer it.
+ * MCP: may a scoped key call a tool whose definition declares `door` (its
+ * `access`)? A write passes to the gate; a read door bounds it; no door is
+ * refused (closed by default). A name no tool carries is never asked: the
+ * caller lets MCP answer it.
  */
 export function mcpToolAllowed(
-  toolName: string,
-  readOnly: boolean | undefined,
+  door: McpToolDoor | undefined,
   grant: KeyGrant
 ): boolean {
-  if (readOnly === true)
-    return grantBoundsDoor(MCP_READ_TOOL_DOORS[toolName], grant);
-  const door = MCP_WRITE_TOOL_DOORS[toolName];
   if (!door) return false;
   return door.bound === "write" || grantBoundsDoor(door, grant);
 }

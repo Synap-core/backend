@@ -242,8 +242,17 @@ const LEAF_OUTSIDE_FILES: Readonly<Record<string, string>> = {
   // define-time check reads instead of its own regexes (cell-source-checks).
   "../cell-bridge/network-loads.js": "../cell-bridge/network-loads.ts",
   "../cell-bridge/external-origins.js": "../cell-bridge/external-origins.ts",
+  // The token names a frame receives, which the cell define-time check reads
+  // to warn on a name no host declares (cell-source-checks, unknown_token).
+  "../cell-bridge/frame-token-names.js": "../cell-bridge/frame-token-names.ts",
   // The frame's size cap, which the renderer-bundle check applies to cells.
   "../cell-bridge/frame-size.js": "../cell-bridge/frame-size.ts",
+  // The live room's op name, which a bundle cell declaring it must pair with
+  // its editor schema (renderer-bundle check).
+  "../cell-bridge/live-room.js": "../cell-bridge/live-room.ts",
+  // The inputs a cell may declare and their one parser (frame contract v9),
+  // which the renderer-bundle check applies to a cell's `inputs`.
+  "../cell-bridge/proposed-input.js": "../cell-bridge/proposed-input.ts",
 };
 const IMPORT_FROM = /^\s*(?:import|export)[^;]*?from\s+"([^"]+)"/gm;
 

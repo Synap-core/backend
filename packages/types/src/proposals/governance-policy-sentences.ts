@@ -50,10 +50,16 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   HUMAN_ONLY_STATUS: "Only you can move this into that status.",
   LIFECYCLE_TERMINAL:
     "An agent wants to close this (done or lost), so it waits for you unless you have said otherwise.",
+  BORN_FINAL:
+    "An agent wants to add this already in a final status, such as done or accepted, so it waits for you unless you have said otherwise.",
   LIFECYCLE_REOPEN:
     "Starting this work would reopen something already done or lost, so you confirm it first.",
   AGENT_STRUCTURE_WRITE:
     "An agent wants to create or switch on a workspace, cell, playbook or automation, which changes what your pod does, so you approve it, and no rule can skip that.",
+  AGENT_SET_OFF_AUTOMATION:
+    "An AI's change set off one of your automations, so what the automation does next waits for you, and no rule can skip that.",
+  WITHDRAWS_PERSONS_ASK:
+    "An agent wants to withdraw a step that is waiting on you, so you decide.",
 } as const;
 
 /** A governance reason code: a key of {@link GOVERNANCE_POLICY_SENTENCES}. */
@@ -101,8 +107,19 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   AGENT_SCHEMA_DEFINITION: "New kind",
   HUMAN_ONLY_STATUS: "Only you can move it",
   LIFECYCLE_TERMINAL: "Closes it",
+  // Created (or a role attached) already done/lost/accepted: it closes
+  // nothing, so "Closes it" was false (finding 6dada149). Any kind whose
+  // born status is final, not only a decision, hence not "Already decided".
+  BORN_FINAL: "Starts as final",
   LIFECYCLE_REOPEN: "Reopens it",
   AGENT_STRUCTURE_WRITE: "Changes what your pod does",
+  // Your automation's write, run because an AI's change fired its trigger (the
+  // confused-deputy guard). It changes nothing about the record's kind, which
+  // is what the fallback "Changes its kind" said (finding 1ea9774b).
+  AGENT_SET_OFF_AUTOMATION: "Set off by an AI",
+  // An agent withdrawing a slot that waits on the person. It changes nothing
+  // about the record's kind, which the fallback said.
+  WITHDRAWS_PERSONS_ASK: "Withdraws your step",
 };
 
 /**

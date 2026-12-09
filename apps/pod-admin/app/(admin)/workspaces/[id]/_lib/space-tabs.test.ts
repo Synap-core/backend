@@ -1,0 +1,163 @@
+/**
+ * The space page opens on its Home (wave eb60e1fd lane H: what is bound, else
+ * the invitation to make one): the first tab is the default `UrlTabs` lands
+ * on. Its Map tab left (decision 573c6a88: the space's Data and Engine are
+ * its maps, and an old map link lands there); every other tab stays. The
+ * page builds its tabs in this order, reads at the project page's width on
+ * its Home, tells a missing space from a failed read, and says every word
+ * through its catalog.
+ */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { catalogProblems, createT } from "@synap-core/types/i18n";
+import { SPACE_MAP_CATALOGS } from "../../../../_lib/space-map/copy";
+import {
+  SPACE_TABS,
+  spacePageWidth,
+  spaceReadMissing,
+  spaceTabHref,
+  spaceTabShown,
+} from "./space-tabs";
+
+const source = (path: string) =>
+  readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+
+describe("the space page's tabs", () => {
+  it("open on the Home, keep every tab but the Map", () => {
+    expect(SPACE_TABS[0]).toBe("home");
+    expect([...SPACE_TABS].sort()).toEqual([
+      "api-keys",
+      "connections",
+      "governance",
+      "home",
+      "members",
+      "overview",
+    ]);
+  });
+
+  it("are the order the page draws; an old map link goes to the space's section", () => {
+    const page = readFileSync(
+      fileURLToPath(new URL("../page.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(page).toContain("tabs={SPACE_TABS.map((key) => tabsByKey[key])}");
+    expect(page).not.toContain("<SpaceMap");
+    expect(page).toMatch(/mapLinkDestination\(\s*\{ kind: "workspace", id \}/);
+    expect(page).toContain("router.replace(mapLink)");
+    // The Home is mounted on the page's scope, with the picker as its door
+    // (an undrawable Home's "Choose another Home"; lane H3).
+    expect(page).toMatch(
+      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
+    );
+  });
+
+  it("never prints the space's raw id under its title (finding d63cb782)", () => {
+    const page = source("../page.tsx");
+    expect(page).not.toMatch(/font-mono[^>]*>\s*\{ws\.id\}/);
+  });
+});
+
+describe("the space page's width follows the tab shown", () => {
+  it("the Home (no ?tab=, or a tab no one has, the old map's too) reads wide", () => {
+    expect(spaceTabShown(null)).toBe("home");
+    expect(spaceTabShown("nope")).toBe("home");
+    expect(spaceTabShown("map")).toBe("home");
+    expect(spacePageWidth(null)).toBe("wide");
+    expect(spacePageWidth("")).toBe("wide");
+    expect(spacePageWidth("nope")).toBe("wide");
+  });
+
+  it("every other tab keeps the console's column", () => {
+    for (const tab of SPACE_TABS.filter((key) => key !== "home")) {
+      expect(spaceTabShown(tab)).toBe(tab);
+      expect(spacePageWidth(tab)).toBe("console");
+    }
+  });
+
+  it("the page's shell takes that width", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain('spacePageWidth(searchParams.get("tab"))');
+    expect(page).toContain("<PageShell width={width}>");
+  });
+});
+
+describe("a link to one tab of a space", () => {
+  it("names the tab, the first one by omitting ?tab=", () => {
+    expect(spaceTabHref("w1", "members")).toBe("/workspaces/w1?tab=members");
+    expect(spaceTabHref("w1", "home")).toBe("/workspaces/w1");
+  });
+
+  it("“Members, keys & governance” on the Spaces page opens Members, not the map", () => {
+    const list = source("../../page.tsx");
+    expect(list).toContain('router.push(spaceTabHref(ws.id, "members"))');
+    // The button's own push, right before its words (a row still opens the
+    // space on its map: that push stays).
+    const button = list.slice(
+      0,
+      list.indexOf("Members, keys &amp; governance")
+    );
+    expect(button.slice(button.lastIndexOf("onPress="))).toContain(
+      'spaceTabHref(ws.id, "members")'
+    );
+  });
+});
+
+describe("a space read that brought no space", () => {
+  it("is not found when it answered NOT_FOUND or nothing: no Retry", () => {
+    expect(spaceReadMissing(null)).toBe(true);
+    expect(spaceReadMissing(undefined)).toBe(true);
+    expect(spaceReadMissing({ data: { code: "NOT_FOUND" } })).toBe(true);
+  });
+
+  it("failed on any other error: Retry, never “not found”", () => {
+    for (const code of ["INTERNAL_SERVER_ERROR", "FORBIDDEN", "TIMEOUT"]) {
+      expect(spaceReadMissing({ data: { code } })).toBe(false);
+    }
+    // A network failure carries no tRPC code at all.
+    expect(spaceReadMissing({ data: null })).toBe(false);
+  });
+
+  it("the page offers Retry only on a failure, and says it in its words", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain("spaceReadMissing(wsQuery.error)");
+    expect(page).toContain(
+      "onRetry={missing ? undefined : () => void wsQuery.refetch()}"
+    );
+    expect(page).not.toContain("Space not found.");
+    expect(page).not.toContain("Couldn't load this space");
+  });
+});
+
+describe("the space page says every word through its catalog", () => {
+  it("translates every English key, with the same arguments", () => {
+    expect(catalogProblems(SPACE_MAP_CATALOGS)).toEqual([]);
+    const fr = createT("fr", SPACE_MAP_CATALOGS);
+    expect(fr("map.tab")).toBe("Carte");
+    expect(fr("space.tab.members")).toBe("Membres");
+  });
+
+  it("no English label is written in the page", () => {
+    const page = source("../page.tsx");
+    for (const word of [
+      'label: "',
+      'label="',
+      'ariaLabel="',
+      "navLabel(",
+      "updated {",
+    ]) {
+      expect(page).not.toContain(word);
+    }
+    for (const key of [
+      "space.tab.overview",
+      "space.tab.members",
+      "space.tab.apiKeys",
+      "space.tab.connections",
+      "space.tab.governance",
+      "space.back",
+      "space.tabs.label",
+    ]) {
+      expect(page).toContain(`t("${key}")`);
+    }
+  });
+});

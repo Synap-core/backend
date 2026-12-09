@@ -100,6 +100,8 @@ export const GOVERNANCE_RUNGS = [
   "admin-actions",
   "force-propose",
   "project-filing",
+  "agent-set-off-automation",
+  "withdraws-persons-ask",
   "criteria-change",
   "possible-duplicate",
   "pod-admin-schema-change",
@@ -117,6 +119,7 @@ export const GOVERNANCE_RUNGS = [
   "arbitrary-execution",
   "human-only-status",
   "lifecycle-terminal",
+  "born-final",
   "lifecycle-reopen",
   "host-asks-first",
 ] as const;
@@ -135,6 +138,7 @@ export const RULE_WIDENABLE_RUNGS = [
   "default",
   "writes-require-proposal",
   "lifecycle-terminal",
+  "born-final",
 ] as const satisfies ReadonlyArray<GovernanceRung>;
 
 /**

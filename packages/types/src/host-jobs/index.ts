@@ -20,8 +20,10 @@
  *
  * ONE wire for both installation kinds (installer reconciliation f75fbb48
  * §3.2): a `service` reports its services' health, a `tool` its verify result
- * and the version, OS and arch it observed. The pod derives health and drift
- * from them; the runner never says "healthy" or "drifted".
+ * and the version, OS and arch it observed, and the state the tool reports
+ * about itself (`toolState`, decision 8023c577: "stopped: only 2.8 GB free").
+ * The pod derives health and drift from them; the runner never says
+ * "healthy" or "drifted".
  *
  * Logs never leave the computer unasked: the heartbeat answers
  * `logsRequested`, and the runner sends the masked log in its next report.
@@ -46,6 +48,20 @@ export const HOST_LOG_CAP = 64 * 1024;
 
 /** A body is refused past this size (413). */
 export const HOST_BODY_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * The longest a lease may wait for a job (seconds): an empty lease asked with
+ * `waitSeconds` is held open until a job for this computer is queued, or this
+ * long (Libraries P3: a read recipe's run starts in about a second instead of
+ * at the runner's next idle pass). Under the runner's 30 s request timeout.
+ */
+export const HOST_LEASE_WAIT_MAX_SECONDS = 25;
+
+/**
+ * A READ recipe's answer: what its last step printed, in UTF-8 bytes, carried
+ * as the finish's `output.stdout` (`truncated: true` when the runner cut it).
+ */
+export const HOST_VERB_STDOUT_CAP = 64 * 1024;
 
 const LeaseId = z.string().uuid();
 const LogEnd = z.string().max(4 * HOST_LOG_CAP);
@@ -81,6 +97,16 @@ export const HostJobLeaseBodySchema = z
      * and never fails the lease.
      */
     manifest: z.unknown().optional(),
+    /**
+     * Hold an empty lease open up to this many seconds for a job to arrive (a
+     * long poll). Absent or 0: answer at once, as before.
+     */
+    waitSeconds: z
+      .number()
+      .int()
+      .min(0)
+      .max(HOST_LEASE_WAIT_MAX_SECONDS)
+      .optional(),
   })
   .passthrough();
 
@@ -123,12 +149,45 @@ export const HostVerifySchema = z.object({
 });
 export type HostVerify = z.output<typeof HostVerifySchema>;
 
+/**
+ * What a running tool says about ITSELF (decision 8023c577), read by the
+ * runner from the file the tool keeps, `{tools}/<capability>/state.json`,
+ * and sent with a report or a lifecycle finish:
+ *
+ *   running   it is doing its job
+ *   paused    the person paused it: nothing is wrong
+ *   stopped   it stopped itself and needs the person (`reason` says why, in
+ *             words a person reads: "only 2.8 GB free", "no destination")
+ *
+ * The pod keeps it on `installations.health.tool`; an installed tool whose
+ * last state is `stopped` reads `degraded`, with its reason. A lifecycle
+ * finish (install, update, remove) that carries no tool state clears it (the
+ * tool was replaced or removed), and a state older than the tool's check
+ * window (`verify.reverifyEvery`, default 7 days) is not read: the verdict
+ * falls back to what the checks say.
+ */
+export const TOOL_STATES = ["running", "paused", "stopped"] as const;
+export type ToolState = (typeof TOOL_STATES)[number];
+export const TOOL_STATE_REASON_MAX = 300;
+
+export const HostToolStateSchema = z
+  .object({
+    state: z.enum(TOOL_STATES),
+    reason: z.string().trim().min(1).max(TOOL_STATE_REASON_MAX).optional(),
+    /** When the tool entered this state, as it says: an ISO 8601 date-time. */
+    since: z.string().max(64).datetime({ offset: true }).optional(),
+  })
+  .strict();
+export type HostToolState = z.output<typeof HostToolStateSchema>;
+
 /** What the runner observed on the computer (a tool; a service may send it). */
 const ObservedFields = {
   observedVersion: z.string().max(128).nullable().optional(),
   os: z.string().min(1).max(32).optional(),
   arch: z.string().min(1).max(32).optional(),
   verify: HostVerifySchema.optional(),
+  /** The tool's own state (`TOOL_STATES`), when it keeps one. */
+  toolState: HostToolStateSchema.optional(),
 };
 
 /** One service's health as the runner checked it (127.0.0.1 only). */
@@ -177,9 +236,13 @@ export const HostJobReportBodySchema = z
   })
   .refine(
     (b) =>
-      b.health !== undefined || b.log !== undefined || b.verify !== undefined,
+      b.health !== undefined ||
+      b.log !== undefined ||
+      b.verify !== undefined ||
+      b.toolState !== undefined,
     {
-      message: "a report carries health, a verify result, a log, or several",
+      message:
+        "a report carries health, a verify result, a tool state, a log, or several",
       path: ["health"],
     }
   );
@@ -232,7 +295,11 @@ export const HostJobFinishBodySchema = z
       .max(100)
       .optional(),
     log: HostLogSchema.optional(),
-    /** A provider op's contract output (url, state, handle, …). */
+    /**
+     * A provider op's contract output (url, state, handle, …), or a READ
+     * recipe's answer (kind `verb`): `{ stdout, truncated? }`, its last
+     * step's stdout, at most {@link HOST_VERB_STDOUT_CAP} bytes.
+     */
     output: z.record(z.string(), z.unknown()).optional(),
     /** What the runner removed on a failure path. */
     cleanedUp: z.array(z.string().max(300)).max(100).optional(),
@@ -281,6 +348,27 @@ export interface LeasedHostJob {
     manifest: Record<string, unknown>;
     /** Service id → image digest. */
     digests: Record<string, string>;
+    /**
+     * The installation's settings AS APPROVED (`installations.settings`), read
+     * at the lease with the manifest they were checked against, so the two
+     * always match. `{}` when it declares none. The runner writes
+     * `{ version: settingsVersion, values: settings }` to
+     * `{tools}/<capability>/settings.json` on install, update and verify, and
+     * fills `{setting:<key>}` from them.
+     */
+    settings: Record<string, unknown>;
+    /** `manifest.settings.version` (1 when unstated); null when it declares no settings. */
+    settingsVersion: number | null;
+    /**
+     * Each `location` setting with a value, as the pod resolved it at THIS
+     * lease (wave d7da2a59): the storage computer's name, the folder, and
+     * the library kept there (`libraryId`, null while it does not exist).
+     * The runner writes it beside the settings, so the tool sends what it
+     * makes to `library.add` with that library and a pod file
+     * (`source: { fileId, temporary: true }`), never to the other computer.
+     * Absent when the installation names no location.
+     */
+    locations?: Record<string, LeasedLocation>;
   };
   bindingId: string | null;
   skillId: string | null;
@@ -295,6 +383,16 @@ export interface LeasedHostJob {
    * folder; `parameters` keeps the file entity ids.
    */
   inputs?: Record<string, HostJobInputFile[]>;
+}
+
+/** A location setting as a lease hands it to the runner. */
+export interface LeasedLocation {
+  computerId: string;
+  computerName: string | null;
+  path: string;
+  /** `<computerName>:<path>`, the library's location; null when the computer is gone. */
+  location: string | null;
+  libraryId: string | null;
 }
 
 /** One input file of a hosted verb, as the lease hands it to the runner. */

@@ -67,7 +67,11 @@ describe("proposalCannotApply", () => {
         proposalType: "create",
         data: { data: { name: "x" } },
       })
-    ).toEqual({ reasonCode: "INVALID_PLAYBOOK", message: "stages: bad" });
+    ).toEqual({
+      reasonCode: "INVALID_PLAYBOOK",
+      message: "stages: bad",
+      errorClass: "validation",
+    });
   });
 
   it("a read that FAILS files as before: never refused on a fact not read", async () => {
@@ -100,12 +104,12 @@ describe("proposalCannotApply", () => {
     expect(
       await proposalCannotApply({
         ...base,
-        targetType: "entity",
+        targetType: "document",
         proposalType: "create",
         data: { data: { title: "x" } },
       })
     ).toBeNull();
-    expect(isCheckedProposalKind("entity", "create")).toBe(false);
+    expect(isCheckedProposalKind("document", "create")).toBe(false);
   });
 
   it("is keyed like the approve executors: exact key, then the bare type", () => {
@@ -126,6 +130,7 @@ describe("the refusal a filing throws", () => {
     expect(filingRefusalOf(err)).toEqual({
       reasonCode: "UNKNOWN_RECIPE",
       message: "no such recipe",
+      errorClass: "validation",
     });
     expect(
       filingRefusalOf(new TRPCError({ code: "BAD_REQUEST", message: "x" }))

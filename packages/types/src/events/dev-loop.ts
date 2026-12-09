@@ -486,6 +486,14 @@ export const repoSnapshotEventSchema = z
         label: z.string().min(1).max(200),
         /** Merges on main that the live build does not contain. */
         behindBy: z.number().int().min(0).nullable().optional(),
+        /**
+         * The commits on main the live build does NOT contain, from the same
+         * compare `behindBy` is read from, only when that list is COMPLETE
+         * (absent when it was cut short, or the producer is older). A merged
+         * PR whose merge commit is listed is not live yet; one merged before
+         * `observedAt` and not listed is (`events/pr-state.ts` `liveOnPod`).
+         */
+        notLive: z.array(shaSchema).max(SNAPSHOT_LIST_MAX).optional(),
       })
       .nullable()
       .optional(),

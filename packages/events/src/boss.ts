@@ -56,8 +56,12 @@ function createBoss(): PgBoss {
     // code could pass options; an invalid role throws, as the boot does.
     ...pgBossProcessOptions(parseProcessRole()),
     schema: "pgboss",
-    // Monitoring interval for job polling (2 seconds for responsiveness)
-    monitorStateIntervalSeconds: 30,
+    // No state monitor (finding 95a2b0fb): `monitorStateIntervalSeconds` only
+    // makes pg-boss run `SELECT … FROM pgboss.job GROUP BY rollup(name),
+    // rollup(state)` (a scan of every job row, 246 ms on the live pod, 13k
+    // times since 27 Nov) to emit a `monitor-states` event nothing here
+    // listens to. Left unset, pg-boss starts no monitor (src/index.js).
+    // Polling is per worker: packages/jobs/src/workers/work-policy.ts.
     // Archive completed jobs after 7 days
     archiveCompletedAfterSeconds: 7 * 24 * 60 * 60,
     // Delete archived jobs after 7 days (decision ce5fb987, 2026-11-27): at

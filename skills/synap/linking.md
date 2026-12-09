@@ -15,7 +15,7 @@ Known system-profile auto-syncs:
 | contact | `companyId` | company        | `works_at`           |
 | deal    | `contactId` | contact        | `deal_for`           |
 
-Custom profiles: an `entity_id` property does NOT create an edge on its own. Auto-sync writes a relation only when the property def is mapped to a relation def (its `relationDefId`), and the edge then takes THAT def's slug. An unmapped `entity_id` property stores the id and creates no relation at all — there is no default or fallback type. When you need the edge, create it explicitly (Way 2) with an existing relation-def slug; `synap_list_profiles` returns them under `relationTypes`.
+Custom profiles: an `entity_id` property does NOT create an edge on its own. Auto-sync writes a relation only when the property def is mapped to a relation def (its `relationDefId`), and the edge then takes THAT def's slug. In a space `definition` or template, declare the mapping with `relation: <relation-def slug>` on the property (`workspace-design`). An unmapped `entity_id` property stores the id and creates no relation at all — there is no default or fallback type. When you need the edge, create it explicitly (Way 2) with an existing relation-def slug; `synap_list_profiles` returns them under `relationTypes`.
 
 **Do not trust this table to stay current.** Always verify with `GET /api/hub/profiles` — the returned profile includes `properties[].valueType` and `properties[].targetProfileSlug`. Any property with `valueType: "entity_id"` is an auto-sync candidate.
 
@@ -85,6 +85,7 @@ A relation's `type` must be the slug of a relation definition the pod has. `syna
 | `works_at` · `works_on` · `affiliated_with` | source → target | A person and an organization / a project they contribute to / an affiliation                                                                                                              |
 | `knows` · `met_at` · `discussed_with`       | person → target | People who know each other / where they met / who they talked with                                                                                                                        |
 | `deal_for`                                  | source → target | A sales deal for a contact                                                                                                                                                                |
+| `deal_with_company`                         | source → target | A sales deal with a company (the deal's company; `deal_for` is its contact)                                                                                                               |
 | `has_skill`                                 | source → target | A person's skill                                                                                                                                                                          |
 
 **No fitting type? Do not invent one.** A slug that is not a relation definition is refused or lands as a link nobody can read. Use `relates_to` plus a more specific property or document, or — if the relationship recurs and deserves a name — propose a new relation definition (it is a schema change, reviewed like one).

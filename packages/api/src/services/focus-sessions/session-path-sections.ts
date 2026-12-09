@@ -32,7 +32,9 @@
  * what the next move reads. `runnerWait` carries the session's live runners'
  * folded word (`foldRunnerState`), so the rule's fourth population — an agent
  * waiting on the person at the terminal (D-R1, `waitsOnYouAtTerminal`) — is
- * counted on the row as the Inbox counts it (`permission-sessions.ts`).
+ * counted on the row as the Inbox counts it (`permission-sessions.ts`);
+ * `notRunning` carries the other half of that population, a session handed to
+ * an agent nobody runs (0497, `listSessionsNobodyRuns`, the Inbox's own read).
  *
  * ── A FAILED READ IS NOT AN EMPTY ONE ───────────────────────────────────────
  * A batched section that fails marks that section `unavailable` on every row
@@ -90,6 +92,7 @@ import { projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
 import { attachSessionVerdicts } from "./evaluations/record.js";
 import { isNeedsYou } from "@synap-core/types/needs-you/rule";
 import { foldRunnerState, loadSessionRunnersFor } from "./session-runners.js";
+import { listSessionsNobodyRuns } from "../agent-dispatch/nobody-running.js";
 import { owedSlotClassOf } from "../signals/needs-you-union.js";
 import { classifyPendingProposals } from "../proposals/proposal-needs-you.js";
 import { sessionIdsBlockingOpenPr } from "../dev-loop/open-pr-blocking.js";
@@ -135,6 +138,12 @@ export interface PathSourceRow {
    */
   userId: string;
   criteria: unknown;
+  /**
+   * When the session began: bounds the page's work-unit state read in time
+   * (`WorkUnitStatesReadOpts.sessionsCreatedAt`). A row without it leaves
+   * the read unbounded.
+   */
+  createdAt?: Date | string | null;
   /**
    * THE verdict, when the caller already attached it (`focusSessions.list`
    * rows come through `attachSessionVerdicts`): reused, never read twice.
@@ -197,6 +206,14 @@ export interface SessionUnitCounts {
     runnerState: string | null;
     status: string;
   } | null;
+  /**
+   * Handed to an agent nobody runs (0497, `listSessionsNobodyRuns`, the
+   * Inbox's own read, wait kind `agent_not_running`): THE rule's other
+   * permission input (`waitsOnYouToRun`). `null` = that read FAILED. Always
+   * set by `attachPathSections`; absent on a member row (`withViewerRole`):
+   * starting the agent is the owner's.
+   */
+  notRunning?: boolean | null;
 }
 
 /**
@@ -573,6 +590,7 @@ export async function attachPathSections<R extends PathSourceRow>(
     workUnits,
     holds,
     runners,
+    notRunning,
   ] = await Promise.all([
     settle(
       ctx,
@@ -652,7 +670,8 @@ export async function attachPathSections<R extends PathSourceRow>(
     withPullRequestStatesFor(
       rows.map((r) => workUnitsSection(slotsOf(r), { uncapped: true })),
       { userId: opts.userId, roster: opts.roster, lens: opts.lens },
-      database
+      database,
+      { sessionsCreatedAt: rows.map((r) => r.createdAt) }
     ),
     // The current holds of the page's PAUSED sessions (rung 2c), one read.
     settle(
@@ -685,6 +704,25 @@ export async function attachPathSections<R extends PathSourceRow>(
         return new Map(
           [...all].map(([id, list]) => [id, foldRunnerState(list).state])
         );
+      }
+    ),
+    // The page's sessions handed to an agent nobody runs (0497): the same
+    // read the Inbox counts, narrowed to the page.
+    settle(
+      ctx,
+      "notRunning",
+      "Whether an agent waits to be started in these sessions could not be read.",
+      async () => {
+        const read = await listSessionsNobodyRuns({
+          userId: opts.userId,
+          sessionIds: ids,
+          database,
+          now,
+        });
+        return {
+          ids: new Set(read.sessions.map((s) => s.id)),
+          truncated: read.truncated,
+        };
       }
     ),
   ]);
@@ -808,6 +846,15 @@ export async function attachPathSections<R extends PathSourceRow>(
                 runnerState: runners.value.get(row.id) ?? null,
               }
             : null,
+        // Past the scan's limit a row not found is not known: unread.
+        notRunning:
+          notRunning.status !== "ok"
+            ? null
+            : notRunning.value.ids.has(row.id)
+              ? true
+              : notRunning.value.truncated
+                ? null
+                : false,
       },
     };
   });

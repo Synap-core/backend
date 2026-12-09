@@ -24,6 +24,8 @@ import type {
   IsFailureActor,
   IsFailureEnvelope,
 } from "../hub-protocol/index.js";
+/** The payer actions, from their one list (`IsFailureAction`). */
+export { IS_FAILURE_ACTIONS } from "../hub-protocol/index.js";
 import { resolveActionLabel, resolveStatusLabel } from "../vocabulary/index.js";
 import type { LensBannerInput } from "../lens/header.js";
 
@@ -33,6 +35,7 @@ export const AI_AVAILABILITY_KINDS = [
   "ok",
   "credits_low",
   "credits_empty",
+  "limit_reached",
   "not_entitled",
   "suspended",
   "budget_paused",
@@ -79,6 +82,7 @@ export const AI_FAILURE_CODES = [
   "account_quota_exceeded",
   "not_entitled",
   "credits_empty",
+  "spend_limit_reached",
   "access_suspended",
   "account_inactive",
   "llm_budget_exceeded",
@@ -136,6 +140,7 @@ const FAILURE_STATE: {
   account_quota_exceeded: "credits_empty",
   not_entitled: "not_entitled",
   credits_empty: "credits_empty",
+  spend_limit_reached: "limit_reached",
   access_suspended: "suspended",
   account_inactive: "not_entitled",
   llm_budget_exceeded: "budget_paused",
@@ -210,8 +215,18 @@ const KIND: { readonly [K in AiAvailabilityKind]: KindSpec } = {
     dismiss: "session",
     blocksComposer: true,
   },
-  budget_paused: {
+  // The pod reached the monthly spending limit its owner set: credits may
+  // remain, so it ranks after `credits_empty` (no credit is the harder stop).
+  limit_reached: {
     rank: 3,
+    tone: "error",
+    glyph: "gauge-empty",
+    actor: "payer",
+    dismiss: "session",
+    blocksComposer: true,
+  },
+  budget_paused: {
+    rank: 4,
     tone: "info",
     glyph: "pause",
     actor: "operator",
@@ -219,7 +234,7 @@ const KIND: { readonly [K in AiAvailabilityKind]: KindSpec } = {
     blocksComposer: true,
   },
   service_down: {
-    rank: 4,
+    rank: 5,
     tone: "info",
     glyph: "offline",
     actor: "operator",
@@ -227,7 +242,7 @@ const KIND: { readonly [K in AiAvailabilityKind]: KindSpec } = {
     blocksComposer: false,
   },
   provider_issue: {
-    rank: 5,
+    rank: 6,
     tone: "info",
     glyph: "trouble",
     actor: "operator",
@@ -235,7 +250,7 @@ const KIND: { readonly [K in AiAvailabilityKind]: KindSpec } = {
     blocksComposer: false,
   },
   credits_low: {
-    rank: 6,
+    rank: 7,
     tone: "warning",
     glyph: "gauge",
     actor: "payer",
@@ -243,7 +258,7 @@ const KIND: { readonly [K in AiAvailabilityKind]: KindSpec } = {
     blocksComposer: false,
   },
   ok: {
-    rank: 7,
+    rank: 8,
     tone: null,
     glyph: null,
     actor: null,
@@ -300,7 +315,13 @@ export type AiBillingInput =
   | {
       readFailed: false;
       state:
-        "ok" | "low" | "empty" | "not_entitled" | "suspended" | "unmetered";
+        | "ok"
+        | "low"
+        | "empty"
+        | "limit_reached"
+        | "not_entitled"
+        | "suspended"
+        | "unmetered";
       threshold: number | null;
       dismissKey: string | null;
       resetsAt: string | null;
@@ -392,6 +413,7 @@ const BILLING_KIND: Record<
   unmetered: "ok",
   low: "credits_low",
   empty: "credits_empty",
+  limit_reached: "limit_reached",
   not_entitled: "not_entitled",
   suspended: "suspended",
 };
@@ -621,6 +643,7 @@ export interface AiAvailabilityCopy {
 const ASK_ADMIN_TO: Partial<Record<AiAvailabilityKind, string>> = {
   credits_low: "top up credits",
   credits_empty: "top up credits",
+  limit_reached: "raise the monthly AI limit",
   not_entitled: "renew the plan",
   suspended: "fix the payment",
 };
@@ -640,6 +663,8 @@ function actionLine(
       return kind === "ok"
         ? "Update the payment method to keep it running."
         : "Update the payment method to continue.";
+    case "raise_limit":
+      return "Raise or remove the monthly limit to continue.";
     case "ask_admin": {
       const what = switchedOff ? "turn AI back on" : ASK_ADMIN_TO[kind];
       return what ? `Ask an admin to ${what}.` : null;
@@ -716,6 +741,16 @@ export function aiAvailabilityCopy(
       state:
         "This pod is out of AI credits, so chat and agents are paused. Captures still save." +
         (resets ? ` Credits reset on ${resets}.` : ""),
+    },
+    limit_reached: {
+      title: "You reached your monthly limit",
+      composerHint: "Monthly limit reached",
+      askAdminMessage: ask(
+        `We reached our monthly AI limit — could you raise it for ${pod}?`
+      ),
+      state:
+        "This pod reached the monthly AI spending limit its owner set, so chat and agents are paused. Captures still save." +
+        (resets ? ` The limit resets on ${resets}.` : ""),
     },
     not_entitled: switchedOff
       ? {

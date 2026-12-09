@@ -79,6 +79,20 @@ const WORKER_SIDE = ["all", "worker"] as const;
 export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
   // ── boot phase ─────────────────────────────────────────────────────────────
   {
+    key: "person-lookup",
+    runsIn: ALL_ROLES,
+    phase: "boot",
+    why: "access floors are built in both processes (requests and jobs)",
+    // Lets every access floor name a person's membership holder as a literal
+    // once read, instead of a subquery Postgres plans on every statement
+    // (`membershipHolderIds`, owner-person.ts). Until it runs, floors keep the
+    // subquery.
+    async start() {
+      const { db, registerPersonLookup } = await import("@synap/database");
+      registerPersonLookup(db);
+    },
+  },
+  {
     key: "event-loop-watch",
     runsIn: ALL_ROLES,
     phase: "boot",
@@ -399,6 +413,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       api.registerRunBlockedReactors();
       // The self-healing card's answer links each agent to its program (D10).
       api.registerAgentTemplateAnswerReactor();
+      // The pod-care card's answer runs the fix the pod owner picked, one
+      // host action at a time (decision 9c39c3b4).
+      api.registerPodCareAnswerReactor();
       // Same close event again: a session that ENDED with required criteria
       // still unmet is news the founder is told once, on the phone — it is the
       // one moment a course correction is cheap. Re-derives the verdict from
@@ -673,8 +690,18 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       {
         const { registerLibraryKeepAliveHandler } =
           await import("@synap/jobs/workers/library-keep-alive-worker.js");
-        const { runLibraryKeepAlive } = await import("@synap/api");
+        const { runLibraryKeepAlive, expireLibraryRelayFiles } =
+          await import("@synap/api");
         registerLibraryKeepAliveHandler(async () => {
+          // Pod files relayed to a computer library and never confirmed are
+          // deleted after their expiry (wave d7da2a59): the same daily pass.
+          try {
+            const expired = await expireLibraryRelayFiles();
+            if (expired > 0)
+              log.info({ expired }, "Library relay files expired");
+          } catch (err) {
+            log.error({ err }, "Library relay file expiry FAILED");
+          }
           const { archived, suggested, resurfaced } =
             await runLibraryKeepAlive();
           return { archived, suggested, resurfaced };
@@ -702,6 +729,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         const { runPodHealthCheck } = await import("@synap/api");
         registerPodHealthHandler(() => runPodHealthCheck());
         log.info("Registered pod health handler (IoC)");
+      }
+
+      // IoC: the pod health metrics tick (every 15 min, plan 8e355eba W1).
+      // jobs owns the queue and its cron; the metrics read the pod through
+      // api services and store their readings in health_snapshots.
+      {
+        const { registerHealthMetricsHandler } =
+          await import("@synap/jobs/workers/health-metrics-worker.js");
+        const { runHealthTick } = await import("@synap/api");
+        registerHealthMetricsHandler(() => runHealthTick());
+        log.info("Registered health metrics handler (IoC)");
       }
 
       // IoC: fill the capability / signal / feed-runner slots owned by

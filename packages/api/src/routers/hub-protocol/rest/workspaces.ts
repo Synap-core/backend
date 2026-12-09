@@ -80,6 +80,7 @@ import {
   refuseStaleDeviceSession,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { spacesWithinRequestGrant } from "../../../utils/grant-spaces.js";
 import { summarizePackageContents } from "../../../services/package-contents-summary.js";
 import {
   listProjectsUsingWorkspace,
@@ -531,7 +532,11 @@ export function registerWorkspacesRoutes(app: HubHono): void {
       const membershipByWorkspace = new Map(
         memberRows.map((row) => [row.workspaceId, row])
       );
-      const wsIds = await getUserAccessibleWorkspaceIds(userId);
+      // Each row carries a space's description, template state and steps: a
+      // key's grant names which spaces it lists (no grant: all).
+      const wsIds = spacesWithinRequestGrant(
+        await getUserAccessibleWorkspaceIds(userId)
+      );
       // Per-workspace live entity counts + pod-global count, so agent
       // orientation (`synap orient`) reports the truth instead of "empty".
       const [rows, countRows, podCountRows] = await Promise.all([
@@ -1846,7 +1851,14 @@ export function registerWorkspacesRoutes(app: HubHono): void {
     try {
       const { getEffectiveGovernance } =
         await import("../../../utils/permission-check.js");
-      const policy = await getEffectiveGovernance(workspaceId);
+      // The same lens `synap_governance` reads: the agent named in the query,
+      // else the calling agent key, else every AI agent.
+      const policy = await getEffectiveGovernance(workspaceId, {
+        agentUserId:
+          dryRun.agentUserId ??
+          (c.get("agentUserId") as string | undefined) ??
+          null,
+      });
 
       if (dryRun.agentUserId && dryRun.subjectType && dryRun.action) {
         const { dryRunAgentGovernanceDecision } =

@@ -108,6 +108,27 @@ describe("PropertyValidationService.validateEntityCreateForProposal", () => {
     expect(res.unmodeled.map((u) => u.key)).toEqual(["knowledgeform"]);
   });
 
+  it("keeps the server-derived workedIn keys (0468) and never reports them as unmodeled", async () => {
+    vi.spyOn(
+      ProfileResolutionService.prototype,
+      "getEffectiveProperties"
+    ).mockResolvedValue([prop("knowledgeForm", { required: false })]);
+
+    const res = await svc.validateEntityCreateForProposal(
+      {
+        workedIn: "claude-code:3ea0b8f5",
+        workedInAll: ["claude-code:3ea0b8f5"],
+        inventd: 1,
+      },
+      "p",
+      "ws-1",
+      { title: "A worked task" }
+    );
+
+    expect(res.valid).toBe(true);
+    expect(res.unmodeled.map((u) => u.key)).toEqual(["inventd"]);
+  });
+
   it("does NOT false-flag a required `title` def satisfied by the entity-level title", async () => {
     vi.spyOn(
       ProfileResolutionService.prototype,

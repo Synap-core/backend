@@ -46,10 +46,11 @@ import {
   checkHubRateLimit,
   type HubRateLimitCause,
 } from "../../utils/hub-protocol-rate-limit.js";
-import { tools, openWorldToolNames } from "./tools/index.js";
+import { tools } from "./tools/index.js";
+import { toolUntimed } from "./define-tool.js";
 import { effectiveToolCall } from "./call-tool-name.js";
 import {
-  classifyMcpToolCall,
+  type HubGuardExemption,
   REQUEST_TIMEOUT,
   runGuarded,
   TOO_MANY_IN_FLIGHT,
@@ -73,6 +74,7 @@ import {
   runWithCallingKey,
   runWithGrant,
   runWithClientKey,
+  runWithRunReport,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -392,18 +394,20 @@ function jsonRpcTimedOut(id: unknown, timeoutMs: number) {
 }
 
 /**
- * The tools that declare `openWorldHint` (static list). A failed read is not
- * cached and not hidden: it is logged, and the call is guarded like any other.
+ * The exemption of one MCP `tools/call`, from the tool's definition
+ * (`toolUntimed`: its `untimed`, or `openWorldHint`). A failed read is not
+ * hidden: it is logged, and the call is guarded like any other.
  */
-let openWorldTools: Promise<Set<string>> | undefined;
-async function mcpOpenWorldTools(): Promise<ReadonlySet<string>> {
+function mcpCallExemption(
+  toolName: string | undefined,
+  args: Record<string, unknown>
+): HubGuardExemption | null {
+  if (!toolName) return null;
   try {
-    openWorldTools ??= openWorldToolNames();
-    return await openWorldTools;
+    return toolUntimed(toolName, args);
   } catch (err) {
-    openWorldTools = undefined;
-    logger.warn({ err }, "could not read the open-world MCP tool list");
-    return new Set();
+    logger.warn({ err }, "could not read the MCP tool definitions");
+    return null;
   }
 }
 
@@ -718,14 +722,23 @@ mcpHttpApp.post("/", async (c) => {
                 c.req.header(MODEL_HEADER) ?? metaString(MODEL_META_KEY),
                 c.req.header(MODEL_PROVIDER_HEADER) ??
                   metaString(MODEL_PROVIDER_META_KEY),
-                () => {
-                  // 0384: what the runner says it is doing, recorded off the request path.
-                  void reportRunnerState();
-                  // W1: the key's grant bounds every write gate and scoped read below.
-                  return runWithGrant(grant, () =>
-                    transport.handleRequest(c.req.raw, { parsedBody })
-                  );
-                }
+                () =>
+                  // 0497: what a worker's run says about itself (its session,
+                  // its live runs, its end), parsed once.
+                  runWithRunReport(
+                    (name) => c.req.header(name),
+                    () => {
+                      // 0384: what the runner says it is doing, recorded off the request path.
+                      void reportRunnerState({
+                        personId: effectiveUserId,
+                        agentUserId: agentUserId ?? null,
+                      });
+                      // W1: the key's grant bounds every write gate and scoped read below.
+                      return runWithGrant(grant, () =>
+                        transport.handleRequest(c.req.raw, { parsedBody })
+                      );
+                    }
+                  )
               ),
             c.req.header(CONVERSATION_CWD_HEADER) ??
               metaString(CONVERSATION_CWD_META_KEY),
@@ -747,17 +760,17 @@ mcpHttpApp.post("/", async (c) => {
     method?: string;
     params?: { name?: unknown; arguments?: unknown };
   } | null;
-  const calledName =
+  const called =
     rpc?.method === "tools/call"
-      ? effectiveToolCall(rpc.params?.name, rpc.params?.arguments).name
+      ? effectiveToolCall(rpc.params?.name, rpc.params?.arguments)
       : undefined;
-  const toolName = typeof calledName === "string" ? calledName : undefined;
+  const toolName = typeof called?.name === "string" ? called.name : undefined;
   const rpcId = rpc?.id ?? null;
   return runGuarded(
     {
       key: UNCOUNTED_KEY_TYPES.has(keyRecord.keyType) ? null : keyRecord.id,
       route: `MCP ${rpc?.method ?? "?"}${toolName ? ` ${toolName}` : ""}`,
-      exemption: classifyMcpToolCall(toolName, await mcpOpenWorldTools()),
+      exemption: mcpCallExemption(toolName, called?.args ?? {}),
     },
     () => mcpCall(),
     {

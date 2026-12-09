@@ -37,6 +37,9 @@ import ts from "typescript";
  *      recipe call). Every entry of its table is DERIVED from the source and
  *      must name the function its approval runs (`APPROVAL_TWINS` below): an
  *      entry with no proven twin goes red, so a new kind joins by existing.
+ *      The entity twins: `entity/create` → `kindForCreate`, which
+ *      `entities.create` runs (the approval replays it); `entity/update` and
+ *      `entity/delete` → `assertEntityTargetLive`, which their executors run.
  *      The playbook twin is read in the `create` and `update` PROCEDURE
  *      bodies of `playbooksRouter` (what the approval replays), not anywhere
  *      in the file: the filing side's own call sits in the same file.
@@ -105,6 +108,14 @@ const PLAYBOOK_EXECUTOR = join(
   "playbook.ts"
 );
 const MATERIALIZER = join(JOBS_SRC, "workers", "materializer.ts");
+const ENTITIES_CREATE = join(API_SRC, "routers", "entities", "create.ts");
+const ENTITY_EXECUTOR = join(
+  API_SRC,
+  "routers",
+  "proposals",
+  "executors",
+  "entity.ts"
+);
 
 const FILING_CALLS = new Set([
   "checkPermissionOrPropose",
@@ -482,6 +493,25 @@ describe("filing and approval share the check", () => {
         callsIn: "",
         shared: "detectServerStampedWrites",
         approval: { file: UPDATE_SESSION, fn: "mergeExpectedOutputs" },
+      },
+      // The approval replays `entities.create`, which resolves the kind here.
+      "entity/create": {
+        calls: "kindForCreate",
+        callsIn: "",
+        shared: "kindForCreate",
+        approval: { file: ENTITIES_CREATE },
+      },
+      "entity/update": {
+        calls: "assertEntityTargetLive",
+        callsIn: "",
+        shared: "assertEntityTargetLive",
+        approval: { file: ENTITY_EXECUTOR },
+      },
+      "entity/delete": {
+        calls: "assertEntityTargetLive",
+        callsIn: "",
+        shared: "assertEntityTargetLive",
+        approval: { file: ENTITY_EXECUTOR },
       },
     };
 

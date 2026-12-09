@@ -102,11 +102,23 @@ export function addCount(
 }
 
 /**
+ * A transition that ENTERED a status: not a re-hold, the move to the same
+ * status that only re-dates the hold of a thing still paused (a check gate
+ * whose AI judge still cannot run, `setSessionStatus` `rehold`). An event with
+ * no `from` (written before moves carried it) counts. Read by both readers
+ * below, so a held thing's "since" and its "moved" stay true.
+ */
+function enteredStatusSql(data: SQL | AnyColumn): SQL {
+  return drizzleSql`NOT coalesce((${data}->>'from') = (${data}->>'to'), false)`;
+}
+
+/**
  * When each subject last ENTERED its status: its latest transition event
  * (`<subject>.transition.completed`), an entity's own lifecycle only (a role's
  * move is the facet's). A subject with none is absent: the caller falls back
  * to a stored date and says the time was not measured. Goal and session
  * events carry their DELIVERY time (the sweeper, up to ~90 s after the move).
+ * A re-hold is not an entry ({@link enteredStatusSql}).
  */
 export async function lastTransitionAt(
   refs: ReadonlyArray<{ type: TransitionSubjectType; id: string }>
@@ -128,7 +140,8 @@ export async function lastTransitionAt(
         // index answers it: orient must never scan the event log.
         inArray(events.subjectType, [...new Set(refs.map((r) => r.type))]),
         inArray(events.subjectId, [...new Set(refs.map((r) => r.id))]),
-        drizzleSql`(${events.subjectType} <> 'entity' OR ${events.data}->>'role' IS NULL)`
+        drizzleSql`(${events.subjectType} <> 'entity' OR ${events.data}->>'role' IS NULL)`,
+        enteredStatusSql(events.data)
       )
     )
     .groupBy(events.subjectType, events.subjectId);
@@ -157,6 +170,7 @@ export async function movedWithinDaysSql(
       AND mw_e.subject_id = ${subjectId}::text
       AND mw_e.type = ${TRANSITION_EVENT_TYPES[subjectType]}
       AND mw_e.timestamp >= now() - (${days}::int * interval '1 day')
+      AND ${enteredStatusSql(drizzleSql.raw("mw_e.data"))}
   )`;
 }
 
@@ -881,15 +895,18 @@ export async function readOpenWorkUnits(
     Array<{ url: string; label: string; facts: PullRequestStateFacts }>
   >();
   if (sessionIds.length + containerIds.length === 0) return out;
-  const [{ workUnitsSection }, { readPullRequestStates, pullRequestKey }] =
-    await Promise.all([
-      import("../focus-sessions/continuation-packet.js"),
-      import("../dev-loop/pr-state.js"),
-    ]);
+  const [
+    { workUnitsSection },
+    { readPullRequestStates, pullRequestKey, prFactsSinceFor },
+  ] = await Promise.all([
+    import("../focus-sessions/continuation-packet.js"),
+    import("../dev-loop/pr-state.js"),
+  ]);
   const rows = await db
     .select({
       id: focusSessions.id,
       expectedOutputs: focusSessions.expectedOutputs,
+      createdAt: focusSessions.createdAt,
     })
     .from(focusSessions)
     .where(
@@ -913,6 +930,7 @@ export async function readOpenWorkUnits(
     url: string;
     label: string;
     ref: PullRequestRef;
+    createdAt: Date | string | null;
   }> = [];
   for (const row of rows) {
     const all = Array.isArray(row.expectedOutputs)
@@ -926,7 +944,13 @@ export async function readOpenWorkUnits(
       if (u.state === "met" || u.state === "retired" || !u.url) continue;
       const ref = parsePullRequestRef(u.url);
       if (ref)
-        open.push({ sessionId: row.id, url: u.url, label: u.label, ref });
+        open.push({
+          sessionId: row.id,
+          url: u.url,
+          label: u.label,
+          ref,
+          createdAt: row.createdAt,
+        });
     }
   }
   if (open.length === 0) return out;
@@ -936,7 +960,9 @@ export async function readOpenWorkUnits(
       userId: reader.userId,
       roster: reader.roster ?? false,
       ...(reader.lens !== undefined ? { lens: reader.lens } : {}),
-    }
+    },
+    undefined,
+    { since: prFactsSinceFor(open.map((o) => o.createdAt)) }
   );
   for (const o of open) {
     const facts = states.get(pullRequestKey(o.ref));

@@ -71,6 +71,7 @@ import {
   PROPOSAL_BATCH_MAX,
   sessionApprovalOrder,
   PROPOSAL_REJECTION_REASONS,
+  PROPOSAL_ITEM_REJECTION_REASONS,
   pageOnlyReasonActs,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
@@ -94,6 +95,7 @@ import {
   setupRepairInputSchema,
   setupRepairKind,
 } from "../services/proposals/repair-setup.js";
+import { repairProposalMember } from "../services/proposals/repair-member.js";
 import { updatePropertyDef } from "../services/profiles/update-property-def.js";
 import {
   addEnumOptionRefusal,
@@ -174,6 +176,7 @@ import {
   enrichProposalsForDisplay,
   actorDisplayName,
   findFlowNode,
+  proposalTitleReview,
 } from "./proposals/display.js";
 import {
   loadKeyComputerNames,
@@ -247,6 +250,11 @@ import {
   scrubGuestPayloads,
 } from "../services/forms/guest-retention.js";
 import { wakeAgentOnDevDecision } from "../services/agent-dispatch/wake-external-agent.js";
+import {
+  loadApprovedStartWorkOffers,
+  loadProposalStartWorkOffers,
+  type StartWorkOffers,
+} from "../services/routing/start-work-offers.js";
 
 const logger = createLogger({ module: "proposals" });
 
@@ -440,6 +448,30 @@ function pageOnlyFailureFields(error: unknown): {
     return { reasonCode: PAGE_ONLY_REASON_CODE };
   }
   return isPresenceCode(code) ? { reasonCode: code } : {};
+}
+
+/** One item of `batchReject`, settled alone (additive beside `rejectedIds`). */
+type RejectManyItem = {
+  proposalId: string;
+  success: boolean;
+  outcome: "rejected" | "skipped" | "failed";
+  error?: string;
+  errorCode?: TRPCError["code"];
+};
+
+function notFoundError(): TRPCError {
+  return new TRPCError({ code: "NOT_FOUND", message: "Not found" });
+}
+
+function rejectItemFailure(proposalId: string, error: unknown): RejectManyItem {
+  return {
+    proposalId,
+    success: false,
+    outcome: "failed",
+    error: error instanceof Error ? error.message : "Could not reject",
+    errorCode:
+      error instanceof TRPCError ? error.code : "INTERNAL_SERVER_ERROR",
+  };
 }
 
 /** Rows a `package` filter on `list` scans (the `groups` default scan). */
@@ -656,13 +688,26 @@ type ApproveManyItem = {
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
   /**
+   * A capture that applied PART of itself (`success: false`): what landed,
+   * each member that needs a fix with the fix to offer, and how many links
+   * wait — see ProposalExecutorResult. Carried with `errorCode`
+   * `PRECONDITION_FAILED` and `reasonCode` `PARTIAL_APPLY`.
+   */
+  partial?: ProposalExecutorResult["partial"];
+  /**
    * `ENTITY_WEAK_DEDUP`: set only when this item's CONFLICT is the weak
    * same-name gate. A revision-guard CONFLICT has no reasonCode —
    * clients must not treat every CONFLICT as "changed after you opened
    * this". `REVIEW_ON_ITS_PAGE` (`BAD_REQUEST`): only the proposal's own
    * page may approve it (`proposalPageOnlyReason`); it stays pending.
+   * `PARTIAL_APPLY` (`PRECONDITION_FAILED`): part of a capture landed, the
+   * rest waits on the fixes `partial` names; approving again files it.
    */
-  reasonCode?: "ENTITY_WEAK_DEDUP" | "REVIEW_ON_ITS_PAGE" | PresenceRefusalCode;
+  reasonCode?:
+    | "ENTITY_WEAK_DEDUP"
+    | "REVIEW_ON_ITS_PAGE"
+    | "PARTIAL_APPLY"
+    | PresenceRefusalCode;
   candidates?: Array<{ id: string; title: string | null; type: string }>;
   opRef?: string;
   identity?: ProposalExecutorResult["identity"];
@@ -830,6 +875,17 @@ async function approveOneOfMany(args: {
         ...(result.refusals?.length ? { refusals: result.refusals } : {}),
         ...(result.identity ? { identity: result.identity } : {}),
         ...(result.identities?.length ? { identities: result.identities } : {}),
+      };
+    } else if (result.partial) {
+      // Part of a capture landed; the rest waits on fixes the person can
+      // press. The same answer single approve gives, never a 500: a code
+      // (what the background job throws for it) and its reason, `partial`.
+      return {
+        proposalId,
+        success: false,
+        errorCode: "PRECONDITION_FAILED",
+        reasonCode: "PARTIAL_APPLY",
+        partial: result.partial,
       };
     } else {
       // The shared door returned a falsy `success` WITHOUT throwing, so
@@ -1541,6 +1597,9 @@ export const proposalsRouter = router({
           createdAt: r.createdAt,
           workspaceId: r.workspaceId ?? null,
           agentLabel: agentLabelOf(r),
+          // What the title reader reads beyond the payload (a capture's
+          // records): the row's title, never its fingerprint.
+          review: proposalTitleReview(r),
           agentUserId: r.agentUserId ?? null,
           sessionId: r.sessionId ?? null,
           automationId: r.stepRunId
@@ -1854,6 +1913,35 @@ export const proposalsRouter = router({
       const userId = requireUserId(ctx.userId);
       await assertProposalVisibleTo(input.proposalId, userId, { db });
       return readLatestApprovalRun(input.proposalId);
+    }),
+
+  /**
+   * What work can start from what this request LANDED (plan 1fb5ec9a §3.3,
+   * D6): the best-matching process for the thing it landed on, then a blank
+   * job about it (`services/routing/start-work-offers.ts`). A sibling read of
+   * `get`, as `source` is, so the request page never waits on the matcher.
+   * Same read floor as `get`; a pending or rejected request has none
+   * (`status: "none"`), a matcher that threw says so (`failed`).
+   */
+  offers: protectedProcedure
+    .input(z.object({ proposalId: z.string().uuid() }))
+    .query(async ({ input, ctx }): Promise<StartWorkOffers> => {
+      const userId = requireUserId(ctx.userId);
+      const proposal = await db.query.proposals.findFirst({
+        where: eq(proposals.id, input.proposalId),
+      });
+      if (!proposal) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proposal not found",
+        });
+      }
+      await assertProposalVisibleTo(input.proposalId, userId, { db });
+      return loadProposalStartWorkOffers({
+        ctx: ctx as unknown as Record<string, unknown>,
+        viewer: { userId, roster: rosterReadFor(ctx) },
+        proposal,
+      });
     }),
 
   /**
@@ -2222,6 +2310,14 @@ export const proposalsRouter = router({
          * approved when it does not apply. Taken back on the tool's page.
          */
         allowWithoutReview: z.boolean().optional(),
+        /**
+         * A PATH status move (two successive moves of one AI merged into one
+         * request at filing, founder 4 Dec 2026): approve only up to this
+         * step ("Stop at Fixed"). Absent ⇒ every step ("Approve to
+         * Verified"). Refused (BAD_REQUEST) when it is not a step of the
+         * request; ignored by every other kind of request.
+         */
+        stopAt: z.string().min(1).max(200).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -2344,6 +2440,17 @@ export const proposalsRouter = router({
         door: "trpc.proposals.approve",
         setsActionMode: allowVerb !== null,
       });
+      // What work can start from what it landed (D6), read off the row the
+      // approval just stamped: `none` while it is queued or did not apply.
+      // Never throws: the approval stands whatever this read does.
+      const approvedWithOffers = {
+        ...approved,
+        offers: await loadApprovedStartWorkOffers({
+          ctx: ctx as unknown as Record<string, unknown>,
+          viewer: { userId, roster: rosterReadFor(ctx) },
+          proposalId: proposal.id,
+        }),
+      };
       if (allowVerb) {
         const allowed = await allowVerbWithoutReview({
           userId,
@@ -2354,21 +2461,24 @@ export const proposalsRouter = router({
         // did not land (`refusals`): the approval stands, the verb still asks.
         return "failed" in allowed
           ? {
-              ...approved,
+              ...approvedWithOffers,
               allowedWithoutReview: allowed,
-              refusals: [...(approved.refusals ?? []), allowed.failed],
+              refusals: [
+                ...(approvedWithOffers.refusals ?? []),
+                allowed.failed,
+              ],
             }
-          : { ...approved, allowedWithoutReview: allowed };
+          : { ...approvedWithOffers, allowedWithoutReview: allowed };
       }
-      if (!input.allowToday || !proposal.agentUserId) return approved;
+      if (!input.allowToday || !proposal.agentUserId) return approvedWithOffers;
       const allowedToday = await allowAgentForRestOfUtcDay({
         userId,
         agentUserId: proposal.agentUserId,
         actingAgentUserId: ctx.agentUserId,
         sourceProposalId: proposal.id,
       });
-      if (!allowedToday) return approved;
-      return { ...approved, allowedToday };
+      if (!allowedToday) return approvedWithOffers;
+      return { ...approvedWithOffers, allowedToday };
     }),
 
   /**
@@ -2445,6 +2555,21 @@ export const proposalsRouter = router({
          */
         setup: setupRepairInputSchema.optional(),
         /**
+         * MEMBER arm (founder, 3 Dec 2026): the fix for ONE member of a
+         * capture that could not be filed, as `repairOptions.members` offers
+         * it (`services/proposals/repair-member.ts`): make its kind usable in
+         * the request's space, file it where the kind exists, or create the
+         * kind. A person's act only; the card then approves the request with
+         * the revision this answers, which files the rest.
+         */
+        member: z
+          .object({
+            key: z.string().min(1).max(300),
+            fix: z.enum(["share_kind", "file_elsewhere", "create_kind"]),
+            spaceId: z.string().uuid().optional(),
+          })
+          .optional(),
+        /**
          * The `revisionHistory.length` the reader saw (as `approve` takes it).
          * Required: a revise that landed after the card drew refuses the
          * repair (CONFLICT), so nobody repairs, then approves, unseen content.
@@ -2477,6 +2602,29 @@ export const proposalsRouter = router({
         throw new TRPCError({
           code: "FORBIDDEN",
           message: reviewRefusalMessage(reason, "approve"),
+        });
+      }
+      if (input.member) {
+        // The fix is the person's own write (a kind's grant, a revision):
+        // an agent never presses it for them.
+        refuseAgentProposalApprover(ctx);
+        if (!isProposalUndecided(proposal.status)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This proposal was already decided, so there is nothing to repair.",
+          });
+        }
+        assertReviewedRevision(
+          input.expectedRevision,
+          proposal.revisionHistory
+        );
+        return repairProposalMember({
+          proposal,
+          userId,
+          input: input.member,
+          expectedRevision: input.expectedRevision,
+          roster: rosterReadFor(ctx),
         });
       }
       if (input.setup) {
@@ -2733,13 +2881,15 @@ export const proposalsRouter = router({
       });
       // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
       if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // An id that matches nothing is a refusal, never `{ success: true }`.
+      if (!proposal) throw notFoundError();
 
       // Authority — SAME ladder `approve`/`revert` enforce. Without this a
       // rejection was gated only by `requireUserId` (any member could reject
       // any proposal by id). Pod-wide (no workspace) proposals are gated TOO,
       // by approve's own owner / agent-owner / pod-admin predicate — they used
       // to short-circuit to an unconditional allow.
-      if (proposal) {
+      {
         await assertCanReviewProposal({
           proposal: {
             workspaceId: proposal.workspaceId,
@@ -2750,6 +2900,8 @@ export const proposalsRouter = router({
             targetId: proposal.targetId,
             sessionId: proposal.sessionId,
             proposalType: proposal.proposalType,
+            // The agent reject rule reads it (another agent's PENDING one).
+            status: proposal.status,
           },
           userId,
           action: "reject",
@@ -2890,7 +3042,11 @@ export const proposalsRouter = router({
         /** The item's ref: `$opN`/op `ref` for an entity, `$relN` for a relation. */
         itemRef: z.string(),
         reason: z.string().optional(),
-        reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        /**
+         * The whole-proposal codes plus `accepted` ("keep it as it is"): an
+         * item pack never proposes an accepted item again.
+         */
+        reasonCode: z.enum(PROPOSAL_ITEM_REJECTION_REASONS).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -2935,6 +3091,21 @@ export const proposalsRouter = router({
         roster: rosterReadFor(ctx),
       });
       assertItemDoorWritable(proposal, input.itemRef);
+      // `accepted` ("keep it as it is") is a cleanup pack's don't-nag memory;
+      // on any other pack it would be a code nothing reads.
+      if (
+        input.reasonCode === "accepted" &&
+        !(
+          proposal.targetType === "pod_hygiene" &&
+          proposal.proposalType === "cleanup_pack"
+        )
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            '"accepted" (keep it as it is) is for an item of a cleanup pack only.',
+        });
+      }
 
       const disp = {
         status: "reject" as const,
@@ -3042,6 +3213,88 @@ export const proposalsRouter = router({
         .returning({ id: proposals.id });
       if (written.length === 0) throw itemDoorRaceConflict();
       return { success: true };
+    }),
+
+  /**
+   * Undo ONE applied item of an approved cleanup pack (cleanup pack v3): the
+   * item's handler reverts it from what its apply recorded
+   * (`data.materialized.byItem[ref]`); the pack stays approved and the item
+   * reads `reverted`. Refused when the item was not applied, its action has
+   * no undo, or it was already undone. Human only, with the same authority as
+   * `revert` (an undo IS a decision): an agent credential never reaches it.
+   */
+  revertItem: protectedProcedure
+    .input(
+      z.object({
+        proposalId: z.string(),
+        /** The item's ref in the pack (`items[].ref`). */
+        ref: z.string().min(1).max(1000),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertMayDecideProposal("approve", "undo");
+      refuseAgentProposalApprover(ctx);
+      const userId = requireUserId(ctx.userId);
+      const proposal = await db.query.proposals.findFirst({
+        where: eq(proposals.id, input.proposalId),
+      });
+      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      if (!proposal) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Proposal not found",
+        });
+      }
+      assertMayDecideProposalAt(
+        "approve",
+        "undo",
+        await withProposalTargetPlace(proposal)
+      );
+      const { allowed, reason } = await computeCanReviewApproval({
+        proposal,
+        userId,
+        roster: rosterReadFor(ctx),
+        purpose: "approve",
+        actingAgentUserId: ctx.agentUserId,
+      });
+      if (!allowed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: reviewRefusalMessage(reason, "revert"),
+        });
+      }
+      const { revertCleanupPackItem } =
+        await import("../services/pod-hygiene/revert-item.js");
+      const undone = await revertCleanupPackItem({
+        proposal: {
+          id: proposal.id,
+          status: proposal.status,
+          targetType: proposal.targetType,
+          proposalType: proposal.proposalType,
+          subjectUserId: proposal.subjectUserId ?? null,
+          data: proposal.data,
+        },
+        ref: input.ref,
+        userId,
+      });
+      // The same audit record an item revert of a composite writes (`revert`
+      // with `opKey`): who undid which item of which proposal.
+      await auditLog({
+        subjectType: "proposal",
+        action: "delete",
+        phase: "completed",
+        subjectId: input.proposalId,
+        userId,
+        workspaceId: proposal.workspaceId ?? undefined,
+        data: {
+          reverted: true,
+          itemRef: input.ref,
+          sourceProposalId: input.proposalId,
+        },
+        source: "api",
+      });
+      return undone;
     }),
 
   /**
@@ -4289,6 +4542,9 @@ export const proposalsRouter = router({
       /** Proposals this call actually moved to REJECTED — see the batched
        *  `markProposalNotificationsActioned` after the loop. */
       const actionedIds: string[] = [];
+      const results: RejectManyItem[] = [];
+      /** The refusals behind the `failed` results, in the same order. */
+      const refusals: unknown[] = [];
 
       for (const proposalId of input.proposalIds) {
         // Authority — SAME ladder `approve`/`revert`/`reject` enforce, per
@@ -4323,26 +4579,43 @@ export const proposalsRouter = router({
             // Slot-return input — parity with the single `reject` door.
             sessionId: true,
             projectId: true,
+            // The agent reject rule reads it, as the single `reject` door.
+            status: true,
           },
         });
-        // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-        if (target) assertNotForeignLibraryProposal(target, userId);
-        if (!target) continue;
-        await assertCanReviewProposal({
-          proposal: {
-            workspaceId: target.workspaceId,
-            projectId: target.projectId,
-            data: target.data,
-            agentUserId: target.agentUserId,
-            targetType: target.targetType,
-            targetId: target.targetId,
-            sessionId: target.sessionId,
-            proposalType: target.proposalType,
-          },
-          userId,
-          action: "reject",
-          roster: rosterReadFor(ctx),
-        });
+        // Each item settles alone: a refusal (missing, foreign Library,
+        // authority) is that item's result, never the whole call's, so the
+        // rows after it are still rejected.
+        if (!target) {
+          const gone = notFoundError();
+          refusals.push(gone);
+          results.push(rejectItemFailure(proposalId, gone));
+          continue;
+        }
+        try {
+          // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
+          assertNotForeignLibraryProposal(target, userId);
+          await assertCanReviewProposal({
+            proposal: {
+              workspaceId: target.workspaceId,
+              projectId: target.projectId,
+              data: target.data,
+              agentUserId: target.agentUserId,
+              targetType: target.targetType,
+              targetId: target.targetId,
+              sessionId: target.sessionId,
+              proposalType: target.proposalType,
+              status: target.status,
+            },
+            userId,
+            action: "reject",
+            roster: rosterReadFor(ctx),
+          });
+        } catch (error) {
+          refusals.push(error);
+          results.push(rejectItemFailure(proposalId, error));
+          continue;
+        }
 
         const [updated] = await transitionProposal(db, {
           to: ProposalStatus.REJECTED,
@@ -4373,6 +4646,7 @@ export const proposalsRouter = router({
           // cleared the bell for rows this call did NOT reject (already
           // decided, so someone else's decision was silently un-badged).
           actionedIds.push(proposalId);
+          results.push({ proposalId, success: true, outcome: "rejected" });
 
           // Parity with the single `reject` door — a staged source blob a
           // refused proposal was holding is discarded here too. Guarded by the
@@ -4444,7 +4718,24 @@ export const proposalsRouter = router({
             decision: "rejected",
             note: input.reason,
           });
+        } else {
+          // Decided meanwhile (or no longer pending): not rejected by this call.
+          results.push({
+            proposalId,
+            success: false,
+            outcome: "skipped",
+            errorCode: "PRECONDITION_FAILED",
+            error: "Not pending, so it was not rejected.",
+          });
         }
+      }
+
+      // Every item refused: nothing was rejected and nothing was merely
+      // skipped, so the call fails loudly with the first refusal, as it did
+      // before items settled alone (a person without authority sees the error,
+      // never a quiet "rejected 0"). A mixed batch answers per item.
+      if (results.length > 0 && results.every((r) => r.outcome === "failed")) {
+        throw refusals[0];
       }
 
       // ONE batched notification write for the whole reject batch. The helper
@@ -4460,6 +4751,8 @@ export const proposalsRouter = router({
         success: true,
         rejected: actionedIds.length,
         rejectedIds: actionedIds,
+        /** Per item, in the order sent: why each row not rejected was not. */
+        results,
       };
     }),
 

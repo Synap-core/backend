@@ -43,6 +43,22 @@ const PROPOSALS = [
   { workspaceId: "ws-1", data: {}, agentUserId: null },
   { workspaceId: null, data: { sourceId: VIEWER }, agentUserId: null },
   { workspaceId: null, data: { sourceId: OTHER }, agentUserId: AGENT },
+  // A cell version going live (the cell rung, founder 7 Dec 2026): decided by
+  // an owner or admin for BOTH purposes, so the bars still agree.
+  {
+    workspaceId: "ws-1",
+    data: { sourceId: VIEWER },
+    agentUserId: null,
+    targetType: "cell",
+    proposalType: "define",
+  },
+  {
+    workspaceId: null,
+    data: { sourceId: OTHER },
+    agentUserId: AGENT,
+    targetType: "cell",
+    proposalType: "define",
+  },
 ];
 
 function* allFacts(viewerIsAgent: boolean): Generator<ReviewAuthorityFacts> {

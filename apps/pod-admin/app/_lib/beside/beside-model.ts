@@ -1,0 +1,188 @@
+/**
+ * The beside panel's model (decision f742f9cc, slice one c3e3e60b): which
+ * object is open beside the page, read from and written to the page's own
+ * address (`?beside=<kind>:<uuid>`), and whether this person lets objects
+ * open beside at all.
+ *
+ * Pure of React and of `window`: the host (`beside-host.tsx`) passes it the
+ * address and the storage it has, tests pass fakes.
+ *
+ * ONE slot: a second open REPLACES the first, never stacks (`withBeside`).
+ */
+
+import { parseOpenParams } from "../../open/open-params";
+
+/**
+ * The kinds that open beside: each has an object view that takes a frame
+ * (`entity-view`, `session-body`, `goal-object`, `process-object`, and
+ * `channel-view`: a room, so a session's room reads beside its session,
+ * founder 5 Dec 2026). Any other kind (a document, a view, a proposal, a
+ * space) opens as a page, as before.
+ *
+ * `time` is not an object kind: it is a document's own time (its requests,
+ * versions and comments, the time panel), opened by the Time door of the
+ * document page. Its id is the DOCUMENT's uuid (`besideObject`).
+ */
+export const BESIDE_KINDS = [
+  "entity",
+  "session",
+  "track",
+  "playbook",
+  "channel",
+  "time",
+] as const;
+export type BesideKind = (typeof BESIDE_KINDS)[number];
+
+export interface BesideTarget {
+  kind: BesideKind;
+  id: string;
+}
+
+/** The address parameter the open object lives in. */
+export const BESIDE_PARAM = "beside";
+
+export function isBesideKind(kind: string): kind is BesideKind {
+  return (BESIDE_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * An object named by a frame or a link → the target, or null when it does
+ * not open beside: a kind not in `BESIDE_KINDS`, or an id the console's own
+ * parser refuses (`parseOpenParams`: a hosted kind needs a uuid).
+ */
+export function besideTarget(kind: string, id: string): BesideTarget | null {
+  if (kind.trim().toLowerCase() === "time") {
+    // The time of a document: the id is checked as the document's.
+    const doc = parseOpenParams("document", id);
+    return doc.status === "host" ? { kind: "time", id: doc.id } : null;
+  }
+  const parsed = parseOpenParams(kind, id);
+  if (parsed.status !== "host") return null;
+  if (!isBesideKind(parsed.type)) return null;
+  return { kind: parsed.type, id: parsed.id };
+}
+
+/**
+ * The object a target is about: the one its "Open as a page" door opens. A
+ * panel of a document's time is about that document.
+ */
+export function besideObject(target: BesideTarget): {
+  kind: string;
+  id: string;
+} {
+  return target.kind === "time"
+    ? { kind: "document", id: target.id }
+    : { kind: target.kind, id: target.id };
+}
+
+/** `?beside=` → the target, or null for an absent or malformed value. */
+export function parseBesideParam(
+  value: string | null | undefined
+): BesideTarget | null {
+  if (!value) return null;
+  const at = value.indexOf(":");
+  if (at <= 0) return null;
+  return besideTarget(value.slice(0, at), value.slice(at + 1));
+}
+
+/** The target as its `?beside=` value. */
+export function besideParamValue(target: BesideTarget): string {
+  return `${target.kind}:${target.id}`;
+}
+
+/**
+ * The page's address with `target` open beside it, or with nothing beside
+ * it (`null`). The slot holds one object: whatever was there is replaced.
+ * Every other parameter, the path and the fragment are kept as they were.
+ * `href` is a path (`/sessions?x=1`) or an absolute address; the answer is
+ * the same form, path-relative when it was given a path.
+ */
+export function withBeside(href: string, target: BesideTarget | null): string {
+  const absolute = /^[a-z][a-z0-9+.-]*:/i.test(href);
+  const url = new URL(href, "http://console.invalid");
+  if (target) url.searchParams.set(BESIDE_PARAM, besideParamValue(target));
+  else url.searchParams.delete(BESIDE_PARAM);
+  if (absolute) return url.toString();
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+// ─── The off switch ─────────────────────────────────────────────────
+
+const KEY_PREFIX = "pod-console.open-beside";
+
+/**
+ * Where this browser remembers one person's choice: per person (the key
+ * carries the signed-in email). No pod
+ * preference door holds a console setting today.
+ */
+export function besideKey(email: string | undefined): string {
+  return `${KEY_PREFIX}:${email ?? "anonymous"}`;
+}
+
+/** The part of `Storage` the switch uses; a test passes a fake. */
+export interface BesideStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/**
+ * Whether objects open beside for this person. ON unless they turned it off:
+ * absent storage, a storage that throws, or no choice yet all read as on.
+ */
+export function readBesideOn(
+  storage: BesideStorage | null | undefined,
+  email: string | undefined
+): boolean {
+  if (!storage) return true;
+  try {
+    return storage.getItem(besideKey(email)) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** Remember the choice; false when it could not be remembered this time. */
+export function writeBesideOn(
+  storage: BesideStorage | null | undefined,
+  email: string | undefined,
+  on: boolean
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(besideKey(email), on ? "1" : "0");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether an open asked for by a page goes beside: the person lets it, the
+ * window is wide enough for a page and a panel (`wide`: at least 1024 px),
+ * and the kind opens beside. Otherwise the caller opens the page, as before.
+ */
+export function opensBeside(
+  target: BesideTarget | null,
+  on: boolean,
+  wide: boolean
+): target is BesideTarget {
+  return target !== null && on && wide;
+}
+
+/** What the panel's More menu offers. */
+export type BesideMenuItem = "copy-link" | "switch-off" | "switch-on";
+
+/**
+ * The More menu: Copy link always; the switch only where it can be undone.
+ * Turning it OFF is offered only where the person can turn it back on
+ * (`canSwitchOff`: the console, or an `/open` reader who has the console);
+ * turning it back ON is always offered (a panel shown by a `?beside=` link
+ * while the switch is off).
+ */
+export function besideMenu(
+  on: boolean,
+  canSwitchOff: boolean
+): BesideMenuItem[] {
+  if (!on) return ["copy-link", "switch-on"];
+  return canSwitchOff ? ["copy-link", "switch-off"] : ["copy-link"];
+}

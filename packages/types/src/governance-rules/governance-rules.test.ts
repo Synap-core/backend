@@ -13,7 +13,6 @@ import {
   GOVERNANCE_PRINCIPAL_KINDS,
   type GovernanceRuleRowLike,
   OWN_ORGANISE_CLASS_PATTERN,
-  POD_DEFAULT_WORDS,
   REVERSIBLE_CLASS_PATTERN,
   ROOT_SWITCH_PATTERNS,
   describeWritePattern,
@@ -29,6 +28,7 @@ import {
   verdictLabel,
   writePatternTitle,
   POD_SWITCH_WORDS,
+  podChoiceWords,
   podSettingWords,
   podSwitchWords,
 } from "./index.js";
@@ -128,14 +128,10 @@ describe("where it holds, what it covers, where it came from", () => {
       AGENT_BUILDS_STRUCTURE_CLASS_PATTERN,
     ]) {
       const row = rule({ targetPattern: pattern });
-      expect(ruleTitle(row)).toBe(POD_DEFAULT_WORDS[pattern]!.label);
+      expect(ruleTitle(row)).toBe(podSwitchWords(pattern).label);
       expect(isRootSwitchRule(row)).toBe(true);
     }
     expect(isRootSwitchRule(rule({ targetPattern: "*" }))).toBe(false);
-    // Every switch has its words, and nothing else does.
-    expect(Object.keys(POD_DEFAULT_WORDS).sort()).toEqual(
-      [...ROOT_SWITCH_PATTERNS].sort()
-    );
   });
 
   it("a profiled action grant names its kind", () => {
@@ -341,5 +337,26 @@ describe("POD_SWITCH_WORDS — one catalog for every switch, en and fr", () => {
     expect(unknown.label).toBe("Some new limit");
     expect(unknown.line).toBeNull();
     expect(unknown.value(3)).toBe("3");
+  });
+
+  it("a governance choice has its words in both languages; an unknown one humanizes", () => {
+    const en = podChoiceWords("governance.read_recipe_trust");
+    expect(en.label).toBe("Read-only recipes that run without asking");
+    expect(en.option("official").label).toBe("Official Synap recipes only");
+    expect(en.option("official_and_mine").label).toBe(
+      "Official, and recipes from my sources and my own"
+    );
+    expect(en.option("official_and_mine").line).toMatch(
+      /never approved still asks/
+    );
+    const fr = podChoiceWords("governance.read_recipe_trust", "fr");
+    expect(fr.option("official").label).toBe(
+      "Recettes officielles Synap uniquement"
+    );
+    // A value the pod adds later never leaks as a raw token.
+    expect(en.option("every_source").label).toBe("Every source");
+    const unknown = podChoiceWords("governance.some_new_choice");
+    expect(unknown.label).toBe("Some new choice");
+    expect(unknown.option("a_b").label).toBe("A b");
   });
 });

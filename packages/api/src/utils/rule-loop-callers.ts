@@ -297,6 +297,20 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
             message: `create_cell: a cell "${cellTypeKeyFor(cellOp.name)}" already exists here; approval never overwrites it`,
           });
         }
+        // Approving makes the cell live: an owner or admin of its space (a
+        // pod admin for a pod-wide one) only (founder, 7 Dec 2026).
+        const { cellLiveRefusal } =
+          await import("../services/cells/cell-live-authority.js");
+        const notLive = await cellLiveRefusal(
+          userId,
+          cellOp.workspaceId ?? null
+        );
+        if (notLive) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: `create_cell: ${notLive.error}`,
+          });
+        }
         const defined = await defineCell({
           name: cellOp.name,
           rendererSource: cellOp.rendererSource,

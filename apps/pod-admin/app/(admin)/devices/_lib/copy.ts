@@ -75,6 +75,20 @@ export const en = {
   "obj.belongsUnset": "Not set yet. Choose one.",
   "obj.agentsTitle": "Agents on this computer",
   "obj.showAllAgents": "Show all {n} agents",
+  "obj.runningFailed": "What its agents are running couldn’t be read.",
+  "takes.title": "Takes",
+  "takes.all": "{computer} takes all work handed to its agents.",
+  "takes.one":
+    "{computer} takes {work} only. A hand-off of other work to its agents is refused.",
+  "takes.none":
+    "{computer} takes no work: a hand-off to its agents is refused.",
+  "takes.change": "Change",
+  "takes.choice.all": "All work",
+  "takes.savedAll": "{computer} takes all work again",
+  "takes.savedOne": "{computer} now takes {work} only",
+  "takes.proposed": "Waiting for review. Nothing changed yet.",
+  "takes.failed": "Couldn’t change what it takes",
+  "takes.failedHint": "Nothing changed. Try again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -143,6 +157,20 @@ export const fr: Catalog<typeof en> = {
   "obj.belongsUnset": "Pas encore défini. Choisissez-en un.",
   "obj.agentsTitle": "Agents sur cet ordinateur",
   "obj.showAllAgents": "Voir les {n} agents",
+  "obj.runningFailed": "Impossible de lire ce que ses agents exécutent.",
+  "takes.title": "Prend",
+  "takes.all": "{computer} prend tout le travail confié à ses agents.",
+  "takes.one":
+    "{computer} prend uniquement {work}. Tout autre travail confié à ses agents est refusé.",
+  "takes.none":
+    "{computer} ne prend aucun travail\u00a0: tout travail confié à ses agents est refusé.",
+  "takes.change": "Changer",
+  "takes.choice.all": "Tout le travail",
+  "takes.savedAll": "{computer} prend de nouveau tout le travail",
+  "takes.savedOne": "{computer} prend désormais uniquement {work}",
+  "takes.proposed": "En attente de revue. Rien n’a encore changé.",
+  "takes.failed": "Impossible de changer ce qu’il prend",
+  "takes.failedHint": "Rien n’a changé. Réessayez.",
 };
 
 /** The words' translator, in the ambient catalog locale. */

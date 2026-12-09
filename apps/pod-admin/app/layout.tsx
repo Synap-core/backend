@@ -6,6 +6,7 @@ import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
 import { navCollapsedScript } from "../lib/nav-collapsed";
+import { CONSOLE_ROLE_HEADER, parseConsoleRole } from "../lib/route-policy";
 
 /**
  * SELF-HOSTED, deliberately — `next/font/google` fetches from
@@ -88,7 +89,11 @@ export default async function RootLayout({
   // client, with the catalog language (rule i18n §4).
   // The proxy sets the identity on every page it gates (and overwrites any
   // client-sent value there); it keys the query cache this browser keeps.
-  const identityId = (await headers()).get("x-pod-admin-id");
+  const h = await headers();
+  const identityId = h.get("x-pod-admin-id");
+  // The role the proxy found, for the command bar (absent where it did not
+  // ask, read as `member`).
+  const consoleRole = parseConsoleRole(h.get(CONSOLE_ROLE_HEADER));
   return (
     <html
       lang="en"
@@ -101,7 +106,9 @@ export default async function RootLayout({
       >
         <script dangerouslySetInnerHTML={{ __html: runtimeConfigScript() }} />
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
-        <Providers identityId={identityId}>{children}</Providers>
+        <Providers identityId={identityId} consoleRole={consoleRole}>
+          {children}
+        </Providers>
       </body>
     </html>
   );

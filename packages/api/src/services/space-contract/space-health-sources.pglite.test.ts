@@ -1,0 +1,409 @@
+/**
+ * `readSpaceHealth` on a seeded space: the REAL adapters (the contract read, the
+ * playbook read with its schedule and stage statuses, the entity-id property
+ * read, the ignore store) against real SQL (PGlite, every table). Only
+ * `getEffectiveLifecycle` is stubbed, as in the contract's own suite.
+ *
+ * Rows rule out:
+ *  - a schedule or stage status not read off the playbook row (overlap and
+ *    undeclared-status would then never fire on a real pod);
+ *  - a property WITH a relation def reported, or one WITHOUT it missed;
+ *  - another space's properties or a kind the contract does not name read in;
+ *  - the ignore store not read, or an ignore shown without its reason;
+ *  - a space the reader cannot see answered with a health report.
+ *
+ * Cannot see: a real pod's data, the Hub and MCP doors.
+ */
+import { describe, it, expect, beforeAll, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 120_000 });
+
+const FINDING = "11111111-1111-4111-8111-111111111111";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  tables: [] as unknown[],
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { is } = await import("drizzle-orm");
+  const { PgTable } = await import("drizzle-orm/pg-core");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const tables = Object.entries(actual).filter(([, v]) => is(v, PgTable));
+  h.tables = tables.map(([, v]) => v);
+  const pg = drizzle(client, { schema: Object.fromEntries(tables) as never });
+  const lifecycle = {
+    propertySlug: "findingStatus",
+    options: [
+      { key: "open", category: "open" },
+      { key: "fixing", category: "active" },
+      { key: "fixed", category: "active" },
+      { key: "verified", category: "done" },
+      { key: "wont_fix", category: "lost", humanOnly: true },
+    ],
+    unclassified: [],
+    initialStatus: "open",
+  };
+  return {
+    ...actual,
+    db: pg,
+    getDb: async () => pg,
+    countWorkerPendingApprovals: async () => 0,
+    countWorkerPendingApprovalsBulk: async (ids: readonly string[]) =>
+      new Map(ids.map((id) => [id, 0])),
+    ProfileResolutionService: class extends (actual.ProfileResolutionService as new (
+      db: unknown
+    ) => object) {
+      async getEffectiveLifecycle(profileId: string) {
+        return profileId === FINDING ? lifecycle : null;
+      }
+      async getEffectiveLifecycles(ids: readonly string[]) {
+        return new Map(
+          ids.map((id) => [id, id === FINDING ? lifecycle : null])
+        );
+      }
+    },
+  };
+});
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { clearSpaceContractCache } from "./space-start-read.js";
+import { readSpaceHealth } from "./space-health-sources.js";
+import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
+import type { Context } from "../../types/context.js";
+
+const ALICE = "user-alice";
+const BOB = "user-bob";
+const WS = "55555555-5555-4555-8555-555555555555";
+const WS_HID = "77777777-7777-4777-8777-777777777777"; // Bob's: Alice cannot see it
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    const def =
+      c.primary && type === "uuid" ? " default gen_random_uuid()" : "";
+    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
+  });
+  const schema = cfg.schema ? `"${cfg.schema}".` : "";
+  return `create table if not exists ${schema}"${cfg.name}" (${cols.join(", ")});`;
+}
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+async function playbook(o: {
+  name: string;
+  profileSlug: string | null;
+  stages: unknown[];
+  guidance?: unknown[];
+}) {
+  await q(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version, executor, status, subject_profile, guidance, metadata, created_at, updated_at)
+     values (gen_random_uuid(),$1,$2,$3,'g','[]','{"kind":"none"}','{}','[]',$4::jsonb,'[]','[]',3,'is-agent','active',$5::jsonb,$6::jsonb,'{}',now(),now())`,
+    [
+      WS,
+      ALICE,
+      o.name,
+      JSON.stringify(o.stages),
+      JSON.stringify(o.profileSlug ? { profileSlug: o.profileSlug } : {}),
+      JSON.stringify(o.guidance ?? []),
+    ]
+  );
+}
+
+const reader = { userId: ALICE };
+const REL = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const WS_OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const FILE_KIND = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const OTHER_KIND = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+async function prop(o: {
+  slug: string;
+  profile: string;
+  type?: string;
+  relationDefId?: string | null;
+  workspaceId?: string | null;
+  constraints?: Record<string, unknown>;
+  uiHints?: Record<string, unknown>;
+  targetProfileId?: string | null;
+}) {
+  const id = (
+    await q<{ id: string }>(
+      `insert into property_defs (id, slug, profile_id, workspace_id, value_type, constraints, ui_hints, relation_def_id, target_profile_id, created_at, updated_at)
+       values (gen_random_uuid(),$1,$2,$3,$4,$6::jsonb,$7::jsonb,$5,$8,now(),now()) returning id`,
+      [
+        o.slug,
+        o.profile,
+        o.workspaceId ?? null,
+        o.type ?? "entity_id",
+        o.relationDefId ?? null,
+        JSON.stringify(o.constraints ?? {}),
+        JSON.stringify(o.uiHints ?? {}),
+        o.targetProfileId ?? null,
+      ]
+    )
+  ).rows[0]!.id;
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle) values ($1,$2,false,0,false)`,
+    [o.profile, id]
+  );
+  return id;
+}
+
+let DUP_ID = "";
+
+beforeAll(async () => {
+  for (const t of h.tables) {
+    const cfg = getTableConfig(t as PgTable);
+    if (cfg.schema)
+      await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
+    await h.client!.exec(ddlFor(t as PgTable));
+  }
+  await q(
+    `insert into users (id, name, email, user_type) values ($1,'Alice',$2,'human'), ($3,'Bob',$4,'human')`,
+    [ALICE, "a@x.io", BOB, "b@x.io"]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, entity_scope) values ($1,'finding','finding','kind','workspace'), ($2,'other','other','kind','workspace'), ($3,'file','file','kind','workspace')`,
+    [FINDING, OTHER_KIND, FILE_KIND]
+  );
+  await q(
+    `insert into relation_defs (id, slug, created_at, updated_at) values ($1,'part_of',now(),now())`,
+    [REL]
+  );
+  const spaces: Array<[string, string, string, unknown]> = [
+    [
+      WS,
+      "Builder",
+      ALICE,
+      {
+        intent: { label: "Product", produces: ["finding"], primary: "finding" },
+        onboarding: {
+          purpose: "Keep findings moving",
+          skills: [
+            { slug: "triage", mode: "always" },
+            { slug: "voice", mode: "always" },
+          ],
+          rules: [{ key: "triage-voice" }],
+        },
+        healthIgnores: {
+          "always-on-skills": {
+            reason: "voice is the brand's second always-on skill, on purpose",
+          },
+          "no-such:finding": { reason: "stale" },
+        },
+      },
+    ],
+    [WS_OTHER, "Other", ALICE, {}],
+    [WS_HID, "Bob's", BOB, {}],
+  ];
+  for (const [id, name, owner, settings] of spaces) {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, created_at, updated_at) values ($1,$2,$3,$4::jsonb,now(),now())`,
+      [id, name, owner, JSON.stringify(settings)]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, joined_at) values (gen_random_uuid(),$1,$2,'owner',now())`,
+      [id, owner]
+    );
+  }
+  await playbook({
+    name: "Fix a finding",
+    profileSlug: "finding",
+    guidance: [{ ref: "skill:triage" }],
+    stages: [
+      { key: "fix", name: "Fix", subjectStatus: " fixing " },
+      {
+        key: "v",
+        name: "Verify",
+        subjectStatus: "fixed",
+        onApproved: " verified ",
+      },
+    ],
+  });
+  await playbook({
+    name: "Weekly triage",
+    profileSlug: "finding",
+    stages: [{ key: "t", name: "Triage", subjectStatus: "shipped" }],
+  });
+  await playbook({
+    name: "Paused daily",
+    profileSlug: "finding",
+    stages: [],
+  });
+  DUP_ID = await prop({ slug: "duplicateOf", profile: FINDING });
+  await prop({ slug: "parent", profile: FINDING, relationDefId: REL });
+  // A property that points at a FILE is an attachment, not a relation: exempt
+  // (the target kind is `constraints.targetProfileSlug`, or the older
+  // `uiHints.linkedProfileSlug`). One that points at a person is not.
+  await prop({
+    slug: "attachment",
+    profile: FINDING,
+    constraints: { targetProfileSlug: "file" },
+  });
+  await prop({
+    slug: "attachmentOld",
+    profile: FINDING,
+    uiHints: { linkedProfileSlug: "file" },
+  });
+  await prop({
+    slug: "owner",
+    profile: FINDING,
+    constraints: { targetProfileSlug: "person" },
+  });
+  // The canonical FK alone names the target; the constraint, then the hint,
+  // win when present (a constraint that says person beats a hint that says file).
+  await prop({
+    slug: "attachmentFk",
+    profile: FINDING,
+    targetProfileId: FILE_KIND,
+  });
+  await prop({
+    slug: "ownerBoth",
+    profile: FINDING,
+    constraints: { targetProfileSlug: "person" },
+    uiHints: { linkedProfileSlug: "file" },
+  });
+  await prop({ slug: "title2", profile: FINDING, type: "string" });
+  await prop({ slug: "elsewhere", profile: FINDING, workspaceId: WS_OTHER });
+  await prop({ slug: "link", profile: OTHER_KIND });
+});
+
+describe("readSpaceHealth on a seeded space", () => {
+  it("reads stage statuses off the real rows and says whether schedules were read", async () => {
+    clearSpaceContractCache();
+    const hl = await readSpaceHealth(reader, WS);
+    const by = (id: string) => hl.checks.find((c) => c.id === id)!;
+    // "shipped" is not in the finding lifecycle. " fixing " and " verified "
+    // are PADDED in the stored stages: flow.of trims them, so they are declared.
+    const bad = by("playbook-undeclared-status").findings;
+    expect(bad.map((f) => [f.tier, f.what.includes('"shipped"')])).toEqual([
+      ["error", true],
+    ]);
+    // No schedule worker is seeded: overlap is "ok" only because schedules WERE read.
+    expect(by("playbook-overlap").status).not.toBe("unavailable");
+    expect(by("playbook-overlap").notes.join()).not.toContain("not read");
+  });
+
+  it("lists exactly the entity-id properties that hold no relation, of the contract's kinds, in this space", async () => {
+    const hl = await readSpaceHealth(reader, WS);
+    const f = hl.checks.find((c) => c.id === "relation-as-property")!.findings;
+    // `duplicateOf` (no target), `owner` (person) and `ownerBoth` (constraint
+    // person beats a file hint) are gaps; `attachment` (constraint file),
+    // `attachmentOld` (hint file) and `attachmentFk` (FK to the file kind only)
+    // are exempt; `parent` holds a relation.
+    expect(f.map((x) => x.key).sort()).toEqual([
+      "relation-as-property:finding.duplicateOf",
+      "relation-as-property:finding.owner",
+      "relation-as-property:finding.ownerBoth",
+    ]);
+    expect(f[0]!.evidence[0]!.id).toBe(DUP_ID);
+  });
+
+  it("reads the ignore store: the ignored finding is listed with its reason, the stale one is said", async () => {
+    const hl = await readSpaceHealth(reader, WS);
+    const skills = hl.checks.find((c) => c.id === "always-on-skills")!;
+    expect(skills.findings).toEqual([]);
+    expect(hl.ignored).toEqual([
+      expect.objectContaining({
+        key: "always-on-skills",
+        reason: "voice is the brand's second always-on skill, on purpose",
+      }),
+    ]);
+    expect(hl.ignoreProblems.join("|")).toContain("match no current finding");
+    expect(hl.contractDerivedAt).toBeTruthy();
+  });
+
+  it("a space the reader cannot see is not found, never a health report", async () => {
+    await expect(readSpaceHealth(reader, WS_HID)).rejects.toThrow(
+      /No space .* that you can see/
+    );
+  });
+});
+
+/**
+ * The frame op `space.health` (frame contract 10) is THIS read, lean: the map
+ * draws the findings `synap_diagnose` lists, never a second judgement. Rules
+ * out an op that re-derives findings (different keys or tiers), one that
+ * drops a check, and one that answers "no issues" for a space the viewer
+ * cannot see.
+ */
+describe("the frame op space.health", () => {
+  const viewer = { userId: ALICE } as Context;
+
+  it("answers the same checks and finding keys, tiers, sentences and fixes as readSpaceHealth", async () => {
+    clearSpaceContractCache();
+    const hl = await readSpaceHealth(reader, WS);
+    const answer = (await runFrameReadOp(viewer, "space.health", {}, WS)) as {
+      workspaceId: string;
+      tiers: unknown;
+      checks: Array<{
+        id: string;
+        status: string;
+        findings: Array<{
+          key: string;
+          tier: string;
+          what: string;
+          fix: string;
+          evidence: Array<{ id: string | null; name: string }>;
+        }>;
+      }>;
+      ignored: Array<{ key: string; reason: string }>;
+    };
+    expect(answer.workspaceId).toBe(WS);
+    expect(answer.tiers).toEqual(hl.tiers);
+    expect(answer.checks.map((c) => [c.id, c.status])).toEqual(
+      hl.checks.map((c) => [c.id, c.status])
+    );
+    const findings = (
+      checks: Array<{
+        findings: Array<{
+          key: string;
+          tier: string;
+          what: string;
+          fix: string;
+          evidence: Array<{ id?: string | null; name: string }>;
+        }>;
+      }>
+    ) =>
+      checks.flatMap((c) =>
+        c.findings.map((f) => ({
+          key: f.key,
+          tier: f.tier,
+          what: f.what,
+          fix: f.fix,
+          evidence: f.evidence.map((e) => [e.id ?? null, e.name]),
+        }))
+      );
+    expect(findings(answer.checks)).toEqual(findings(hl.checks));
+    // The seed holds real findings: the comparison is not of two empty lists.
+    expect(findings(answer.checks).map((f) => f.key)).toContain(
+      "relation-as-property:finding.duplicateOf"
+    );
+    expect(answer.ignored.map((i) => [i.key, i.reason])).toEqual(
+      hl.ignored.map((i) => [i.key, i.reason])
+    );
+  });
+
+  it("a space the viewer cannot see is NOT_FOUND, never a report with no issues", async () => {
+    await expect(
+      runFrameReadOp(viewer, "space.health", {}, WS_HID)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("with no space to stamp, it is refused as the frame's error", async () => {
+    await expect(
+      runFrameReadOp(viewer, "space.health", {}, null)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});

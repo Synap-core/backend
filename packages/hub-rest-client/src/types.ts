@@ -871,6 +871,8 @@ export interface KnowledgeAnswerSource {
   substrate: string;
   id: string;
   title: string;
+  /** The attached document's id; absent when the match has none. */
+  documentId?: string;
 }
 
 /** A pending capture that text-matched the query — not a fact; do not re-capture. */
@@ -1062,7 +1064,8 @@ export interface FocusSessionExpectedOutput {
     | "decision_resolved"
     | "withdrawn"
     | "session_ended"
-    | "not_asked";
+    | "not_asked"
+    | "param_supplied";
   /**
    * WHERE to go for this deliverable — an in-pod object or an external link.
    * ONE union, two arms; nothing else (free text is `why`).
@@ -1681,8 +1684,8 @@ export interface HubSessionCriterion {
  * Input for PATCH /api/hub/focus-sessions/:id. Every field is a WHOLESALE
  * replace except `expectedOutputs` (merged server-side by label — see
  * `FocusSessionExpectedOutput`), `metadata`/`verificationReport` (shallow-
- * merged into the existing bag) and `addAgentId` (an APPEND alongside the
- * `agentIds` replace). `null` on `title`/`subjectEntityId`/`followPlaybookId`/
+ * merged into the existing bag), `addAgentId` (an APPEND alongside the
+ * `agentIds` replace) and `removeAgentId` (one agent off). `null` on `title`/`subjectEntityId`/`followPlaybookId`/
  * `followStageKey` CLEARS the field; `undefined` (the default) leaves it alone.
  */
 export interface UpdateFocusSessionInput {
@@ -1694,6 +1697,8 @@ export interface UpdateFocusSessionInput {
   goal?: string;
   agentIds?: string[];
   addAgentId?: string;
+  /** Take ONE agent off the roster (never the wholesale `agentIds`). */
+  removeAgentId?: string;
   expectedOutputs?: FocusSessionExpectedOutput[];
   verificationReport?: Record<string, unknown>;
   currentStage?: string;
@@ -2230,6 +2235,13 @@ export interface HubSpaceBriefSkillRef {
   when?: string;
 }
 
+/** A request a space takes, in its owner's words — mirrors `SpaceBriefIntent`. */
+export interface HubSpaceBriefIntent {
+  phrase: string;
+  /** BCP 47 (`en`, `fr`). */
+  locale?: string;
+}
+
 /** A space's brief as stored at `settings.onboarding` (normalized). */
 export interface HubSpaceBrief {
   purpose?: string;
@@ -2243,6 +2255,7 @@ export interface HubSpaceBrief {
   rules?: HubSpaceBriefRuleRef[];
   skills?: HubSpaceBriefSkillRef[];
   fetch?: HubSpaceBriefFetchHint[];
+  intents?: HubSpaceBriefIntent[];
 }
 
 /**
@@ -2259,6 +2272,13 @@ export interface HubBuiltSpaceBrief {
   persona?: string;
   anchors?: { root?: { kind: string; entityId?: string }; context?: string[] };
   rules?: string[];
+  /** Present only when `rules` was capped: how many rule keys exist. */
+  rulesTotal?: number;
+  /**
+   * The space's declared skills. The `always` refs are never shed to fit;
+   * `when` and the on-demand refs may be (named in `trimmed`).
+   */
+  skills?: HubSpaceBriefSkillRef[];
   expertise?: HubSpaceBriefExpertise;
   collect?: Array<{ kind: string; what?: string; cardinality?: string }>;
   keyKinds?:
@@ -2333,6 +2353,20 @@ export interface HubOrientResult {
   teamRoster?: HubOrientTeamRoster;
   /** The pinned space's brief — present only when orient was pinned. */
   brief?: HubBuiltSpaceBrief | { status: "unavailable" };
+  /**
+   * `detail: "full"` pinned orient only: the space contract, derived (pod
+   * `services/space-contract`). Every field is `derived | missing |
+   * unavailable`; typed loosely here for version skew.
+   */
+  contract?:
+    Record<string, unknown> | { status: "unavailable"; error?: string };
+  /**
+   * A space-pinned orient: the START BLOCK, read first (what to do first, the
+   * path of the main object, who moves each step, rules, side spaces). Each
+   * part is `derived | missing | unavailable`; `{ status: "unavailable" }`
+   * when the derivation failed. Structural: the pod's `SpaceStart`.
+   */
+  start?: Record<string, unknown> | { status: "unavailable"; error?: string };
 }
 
 export interface HubOrientOptions {

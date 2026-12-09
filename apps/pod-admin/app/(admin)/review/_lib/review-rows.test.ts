@@ -20,6 +20,7 @@ import {
   reviewRows,
   reviewRowMembers,
   reviewSessionOf,
+  reviewSetOf,
   rowsInView,
   rejectedRows,
   summarizeBatch,
@@ -879,5 +880,76 @@ describe("Review by package (founder B-1)", () => {
       ])
     );
     expect(bookkeepingSuggestion(notMine)).toBeNull();
+  });
+});
+
+describe("reviewSetOf — the set a review link names (`?ids=`)", () => {
+  const id = (n: number) =>
+    `7a000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
+
+  it("keeps the uuids once each, and counts what it left out", () => {
+    expect(
+      reviewSetOf(`${id(1)},${id(2)},not-an-id,${id(1)},${id(3)}`)
+    ).toEqual({ ids: [id(1), id(2), id(3)], ignored: 1 });
+  });
+
+  it("reads at most the set's bound; the rest is counted, never dropped silently", () => {
+    const raw = Array.from({ length: 102 }, (_, i) => id(i + 1)).join(",");
+    const set = reviewSetOf(raw);
+    expect(set?.ids).toHaveLength(100);
+    expect(set?.ignored).toBe(2);
+  });
+
+  it("no ids param is no set; an empty one is a set naming nothing", () => {
+    expect(reviewSetOf(null)).toBeNull();
+    expect(reviewSetOf("")).toEqual({ ids: [], ignored: 0 });
+  });
+});
+
+describe("a row about one object opens on that object (founder, 7 Dec 2026)", () => {
+  const T = "66666666-6666-4666-8666-666666666666";
+  const about = (targetType: string, over: Partial<ProposalFacts> = {}) =>
+    new Map([
+      facts("c1-p1", {
+        proposalType: "update",
+        targetType,
+        targetId: T,
+        ...over,
+      }),
+    ]);
+
+  it("one update of a document, an entity, a session, a rule: the object's page with the change", () => {
+    for (const [targetType, page] of [
+      ["document", "document"],
+      ["entity", "entity"],
+      ["focus_session", "session"],
+      ["skill", "skill"],
+      ["rule", "skill"],
+    ]) {
+      const [row] = reviewRows([cluster("c1")], about(targetType!));
+      expect(row!.objectHref).toBe(`/open/${page}/${T}?change=c1-p1`);
+      // The decision stays a quick look beside it.
+      expect(row!.detail).toEqual({ kind: "proposal", proposalId: "c1-p1" });
+    }
+  });
+
+  it("a create, a kind no page draws, or a cluster of several: the row opens its decision", () => {
+    expect(
+      reviewRows(
+        [cluster("c1")],
+        about("entity", { proposalType: "create" })
+      )[0]!.objectHref
+    ).toBeNull();
+    expect(
+      reviewRows([cluster("c1")], about("playbook"))[0]!.objectHref
+    ).toBeNull();
+    const several = reviewRows(
+      [cluster("c1", { count: 2, proposalIds: ["c1-p1", "c1-p2"] })],
+      new Map([
+        ...about("entity"),
+        facts("c1-p2", { proposalType: "update", targetType: "entity" }),
+      ])
+    )[0]!;
+    expect(several.objectHref).toBeNull();
   });
 });

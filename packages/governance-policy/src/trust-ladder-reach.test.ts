@@ -71,6 +71,21 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     action: "file_entities",
     forcePropose: true,
   },
+  // The confused-deputy guard: a person's automation an AI's change set off.
+  AGENT_SET_OFF_AUTOMATION: {
+    subjectType: "entity",
+    action: "update",
+    forcePropose: true,
+    setOffAutomation: true,
+  },
+  // An agent withdrawing a step that waits on the person: the door's own
+  // reason, carried with its force.
+  WITHDRAWS_PERSONS_ASK: {
+    subjectType: "focus_session",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
+  },
   CRITERIA_CHANGE: {
     subjectType: "focus_session",
     action: "update",
@@ -113,7 +128,7 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
   AGENT_OWNED_DESTRUCTIVE: {
     subjectType: "entity",
     action: DESTRUCTIVE_ACTIONS[0]!,
-    governanceMode: "agent-owned",
+    isAgentOwnedWorkspace: true,
     allowDestructiveAutoApprove: true,
   },
   WRITES_REQUIRE_PROPOSAL: {
@@ -135,6 +150,12 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     subjectType: "entity",
     action: "transition",
     lifecycleMove: { intoTerminal: true, humanOnly: false },
+  },
+  // A row born done/lost (the create door's floor): the same rung 2.85.
+  BORN_FINAL: {
+    subjectType: "entity",
+    action: "create",
+    lifecycleMove: { intoTerminal: true, humanOnly: false, born: true },
   },
   LIFECYCLE_REOPEN: {
     subjectType: "entity",

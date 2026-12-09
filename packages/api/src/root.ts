@@ -44,6 +44,7 @@ import { profilesRouter } from "./routers/profiles.js";
 import { surfacesRouter } from "./routers/surfaces.js";
 import { surfaceContextRouter } from "./routers/surface-context.js";
 import { surfaceFrameReadRouter } from "./routers/surface-frame-read.js";
+import { realtimeRouter } from "./routers/realtime.js";
 import { propertyDefsRouter } from "./routers/property-defs.js";
 import { profilePropertiesRouter } from "./routers/profile-properties.js";
 import { relationDefsRouter } from "./routers/relation-defs.js";
@@ -51,8 +52,10 @@ import { profileRelationsRouter } from "./routers/profile-relations.js";
 import { intelligenceRouter } from "./routers/intelligence.js";
 import { agentUsersRouter } from "./routers/agent-users.js";
 import { machinesRouter } from "./routers/machines.js";
+import { installationsRouter } from "./routers/installations.js";
 import { devicesRouter } from "./routers/devices.js";
 import { fleetRouter } from "./routers/fleet.js";
+import { personalitiesRouter } from "./routers/personalities.js";
 import { presenceRouter } from "./routers/presence.js";
 import { governanceRulesRouter } from "./routers/governance-rules.js";
 import { governanceCeilingsRouter } from "./routers/governance-ceilings.js";
@@ -72,6 +75,7 @@ import { notifCenterRouter } from "./routers/notif-center.js";
 import { connectionPrefsRouter } from "./routers/connection-prefs.js";
 import { proactiveRouter } from "./routers/proactive.js";
 import { podHealthRouter } from "./routers/pod-health.js";
+import { backupsRouter } from "./routers/backups.js";
 import { syncManagementRouter } from "./routers/sync-management.js";
 import { trustedIssuersRouter } from "./routers/trusted-issuers.js";
 import { applicationConnectionsRouter } from "./routers/application-connections.js";
@@ -183,6 +187,8 @@ export const coreRouter = router({
     surfaceContextRouter,
     surfaceFrameReadRouter
   ),
+  // A signed-in session's ticket to one document's live room (0470).
+  realtime: realtimeRouter,
   propertyDefs: propertyDefsRouter,
   profileProperties: profilePropertiesRouter,
   relationDefs: relationDefsRouter,
@@ -190,11 +196,17 @@ export const coreRouter = router({
   agentUsers: agentUsersRouter,
   // Computers (MACHINE-IDENTITY-PLAN W5): Connected › Computers.
   machines: machinesRouter,
+  // What is installed on the person's computers, and the one install flow
+  // of a tool onto one of them (decision 8023c577): pod admin's door.
+  installations: installationsRouter,
   // Signed-in devices of the Synap apps.
   devices: devicesRouter,
   // The devices registry: the Devices page. `fleet`, because `devices`
   // above is the signed-in apps.
   fleet: fleetRouter,
+  // Stored ways Synap AI works, picked on a chat turn (design 880e6ec7,
+  // decision 5c657b30).
+  personalities: personalitiesRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
   governanceCeilings: governanceCeilingsRouter,
@@ -218,6 +230,7 @@ export const coreRouter = router({
   proactive: proactiveRouter,
   // Pod admin › Pod health: resource readings, alert thresholds, host actions.
   podHealth: podHealthRouter,
+  backups: backupsRouter,
   sync: syncManagementRouter,
   trustedIssuers: trustedIssuersRouter,
   applicationConnections: applicationConnectionsRouter,

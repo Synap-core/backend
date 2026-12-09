@@ -22,6 +22,7 @@ import { z } from "@hono/zod-openapi";
 import { PACKAGE_UPDATE_ROW_KINDS } from "@synap-core/types/package-updates";
 import {
   CapabilityComputerSpecSchema,
+  TOOL_AUTH_BINDINGS,
   pickComputerSpec,
 } from "@synap-core/types/capability-manifest";
 
@@ -31,6 +32,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../../../services/capabilities/marketplace-install.js";
+import { assertMayApplyCapabilityDefinition } from "../../../services/capabilities/install-scope.js";
 import {
   isSetupRequiredLike,
   SETUP_FAILURE_CLASSES,
@@ -127,6 +129,27 @@ export const ToolDefSchema = z.object({
   description: z.string().optional(),
   inputSchema: z.record(z.string(), z.unknown()).optional(),
   credentialRef: z.string().optional(),
+  /**
+   * Whose credential the tool runs with: "static" (its own credentialRef,
+   * the default), "per_user", "per_agent" or "per_entity" (a vault key per
+   * principal). Persisted on the tool row at install. The rule that a
+   * per-principal binding needs a vault credential is checked by the
+   * installer (`capabilityAuthProblems`, @synap-core/types/capability-manifest).
+   */
+  authBinding: z.enum(TOOL_AUTH_BINDINGS).optional(),
+  /** What the login will be allowed to do (shown to the person; not enforced). */
+  scopes: z.array(z.string().min(1)).optional(),
+  /**
+   * Several ways to connect (design 26e884d9): each method carries its own
+   * `credentialRef` / `authBinding` / `scopes`, plus `key`, `label`, `acts`,
+   * `gives`, `podWide` and `config`. Shape-checked by the installer
+   * (`capabilityAuthProblems`), which names every problem at once — a Zod
+   * shape here would report only the first. Without this slot zod stripped
+   * it and a methods[] tool installed with no credential at all.
+   */
+  methods: z.array(z.record(z.string(), z.unknown())).optional(),
+  /** Method keys, most preferred first. Checked by the installer, like `methods`. */
+  preference: z.array(z.string()).optional(),
   executor: z.enum(["is-agent", "external-agent", "hybrid"]).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   // Descriptive behavioral config stored in tool.metadata (the applier passes
@@ -179,6 +202,11 @@ export const SkillDefSchema = z.object({
   executionMode: z.enum(["sync", "async", "box"]).optional(),
   timeoutSeconds: z.number().min(1).max(300).optional(),
   requires: z.array(z.string()).optional(),
+  /**
+   * The method keys of its tool that can serve this verb (absent: every
+   * method). Checked by the installer (`capabilityAuthProblems`).
+   */
+  methods: z.array(z.string()).optional(),
 });
 
 // A PLAYBOOK template the definition seeds — the ONE playbook definition
@@ -302,6 +330,9 @@ export const CapabilityDefinitionSchema = z
     licence: z.string().optional(),
     services: z.array(z.record(z.string(), z.unknown())).optional(),
     recipes: z.array(z.record(z.string(), z.unknown())).optional(),
+    loginItem: z.record(z.string(), z.unknown()).optional(),
+    postInstall: z.record(z.string(), z.unknown()).optional(),
+    settings: z.record(z.string(), z.unknown()).optional(),
   })
   .superRefine((def, ctx) => {
     const blocks = pickComputerSpec(def as Record<string, unknown>);
@@ -946,6 +977,14 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
           404
         );
       }
+
+      // Installed only where the person may install it (finding 15f4851e);
+      // a refusal is a 403 (FORBIDDEN, below).
+      await assertMayApplyCapabilityDefinition({
+        userId: acting.userId,
+        definition,
+        workspaceId: workspaceId ?? null,
+      });
 
       const ctx = await createHubProtocolCallerContext(
         acting.userId,

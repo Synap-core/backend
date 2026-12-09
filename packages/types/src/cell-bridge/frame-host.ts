@@ -29,13 +29,26 @@
  *     space and the frame has none (`cellBridgeReadRefusal`), with only its
  *     own params (`pickBridgeParams`), at most 8 in flight, an answer of at
  *     most 1 M characters (`cellBridgeAnswer`); a failed read is an ERROR;
- *   - a write: refused for a page and for a frame without a type
- *     (`cellBridgeWriteRefusal`), only an op of `CELL_BRIDGE_WRITE_OPS` with a
- *     checked payload (`pickBridgeWritePayload`), stamped by the HOST with
+ *     a read asked again while it runs (the page SDK's retry) is read,
+ *     counted and answered once (`cellBridgeReadKey`);
+ *   - a write: refused, every one, while the frame draws a proposed state
+ *     (its init carries `proposed`, contract v9: a pending request is
+ *     read-only, deciding it is the host's bar); refused for a page and for
+ *     a frame without a type (`cellBridgeWriteRefusal`), only an op of
+ *     `CELL_BRIDGE_WRITE_OPS` with a checked payload
+ *     (`pickBridgeWritePayload`), stamped by the HOST with
  *     `viewContext`, `source: "user"` and its lens; the frame reads what the
  *     pod answered (approved, proposed or denied), never an optimistic yes;
  *   - `synap:context` → the host's context (`context()`, frame contract v3),
  *     or an error when the host gives none;
+ *   - REVIEW MODE (`review`, `review-mode.ts`): a cell not approved yet.
+ *     Every write is denied first (`CELL_FRAME_REVIEW_WRITE_REFUSED`);
+ *     navigate, open-panel and surface:open reach no `on.*` (links off); it
+ *     reads only `review.sample`, never `read`, unless it is this pod's and
+ *     the person chose "Run with my data" (`cellFrameReviewRead`);
+ *   - `synap:hotkey` (`frame-hotkeys.ts`: the command bar's chord, the only
+ *     one a frame forwards) → `on.hotkey`, in review mode too: it carries
+ *     nothing out of the frame;
  *   - navigate, toast, open-panel, surface:open, context-update → `on.*`; a
  *     web address is never handed to `on.navigate`: it goes to
  *     `on.openExternal` without its query and fragment, for the host to ask
@@ -52,6 +65,7 @@ import {
   cellBridgeAnswer,
   cellBridgeContextAnswer,
   cellBridgeErrorText,
+  cellBridgeReadKey,
   type CellBridgeEventLike,
   type CellBridgeTarget,
 } from "./host.js";
@@ -79,6 +93,13 @@ import {
   type CellFrameErrorReason,
 } from "./messages.js";
 import type { CellFrameInitContext } from "./module-frame.js";
+import { parseFrameHotkey, type FrameHotkey } from "./frame-hotkeys.js";
+import { CELL_FRAME_PROPOSED_WRITE_REFUSED } from "./proposed-input.js";
+import {
+  CELL_FRAME_REVIEW_WRITE_REFUSED,
+  cellFrameReviewRead,
+  type CellFrameReview,
+} from "./review-mode.js";
 import type { SurfaceContext } from "./surface-context.js";
 
 /** The lens the host stamps on every read and write: never the frame's. */
@@ -132,6 +153,12 @@ export interface CellFrameHostOptions {
   ) => Promise<unknown>;
   /** One checked write, through the pod's governed door. Absent: every write is denied. */
   write?: (request: CellFrameWriteRequest) => Promise<CellBridgeMutateResult>;
+  /**
+   * The frame runs a cell that is not approved yet (`review-mode.ts`): no
+   * write, no link, and sample reads unless the person opted in to their own
+   * data. Absent: the frame is not in review.
+   */
+  review?: CellFrameReview;
   on?: {
     status?: (status: CellFrameStatus) => void;
     resize?: (height: number) => void;
@@ -151,6 +178,12 @@ export interface CellFrameHostOptions {
     ) => void;
     openSurface?: (surface: CellFrameSurfaceRequest) => void;
     contextUpdate?: (meta: Record<string, unknown>) => void;
+    /**
+     * The reader pressed the command bar's chord inside the frame
+     * (`synap:hotkey`): the host opens its command bar. Absent: the chord
+     * does nothing.
+     */
+    hotkey?: (hotkey: FrameHotkey) => void;
   };
 }
 
@@ -194,16 +227,35 @@ function mutateAnswer(
 /** The `message` handler for one running module frame (one per frame load). */
 export function createCellFrameHost(options: CellFrameHostOptions) {
   let inFlight = 0;
+  // The reads running now, by `cellBridgeReadKey`.
+  const running = new Set<string>();
   let ready = false;
   let mounted = false;
   const mechanism = options.mechanism ?? "module";
-  const on = options.on ?? {};
+  const review = options.review;
+  // In review, sample data unless the person chose "Run with my data".
+  const read = cellFrameReviewRead(review, options.read);
+  // In review, nothing the frame asks leaves it: links reach no host door.
+  const on: NonNullable<CellFrameHostOptions["on"]> = review
+    ? {
+        ...options.on,
+        navigate: undefined,
+        openExternal: undefined,
+        openPanel: undefined,
+        openSurface: undefined,
+      }
+    : (options.on ?? {});
 
   return async function onMessage(event: CellBridgeEventLike): Promise<void> {
     const frame = options.frameWindow();
     if (!frame || event.source !== frame) return;
     if (event.origin !== "null") return;
     if (acceptFrameHello(frame, event)) return;
+    const hotkey = parseFrameHotkey(event.data);
+    if (hotkey) {
+      on.hotkey?.({ key: hotkey.key, mod: hotkey.mod });
+      return;
+    }
     const msg = parseCellFrameMessage(event.data);
     if (!msg) return;
 
@@ -276,25 +328,28 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           fail(refusal);
           return;
         }
-        if (!options.read) {
+        if (!read) {
           fail(CELL_FRAME_NO_READS);
           return;
         }
+        const params = pickBridgeParams(msg.operation, msg.params);
+        const key = cellBridgeReadKey(msg.id, msg.operation, params);
+        // A copy of a read that is running: the read in flight answers it.
+        if (running.has(key)) return;
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
           fail(BUSY);
           return;
         }
         inFlight += 1;
+        running.add(key);
         try {
-          const data = await options.read(
-            msg.operation,
-            pickBridgeParams(msg.operation, msg.params)
-          );
+          const data = await read(msg.operation, params);
           post(cellBridgeAnswer(msg.id, data));
         } catch (err) {
           fail(cellBridgeErrorText(err));
         } finally {
           inFlight -= 1;
+          running.delete(key);
         }
         return;
       }
@@ -306,6 +361,16 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
             status: "denied",
             error,
           });
+        // A cell under review writes nothing, whatever it asks.
+        if (review) {
+          deny(CELL_FRAME_REVIEW_WRITE_REFUSED);
+          return;
+        }
+        // A frame drawing a pending request writes nothing (contract v9).
+        if (options.init().proposed !== undefined) {
+          deny(CELL_FRAME_PROPOSED_WRITE_REFUSED);
+          return;
+        }
         const refusal = cellBridgeWriteRefusal(msg.operation, {
           mechanism,
           identity: options.identity,

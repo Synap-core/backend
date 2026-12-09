@@ -97,9 +97,10 @@ const listPath = (path: string) => path.replace(/\[\d+\]/g, "[]");
  */
 export function fitReply<T extends Record<string, unknown>>(
   data: T,
-  opts: { budget?: number; how?: string } = {}
+  opts: { budget?: number; how?: string; protect?: readonly string[] } = {}
 ): T & { fit?: FitNotice } {
   const budget = opts.budget ?? FIT_BUDGET_CHARS;
+  const protect = new Set(opts.protect ?? []);
   if (replyJson(data).length <= budget) return data;
   const root = { v: copy(data) };
   const omitted: Record<string, number> = {};
@@ -112,6 +113,8 @@ export function fitReply<T extends Record<string, unknown>>(
     let best: { slot: Slot; size: number; kind: "list" | "text" } | null = null;
     for (const slot of slots(root)) {
       if (!slot.path) continue;
+      // A protected top-level key is never cut (orient's `start`).
+      if (protect.has(slot.path.split(/[.[]/)[0]!)) continue;
       const v = slot.get();
       const text = textOf(v);
       const kind =

@@ -5,7 +5,8 @@
  * sibling-pins.json fixes the commit CI lays each sibling repo out at. A pin
  * moves in ONE pull request that also holds every MIRROR of that sibling
  * regenerated against the new commit (a mirror is a file in this repo built
- * from the sibling's source: today door-tool-names.generated.ts). This file is
+ * from the sibling's source; today none: a row with no mirror says why in
+ * `noMirror`, and a bump only moves the commit its tests read). This file is
  * the one place that says which siblings can roll and how each mirror is
  * regenerated and checked, so a person, the preflight and (later steps) a
  * workflow all read the same rows. Commands stay out of sibling-pins.json:
@@ -40,46 +41,26 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 /**
  * One row per rollable sibling. `mirrors[].regenerate` and `.check` are lists
  * of steps `{cwd, argv}` (cwd relative to this repo's root), run in order with
- * the sibling at ../<dir>. The first row's commands are the ones
- * sibling-pins.json's note named before this registry: gen-door-tool-names.ts,
- * prettier on its output, then the same generator with --check.
+ * the sibling at ../<dir>. A pinned sibling nothing is generated from has no
+ * mirror and says why (`noMirror`): its pin still fixes what its tests read.
  */
 export const SIBLINGS = [
   {
     dir: "synap-control-plane-api",
     repo: "Synap-core/control-plane-api",
-    mirrors: [
-      {
-        id: "door-tool-names",
-        outputs: ["packages/api/src/routers/mcp/door-tool-names.generated.ts"],
-        regenerate: [
-          {
-            cwd: "packages/api",
-            argv: ["npx", "tsx", "src/routers/mcp/gen-door-tool-names.ts"],
-          },
-          {
-            cwd: ".",
-            argv: [
-              "npx",
-              "prettier",
-              "--write",
-              "packages/api/src/routers/mcp/door-tool-names.generated.ts",
-            ],
-          },
-        ],
-        check: [
-          {
-            cwd: "packages/api",
-            argv: [
-              "npx",
-              "tsx",
-              "src/routers/mcp/gen-door-tool-names.ts",
-              "--check",
-            ],
-          },
-        ],
-      },
-    ],
+    mirrors: [],
+    noMirror:
+      "Read, never mirrored: backend tests read it at the pin (its pod-tool catalog, package schema, content kinds, reserved app ids); the door tool names derive from each tool's definition (cpOmit), so nothing here is generated from it.",
+  },
+  {
+    dir: "synap-app",
+    repo: "Synap-core/app-bases",
+    mirrors: [],
+    // Its readers (workspace-templates, design-tokens, hooks and web source)
+    // are guards that read ../synap-app in place; none generates a file here.
+    // A bump writes the pin only, and CI runs those readers on it.
+    noMirror:
+      "no file in this repo is generated from app-bases: its readers read ../synap-app in place",
   },
 ];
 
@@ -105,8 +86,16 @@ export function registryProblems(
       problems.push(
         `registry row ${row.dir} has no pin in ${pinsFile}: add the pin or drop the row`
       );
-    if (!row.mirrors?.length)
-      problems.push(`registry row ${row.dir} lists no mirror`);
+    // A sibling with no mirror says so, with its reason: an empty list alone
+    // reads the same as a row whose mirrors were forgotten.
+    if (!row.mirrors?.length && !row.noMirror)
+      problems.push(
+        `registry row ${row.dir} lists no mirror (a sibling with none declares noMirror: "<why>")`
+      );
+    if (row.mirrors?.length && row.noMirror)
+      problems.push(
+        `registry row ${row.dir} lists mirrors and declares noMirror: keep one`
+      );
     for (const m of row.mirrors ?? []) {
       const at = `${row.dir} mirror ${m.id}`;
       if (!m.regenerate?.length || !m.regenerate.every((s) => s.argv?.length))
@@ -139,8 +128,15 @@ export function withPin(text, dir, sha) {
 }
 
 /** Picks the registry rows an invocation names (all when no `--sibling`). */
-export function selectSiblings(registry, dir) {
-  if (!dir) return registry;
+export function selectSiblings(registry, dir, ref) {
+  if (!dir) {
+    // A --ref is one repo's commit: it cannot be every sibling's target.
+    if (ref && registry.length > 1)
+      throw new Error(
+        `--ref ${ref} names one sibling's commit: pass --sibling (${registry.map((r) => r.dir).join(", ")})`
+      );
+    return registry;
+  }
   const rows = registry.filter((r) => r.dir === dir);
   if (!rows.length)
     throw new Error(
@@ -174,14 +170,17 @@ export function planOne({
     head,
     // true / false once the checkout is at the target; null when unknowable
     mirrorsChanged,
+    // the registry's reason when the sibling has no mirror at all
+    noMirror: row.noMirror ?? null,
   };
 }
 
 export function render(plans) {
   return plans
     .map((p) => {
-      const mirrors =
-        p.mirrorsChanged === null
+      const mirrors = p.noMirror
+        ? `none (${p.noMirror})`
+        : p.mirrorsChanged === null
           ? p.checkout === "absent"
             ? `unknown: ../${p.dir} is not checked out (check it out at ${p.target.slice(0, 10)} to learn)`
             : `unknown: ../${p.dir} is at ${p.head?.slice(0, 10)}, not ${p.target.slice(0, 10)}`
@@ -232,7 +231,7 @@ export async function plan(io, { sibling, ref } = {}, registry = SIBLINGS) {
   });
   if (problems.length) throw new Error(problems.join("\n"));
   const out = [];
-  for (const row of selectSiblings(registry, sibling)) {
+  for (const row of selectSiblings(registry, sibling, ref)) {
     const target = await resolveTarget(io, row, ref);
     const head = io.head(row.dir);
     let lag = null;
@@ -244,9 +243,9 @@ export async function plan(io, { sibling, ref } = {}, registry = SIBLINGS) {
       }
     } else if (pins.get(row.dir) === target) lag = 0;
     let mirrorsChanged = null;
-    if (head === target) {
+    if (head === target && row.mirrors?.length) {
       mirrorsChanged = false;
-      for (const m of row.mirrors) {
+      for (const m of row.mirrors ?? []) {
         try {
           for (const s of m.check) runStep(io, s);
         } catch {
@@ -277,14 +276,15 @@ export async function apply(io, { sibling, ref } = {}, registry = SIBLINGS) {
   if (problems.length) throw new Error(problems.join("\n"));
   const done = [];
   let text = pinsText;
-  for (const row of selectSiblings(registry, sibling)) {
+  for (const row of selectSiblings(registry, sibling, ref)) {
     const target = await resolveTarget(io, row, ref);
     const head = io.head(row.dir);
-    if (head !== target)
+    // Only a mirror needs the checkout: a sibling without one rolls by its pin.
+    if (row.mirrors?.length && head !== target)
       throw new Error(
         `../${row.dir} is ${head ? `at ${head}` : "not checked out"}, not at ${target}: check it out at the target first (a mirror regenerated from another commit would be wrong)`
       );
-    for (const m of row.mirrors) {
+    for (const m of row.mirrors ?? []) {
       for (const s of m.regenerate) runStep(io, s);
       for (const s of m.check) runStep(io, s);
     }
@@ -379,7 +379,7 @@ async function main() {
   } else if (command === "apply") {
     for (const d of await apply(io, opts))
       console.log(
-        `${d.dir}: pin ${d.from.slice(0, 10)} -> ${d.to.slice(0, 10)}, mirrors regenerated and fresh`
+        `${d.dir}: pin ${d.from.slice(0, 10)} -> ${d.to.slice(0, 10)}, ${SIBLINGS.find((r) => r.dir === d.dir)?.mirrors?.length ? "mirrors regenerated and fresh" : "no mirror to regenerate"}`
       );
     console.log(
       `commit ${PINS_FILE_NAME} and the regenerated mirrors in ONE pull request`

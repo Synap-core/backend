@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   permCalls: [] as Array<Record<string, unknown>>,
   sets: [] as Array<Record<string, unknown>>,
   existing: null as Record<string, unknown> | null,
+  suffixMatches: [] as Array<{ slug: string }>,
+  lookups: 0,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -34,7 +36,10 @@ vi.mock("@synap/database", async (importOriginal) => {
             body: h.existing.body ?? null,
           },
         ]
-      : [];
+      : // the slug lookup finds nothing; the suffix query after it answers
+        ++h.lookups > 1
+        ? h.suffixMatches
+        : [];
   const db = {
     select: () => selectChain,
     update: () => ({
@@ -74,6 +79,7 @@ vi.mock("../../../middleware/audit-log.js", () => ({
 }));
 
 import { buildHandlers } from "./build.js";
+import { parseToolArgs } from "../define-tool.js";
 import type { McpToolContext } from "./shared.js";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -99,6 +105,8 @@ beforeEach(() => {
   h.perm = { granted: true };
   h.permCalls.length = 0;
   h.sets.length = 0;
+  h.suffixMatches = [];
+  h.lookups = 0;
   h.existing = {
     id: SKILL_ID,
     slug: "biz/house-style",
@@ -148,6 +156,17 @@ describe("synap_update_skill", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain("nope");
     expect(h.permCalls).toHaveLength(0);
+  });
+
+  it("a stem that is not a slug names the full slug, and writes nothing", async () => {
+    h.existing = null;
+    h.suffixMatches = [{ slug: "media/real-sfx" }];
+    const r = await call({ slug: "real-sfx", body: "# x" }, AGENT);
+
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("Did you mean 'media/real-sfx'");
+    expect(h.permCalls).toHaveLength(0);
+    expect(h.sets).toHaveLength(0);
   });
 
   it("refuses a call with nothing to change", async () => {
@@ -206,11 +225,24 @@ describe("synap_update_skill", () => {
     expect(h.permCalls).toHaveLength(0);
   });
 
-  it("refuses a timeout outside 1..300 in words", async () => {
-    const r = await call({ id: SKILL_ID, timeoutSeconds: 900 }, AGENT);
-
-    expect(r.isError).toBe(true);
-    expect(r.text).toContain("1 to 300");
+  it("refuses a timeout outside 1..300 in words, at the door (the handler never runs)", async () => {
+    // The input check is the tool's input (`timeoutSeconds` 1..300), applied
+    // by `parseToolArgs` before any handler, as on the live call path.
+    for (const timeoutSeconds of [900, 0, 1.5]) {
+      const r = parseToolArgs("synap_update_skill", {
+        id: SKILL_ID,
+        timeoutSeconds,
+      });
+      expect(r.ok, String(timeoutSeconds)).toBe(false);
+      const text = r.ok ? "" : (r.result.content[0] as { text: string }).text;
+      expect(text).toContain("NOTHING WAS CHANGED");
+      expect(text).toContain("timeoutSeconds");
+    }
+    // In bounds, it is taken.
+    expect(
+      parseToolArgs("synap_update_skill", { id: SKILL_ID, timeoutSeconds: 300 })
+        .ok
+    ).toBe(true);
     expect(h.permCalls).toHaveLength(0);
   });
 });
@@ -344,11 +376,24 @@ describe("synap_update_skill — agentTypes", () => {
   });
 
   it("refuses a scope that is not a list of names, before the gate", async () => {
-    for (const bad of ["code", [""], [1], {}]) {
-      const r = await call({ id: SKILL_ID, agentTypes: bad }, AGENT);
-      expect(r.isError).toBe(true);
-      expect(r.text).toContain("agentTypes");
+    // Not a list of strings: refused at the door (the input's type).
+    for (const bad of ["code", [1], {}]) {
+      const parsed = parseToolArgs("synap_update_skill", {
+        id: SKILL_ID,
+        agentTypes: bad,
+      });
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) {
+        expect(parsed.result.isError).toBe(true);
+        expect((parsed.result.content[0] as { text: string }).text).toContain(
+          "agentTypes"
+        );
+      }
     }
+    // A blank name (a string to the input): refused by the handler.
+    const r = await call({ id: SKILL_ID, agentTypes: [""] }, AGENT);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("agentTypes");
     expect(h.permCalls).toHaveLength(0);
   });
 });

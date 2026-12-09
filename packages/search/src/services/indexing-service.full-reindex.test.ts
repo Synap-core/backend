@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
   deleted: [] as string[],
   // What the `documents` reads were asked for (the `where` they passed).
   documentWheres: [] as unknown[],
+  // Import answer per document id: a refusal message, or success.
+  refuse: new Map<string, string>(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -51,7 +53,11 @@ vi.mock("../client.js", () => ({
       documents: (id?: string) => ({
         import: async (docs: Array<Record<string, unknown>>) => {
           h.imported.push(...docs);
-          return docs.map(() => ({ success: true }));
+          return docs.map((d) =>
+            h.refuse.has(d.id as string)
+              ? { success: false, error: h.refuse.get(d.id as string) }
+              : { success: true }
+          );
         },
         export: async () =>
           h.indexedIds.map((i) => JSON.stringify({ id: i })).join("\n"),
@@ -90,6 +96,35 @@ beforeEach(() => {
   h.indexedIds = [];
   h.deleted = [];
   h.documentWheres = [];
+  h.refuse = new Map();
+});
+
+/**
+ * Finding 2d40acc3: Typesense refuses a document per line, without throwing.
+ * The reindex says so in its result (count + Typesense's answer), which the
+ * worker records (searchIndexRejected) instead of reading it as success.
+ */
+describe("a reindex whose documents the index refuses", () => {
+  const refusal =
+    "Field `title` has been declared in the schema, but is not found in the document.";
+
+  it("returns how many were refused and why, as an error", async () => {
+    h.entityRows = [row("ok"), row("untitled", { title: null })];
+    h.refuse.set("untitled", refusal);
+    const result = await new IndexingService().fullReindex(["entities"]);
+    expect(result.entities).toMatchObject({
+      upserted: 1,
+      rejected: 1,
+      rejection: refusal,
+    });
+    expect(result.entities.error).toBeDefined();
+  });
+
+  it("a clean run carries no refusal", async () => {
+    h.entityRows = [row("ok")];
+    const result = await new IndexingService().fullReindex(["entities"]);
+    expect(result.entities.rejected).toBeUndefined();
+  });
 });
 
 describe("fullReindex('entities')", () => {

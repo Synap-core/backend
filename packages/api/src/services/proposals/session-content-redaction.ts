@@ -20,13 +20,34 @@
  * Only a target that EXISTS and is unreadable is redacted: a proposal to START
  * a session (target not yet created) is the proposer's own content.
  *
+ * A DOCUMENT target the viewer may not read is withheld the same way (finding
+ * 9b7d81e1, 2026-12-03). A document edit copies the text it changes into the
+ * row (`ops`, `preview` before/after per section, the undo receipt
+ * `materialized.documentEdit`, the title), and the row's own floor is not the
+ * document's: an edit of a document with no space is filed with no space, and
+ * the list floor (`proposalUserFloor`) admits every pod reader to such a row;
+ * an edit filed in a session is filed in the SESSION's space, whatever the
+ * document's own. "May read the document" is the documents rule
+ * (`loadReadableDocumentTitles`, the access layer's read floor). A viewer the
+ * by-id proposal gate admits (`visibleProposalIds`: the proposer, the owner of
+ * the acting agent, a pod admin, an editor+ of the row's space) keeps the
+ * text. Whoever may decide the proposal is among them, so a row is never
+ * redacted-but-decidable; the set is WIDER than the deciders (under the
+ * default policy an editor keeps the text without deciding), and a pod admin
+ * sees the text of every no-space edit. Both are product decisions, not
+ * something this redaction settles.
+ *
+ * A document that no longer exists, or does not exist yet, is unreadable too:
+ * its row still holds the text (a hard-deleted document's old edit, a create's
+ * body), so it is withheld from everyone the gate does not admit.
+ *
  * Every proposal read door runs rows through this ONE function:
  * `enrichProposalsForDisplay` (tRPC list/get, Hub `GET /proposals/:id`, MCP
  * `get_proposal`), `proposals.groups`, Hub `listProposals`, MCP
  * `list_proposals`.
  */
 import { db, and, inArray } from "@synap/database";
-import { focusSessions } from "@synap/database/schema";
+import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import { resolvePrivateObjectLabel } from "@synap-core/types/vocabulary";
 import { HELD_WRITES_PROPOSAL_TYPE } from "../../utils/held-writes-pack.js";
@@ -37,6 +58,9 @@ import {
 
 /** The target types a proposal uses for a focus session. */
 const SESSION_TARGET_TYPES = new Set(["focus_session", "session"]);
+
+/** The target type a proposal uses for a document. */
+const DOCUMENT_TARGET_TYPE = "document";
 
 /** Envelope keys that name the REQUEST, never the session's content. */
 const ENVELOPE_KEEP = [
@@ -55,6 +79,8 @@ const ENVELOPE_KEEP = [
 ] as const;
 
 interface RedactableRow {
+  /** The proposal's id: the by-id gate that keeps a document edit's text. */
+  id?: string;
   targetType: string;
   targetId: string | null;
   data: unknown;
@@ -70,7 +96,10 @@ function pick(
   return out;
 }
 
-function redactData(raw: unknown): Record<string, unknown> {
+function redactData(
+  raw: unknown,
+  kind: "session" | "document"
+): Record<string, unknown> {
   const record =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const inner =
@@ -80,7 +109,7 @@ function redactData(raw: unknown): Record<string, unknown> {
   const out = pick(record, ENVELOPE_KEEP);
   if (inner) out.data = pick(inner, ["id"]);
   else if ("id" in record) out.id = record.id;
-  out.targetName = resolvePrivateObjectLabel("session");
+  out.targetName = resolvePrivateObjectLabel(kind);
   return out;
 }
 
@@ -193,24 +222,84 @@ export async function unreadableProposalSessionIds(
 }
 
 /**
+ * Of `rows`, those that target a document `userId` may not read (one that no
+ * longer exists counts as unreadable) and that the by-id proposal gate does not
+ * admit `userId` to (see the module doc). A fixed handful of batched reads per
+ * page, never one per row, and none for a page with no document target. A
+ * failed read throws: it is never "nothing to withhold".
+ *
+ * The two gates are imported where they are used: `proposal-visibility.ts`
+ * imports this module, and the document read floor brings the whole access
+ * layer, which the many light importers of this module do not need.
+ */
+async function withheldDocumentTargetRows<R extends RedactableRow>(
+  rows: readonly R[],
+  userId: string
+): Promise<Set<R>> {
+  const candidates = rows.filter(
+    (r) =>
+      r.targetType === DOCUMENT_TARGET_TYPE &&
+      !!r.targetId &&
+      isLikelyUUID(r.targetId)
+  );
+  if (candidates.length === 0) return new Set();
+  const ids = [...new Set(candidates.map((r) => r.targetId!))];
+  // Existence first, so only the documents that exist are put to the read
+  // floor (a page of creates costs one read). A document that does NOT exist
+  // is unreadable too, and its row still holds the text: documents are
+  // hard-deleted, and a proposal to create one carries its body. Failing open
+  // there would hand a deleted document's old edit text back to every pod
+  // reader of a no-space row.
+  const existing = await db
+    .select({ id: documents.id })
+    .from(documents)
+    .where(inArray(documents.id, ids));
+  const exists = new Set(existing.map((r) => r.id));
+  let readable = new Map<string, string>();
+  if (exists.size > 0) {
+    const { loadReadableDocumentTitles } =
+      await import("../../utils/document-edit-access.js");
+    readable = await loadReadableDocumentTitles(userId, [...exists]);
+  }
+  const unreadable = candidates.filter((r) => !readable.has(r.targetId!));
+  if (unreadable.length === 0) return new Set();
+  const proposalIds = unreadable.flatMap((r) => (r.id ? [r.id] : []));
+  const { visibleProposalIds } =
+    await import("../../utils/proposal-visibility.js");
+  const admitted =
+    proposalIds.length > 0
+      ? await visibleProposalIds(proposalIds, userId)
+      : new Set<string>();
+  return new Set(unreadable.filter((r) => !(r.id && admitted.has(r.id))));
+}
+
+/**
  * Rows unchanged, except those targeting a session `reader` may not read,
- * whose session content is withheld (see module doc). Order preserved.
+ * whose session content is withheld, and those targeting a document `reader`
+ * may not read, whose document content is withheld (see module doc). Order
+ * preserved.
  */
 export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   rows: R[],
   reader: SessionReader
 ): Promise<R[]> {
-  const hidden = await unreadableTargetSessionIds(rows, reader);
-  if (hidden.size === 0) return rows;
+  const [hidden, hiddenDocumentRows] = await Promise.all([
+    unreadableTargetSessionIds(rows, reader),
+    withheldDocumentTargetRows(rows, reader.userId),
+  ]);
+  if (hidden.size === 0 && hiddenDocumentRows.size === 0) return rows;
+  const redact = (row: R, kind: "session" | "document"): R => ({
+    ...row,
+    data: redactData(row.data, kind),
+    ...("revisionHistory" in row
+      ? { revisionHistory: redactHistory(row.revisionHistory) }
+      : {}),
+  });
   return rows.map((row) =>
     row.targetId && hidden.has(row.targetId)
-      ? {
-          ...row,
-          data: redactData(row.data),
-          ...("revisionHistory" in row
-            ? { revisionHistory: redactHistory(row.revisionHistory) }
-            : {}),
-        }
-      : row
+      ? redact(row, "session")
+      : hiddenDocumentRows.has(row)
+        ? redact(row, "document")
+        : row
   );
 }

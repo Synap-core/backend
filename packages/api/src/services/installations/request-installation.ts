@@ -33,9 +33,22 @@ import { TRPCError } from "@trpc/server";
 import { db, eq } from "@synap/database";
 import { capabilities } from "@synap/database/schema";
 import {
+  asLocation,
   CapabilityComputerSpecSchema,
+  ComputerBlockError,
+  DURATION_UNIT_SECONDS,
+  DURATION_UNITS,
+  SIZE_UNIT_BYTES,
+  SIZE_UNITS,
   installKind,
+  loginItemFor,
+  loginItemName,
   pickComputerSpec,
+  resolveSettingsFor,
+  settingRefs,
+  settingsDeclarationOf,
+  type SettingsDeclaration,
+  type SettingsProblem,
 } from "@synap-core/types/capability-manifest";
 import { platformLabel } from "@synap-core/types/computers";
 import {
@@ -43,6 +56,8 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { listMachines } from "../machine-roster.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
+import { deepEqual } from "../capabilities/market-source.js";
 import {
   applyInstallationRequest,
   computerRefOf,
@@ -292,7 +307,10 @@ export async function findPersonsComputer(
 export interface ComputerChoice {
   id: string;
   name: string;
+  /** Its system as a person reads it ("macOS"). */
   system: string | null;
+  /** Its system as `process.platform` ("darwin"): what install steps are keyed by. */
+  os: string | null;
   arch: string | null;
   installsFromPod: boolean;
   /** Can this capability go on it? Absent when no capability is in question. */
@@ -344,6 +362,7 @@ export function computerChoices(
       id: c.id,
       name: c.name,
       system: platformLabel(c.os),
+      os: c.os,
       arch: c.arch,
       installsFromPod: c.installsFromPod,
     };
@@ -374,6 +393,20 @@ export interface CatalogPlacement {
   systems?: string[];
   licence?: string | null;
   computers?: ComputerChoice[];
+  /**
+   * The settings a person (or an agent's ask) gives when it installs
+   * (`manifest.settings`): each field's key, label, type, default and
+   * choices. Absent when it declares none. A `choicesFrom` field's choices
+   * come from the computer once the tool is installed: on a first install it
+   * takes a typed value or its default.
+   */
+  settings?: SettingsDeclaration;
+  /**
+   * The capability's `settings` block does not pass the computer contract:
+   * why (it cannot be installed until its definition is fixed). Never read
+   * as "it declares none".
+   */
+  settingsProblem?: string;
 }
 
 /**
@@ -381,7 +414,8 @@ export interface CatalogPlacement {
  * `market.search` and `synap_find`'s marketplace arm add to each capability
  * entry, so the two reads can never disagree. A capability that runs on a
  * computer adds its systems, its licence and the person's computers, each
- * with `canInstall` or `why` not (`computerChoices`). The person's computers
+ * with `canInstall` or `why` not (`computerChoices`), and the settings it
+ * asks for (`settings`). The person's computers
  * are read once per reader, only when an entry runs on a computer.
  */
 export function catalogPlacementReader(
@@ -404,10 +438,20 @@ export function catalogPlacementReader(
     );
     if (!p.runsOn.includes("computer")) return { runsOn: p.runsOn };
     computers ??= listPersonsComputers(personId);
+    let settings: SettingsDeclaration | null = null;
+    let settingsProblem: string | null = null;
+    try {
+      settings = settingsDeclarationOf(p.installable?.manifest ?? null);
+    } catch (err) {
+      if (!(err instanceof ComputerBlockError)) throw err;
+      settingsProblem = `${entry.slug}: ${err.message}`;
+    }
     return {
       runsOn: p.runsOn,
       systems: p.platforms,
       licence: p.licence,
+      ...(settings ? { settings } : {}),
+      ...(settingsProblem ? { settingsProblem } : {}),
       computers: computerChoices(
         await computers,
         p.installable?.manifest ?? null
@@ -443,11 +487,15 @@ export type InstallationAsk =
         | "NOT_IN_CATALOG"
         | "NOT_INSTALLED"
         | "CANNOT_INSTALL"
+        | "INVALID_SETTINGS"
+        | "BROKEN_DEFINITION"
         | "DENIED";
       /** For CANNOT_INSTALL: which check refused it. */
       reason?: CannotInstallReason;
       error: string;
-      httpStatus: 403 | 404 | 409;
+      httpStatus: 400 | 403 | 404 | 409;
+      /** For INVALID_SETTINGS: each problem, by setting key. */
+      problems?: SettingsProblem[];
       /** The computer blocks it was checked against, for `computerChoices`. */
       manifest?: Record<string, unknown>;
     };
@@ -455,7 +503,7 @@ export type InstallationAsk =
 type Refused = Extract<InstallationAsk, { status: "refused" }>;
 
 function refused(
-  httpStatus: 403 | 404 | 409,
+  httpStatus: 400 | 403 | 404 | 409,
   code: Refused["code"],
   error: string,
   reason?: CannotInstallReason,
@@ -481,6 +529,13 @@ export interface InstallationAskInput {
   sessionId?: string;
   /** The asker's own WHY, appended to the card's sentence. */
   reasoning?: string;
+  /**
+   * Settings for this tool on this computer (`manifest.settings`), for an
+   * install or an update: merged over the ones kept, then the defaults, and
+   * checked strictly (`resolveSettings`). Absent: the ones kept, else the
+   * defaults. A key `null` clears it.
+   */
+  settings?: Record<string, unknown>;
   /**
    * The pod does not have the capability yet: check it against Synap's
    * catalog definition, and add it from the catalog when the install is
@@ -525,17 +580,151 @@ function readsClause(reads: readonly string[]): string {
   return ` ${reads.length === 1 ? "Its read-only recipe" : "Its read-only recipes"} ${reads.join(", ")} will run when an agent asks, without asking you.`;
 }
 
+/** Text values longer than this are cut on the card, with how much more there is. */
+const SHOWN_TEXT_MAX = 120;
+
+/**
+ * A setting's value as the card shows it, never a raw object: a folder in
+ * full (what the tool may write to is never cut), a choice by its option's
+ * label, a long text cut with the count of what is not shown.
+ */
+function shownValue(
+  field: SettingsDeclaration["fields"][number],
+  value: unknown,
+  computerNames: ReadonlyMap<string, string> = new Map()
+): string {
+  const labelOf = (v: unknown) => {
+    const opt = field.options?.find((o) => o.value === v);
+    return opt?.label ? `${opt.label} (${String(v)})` : String(v);
+  };
+  if (Array.isArray(value))
+    return value
+      .map((v) => (typeof v === "string" ? labelOf(v) : JSON.stringify(v)))
+      .join(", ");
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (field.type === "folder") return String(value);
+  if (field.type === "choice" || field.type === "app") return labelOf(value);
+  // A location in full, by its computer's name (what holds the data is never cut).
+  const location = field.type === "location" ? asLocation(value) : null;
+  if (location)
+    return `${computerNames.get(location.computerId) ?? "a computer of yours"}:${location.path}`;
+  // A size or a duration in the largest unit it fills at least once: 500 MB
+  // reads "500 MB", never "0.5 GB"; 90 seconds reads "1.5 minutes".
+  if (field.type === "size" && typeof value === "number") {
+    const unit =
+      [...SIZE_UNITS].reverse().find((u) => value >= SIZE_UNIT_BYTES[u]) ??
+      "MB";
+    return `${+(value / SIZE_UNIT_BYTES[unit]).toFixed(2)} ${unit}`;
+  }
+  if (field.type === "duration" && typeof value === "number") {
+    const unit =
+      [...DURATION_UNITS]
+        .reverse()
+        .find((u) => value >= DURATION_UNIT_SECONDS[u]) ?? "seconds";
+    return `${+(value / DURATION_UNIT_SECONDS[unit]).toFixed(2)} ${unit}`;
+  }
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.length > SHOWN_TEXT_MAX
+    ? `${text.slice(0, SHOWN_TEXT_MAX - 1)}… (${text.length - SHOWN_TEXT_MAX + 1} more characters)`
+    : text;
+}
+
+/**
+ * What the tool may do in the folder a setting names, from
+ * `permissions.filesystem` (`{setting:<key>}` in a path): read and write,
+ * read, or nothing declared.
+ */
+function folderAccess(
+  manifest: Record<string, unknown> | null,
+  key: string
+): "rw" | "r" | null {
+  const fs = (manifest?.permissions as { filesystem?: unknown } | undefined)
+    ?.filesystem;
+  let access: "rw" | "r" | null = null;
+  for (const entry of Array.isArray(fs) ? fs : []) {
+    const e = entry as { path?: unknown; access?: unknown };
+    if (typeof e.path !== "string" || !settingRefs(e.path).includes(key))
+      continue;
+    if (e.access === "rw") return "rw";
+    access = "r";
+  }
+  return access;
+}
+
+/**
+ * The card's word on the settings this ask applies: every value of a first
+ * install, the changed ones of an update. Approving them is approving what
+ * the tool will do (which apps it records, where it stores), so they are
+ * said, never implied: a folder in full, with what the tool may do there.
+ */
+export function settingsClause(
+  decl: SettingsDeclaration | null,
+  values: Record<string, unknown> | null,
+  previous: Record<string, unknown> | null,
+  manifest: Record<string, unknown> | null = null,
+  computerNames: ReadonlyMap<string, string> = new Map()
+): string {
+  if (!decl || !values) return "";
+  const lines: string[] = [];
+  for (const f of decl.fields) {
+    const now = values[f.key];
+    const before = previous?.[f.key];
+    if (previous && deepEqual(now ?? null, before ?? null)) continue;
+    if (now === undefined && before === undefined) continue;
+    const access = f.type === "folder" ? folderAccess(manifest, f.key) : null;
+    const where =
+      now === undefined || !access
+        ? ""
+        : access === "rw"
+          ? " (the tool may read and write there)"
+          : " (the tool may read there)";
+    lines.push(
+      previous && before !== undefined
+        ? `${f.label}: ${shownValue(f, before, computerNames)} → ${now === undefined ? "none" : shownValue(f, now, computerNames)}${where}`
+        : `${f.label}: ${now === undefined ? "none" : shownValue(f, now, computerNames)}${where}`
+    );
+  }
+  if (lines.length === 0) return "";
+  return ` ${previous ? "Settings change" : "Settings"}: ${lines.join("; ")}.`;
+}
+
+/**
+ * The card's word on a login item this ask adds (`loginItem.<os>`), by its
+ * name (`live.synap.tool.<capabilityKey>`): a program that starts at every
+ * sign-in is named in the consent (design a634cc30 D3), never implied.
+ * Throws `ComputerBlockError` on a block that does not pass the contract.
+ */
+export function loginItemClause(
+  manifest: Record<string, unknown>,
+  before: Record<string, unknown> | null,
+  os: string | null,
+  capabilityKey: string
+): string {
+  if (!loginItemFor(manifest, os)) return "";
+  // Already on the computer with the approved snapshot: not announced again.
+  let had = false;
+  try {
+    had = !!loginItemFor(before, os);
+  } catch (err) {
+    if (!(err instanceof ComputerBlockError)) throw err;
+  }
+  if (had) return "";
+  const name = loginItemName(capabilityKey);
+  return ` It adds a login item, ${name}: a program of yours that starts when you sign in (never as administrator).`;
+}
+
 /** The sentence the approval card shows. */
 function reasoningFor(
   input: InstallationAskInput,
   live: boolean,
   addition: CatalogAddition | null,
   change: DefinitionChange | null = null,
-  reads: readonly string[] = []
+  reads: readonly string[] = [],
+  extra = ""
 ): string {
   return (
     reasoningSentence(input, live, addition, change) +
-    (input.action === "remove" ? "" : readsClause(reads))
+    (input.action === "remove" ? "" : readsClause(reads) + extra)
   );
 }
 
@@ -581,8 +770,17 @@ export async function addCatalogCapability(
   addition: CatalogAddition,
   approverId: string
 ): Promise<InstallableCapability | null> {
-  const { applyMarketInstall } =
+  const { applyMarketInstall, assertApproverMayInstall } =
     await import("../capabilities/marketplace-install.js");
+  // Added for the whole pod (no space): only a pod admin approves it
+  // (finding 15f4851e; the install rung admits no one else to decide it).
+  await assertApproverMayInstall({
+    userId: approverId,
+    kind: "capability",
+    slug: addition.slug,
+    version: addition.version,
+    workspaceId: null,
+  });
   await applyMarketInstall({
     kind: "capability",
     slug: addition.slug,
@@ -660,6 +858,108 @@ export async function requestInstallation(
 
   const live = capability ? await loadLiveInstallation(computer.id, key) : null;
 
+  // Settings change with an install or an update; a check or a removal
+  // takes none.
+  let decl: SettingsDeclaration | null = null;
+  let settings: Record<string, unknown> | undefined;
+  // What the card adds to its sentence: the settings this ask applies, and a
+  // login item it starts.
+  let extra = "";
+  if (input.action === "verify" || input.action === "remove") {
+    if (input.settings && Object.keys(input.settings).length > 0)
+      return refused(
+        400,
+        "INVALID_SETTINGS",
+        `Settings change with an install or an update, not a ${input.action === "verify" ? "check" : "removal"}.`
+      );
+  } else {
+    try {
+      decl = settingsDeclarationOf(manifest);
+      const resolved = resolveSettingsFor(
+        manifest,
+        input.settings ?? null,
+        live?.settings ?? null
+      );
+      if (!resolved.ok)
+        return {
+          ...refused(
+            400,
+            "INVALID_SETTINGS",
+            input.filedByPod
+              ? // The pod files for the person, who has not given them yet:
+                // say what to fill, so the refusal can reach them.
+                `${key} needs settings before it can be installed on ${computer.name}: ${resolved.problems.map((p) => p.message).join("; ")}. Install it from ${computer.name}'s page with its settings.`
+              : `The settings for ${key} are not valid: ${resolved.problems.map((p) => p.message).join("; ")}.`
+          ),
+          problems: resolved.problems,
+        };
+      // A location names one of THIS person's computers and a folder it can
+      // hold (`locations.ts`); another's computer is not found, as the
+      // install door says of it.
+      const { locationSettingsProblems, locationLibraryClause } =
+        await import("./locations.js");
+      const located = await locationSettingsProblems({
+        personId: input.userId,
+        decl,
+        values: resolved.values,
+        installedOn: computer,
+      });
+      if (located.problems.length > 0)
+        return {
+          ...refused(
+            located.notYours ? 404 : 400,
+            "INVALID_SETTINGS",
+            `The settings for ${key} are not valid: ${located.problems.map((p) => p.message).join("; ")}.`
+          ),
+          problems: located.problems,
+        };
+      settings = resolved.values;
+      // A location is shown by its computer's name: read only when one is declared.
+      const names = new Map<string, string>(
+        decl?.fields.some((f) => f.type === "location")
+          ? (await listPersonsComputers(input.userId)).map(
+              (c): [string, string] => [c.id, c.name]
+            )
+          : []
+      );
+      extra =
+        settingsClause(
+          decl,
+          resolved.values,
+          live ? (live.settings ?? {}) : null,
+          manifest,
+          names
+        ) +
+        (await locationLibraryClause({
+          personId: input.userId,
+          decl,
+          values: resolved.values,
+          capabilityKey: key,
+          computerNames: names,
+        })) +
+        loginItemClause(manifest, live?.manifest ?? null, computer.os, key);
+    } catch (err) {
+      if (!(err instanceof ComputerBlockError)) throw err;
+      // A stored block that no longer passes the contract is a refusal,
+      // never read as "no settings" (which would wipe the person's).
+      return refused(
+        409,
+        "BROKEN_DEFINITION",
+        `${key} cannot be installed or updated: ${err.message}.`,
+        undefined,
+        manifest
+      );
+    }
+    if (manifest.loginItem && loginItemName(key) === null)
+      return refused(
+        409,
+        "BROKEN_DEFINITION",
+        `${key} cannot be installed: its key cannot name a login item (${key}).`,
+        undefined,
+        manifest
+      );
+  }
+
   if (input.action === "verify") {
     if (!live || live.status !== "installed")
       return refused(
@@ -668,6 +968,9 @@ export async function requestInstallation(
         `${key} is not installed on ${computer.name}.`
       );
     const jobId = await reconcileInstallation(live, { kind: "verify" });
+    // A check also tries again what its locations still lack.
+    const { ensureLocations } = await import("./locations.js");
+    await ensureLocations(live);
     return { status: "approved", installationId: live.id, jobId };
   }
   if (input.action === "remove" && !live)
@@ -706,13 +1009,33 @@ export async function requestInstallation(
   if (
     live &&
     !input.filedByPod &&
-    !requestNeedsApproval(live, input, capability?.manifest)
+    !requestNeedsApproval(
+      live,
+      { action: input.action, version: input.version, settings },
+      capability?.manifest
+    )
   ) {
     const jobId = await reconcileInstallation(live, {
       kind: repairKindFor(live),
     });
+    // A repair also tries again what its locations still lack.
+    const { ensureLocations } = await import("./locations.js");
+    await ensureLocations(live);
     return { status: "approved", installationId: live.id, jobId };
   }
+
+  // Adding it from the catalog lands it pod-wide (`addCatalogCapability`),
+  // which only a pod admin may approve (the install rung, finding 15f4851e).
+  // The approval also runs on this person's computer, which a pod admin
+  // cannot act on, so a member's ask that needs the addition could never be
+  // approved: say so instead of filing it (after every refusal about the
+  // computer itself, which says more).
+  if (addition && !(await isPodAdmin(input.userId)))
+    return refused(
+      403,
+      "DENIED",
+      `${key} is not on the pod yet, and adding it to the pod is a pod admin's to decide. Ask to install it from the Marketplace first, then ask again for your computer.`
+    );
 
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
@@ -736,12 +1059,12 @@ export async function requestInstallation(
     // The pod's own sentence; a marketplace addition still says so.
     reasoning: input.filedByPod
       ? addition
-        ? `${input.filedByPod.reasoning} ${reasoningFor(input, !!live, addition, change, newReads)}`
+        ? `${input.filedByPod.reasoning} ${reasoningFor(input, !!live, addition, change, newReads, extra)}`
         : input.filedByPod.reasoning +
-          (input.action === "remove" ? "" : readsClause(newReads))
+          (input.action === "remove" ? "" : readsClause(newReads) + extra)
       : input.reasoning
-        ? `${reasoningFor(input, !!live, addition, change, newReads)} Why: ${input.reasoning}`
-        : reasoningFor(input, !!live, addition, change, newReads),
+        ? `${reasoningFor(input, !!live, addition, change, newReads, extra)} Why: ${input.reasoning}`
+        : reasoningFor(input, !!live, addition, change, newReads, extra),
     data: {
       id: computer.id,
       computerId: computer.id,
@@ -750,6 +1073,18 @@ export async function requestInstallation(
       kind,
       action: input.action,
       ...(input.version ? { version: input.version } : {}),
+      // The settings THIS ask changes (the keys it was given, as given) and
+      // the installation's settings it was made against. Approving refuses
+      // when the person changed one of those keys since, re-checks them
+      // against the definition it applies, and applies only these keys over
+      // the live settings, so a change the person made meanwhile to another
+      // key is kept.
+      ...(settings !== undefined
+        ? {
+            settingsAsked: input.settings ?? {},
+            settingsBase: live?.settings ?? {},
+          }
+        : {}),
       // The definition the card showed: approving refuses another one.
       ...(change && capability
         ? {
@@ -799,6 +1134,7 @@ export async function requestInstallation(
       action: input.action,
       version: input.version ?? null,
       approverId: input.userId,
+      ...(settings !== undefined ? { settings } : {}),
     });
     return {
       status: "approved",

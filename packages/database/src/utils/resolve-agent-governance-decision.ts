@@ -29,7 +29,6 @@ import {
   decideAgentPolicy,
   governanceLaneFor,
   ENTITY_BODY_LANES,
-  getWorkspaceGovernanceMode,
   matchesActionPattern,
   CEILING_DEFAULTS,
   TIGHTEN_ONLY_CEILING_AXES,
@@ -52,8 +51,10 @@ import {
   type AgentPostureName,
 } from "@synap/governance-policy/postures";
 import { filterUncoveredActions } from "./floor-covered-actions.js";
+import { isUuid } from "@synap-core/types/property-render";
 import {
   readFloorsYield,
+  readPodFloorsYield,
   readReversibleDefault,
 } from "./reversible-default.js";
 import {
@@ -142,6 +143,14 @@ export interface ResolveAgentGovernanceInput {
   subjectUoValidated?: boolean | null;
   /** Force a proposal even on an otherwise auto-approved write (chat door). Automation omits. */
   forcePropose?: boolean;
+  /** Rung 2.1's words when the force stands for a batch member's reason (`capture.execute`). Automation omits. */
+  forcedForMemberReason?: string;
+  /**
+   * Rung 2.1's words when the force is the CONFUSED-DEPUTY GUARD's: a person's
+   * automation an AI's change set off (`checkAutomationWriteOrPropose`).
+   * Names `AGENT_SET_OFF_AUTOMATION`; never forces anything by itself.
+   */
+  setOffAutomation?: boolean;
   /** Rung 2.1 (criteria) — an AI write that CHANGES a focus session's criteria (chat door). Automation omits. */
   criteriaChange?: boolean;
   /** Rung 2.1 (duplicate) — an AI create the duplicate door found a possible twin of. Automation omits. */
@@ -158,6 +167,8 @@ export interface ResolveAgentGovernanceInput {
    * (`heldAsDraft` on `decideAgentPolicy`). Automation omits.
    */
   heldAsDraft?: boolean;
+  /** With `heldAsDraft`: held whole, so rung 5 yields too (`decideAgentPolicy`). */
+  heldBeforeAnyEffect?: boolean;
   /**
    * Rungs 2.075 / 2.85 / 2.86 — the write MOVES a lifecycle status (work model
    * W14), classified by the `moveStatus` door from the option it enters.
@@ -167,6 +178,8 @@ export interface ResolveAgentGovernanceInput {
     humanOnly: boolean;
     outOfTerminal?: boolean;
     atSessionBirth?: boolean;
+    /** Born in this status (create/attach floor), not moved into it. */
+    born?: boolean;
   };
   /**
    * Rung 2.07 — the write links a required field or a default onto a
@@ -285,6 +298,8 @@ export type AgentGovernanceResolution =
       decision: "deny";
       reason: string;
       reasonCode?: string;
+      /** `AGENT_CAPABILITY_DENIED`: the permission the agent's limit lacks. */
+      missingPermission?: string;
       decidedBy?: GovernanceDecidedBy;
     }
   | {
@@ -654,6 +669,14 @@ export interface ResolveGovernanceRuleInput {
   ownWorkOrganise?: boolean;
   /** The write's subject, for a rule that names one (0420). */
   ruleSubject?: RuleSubject | null;
+  /**
+   * The subject's STORED kind, read only when `profileSlug` is absent and a
+   * candidate row names a kind. An entity update's payload names a kind only
+   * when it changes it, so without this a rule naming the kind ("let Claude
+   * Code update changes", agent × `entity.update` × `change`) never fired on
+   * the updates it names (pod admin's "Always", design c38564eb).
+   */
+  storedProfileSlug?: () => Promise<string | null | undefined>;
 }
 
 /** A stored rule's verdict: `deny` is a person's "Never" (0381). */
@@ -715,7 +738,7 @@ export async function resolveGovernanceRule(
     workspaceId,
     subjectType,
     action,
-    profileSlug,
+    profileSlug: givenProfileSlug,
     capabilityId,
     capabilityVerbName,
     capabilityContainerIds: givenContainerIds = null,
@@ -723,6 +746,7 @@ export async function resolveGovernanceRule(
     includeAgentPrincipal = true,
     ownWorkOrganise = false,
     ruleSubject = null,
+    storedProfileSlug,
   } = input;
   const eventKey = `${subjectType}.${action}`;
   const capabilityContainerIds =
@@ -733,8 +757,48 @@ export async function resolveGovernanceRule(
   // B3: the class may cover only an attributed write its door proved.
   const organise =
     ownWorkOrganise && !!agentUserId && isOwnOrganiseWrite(eventKey);
-  const namedRuleOnly = isNamedRuleOnlyWrite(eventKey);
+  const candidates = await selectGovernanceRuleCandidates(db, {
+    agentUserId,
+    includeAgentPrincipal,
+    workspaceId,
+  });
 
+  // The kind a kind-naming row is matched against: the payload's, else the
+  // subject's stored kind, read once and only when such a row is a candidate.
+  const profileSlug =
+    givenProfileSlug ??
+    (storedProfileSlug &&
+    candidates.some((r) => r.targetKind === "profile" || !!r.targetProfile)
+      ? ((await storedProfileSlug()) ?? null)
+      : givenProfileSlug);
+
+  return rankGovernanceRuleCandidates(candidates, {
+    eventKey,
+    attributed: !!agentUserId,
+    includeAgentPrincipal,
+    organise,
+    profileSlug,
+    capabilityId,
+    capabilityVerbName,
+    ruleSubject,
+    capabilityContainerIds,
+  });
+}
+
+/**
+ * The ACTIVE rule rows a principal is eligible for, in the pod and in
+ * `workspaceId`: the ONE read behind `resolveGovernanceRule` and
+ * {@link resolveEffectiveAgentVerdicts}.
+ */
+async function selectGovernanceRuleCandidates(
+  db: DbHandle,
+  input: {
+    agentUserId?: string | null;
+    includeAgentPrincipal: boolean;
+    workspaceId?: string | null;
+  }
+): Promise<GovernanceRuleCandidate[]> {
+  const { agentUserId, includeAgentPrincipal, workspaceId } = input;
   // A CLASS row ("for all computers") is per-agent-identity like an agent
   // row, so it follows the same `includeAgentPrincipal` gate.
   const principalCondition =
@@ -742,7 +806,7 @@ export async function resolveGovernanceRule(
       ? principalEligible(governanceRules, agentUserId)
       : eq(governanceRules.principalKind, "any");
 
-  const candidates = (await db
+  return (await db
     .select({
       id: governanceRules.id,
       principalKind: governanceRules.principalKind,
@@ -776,7 +840,45 @@ export async function resolveGovernanceRule(
         )
       )
     )) as GovernanceRuleCandidate[];
+}
 
+/** What the ranking reads about the write, besides the candidate rows. */
+interface RankGovernanceRuleContext {
+  eventKey: string;
+  /** An agent is attributed: only then may the `@reversible` class row match. */
+  attributed: boolean;
+  includeAgentPrincipal: boolean;
+  /** The door proved an own-organise write (see `ownWorkOrganise`). */
+  organise: boolean;
+  profileSlug: string | null | undefined;
+  capabilityId?: string | null;
+  capabilityVerbName?: string | null;
+  ruleSubject?: RuleSubject | null;
+  capabilityContainerIds?: readonly string[] | null;
+}
+
+/**
+ * THE ranking of `resolveGovernanceRule`, pure: which of the candidate rows
+ * decides this write. Shared with {@link resolveEffectiveAgentVerdicts}, which
+ * ranks one read of the rows for many keys, so the effective view can never
+ * rank rows another way than the gate does.
+ */
+function rankGovernanceRuleCandidates(
+  candidates: readonly GovernanceRuleCandidate[],
+  ctx: RankGovernanceRuleContext
+): GovernanceRuleMatch | undefined {
+  const {
+    eventKey,
+    attributed,
+    includeAgentPrincipal,
+    organise,
+    profileSlug,
+    capabilityId,
+    capabilityVerbName,
+    ruleSubject,
+    capabilityContainerIds,
+  } = ctx;
+  const namedRuleOnly = isNamedRuleOnlyWrite(eventKey);
   let best:
     | {
         id: string;
@@ -799,7 +901,7 @@ export async function resolveGovernanceRule(
     // ATTRIBUTION IS THE PREREQUISITE of the reversible-by-default lane: an
     // anonymous write (no agent) never matches the class row, so it keeps the
     // floor it had (rung 8 / propose).
-    if (!agentUserId && rule.targetPattern === REVERSIBLE_CLASS_PATTERN) {
+    if (!attributed && rule.targetPattern === REVERSIBLE_CLASS_PATTERN) {
       continue;
     }
     // B3: the own-organise class row is matched HERE, with the door's proof —
@@ -1972,6 +2074,40 @@ export async function resolvePendingProposalCap(
 }
 
 /**
+ * Entities' stored kinds (each one's profile slug, else its `type`), by id:
+ * the kind the rule store matches a write that names none against. ONE read
+ * for any number of ids; an id with no row is absent from the map. Read by
+ * the resolver and by the "Always" dry run over waiting requests
+ * (`governanceRules.alwaysFor`), so both see the same kind.
+ */
+export async function storedEntityKinds(
+  db: DbHandle,
+  entityIds: readonly string[]
+): Promise<Map<string, string>> {
+  const ids = [...new Set(entityIds)].filter(isUuid);
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: entities.id, slug: profiles.slug, type: entities.type })
+    .from(entities)
+    .leftJoin(profiles, eq(entities.profileId, profiles.id))
+    .where(inArray(entities.id, ids));
+  const kinds = new Map<string, string>();
+  for (const r of rows) {
+    const kind = r.slug ?? r.type;
+    if (kind) kinds.set(r.id, kind);
+  }
+  return kinds;
+}
+
+/** An entity's stored kind, or undefined. */
+async function storedEntityKind(
+  db: DbHandle,
+  entityId: string
+): Promise<string | undefined> {
+  return (await storedEntityKinds(db, [entityId])).get(entityId);
+}
+
+/**
  * The subject's kind for a KIND-LIMITED agent capability (`entity.<kind>.*`).
  * The payload's slug when it carried one; else, only when the agent actually
  * holds a kind-limited entity capability, the stored kind of the entity the
@@ -1992,13 +2128,7 @@ async function capabilityKind(args: {
     return segs[0] === "entity" && segs.length === 3 && segs[1] !== "*";
   });
   if (!kindLimited) return undefined;
-  const [row] = await args.db
-    .select({ slug: profiles.slug, type: entities.type })
-    .from(entities)
-    .leftJoin(profiles, eq(entities.profileId, profiles.id))
-    .where(eq(entities.id, args.subjectEntityId))
-    .limit(1);
-  return row?.slug ?? row?.type ?? undefined;
+  return storedEntityKind(args.db, args.subjectEntityId);
 }
 
 /**
@@ -2176,13 +2306,18 @@ type PrincipalInput = ResolveAgentGovernanceInput & {
   hostPass?: boolean;
 };
 
-async function resolveForPrincipal(input: PrincipalInput): Promise<{
-  resolution: AgentGovernanceResolution;
+/**
+ * The acting principal as the ladder reads it: `null` when it is not an agent
+ * user. `hostUserId` is the computer it runs on (never itself). Shared by
+ * `resolveForPrincipal` and {@link resolveEffectiveAgentVerdicts}.
+ */
+async function loadAgentPrincipal(
+  db: DbHandle,
+  agentUserId: string
+): Promise<{
+  agentMetadata: AgentMetadata | null;
   hostUserId: string | null;
-}> {
-  const { db, agentUserId, workspaceId, subjectType, action } = input;
-
-  // (b) Confirm the actor is an agent user (defence-in-depth) + load metadata.
+} | null> {
   const [agentUser] = await db
     .select({
       userType: users.userType,
@@ -2192,33 +2327,70 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     .from(users)
     .where(eq(users.id, agentUserId))
     .limit(1);
+  if (agentUser?.userType !== "agent") return null;
+  return {
+    agentMetadata: agentUser.agentMetadata as AgentMetadata | null,
+    hostUserId:
+      agentUser.hostUserId && agentUser.hostUserId !== agentUserId
+        ? agentUser.hostUserId
+        : null,
+  };
+}
 
-  if (agentUser?.userType !== "agent") {
+/** The space as the ladder reads it; `undefined` at pod scope or when absent. */
+async function loadGovernedWorkspace(
+  db: DbHandle,
+  workspaceId: string | null | undefined
+): Promise<
+  | { settings: WorkspaceSettings | undefined; workspaceType: string | null }
+  | undefined
+> {
+  if (!workspaceId) return undefined;
+  const [ws] = await db
+    .select({
+      settings: workspaces.settings,
+      workspaceType: workspaces.workspaceType,
+    })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return ws
+    ? {
+        settings: ws.settings as WorkspaceSettings | undefined,
+        workspaceType: ws.workspaceType,
+      }
+    : undefined;
+}
+
+/** Rung 3's fact: the agent owns this space (its linked agent workspace). */
+function ownsWorkspace(
+  ws:
+    | { settings: WorkspaceSettings | undefined; workspaceType: string | null }
+    | undefined,
+  agentUserId: string
+): boolean {
+  return (
+    ws?.workspaceType === "agent" && ws.settings?.linkedAgentId === agentUserId
+  );
+}
+
+async function resolveForPrincipal(input: PrincipalInput): Promise<{
+  resolution: AgentGovernanceResolution;
+  hostUserId: string | null;
+}> {
+  const { db, agentUserId, workspaceId, subjectType, action } = input;
+
+  // (b) Confirm the actor is an agent user (defence-in-depth) + load metadata.
+  const principal = await loadAgentPrincipal(db, agentUserId);
+  if (!principal) {
     return { resolution: { decision: "not-agent" }, hostUserId: null };
   }
-  const hostUserId =
-    agentUser.hostUserId && agentUser.hostUserId !== agentUserId
-      ? agentUser.hostUserId
-      : null;
+  const { hostUserId, agentMetadata } = principal;
 
   // (c) Load workspace settings + compute agent-owned-workspace. At pod scope
   // (no workspace) there is no override source; both fall back to absent.
-  const [ws] = workspaceId
-    ? await db
-        .select({
-          settings: workspaces.settings,
-          workspaceType: workspaces.workspaceType,
-        })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1)
-    : [undefined];
-
-  const settings = ws?.settings as WorkspaceSettings | undefined;
-  const isAgentOwnedWorkspace =
-    ws?.workspaceType === "agent" && settings?.linkedAgentId === agentUserId;
-
-  const agentMetadata = agentUser.agentMetadata as AgentMetadata | null;
+  const ws = await loadGovernedWorkspace(db, workspaceId);
+  const isAgentOwnedWorkspace = ownsWorkspace(ws, agentUserId);
 
   // (c.5) Rung 2.8's I/O half — resolve the governance_rules store's verdict
   // for this (principal, scope, target) tuple. Pure query; the engine
@@ -2249,6 +2421,14 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     subjectType: lane.subjectType,
     action: lane.action,
     profileSlug: input.subjectProfileSlug,
+    // An entity write whose payload names no kind (an update that does not
+    // change it): its rules are matched on the entity's stored kind.
+    storedProfileSlug:
+      subjectType === "entity" &&
+      !input.subjectProfileSlug &&
+      input.subjectEntityId
+        ? () => storedEntityKind(db, input.subjectEntityId!)
+        : undefined,
     includeAgentPrincipal: input.preferAgentMetadataAutoApproveFor,
     ownWorkOrganise: input.ownWorkOrganise,
     ruleSubject: input.ruleSubject,
@@ -2274,14 +2454,12 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   // verdict is derived from the same pure engine regardless of which optional
   // inputs it supplies.
   //
-  // ONE-STORE (Phase B): `autoApproveFor` is deliberately NOT sourced from the
-  // JSONB anymore — rung 2.8 (`governanceRuleVerdict` above, backed by
-  // `governance_rules`) is now the ONLY additive auto-approve signal above the
-  // DEFAULT_AUTO_APPROVE code floor (rung 8). For a pod that ran the Phase B
-  // backfill, every JSONB entry has an equivalent ACTIVE row, so rung 2.8
-  // resolves the SAME verdict rung 4 used to for that exact write — the
-  // engine's rung 4 (still present, untouched) simply never fires because its
-  // input is now always `undefined`, deferring to rung 8's default whitelist.
+  // ONE-STORE (Phase B): no `autoApproveFor` list is passed — rung 2.8
+  // (`governanceRuleVerdict` above, backed by `governance_rules`) is the ONLY
+  // additive auto-approve signal above the DEFAULT_AUTO_APPROVE code floor
+  // (rung 8). For a pod that ran the Phase B backfill, every JSONB entry has an
+  // equivalent ACTIVE row, so rung 2.8 resolves the verdict the JSONB list
+  // used to give.
   const subjectKind = await capabilityKind({
     db,
     subjectType,
@@ -2295,12 +2473,13 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     agentCapabilities: agentMetadata?.capabilities,
     subjectKind,
     writesRequireProposal: agentMetadata?.writesRequireProposal === true,
-    governanceMode: getWorkspaceGovernanceMode(settings),
     isAgentOwnedWorkspace,
     channelCapabilities: input.channelCapabilities,
     subjectProfileSlug: input.subjectProfileSlug,
     subjectUoValidated: input.subjectUoValidated,
     forcePropose: input.forcePropose,
+    forcedForMemberReason: input.forcedForMemberReason,
+    setOffAutomation: input.setOffAutomation,
     criteriaChange: input.criteriaChange,
     possibleDuplicate: input.possibleDuplicate,
     lifecycleMove: input.lifecycleMove,
@@ -2314,6 +2493,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     governanceRuleIsOwnOrganise:
       ruleMatch?.matchedPattern === OWN_ORGANISE_CLASS_PATTERN,
     heldAsDraft: input.heldAsDraft,
+    heldBeforeAnyEffect: input.heldBeforeAnyEffect,
     originTrust,
     bodyOfHumanOwnedEntity: lane.bodyOfHumanOwnedEntity,
     hostPass: input.hostPass,
@@ -2361,6 +2541,9 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
         decision: "deny",
         reason: decision.reason,
         ...(decision.reasonCode ? { reasonCode: decision.reasonCode } : {}),
+        ...(decision.missingPermission
+          ? { missingPermission: decision.missingPermission }
+          : {}),
       },
       hostUserId,
     };
@@ -2407,6 +2590,158 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
         : {}),
     },
     hostUserId,
+  };
+}
+
+/** One key's verdict in the effective view. */
+export type EffectiveAgentVerdict = "auto" | "propose" | "deny";
+
+/** A rule row as the effective view's caller reads it (the lens's rows). */
+export interface EffectiveRuleRow {
+  principalKind: "agent" | "any" | "class";
+  targetKind: "action" | "profile" | "capability" | "connection";
+  targetPattern: string;
+  targetSubjectId: string | null;
+  verdict: GovernanceRuleVerdict;
+}
+
+export interface ResolveEffectiveAgentVerdictsInput {
+  db: DbHandle;
+  workspaceId?: string | null;
+  /**
+   * The agent whose verdicts to read (the chat door: its own and its class's
+   * rules count, its flags and its computer too). Absent: EVERY AI AGENT that
+   * has no rule, flag, space or computer of its own (only `principal_kind =
+   * 'any'` rows).
+   */
+  agentUserId?: string | null;
+  /**
+   * The keys to judge, given the rule rows of the lens (so a caller can judge
+   * every key a rule names without reading the rules again). Full event keys
+   * (`entity.create`).
+   */
+  eventKeys: (rules: readonly EffectiveRuleRow[]) => readonly string[];
+}
+
+/**
+ * The verdict the ladder gives each key for a write that carries no per-write
+ * fact (no kind, subject, channel, lifecycle move, forced review or batch):
+ * the effective view `synap_governance` shows. The SAME engine
+ * (`decideAgentPolicy`), the SAME rule read and ranking as the gate
+ * (`selectGovernanceRuleCandidates`, `rankGovernanceRuleCandidates`), the
+ * same principal and space loaders as `resolveForPrincipal`, the pod's floor
+ * switches and the host step (the stricter of the agent and its computer).
+ * One read of each for every key.
+ *
+ * NOT SEEN, by construction: the daily write ceiling (a count that moves with
+ * each write), a rule narrowed to a kind or naming one object, a document
+ * body's entity lane, an untrusted channel. A preview of ONE write with those
+ * facts is {@link dryRunAgentGovernanceDecision}; the two agree on every key
+ * with no such fact (`effective-agent-verdicts.pglite.test.ts`).
+ */
+export async function resolveEffectiveAgentVerdicts(
+  input: ResolveEffectiveAgentVerdictsInput
+): Promise<{
+  verdicts: Map<string, EffectiveAgentVerdict>;
+  /** Whose lens was read: the agent asked for, or null (every AI agent) when none was asked for or it is not an agent. */
+  agentUserId: string | null;
+  /** The rule rows of that lens (pod and this space, active). */
+  rules: readonly EffectiveRuleRow[];
+  /** The space's settings, read once for the caller. */
+  settings: WorkspaceSettings | undefined;
+}> {
+  const { db, workspaceId } = input;
+
+  // One principal's pass, as `resolveForPrincipal` builds it for a write with
+  // no per-write facts; `null` when it is not an agent.
+  type Pass = {
+    principalId: string | null;
+    agentMetadata: AgentMetadata | null;
+    hostUserId: string | null;
+    candidates: GovernanceRuleCandidate[];
+  };
+  const loadPass = async (principalId: string | null): Promise<Pass | null> => {
+    const [principal, candidates] = await Promise.all([
+      principalId ? loadAgentPrincipal(db, principalId) : null,
+      selectGovernanceRuleCandidates(db, {
+        agentUserId: principalId,
+        includeAgentPrincipal: true,
+        workspaceId,
+      }),
+    ]);
+    if (principalId && !principal) return null;
+    return {
+      principalId,
+      agentMetadata: principal?.agentMetadata ?? null,
+      hostUserId: principal?.hostUserId ?? null,
+      candidates,
+    };
+  };
+
+  const [ws, floorsYield, asAgent] = await Promise.all([
+    loadGovernedWorkspace(db, workspaceId),
+    readPodFloorsYield(db),
+    input.agentUserId ? loadPass(input.agentUserId) : null,
+  ]);
+  const own = asAgent ?? (await loadPass(null))!;
+  const host = own.hostUserId ? await loadPass(own.hostUserId) : null;
+  const eventKeys = input.eventKeys(own.candidates);
+
+  const judge = (pass: Pass, hostPass: boolean) => {
+    const verdicts = new Map<string, EffectiveAgentVerdict>();
+    for (const key of eventKeys) {
+      const { subjectType, action } = splitGovernanceEventKey(null, key);
+      const ruleMatch = rankGovernanceRuleCandidates(pass.candidates, {
+        eventKey: `${subjectType}.${action}`,
+        // Every lens is an attributed agent's: the `@reversible` default
+        // applies to it (an anonymous write is not an agent's view).
+        attributed: true,
+        includeAgentPrincipal: true,
+        organise: false,
+        profileSlug: null,
+      });
+      const decision = decideAgentPolicy({
+        subjectType,
+        action,
+        agentCapabilities: pass.agentMetadata?.capabilities,
+        writesRequireProposal:
+          pass.agentMetadata?.writesRequireProposal === true,
+        isAgentOwnedWorkspace:
+          !!pass.principalId && ownsWorkspace(ws, pass.principalId),
+        floorsYield,
+        governanceRuleVerdict: ruleMatch?.verdict,
+        governanceRuleId: ruleMatch?.ruleId,
+        governanceRuleNamesWrite: ruleMatch?.namesWrite,
+        governanceRuleIsOwnOrganise:
+          ruleMatch?.matchedPattern === OWN_ORGANISE_CLASS_PATTERN,
+        hostPass,
+      });
+      verdicts.set(
+        key,
+        decision.verdict === "execute" ? "auto" : decision.verdict
+      );
+    }
+    return verdicts;
+  };
+
+  const ownVerdicts = judge(own, false);
+  const hostVerdicts = host ? judge(host, true) : null;
+  // The host step: the stricter of the agent and its computer, per key.
+  const verdicts = new Map<string, EffectiveAgentVerdict>();
+  for (const [key, verdict] of ownVerdicts) {
+    const hostVerdict = hostVerdicts?.get(key) ?? verdict;
+    verdicts.set(
+      key,
+      verdictStrictness(hostVerdict) > verdictStrictness(verdict)
+        ? hostVerdict
+        : verdict
+    );
+  }
+  return {
+    verdicts,
+    agentUserId: asAgent ? input.agentUserId! : null,
+    rules: own.candidates,
+    settings: ws?.settings,
   };
 }
 
@@ -2651,6 +2986,8 @@ export function reasonToRung(reason: string): string {
       return "human-only-status";
     case PROPOSE_REASON.LIFECYCLE_TERMINAL:
       return "lifecycle-terminal";
+    case PROPOSE_REASON.BORN_FINAL:
+      return "born-final";
     case PROPOSE_REASON.LIFECYCLE_REOPEN:
       return "lifecycle-reopen";
     case PROPOSE_REASON.ADMIN:
@@ -2659,6 +2996,10 @@ export function reasonToRung(reason: string): string {
       return "force-propose";
     case PROPOSE_REASON.PROJECT_FILING:
       return "project-filing";
+    case PROPOSE_REASON.AGENT_SET_OFF_AUTOMATION:
+      return "agent-set-off-automation";
+    case PROPOSE_REASON.WITHDRAWS_PERSONS_ASK:
+      return "withdraws-persons-ask";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:

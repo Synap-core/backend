@@ -30,6 +30,8 @@ const h = vi.hoisted(() => ({
   gate: [] as Array<Record<string, unknown>>,
   added: [] as string[],
   pending: [] as Array<Record<string, unknown>>,
+  /** The person is the pod's admin unless a case says otherwise. */
+  podAdmin: true,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -71,6 +73,14 @@ vi.mock("../capabilities/official-catalog-trust.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, assertOfficialDefinition: async () => {} };
 });
+
+// The person approving is the pod's admin: adding a catalog capability is
+// pod-wide, so only a pod admin approves it (finding 15f4851e,
+// `assertApproverMayInstall` in `addCatalogCapability`).
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => h.podAdmin,
+}));
 
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => {
   const actual =
@@ -119,12 +129,14 @@ import {
 import { runWithGrant } from "@synap/database";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { mcpToolAllowed } from "../../access/grant-door-fence.js";
+import { toolDefinition } from "../../routers/mcp/define-tool.js";
 import { installationHandlers } from "../../routers/mcp/handlers/installations.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import type { ProposalExecutorArgs } from "../../routers/proposals/execution-registry.js";
 import { registerInstallationExecutors } from "../../routers/proposals/executors/installations.js";
 import { BUILTIN_VERBS } from "../capabilities/builtin-verbs.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import type { McpToolHandler } from "../../routers/mcp/handlers/shared.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEF = JSON.parse(
@@ -193,7 +205,9 @@ beforeAll(async () => {
 
 /** Call an MCP tool as the agent (Claude Code on the Mac) and read its JSON. */
 async function asAgent(tool: string, args: Record<string, unknown>) {
-  const res = await installationHandlers[tool]!({
+  const res = await (installationHandlers as Record<string, McpToolHandler>)[
+    tool
+  ]!({
     toolName: tool,
     args,
     userId: PERSON,
@@ -376,6 +390,25 @@ describe("wrong choices answer with a reason the AI can act on", () => {
 });
 
 describe("ask, approve, observe: one card adds media-ffmpeg and installs it on the Mac", () => {
+  it("a member who is not a pod admin is refused an ask that would add from the catalog, and nothing is filed", async () => {
+    // Adding from the catalog is pod-wide: only a pod admin approves it, and
+    // the approval runs on the member's own computer, so the card could
+    // never be approved (finding 15f4851e).
+    h.podAdmin = false;
+    const filedBefore = h.gate.length;
+    try {
+      const out = await asAgent("synap_request_installation", {
+        capabilityKey: "media-ffmpeg",
+        computer: "mac",
+      });
+      expect(out).toMatchObject({ status: "refused", code: "DENIED" });
+      expect(String(out.error)).toMatch(/pod admin/);
+      expect(h.gate.length).toBe(filedBefore);
+    } finally {
+      h.podAdmin = true;
+    }
+  });
+
   it("the agent's one call files ONE proposal that names the addition, the computer and the licence", async () => {
     const out = await asAgent("synap_request_installation", {
       capabilityKey: "media-ffmpeg",
@@ -532,8 +565,12 @@ describe("ask, approve, observe: one card adds media-ffmpeg and installs it on t
       ],
       clientId: null,
     } as never;
-    expect(mcpToolAllowed("synap_list_installations", true, AI)).toBe(true);
-    expect(mcpToolAllowed("synap_request_installation", false, AI)).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_list_installations")?.access, AI)
+    ).toBe(true);
+    expect(
+      mcpToolAllowed(toolDefinition("synap_request_installation")?.access, AI)
+    ).toBe(true);
     const out = await runWithGrant(AI, () =>
       asAgent("synap_list_installations", { capabilityKey: "media-ffmpeg" })
     );

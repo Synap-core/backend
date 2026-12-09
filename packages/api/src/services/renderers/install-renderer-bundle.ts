@@ -26,6 +26,31 @@
  * `RENDERER_BUNDLE_REQUIRES_UNMET`, nothing written (the update pass holds it
  * for the owner instead: the bundle is built against backend `main`).
  *
+ * DECLARED WRITES (frame contract v6): each cell's `writes` is parsed against
+ * the write and live ceilings (`parseDeclaredWrites`, the one parser every
+ * cell door uses; a bad op is RENDERER_BUNDLE_INVALID) and stored on the cell
+ * (`widget_definitions.writes`), its `editorSchema` in the cell's config. A
+ * cell may declare the live room (`document.room`: a direct edit of the
+ * page's document, the person's own power, not a proposal) only in a bundle
+ * from source `synap` (`FRAME_ROOM_SOURCE`, design 03ceae14 §2): from any
+ * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
+ * nothing written. The room-ticket door checks it again.
+ *
+ * DECLARED READS: a bundle declares the bridge ops its cells call
+ * (`requires.bridgeOps`, part of the definition its digest covers), and the
+ * build knows no finer split per cell. Each cell is stored with the READ ops
+ * of that list as its declared reads (`widget_definitions.reads`,
+ * `bundleDeclaredReads`), so the frame read door refuses any other op
+ * (FRAME_READ_UNDECLARED) instead of answering every op of the ceiling, as
+ * it does for a cell that declares nothing. No `requires.bridgeOps`: the
+ * cells declare `[]`, every read refused (a bundle states its cells whole).
+ *
+ * DECLARED INPUTS (frame contract v9): a cell's `inputs` (`["proposed"]`: it
+ * draws an object as a pending request would leave it) is checked by
+ * `validateRendererBundleDefinition` (`parseCellFrameInputs`) and stored in
+ * the cell's config beside its `editorSchema`, where every host reads it
+ * (`cellDeclaresInput`) before handing the frame a proposed state.
+ *
  * KEPT VERSIONS (0449). The same transaction records the definition with
  * the digest computed here (`officialContentHash`, what Synap's index lists)
  * in `renderer_bundle_versions` and on the bundle row, and keeps only the new
@@ -68,10 +93,23 @@ import {
   type RendererBundleDefinition,
   type RendererBundleHostModules,
 } from "@synap-core/types/renderables";
-import { unmetRendererBundleRequirements } from "@synap-core/types/cell-bridge";
+import {
+  CELL_FRAME_INPUTS_CONFIG_KEY,
+  FRAME_ROOM_OP,
+  FRAME_ROOM_SOURCE,
+  isCellBridgeReadOp,
+  parseDeclaredWrites,
+  unmetRendererBundleRequirements,
+  type CellBridgeDeclaredReads,
+  type CellBridgeDeclaredWrites,
+} from "@synap-core/types/cell-bridge";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import { installCellFromDefinition } from "../cells/install-cell-from-definition.js";
 import { emitCellWritten } from "../cells/define-cell.js";
+import {
+  startRendererInstallTimer,
+  type RendererInstallTimer,
+} from "./install-timing.js";
 
 /** Machine reasons on the refusals below (`error.data.reasonCode`). */
 export const RENDERER_BUNDLE_INVALID = "RENDERER_BUNDLE_INVALID" as const;
@@ -82,9 +120,23 @@ export const RENDERER_BUNDLE_INSTALL_RACED =
   "RENDERER_BUNDLE_INSTALL_RACED" as const;
 export const RENDERER_BUNDLE_REQUIRES_UNMET =
   "RENDERER_BUNDLE_REQUIRES_UNMET" as const;
+export const RENDERER_BUNDLE_ROOM_NOT_SYNAP =
+  "RENDERER_BUNDLE_ROOM_NOT_SYNAP" as const;
 
 /** Serialises renderer bundle installs (`pg_advisory_xact_lock`). */
 const INSTALL_LOCK_KEY = "renderer-bundles:install";
+
+/**
+ * The reads a bundle's cells declare: the read ops of its
+ * `requires.bridgeOps` (write and live ops are declared per cell, as
+ * `writes`), each with any params, once and sorted. None declared: `[]`.
+ */
+export function bundleDeclaredReads(
+  definition: Pick<RendererBundleDefinition, "requires">
+): CellBridgeDeclaredReads {
+  const ops = (definition.requires?.bridgeOps ?? []).filter(isCellBridgeReadOp);
+  return [...new Set(ops)].sort().map((op) => ({ op }));
+}
 
 /** sha256 (hex) of a string's UTF-8 bytes. */
 export function sha256Hex(text: string): string {
@@ -132,6 +184,19 @@ export interface InstallRendererBundleOptions {
    * signed index lists), never the definition's own `_meta.version`.
    */
   version: string;
+  /**
+   * `rendererBundleContentHash(definition)` when the caller already computed
+   * it from THIS definition (the official door does, once, for the signed
+   * index check): reused instead of hashing the 7.8 MB again. Omitted, the
+   * install computes it.
+   */
+  contentHash?: string;
+  /**
+   * The caller's phase timer (the official door times fetch and admit, then
+   * logs one line for the whole install). Omitted, this install times itself
+   * and logs its own line.
+   */
+  timer?: RendererInstallTimer;
 }
 
 export interface InstalledRendererBundle {
@@ -191,12 +256,49 @@ function hostSetTaken(slug: string, holder: string | null): TRPCError {
   });
 }
 
+/**
+ * The version of `slug` this pod has installed, or null when none. For the
+ * failed-install report (`renderer-bundle-outcome.ts`); the install itself
+ * reads it inside its transaction.
+ */
+export async function readInstalledRendererBundleVersion(
+  slug: string
+): Promise<string | null> {
+  const db = await getDb();
+  const [row] = await db
+    .select({ version: rendererBundles.version })
+    .from(rendererBundles)
+    .where(eq(rendererBundles.slug, slug))
+    .limit(1);
+  return row?.version ?? null;
+}
+
 export async function installRendererBundle(
   definition: unknown,
   options: InstallRendererBundleOptions
 ): Promise<InstalledRendererBundle> {
+  // The caller's timer logs the line (it covers more phases); else our own.
+  const own = options.timer ? null : startRendererInstallTimer(null);
+  const timer = options.timer ?? own!;
+  try {
+    const out = await installTimed(definition, options, timer);
+    own?.finish("installed", { slug: out.slug, version: out.version });
+    return out;
+  } catch (err) {
+    own?.finish("failed");
+    throw err;
+  }
+}
+
+async function installTimed(
+  definition: unknown,
+  options: InstallRendererBundleOptions,
+  timer: RendererInstallTimer
+): Promise<InstalledRendererBundle> {
   // First: a bundle built for a newer pod is "not yet", never "invalid".
-  const unmet = unmetRendererBundleRequirements(definition);
+  const unmet = await timer.time("requirements", () =>
+    unmetRendererBundleRequirements(definition)
+  );
   if (unmet.length > 0) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -204,7 +306,9 @@ export async function installRendererBundle(
       cause: { reasonCode: RENDERER_BUNDLE_REQUIRES_UNMET, unmet },
     });
   }
-  const problems = validateRendererBundleDefinition(definition);
+  const problems = await timer.time("validate", () =>
+    validateRendererBundleDefinition(definition)
+  );
   if (problems.length > 0) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -216,7 +320,47 @@ export async function installRendererBundle(
     });
   }
   const def = definition as RendererBundleDefinition;
-  const mismatches = rendererBundleHashMismatches(def);
+  // Each cell's declared writes, through the one parser (the renderables
+  // check reads only their shape: it may not import the op tables).
+  const writesByKey = new Map<string, CellBridgeDeclaredWrites | null>();
+  const writeProblems: Array<{ path: string; message: string }> = [];
+  def.cells.forEach((cell, i) => {
+    if (cell.writes === undefined) {
+      writesByKey.set(cell.key, null);
+      return;
+    }
+    const parsed = parseDeclaredWrites(cell.writes, { liveOps: true });
+    if (parsed.ok) writesByKey.set(cell.key, parsed.value);
+    else
+      writeProblems.push({ path: `cells[${i}].writes`, message: parsed.error });
+  });
+  if (writeProblems.length > 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `The renderer bundle cannot be installed: ${writeProblems
+        .slice(0, 5)
+        .map((p) => `${p.path}: ${p.message}`)
+        .join(" ")}`,
+      cause: { reasonCode: RENDERER_BUNDLE_INVALID, problems: writeProblems },
+    });
+  }
+  // Every cell declares the bundle's read ops (the module doc).
+  const reads = bundleDeclaredReads(def);
+  const roomCells = def.cells
+    .filter((cell) =>
+      (writesByKey.get(cell.key) ?? []).some((w) => w.op === FRAME_ROOM_OP)
+    )
+    .map((cell) => cell.key);
+  if (roomCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only a renderer bundle from Synap may join a document's live room (${FRAME_ROOM_OP}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
+    });
+  }
+  const mismatches = await timer.time("hashCheck", () =>
+    rendererBundleHashMismatches(def)
+  );
   if (mismatches.length > 0) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -227,9 +371,11 @@ export async function installRendererBundle(
 
   const { slug } = def._meta;
   const { version } = options;
-  const contentHash = rendererBundleContentHash(
-    definition as Record<string, unknown>
-  );
+  const contentHash =
+    options.contentHash ??
+    (await timer.time("contentHash", () =>
+      rendererBundleContentHash(definition as Record<string, unknown>)
+    ));
   const modules = Object.entries(def.hostModules) as Array<
     [keyof RendererBundleHostModules, { source: string; sha256: string }]
   >;
@@ -237,132 +383,156 @@ export async function installRendererBundle(
   let cells: InstalledRendererBundle["cells"];
   let previousVersion: string | null = null;
   try {
-    cells = await db.transaction(async (tx) => {
-      // One install at a time per pod: a second install (the same slug or
-      // another) waits here, then sees the first one committed, so the same
-      // slug re-installs over it and another slug meets the refusal below.
-      await tx.execute(
-        drizzleSql`select pg_advisory_xact_lock(hashtext(${INSTALL_LOCK_KEY}))`
-      );
-      // One host set per pod: the friendly refusal (the index is the floor).
-      const [holder] = await tx
-        .select({ slug: rendererHostModules.bundleSlug })
-        .from(rendererHostModules)
-        .where(ne(rendererHostModules.bundleSlug, slug))
-        .limit(1);
-      if (holder) throw hostSetTaken(slug, holder.slug);
+    cells = await timer.time("writes", () =>
+      db.transaction(async (tx) => {
+        // One install at a time per pod: a second install (the same slug or
+        // another) waits here, then sees the first one committed, so the same
+        // slug re-installs over it and another slug meets the refusal below.
+        await tx.execute(
+          drizzleSql`select pg_advisory_xact_lock(hashtext(${INSTALL_LOCK_KEY}))`
+        );
+        // One host set per pod: the friendly refusal (the index is the floor).
+        const [holder] = await tx
+          .select({ slug: rendererHostModules.bundleSlug })
+          .from(rendererHostModules)
+          .where(ne(rendererHostModules.bundleSlug, slug))
+          .limit(1);
+        if (holder) throw hostSetTaken(slug, holder.slug);
 
-      const [before] = await tx
-        .select({ version: rendererBundles.version })
-        .from(rendererBundles)
-        .where(eq(rendererBundles.slug, slug))
-        .limit(1);
-      previousVersion = before?.version ?? null;
+        const [before] = await tx
+          .select({ version: rendererBundles.version })
+          .from(rendererBundles)
+          .where(eq(rendererBundles.slug, slug))
+          .limit(1);
+        previousVersion = before?.version ?? null;
 
-      await tx
-        .delete(rendererHostModules)
-        .where(eq(rendererHostModules.bundleSlug, slug));
-      await tx.insert(rendererHostModules).values(
-        modules.map(([name, mod]) => ({
-          bundleSlug: slug,
-          module: name,
-          source: mod.source,
-          sha256: mod.sha256,
-          byteLength: Buffer.byteLength(mod.source, "utf8"),
-        }))
-      );
-
-      const written: InstalledRendererBundle["cells"] = [];
-      for (const cell of def.cells) {
-        const result = await installCellFromDefinition({
-          definition: {
-            key: cell.key,
-            code: cell.code,
-            contentKind: cell.contentKind,
-            viewTypes: cell.viewTypes,
-            defaultSize: cell.defaultSize,
-            minSize: cell.minSize,
-            rendererType: "frame",
-          },
-          name: cell.name,
-          packageSlug: slug,
-          cellKey: cell.key,
-          workspaceId: null,
-          packageVersion: version,
-          userId: options.userId,
-          tx,
-        });
-        written.push({
-          typeKey: result.typeKey,
-          changeType: result.changeType,
-        });
-      }
-
-      // The definitions kept for Undo: this one, and the one it replaces.
-      await tx
-        .insert(rendererBundleVersions)
-        .values({
-          slug,
-          version,
-          contentHash,
-          definition: definition as Record<string, unknown>,
-        })
-        .onConflictDoUpdate({
-          target: [rendererBundleVersions.slug, rendererBundleVersions.version],
-          set: {
-            contentHash,
-            definition: drizzleSql`excluded.definition`,
-            installedAt: new Date(),
-          },
-        });
-      // N-1 is the newest OTHER version: a reinstall of the same version
-      // keeps the one before it, so its Undo still has somewhere to go.
-      const [prior] = await tx
-        .select({ version: rendererBundleVersions.version })
-        .from(rendererBundleVersions)
-        .where(
-          and(
-            eq(rendererBundleVersions.slug, slug),
-            ne(rendererBundleVersions.version, version)
-          )
-        )
-        .orderBy(desc(rendererBundleVersions.installedAt))
-        .limit(1);
-      const keep = prior ? [version, prior.version] : [version];
-      await tx
-        .delete(rendererBundleVersions)
-        .where(
-          and(
-            eq(rendererBundleVersions.slug, slug),
-            notInArray(rendererBundleVersions.version, keep)
-          )
+        await tx
+          .delete(rendererHostModules)
+          .where(eq(rendererHostModules.bundleSlug, slug));
+        await tx.insert(rendererHostModules).values(
+          modules.map(([name, mod]) => ({
+            bundleSlug: slug,
+            module: name,
+            source: mod.source,
+            sha256: mod.sha256,
+            byteLength: Buffer.byteLength(mod.source, "utf8"),
+          }))
         );
 
-      // Last: the bundle row is the install's commit marker.
-      const row = {
-        version,
-        contentHash,
-        setSha256: def.setSha256,
-        reactVersion: def.reactVersion,
-        kitExports: def.kitExports,
-        defaults: def.defaults,
-        source: options.source,
-        installedBy: options.userId,
-      };
-      await tx
-        .insert(rendererBundles)
-        .values({ slug, ...row })
-        .onConflictDoUpdate({
-          target: rendererBundles.slug,
-          set: {
-            ...row,
-            kitExports: drizzleSql`excluded.kit_exports`,
-            defaults: drizzleSql`excluded.defaults`,
-            updatedAt: new Date(),
-          },
-        });
-      return written;
-    });
+        const written: InstalledRendererBundle["cells"] = [];
+        for (const cell of def.cells) {
+          const result = await installCellFromDefinition({
+            definition: {
+              key: cell.key,
+              code: cell.code,
+              contentKind: cell.contentKind,
+              viewTypes: cell.viewTypes,
+              defaultSize: cell.defaultSize,
+              minSize: cell.minSize,
+              rendererType: "frame",
+            },
+            name: cell.name,
+            packageSlug: slug,
+            cellKey: cell.key,
+            workspaceId: null,
+            packageVersion: version,
+            userId: options.userId,
+            tx,
+            // A bundle states its cells whole: no writes declared = none;
+            // its reads are the bundle's read ops (`bundleDeclaredReads`).
+            reads,
+            writes: writesByKey.get(cell.key) ?? null,
+            ...(roomCells.includes(cell.key)
+              ? { liveRoomAllowed: true as const }
+              : {}),
+            // The cell's own declarations a host reads before it runs it:
+            // the editor schema its room writes, and the inputs it draws
+            // (contract v9, `cellDeclaresInput`). A bundle states its cells
+            // whole: no inputs declared = none, on an update too.
+            defaultConfig: {
+              ...(cell.editorSchema !== undefined
+                ? { editorSchema: cell.editorSchema }
+                : {}),
+              ...(cell.inputs !== undefined && cell.inputs.length > 0
+                ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
+                : {}),
+            },
+          });
+          written.push({
+            typeKey: result.typeKey,
+            changeType: result.changeType,
+          });
+        }
+
+        // The definitions kept for Undo: this one, and the one it replaces.
+        await tx
+          .insert(rendererBundleVersions)
+          .values({
+            slug,
+            version,
+            contentHash,
+            definition: definition as Record<string, unknown>,
+          })
+          .onConflictDoUpdate({
+            target: [
+              rendererBundleVersions.slug,
+              rendererBundleVersions.version,
+            ],
+            set: {
+              contentHash,
+              definition: drizzleSql`excluded.definition`,
+              installedAt: new Date(),
+            },
+          });
+        // N-1 is the newest OTHER version: a reinstall of the same version
+        // keeps the one before it, so its Undo still has somewhere to go.
+        const [prior] = await tx
+          .select({ version: rendererBundleVersions.version })
+          .from(rendererBundleVersions)
+          .where(
+            and(
+              eq(rendererBundleVersions.slug, slug),
+              ne(rendererBundleVersions.version, version)
+            )
+          )
+          .orderBy(desc(rendererBundleVersions.installedAt))
+          .limit(1);
+        const keep = prior ? [version, prior.version] : [version];
+        await tx
+          .delete(rendererBundleVersions)
+          .where(
+            and(
+              eq(rendererBundleVersions.slug, slug),
+              notInArray(rendererBundleVersions.version, keep)
+            )
+          );
+
+        // Last: the bundle row is the install's commit marker.
+        const row = {
+          version,
+          contentHash,
+          setSha256: def.setSha256,
+          reactVersion: def.reactVersion,
+          kitExports: def.kitExports,
+          defaults: def.defaults,
+          source: options.source,
+          installedBy: options.userId,
+        };
+        await tx
+          .insert(rendererBundles)
+          .values({ slug, ...row })
+          .onConflictDoUpdate({
+            target: rendererBundles.slug,
+            set: {
+              ...row,
+              kitExports: drizzleSql`excluded.kit_exports`,
+              defaults: drizzleSql`excluded.defaults`,
+              updatedAt: new Date(),
+            },
+          });
+        return written;
+      })
+    );
   } catch (err) {
     // Another install's host modules committed while this one ran (the lock
     // above serialises installs, this is the floor under it): another slug's
@@ -380,9 +550,11 @@ export async function installRendererBundle(
     throw err;
   }
 
-  for (const cell of cells) {
-    emitCellWritten(cell, { userId: options.userId, workspaceId: null });
-  }
+  await timer.time("emit", () => {
+    for (const cell of cells) {
+      emitCellWritten(cell, { userId: options.userId, workspaceId: null });
+    }
+  });
   return {
     slug,
     version,

@@ -69,6 +69,7 @@ const POD: PodOwnReadings = {
   databaseSizeBytes: 2 * GB,
   eventLoopP99Ms: 4,
   backup: { status: "ok", lastSuccessAt: at(-60).toISOString() },
+  search: { status: "ready" },
 };
 
 /** Runs one evaluation per (minute, host file) and returns the last one. */
@@ -366,6 +367,7 @@ describe("stale, unreadable and missing readings", () => {
         databaseSizeBytes: null,
         eventLoopP99Ms: null,
         backup: null,
+        search: null,
       },
     });
     for (const key of [
@@ -373,9 +375,97 @@ describe("stale, unreadable and missing readings", () => {
       "databaseSize",
       "eventLoop",
       "backup",
+      "search",
     ]) {
       expect(reading(ev, key)?.mark, key).toBe("unavailable");
     }
+  });
+});
+
+describe("search readiness (finding 31554d20: Typesense wedged 1-3 Dec 2026)", () => {
+  // One evaluation per pod sample, the host file fresh at each tick: the
+  // search metric advances on the pod's own reading, not on the host file.
+  function runSearch(
+    seq: Array<PodOwnReadings["search"]>,
+    start: ResourceAlertState = emptyAlertState()
+  ) {
+    let state = start;
+    let last: ReturnType<typeof evaluateResources> | null = null;
+    seq.forEach((search, i) => {
+      last = evaluateResources({
+        now: at(i * 2),
+        host: host(hostFile(i * 2)),
+        pod: { ...POD, search },
+        thresholds: DEFAULT_RESOURCE_ALERT_THRESHOLDS,
+        previous: state,
+      });
+      state = last.state;
+    });
+    return last!;
+  }
+  const DOWN = { status: "not_ready", error: "Search is not ready" } as const;
+  const UP = { status: "ready" } as const;
+
+  it("search down for three ticks raises ONE critical alert, then clears on the first ready tick", () => {
+    const two = runSearch([DOWN, DOWN]);
+    expect(two.state.metrics.search.level).toBe("ok");
+    expect(reading(two, "search")?.mark).toBe("ok");
+
+    const three = runSearch([DOWN, DOWN, DOWN]);
+    expect(three.state.metrics.search.level).toBe("critical");
+    expect(three.level).toBe("critical");
+    expect(reading(three, "search")).toMatchObject({
+      kind: "search",
+      mark: "critical",
+      alerting: true,
+      detail: { status: "not_ready", error: "Search is not ready" },
+    });
+    const plan = planNotifications(three.state);
+    expect(plan.raise.map((r) => [r.metric, r.level])).toEqual([
+      ["search", "critical"],
+    ]);
+    // Notified once: the next down tick raises nothing new.
+    const four = runSearch([DOWN], plan.state);
+    expect(planNotifications(four.state).raise).toEqual([]);
+
+    const back = runSearch([UP], plan.state);
+    expect(back.state.metrics.search.level).toBe("ok");
+    expect(planNotifications(back.state).clear).toEqual(["search"]);
+  });
+
+  it("a ready tick in between restarts the count (a restart that worked is not an outage)", () => {
+    const ev = runSearch([DOWN, DOWN, UP, DOWN, DOWN]);
+    expect(ev.state.metrics.search.level).toBe("ok");
+  });
+
+  it("an unavailable reading keeps an open alert open (unknown is not a recovery)", () => {
+    const open = runSearch([DOWN, DOWN, DOWN]);
+    const ev = runSearch([null], open.state);
+    expect(ev.state.metrics.search.level).toBe("critical");
+    expect(reading(ev, "search")?.mark).toBe("unavailable");
+  });
+
+  it("an index that refused documents reads as a degraded warning, never ok, and raises no engine-down alert (finding 2d40acc3)", () => {
+    const DEGRADED = {
+      status: "degraded",
+      rejected: {
+        agents: {
+          rejected: 36,
+          error:
+            "Field `workspaceId` has been declared in the schema, but is not found in the document.",
+          at: "2026-12-03T15:17:00.000Z",
+        },
+      },
+    } as const;
+    const ev = runSearch([DEGRADED, DEGRADED, DEGRADED]);
+    expect(ev.state.metrics.search.level).toBe("ok");
+    expect(reading(ev, "search")).toMatchObject({
+      kind: "search",
+      mark: "warning",
+      detail: { status: "degraded", rejected: DEGRADED.rejected },
+    });
+    // Back to a clean index: back to ok.
+    expect(reading(runSearch([UP]), "search")?.mark).toBe("ok");
   });
 });
 
@@ -438,6 +528,65 @@ describe("the host file parser never throws and never invents a number", () => {
       })
     );
     expect(two?.disks.map((d) => d.label)).toEqual(["data", "docker"]);
+  });
+
+  // Catches (live, pod a6efaaf1, 8 Dec 2026): the two df reads are moments
+  // apart, so on a busy disk their bytes differ and one filesystem drew two
+  // disks that disagreed (one "not enough history", one "not filling").
+  it("one device under two labels is one disk, even when its bytes moved", () => {
+    const r = parseHostResources(
+      hostFile(0, {
+        disks: [
+          {
+            label: "data",
+            path: "/opt/synap/deploy",
+            device: "/dev/sda1",
+            totalBytes: 132 * GB,
+            usedBytes: 67.5 * GB,
+            availBytes: 65 * GB,
+            usedPct: 50.9,
+          },
+          {
+            label: "docker",
+            path: "/var/lib/docker",
+            device: "/dev/sda1",
+            totalBytes: 132 * GB,
+            usedBytes: 67.5 * GB + 4096,
+            availBytes: 65 * GB - 4096,
+            usedPct: 50.9,
+          },
+        ],
+      })
+    );
+    expect(r?.disks.map((d) => [d.label, d.device])).toEqual([
+      ["data", "/dev/sda1"],
+    ]);
+    expect(r?.mergedLabels).toEqual(["docker"]);
+    const apart = parseHostResources(
+      hostFile(0, {
+        disks: [
+          {
+            label: "data",
+            path: "/opt/synap/deploy",
+            device: "/dev/sda1",
+            totalBytes: 132 * GB,
+            usedBytes: 60 * GB,
+            availBytes: 72 * GB,
+            usedPct: 45,
+          },
+          {
+            label: "docker",
+            path: "/var/lib/docker",
+            device: "/dev/sdb1",
+            totalBytes: 132 * GB,
+            usedBytes: 60 * GB + 4096,
+            availBytes: 72 * GB - 4096,
+            usedPct: 45,
+          },
+        ],
+      })
+    );
+    expect(apart?.disks.map((d) => d.label)).toEqual(["data", "docker"]);
   });
 
   it("the reader: ENOENT is absent, a parse failure is unreadable", async () => {

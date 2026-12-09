@@ -645,6 +645,65 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "pod_hygiene.propose_pack",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
+      parameters: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: {
+              type: "object",
+              required: ["action", "subjectId", "analysis"],
+              properties: {
+                action: {
+                  type: "string",
+                  enum: [
+                    "close_session",
+                    "withdraw_ask",
+                    "archive_automation",
+                    "retire_profile",
+                    "merge_entities",
+                    "merge_playbooks",
+                    "add_link",
+                    "retire_agent",
+                    "move_agent",
+                    "widen_auto_approve",
+                    "propose_reaction",
+                  ],
+                },
+                subjectId: { type: "string" },
+                qualifier: { type: "string" },
+                params: { type: "object" },
+                analysis: {
+                  type: "object",
+                  required: ["verdict", "claim"],
+                  properties: {
+                    verdict: {
+                      type: "string",
+                      enum: ["evidence", "inconclusive"],
+                    },
+                    claim: { type: "string", maxLength: 500 },
+                  },
+                },
+              },
+            },
+          },
+          sessionId: {
+            type: "string",
+            format: "uuid",
+            description: "The session the analysis ran in.",
+          },
+        },
+      },
+    },
+    {
       name: "property_def.propose_retire",
       kind: "builtin",
       scope: "pod",
@@ -917,7 +976,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       intent: null,
       description:
-        "Run one recipe of a tool INSTALLED on one of the person's computers (media-ffmpeg's loudness-normalize, reframe-crop, …), on that computer, with nobody at the keyboard. `capability` is the tool's key, `recipe` the recipe's name (the tool's approved recipes; an unknown name is refused with the list), `params` its values: a `file` param takes a pod file id (a file entity you can read), an `output` param a bare file name with an extension (\"voice-loud.m4a\"). `computer` names one (\"mac\", its name or id); omitted, the one where the tool is installed and checked. Never sent to a computer where the tool is missing or failed its check: that is refused with the next step (synap_request_installation). QUEUES the run: returns { status: 'queued', hostJobId, computer, recipe }; the run's log and files land on that host job and in the asking session's room. The files are the person's, in the run's space.",
+        "Run one recipe of a tool INSTALLED on one of the person's computers (media-ffmpeg's loudness-normalize, reframe-crop, …), on that computer, with nobody at the keyboard. `capability` is the tool's key, `recipe` the recipe's name (the tool's approved recipes; an unknown name is refused with the list), `params` its values: a `file` param takes a pod file id (a file entity you can read), an `output` param a bare file name with an extension (\"voice-loud.m4a\"). `computer` names one (\"mac\", its name or id); omitted, the one where the tool is installed and checked. Never sent to a computer where the tool is missing or failed its check: that is refused with the next step (synap_request_installation). QUEUES the run: returns { status: 'queued', hostJobId, computer, recipe }; the run's log and files land on that host job and in the asking session's room. The files are the person's, in the run's space. A READ recipe (one that declares effect read) is waited for up to 10 s: { status: 'done', output (what it printed, JSON when it printed JSON), timing }, or the queued answer with stillRunning: true.",
       parameters: {
         type: "object",
         required: ["capability", "recipe"],
@@ -1006,6 +1065,88 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           query: { type: "string" },
           provider: { type: "string" },
         },
+      },
+    },
+    // ── Search inside a library — the verb form of synap_search_library ─────
+    {
+      name: "library.search",
+      kind: "builtin",
+      scope: "pod",
+      intent: "search_library",
+      description:
+        'Search INSIDE a library: items of one kind (sounds, snippets, brand assets…) held by an entity wearing the library role, or the Personal library (library "personal": what the person kept). The same search as the MCP tool synap_search_library, for playbooks and run_capability. ' +
+        "Use when: you look for an item in a library you found with find (catalog libraries) or ask's libraries pointer. Don't use when: you look for anything else in the pod (ask). " +
+        "A library on a computer is searched there by its read recipe (library-search), waited for up to 10 s; past that the library answers searched:false with a hostJobId: call again with that hostJobId for its rows. " +
+        "Returns { libraries[]: { id, title, storage, searched, reason? }, rows[]: { key, itemId?, title, kind, values, why, score, library, location: { open | url | path }, licence? }, count }. " +
+        'Args: library (an id, or "personal") or kind (every library of that item kind); query (words); filters ([{field, operator, value}], the item fields); limit (1-50, default 10); hostJobId (a pending computer search).',
+      parameters: {
+        type: "object",
+        properties: {
+          library: { type: "string" },
+          kind: { type: "string" },
+          query: { type: "string" },
+          filters: { type: "array", items: { type: "object" } },
+          limit: { type: "number" },
+          hostJobId: { type: "string" },
+        },
+      },
+    },
+    // ── Add to a library — the write door of a library ─────────────────────
+    {
+      name: "library.add",
+      kind: "builtin",
+      scope: "pod",
+      // DECLARED none: no member of the intent vocabulary means "add an item
+      // to a library" (L2 of the library-recording wave; the founder may add
+      // one later, which is a vocabulary change on both sides).
+      intent: null,
+      description:
+        "Add ONE item to a library (an entity wearing the library role). A write: an agent's call is a proposal the person approves. " +
+        "You must be able to edit the library (its owner, an editor of its space). " +
+        "A library on a computer: `path` names a file already on that computer, relative to _incoming/ under the library's location (no .., no absolute path, no backslash, no leading -); its engine's write recipe (the role's addVerb, default library-add; it must declare answer: json) indexes it there with `meta` (an object of values the engine records; screenlib requires startedAt). " +
+        "Or `source: { fileId }` names a POD file instead: the computer's runner downloads it and the recipe receives it as its `file` param (type file); with `temporary: true` (your own file) the pod deletes it once the engine confirmed the add, keeps it if the add failed, and deletes it after 7 days anyway (at most 100 files / 20 GB of yours in flight). The door waits up to 10 s; past that it answers added:false with a hostJobId: read it with library.add_status. " +
+        "A library in the pod: `itemId` names an entity you can read, of the library's item kind; it becomes part_of the library (store a file first with store_file). A provider library is not added to here. " +
+        "An add that did not happen (the recipe failed, the engine refused, the computer sent no answer, the library or its tool is not ready) is refused with why; added:false is only still running (hostJobId), already held by the engine, or a link waiting for review. " +
+        "Returns { added, library: { id, title, storage, itemCount, indexedAt }, row? (the engine's row: key, title, kind, values, location: { path }), itemId?, hostJobId?, reason? (when added is false) }. " +
+        "Args: library (an id from find, catalog libraries); path or source + meta (computer) or itemId (pod).",
+      parameters: {
+        type: "object",
+        required: ["library"],
+        properties: {
+          library: { type: "string" },
+          path: { type: "string" },
+          source: {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              fileId: { type: "string" },
+              temporary: { type: "boolean" },
+            },
+            additionalProperties: false,
+          },
+          meta: { type: "object" },
+          itemId: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "library.add_status",
+      kind: "builtin",
+      scope: "pod",
+      intent: null,
+      description:
+        "Read an add to a computer library that was still running when library.add answered (added:false with a hostJobId). Reads only: your own add, of that library. " +
+        "Returns the same answer library.add gives once it is done: { added, library, row?, hostJobId, reason? }; still running: added:false, read again in a few seconds. " +
+        "Args: library, hostJobId (both required).",
+      parameters: {
+        type: "object",
+        required: ["library", "hostJobId"],
+        properties: {
+          library: { type: "string" },
+          hostJobId: { type: "string" },
+        },
+        additionalProperties: false,
       },
     },
     // ── Read a public JSON API on an allowed host ────────────────────────────
@@ -1138,7 +1279,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "Author a NEW marketplace package: generate its skeleton and SAVE it on the pod as a draft `document` entity you can open and edit (the CLI equivalent writes a file to disk, which an agent door cannot). category defaults to 'workspace' (a workspace template); cell/view/workflow/capability produce a standalone package file. 'skill' is refused — the Control Plane's package schema has no standalone slot for one; scaffold a capability and edit its skills[] instead. Goes through the governed entities.create door, so an agent call may come back { status: 'proposed' } — that is SUCCESS, it is queued for review. Pass projectId to file it into a project, or omit it and the door resolves one. Returns { status, entityId, url, proposalId?, slug, category, fileName, summary } — NOT the definition body; open the url to edit it, then `synap market validate` / `synap market publish`.",
+        "Author a NEW marketplace package: generate its skeleton and SAVE it on the pod as a draft `document` entity you can open and edit (the CLI equivalent writes a file to disk, which an agent door cannot). category defaults to 'workspace' (a workspace template); cell/view/workflow/capability/skill produce a standalone package file. A capability that calls an outside service: pass auth: 'api-key' for a key kept in the pod's vault; for OAuth through Nango or an MCP server, and for what the person must do, load_skill('system/synap-market/connect-a-capability') first. Goes through the governed entities.create door, so an agent call may come back { status: 'proposed' } — that is SUCCESS, it is queued for review. Pass projectId to file it into a project, or omit it and the door resolves one. Returns { status, entityId, url, proposalId?, slug, category, fileName, summary, connect? } — NOT the definition body; open the url to edit it, then `synap market validate` / `synap market publish`.",
       parameters: {
         type: "object",
         required: ["slug"],
@@ -1146,8 +1287,16 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           slug: { type: "string" },
           category: {
             type: "string",
-            enum: ["workspace", "cell", "view", "workflow", "capability"],
+            enum: [
+              "workspace",
+              "cell",
+              "view",
+              "workflow",
+              "capability",
+              "skill",
+            ],
           },
+          auth: { type: "string", enum: ["none", "api-key"] },
           workspaceId: { type: "string", format: "uuid" },
           projectId: { type: "string", format: "uuid" },
         },
@@ -1369,6 +1518,24 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "document.generate",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "Generate a record's document from the template it pins: the record holds the template's id in one of its properties; the template is a record whose body is the Markdown template and whose `template-config` property is the schema plus `bindings`, one per declared field: { from: 'title' } (the record's title), { from: 'property', property } (one of its properties) or { from: 'reference', property, kind? } (the title of the record that property names, of that kind when given). The result replaces the record's body. Only while the record's status is in the open lifecycle category: any other status is refused, as are no template or several, an unreadable template or reference, a reference of another kind, an empty template, a broken config, a body-less record, and a bound `currency` the template is not written for. When the template refuses the data, nothing is written and you get { status: 'not_rendered', missing, invalid, problems }. Otherwise { status: 'rendered', documentId, misses, write }: the body is replaced through the document patch door, so an agent's write is a proposal (write.status 'proposed' is success).",
+      parameters: {
+        type: "object",
+        properties: {
+          entityId: {
+            type: "string",
+            format: "uuid",
+            description: "The record whose body is generated.",
+          },
+        },
+        required: ["entityId"],
+      },
+    },
+    {
       name: "governance.recommend_tighten",
       kind: "builtin",
       scope: "pod",
@@ -1410,6 +1577,27 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       parameters: {
         type: "object",
         properties: {},
+      },
+    },
+    {
+      name: "pod_health.read_section",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal health read: reached by name, from a
+      // playbook stage's tools (INTENTIONALLY_UNROUTABLE in the
+      // intent-reachability tripwire).
+      description:
+        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one, with full access. A key or AI whose access limit is narrower than full access gets { status: 'withheld', section, reason, allowed } (allowed = the sections it may read), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["section"],
+        properties: {
+          section: {
+            type: "string",
+            enum: ["work", "reactions"],
+            description: "The health section to read.",
+          },
+        },
       },
     },
     {

@@ -13,12 +13,14 @@
 import { getBoss } from "./boss.js";
 import { createLogger, config } from "@synap-core/core";
 import { registerReactor, getReactors } from "./reactors.js";
+import { hasOutboundWebhookSubscriber } from "./outbound-webhook-subscribers.js";
 import {
   INTERACTION_RELATION_TYPES,
   OUTREACH_INTERACTION_MOVES,
   OUTREACH_TOUCH_KIND,
 } from "@synap/database/interaction-kinds";
 import type { Reactor } from "./reactors.js";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "side-effects" });
 
@@ -31,13 +33,7 @@ export interface SideEffectPayload {
   workspaceId?: string | null;
   data?: Record<string, unknown>;
   /** Automation chain tracking — prevents circular triggers */
-  automationContext?: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
-  };
+  automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the automation-trigger
    * matcher resolves the session's playbook and ALSO selects automations linked
@@ -175,11 +171,14 @@ export const SKIPS_SYNC_ORIGIN = [
   "cross-thread-notify",
 ] as const;
 
-// 3. Webhook delivery (every emit except a sync-origin write)
+// 3. Webhook delivery (every emit except a sync-origin write), only while the
+// pod has an active outbound subscription (finding 00156f49: 24k jobs a day
+// for none). The worker still applies the exact audience rules.
 const webhookDeliveryReactor: Reactor = {
   id: "webhook-delivery",
   match: (payload) => payload.origin !== "sync",
   async handler(payload, { boss }) {
+    if (!(await hasOutboundWebhookSubscriber())) return;
     await boss.send("webhook-delivery", {
       eventType: `${payload.subjectType}.${payload.action}.completed`,
       // The subject's table for a key-bound subscription's grant read (D7).

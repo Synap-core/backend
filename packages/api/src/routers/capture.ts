@@ -15,7 +15,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { deriveGatePairFromOperations } from "@synap/governance-policy";
 import { assertCaptureProjectPinVisible } from "../services/capture-agent/resolve-capture-project.js";
-import { captureGraphMemberProposes } from "../services/capture-agent/capture-graph-governance.js";
+import { captureGraphMemberVerdict } from "../services/capture-agent/capture-graph-governance.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
 import type { Context } from "../context.js";
@@ -3858,17 +3858,21 @@ const captureBaseRouter = router({
       //
       // Agent doors only: a human/CLI/webhook caller passes no `agentUserId`,
       // the agent ladder does not apply, and the gate's own RBAC decides.
-      // `captureGraphMemberProposes` scores each member with the signals its
-      // own door gates on (kind, and the born-status lifecycle floor).
-      const anyMemberProposes =
-        !!ctx.agentUserId &&
-        gateOperations.length > 0 &&
-        (await captureGraphMemberProposes({
-          agentUserId: ctx.agentUserId,
-          userId,
-          workspaceId: workspaceId ?? null,
-          operations: gateOperations,
-        }));
+      // `captureGraphMemberVerdict` scores each member with the signals its
+      // own door gates on (kind, and the born-status lifecycle floor), and
+      // says WHY the first proposing member proposes: the forced batch is
+      // filed with that reason, as the graph door files it (a decision born
+      // accepted reads "Starts as final", not "Changes its kind", 6dada149).
+      const memberVerdict =
+        !!ctx.agentUserId && gateOperations.length > 0
+          ? await captureGraphMemberVerdict({
+              agentUserId: ctx.agentUserId,
+              userId,
+              workspaceId: workspaceId ?? null,
+              operations: gateOperations,
+            })
+          : null;
+      const anyMemberProposes = memberVerdict?.proposes === true;
 
       const perm: PermissionResult =
         gateOperations.length === 0
@@ -3910,7 +3914,12 @@ const captureBaseRouter = router({
               // Any member the resolver would park parks the WHOLE batch. The
               // derived pair still names the write; this stops it SPEAKING for
               // members it does not cover.
-              ...(anyMemberProposes ? { forcePropose: true } : {}),
+              ...(anyMemberProposes
+                ? {
+                    forcePropose: true,
+                    forcedForMemberReason: memberVerdict?.reasonCode ?? null,
+                  }
+                : {}),
               correlationId: captureId,
               sessionId: runSessionId ?? undefined,
               sourceMessageId:
@@ -4359,6 +4368,9 @@ const captureBaseRouter = router({
             logger.warn({ err, type }, "Relation creation failed, skipping"),
           {
             source: "capture",
+            // A capture applies what it can: a member that cannot be filed
+            // is recorded on the receipt, the rest lands (founder, 3 Dec 2026).
+            applyWhatItCan: true,
             // Rule Loop callers — the SAME three canonical doors proposal
             // approval wires. Without them a config op in this batch would
             // materialize when the write was GOVERNED and be silently dropped

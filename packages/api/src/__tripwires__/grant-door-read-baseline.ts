@@ -19,8 +19,6 @@
 export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /agent-configs",
   "GET /agent-runs",
-  "GET /agent-skills/executable",
-  "GET /agent-skills/executable/:id",
   "GET /agent-users/:agentUserId/governance",
   "GET /agent-users/:agentUserId/presets",
   "GET /ai-providers",
@@ -133,4 +131,4 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
 ];
 
 /** The baseline's size when it was cut; it only goes down. */
-export const UNCLASSIFIED_READ_ROUTES_CAP = 114;
+export const UNCLASSIFIED_READ_ROUTES_CAP = 111;

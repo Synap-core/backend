@@ -68,7 +68,6 @@
 
 import { createLogger } from "@synap-core/core";
 import { nextCronRunAtFor } from "@synap/shared-utils";
-import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import {
   effectiveWorkerSize,
@@ -115,12 +114,12 @@ import {
   type RuleSeed,
 } from "../rules/index.js";
 import { createRuleGoverned } from "../rules/create.js";
+import { LINK_ROLE } from "./playbook-automation-links.js";
 import {
-  LINK_ROLE,
-  clearDriverAutomation,
   readScheduleDriver,
+  retireScheduleDriver,
   type ScheduleDriver,
-} from "./playbook-automation-links.js";
+} from "./retired-schedule.js";
 import { linkRefsOf, resolveLinkedPlaybooks } from "./playbook-links.js";
 import { updateRuleGoverned } from "../rules/update.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
@@ -1415,15 +1414,7 @@ async function settleRetiredSchedule(
     return;
   }
   await db.transaction(async (tx) => {
-    if (retired.driver) {
-      await setAutomationStatus(tx, {
-        id: retired.driver.id,
-        from: AUTOMATION_STATUSES,
-        to: "paused",
-        set: { nextRunAt: null },
-      });
-      await clearDriverAutomation(tx, pb.id);
-    }
+    if (retired.driver) await retireScheduleDriver(tx, retired.driver, pb.id);
     await tx
       .update(playbooks)
       .set({

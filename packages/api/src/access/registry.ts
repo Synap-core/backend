@@ -52,6 +52,7 @@ import {
   userResourceState,
   libraryGroups,
   agentConfigs,
+  personalities,
   focusSessions,
   sessionEvaluations,
   sessionRunners,
@@ -73,6 +74,7 @@ import {
   sessionRunnerReadableWhere,
 } from "./session-visibility.js";
 import { eventVisibleWhere } from "./event-visibility.js";
+import { personalityVisibleWhere } from "./personality-visibility.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
 import {
@@ -274,7 +276,8 @@ registerVisibility({
 //   - `workspaceOwned` floors EVERY row on `user_id`, which would hide the
 //     pod-wide and workspace bindings from everyone but whoever created them —
 //     the exact opposite failure.
-// So the scopes are ORed explicitly, one branch each, mirroring
+// So the scopes are ORed explicitly, one branch each (four since 0487 added
+// `project`), mirroring
 // `intelligenceCommands` (a discriminant column selecting between an owner
 // floor and a workspace lens). This is `custom`'s documented purpose — a NEW
 // rule kind with exactly one consumer would be the dead abstraction
@@ -316,11 +319,23 @@ registerVisibility({
               access.userId,
               access.workspaceLens
             )
+          ),
+          // A project's look (0487) is exactly as visible as its project:
+          // the `projects` rule through the FK, as `project_tracks` does.
+          and(
+            eq(rendererBindings.scopeKind, "project"),
+            inArray(
+              rendererBindings.projectId,
+              db
+                .select({ id: projects.id })
+                .from(projects)
+                .where(projectVisibleWhere(access))
+            )
           )
         )
       ),
     // A NULL workspace_id here is NEVER "unfiled personal data": it means the
-    // row is a pod or user binding, and `scope_kind` says which. The pod branch
+    // row is a pod, user or project binding, and `scope_kind` says which. The pod branch
     // is shared config; the user branch is owner-floored above.
     nullWorkspaceMeans: "podGlobalConfig",
   },
@@ -894,6 +909,19 @@ registerVisibility({
     workspaceColumn: agentConfigs.workspaceId,
     userColumn: agentConfigs.userId,
     nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+
+// A personality (0471, design 880e6ec7) is a pod-wide row every person may
+// wear, or a person's own. No workspace column: a personality is not filed in
+// a space. ONE predicate, `personalityVisibleWhere`, shared with the chat-turn
+// resolver (access/personality-visibility.ts).
+registerVisibility({
+  table: personalities,
+  query: () => db.query.personalities,
+  rule: {
+    kind: "custom",
+    predicate: (access) => personalityVisibleWhere(access.userId),
   },
 });
 

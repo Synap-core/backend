@@ -80,11 +80,7 @@ import { closeSessionViaDoor } from "../utils/session-close.js";
 import { buildDerivedSessionTitle } from "@synap-core/types/focus-sessions";
 import { subjectEntityIdFromPayload } from "../utils/run-subject.js";
 import { RUN_NOT_DELAY_SUSPENDED } from "./automation-run-reaper.js";
-import {
-  tripNeverWorkedBreaker,
-  tripBrokeAfterWorkingBreaker,
-  tripGoalWorkerBreaker,
-} from "./automation-breaker.js";
+import { settleAutomationRunCounters } from "./automation-breaker.js";
 import {
   beginAiUsageCapture,
   type AiUsageCollector,
@@ -139,7 +135,10 @@ import {
 } from "./steps/ledger-query.js";
 import { executePlaybookRun } from "./steps/playbook-run.js";
 import { runFilingOfFlow } from "../utils/run-filing.js";
-import { isIngestOnlyAutomation } from "../utils/ingest-only-run.js";
+import {
+  isIngestOnlyAutomation,
+  nodeNeedsRunSession,
+} from "../utils/ingest-only-run.js";
 import {
   AI_DISPATCH_GUARDRAILS,
   AUTOMATION_SKIP_REASONS,
@@ -161,6 +160,15 @@ import type {
   StepContext,
 } from "./automation-executor-types.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+
+/**
+ * How deep a `sub_automation` step may nest a run, synchronously. Looser than
+ * THE cap (`MAX_AUTOMATION_CHAIN_DEPTH`, where the event matcher stops) by
+ * two links, as it has always been (5); defined from it so the two move
+ * together.
+ */
+const SUB_AUTOMATION_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH + 2;
 
 // ── Backward-compat re-exports ───────────────────────────────────────────────
 // Every symbol this file used to define directly and export now lives in one
@@ -476,10 +484,10 @@ async function executeAutomationFlow(params: {
       );
   }
 
-  // ── Open (or resume) a focus session for this run ──────────────────────────
-  // Every non-playbook-delegate automation run gets a session so all proposals
-  // it creates carry the session's id and group under one reviewable card, and
-  // the automation's data lives ON the session (openRunSession's contract).
+  // Open (or resume) the run's session only when a person or agent must work
+  // in it (decision d475fb8c R9): before the first node that
+  // `nodeNeedsRunSession`, or when a write is PROPOSED. A run that only
+  // routes, reads or writes directly opens none.
   //
   // A "playbook-delegate" automation is a single-node `playbook_run` flow
   // (e.g. a compiled schedule activator, a loop trigger) —
@@ -506,41 +514,9 @@ async function executeAutomationFlow(params: {
   // judge its writes.
   const runAgentUserId = principal.authorAgentUserId;
 
-  if (!isPlaybookDelegate && !isIngestOnly && !runSessionId) {
-    // Channel resolution — the ONE door shared with the run-narration path
-    // (`resolveRunChannel`), switching on `metadata.resultRouting`: a per-entity
-    // automation lands each run in its subject's own channel; otherwise an
-    // explicit trigger-bound channel wins (e.g. a Discord-triggered automation
-    // posts back to its source channel); otherwise THE automation's durable
-    // per-type run channel so every run's activity lands in one room.
-    const boundChannelId = await resolveRunChannel(automation, run);
-
-    const opened = await openRunSession({
-      userId: ownerId,
-      workspaceId,
-      goal: automation.name || `Automation run ${runId}`,
-      // Name + instance ("Daily client briefing — 12 Oct"): a recurring
-      // automation's run sessions are told apart by date, never by a cut name.
-      title: buildDerivedSessionTitle({
-        kind: "run",
-        name: automation.name || "Automation run",
-        at: new Date(),
-      }),
-      source: "automation",
-      automationId,
-      automationRunId: runId,
-      channelId: boundChannelId,
-      // A worker enabled on a goal files its run in that goal (R3), the
-      // same goal its playbook_run node files the playbook sessions in.
-      ...runFilingOfFlow(flow),
-      agentUserId: runAgentUserId ?? undefined,
-    });
-    runSessionId = opened.sessionId;
-    sessionOwned = !opened.reused;
-  }
-
   // Downstream propose calls and the delay-resumption re-enqueue thread THIS —
   // never the raw `automationContext` — so proposals carry the session id.
+  // `ensureRunSession` fills its session fields once the run opens one.
   const runContext: ExecutionPayload["automationContext"] = {
     ...automationContext,
     focusSessionId: runSessionId,
@@ -550,13 +526,65 @@ async function executeAutomationFlow(params: {
   // a bound refresher's `document.update` is judged as the run's agent, in
   // the run's session). Absent when the run has no session of its own. The
   // agent it is judged as is the principal's (null: the owner's rights).
-  const automationRun = runSessionId
-    ? {
-        sessionId: runSessionId,
-        agentUserId: principal.governedAgentUserId,
-        authorAgentUserId: principal.authorAgentUserId,
-      }
-    : null;
+  const automationRunOf = (sessionId: string | undefined) =>
+    sessionId
+      ? {
+          sessionId,
+          agentUserId: principal.governedAgentUserId,
+          authorAgentUserId: principal.authorAgentUserId,
+        }
+      : null;
+  let automationRun = automationRunOf(runSessionId);
+
+  // Opens the run's session at most once, the first time a node or a proposed
+  // write needs it; answers the session id (undefined for a run that never
+  // opens one: a playbook delegate or an ingest-only automation). The promise
+  // is memoized even when it rejects: a transient failure to open fails every
+  // later node that needs the session, visibly, rather than retrying.
+  let openingRunSession: Promise<string | undefined> | null = null;
+  const ensureRunSession = (): Promise<string | undefined> => {
+    if (runSessionId || isPlaybookDelegate || isIngestOnly) {
+      return Promise.resolve(runSessionId);
+    }
+    openingRunSession ??= (async () => {
+      // Channel resolution — the ONE door shared with the run-narration path
+      // (`resolveRunChannel`), switching on `metadata.resultRouting`: a
+      // per-entity automation lands each run in its subject's own channel;
+      // otherwise an explicit trigger-bound channel wins (e.g. a
+      // Discord-triggered automation posts back to its source channel);
+      // otherwise THE automation's durable per-type run channel so every run's
+      // activity lands in one room.
+      const boundChannelId = await resolveRunChannel(automation, run);
+
+      const opened = await openRunSession({
+        userId: ownerId,
+        workspaceId,
+        goal: automation.name || `Automation run ${runId}`,
+        // Name + instance ("Daily client briefing — 12 Oct"): a recurring
+        // automation's run sessions are told apart by date, never by a cut name.
+        title: buildDerivedSessionTitle({
+          kind: "run",
+          name: automation.name || "Automation run",
+          at: new Date(),
+        }),
+        source: "automation",
+        automationId,
+        automationRunId: runId,
+        channelId: boundChannelId,
+        // A worker enabled on a goal files its run in that goal (R3), the
+        // same goal its playbook_run node files the playbook sessions in.
+        ...runFilingOfFlow(flow),
+        agentUserId: runAgentUserId ?? undefined,
+      });
+      runSessionId = opened.sessionId;
+      sessionOwned = !opened.reused;
+      runContext.focusSessionId = runSessionId;
+      runContext.focusSessionOwned = sessionOwned;
+      automationRun = automationRunOf(runSessionId);
+      return runSessionId;
+    })();
+    return openingRunSession;
+  };
 
   const closeSessionIfOwned = async (): Promise<void> => {
     if (sessionOwned && runSessionId && !runSuspended) {
@@ -581,10 +609,24 @@ async function executeAutomationFlow(params: {
 
   if (!flow.nodes.length) {
     logger.warn({ automationId }, "Automation has no nodes — marking complete");
-    await db
+    const recorded = await db
       .update(automationRuns)
       .set({ status: "completed", completedAt: new Date() })
-      .where(eq(automationRuns.id, runId));
+      // LIVE only: a run the reaper already failed was counted there.
+      .where(
+        and(
+          eq(automationRuns.id, runId),
+          liveRunStatusWhere(automationRuns.status)
+        )
+      )
+      .returning({ id: automationRuns.id });
+    if (recorded.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: "completed",
+        reason: null,
+      });
+    }
     // Genuine finish (trivially) — close a freshly-opened session.
     await closeSessionIfOwned();
     // Narrate the terminal run (idempotent, non-throwing — Wave 3.N1).
@@ -844,6 +886,9 @@ async function executeAutomationFlow(params: {
         }
         continue;
       }
+
+      // The run's session, opened before the first node that needs one.
+      if (nodeNeedsRunSession(node)) await ensureRunSession();
 
       // Create step run record
       const [stepRun] = await db
@@ -1146,7 +1191,8 @@ async function executeAutomationFlow(params: {
                 actingUserId,
                 { nodeId: node.id, stepRunId: stepRun.id },
                 run?.subjectEntityId,
-                producerAgentUserId
+                producerAgentUserId,
+                ensureRunSession
               );
               break;
             }
@@ -1295,7 +1341,8 @@ async function executeAutomationFlow(params: {
                           actingUserId,
                           { nodeId: childNode.id, stepRunId: stepRun.id },
                           run?.subjectEntityId,
-                          producerAgentUserId
+                          producerAgentUserId,
+                          ensureRunSession
                         );
                         break;
                       case "condition": {
@@ -1820,8 +1867,10 @@ async function executeAutomationFlow(params: {
 
               // Recursion guard
               const currentChainDepth = automationContext.chainDepth ?? 0;
-              if (currentChainDepth >= 5) {
-                throw new Error("Maximum automation chain depth (5) exceeded");
+              if (currentChainDepth >= SUB_AUTOMATION_MAX_CHAIN_DEPTH) {
+                throw new Error(
+                  `Maximum automation chain depth (${SUB_AUTOMATION_MAX_CHAIN_DEPTH}) exceeded`
+                );
               }
               if (automationContext.chainAutomationIds?.includes(targetId)) {
                 throw new Error(
@@ -2143,7 +2192,7 @@ async function executeAutomationFlow(params: {
     const skipReason =
       settledStatus === "completed" ? runSkipReasonOf(outputSummary) : null;
     const finalStatus = skipReason ? ("skipped" as const) : settledStatus;
-    await db
+    const recorded = await db
       .update(automationRuns)
       .set(
         buildRunTerminalUpdate({
@@ -2161,7 +2210,8 @@ async function executeAutomationFlow(params: {
           eq(automationRuns.id, runId),
           liveRunStatusWhere(automationRuns.status)
         )
-      );
+      )
+      .returning({ id: automationRuns.id });
 
     // Claims protect a live run from concurrent writers. Once a run has
     // terminally failed (or been blocked by policy), release only the claims it
@@ -2173,9 +2223,18 @@ async function executeAutomationFlow(params: {
         .where(eq(automationClaims.ownerRunId, runId));
     }
 
-    // A skipped run touches no counter — same as the matcher's daily-cap and
-    // claim skips, which never reach this executor: a skip is neither a success
-    // nor a failure, and it must not consume the daily cap either.
+    // Counters and breakers through the ONE settle door (its table says how
+    // each verdict counts: a skip touches no counter, a policy or guard block
+    // is not a failure). Only when THIS write recorded the verdict: a run the
+    // reaper already failed was counted there.
+    if (recorded.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: finalStatus,
+        reason: firstFailureMessage,
+      });
+    }
+
     if (finalStatus === "skipped") {
       logger.info(
         { runId, automationId, reason: skipReason },
@@ -2184,54 +2243,6 @@ async function executeAutomationFlow(params: {
       await closeSessionIfOwned();
       await postRunSummary(runId);
       return outputSummary ?? {};
-    }
-
-    // Update automation stats. RETURNING the fresh counters so the never-worked
-    // breaker below reads the post-increment truth in the same round trip.
-    const [statsAfter] = await db
-      .update(automations)
-      .set({
-        lastRunAt: new Date(),
-        runCount: drizzleSql`COALESCE(${automations.runCount}, 0) + 1`,
-        ...(finalStatus === "completed"
-          ? {
-              successCount: drizzleSql`COALESCE(${automations.successCount}, 0) + 1`,
-            }
-          : {
-              failureCount: drizzleSql`COALESCE(${automations.failureCount}, 0) + 1`,
-            }),
-        updatedAt: new Date(),
-      })
-      .where(eq(automations.id, automationId))
-      .returning({
-        status: automations.status,
-        successCount: automations.successCount,
-        failureCount: automations.failureCount,
-      });
-
-    if (finalStatus !== "completed" && statsAfter) {
-      await tripNeverWorkedBreaker({
-        automationId,
-        status: statsAfter.status,
-        successCount: statsAfter.successCount,
-        failureCount: statsAfter.failureCount,
-        reason: firstFailureMessage,
-      });
-      // …and its other half: a rule that HAS worked and now fails every time.
-      if (finalStatus === "failed") {
-        await tripBrokeAfterWorkingBreaker({
-          automationId,
-          status: statsAfter.status,
-          successCount: statsAfter.successCount,
-          reason: firstFailureMessage,
-        });
-        // A goal's worker stops sooner: 3 failures in a row (decision 7).
-        await tripGoalWorkerBreaker({
-          automationId,
-          status: statsAfter.status,
-          reason: firstFailureMessage,
-        });
-      }
     }
 
     // A child playbook run that already FAILED while this run was still
@@ -2427,14 +2438,29 @@ export async function handleAutomationExecute(job: {
       { runId, automationId, workspaceId: automation.workspaceId },
       "Automation run refused: its owner is no longer a member of the space"
     );
-    await db
+    const refused = await db
       .update(automationRuns)
       .set({
         status: "blocked_by_policy",
         errorMessage: AUTOMATION_OWNER_LEFT_SPACE,
         completedAt: new Date(),
       })
-      .where(eq(automationRuns.id, runId));
+      // LIVE only: the run was live at the guard above, but the reaper may
+      // have failed (and counted) it since; never overwrite that verdict.
+      .where(
+        and(
+          eq(automationRuns.id, runId),
+          liveRunStatusWhere(automationRuns.status)
+        )
+      )
+      .returning({ id: automationRuns.id });
+    if (refused.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: "blocked_by_policy",
+        reason: AUTOMATION_OWNER_LEFT_SPACE,
+      });
+    }
     await setAutomationStatus(db, {
       id: automationId,
       from: "active",
@@ -2471,11 +2497,12 @@ export async function handleAutomationExecute(job: {
     // the per-node catch is still a NON-PROCEED verdict, not a broken run — mark it
     // `blocked_by_policy` (calm ochre), not `failed` (red).
     const blockedByPolicy = isPolicyBlocked(err) || isWorkflowGuardBlocked(err);
-    await db
+    const errorMessage = describeLedgerError(err);
+    const recorded = await db
       .update(automationRuns)
       .set({
         status: blockedByPolicy ? "blocked_by_policy" : "failed",
-        errorMessage: describeLedgerError(err),
+        errorMessage,
         completedAt: new Date(),
       })
       .where(
@@ -2484,10 +2511,21 @@ export async function handleAutomationExecute(job: {
           liveRunStatusWhere(automationRuns.status),
           RUN_NOT_DELAY_SUSPENDED
         )
-      );
+      )
+      .returning({ id: automationRuns.id });
     await db
       .delete(automationClaims)
       .where(eq(automationClaims.ownerRunId, runId));
+    // A thrown run is counted like any other end (the settle door's table):
+    // only when THIS write recorded it, never on top of the genuine finish
+    // or the reaper.
+    if (recorded.length > 0) {
+      await settleAutomationRunCounters({
+        automationId,
+        status: blockedByPolicy ? "blocked_by_policy" : "failed",
+        reason: errorMessage,
+      });
+    }
     // Narrate the failed run before rethrow (idempotent, non-throwing — Wave
     // 3.N1). A run that threw before writing a terminal status never reached the
     // genuine-finish narration site, so this is its only summary hook.

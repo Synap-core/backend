@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
-import { sql } from "@synap/database";
+import { readPodEmbeddingModel, sql } from "@synap/database";
 import { intelligenceHubClient } from "../../clients/intelligence-hub.js";
 import { config } from "@synap-core/core";
 import { withoutUnlistableEntityHits } from "../../services/retrieval/listable-search-hits.js";
@@ -246,7 +246,10 @@ export const searchRouter = router({
       // 1. Generate embedding for query
       let embedding: number[];
       try {
-        embedding = await intelligenceHubClient.generateEmbedding(input.query);
+        embedding = await intelligenceHubClient.generateEmbedding(
+          input.query,
+          await readPodEmbeddingModel()
+        );
       } catch (error) {
         console.error("Failed to generate embedding:", error);
         // Return empty results if embedding fails

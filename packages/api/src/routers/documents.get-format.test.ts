@@ -57,12 +57,24 @@ vi.mock("../utils/document-edit-access.js", async (importOriginal) => {
       mimeType: h.mimeType,
       storageKey: h.storageKey,
       contentRevision: 3,
-      workingState: "AAEC//8=",
       workingStateRevision: 3,
     })),
     canEditDocument: vi.fn(async () => ({ allowed: true, reason: null })),
   };
 });
+
+// The owner and share reads have their own suite (documents.owner.pglite.test.ts);
+// here, only what the get does with their answer or their failure.
+const owner = vi.hoisted(() => ({
+  read: vi.fn(async (): Promise<unknown> => null),
+  canShare: vi.fn(async (): Promise<boolean> => false),
+}));
+vi.mock("../services/document-owner/document-owner.js", () => ({
+  readDocumentOwner: owner.read,
+}));
+vi.mock("../services/sharing/can-share-document.js", () => ({
+  canShareDocument: owner.canShare,
+}));
 
 const { documentsRouter } = await import("./documents.js");
 const caller = documentsRouter.createCaller({
@@ -98,10 +110,40 @@ describe("documents.get — format", () => {
 });
 
 describe("documents.get — the row it returns", () => {
-  it("never carries the Yjs working-state dump: no reader needs it", async () => {
+  // The Yjs working-state dump is left out at the query, not stripped here:
+  // access/scoped-db-documents.test.ts pins the door.
+  it("returns the row the read floor loaded, as it did", async () => {
     const out = await caller.get({ documentId: "doc-1" });
     expect(out.document).not.toHaveProperty("workingState");
     expect(out.document).toMatchObject({ id: "doc-1", contentRevision: 3 });
+  });
+});
+
+describe("documents.get — owner and canShare", () => {
+  it("passes the owner read and the share answer through", async () => {
+    owner.read.mockResolvedValueOnce({ entityId: "e-1", profileSlug: "k" });
+    owner.canShare.mockResolvedValueOnce(true);
+    const out = await caller.get({ documentId: "doc-1" });
+    expect(out.owner).toEqual({ entityId: "e-1", profileSlug: "k" });
+    expect(out.canShare).toBe(true);
+    expect(owner.canShare).toHaveBeenLastCalledWith("user-1", "doc-1", {
+      entityId: "e-1",
+      profileSlug: "k",
+    });
+  });
+
+  it("a FAILED owner read fails the get: never `owner: null`", async () => {
+    owner.read.mockRejectedValueOnce(new Error("connection terminated"));
+    await expect(caller.get({ documentId: "doc-1" })).rejects.toThrow(
+      /connection terminated/
+    );
+  });
+
+  it("a FAILED share read fails the get: never `canShare: false`", async () => {
+    owner.canShare.mockRejectedValueOnce(new Error("connection terminated"));
+    await expect(caller.get({ documentId: "doc-1" })).rejects.toThrow(
+      /connection terminated/
+    );
   });
 });
 

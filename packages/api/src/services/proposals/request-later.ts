@@ -6,7 +6,16 @@
  * stays pending for everyone, and the needs-you rule reads the row as Review
  * later for this person alone until its time (`classifyPendingProposals`).
  * Anyone who may open the request may set it aside for themselves.
+ *
+ * Except a message to send outside the pod (`isOutboundSendProposal`, report
+ * bf70fc, plan W5 7 Dec 2026): drafts set aside sank for weeks while the
+ * conversation they belonged to went cold. It stays in Needs you until it is
+ * sent, refused, or ends unanswered (`UNANSWERED_REQUEST_ENDS_AFTER_DAYS`);
+ * the needs-you rule ignores a Later set on one before this refusal.
  */
+
+/** The refusal's words: why a message to send cannot be put off. */
+export const OUTBOUND_LATER_REFUSAL = `A message to send outside can't be put off: send it or refuse it. Left alone, it ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days.`;
 
 import { TRPCError } from "@trpc/server";
 import {
@@ -18,6 +27,10 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { laterTimeProblem } from "@synap-core/types/proposals";
+import {
+  UNANSWERED_REQUEST_ENDS_AFTER_DAYS,
+  isOutboundSendProposal,
+} from "@synap-core/types/proposals/fate";
 import { assertProposalVisibleTo } from "../../utils/proposal-visibility.js";
 
 type Database = typeof defaultDb;
@@ -42,7 +55,10 @@ export async function setRequestLater(input: {
     db: database,
   });
   const [row] = await database
-    .select({ status: proposals.status })
+    .select({
+      status: proposals.status,
+      proposalType: proposals.proposalType,
+    })
     .from(proposals)
     .where(eq(proposals.id, input.proposalId))
     .limit(1);
@@ -51,6 +67,12 @@ export async function setRequestLater(input: {
       code: "PRECONDITION_FAILED",
       message:
         "This request is already decided, so there is nothing to put off.",
+    });
+  }
+  if (isOutboundSendProposal(row.proposalType)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: OUTBOUND_LATER_REFUSAL,
     });
   }
   const [saved] = await database

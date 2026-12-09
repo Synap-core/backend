@@ -13,7 +13,13 @@ import {
 import type { inferRouterInputs } from "@trpc/server";
 import { shortDescription } from "../_lib/object/object-summaries";
 import { isHtmlPageMime } from "../_lib/object/content/document-model";
-import { BOUNCE_TYPES, HOST_TYPES, isSafeOpenId } from "./open-params";
+import { isUuid } from "../../lib/format";
+import {
+  BOUNCE_TYPES,
+  HOST_TYPES,
+  isSafeOpenId,
+  type ParsedOpen,
+} from "./open-params";
 import { openT } from "./copy";
 
 /**
@@ -159,6 +165,60 @@ export function bounceReceipt(
     // A space IS the scope — it has no space of its own to name.
     workspaceId: linkType === "workspace" ? null : resolved.workspaceId,
     updatedAt: resolved.updatedAt,
+  };
+}
+
+/**
+ * The bounce kinds whose `/open` page draws their map (decision 2fc8b713,
+ * 3 Dec 2026: members see the map too). A pod admin is sent to the console
+ * page, which opens on the same map (`openRedirect`); everyone else gets it
+ * on `/open` itself, within what they can read. A project is hosted since
+ * lane G2: its page (`ProjectView`) opens on its Home, its map a tab away.
+ */
+export const MAP_OPEN_TYPES = ["workspace"] as const;
+export type MapOpenType = (typeof MAP_OPEN_TYPES)[number];
+
+/**
+ * Whether this link's `/open` page tries the map before the bounce card. Only
+ * a uuid is looked up (a bounce id need only be a safe token): any other id
+ * keeps the bounce card, never asked.
+ */
+export function opensOnMap(
+  parsed: ParsedOpen
+): parsed is { status: "bounce"; type: MapOpenType; id: string } {
+  return (
+    parsed.status === "bounce" &&
+    (MAP_OPEN_TYPES as readonly string[]).includes(parsed.type) &&
+    isUuid(parsed.id)
+  );
+}
+
+/** What a map link draws: the anchor, its lens and its name. */
+export interface MapOpenTarget {
+  anchor: { kind: MapOpenType; id: string };
+  /** The lens: the space itself. */
+  workspaceId: string;
+  name: string;
+}
+
+/**
+ * The map a member's link draws, from `diagnose.resolveOpen` (user-floored:
+ * a space the reader cannot see answers `unknown`). Null on ANY doubt
+ * (nothing found, another kind, no name), and the page keeps the bounce
+ * card. A space is its own lens (`bounceReceipt` names no space for it, the
+ * map needs it).
+ */
+export function mapOpenTarget(
+  type: MapOpenType,
+  id: string,
+  resolved: ResolvedOpen | undefined
+): MapOpenTarget | null {
+  const receipt = bounceReceipt(type, resolved);
+  if (!receipt || !resolved) return null;
+  return {
+    anchor: { kind: type, id },
+    workspaceId: id,
+    name: receipt.title,
   };
 }
 

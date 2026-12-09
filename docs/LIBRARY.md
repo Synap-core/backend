@@ -2,6 +2,8 @@
 
 **Capture is your words, read now. The Library is everything you keep:** shared, saved, dropped, forwarded. Decision: [`decisions/capture-vs-library.md`](decisions/capture-vs-library.md). Builds on [`IMPORT_CURATE_BUILD.md`](IMPORT_CURATE_BUILD.md).
 
+**It is the person's Personal library** (founder, 30 Nov 2026): one library among the others. A library is any entity wearing the `library` role (a set of items of one kind, searched by one door, `synap_search_library`; skill `system/synap/libraries`), and discovery (`find`'s `libraries` catalog) lists the Personal library beside them. Only the words changed: the tables, the grant subject `library`, the `library` lane of `ask` and `synap_organize_library` keep their names.
+
 The contract every client reads is `@synap-core/types/imports` → `library.ts` (items, groups, curate ops, requests and results). Labels go through `@synap-core/types/vocabulary` (`resolveLibraryStatusLabel`).
 
 ## Model
@@ -56,7 +58,7 @@ A link is read through ONE door, `readUrl` (`services/capabilities/url-readers.t
 
 ### Media copies
 
-The light read copies the media the reader returned INTO the pod, in the same job (`services/media-copy/copy-library-item-media.ts`, the same guarded download door and marking as the entity media copy): images up to 25 MB, video (mp4/webm, sniffed from the bytes) streamed to storage up to `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES` (default 1 GiB, never buffered in memory), at most 12 files per item, deduplicated by sha256. A copied video with no transcript is transcribed (IS `/api/transcribe`, one AI unit; files up to 20 MiB). Clients show the copies, never the platform's hot-linked image. Only NEW reads copy media: an item read before this shipped keeps the platform tile until read again.
+The light read copies the media the reader returned INTO the pod, in the same job (`services/media-copy/copy-library-item-media.ts`, through the byte layer of the one door for outside media, `acquireMediaBytes` with `as: copy`, the same marking as the entity media copy): images up to the per-type image bound (10 MB), video (mp4/webm, sniffed from the bytes) streamed to storage up to the per-type video ceiling (500 MB), narrowed by `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES` when it is set lower (never buffered in memory), a transient refusal tried twice more in the same run, at most 12 files per item, deduplicated by sha256. A copied video with no transcript is transcribed (IS `/api/transcribe`, one AI unit; files up to 20 MiB). Clients show the copies, never the platform's hot-linked image. Only NEW reads copy media: an item read before this shipped keeps the platform tile until read again.
 
 ### Env
 

@@ -25,11 +25,13 @@
  *     the person's (ball `me`): that wait kind → person (handed back)
  *   no agent anywhere, nothing on the person → nobody (no_agent)
  *
- * A held run that nothing serves (a pull agent on a computer whose runner
- * stamp is stale, `nobodyRunsOf`) reads `agent_stopped` with
- * `agent.nobodyRuns: true`. Plan v2 S2's own wait kind for it ("nobody is
- * running <agent>", ball: the person) belongs to the status-first lanes; when
- * it lands, that one row of the mapping moves to it.
+ * A handed session NOBODY RUNS (0497, THE rule in
+ * `agent-dispatch/nobody-running.ts`: no live run of the agent it was handed
+ * to and no claim, at once when the agent cannot be woken, else after the
+ * wake lease and the claim window) reads `agent_not_running`, ball: the
+ * person ({@link withNobodyRunning}, applied after the derivation by every
+ * holder read). Before it fires, it reads `agent_stopped` (with
+ * `agent.nobodyRuns` when measured).
  *
  * WHERE IT RUNS: `runner` names the process the holder's agent runs in, from
  * the runners the derivation already read (no query of its own): the live
@@ -82,6 +84,7 @@ import {
   loadSessionRunnersFor,
   type SessionRunner,
 } from "./session-runners.js";
+import { listSessionsNobodyRuns } from "../agent-dispatch/nobody-running.js";
 
 const logger = createLogger({ module: "session-holder" });
 
@@ -113,7 +116,9 @@ export type HolderSource =
   | { from: "runner"; state: SessionRunner["state"] }
   | { from: "live"; working: boolean }
   | { from: "waiting_on" }
-  | { from: "roster" };
+  | { from: "roster" }
+  /** A handed session nobody runs (0497, `nobody-running.ts`). */
+  | { from: "nobody_running" };
 
 /**
  * The process the holder's agent runs in (`session_runners`, see the header):
@@ -133,6 +138,13 @@ export interface HolderRunner {
   lastSeenAt: string | null;
   /** Stamped recently and not ended: it is running now. */
   live: boolean;
+  /**
+   * How it ended, as its last call said (0497): the exit code (a number or a
+   * signal name, as text) and the verdict (`RUN_VERDICTS`). `null` = it said
+   * none, or it has not ended.
+   */
+  exitCode: string | null;
+  verdict: string | null;
 }
 
 export interface SessionHolder {
@@ -180,7 +192,13 @@ export type HolderFactRunner = Pick<
   Partial<
     Pick<
       SessionRunner,
-      "harness" | "model" | "provider" | "machineUserId" | "processHost"
+      | "harness"
+      | "model"
+      | "provider"
+      | "machineUserId"
+      | "processHost"
+      | "exitCode"
+      | "verdict"
     >
   >;
 
@@ -196,6 +214,8 @@ function holderRunnerOf(r: HolderFactRunner): HolderRunner {
     stateSince: r.stateSince ?? null,
     lastSeenAt: r.lastSeenAt ?? null,
     live: r.live,
+    exitCode: r.exitCode ?? null,
+    verdict: r.verdict ?? null,
   };
 }
 
@@ -460,6 +480,58 @@ export function nameHolder(
   };
 }
 
+/**
+ * THE holder's word for a handed session NOBODY RUNS (0497): a verdict whose
+ * agent is on the roster and not at work (`agent_stopped`) moves to
+ * `agent_not_running` (ball: the person) when THE rule
+ * (`listSessionsNobodyRuns`) says so for that agent. Only those rows are
+ * read, per owner; a verdict the rule leaves is kept as derived. THROWS on a
+ * failed read: the caller makes those rows `unavailable`, never "stopped".
+ */
+export async function withNobodyRunning(
+  verdicts: ReadonlyMap<string, SessionHolderVerdict>,
+  ownerOf: ReadonlyMap<string, string>,
+  ctx: { now: Date; database?: typeof db }
+): Promise<Map<string, SessionHolderVerdict>> {
+  const out = new Map(verdicts);
+  const byOwner = new Map<string, string[]>();
+  for (const [id, v] of verdicts) {
+    const owner = ownerOf.get(id);
+    if (
+      !owner ||
+      v.kind !== "agent" ||
+      v.waitKind !== "agent_stopped" ||
+      !v.agentUserId
+    )
+      continue;
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), id]);
+  }
+  const reads = await Promise.all(
+    [...byOwner].map(([owner, sessionIds]) =>
+      listSessionsNobodyRuns({
+        userId: owner,
+        sessionIds,
+        now: ctx.now,
+        ...(ctx.database ? { database: ctx.database } : {}),
+      })
+    )
+  );
+  for (const { sessions } of reads) {
+    for (const s of sessions) {
+      const v = out.get(s.id);
+      if (!v || v.agentUserId !== s.agentUserId) continue;
+      out.set(s.id, {
+        ...v,
+        kind: "person",
+        waitKind: "agent_not_running",
+        since: s.since.toISOString(),
+        source: { from: "nobody_running" },
+      });
+    }
+  }
+  return out;
+}
+
 /** The session-row fields the holder reads. */
 export interface HolderSessionRow {
   id: string;
@@ -519,6 +591,13 @@ export async function readSessionHolders(
      * failed read and stays one.
      */
     live?: ReadonlyMap<string, SessionActivityLive | null>;
+    /**
+     * Liveness the caller is reading for these same rows right now: awaited
+     * once the holder's own facts are read, so both reads run together and
+     * the liveness is never read twice. A row absent from its answer is
+     * `unavailable`, never read again.
+     */
+    liveRead?: Promise<ReadonlyMap<string, SessionActivityLive | null>>;
   }
 ): Promise<Map<string, SessionHolderSection>> {
   const now = ctx.now ?? new Date();
@@ -554,7 +633,7 @@ export async function readSessionHolders(
   if (open.length === 0) return out;
 
   const ids = open.map((r) => r.id);
-  const toRead = open.filter((r) => !ctx.live?.has(r.id));
+  const toRead = ctx.liveRead ? [] : open.filter((r) => !ctx.live?.has(r.id));
   let facts: {
     externalAgents: Map<string, SessionExternalAgent | null>;
     runners: Map<string, SessionRunner[]>;
@@ -580,7 +659,12 @@ export async function readSessionHolders(
         new Map(ids.map((id) => [id, sessionWaitingOnQuestion(id)]))
       ),
     ]);
-    facts = { externalAgents, runners, liveness, waitingOn };
+    facts = {
+      externalAgents,
+      runners,
+      liveness: ctx.liveRead ? new Map(await ctx.liveRead) : liveness,
+      waitingOn,
+    };
   } catch (err) {
     logger.warn({ err, sessions: ids.length }, "session holder read failed");
     for (const id of ids) out.set(id, holderUnavailable());
@@ -607,6 +691,28 @@ export async function readSessionHolders(
         now: now.getTime(),
       })
     );
+  }
+
+  // A handed session nobody runs is the person's (0497). A failed read makes
+  // the rows it could move `unavailable`, never "stopped".
+  try {
+    const moved = await withNobodyRunning(
+      verdicts,
+      new Map(open.map((r) => [r.id, r.userId])),
+      { now, database }
+    );
+    for (const [id, v] of moved) verdicts.set(id, v);
+  } catch (err) {
+    logger.warn(
+      { err, sessions: verdicts.size },
+      "session holder: nobody-running read failed"
+    );
+    for (const [id, v] of [...verdicts]) {
+      if (v.kind === "agent" && v.waitKind === "agent_stopped") {
+        verdicts.delete(id);
+        out.set(id, holderUnavailable());
+      }
+    }
   }
 
   const agentIds = [...verdicts.values()].flatMap((v) =>
@@ -653,6 +759,8 @@ export async function attachSessionHolder<
     lens?: string;
     database?: typeof db;
     now?: Date;
+    /** Liveness being read for these rows (`readSessionHolders`' `liveRead`). */
+    liveRead?: Promise<ReadonlyMap<string, SessionActivityLive | null>>;
   }
 ): Promise<Array<R & { holder: SessionHolderSection }>> {
   const live = new Map<string, SessionActivityLive | null>();

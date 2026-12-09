@@ -31,9 +31,11 @@
  */
 
 import { NextResponse, type NextRequest } from "next/server";
+import { FRAME_CSP_ENV, frameCspHeader, frameCspMode } from "./lib/frame-csp";
 import { gateAnswers } from "./lib/gate-cache";
 import {
   CONSOLE_ROLE_HEADER,
+  isMatcherExcluded,
   isMemberConsolePath,
   isSelfService,
   type ConsoleRole,
@@ -54,10 +56,35 @@ export const config = {
      * - /recovery — "Can't sign in?" is read by someone who is signed out
      */
     "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|login|recovery|forbidden|setup|invite).*)",
+    // The public PAGES above, matched again for the frame policy only: they
+    // pass through ungated (`proxy` below). A document loaded without the
+    // policy keeps it missing on every page the reader then reaches by a
+    // client-side move (sign-in ends with `router.replace(returnTo)`), so
+    // every page document carries it. `lib/frame-csp.test.ts` pins this list.
+    "/((?:login|recovery|forbidden|setup|invite).*)",
   ],
 };
 
 export async function proxy(req: NextRequest) {
+  // A public page: never gated, only given the frame policy.
+  if (isMatcherExcluded(req.nextUrl.pathname)) {
+    return withFrameCsp(NextResponse.next());
+  }
+  return withFrameCsp(await gate(req));
+}
+
+/**
+ * The console's frame policy on every response the proxy answers
+ * (`lib/frame-csp.ts`: what it stops, the switch, the rollback). Read per
+ * request, so `POD_ADMIN_FRAME_CSP` applies on a restart, never a rebuild.
+ */
+function withFrameCsp(res: NextResponse): NextResponse {
+  const header = frameCspHeader(frameCspMode(process.env[FRAME_CSP_ENV]));
+  if (header) res.headers.set(header.name, header.value);
+  return res;
+}
+
+async function gate(req: NextRequest): Promise<NextResponse> {
   const currentUrl = req.nextUrl.pathname + req.nextUrl.search;
   const path = req.nextUrl.pathname;
 

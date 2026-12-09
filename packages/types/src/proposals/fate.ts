@@ -22,12 +22,94 @@ export const JOB_NOUN = nounInSentence(resolveObjectNoun("session"));
 
 /**
  * Untouched `objectWork` proposals leave the headline count after this many
- * days and wait in "Review later" (founder, 2026-10-26). They never expire.
+ * days and wait in "Review later" (founder, 2026-10-26), until they are
+ * decided or end unanswered ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
  * The needs-you "Older" fold reads the same clock (`OLDER_AFTER_MS`, api
  * `needs-you-union.ts`).
  */
 export const REVIEW_LATER_AFTER_DAYS = workClockIn("stuck", "days");
 export const REVIEW_LATER_AFTER_MS = REVIEW_LATER_AFTER_DAYS * 24 * 3_600_000;
+
+/**
+ * An UNANSWERED request ends after this many days (founder-validated plan W5,
+ * 7 Dec 2026; agent reports b429e0 "the queue grows with no aging" and bf70fc).
+ * A pending `objectWork` request ({@link agesOutUnanswered}) that nobody
+ * decided, set aside or revised for this long is EXPIRED by the pod's 6-hourly
+ * sweep with the end reason `lapsed`, never silently: its end line says why
+ * (`proposalEndLine`) and its filer is told in its job's room (api
+ * `expire-lapsed-proposals.ts`, `expireUnansweredRequests`). Replaces the
+ * 26 Oct "they never expire".
+ *
+ * A named constant, not a pod setting: the pod holds no setting for proposal
+ * lifetimes (`POD_NUMBER_SETTINGS`, database `pod-settings.ts`), and the class
+ * lifetimes are code too (`CLASS_LIFETIME_HOURS`, api `proposal-class.ts`).
+ */
+export const UNANSWERED_REQUEST_ENDS_AFTER_DAYS = 14;
+export const UNANSWERED_REQUEST_ENDS_AFTER_MS =
+  UNANSWERED_REQUEST_ENDS_AFTER_DAYS * 24 * 3_600_000;
+
+/**
+ * The proposal types a job WAITS on to go on (a stage gate, a plan or deploy
+ * gate): never aged ({@link agesOutUnanswered}). Mirrors
+ * `STAGE_GATE_PROPOSAL_TYPES` and `AWAITED_GATE_PROPOSAL_TYPES`
+ * (`@synap/playbooks`), which this package cannot import; the api parity test
+ * `awaited-gate-types.parity.test.ts` pins them equal.
+ */
+export const GATE_PROPOSAL_TYPES = [
+  "playbook.stage_gate",
+  "dev.plan_approval",
+  "dev.deploy_approval",
+] as const;
+
+/**
+ * Does this pending request end unanswered after
+ * {@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}? Only ordinary object work
+ * (`objectWork`: a record, a document, a message to send outside, a run on a
+ * durable object), never a gate: a job that cannot go on without the answer
+ * waits for it (`playbook.stage_gate`, `dev.plan_approval`,
+ * `dev.deploy_approval`, as the needs-you rule never ages a gate). Every other
+ * class keeps its own rule: `ephemeral` has its own lifetime, and an access,
+ * governance or merge question waits until decided (an access request that
+ * silently ends is worse than one that waits, `proposal-class.ts`).
+ */
+export function agesOutUnanswered(input: {
+  proposalClass: string | null | undefined;
+  proposalType: string | null | undefined;
+}): boolean {
+  return (
+    input.proposalClass === "objectWork" &&
+    !(GATE_PROPOSAL_TYPES as readonly string[]).includes(
+      input.proposalType ?? ""
+    )
+  );
+}
+
+/**
+ * A MESSAGE TO SOMEONE OUTSIDE THE POD, waiting for the person to send it
+ * (finding fee32117). Only the person can send it, nothing replaces their
+ * answer, and every day it waits the conversation it belongs to goes cold:
+ * it is a commitment, like a gate. It never ages into Review later (here) and
+ * never falls to a change to review (`classifyPendingProposal`). Before, five
+ * LinkedIn messages drafted on 9 Nov sat out of the founder's count for 21
+ * days. A message the pod HOLDS (`cannotApplyYet`: not connected yet, past
+ * the day's limit) is still not the headline: nobody can send it now. Nor
+ * does "Later" park it (report bf70fc, plan W5, 7 Dec 2026): the Later door
+ * refuses it (api `request-later.ts`) and the needs-you rule ignores a Later
+ * set before that. It stays until it is decided or ends unanswered
+ * ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
+ */
+export const OUTBOUND_SEND_PROPOSAL_TYPES = [
+  "messaging.external.send",
+] as const;
+
+/** Is this proposal a message to someone outside the pod ({@link OUTBOUND_SEND_PROPOSAL_TYPES})? */
+export function isOutboundSendProposal(
+  proposalType: string | null | undefined
+): boolean {
+  return (OUTBOUND_SEND_PROPOSAL_TYPES as readonly string[]).includes(
+    proposalType ?? ""
+  );
+}
 
 /**
  * SESSION-BOUND DRAFTS: document edits die when their session closes (the
@@ -44,7 +126,9 @@ export const isSessionBoundDraft = isDocumentEditProposal;
  *                        so it goes at the EARLIER of the two.
  *   `dies_with_session` — a session-bound draft: retired when its session ends.
  *   `review_later`     — objectWork untouched for 7 days: out of the headline
- *                        count, kept in the Review later pile `since` then.
+ *                        count, kept in the Review later pile `since` then,
+ *                        until it ends unanswered
+ *                        ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
  *   `until_decided`    — waits for a decision, with no deadline.
  */
 export type ProposalFate =
@@ -78,7 +162,8 @@ function time(at: string | Date): number {
  *  1. A lifetime (the server's class table) → `expires`, and `orSessionEnd`
  *     when it has a session (`diesWithSession`'s first arm).
  *  2. A session-bound draft WITH a session → `dies_with_session`.
- *  3. `objectWork` older than {@link REVIEW_LATER_AFTER_DAYS} → `review_later`.
+ *  3. `objectWork` older than {@link REVIEW_LATER_AFTER_DAYS} → `review_later`,
+ *     except a message to send outside the pod ({@link isOutboundSendProposal}).
  *  4. Everything else → `until_decided`.
  * An unreadable `createdAt` fails toward KEEPING: no clock is started from it.
  */
@@ -97,7 +182,11 @@ export function proposalFate(input: ProposalFateInput): ProposalFate {
   if (hasSession && isSessionBoundDraft(input)) {
     return { kind: "dies_with_session" };
   }
-  if (input.proposalClass === "objectWork" && readable) {
+  if (
+    input.proposalClass === "objectWork" &&
+    readable &&
+    !isOutboundSendProposal(input.proposalType)
+  ) {
     const since = created + REVIEW_LATER_AFTER_MS;
     const now = input.now instanceof Date ? input.now.getTime() : input.now;
     if (now > since) {
@@ -166,9 +255,14 @@ export const FATE_COPY = {
    * "If you ignore it", for a row already in Review later: what silence does
    * from here, not the state it is in.
    */
-  reviewLaterIfIgnored: "Out of your count. It stays until you decide.",
+  reviewLaterIfIgnored: `Out of your count. Ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days if nobody decides.`,
   /** "If you ignore it", for objectWork the Review later clock still runs on. */
-  leavesCountIfIgnored: `Leaves your count after ${REVIEW_LATER_AFTER_DAYS} days untouched. It never expires.`,
+  leavesCountIfIgnored: `Leaves your count after ${REVIEW_LATER_AFTER_DAYS} days untouched. Ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days if nobody decides.`,
+  /**
+   * "If you ignore it", for a message to send outside the pod: it never
+   * leaves the count ({@link isOutboundSendProposal}), it ends unanswered.
+   */
+  endsIfIgnored: `Ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days if nobody decides.`,
   /** The empty line of a list whose only items wait in the Review later fold. */
   nothingNewWaiting: "Nothing new is waiting on you.",
   /** Who waits on a proposal, by the pod's reason (`ProposalWaits.reason`). */

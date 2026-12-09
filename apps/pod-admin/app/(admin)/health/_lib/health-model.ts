@@ -264,6 +264,7 @@ export function markLabel(t: T, mark: ReadingMark): string | null {
 export function diskName(t: T, label: string): string {
   if (label === "data") return t("disk.data");
   if (label === "docker") return t("disk.docker");
+  if (label === "backups") return t("disk.backups");
   return t("disk.other", { label: humanizeToken(label) });
 }
 
@@ -313,7 +314,10 @@ const RANK: Record<"warning" | "critical", number> = {
  */
 export function stateSentence(
   t: T,
-  view: Pick<PodHealthView, "alerts" | "hostState" | "hostSampledAt">,
+  view: Pick<
+    PodHealthView,
+    "alerts" | "hostState" | "hostSampledAt" | "readings"
+  >,
   locale: Locale,
   now: number = Date.now()
 ): { sentence: string; more: string | null } {
@@ -337,13 +341,18 @@ function alertSentence(
   t: T,
   a: OpenAlert,
   time: string,
-  view: Pick<PodHealthView, "hostState" | "hostSampledAt">,
+  view: Pick<PodHealthView, "hostState" | "hostSampledAt" | "readings">,
   locale: Locale,
   now: number
 ): string {
   const crit = a.level === "critical";
   if (a.metric.startsWith("disk:")) {
     const disk = diskName(t, a.metric.slice(5));
+    // When the pod can forecast it, WHEN it fills says more than since when.
+    const days = num(
+      view.readings.find((r) => r.key === a.metric)?.detail.daysLeft
+    );
+    if (days !== null) return t("state.disk.daysLeft", { disk, days });
     return crit
       ? t("state.disk.critical", { disk, time })
       : t("state.disk.warning", { disk, time });
@@ -365,6 +374,9 @@ function alertSentence(
       return crit
         ? t("state.postgresConnections.critical", { time })
         : t("state.postgresConnections.warning", { time });
+    case "search":
+      // Search raises critical only (a yes/no reading: down or not).
+      return t("state.search.critical", { time });
     case "readings":
       return view.hostState === "unreadable"
         ? t("state.readings.unreadable")
@@ -415,6 +427,7 @@ function readingName(t: T, r: Reading): string {
     case "databaseSize":
     case "eventLoop":
     case "backup":
+    case "search":
       return t(`reading.${r.kind}`);
     default:
       return humanizeToken(r.kind);
@@ -472,9 +485,11 @@ function readingDetail(
     case "disk": {
       const free = bytes(d.availBytes, locale);
       const total = bytes(d.totalBytes, locale);
-      return r.value !== null && free && total
-        ? t("detail.disk", { free, total })
-        : null;
+      const days = num(d.daysLeft);
+      if (r.value === null || !free || !total) return null;
+      return days !== null
+        ? t("detail.disk.daysLeft", { free, total, days })
+        : t("detail.disk", { free, total });
     }
     case "postgresConnections": {
       const used = num(d.used);
@@ -500,6 +515,18 @@ function readingDetail(
     }
     case "eventLoop":
       return r.value !== null ? t("detail.eventLoop") : null;
+    case "search": {
+      const status = str(d.status);
+      if (status === "ready") return t("detail.search.ready");
+      if (status === "degraded") {
+        const rejected =
+          d.rejected && typeof d.rejected === "object" ? d.rejected : {};
+        return t("detail.search.degraded", {
+          collections: Object.keys(rejected).join(", "),
+        });
+      }
+      return status === "not_ready" ? t("detail.search.notReady") : null;
+    }
     case "backup": {
       const status = str(d.status);
       if (status === "never" || !status) return t("detail.backup.never");
@@ -561,6 +588,38 @@ export type ActionCard =
  */
 export const BUILD_CACHE_KEEP_BYTES = 2 * 1024 ** 3;
 
+/** A host action that frees disk room, with what it frees. */
+export type DiskActionCard = Extract<ActionCard, { kind: "host" }>;
+
+/**
+ * The host actions that free disk room, whatever the alerts (the Storage page
+ * offers them at rest; `actionsFor` offers them on a disk alert). What each
+ * frees, when the host measured it; an action that would free nothing is not
+ * offered, an unmeasured one is (its size unknown).
+ */
+export function diskActions(
+  view: Pick<PodHealthView, "reclaimable">
+): DiskActionCard[] {
+  const cache = view.reclaimable?.buildCacheBytes ?? null;
+  const cacheFrees =
+    cache === null ? null : Math.max(0, cache - BUILD_CACHE_KEEP_BYTES);
+  const images = view.reclaimable?.imagesReclaimableBytes ?? null;
+  const cards: DiskActionCard[] = [];
+  if (cacheFrees !== 0)
+    cards.push({
+      kind: "host",
+      action: "prune-build-cache",
+      freesBytes: cacheFrees,
+    });
+  if (images !== 0)
+    cards.push({
+      kind: "host",
+      action: "prune-old-images",
+      freesBytes: images,
+    });
+  return cards;
+}
+
 /**
  * Which actions help, from the open alerts. Memory, swap and pressure: pause
  * what runs, or restart a service. Database connections: pause, or restart
@@ -578,26 +637,7 @@ export function actionsFor(
   const disk = [...metrics].some((m) => m.startsWith("disk:"));
   const cards: ActionCard[] = [];
   if (memory || connections) cards.push({ kind: "pause" });
-  if (disk) {
-    // What each frees, when the host measured it; an action that would free
-    // nothing is not offered, an unmeasured one is (its size unknown).
-    const cache = view.reclaimable?.buildCacheBytes ?? null;
-    const cacheFrees =
-      cache === null ? null : Math.max(0, cache - BUILD_CACHE_KEEP_BYTES);
-    const images = view.reclaimable?.imagesReclaimableBytes ?? null;
-    if (cacheFrees !== 0)
-      cards.push({
-        kind: "host",
-        action: "prune-build-cache",
-        freesBytes: cacheFrees,
-      });
-    if (images !== 0)
-      cards.push({
-        kind: "host",
-        action: "prune-old-images",
-        freesBytes: images,
-      });
-  }
+  if (disk) cards.push(...diskActions(view));
   if ((memory || connections) && view.restartableServices.length > 0) {
     cards.push({ kind: "restart", services: view.restartableServices });
   }

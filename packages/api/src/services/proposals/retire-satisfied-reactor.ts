@@ -29,7 +29,11 @@
  */
 import { createLogger } from "@synap-core/core";
 import { registerReactor, type Reactor } from "@synap/events";
-import { retireProposalsSatisfiedBy } from "@synap/database";
+import {
+  db,
+  resolveStatusMoveTarget,
+  retireProposalsSatisfiedBy,
+} from "@synap/database";
 import type {
   TransitionCause,
   TransitionSubjectType,
@@ -75,12 +79,23 @@ export const retireSatisfiedProposalsReactor: Reactor = {
       return;
     }
     try {
+      // A request that still applies forward from here is not stale: its
+      // lifecycle decides. A thing with no resolvable lifecycle spares none.
+      const facetId = typeof d.facetId === "string" ? d.facetId : null;
+      const lifecycle =
+        subjectType === "entity"
+          ? await resolveStatusMoveTarget(db, {
+              entityId: subjectId,
+              facetId,
+            }).then((r) => (r.ok ? r.target.lifecycle : null))
+          : null;
       const expired = await retireProposalsSatisfiedBy({
         kind: "status_move",
+        lifecycle,
         transition: {
           subjectType: subjectType as TransitionSubjectType,
           subjectId,
-          facetId: typeof d.facetId === "string" ? d.facetId : null,
+          facetId,
           to,
           proposalId: typeof d.proposalId === "string" ? d.proposalId : null,
           // Recorded on each expiry as its cause: which move retired it.

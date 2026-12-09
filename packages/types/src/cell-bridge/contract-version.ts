@@ -6,8 +6,11 @@
  * reads and writes it would refuse).
  *
  * Bump it, and record the new shape in its test, whenever an op gains, loses
- * or changes a param (`read-ops.ts`, `write-ops.ts`), the init context gains a
- * field a cell reads (`CellFrameInitContext`), or a message gains a field.
+ * or changes a param (`read-ops.ts`, `write-ops.ts`), an op's answer changes
+ * shape (it joins or leaves `CELL_BRIDGE_PROJECT_SPACE_OPS`, a param becomes
+ * a list), the init context gains a field a cell reads
+ * (`CellFrameInitContext`), a cell may declare a new input
+ * (`CELL_FRAME_INPUTS`), or a message gains a field.
  *
  *   1  the contract before 23 Nov 2026
  *   2  `views.execute` limit / offset, `update_entity` title (alone or with
@@ -18,5 +21,72 @@
  *      `filters` / `brand`, and the brand's CSS after the host's tokens
  *   4  `graph.of`: an entity's graph neighbours (semantic relations and
  *      structural property links) for HTML pages and frames
+ *   5  what a space runs: `automations.list`, `automations.runs`,
+ *      `playbooks.list`, `surfaces.of` (lean answers)
+ *   6  kit layers (`@synap/kit/<layer>`, a bundle's `kit:<layer>` host
+ *      modules, embedded only in a frame whose cell imports them) and the
+ *      live room (`live-room.ts`: the `document.room` op a cell declares,
+ *      the `synap:room:*` messages)
+ *   7  a space map's doors: context `workspaceIds` (a project's spaces), a
+ *      cell on a project reads `CELL_BRIDGE_PROJECT_SPACE_OPS` across them
+ *      (`CellBridgeProjectAnswer`), and what a space connects to:
+ *      `connections.list`, `capabilities.list` (lean answers)
+ *   8  batch reads: `flow.of` and `attention.needsYou` take `profileSlugs`,
+ *      `playbook.process` takes `playbookIds` (a list param,
+ *      `CELL_BRIDGE_LIST_PARAMS`), answered per key
+ *      (`CellBridgeBatchAnswer`); and `attention.needsYou` on a project reads
+ *      every space of it (`CELL_BRIDGE_PROJECT_SPACE_OPS`, answered per
+ *      space); each space of a project answer carries its `name`; a frame
+ *      may open a `workspace` (`FRAME_OPEN_KINDS`). From 8 the shape also
+ *      holds the project ops, the list params and the open kinds: moving an
+ *      op in or out of them changes its answer.
+ *   9  the proposed input (`proposed-input.ts`, wave 7 design fe9803a4
+ *      §2.2): a renderer bundle's cell declares `inputs: ["proposed"]`, and
+ *      only then its init carries `proposed` (the object as a pending request
+ *      would leave it: the fields the request sets, their values now and
+ *      after); while it does, every write from the frame is answered denied.
+ *      From 9 the shape also holds the declarable inputs and the proposed ops.
+ *  10  a space's health: `space.health` (the findings `synap_diagnose`
+ *      reads for a space, lean through `spaceHealthAnswer`), one space's
+ *      read (`CELL_BRIDGE_SPACE_READ_OPS`) and, on a project, per space
+ *      (`CELL_BRIDGE_PROJECT_SPACE_OPS`)
+ *  11  a proposed BODY (`CellFrameProposed.content`, time-dimension plan
+ *      3c716c27 P1): a document a request would create has no id, so the
+ *      document cell is handed its whole markdown and draws it read-only,
+ *      with no room. From 11 the shape also holds the body's formats
+ *      (`CELL_FRAME_PROPOSED_CONTENT_FORMATS`).
+ *  12  the module door (`frame-modules.ts`): a frame asks its host for one of
+ *      its bundle's kit layers on demand (`synap:module:get` →
+ *      `synap:module`), so a heavy engine (the diagram and math engines,
+ *      `kit:fences`) is carried by no srcdoc. From 12 the shape also holds
+ *      the door's message types.
+ *  13  a bundle may carry five kit layers (`RENDERER_BUNDLE_MAX_KIT_LAYERS`,
+ *      was four): a document's live cells come on demand as `kit:cells`.
+ *      Every pod's install check holds the cap, so from 13 the shape also
+ *      holds it: an older pod HOLDS a five-layer bundle instead of refusing it.
+ *  14  what the pod forecasts: `pod.forecasts` (each measured trend the
+ *      pod-health tick fits, today its disks: value, limit, growth a day,
+ *      days left and the history fitted; lean through `podForecastsAnswer`),
+ *      a pod admin's pod-wide read
+ *  15  one object of the machinery, by its id: `playbooks.get`,
+ *      `automations.get` (its flow and its recent runs with per-step status),
+ *      `automations.run`, `capabilities.get` (lean answers: `playbookGetAnswer`,
+ *      `automationGetAnswer`, `automationRunAnswer`, `capabilityGetAnswer`)
+ *  16  a bundle may carry six kit layers (`RENDERER_BUNDLE_MAX_KIT_LAYERS`,
+ *      was five: `kit:flow` is its own layer) and its defaults may name the
+ *      engine pages (`ENGINE_PAGE_DEFAULT_SLOTS`: `playbook`, `automation`,
+ *      `run`), each an `entity-detail` cell. From 16 the shape also holds
+ *      those slots.
+ *  17  the pod's maps: `kinds.map`, `data.map` (`kind`, `limit`, `offset`)
+ *      and `engine.map`, lean networks a graph cell draws (`graph-maps.ts`:
+ *      `kindsMapAnswer`, `dataMapAnswer`, `engineMapAnswer`)
+ *  18  the host's PROJECT FILTER (`projectFilter` on the frame read door,
+ *      beside `workspaceId`, distinct from the project lens `projectId`):
+ *      "this space, only what is filed in this project". How each op answers
+ *      under it is `CELL_BRIDGE_PROJECT_FILTER_OPS` (filters, unaffected or
+ *      refused), which the shape holds from 18.
+ *  19  what the pod holds by kind: `data.kinds` (each kind's count and how
+ *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
+ *      draws the tools an automation's flow calls (`uses` edges)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 4;
+export const CELL_BRIDGE_CONTRACT_VERSION = 19;

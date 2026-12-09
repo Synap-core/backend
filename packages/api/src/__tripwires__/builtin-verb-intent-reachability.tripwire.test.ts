@@ -354,6 +354,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "A pod-internal removal. The vocabulary has no member for deletion, and mapping it to entity.update (enrich_entity) would describe a materially different act.",
   // ── documents: local reads and local edits ─────────────────────────────
   "document.read": "Reads a document already in the pod.",
+  "document.generate":
+    "Renders a record's pinned template from pod records into that record's own body document. Considered and rejected: capture_into_pod (nothing is brought in from outside; template and data are pod rows), generate_media (no image, video or audio artifact) and manage_file (no external storage). Pod-local, a governed edit of one document.",
   "document.update":
     "Edits a document already in the pod. capture_into_pod means bringing one IN, which this does not do.",
   "document.freeze_charts":
@@ -364,6 +366,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Reads the lens page the pod already computes for a scope. Pod-local, writes nothing, no artifact produced for a consumer.",
   "measure.check":
     "Counts what one pod read op answers and compares it with a criterion's bar. Pod-local, writes nothing; reached by name from a capability criterion, never by intent.",
+  "pod_health.read_section":
+    "Reads one pod health section (marks, KPIs, trends) as diagnose does. Pod-local, writes nothing; reached by name from a playbook stage's tools, never by intent.",
   // ── configuration revision: the pod administering itself ───────────────
   "playbook.update": "Revises a playbook definition stored in the pod.",
   "playbook.archive": "Retires a playbook stored in the pod.",
@@ -381,6 +385,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Proposes retiring a kind or role. Pod schema administration.",
   "property_def.propose_retire":
     "Proposes retiring a property definition. Pod schema administration.",
+  "pod_hygiene.propose_pack":
+    "Files a cleanup pack of pod-internal tidying an agent's analysis found (sessions, asks, automations, kinds, merges, links, agents, rules). Pod administration that only files a review; nothing external is reached and nothing is applied.",
   // ── marketplace: Synap's own catalog, not an outside corpus ────────────
   "market.search":
     "Searches the pod's cache of Synap's marketplace catalog for things to install. search_external sent a 'search the web' agent to the catalog; web.search holds search_web.",
@@ -391,6 +397,11 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
   // ── hosted verbs: the door every computer recipe runs through ───────────
   "computer.run_recipe":
     "The generic door that runs ANY recipe of a tool installed on a computer. What it does is the recipe's (cut, normalise, transcribe, …), so one intent on the door would be a false claim for every other recipe: discovery names each installed recipe under its own intent, and its run is this door.",
+  // ── libraries: the write door and its handle ───────────────────────────
+  "library.add":
+    "Adds one item to a library (a file on the library's computer, or a pod entity). No member of the intent vocabulary means adding to a library: search_library is the read, and an intent of its own is a vocabulary change on the pod and the control plane, deferred (intent: null, L2 of the library-recording wave).",
+  "library.add_status":
+    "Reads an add that library.add already started and handed back as a hostJobId. It is reached from that answer, never by an intent: nothing is asked of the world.",
   "connector.health_check":
     "Probes an EXISTING connection and nudges a human to repair it. connect_account establishes a NEW authorization; this verb never does.",
   "inbound_source.connect":

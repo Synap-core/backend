@@ -17,6 +17,7 @@ import {
   timestamp,
   jsonb,
   boolean,
+  integer,
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -85,17 +86,22 @@ export function isPackageCellRendererType(
 export type WidgetTrustLevel = "trusted" | "installed" | "generated";
 
 /**
- * Where a stored cell type stands (migration 0457). `draft` = being authored,
- * `proposed` = waiting on a person's approval, `active` = placeable,
+ * Where a stored cell type stands (migration 0457). `active` = placeable,
  * `retired` = uninstalled (kept for history and undo). Backfilled from
  * `is_active`; the writers that flip `is_active` write it too.
+ *
+ * A cell waiting on a person's approval is NOT a row: it lives in its pending
+ * `cell/define` proposal until approved (`defineCell` writes no row before
+ * that), and "proposed" is derived from those proposals at read time (the
+ * frame read door's `{kind: "proposal"}` surface runs one in review). A
+ * `proposed` row would clash with the `(type_key, workspace_id)` unique index
+ * (a proposed REVISION of an active cell has nowhere to live), with every
+ * reader that filters on `is_active`, and with peer sync, which maps any
+ * inactive row to `retired` (impact map 7f6aca0c §c). The `draft` and
+ * `proposed` values migration 0457 named were never written and are gone
+ * (plan 98b7dd37 wave 1); the column has no CHECK, so no migration.
  */
-export const CELL_TYPE_STATUSES = [
-  "draft",
-  "proposed",
-  "active",
-  "retired",
-] as const;
+export const CELL_TYPE_STATUSES = ["active", "retired"] as const;
 export type CellTypeStatus = (typeof CELL_TYPE_STATUSES)[number];
 
 /**
@@ -332,8 +338,9 @@ export const widgetDefinitions = pgTable(
     writes: jsonb("writes").$type<CellBridgeDeclaredWrites>(),
 
     /**
-     * Where this cell type stands: draft | proposed | active | retired
-     * (`CELL_TYPE_STATUSES`). Backfilled from `is_active` (migration 0457);
+     * Where this cell type stands: active | retired
+     * (`CELL_TYPE_STATUSES`; a proposed cell is a pending proposal, never a
+     * row). Backfilled from `is_active` (migration 0457);
      * written with it by every writer that flips it.
      */
     status: text("status").notNull().default("active").$type<CellTypeStatus>(),
@@ -346,6 +353,18 @@ export const widgetDefinitions = pgTable(
 
     /** The objects it may be anchored to (`AnchorKind`). NULL = any. */
     anchorKinds: jsonb("anchor_kinds").$type<AnchorKind[]>(),
+
+    /**
+     * The kept version this row holds now: `widget_definition_versions.version`
+     * of this cell (migration 0480). Set only by `recordCellVersion`
+     * (`@synap/api` `services/cells/cell-versions.ts`), in the transaction of
+     * the write it records.
+     *
+     * NULL = no kept version describes the row: a row replicated from another
+     * pod (`routers/sync.ts` clears it on every replicated write, as it clears
+     * `content_sha256`). Its next local write records the next version.
+     */
+    liveVersion: integer("live_version"),
 
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
       .defaultNow()

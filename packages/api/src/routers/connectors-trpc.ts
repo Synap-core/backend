@@ -76,6 +76,7 @@ import {
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
+import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
 import {
   deriveProviderConnection,
   providerConnectionMap,
@@ -378,6 +379,16 @@ const logger = createLogger({ module: "connectors-trpc" });
  */
 const cpUrlInput = z.object({ cpUrl: z.string().url().optional() }).optional();
 
+/**
+ * `connectors.providers`' `configured`, OPTIONAL on the wire (spread from this
+ * type, so the inferred output keeps it optional): a client typed before the
+ * field, and the app's sample world that stands in for the door, still
+ * typecheck. Readers treat an absent value as "not said", never as "no broker".
+ */
+function brokerConfigured(configured: boolean): { configured?: boolean } {
+  return { configured };
+}
+
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 export const connectorsRouter = router({
@@ -387,6 +398,13 @@ export const connectorsRouter = router({
    * `connectorLimit` is always -1: the pod never enforces a limit. The broker is
    * the ONE enforcement point and refuses an over-limit session
    * (`FORBIDDEN`, broker code `CONNECTOR_LIMIT`).
+   *
+   * `configured` — whether this pod has a connection broker at all (the
+   * control plane, or its own broker key). `false` ONLY when nothing is
+   * configured; a configured broker that faulted is `true` with
+   * `nangoStatus: "error"`. Without it, "no broker" and "a broker that offers
+   * no integration" were the same empty list, so no page could say plainly
+   * that the pod has no broker (customers bring their own: decision 31365424).
    */
   providers: protectedProcedure.input(cpUrlInput).query(async ({ ctx }) => {
     // The pod does not know its plan: the broker enforces limits. `tier` says
@@ -403,6 +421,7 @@ export const connectorsRouter = router({
           providers: [],
           connectorLimit: -1,
           tier,
+          ...brokerConfigured(false),
           nangoStatus: "ok" as const,
         };
       }
@@ -410,6 +429,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
+        ...brokerConfigured(true),
         nangoStatus: "error" as const,
         nangoError: { reason: resolved.reason, message: resolved.error },
       };
@@ -427,6 +447,7 @@ export const connectorsRouter = router({
         providers: [],
         connectorLimit: -1,
         tier,
+        ...brokerConfigured(true),
         nangoStatus: "error" as const,
         nangoError: { reason: fault.reason, message: fault.error },
       };
@@ -458,6 +479,7 @@ export const connectorsRouter = router({
       ),
       connectorLimit: -1,
       tier,
+      ...brokerConfigured(true),
       nangoStatus: "ok" as const,
     };
   }),
@@ -486,6 +508,17 @@ export const connectorsRouter = router({
       broker,
       listed.connections
     );
+    // A self-hosted pod gets no control-plane poke after an OAuth flow: this
+    // refetch is where it learns what a (re)authorised connection may reach.
+    if (broker.mode === "local") {
+      await refreshUnreadConnectionScopes(broker, ctx.userId!).catch(
+        (err: unknown) =>
+          logger.warn(
+            { err },
+            "connections: could not refresh granted scopes (the list itself was returned)"
+          )
+      );
+    }
     return annotatePendingInstall(listed.connections, pendingInstall);
   }),
 
@@ -1405,6 +1438,10 @@ export const connectorsRouter = router({
    * procedure has always had). `registryConnectionId` is the registry row id, the
    * identity the sync door and connection governance rules key on.
    * `accountEmail` is not stored on the pod — returned `null`.
+   *
+   * What each connection may reach: `scopes` = the OAuth scopes its provider
+   * granted (`null` = not reported, or not read yet: `scopesReadAt` null),
+   * `scopesSource` (`granted`), `scopesReadAt`. Never the requested scopes.
    */
   allConnections: podAdminProcedure.query(async () => {
     const registry = await db
@@ -1414,6 +1451,9 @@ export const connectorsRouter = router({
         accountHint: secrets.accountHint,
         workspaceId: secrets.workspaceId,
         connectionState: secrets.connectionState,
+        grantedScopes: secrets.grantedScopes,
+        scopesSource: secrets.scopesSource,
+        scopesReadAt: secrets.scopesReadAt,
         createdAt: secrets.createdAt,
       })
       .from(secrets)
@@ -1476,6 +1516,12 @@ export const connectorsRouter = router({
         accountEmail: null,
         status,
         lastSyncedAt: lastRunAt ? new Date(lastRunAt) : null,
+        scopes:
+          r.grantedScopes && r.grantedScopes.length > 0
+            ? r.grantedScopes
+            : null,
+        scopesSource: r.scopesSource ?? null,
+        scopesReadAt: r.scopesReadAt ?? null,
         createdAt: r.createdAt,
       };
     });

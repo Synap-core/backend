@@ -78,6 +78,7 @@ import {
 import {
   collectPlaybookCriteria,
   describeMissingParams,
+  MAX_STORED_SESSION_CRITERIA,
   LONG_RUN_WRITES,
   readToolsList,
   fillParamsFromSubject,
@@ -668,7 +669,7 @@ export async function instantiateSessionRow(
 
   // PARAMS — validated HERE and nowhere else. This function is the single
   // funnel behind every run door (playbooks.run, the Hub run door, MCP
-  // synap_run_playbook, the cron path and the approved-proposal path;
+  // synap_start_session launch, the cron path and the approved-proposal path;
   // `playbooks.instantiate` was retired in W5c); N doors each validating is
   // how drift starts.
   //
@@ -731,6 +732,17 @@ export async function instantiateSessionRow(
       // would report a failure that is about to be filed as a slot instead.
       onMissingRequired === "refuse" ? paramResolution.missingRequired : [],
       paramResolution.typeErrors
+    );
+  }
+
+  // Playbook-level + every stage's criteria, stageKey stamped (the one copy
+  // rule), or the merged list the caller already checked. Past what a session
+  // stores it is refused here, before anything is written: a reader would cut
+  // the playbook's LAST criteria without a word.
+  const sessionCriteria = input.criteria ?? collectPlaybookCriteria(playbook);
+  if (sessionCriteria.length > MAX_STORED_SESSION_CRITERIA) {
+    throw new Error(
+      `"${playbook.name}" would give this session ${sessionCriteria.length} criteria; a session stores at most ${MAX_STORED_SESSION_CRITERIA}. Nothing was started.`
     );
   }
 
@@ -828,10 +840,9 @@ export async function instantiateSessionRow(
         ...withBirthStageSlots(playbook, declaredOutputs),
         ...paramSlots,
       ],
-      // Playbook-level + every stage's criteria, stageKey stamped — the one
-      // copy rule. Written in this body, so the approved-proposal path grades
-      // against the same list as a direct instantiate.
-      criteria: input.criteria ?? collectPlaybookCriteria(playbook),
+      // Written in this body, so the approved-proposal path grades against
+      // the same list as a direct instantiate (checked above).
+      criteria: sessionCriteria,
       channelId: input.channelId ?? null,
       agentIds: input.agentIds ?? [],
       status: input.status ?? "active",

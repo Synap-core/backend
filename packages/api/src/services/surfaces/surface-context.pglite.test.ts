@@ -12,7 +12,11 @@
  *   - the project S itself: the same brand;
  *   - an entity in no project: a context with `brand: null`, not a failure;
  *   - an entity filed into a project with no brand: `brand: null`;
- *   - an entity the viewer cannot read: no context at all.
+ *   - an entity the viewer cannot read: no context at all;
+ *   - a project spanning several spaces: `workspaceIds` names its home and
+ *     the spaces it uses that the viewer sees, never one it does not;
+ *   - an engine object (an automation, an automation's run, a playbook's
+ *     run): anchored in its space, and none for one the viewer cannot read.
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -57,6 +61,10 @@ const DEAL_DOC = randomUUID();
 const LOOSE = randomUUID();
 const UNBRANDED = randomUUID();
 const HIDDEN = randomUUID();
+const AUTOMATION = randomUUID();
+const HIDDEN_AUTOMATION = randomUUID();
+const AUTOMATION_RUN = randomUUID();
+const PLAYBOOK_RUN = randomUUID();
 
 const q = (sql: string, params: unknown[] = []) => h.client!.query(sql, params);
 
@@ -203,6 +211,21 @@ beforeAll(async () => {
     title: "Not yours",
     userId: STRANGER,
   });
+  // The engine objects an engine page's cell is anchored to.
+  await q(
+    `insert into automations (id, workspace_id, created_by, name, trigger_type) values
+      ($1,$3,$5,'Daily digest','cron'),($2,$4,$6,'Not yours','manual')`,
+    [AUTOMATION, HIDDEN_AUTOMATION, CONTENT_SPACE, HIDDEN_SPACE, USER, STRANGER]
+  );
+  await q(
+    `insert into automation_runs (id, automation_id, workspace_id) values ($1,$2,$3)`,
+    [AUTOMATION_RUN, AUTOMATION, CONTENT_SPACE]
+  );
+  await q(
+    `insert into playbook_runs (id, workspace_id, playbook_id, executor, status, created_by)
+     values ($1,$2,$3,'is-agent','running',$4)`,
+    [PLAYBOOK_RUN, CONTENT_SPACE, randomUUID(), USER]
+  );
 });
 
 describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
@@ -224,6 +247,7 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
       filters: {},
       locale: "fr",
       theme: "light",
+      workspaceIds: [CONTENT_SPACE],
     });
     expect(brand).not.toBe(null);
     expect(brand!.css).toContain("--synap-primary:#B67A38");
@@ -268,6 +292,7 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
         brand: null,
         locale: "en",
         theme: "dark",
+        workspaceIds: [CONTENT_SPACE],
       },
     });
   });
@@ -291,6 +316,65 @@ describe("resolveSurfaceContext — a frame's anchor, place and brand", () => {
     expect(result.ok && result.context.brand?.css).toContain(
       "--synap-primary:#B67A38"
     );
+  });
+
+  it("a project names every space it spans that the viewer sees: its home first, then the spaces it uses", async () => {
+    const MAP = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Space map')`,
+      [MAP, USER, CONTENT_SPACE]
+    );
+    // It uses a space the viewer is not in, the Brand space and (redundantly)
+    // its own home, which is named once.
+    for (const [ws, age] of [
+      [HIDDEN_SPACE, "3 minutes"],
+      [BRAND_SPACE, "2 minutes"],
+      [CONTENT_SPACE, "1 minute"],
+    ] as const) {
+      await q(
+        `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type, created_at)
+         values ($1,'project',$2,'workspace',$4,'uses', now() - $3::interval)`,
+        [ws, MAP, age, ws]
+      );
+    }
+    const result = await resolveSurfaceContext({
+      userId: USER,
+      anchor: { kind: "project", id: MAP },
+    });
+    expect(result.ok && result.context.workspaceId).toBe(CONTENT_SPACE);
+    expect(result.ok && result.context.workspaceIds).toEqual([
+      CONTENT_SPACE,
+      BRAND_SPACE,
+    ]);
+    // Any other anchor names its one space.
+    const entityResult = await resolveSurfaceContext({
+      userId: USER,
+      anchor: { kind: "entity", id: LOOSE },
+    });
+    expect(entityResult.ok && entityResult.context.workspaceIds).toEqual([
+      CONTENT_SPACE,
+    ]);
+  });
+
+  it("an engine object is anchored in its own space: an automation, its run, a playbook's run", async () => {
+    for (const anchor of [
+      { kind: "automation" as const, id: AUTOMATION },
+      { kind: "automation_run" as const, id: AUTOMATION_RUN },
+      { kind: "playbook_run" as const, id: PLAYBOOK_RUN },
+    ]) {
+      const result = await resolveSurfaceContext({ userId: USER, anchor });
+      expect(result.ok).toBe(true);
+      if (!result.ok) continue;
+      expect(result.context.anchor).toEqual(anchor);
+      expect(result.context.workspaceId).toBe(CONTENT_SPACE);
+      expect(result.context.workspaceIds).toEqual([CONTENT_SPACE]);
+    }
+    await expect(
+      resolveSurfaceContext({
+        userId: USER,
+        anchor: { kind: "automation", id: HIDDEN_AUTOMATION },
+      })
+    ).resolves.toEqual({ ok: false });
   });
 
   it("an object the viewer cannot read has no context", async () => {

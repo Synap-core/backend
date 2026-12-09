@@ -66,13 +66,17 @@ import {
   isNotNull,
   isNull,
   ne,
+  notInArray,
   sql,
   type SQL,
 } from "drizzle-orm";
 import type { ProposalEndReason } from "@synap-core/types/proposals/ended";
-import type {
-  TransitionCause,
-  TransitionSubjectType,
+import {
+  movePathOf,
+  planPathApproval,
+  type LifecycleOption,
+  type TransitionCause,
+  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { db } from "../client-pg.js";
 import { entities } from "../schema/entities.js";
@@ -109,6 +113,14 @@ export type SatisfyingFact =
         /** What caused the move, when something did (its chain goes on). */
         cause?: TransitionCause | null;
       };
+      /**
+       * The moved thing's lifecycle. Given it, a request whose move still
+       * applies FORWARD from the status reached (`planPathApproval`, founder
+       * 4 Dec 2026) is not stale: its approval applies from there
+       * (`entity/transition`). Without it every request that expected another
+       * status is retired.
+       */
+      lifecycle?: { readonly options: readonly LifecycleOption[] } | null;
     }
   | {
       kind: "record_landed";
@@ -188,8 +200,12 @@ async function planFor(
       const t = fact.transition;
       // Only an entity's move has a retire rule today (see the header).
       if (t.subjectType !== "entity") return null;
+      const spared = fact.lifecycle
+        ? await forwardApplicableIds(fact, executor)
+        : [];
       return {
         where: and(
+          ...(spared.length > 0 ? [notInArray(proposals.id, spared)] : []),
           // A late delivery of a move the thing has since left retires
           // nothing: checked IN the write, so a move committed between a
           // separate read and the write cannot slip past it.
@@ -307,4 +323,51 @@ async function sameRecordCreates(
         ) === identity
     )
     .map((row) => row.id);
+}
+
+/**
+ * The pending requests this move spares: their move still applies from the
+ * status reached, going FORWARD along the declared path. Reads only the keys
+ * `planPathApproval` needs (read-patterns `proposal-data-whole`): the
+ * envelope's `data`, else the flat payload.
+ */
+async function forwardApplicableIds(
+  fact: Extract<SatisfyingFact, { kind: "status_move" }>,
+  executor: Executor
+): Promise<string[]> {
+  const t = fact.transition;
+  const lifecycle = fact.lifecycle;
+  if (!lifecycle) return [];
+  const candidates = await executor
+    .select({
+      id: proposals.id,
+      data: sql<unknown>`(select jsonb_build_object('data', jsonb_build_object(
+        'to', m -> 'to', 'expectedFrom', m -> 'expectedFrom', 'path', m -> 'path'))
+        from (select case when jsonb_typeof(${proposals.data} -> 'data') = 'object'
+          then ${proposals.data} -> 'data' else ${proposals.data} end as m) as move)`,
+    })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.targetType, "entity"),
+        eq(proposals.proposalType, "transition"),
+        eq(proposals.targetId, t.subjectId),
+        isNotNull(proposals.agentUserId),
+        sql`COALESCE(${proposals.data}->'data'->>'facetId', ${proposals.data}->>'facetId', '')
+             = COALESCE(${t.facetId ?? null}::text, '')`,
+        inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES])
+      )
+    );
+  return candidates
+    .filter((c) => {
+      const move = (c.data as { data?: Record<string, unknown> } | null)?.data;
+      if (!move || typeof move.to !== "string") return false;
+      return planPathApproval(lifecycle, {
+        filedFrom:
+          typeof move.expectedFrom === "string" ? move.expectedFrom : null,
+        current: t.to,
+        path: movePathOf({ to: move.to, path: move.path }),
+      }).ok;
+    })
+    .map((c) => c.id);
 }

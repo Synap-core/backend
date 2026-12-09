@@ -15,8 +15,10 @@
  * between the loading and the loaded render and crashed the page (React
  * #310) for anyone with history.
  *
- * Every row is a door: on `/history` to the decision's own page and its
- * receipt; inside Review (`onOpen`) to Review's drawer.
+ * Every row is a door: to the object it changed or made, the change drawn
+ * there (`HistoryRow.onObject`), everywhere; else on `/history` to the
+ * decision's own page and its receipt, inside Review (`onOpen`) to Review's
+ * drawer.
  */
 
 import { Button } from "@heroui/react";
@@ -44,16 +46,30 @@ const PAGE_SIZE = 50;
 
 export function HistoryList({
   sessionId,
+  subject,
   onOpen,
 }: {
   /** Narrowed to one session (Review's `?session=`): its decisions only. */
   sessionId?: string | null;
-  /** Inside Review: open the decision in Review's drawer instead of its page. */
+  /**
+   * Narrowed to one object (`/history?entity=`): the requests ABOUT it,
+   * `proposals.list({ subject })`, the same derivation as its history line.
+   */
+  subject?: { kind: "entity" | "document"; id: string } | null;
+  /**
+   * Inside Review: open a decision that is about no object in Review's
+   * drawer instead of its page (one about an object opens on the object).
+   */
   onOpen?: (proposalId: string, title: string) => void;
 }) {
   const t = useT(CATALOGS);
   const list = trpc.proposals.list.useInfiniteQuery(
-    { status: "all", limit: PAGE_SIZE, ...(sessionId ? { sessionId } : {}) },
+    {
+      status: "all",
+      limit: PAGE_SIZE,
+      ...(sessionId ? { sessionId } : {}),
+      ...(subject ? { subject } : {}),
+    },
     {
       getNextPageParam: (last) => last.pagination.nextCursor ?? undefined,
       staleTime: 30_000,
@@ -87,7 +103,7 @@ export function HistoryList({
   const open = (id: string) => {
     const row = byId.get(id);
     if (!row) return;
-    if (onOpen) onOpen(row.id, row.title);
+    if (onOpen && !row.onObject) onOpen(row.id, row.title);
     else router.push(row.href);
   };
   return (

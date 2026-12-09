@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   collectPlaybookCriteria,
+  criteriaOverflow,
   describeParamTypeError,
   mergeCriteria,
   readPlaybookParams,
@@ -91,7 +92,10 @@ import {
 import { resolveFilingStage } from "../../../services/tracks/tracks-service.js";
 import { paramOwedSlots } from "../../../services/focus-sessions/param-slots.js";
 import { z } from "zod";
-import { sessionCriteriaSchema } from "../../../schemas/session-criteria.js";
+import {
+  sessionCriteriaSchema,
+  storedSessionCriteriaSchema,
+} from "../../../schemas/session-criteria.js";
 import type { Hold } from "@synap-core/types/lifecycle";
 
 /**
@@ -268,12 +272,13 @@ export function registerFocusSessionExecutors(): void {
       const plainCriteria =
         typeof innerData.playbookId === "string"
           ? []
-          : mergeCriteria(
+          : mergeWithinCap(
               ownCriteria,
               await visibleTemplateCriteria(
                 innerData.templateId,
                 proposal.workspaceId
-              )
+              ),
+              criteriaRefusals
             );
       const insertProposedSession = async (
         database: typeof db,
@@ -532,6 +537,7 @@ export function registerFocusSessionExecutors(): void {
             userId,
             innerData,
             ownCriteria,
+            criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
           })
         : claimed.rows;
@@ -1114,7 +1120,9 @@ export function registerFocusSessionExecutors(): void {
             ? parseProposedCriteria(
                 innerData.criteria,
                 sessionId,
-                criteriaRefusals
+                criteriaRefusals,
+                // An update sends the WHOLE stored list (its playbook's too).
+                storedSessionCriteriaSchema
               )
             : undefined;
         outputRefusals.push(...criteriaRefusals);
@@ -1308,6 +1316,10 @@ export function registerFocusSessionExecutors(): void {
             // The session's OWN owner — the approver may be another human,
             // exactly as the roster append above is floored.
             userId: session.userId,
+            // An agent's follow stays an agent's follow once approved: a
+            // required param it left out is refused, not owed (E3, decision
+            // a93a7086 Q4).
+            requestedByAgentUserId: proposal.agentUserId ?? null,
             followPlaybookId: innerData.followPlaybookId,
             followStageKey:
               typeof innerData.followStageKey === "string"
@@ -1424,6 +1436,41 @@ export function registerFocusSessionExecutors(): void {
       const innerData = ((proposal.data as Record<string, unknown>)?.data ??
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
+
+      // The other half of the roster (`gateAgentRemoval`): an agent taking
+      // ANOTHER agent off the session. Detached through the ONE detach door,
+      // floored on the session's own owner; no route question.
+      if (typeof innerData.removeAgentId === "string") {
+        const [owner] = await db
+          .select({ userId: focusSessions.userId })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, sessionId))
+          .limit(1);
+        const { detachSessionAgent } =
+          await import("../../../services/focus-sessions/attach-session-agent.js");
+        const detached = owner
+          ? await detachSessionAgent({
+              sessionId,
+              agentId: innerData.removeAgentId,
+              userId: owner.userId,
+            })
+          : ({ status: "not_found" } as const);
+        if (detached.status === "not_found") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Focus session ${sessionId} not found`,
+          });
+        }
+        reportApproved(deps, proposal, input.proposalId);
+        deps.emitProposalReviewed(
+          input.proposalId,
+          proposal.workspaceId,
+          "approved",
+          userId
+        );
+        return { success: true, agentIds: detached.agentIds };
+      }
+
       const agentId =
         typeof innerData.addAgentId === "string" ? innerData.addAgentId : "";
       if (agentId.trim() === "") {
@@ -1435,7 +1482,13 @@ export function registerFocusSessionExecutors(): void {
 
       const session = await db.query.focusSessions.findFirst({
         where: eq(focusSessions.id, sessionId),
-        columns: { userId: true },
+        columns: {
+          userId: true,
+          playbookId: true,
+          metadata: true,
+          expectedOutputs: true,
+          stages: true,
+        },
       });
       if (!session) {
         throw new TRPCError({
@@ -1445,7 +1498,8 @@ export function registerFocusSessionExecutors(): void {
       }
 
       // THE route again, at approval: the agent may have been paused (or
-      // lost its link to the owner) since the hand-off was proposed.
+      // lost its link to the owner) since the hand-off was proposed, or its
+      // computer may no longer take this session's work.
       const { handOffRefusal, requeueRunForHandOff } =
         await import("../../../services/focus-sessions/agent-hand-off.js");
       const refused = await handOffRefusal({
@@ -1453,6 +1507,7 @@ export function registerFocusSessionExecutors(): void {
         agentId,
         agentName:
           typeof innerData.agentName === "string" ? innerData.agentName : null,
+        session,
       });
       if (refused) {
         throw new TRPCError({ code: "BAD_REQUEST", message: refused });
@@ -1526,10 +1581,13 @@ export function registerFocusSessionExecutors(): void {
 function parseProposedCriteria(
   raw: unknown,
   sessionId: string,
-  refusals: string[]
+  refusals: string[],
+  schema:
+    | typeof sessionCriteriaSchema
+    | typeof storedSessionCriteriaSchema = sessionCriteriaSchema
 ): SessionCriterion[] {
   if (raw === undefined) return [];
-  const parsed = sessionCriteriaSchema.safeParse(raw);
+  const parsed = schema.safeParse(raw);
   if (parsed.success) return parsed.data as SessionCriterion[];
   logger.warn(
     { sessionId, issues: parsed.error.issues },
@@ -1539,6 +1597,31 @@ function parseProposedCriteria(
     `The criteria were not changed: ${parsed.error.issues[0]?.message ?? "invalid criteria"}.`
   );
   return [];
+}
+
+/**
+ * A start's criteria once its playbook's join (`mergeCriteria`), within what a
+ * session stores. The start door refused an overflowing list when the
+ * proposal was filed; a playbook that grew in the queue makes the proposer's
+ * own criteria drop here, REPORTED on `refusals`, never cut by a reader.
+ */
+function mergeWithinCap(
+  own: SessionCriterion[],
+  fromPlaybook: SessionCriterion[],
+  refusals: string[]
+): SessionCriterion[] {
+  const overflow = criteriaOverflow(own, fromPlaybook);
+  if (!overflow) return mergeCriteria(own, fromPlaybook);
+  // The playbook alone is past the cap: nothing the proposer sent can make
+  // room, and storing it would hand a reader a list to cut. Refused whole.
+  const playbookAlone = criteriaOverflow([], fromPlaybook);
+  if (playbookAlone) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: playbookAlone });
+  }
+  refusals.push(
+    `The session's own criteria were not applied, only its playbook's: ${overflow}`
+  );
+  return mergeCriteria([], fromPlaybook);
 }
 
 /**
@@ -1590,6 +1673,8 @@ async function instantiateApprovedPlaybook(args: {
   innerData: Record<string, unknown>;
   /** The proposer's own criteria (already parsed); the playbook's join after. */
   ownCriteria: SessionCriterion[];
+  /** Where an own list the playbook leaves no room for is reported. */
+  criteriaRefusals: string[];
   /** The proposing agent: it started the session (`startedByAgentPatch`). */
   startedByAgentId: string | null;
 }) {
@@ -1606,9 +1691,10 @@ async function instantiateApprovedPlaybook(args: {
   });
   const row = await instantiateSessionRow({
     id: args.sessionId,
-    criteria: mergeCriteria(
+    criteria: mergeWithinCap(
       args.ownCriteria,
-      collectPlaybookCriteria(playbook)
+      collectPlaybookCriteria(playbook),
+      args.criteriaRefusals
     ),
     correlationId: args.correlationId,
     playbookId: playbook.id,

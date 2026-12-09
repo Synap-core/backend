@@ -30,6 +30,7 @@ export * from "./services/property-reconciliation.js";
 export * from "./services/property-index-service.js";
 export * from "./services/view-filter-compiler.js";
 export * from "./services/property-merging-service.js";
+export { loadAgentDisplayName } from "./services/agent-display-name.js";
 export * from "./services/view-default-columns-service.js";
 export * from "./services/encryption-service.js";
 export * from "./services/entity-upsert-service.js";
@@ -88,6 +89,7 @@ export * from "./utils/owed-slot-predicate.js";
 export * from "./utils/open-room-question.js";
 export * from "./utils/seen-by-agent.js";
 export * from "./utils/stage-run-waiting.js";
+export * from "./utils/session-ai-hold.js";
 export * from "./utils/needs-you-predicate.js";
 export * from "./utils/awaited-gate-wait.js";
 export * from "./utils/stage-gate-wait.js";
@@ -121,6 +123,7 @@ export * from "./utils/control-plane-link.js";
 export * from "./utils/onboarding-milestones.js";
 export * from "./utils/is-delegation.js";
 export * from "./utils/agent-turn-overrides.js";
+export * from "./utils/model-overrides.js";
 export * from "./utils/personal-agent-user.js";
 export * from "./utils/workspace-client-projection.js";
 export * from "./utils/workspace-identity.js";
@@ -255,11 +258,24 @@ export {
   resolveDefaultIntelligenceEndpoint,
   type IntelligenceEndpoint,
 } from "./utils/default-intelligence-endpoint.js";
+export { readPodEmbeddingModel } from "./utils/pod-embedding-model.js";
 // Explicit export for ensureDefaultWhiteboard to ensure TypeScript picks it up
 export {
   ensureDefaultWhiteboard,
   type CreateDefaultWhiteboardResult,
 } from "./utils/create-default-whiteboard.js";
+
+// The `library` role (Libraries design b6ad886c): seeded at boot.
+export {
+  ensureLibraryRoleProfile,
+  libraryRoleFieldDefs,
+  LIBRARY_ROLE_SLUG,
+  LIBRARY_ROLE_FIELDS,
+  LIBRARY_STORAGES,
+  LIBRARY_DEFAULT_POD_ENGINE,
+  LIBRARY_ITEM_RELATION,
+  type LibraryStorage,
+} from "./utils/ensure-library-role.js";
 
 // Export ensureSystemProfiles utility
 export {
@@ -277,7 +293,21 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
-export { systemLifecycleKeys } from "./utils/ensure-system-lifecycles.js";
+export {
+  systemLifecycleKeyIn,
+  systemLifecycleKeys,
+} from "./utils/ensure-system-lifecycles.js";
+export {
+  APP_KIND,
+  APP_MADE_BY,
+  APP_READ_SCOPES,
+  APP_TYPES,
+  readAppReads,
+  type AppMadeBy,
+  type AppRead,
+  type AppReadScope,
+  type AppType,
+} from "./utils/app-record.js";
 
 // Machine-written property defs (read-only in every editor) + their pass
 export {
@@ -286,6 +316,12 @@ export {
   ensureMachineWrittenPropertiesReadOnly,
   type MachineWrittenPropertySlug,
 } from "./utils/machine-written-properties.js";
+// The conversations that worked an entity (migration 0468, server-derived)
+export {
+  WORKED_IN_PROPERTY,
+  WORKED_IN_ALL_PROPERTY,
+  SERVER_DERIVED_PROPERTY_KEYS,
+} from "./utils/worked-in.js";
 // provenance / provider — the `source` split (decision 2026-09-14)
 export { PROVENANCE_VALUES, type Provenance } from "./utils/provenance.js";
 // A person's LinkedIn reach (CRM wave 2, S4a): the system person kind's values.
@@ -293,16 +329,6 @@ export {
   LINKEDIN_CONNECTION_VALUES,
   type LinkedinConnection,
 } from "./utils/linkedin-reach-values.js";
-
-// DEPRECATED: ensureDefaultViews is no longer auto-called. The frontend
-// renders views ephemerally from profile data and persists them only when
-// explicitly saved. The ensure-default-views.ts module is kept for reference
-// but is no longer exported or called automatically.
-//
-// export {
-//   ensureDefaultViews,
-//   type EnsureDefaultViewsResult,
-// } from "./utils/ensure-default-views.js";
 
 // Export ensureDefaultCommands utility
 export {
@@ -326,6 +352,12 @@ export {
   seedPropertyRelationMappings,
   type SeedMappingsResult,
 } from "./utils/seed-property-relation-mappings.js";
+
+// A template property's declared relation → its relation_def_id (both doors)
+export {
+  resolvePropertyRelationDefs,
+  type PropertyRelationResolutionReport,
+} from "./utils/resolve-property-relation-defs.js";
 
 // Export default relation defs constants
 export {
@@ -497,6 +529,15 @@ export {
 } from "./services/lifecycle/lifecycle-def-guard.js";
 export { declaredLifecycleProfilesStatement } from "./services/lifecycle/project-lifecycle-columns.js";
 export {
+  TEMPORAL_ROLES,
+  isTemporalRole,
+  type TemporalRole,
+} from "./utils/temporal-role.js";
+export {
+  declareTemporalRole,
+  type DeclareTemporalRoleResult,
+} from "./services/temporal/declare-temporal-role.js";
+export {
   SessionStageConflictError,
   sessionStageIs,
   setSessionStatus,
@@ -636,6 +677,7 @@ export * from "./utils/permissions.js";
 export * from "./utils/automation-owner-access.js";
 export * from "./utils/automation-principal.js";
 export * from "./utils/insert-automation.js";
+export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
@@ -651,6 +693,25 @@ export {
   type SyncEvent,
   type MaterializeOptions,
 } from "./utils/sync-materializer.js";
+
+export {
+  replicaStorageKey,
+  replicaStoragePrefix,
+  peerMayWriteWorkspace,
+  planReceivedFile,
+  screenForPeer,
+  type ReceivedFilePlan,
+  type PeerScopeRefusal,
+} from "./utils/sync-replica-scope.js";
+export {
+  readRowSpaces,
+  screenSyncEventsForPeer,
+  screenSupplementaryRowsForPeer,
+  isRowId,
+  SYNC_ROW_KINDS,
+  type SyncRowKind,
+  type RowSpaces,
+} from "./utils/sync-row-spaces.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,

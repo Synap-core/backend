@@ -29,6 +29,11 @@ import { heldWritesPackName } from "@synap-core/types/proposals/deferred-writes"
 import { describeDevDeployProposal } from "@synap-core/types/proposals/dev-deploy";
 import { describeVerbRunProposal } from "@synap-core/types/proposals/capability-run";
 import { describeAppConnectProposal } from "@synap-core/types/proposals/intent";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
+import {
+  buildRequestFromProposal,
+  type Proposal,
+} from "@synap-core/types/proposals";
 import type { PROPOSE_REASON } from "@synap/governance-policy";
 import {
   capabilityRunVerbId,
@@ -288,7 +293,18 @@ export interface ClusterInputRow extends ProposalFingerprintInput {
    * it. Members SPLIT on it like `reviewLater`, so a cluster has one class.
    */
   needsYouClass?: NeedsYouProposalClass | null;
+  /**
+   * The pod's review projection the title reader reads (`proposalHeading`): a
+   * capture's `graph` (`proposalTitleReview`), resolved by the router like
+   * `agentLabel`. Title only: the fingerprint never reads it, so grouping
+   * cannot move with it. Absent ⇒ the readings the payload alone carries.
+   */
+  review?: unknown;
 }
+
+/** What the title reader takes beyond the fingerprint's own columns. */
+type TitleReadingRow = ProposalFingerprintInput &
+  Partial<Pick<ClusterInputRow, "agentLabel" | "review">>;
 
 /**
  * Reasons whose entire purpose is to force a HUMAN to look at that specific
@@ -307,6 +323,10 @@ const ATTENTION_FLOOR_KEYS = [
   "SCOPE_IDENTITY_CHANGE",
   // Filing records into a project: exposes them to its members.
   "PROJECT_FILING",
+  // A person's automation an AI's change set off: each one is looked at.
+  "AGENT_SET_OFF_AUTOMATION",
+  // An agent withdrawing a step that waits on the person.
+  "WITHDRAWS_PERSONS_ASK",
   // An agent rewriting the criteria its own work is graded against.
   "CRITERIA_CHANGE",
   // A possible twin of a record or a pending proposal: a person decides.
@@ -440,7 +460,7 @@ const DEFAULT_SAMPLE_CAP = 20;
  * object's own name ("Acme Corp") is the sharper label, and the summary is the
  * sentence that already contains it.
  */
-export function resolveTargetLabel(row: ProposalFingerprintInput): string {
+export function resolveTargetLabel(row: TitleReadingRow): string {
   const heading = headingOf(row);
   if (heading) return heading;
   // Decoded here, not in `extractProposalName`/`extractProposalSummary`:
@@ -460,17 +480,37 @@ export function resolveTargetLabel(row: ProposalFingerprintInput): string {
 }
 
 /**
- * A proposal whose heading is its whole title: a deploy approval's ("Push
- * a524c103 to main in …") or a ship verb's ("Merge app-bases#12 into main at
- * a524c103"). `signalFromCluster` shows it as the row's title, as is.
+ * A proposal whose heading is its whole title: the request's title as the ONE
+ * title reader says it (`proposalHeading`, `@synap-core/types/proposals/
+ * readings`), whenever its type has a reading of its own — a deploy approval
+ * ("Push a524c103 to main in …"), a ship verb ("Merge app-bases#12 into main
+ * at a524c103"), an app's ask, an agent's held writes, a capture ("Save 3
+ * decisions", from the router's `review`). The SAME call the pod's display
+ * door makes (`proposalDisplaySummary`), so the needs-you row, the request's
+ * page and the MCP reply say one thing. `signalFromCluster` shows it as the
+ * row's title, as is; a type with no reading (null) keeps the generic
+ * verb + kind + label.
+ *
+ * Display only: `computeProposalFingerprint` never calls it.
  */
-function headingOf(row: ProposalFingerprintInput): string | null {
-  return (
-    describeDevDeployProposal(row)?.title ??
-    describeVerbRunProposal(row)?.title ??
-    appAddAskTitle(row) ??
-    null
+function headingOf(row: TitleReadingRow): string | null {
+  // The request as the display door rebuilds it (payload, stored summary,
+  // stored target name): the ONE unwrap, so both doors feed the reader alike.
+  const request = buildRequestFromProposal(row as unknown as Proposal);
+  const read = proposalHeading(
+    {
+      targetType: row.targetType,
+      targetId: row.targetId,
+      targetName: request.targetName ?? null,
+      proposalType: row.proposalType,
+      agentActorName: row.agentLabel ?? null,
+      review: row.review,
+      data: row.data,
+      request: { data: request.data, summary: request.summary ?? null },
+    },
+    request.data
   );
+  return read.generic ? null : read.heading;
 }
 
 interface ClusterAccumulator {

@@ -5,7 +5,11 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   RENDERER_BUNDLE_KIT_BUDGET_BYTES,
+  RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES,
+  RENDERER_BUNDLE_MAX_KIT_LAYERS,
   RENDERER_BUNDLE_MAX_MODULE_BYTES,
+  kitLayersImportedBy,
+  rendererKitLayerOf,
   rendererSetDigestText,
   validateRendererBundleDefinition,
   type RendererBundleDefinition,
@@ -193,6 +197,273 @@ describe("validateRendererBundleDefinition", () => {
   });
 });
 
+/** Today's bundle plus an editor layer and a document cell that joins the room. */
+function layered(): RendererBundleDefinition {
+  const d = bundle();
+  // Built with the base kit external: it imports @synap/kit.
+  d.hostModules["kit:editor"] = mod(
+    'import { Card } from "@synap/kit";\nexport const DocumentEditorFrame = () => Card;'
+  );
+  d.kitLayerExports = { editor: ["DocumentEditorFrame"] };
+  d.cells.push({
+    key: "document",
+    name: "Document",
+    code: 'import { DocumentEditorFrame } from "@synap/kit/editor";\nexport default function D() { return null; }',
+    sha256: SHA,
+    contentKind: "document",
+    kitImports: [],
+    kitLayerImports: { editor: ["DocumentEditorFrame"] },
+    writes: [{ op: "document.room" }],
+    editorSchema: 3,
+  });
+  d.defaults.document = "document";
+  return d;
+}
+
+describe("kit layers, the document default and declared writes (contract v6)", () => {
+  it("a bundle with an editor layer and a document cell has no problems", () => {
+    expect(validateRendererBundleDefinition(layered())).toEqual([]);
+  });
+
+  it("today's bundle (no layer, no writes) still has none", () => {
+    const d = bundle();
+    expect(d.kitLayerExports).toBeUndefined();
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+  });
+
+  it("a layer name is kit:<lowercase>; any other host module name is refused", () => {
+    expect(rendererKitLayerOf("kit:editor")).toBe("editor");
+    expect(rendererKitLayerOf("kit:Bad")).toBe(null);
+    expect(rendererKitLayerOf("kit")).toBe(null);
+    const d = layered() as unknown as {
+      hostModules: Record<string, unknown>;
+    };
+    d.hostModules["kit:Bad"] = mod("x");
+    d.hostModules["kit:"] = mod("x");
+    expect(paths(d)).toEqual(["hostModules.kit:Bad", "hostModules.kit:"]);
+  });
+
+  it("a layer is a host module: a source, a sha256, at most 4 MB, and the base kit beside it", () => {
+    const d = layered();
+    d.hostModules["kit:editor"] = mod(
+      "x".repeat(RENDERER_BUNDLE_MAX_MODULE_BYTES + 1)
+    );
+    expect(paths(d)).toEqual(["hostModules.kit:editor"]);
+    const noKit = layered();
+    delete noKit.hostModules.kit;
+    noKit.cells[0]!.kitImports = [];
+    noKit.cells[1]!.kitImports = [];
+    expect(validateRendererBundleDefinition(noKit)).toEqual([
+      {
+        path: "hostModules.kit:editor",
+        message:
+          "The kit:editor layer imports @synap/kit, and the bundle has no kit module.",
+      },
+    ]);
+    // A self-contained layer (it imports no @synap/kit) needs no kit.
+    noKit.hostModules["kit:editor"] = mod(
+      "export const DocumentEditorFrame = () => null;"
+    );
+    expect(validateRendererBundleDefinition(noKit)).toEqual([]);
+    const bad = layered() as unknown as {
+      hostModules: Record<string, unknown>;
+    };
+    bad.hostModules["kit:editor"] = { source: "x", sha256: "nope" };
+    expect(paths(bad)).toEqual(["hostModules.kit:editor.sha256"]);
+  });
+
+  it("the layer budget is the official build's: under the 4 MB ceiling, not an install rule", () => {
+    // 3,964,650 bytes: the whiteboard layer drawing the browser's canvas, as
+    // measured on 3 Dec 2026 (devbox size report; the editor layer was
+    // 2,814,113 on 2 Dec). A budget under it would refuse the official
+    // build; at the ceiling it would budget nothing.
+    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBe(
+      Math.floor(3.9 * 1024 * 1024)
+    );
+    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBeGreaterThan(3_964_650);
+    expect(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES).toBeLessThan(
+      RENDERER_BUNDLE_MAX_MODULE_BYTES
+    );
+    const d = layered();
+    d.hostModules["kit:editor"] = mod(
+      `export const DocumentEditorFrame = 1;//${"x".repeat(RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES)}`
+    );
+    expect(paths(d)).toEqual([]);
+  });
+
+  it(`at most ${RENDERER_BUNDLE_MAX_KIT_LAYERS} layers: the cap is accepted, one more is refused`, () => {
+    // `layered()` carries one layer (editor); add the rest up to the cap, then one more.
+    const withLayers = (total: number) => {
+      const d = layered();
+      for (const l of "abcdefghijklmnop".slice(0, total - 1)) {
+        d.hostModules[`kit:${l}`] = mod(`export const ${l.toUpperCase()} = 1;`);
+        d.kitLayerExports![l] = [l.toUpperCase()];
+      }
+      return d;
+    };
+    expect(paths(withLayers(RENDERER_BUNDLE_MAX_KIT_LAYERS))).toEqual([]);
+    expect(paths(withLayers(RENDERER_BUNDLE_MAX_KIT_LAYERS + 1))).toEqual([
+      "hostModules",
+    ]);
+  });
+
+  it("a bundle carries six layers and refuses a seventh (contract 16)", () => {
+    expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(6);
+    const withLayers = (total: number) => {
+      const d = layered();
+      for (const l of "abcdefghijklmnop".slice(0, total - 1)) {
+        d.hostModules[`kit:${l}`] = mod(`export const ${l.toUpperCase()} = 1;`);
+        d.kitLayerExports![l] = [l.toUpperCase()];
+      }
+      return d;
+    };
+    expect(paths(withLayers(6))).toEqual([]);
+    expect(paths(withLayers(7))).toEqual(["hostModules"]);
+  });
+
+  it.each(["playbook", "automation", "run"] as const)(
+    "defaults.%s names an entity-detail cell, and nothing else",
+    (slot) => {
+      const withDetail = () => {
+        const d = layered();
+        d.cells.push({
+          key: "engine-page",
+          name: "Engine page",
+          code: 'import { Card } from "@synap/kit";\nexport default function P() { return null; }',
+          sha256: SHA,
+          contentKind: "entity-detail",
+          kitImports: ["Card"],
+        });
+        return d;
+      };
+      const ok = withDetail();
+      ok.defaults[slot] = "engine-page";
+      expect(paths(ok)).toEqual([]);
+      const wrongKind = withDetail();
+      wrongKind.defaults[slot] = "board";
+      expect(validateRendererBundleDefinition(wrongKind)).toEqual([
+        {
+          path: `defaults.${slot}`,
+          message: `"board" does not draw the ${slot} page (a cell whose contentKind is "entity-detail").`,
+        },
+      ]);
+      const missing = withDetail();
+      missing.defaults[slot] = "nope";
+      expect(paths(missing)).toEqual([`defaults.${slot}`]);
+    }
+  );
+
+  it("kitLayerExports names exactly the layers present", () => {
+    const missing = layered();
+    delete missing.kitLayerExports;
+    expect(validateRendererBundleDefinition(missing)).toEqual([
+      {
+        path: "kitLayerExports.editor",
+        message: "The editor layer's exports are missing.",
+      },
+    ]);
+    const extra = layered();
+    extra.kitLayerExports!.charts = ["Chart"];
+    expect(paths(extra)).toEqual(["kitLayerExports.charts"]);
+  });
+
+  it("a cell importing a layer the bundle lacks, or a name the layer does not export, is refused", () => {
+    const lacks = layered();
+    lacks.cells[2]!.code =
+      'import { Chart } from "@synap/kit/charts";\nexport default function D() { return null; }';
+    lacks.cells[2]!.kitLayerImports = { charts: ["Chart"] };
+    expect(validateRendererBundleDefinition(lacks)).toEqual([
+      {
+        path: "cells[2].kitLayerImports.charts",
+        message:
+          "The cell imports the charts kit layer, and the bundle has no kit:charts module.",
+      },
+    ]);
+    const unexported = layered();
+    unexported.cells[2]!.kitLayerImports = {
+      editor: ["DocumentEditorFrame", "Nope"],
+    };
+    expect(validateRendererBundleDefinition(unexported)).toEqual([
+      {
+        path: "cells[2].kitLayerImports.editor",
+        message: "The editor layer does not export Nope.",
+      },
+    ]);
+  });
+
+  it("every layer a cell's code imports is named in its kitLayerImports (so its frame carries it)", () => {
+    const d = layered();
+    delete d.cells[2]!.kitLayerImports;
+    expect(validateRendererBundleDefinition(d)).toEqual([
+      {
+        path: "cells[2].kitLayerImports",
+        message:
+          "The cell's code imports @synap/kit/editor, which its kitLayerImports does not name.",
+      },
+    ]);
+    // The base kit's board cell may not import a layer behind the bundle's back.
+    const board = layered();
+    board.cells[1]!.code =
+      'import { Board } from "@synap/kit";\nimport { DocumentEditorFrame } from "@synap/kit/editor";\nexport default function B() { return null; }';
+    expect(paths(board)).toEqual(["cells[1].kitLayerImports"]);
+    expect(kitLayersImportedBy(board.cells[1]!.code)).toEqual(["editor"]);
+  });
+
+  it("defaults.document names a cell made for documents", () => {
+    const d = layered();
+    d.defaults.document = "board";
+    expect(validateRendererBundleDefinition(d)).toEqual([
+      {
+        path: "defaults.document",
+        message: '"board" does not draw the document slot.',
+      },
+    ]);
+    const missing = layered();
+    missing.defaults.document = "nope";
+    expect(paths(missing)).toEqual(["defaults.document"]);
+  });
+
+  it("a cell that joins the live room names its editor schema; writes are { op } lists", () => {
+    const noSchema = layered();
+    delete noSchema.cells[2]!.editorSchema;
+    expect(validateRendererBundleDefinition(noSchema)).toEqual([
+      {
+        path: "cells[2].editorSchema",
+        message:
+          "A cell that declares document.room names the editor schema it writes.",
+      },
+    ]);
+    const zero = layered();
+    zero.cells[2]!.editorSchema = 0;
+    expect(paths(zero)).toEqual(["cells[2].editorSchema"]);
+    const badWrites = layered() as unknown as {
+      cells: Array<Record<string, unknown>>;
+    };
+    badWrites.cells[2]!.writes = ["document.room"];
+    expect(paths(badWrites)).toEqual(["cells[2].writes"]);
+    // A schema without the room is allowed (an editor that reads only).
+    const readOnly = layered();
+    readOnly.cells[2]!.writes = [];
+    expect(paths(readOnly)).toEqual([]);
+  });
+
+  it("a v6 bundle (contract 6, document.room) is met by this pod; a newer one is held", () => {
+    expect(POD_BRIDGE_CONTRACT).toBeGreaterThanOrEqual(6);
+    expect(
+      unmetRendererBundleRequirements({
+        ...layered(),
+        requires: { bridgeContract: 6, bridgeOps: ["document.room"] },
+      })
+    ).toEqual([]);
+    expect(
+      unmetRendererBundleRequirements({
+        ...layered(),
+        requires: { bridgeContract: POD_BRIDGE_CONTRACT + 1 },
+      })
+    ).toHaveLength(1);
+  });
+});
+
 describe("requires (plan ad703ccd §3b.5a)", () => {
   it("absent, or a list of op names: valid", () => {
     expect(paths(bundle())).toEqual([]);
@@ -289,5 +560,33 @@ describe("rendererSetDigestText (what setSha256 hashes)", () => {
     expect(createHash("sha256").update(text, "utf8").digest("hex")).toBe(
       "7d6b29b997caf12b40c34dd273169797afbe782e5dc150757ad28ff5611e39c9"
     );
+  });
+});
+
+describe("a cell's declared inputs (frame contract v9, the proposed input)", () => {
+  const withInputs = (inputs: unknown) => {
+    const d = bundle() as unknown as { cells: Array<Record<string, unknown>> };
+    d.cells[0]!.inputs = inputs;
+    return d;
+  };
+
+  it("a cell may declare it draws a proposed state, or declare nothing", () => {
+    expect(paths(withInputs(["proposed"]))).toEqual([]);
+    expect(paths(withInputs([]))).toEqual([]);
+    expect(paths(bundle())).toEqual([]);
+  });
+
+  it("refuses a malformed declaration: not a list, an unknown input, one named twice", () => {
+    for (const inputs of [
+      "proposed",
+      { proposed: true },
+      ["proposed", "draft"],
+      [42],
+      ["proposed", "proposed"],
+    ]) {
+      expect(paths(withInputs(inputs))).toEqual(["cells[0].inputs"]);
+    }
+    const [problem] = validateRendererBundleDefinition(withInputs(["draft"]));
+    expect(problem!.message).toContain('"draft" is not an input');
   });
 });

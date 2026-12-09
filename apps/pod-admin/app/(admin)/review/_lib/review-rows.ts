@@ -30,7 +30,7 @@
  * Words come from the vocabulary door; nothing here names a kind by hand.
  */
 
-import { proposalSubjectKind } from "../../../proposal/[id]/proposal-subject-kind";
+import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import {
   DESTRUCTIVE_ACTIONS,
   isDestructiveAction,
@@ -59,7 +59,9 @@ import { isUuid } from "../../../../lib/format";
 import { askSlotOf, askView, type AskSlot } from "./ask-detail";
 import { consolePath } from "@synap-core/types/console";
 import {
+  REVIEW_SET_MAX_IDS,
   proposalNeedsItsPage,
+  proposalOpenPath,
   proposalRequester,
   type ProposalPrincipalView,
 } from "@synap-core/types/proposals";
@@ -100,6 +102,28 @@ export function reviewSessionOf(
   return param && isUuid(param) ? param : null;
 }
 
+/**
+ * `?ids=a,b,c` → the review set an agent handed over (`reviewSetUrl`, api):
+ * its uuids, de-duplicated, at most `REVIEW_SET_MAX_IDS`, and how many parts
+ * were left out (not a uuid, or past the bound), so a mangled link is said,
+ * never read as "nothing waits". `null` when the address names no set.
+ */
+export function reviewSetOf(
+  param: string | null | undefined
+): { ids: string[]; ignored: number } | null {
+  if (param === null || param === undefined) return null;
+  const parts = param
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const ids = [...new Set(parts.filter((p) => isUuid(p)))].slice(
+    0,
+    REVIEW_SET_MAX_IDS
+  );
+  const unique = new Set(parts).size;
+  return { ids, ignored: unique - ids.length };
+}
+
 /** The fields of a needs-you signal Review reads (structural). */
 export interface ReviewSignal extends LensNeedsYouSignal {
   /** Decision class (`access` = who may act). Clusters and access requests. */
@@ -128,6 +152,8 @@ export interface ProposalFacts {
   id: string;
   proposalType: string;
   targetType: string;
+  /** The object it is about, when it names one. */
+  targetId?: string | null;
   viewerCanReview: boolean;
   appName?: string | null;
   agentName?: string | null;
@@ -217,6 +243,13 @@ export interface ReviewRow {
   expired: boolean;
   /** Null when the row has nothing to open. */
   detail: ReviewDetail | null;
+  /**
+   * The row's MAIN door when it stands for ONE request about one object: that
+   * object's page, the change drawn there (`proposalOpenPath`, founder 7 Dec
+   * 2026). The decision then stays a shortcut (`detail`, the dock), kept for
+   * a quick look and beside the batch. Absent: the row opens its decision.
+   */
+  objectHref?: string | null;
   /** May be approved from the row itself. */
   inlineApprove: boolean;
   /**
@@ -345,6 +378,11 @@ function proposalRow(
     reason: null,
     expiresAt: null,
     detail: sampleId ? { kind: "proposal", proposalId: sampleId } : null,
+    // One request (never a cluster: its members may be about other objects).
+    objectHref:
+      sample && members?.length === 1 && members[0] === sampleId
+        ? proposalOpenPath({ ...sample, status: "pending" })
+        : null,
     inlineApprove:
       changes &&
       approvable &&
@@ -771,7 +809,7 @@ export function rejectedRows(
  * approved.
  */
 export function summarizeBatch(
-  rows: readonly ReviewRow[],
+  rows: ReadonlyArray<Pick<ReviewRow, "title" | "batchIds">>,
   results: readonly BatchItemResult[]
 ): { approved: number; failures: Array<{ title: string; error: string }> } {
   const byId = new Map(results.map((r) => [r.proposalId, r]));

@@ -41,6 +41,7 @@
  */
 
 import { frameExternalOrigins } from "../cell-bridge/external-origins.js";
+import { unknownFrameTokens } from "../cell-bridge/frame-token-names.js";
 import {
   frameEsmShAt,
   frameMarkupLoads,
@@ -69,6 +70,21 @@ export const HOST_PROVIDED_FRAME_SPECIFIERS: readonly string[] = [
   "@synap/view-sdk",
 ];
 
+/**
+ * A kit LAYER the host may provide (frame contract v6): `@synap/kit/<layer>`,
+ * the bundle's `kit:<layer>` host module. Whether THIS host has it is the
+ * frame's question (`cellModuleHostModulesRefusal`), not the source's.
+ */
+export const HOST_KIT_LAYER_SPECIFIER = /^@synap\/kit\/[a-z][a-z0-9-]{0,31}$/;
+
+/** Whether a frame cell may import `specifier` from its host. */
+export function isHostProvidedFrameSpecifier(specifier: string): boolean {
+  return (
+    HOST_PROVIDED_FRAME_SPECIFIERS.includes(specifier) ||
+    HOST_KIT_LAYER_SPECIFIER.test(specifier)
+  );
+}
+
 /** The mechanisms whose source this check reads. `builtin` and `mcp-app` are not drawn in a Synap frame. */
 export type CellSourceMechanism = "frame" | "iframe";
 
@@ -87,7 +103,7 @@ export type CellSourceRefusalCode =
 
 /** What could be better, never a refusal. */
 export type CellSourceAdviceCode =
-  "raw_colour" | "image_without_alt" | "click_without_button";
+  "raw_colour" | "unknown_token" | "image_without_alt" | "click_without_button";
 
 export interface CellSourceFinding<C extends string = string> {
   code: C;
@@ -138,7 +154,9 @@ const FIX: Record<CellSourceRefusalCode, string> = {
 
 const ADVICE_FIX: Record<CellSourceAdviceCode, string> = {
   raw_colour:
-    "Use the host's tokens, e.g. var(--synap-foreground), var(--synap-background), var(--synap-primary): the frame receives them, and they follow the person's theme.",
+    "Use the host's tokens, e.g. var(--synap-color), var(--synap-background), var(--synap-primary): the frame receives them, and they follow the person's theme.",
+  unknown_token:
+    "Use only the token names the host declares (var(--synap-color), var(--synap-muted), var(--synap-background), var(--synap-background-surface), var(--synap-border-color), var(--synap-primary), var(--synap-font-body)…): a name no host declares has no value in any theme.",
   image_without_alt:
     'Give every image an `alt` (a short description, or alt="" when it is decoration).',
   click_without_button:
@@ -242,7 +260,6 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
   const advice: CellSourceFinding<CellSourceAdviceCode>[] = [];
   const source = input.source ?? "";
   const isPage = input.mechanism === "iframe";
-  const provided = new Set(HOST_PROVIDED_FRAME_SPECIFIERS);
   const refuse = (
     code: CellSourceRefusalCode,
     line: number | null,
@@ -251,7 +268,7 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
 
   // ── deps: a frame resolves no runtime dependency the host does not provide.
   const remoteDeps = Object.keys(input.deps ?? {}).filter(
-    (name) => !provided.has(name)
+    (name) => !isHostProvidedFrameSpecifier(name)
   );
   if (remoteDeps.length > 0) {
     refuse(
@@ -317,7 +334,7 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
         line,
         `Line ${line} imports "${s}", and an HTML page gets no host modules.`
       );
-    } else if (!provided.has(s)) {
+    } else if (!isHostProvidedFrameSpecifier(s)) {
       refuse(
         "unprovided_import",
         line,
@@ -398,6 +415,17 @@ export function checkCellSource(input: CellSourceCheckInput): CellSourceCheck {
       "raw_colour",
       firstHex.line,
       `${hexCount} hard-coded colour${hexCount === 1 ? "" : "s"}, first ${firstHex.value} on line ${firstHex.line}.`
+    );
+  }
+
+  // A token name no host declares: its colour falls back (or vanishes) on
+  // every host. One finding per name, the first few names.
+  for (const token of unknownFrameTokens(markup)) {
+    const line = lineAt(token.index);
+    say(
+      "unknown_token",
+      line,
+      `Line ${line} reads var(${token.name}), a token no host declares${token.count > 1 ? ` (${token.count} reads)` : ""}: the nearest real one is var(${token.nearest}).`
     );
   }
 

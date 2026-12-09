@@ -22,12 +22,19 @@
  */
 
 import {
+  CELL_BRIDGE_LIST_PARAMS,
   CELL_BRIDGE_READ_OPS,
+  cellBridgeListKeys,
   isCellBridgeReadOp,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "./read-ops.js";
 import { isCellBridgeWriteOp, type CellBridgeWriteOp } from "./write-ops.js";
+import {
+  CELL_BRIDGE_LIVE_OP_NAMES,
+  isCellBridgeLiveOp,
+  type CellBridgeLiveOp,
+} from "./live-room.js";
 
 /** A declared param value meaning "any value of this param". */
 export const CELL_BRIDGE_ANY_VALUE = "*" as const;
@@ -41,9 +48,13 @@ export interface CellBridgeDeclaredRead {
 
 export type CellBridgeDeclaredReads = CellBridgeDeclaredRead[];
 
-/** One declared write: an op of the write ceiling. */
+/**
+ * One declared write: an op of the write ceiling, or (frame contract v6) a
+ * LIVE op (`live-room.ts`: `document.room`), which only the renderer-bundle
+ * install may declare (`parseDeclaredWrites` with `liveOps`).
+ */
 export interface CellBridgeDeclaredWrite {
-  op: CellBridgeWriteOp;
+  op: CellBridgeWriteOp | CellBridgeLiveOp;
 }
 
 export type CellBridgeDeclaredWrites = CellBridgeDeclaredWrite[];
@@ -125,9 +136,16 @@ export function parseDeclaredReads(
   return { ok: true, value: out };
 }
 
-/** A caller's declared writes, checked against the write ceiling. */
+/**
+ * A caller's declared writes, checked against the write ceiling. A live op
+ * (`document.room`) is refused unless `options.liveOps` is true: only the
+ * renderer-bundle install passes it, for a bundle from source `synap`
+ * (`FRAME_ROOM_SOURCE`, design 03ceae14 §2). Every other door (define,
+ * update, a package's cell) refuses it.
+ */
 export function parseDeclaredWrites(
-  raw: unknown
+  raw: unknown,
+  options: { liveOps?: boolean } = {}
 ): Parsed<CellBridgeDeclaredWrites> {
   if (!Array.isArray(raw)) {
     return { ok: false, error: "`writes` must be a list of { op }." };
@@ -140,10 +158,20 @@ export function parseDeclaredWrites(
   }
   const out: CellBridgeDeclaredWrites = [];
   for (const [i, entry] of raw.entries()) {
+    if (isPlainObject(entry) && isCellBridgeLiveOp(entry.op)) {
+      if (!options.liveOps) {
+        return {
+          ok: false,
+          error: `writes[${i}].op "${entry.op}" is declared only by a renderer bundle from Synap.`,
+        };
+      }
+      out.push({ op: entry.op });
+      continue;
+    }
     if (!isPlainObject(entry) || !isCellBridgeWriteOp(entry.op)) {
       return {
         ok: false,
-        error: `writes[${i}].op must be a frame write (create_entity, update_entity, delete_entity or create_relation).`,
+        error: `writes[${i}].op must be a frame write (create_entity, update_entity, delete_entity or create_relation${options.liveOps ? `, or ${CELL_BRIDGE_LIVE_OP_NAMES.join(", ")}` : ""}).`,
       };
     }
     out.push({ op: entry.op });
@@ -169,7 +197,9 @@ export function storedDeclaredReads(
  * Is this read (its op and the params the host forwards, already narrowed by
  * `pickBridgeParams`) inside the declaration? An entry matches when its op is
  * the op and every param it names holds its value (`"*"`: anything, or
- * absent). Values compare as strings (`limit: 10` matches `"10"`).
+ * absent). Values compare as strings (`limit: 10` matches `"10"`). A list
+ * param (`profileSlugs`, `playbookIds`) pinned to `"a,b"` allows any of
+ * those keys: every key asked must be one the entry names.
  */
 export function isReadDeclared(
   declared: readonly CellBridgeDeclaredRead[],
@@ -183,7 +213,16 @@ export function isReadDeclared(
       const got = Object.prototype.hasOwnProperty.call(params, name)
         ? params[name]
         : undefined;
-      if (got === undefined || String(got) !== want) return false;
+      if (got === undefined) return false;
+      if (CELL_BRIDGE_LIST_PARAMS.has(name)) {
+        const allowed = cellBridgeListKeys(want) ?? [];
+        const asked = cellBridgeListKeys(got) ?? [];
+        if (!asked.length || asked.some((k) => !allowed.includes(k))) {
+          return false;
+        }
+        continue;
+      }
+      if (String(got) !== want) return false;
     }
     return true;
   });

@@ -55,6 +55,7 @@ import {
   jumpReason,
   latestEnqueueOf,
   liveRequiredChecks,
+  mainRedFixWindow,
   mainRedWindow,
   mainState,
   prGates,
@@ -1026,6 +1027,165 @@ describe("merge-bot: main's victims, run again once", () => {
   });
 });
 
+// 1-2 Dec 2026: a security advisory turned Preflight's audit red on every PR
+// while main's push CI stayed green, so main never had a red→green window.
+// The fix #1503 merged at 13:42:11Z; the 13:42Z sweep logged "no red→green
+// transition to answer" and #1500-#1502 stayed red until a person merged
+// main into each by hand. A main-red fix now opens a window of its own.
+const T1503 = "2026-12-02T13:42:11Z";
+const NOW_1503 = Date.parse("2026-12-02T13:42:27Z"); // the sweep that missed them
+const closedPr = (
+  number: number,
+  title: string,
+  ref: string,
+  merged_at: string | null,
+  over: Pr = {}
+) => ({
+  number,
+  title,
+  head: { ref },
+  base: { ref: "main" },
+  merged_at,
+  ...over,
+});
+const FIX_1503 = closedPr(
+  1503,
+  "fix: main red: patch ws (security-audit)",
+  "fix/main-red-ws-audit",
+  T1503
+);
+// Main's push CI as it was: green, the fix's own run still going, no red.
+const MAIN_1503 = [
+  mainRun(46894321577, "success", "2026-12-02T13:42:13Z", {
+    status: "in_progress",
+    conclusion: null,
+  }),
+  mainRun(46720010332, "success", "2026-12-01T18:53:34Z"),
+  mainRun(46566725185, "success", "2026-12-01T03:11:50Z"),
+];
+
+describe("merge-bot: a main-red fix opens a victim window, whatever the cause", () => {
+  it("main never red: mainRedWindow has none, the fix's window ends at its merge", () => {
+    expect(mainRedWindow(MAIN_1503, { now: NOW_1503 })).toBeNull();
+    expect(
+      mainRedFixWindow(
+        [closedPr(1499, "feat: x", "feat/x", "2026-12-02T12:00:00Z"), FIX_1503],
+        MAIN_1503,
+        { now: NOW_1503 }
+      )
+    ).toEqual({
+      fix: {
+        number: 1503,
+        title: "fix: main red: patch ws (security-audit)",
+        mergedAt: T1503,
+      },
+      start: null,
+      end: T1503,
+      key: "main-red-fix-1503",
+    });
+  });
+  it("the newest fix of the last 24 h answers; each fix has its own key", () => {
+    const w = mainRedFixWindow(
+      [
+        FIX_1503,
+        closedPr(
+          1510,
+          "fix(ci): main red on the audit",
+          "ci/audit",
+          "2026-12-02T15:00:00Z"
+        ),
+      ],
+      MAIN_1503,
+      { now: Date.parse("2026-12-02T16:00:00Z") }
+    );
+    expect(w?.key).toBe("main-red-fix-1510");
+  });
+  it("the culprit finder's revert branch is a fix", () => {
+    expect(
+      mainRedFixWindow(
+        [
+          closedPr(
+            1504,
+            'Revert "feat: y"',
+            "fix/main-red-revert-1490-c8069fc0",
+            T1503
+          ),
+        ],
+        MAIN_1503,
+        { now: NOW_1503 }
+      )?.key
+    ).toBe("main-red-fix-1504");
+  });
+  it.each([
+    ["no fix merged", [closedPr(1499, "feat: x", "feat/x", T1503)], MAIN_1503],
+    ["a fix closed unmerged", [{ ...FIX_1503, merged_at: null }], MAIN_1503],
+    [
+      "a fix into another base",
+      [{ ...FIX_1503, base: { ref: "release/1" } }],
+      MAIN_1503,
+    ],
+    [
+      "the fix merged over 24 h ago",
+      [{ ...FIX_1503, merged_at: "2026-12-01T13:00:00Z" }],
+      MAIN_1503,
+    ],
+    [
+      "main red (a fresh run would test a red main)",
+      [FIX_1503],
+      [mainRun(9, "failure", "2026-12-02T13:00:00Z"), ...MAIN_1503.slice(1)],
+    ],
+    ["main's state unknown (no finished run)", [FIX_1503], []],
+    ["the merged PRs unread", null, MAIN_1503],
+  ])("no fix window: %s", (_n, pulls: any, runs: any) => {
+    expect(mainRedFixWindow(pulls, runs, { now: NOW_1503 })).toBeNull();
+  });
+
+  const FIX_WINDOW = mainRedFixWindow([FIX_1503], MAIN_1503, {
+    now: NOW_1503,
+  });
+  const fixVictim = (over: Pr = {}) =>
+    victim({
+      window: FIX_WINDOW,
+      latestRun: prRun({ created_at: "2026-12-02T11:24:53Z" }),
+      ...over,
+    });
+  it("a PR whose latest run failed BEFORE the merge is a victim, however old its red (no lower bound)", () => {
+    expect(fixVictim()).toMatchObject({ rerun: true, how: "update-branch" });
+    expect(
+      fixVictim({ latestRun: prRun({ created_at: "2026-11-20T09:00:00Z" }) })
+        .rerun
+    ).toBe(true);
+  });
+  it.each([
+    [
+      "its run was created after the merge (its own red, on the fixed main)",
+      { latestRun: prRun({ created_at: "2026-12-02T13:42:20Z" }) },
+      "not created before main-red fix #1503 merged",
+    ],
+    [
+      "its run passed",
+      {
+        latestRun: prRun({
+          created_at: "2026-12-02T11:24:53Z",
+          conclusion: "success",
+        }),
+      },
+      "ended success",
+    ],
+    [
+      "ALREADY run again for this fix (once only)",
+      {
+        markers: [{ name: RERUN_CHECK_NAME, external_id: "main-red-fix-1503" }],
+      },
+      "already run again for main-red-fix-1503",
+    ],
+  ])("not run again: %s", (_n, over: Pr, reason: string) => {
+    const d = fixVictim(over);
+    expect(d.rerun).toBe(false);
+    expect(d.reasons.join("; ")).toContain(reason);
+  });
+});
+
 // ── dependents ride with their dependency ───────────────────────────────────
 
 const BACKEND = "Synap-core/backend";
@@ -1180,6 +1340,7 @@ if ((m = /commits\\/([0-9a-f]+)\\/check-runs\\?check_name=/.exec(path))) say({ c
 if ((m = /commits\\/([0-9a-f]+)\\/check-runs/.exec(path))) say({ check_runs: (data.checks || {})[m[1]] || [] });
 if (path.includes("runs?branch=main&event=push")) { if (data.mainRuns === null) die("gh: HTTP 502"); say({ workflow_runs: data.mainRuns || [] }); }
 if ((m = /runs\\?event=pull_request&head_sha=([0-9a-f]+)/.exec(path))) say({ workflow_runs: (data.prRuns || {})[m[1]] || [] });
+if (path.includes("pulls?state=closed&base=main")) { if (data.merged === null) die("gh: HTTP 502"); say(data.merged || []); }
 if (path.endsWith("git/ref/heads/main")) say({ object: { sha: data.mainSha } });
 if (path.includes("rules/branches/main")) { if (data.rules === undefined) die("gh: Not Found (HTTP 404)"); say(data.rules); }
 if ((m = /pulls\\/(\\d+)\\/files\\?per_page=100&page=(\\d+)/.exec(path))) {
@@ -1257,7 +1418,7 @@ async function bot(data: Pr, env: Pr = {}) {
     }),
     // The resolver's results, as layout.mjs evaluateAll returns them.
     dependsOf: async (p: Pr) => (data.depends ?? {})[p.number] ?? [],
-    now: NOW,
+    now: env.now ?? NOW,
   });
   const calls: Call[] = readFileSync(logFile, "utf8")
     .trim()
@@ -1712,6 +1873,283 @@ describe(
       );
       expect(r.rerun).toHaveLength(MAX_TOGGLES_PER_SWEEP);
       expect(out).toMatch(/wait for the next sweep/);
+    });
+
+    // The 2 Dec sweep replayed (run 46894321693, 13:42:27Z): main's push CI
+    // never red, #1503 merged at 13:42:11Z, three PRs red BEFORE it.
+    const dep = { author: { login: "dependabot" } };
+    const replay1503 = (over: Pr = {}) => ({
+      prs: [
+        pr({
+          number: 1495,
+          id: "PR_1495",
+          headRefOid: sha("5"),
+          isDraft: true,
+        }),
+        pr({ number: 1497, id: "PR_1497", headRefOid: sha("7") }), // green
+        pr({ number: 1500, id: "PR_1500", headRefOid: sha("1") }),
+        pr({ number: 1501, id: "PR_1501", headRefOid: sha("2"), ...dep }),
+        pr({ number: 1502, id: "PR_1502", headRefOid: sha("3"), ...dep }),
+        pr({ number: 1505, id: "PR_1505", headRefOid: sha("8") }), // red AFTER the fix
+      ],
+      mainRuns: MAIN_1503,
+      merged: [
+        closedPr(1499, "feat: x", "feat/x", "2026-12-02T12:00:00Z"),
+        FIX_1503,
+      ],
+      prRuns: {
+        [sha("5")]: [prRun({ id: 46800000001, head_sha: sha("5") })],
+        [sha("7")]: [
+          prRun({
+            id: 46800000002,
+            head_sha: sha("7"),
+            conclusion: "success",
+            created_at: "2026-12-02T12:30:00Z",
+          }),
+        ],
+        [sha("1")]: [
+          prRun({
+            id: 46890787174,
+            head_sha: sha("1"),
+            created_at: "2026-12-02T13:22:31Z",
+          }),
+        ],
+        [sha("2")]: [
+          prRun({
+            id: 46870957603,
+            head_sha: sha("2"),
+            created_at: "2026-12-02T11:24:53Z",
+          }),
+        ],
+        [sha("3")]: [
+          prRun({
+            id: 46870980683,
+            head_sha: sha("3"),
+            created_at: "2026-12-02T11:25:01Z",
+          }),
+        ],
+        [sha("8")]: [
+          prRun({
+            id: 46894400000,
+            head_sha: sha("8"),
+            created_at: "2026-12-02T13:42:20Z",
+          }),
+        ],
+      },
+      markers: {},
+      mainSha: MAIN_TIP,
+      pulls: Object.fromEntries(
+        [1495, 1497, 1500, 1501, 1502, 1505].map((n) => [
+          n,
+          { mergeable: true },
+        ])
+      ),
+      checks: {},
+      ...over,
+    });
+    const markersOf = (calls: Call[]) =>
+      calls
+        .filter(
+          (c) => c.args[2] === "POST" && c.args[3].endsWith("/check-runs")
+        )
+        .map((c) => JSON.parse(c.input));
+
+    it("2 Dec replayed: after main-red fix #1503 merges (main never red), exactly the PRs red BEFORE it are run again, once, keyed to the fix", async () => {
+      const { r, calls, out } = await bot(replay1503(), { now: NOW_1503 });
+      expect(r).toMatchObject({ code: 0, failures: 0 });
+      expect([...r.rerun].sort()).toEqual([1500, 1501, 1502]);
+      expect(
+        updates(calls).map((c) => [c.args[3], JSON.parse(c.input)])
+      ).toEqual([
+        [
+          `repos/${BACKEND}/pulls/1500/update-branch`,
+          { expected_head_sha: sha("1") },
+        ],
+        [
+          `repos/${BACKEND}/pulls/1501/update-branch`,
+          { expected_head_sha: sha("2") },
+        ],
+        [
+          `repos/${BACKEND}/pulls/1502/update-branch`,
+          { expected_head_sha: sha("3") },
+        ],
+      ]);
+      expect(
+        markersOf(calls).map((m) => [m.head_sha, m.external_id, m.name])
+      ).toEqual([
+        [sha("1"), "main-red-fix-1503", RERUN_CHECK_NAME],
+        [sha("2"), "main-red-fix-1503", RERUN_CHECK_NAME],
+        [sha("3"), "main-red-fix-1503", RERUN_CHECK_NAME],
+      ]);
+      expect(markersOf(calls)[0].output.title).toBe(
+        "CI run again after main-red fix #1503 merged"
+      );
+      expect(out).toContain(`main-red fix #1503 merged at ${T1503}`);
+      expect(out).toMatch(
+        /#1505 not run again: its run was not created before main-red fix #1503 merged/
+      );
+      expect(out).not.toMatch(/no red→green transition/);
+    });
+
+    it("2 Dec replayed, the next sweeps: a marker for the fix, or a new run after it, selects NONE again", async () => {
+      const marked = await bot(
+        replay1503({
+          markers: Object.fromEntries(
+            ["1", "2", "3"].map((h) => [
+              sha(h),
+              [{ name: RERUN_CHECK_NAME, external_id: "main-red-fix-1503" }],
+            ])
+          ),
+        }),
+        { now: NOW_1503 + 15 * 60_000 }
+      );
+      expect(marked.r.rerun).toEqual([]);
+      expect(marked.calls.filter(isWrite)).toEqual([]);
+      expect(marked.out).toMatch(
+        /#1500 not run again: already run again for main-red-fix-1503/
+      );
+      // update-branch pushed new heads; their runs (13:54Z) failed on their own.
+      const NEW_HEAD: Record<number, string> = {
+        1500: "a",
+        1501: "b",
+        1502: "d",
+      };
+      const d = replay1503();
+      const after = await bot(
+        {
+          ...d,
+          prs: d.prs.map((p: Pr) =>
+            [1500, 1501, 1502].includes(p.number)
+              ? { ...p, headRefOid: sha(NEW_HEAD[p.number]) }
+              : p
+          ),
+          prRuns: {
+            ...d.prRuns,
+            ...Object.fromEntries(
+              Object.values(NEW_HEAD).map((h, i) => [
+                sha(h),
+                [
+                  prRun({
+                    id: 46896480000 + i,
+                    head_sha: sha(h),
+                    created_at: "2026-12-02T13:54:00Z",
+                  }),
+                ],
+              ])
+            ),
+          },
+        },
+        { now: Date.parse("2026-12-02T14:10:00Z") }
+      );
+      expect(after.r.rerun).toEqual([]);
+      expect(after.calls.filter(isWrite)).toEqual([]);
+    });
+
+    it("main red→green AND a fix merged: a victim of both windows is run again ONCE, and the other window's key does not run it again", async () => {
+      const both = victimData({
+        prs: [pr({ number: 10, id: "PR_10", headRefOid: sha("a") })],
+        merged: [
+          closedPr(
+            20,
+            "fix: main red: x",
+            "fix/main-red-x",
+            "2026-10-29T10:30:00Z"
+          ),
+        ],
+      });
+      const first = await bot(both);
+      expect(first.r.rerun).toEqual([10]);
+      expect(updates(first.calls)).toHaveLength(1);
+      expect(markersOf(first.calls).map((m) => m.external_id)).toEqual([
+        "main-green-3",
+      ]);
+      const second = await bot({
+        ...both,
+        markers: {
+          [sha("a")]: [{ name: RERUN_CHECK_NAME, external_id: "main-green-3" }],
+        },
+      });
+      expect(second.r.rerun).toEqual([]);
+      expect(second.out).toMatch(
+        /#10 not run again: .*already run again for main-green-3/
+      );
+    });
+
+    it("2 Dec replayed, an update GitHub refuses: said once on the fix's marker with the command to run; a dry run writes nothing", async () => {
+      const { r, calls } = await bot(replay1503({ refuseUpdate: [1501] }), {
+        now: NOW_1503,
+      });
+      expect(r).toMatchObject({ code: 1, failures: 1 });
+      expect([...r.rerun].sort()).toEqual([1500, 1502]);
+      const refused = markersOf(calls).find((m) => m.head_sha === sha("2"));
+      expect(refused).toMatchObject({ external_id: "main-red-fix-1503" });
+      expect(refused.output.title).toBe(
+        "Main-red fix #1503 merged: bring main in by hand"
+      );
+      expect(refused.output.summary).toContain(
+        "Run 46870957603 failed before main-red fix #1503 merged"
+      );
+      expect(refused.output.summary).toContain("gh pr update-branch 1501");
+      const dry = await bot(replay1503(), {
+        now: NOW_1503,
+        vars: { MERGE_BOT_DRY_RUN: "true" },
+      });
+      expect(dry.calls.filter(isWrite)).toEqual([]);
+      expect(dry.out).toMatch(
+        /#1500 WOULD run CI again, main brought in .*failed before main-red fix #1503 merged/
+      );
+    });
+
+    it(`both windows share ONE cap of ${MAX_TOGGLES_PER_SWEEP}: main's victims first, then the fix's`, async () => {
+      // 4 victims of main's red (runs at 04:00, in 01:00 → 10:54) and 3 red
+      // only before main's red (20:00 the day before): the fix (merged 10:30)
+      // takes them, within what is left of the cap.
+      const many = Array.from({ length: 7 }, (_x, i) => {
+        const h = (i + 1).toString(16).padStart(2, "0").repeat(20);
+        return {
+          pr: pr({ number: 30 + i, id: `PR_${30 + i}`, headRefOid: h }),
+          h,
+          created: i < 4 ? "2026-10-29T04:00:00Z" : "2026-10-28T20:00:00Z",
+        };
+      });
+      const { r, calls, out } = await bot(
+        victimData({
+          prs: many.map((m) => m.pr),
+          prRuns: Object.fromEntries(
+            many.map((m) => [
+              m.h,
+              [prRun({ id: 200, head_sha: m.h, created_at: m.created })],
+            ])
+          ),
+          markers: {},
+          pulls: Object.fromEntries(
+            many.map((m) => [m.pr.number, { mergeable: true }])
+          ),
+          merged: [
+            closedPr(
+              20,
+              "fix: main red: x",
+              "fix/main-red-x",
+              "2026-10-29T10:30:00Z"
+            ),
+          ],
+        })
+      );
+      expect(r.rerun).toEqual([30, 31, 32, 33, 34]);
+      expect(markersOf(calls).map((m) => m.external_id)).toEqual([
+        "main-green-3",
+        "main-green-3",
+        "main-green-3",
+        "main-green-3",
+        "main-red-fix-20",
+      ]);
+      expect(out).toMatch(/#35 and later victims wait for the next sweep/);
+    });
+
+    it("the merged PRs unreadable: the main-red window still works, and the sweep says why there is no fix window", async () => {
+      const { r, out } = await bot(victimData({ merged: null }));
+      expect(r.rerun).toEqual([10]);
+      expect(out).toMatch(/could not read the merged PRs/);
     });
   }
 );

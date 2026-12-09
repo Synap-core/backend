@@ -27,11 +27,13 @@ const h = vi.hoisted(() => ({
   retire: vi.fn(async (_fact: unknown) => [] as string[]),
   actioned: vi.fn(),
   error: vi.fn(),
+  resolve: vi.fn(async (..._a: unknown[]) => ({ ok: false }) as unknown),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   db: {},
+  resolveStatusMoveTarget: h.resolve,
   retireProposalsSatisfiedBy: h.retire,
 }));
 vi.mock("@synap/events", () => ({ registerReactor: vi.fn() }));
@@ -102,6 +104,7 @@ beforeEach(() => {
   h.retire.mockReset().mockResolvedValue([]);
   h.actioned.mockReset();
   h.error.mockReset();
+  h.resolve.mockReset().mockResolvedValue({ ok: false });
 });
 
 describe("retire-satisfied-proposals reactor", () => {
@@ -143,6 +146,7 @@ describe("retire-satisfied-proposals reactor", () => {
       expect(h.retire).toHaveBeenCalledTimes(1);
       expect(h.retire.mock.calls[0]![0]).toEqual({
         kind: "status_move",
+        lifecycle: null,
         transition: {
           subjectType: "entity",
           subjectId: ENTITY,
@@ -156,6 +160,17 @@ describe("retire-satisfied-proposals reactor", () => {
       expect(h.actioned).toHaveBeenCalledWith(["p-stale"]);
     });
   }
+
+  it("hands the moved thing's lifecycle to the rule, so a forward request is spared", async () => {
+    const lifecycle = { options: [{ key: "fixed", category: "done" }] };
+    h.resolve.mockResolvedValue({ ok: true, target: { lifecycle } });
+    await reactor.handler(entityMove(), deps);
+    expect(h.resolve).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ entityId: ENTITY })
+    );
+    expect(h.retire.mock.calls[0]![0]).toMatchObject({ lifecycle });
+  });
 
   it("an approval replay names its proposal, and a role's move its facet", async () => {
     await reactor.handler(

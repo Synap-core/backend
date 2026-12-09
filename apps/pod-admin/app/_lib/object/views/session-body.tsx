@@ -27,7 +27,9 @@
  * Layout A (founder, 2026-10-28): the body at a document's width with a rail
  * beside it, in both frames (`ObjectPage`'s `rail`). The main column, top →
  * down: who started it, the session it is part of, and where it lives
- * (chips, each a door); what it waits
+ * (chips, each a door); who runs it now — the agent, its computer, since
+ * when, or nobody and what to do about it (`session-run.tsx`, from the
+ * packet's `holder`); what it waits
  * on the owner for — the agents' questions and blockers, answered in place,
  * and the changes it proposed, each a door to its review
  * (`session-needs-you.tsx`), led by where its run stands — the stages, the
@@ -36,12 +38,19 @@
  * (`focusSessions.document`), its outputs (`focusSessions.outputs`, 5 then
  * "Show all") and the sessions it spawned (the packet's `children`, the rest
  * through `focusSessions.browse` by `parentSessionId`); its
- * room (the session channel, from the continuation packet's `room`), read in
- * a side panel (`RoomPanel`) or on `/open/channel/:id`. The rail: its
+ * room (the session channel, from the continuation packet's `room`), read
+ * beside the page (the beside panel, `?beside=channel:<id>`) or on
+ * `/open/channel/:id`. The rail: its
  * criteria, an escalated one graded right there (and so not again in Needs
  * you), what it owes (declared deliverables), then the facts.
  * Every section with nothing in it is OMITTED; a section whose read failed
  * says so. All doors read through the same session floor as `get`.
+ *
+ * The changes waiting ON the session (wave 7 slice 4; not the ones it
+ * proposed, which Needs you lists): "1 proposed change" under the header
+ * opens the oldest IN PLACE of the main column, the session with its step,
+ * outputs and criteria marked, decided there through the request's own body
+ * and bar (`proposed-changes.tsx`); once decided, the session is read again.
  */
 
 import { useState, type ReactNode } from "react";
@@ -78,6 +87,7 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { sessionWorkProtocol } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { openIn, publisherExit } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
@@ -97,6 +107,11 @@ import {
 } from "../object-summaries";
 import { kindIcon } from "../kind-icon";
 import { AgentMark, Pill } from "../provenance-chips";
+import {
+  ProposedChangesChip,
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../proposed/proposed-changes";
 import {
   criteriaVerdictMark,
   criterionRows,
@@ -126,13 +141,14 @@ import {
   type SessionStarter,
 } from "../session-status";
 import { objectViewsT } from "./copy";
+import { SessionRunSection } from "./session-run";
 import { useSessionMoves } from "../use-session-moves";
 import {
   CriterionGrade,
   NeedsYouSection,
   ProposedChangesSection,
 } from "./session-needs-you";
-import { RoomPanel } from "./room-panel";
+import { useBeside } from "../../beside/beside-host";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
@@ -230,6 +246,9 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const revert = trpc.focusSessions.revert.useMutation({
     onSuccess: invalidate,
   });
+  const proposed = useProposedChanges(id, {
+    onLanded: () => void query.refetch(),
+  });
 
   useReauthOnUnauthorized(
     query.error,
@@ -322,6 +341,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       breadcrumb: frame.breadcrumb?.(title),
       kind: "session",
       title,
+      provenance: <ProposedChangesChip changes={proposed} />,
       // Only the owner decides a draft, so only the owner is told how.
       summary:
         mark?.draft && owner
@@ -462,7 +482,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
         ]
       : undefined,
     children: (
-      <>
+      <ProposedChangesDoor changes={proposed} chip={false}>
         <Provenance
           starter={starter}
           parent={parent}
@@ -516,8 +536,22 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           </p>
         )}
 
+        <SessionRunSection
+          sessionId={id}
+          work={sessionWorkProtocol(session)}
+          holder={session.continuation.holder}
+          owner={owner}
+          onRetry={() => void query.refetch()}
+        />
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
-        {owner && <NeedsYouSection sessionId={id} gradedInRail={railGraded} />}
+        {owner && (
+          <NeedsYouSection
+            sessionId={id}
+            gradedInRail={railGraded}
+            channelId={session.channelId ?? null}
+            nextMove={{ move: primary, pending: moves.pending, onPick: pick }}
+          />
+        )}
         <ProposedChangesSection
           sessionId={id}
           drawnAbove={gatesDrawnAbove({
@@ -659,7 +693,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           }
           isPending={rerun.isPending}
         />
-      </>
+      </ProposedChangesDoor>
     ),
   });
 }
@@ -934,10 +968,13 @@ const DOOR =
 
 /**
  * The session's room: its name, when the newest message landed and what it
- * said, and two doors — its messages in a side panel beside the session
- * (`RoomPanel`, founder 2026-10-28), and the room's page. OMITTED when the
- * session has no room; a room that could not be read says so, with a retry,
- * and keeps its doors.
+ * said, and its door. "Open room" opens it BESIDE the session, in the
+ * page's one beside slot (founder, 5 Dec 2026): the page stays, the room
+ * reads next to it, and the panel's own "Open as a page" leads on. Where
+ * nothing opens beside (no beside host, the person switched it off, a
+ * window under 1024 px), it opens the room's page, as before. The room's
+ * name is a link to that page. OMITTED when the session has no room; a room
+ * that could not be read says so, with a retry, and keeps its doors.
  */
 function RoomSection({
   room,
@@ -948,42 +985,30 @@ function RoomSection({
   name: string | null;
   onRetry: () => void;
 }) {
-  const [panel, setPanel] = useState(false);
+  const beside = useBeside();
+  const router = useRouter();
   if (room.state === "none") return null;
-  const href = room.channelId ? objectPage("channel", room.channelId) : null;
+  const channelId = room.channelId;
+  const href = channelId ? objectPage("channel", channelId) : null;
   const RoomIcon = kindIcon("channel");
   const label = name ?? resolveObjectNoun("channel");
+  const openRoom = () => {
+    if (!channelId) return;
+    if (beside?.open("channel", channelId)) return;
+    if (href) router.push(href);
+  };
   return (
     <SectionCard
       variant="flat"
       title="Room"
       actions={
-        room.channelId ? (
-          <span className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setPanel(true)}
-              className={DOOR}
-            >
-              Read here
-            </button>
-            {href && (
-              <Link href={href} className={DOOR}>
-                Open room
-              </Link>
-            )}
-          </span>
+        channelId ? (
+          <button type="button" onClick={openRoom} className={DOOR}>
+            Open room
+          </button>
         ) : undefined
       }
     >
-      {room.channelId && (
-        <RoomPanel
-          channelId={room.channelId}
-          name={label}
-          isOpen={panel}
-          onClose={() => setPanel(false)}
-        />
-      )}
       {room.state === "failed" ? (
         <ResourceRowError
           message="Its room couldn’t be read."

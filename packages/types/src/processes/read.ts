@@ -96,12 +96,18 @@ export interface ProcessNeed {
 
 /**
  * The role an automation plays in a process (`playbook_automations.role`).
- * `schedule`: the backing cron automation of `playbooks.schedule`.
+ * `schedule`: the cron automation a RETIRED `playbooks.schedule` drove, left
+ *   only where the boot fold could not say it as an activator (a schedule is a
+ *   `schedule` activator; no writer remains).
  * `flow`: the automation a playbook canvas saved (read-only: no writer remains).
  * `activator`: a declared activator compiled to a rule (workers).
  * `link`: a `run_ended` activator compiled to a rule — this process starts
  *   when a run of another one ends (the chain between playbooks).
  * `member`: composed by hand or by the legacy `member_of` link.
+ * `starter`: an automation whose OWN flow starts this process (a
+ *   `playbook_run` node naming it by id), kept in step with the flow by the
+ *   automation write door. It references the process; it is not one of its
+ *   parts (a move or a merge of the playbook never carries it).
  * Any other stored role reads as itself (the column is free text).
  */
 export const PROCESS_AUTOMATION_ROLES = [
@@ -110,7 +116,10 @@ export const PROCESS_AUTOMATION_ROLES = [
   "activator",
   "link",
   "member",
+  "starter",
 ] as const;
+/** The role of an automation whose own flow starts the process (`playbook_run`). */
+export const STARTER_AUTOMATION_ROLE = "starter" as const;
 export type ProcessAutomationRole =
   (typeof PROCESS_AUTOMATION_ROLES)[number] | (string & {});
 

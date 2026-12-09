@@ -48,6 +48,7 @@ import {
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 import type {
   FocusSession,
   PlaybookRun,
@@ -171,12 +172,7 @@ const logger = createLogger({ module: "run-playbook" });
  * in the trigger matcher, closing the depth-guard hole across the agent boundary.
  * Only the scheduled (automation) path supplies it.
  */
-export interface RunChainContext {
-  automationRunId: string;
-  automationId: string;
-  chainDepth: number;
-  rootRunId: string;
-  chainAutomationIds: string[];
+export type RunChainContext = Required<AutomationChainCause> & {
   /**
    * The `events` row that fired the automation whose run spawned this session
    * (`automation_runs.trigger_event_id`, 0256). Absent for a cron, manual or
@@ -196,7 +192,7 @@ export interface RunChainContext {
    * (`settleParentAutomationRunFromChild`, @synap/jobs).
    */
   stepRunId?: string;
-}
+};
 
 export interface RunPlaybookInput {
   /** Resolve the playbook by id; when absent, `playbookName` is used. */
@@ -240,7 +236,7 @@ export interface RunPlaybookInput {
    * Producers: the automation `playbook_run` node (`data.handToAgentId`, from
    * a playbook's `schedule.handToAgentId`) and every manual run door
    * (`playbooks.run`, Hub REST `POST /playbooks/:id/run`, MCP
-   * `synap_run_playbook`, and the approved replay of a gated run). An agent
+   * `synap_start_session` `launch: true`, and the approved replay of a gated run). An agent
    * may hand a run only to ITSELF; its run is then held as the person's draft
    * and the hand-off rides with the hold (`HeldRun.handToAgentId`). An agent
    * handing work to another agent is `focus_session/assign_agent`, gated by

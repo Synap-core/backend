@@ -34,6 +34,9 @@ import {
   workUnitActorOf,
   writeSessionPatch,
   personTouchedSubjectIds,
+  playbookRuns,
+  playbooks,
+  SESSION_STARTED_BY_AGENT_KEY,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import {
@@ -44,10 +47,14 @@ import {
   BLOCKED_REASONS,
   OUTPUT_RETIRED_REASONS,
   OUTPUT_REF_KINDS,
+  collectPlaybookCriteria,
   type ExpectedOutput,
   type SessionCriterion,
 } from "@synap/playbooks";
-import { sessionCriteriaSchema } from "../../schemas/session-criteria.js";
+import {
+  sessionCriterionSchema,
+  storedSessionCriteriaSchema,
+} from "../../schemas/session-criteria.js";
 import { outputLandingSchema } from "../../schemas/playbook-definition.js";
 import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
@@ -99,7 +106,12 @@ import {
   isIdenticalReaskOfDecline,
   type ReaskSlotLite,
 } from "./declined-reask.js";
-import { carrySlotKeys, declaredSlotKey, deriveSlotKeys } from "./slot-keys.js";
+import {
+  carrySlotKeys,
+  declaredSlotKey,
+  deriveSlotKeys,
+  storedTwins,
+} from "./slot-keys.js";
 import {
   dedupedQuestionWarning,
   isOpenQuestionSlot,
@@ -108,6 +120,10 @@ import {
 } from "./same-question.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { sessionGoalPayload } from "./session-update-goal.js";
+import {
+  FOLLOWED_AT_METADATA_KEY,
+  UNFOLLOWED_AT_METADATA_KEY,
+} from "./follow-markers.js";
 import {
   gateSessionFiling,
   hasSessionFiling,
@@ -154,6 +170,7 @@ import {
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
+  gateAgentRemoval,
   handedOffAgentIds,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
@@ -266,6 +283,14 @@ export interface UpdateFocusSessionParams {
    * `attachSessionAgent` — never by assigning `set.agentIds` here.
    */
   addAgentId?: string;
+  /**
+   * Take ONE agent off the session roster, through the ONE detach door
+   * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
+   * and an agent removing ITSELF (a worker refusing a session), apply at once;
+   * an agent removing ANOTHER agent is governed like a hand-off
+   * (`gateAgentRemoval`). Decided before the rest of the patch, as its own act.
+   */
+  removeAgentId?: string;
   expectedOutputs?: ExpectedOutput[];
   /**
    * Re-point the entity this session is ABOUT (the subject-spine anchor), or
@@ -311,7 +336,8 @@ export interface UpdateFocusSessionParams {
   /**
    * WHOLESALE replace of the session's binary acceptance criteria (an ad-hoc
    * session declaring its contract, or retuning it). Validated against
-   * `sessionCriteriaSchema` — max 12, unique keys. Evaluations already
+   * `storedSessionCriteriaSchema` — the whole list (the playbook's and the
+   * session's own), max `MAX_STORED_SESSION_CRITERIA`, unique keys. Evaluations already
    * recorded stay; a key no longer declared simply stops counting.
    */
   criteria?: SessionCriterion[];
@@ -329,10 +355,8 @@ export interface UpdateFocusSessionParams {
   followPlaybookId?: string | null;
   /**
    * Answers to the FOLLOWED playbook's declared params — only meaningful with
-   * `followPlaybookId`. Validated against the declaration, stored on
-   * `metadata.params` (merged over what the session already carried) and, for
-   * an unanswered required one, filed as an owed slot. See
-   * `FollowPlaybookParams.params`.
+   * `followPlaybookId`, stored on `metadata.params`. See
+   * `FollowPlaybookParams.params` (E3, decision a93a7086 Q4).
    */
   params?: Record<string, unknown>;
   /**
@@ -382,6 +406,24 @@ function stageConflictOf(err: unknown): StageConflictResult | null {
   );
 }
 
+/**
+ * What happened to a patch's CRITERIA CHANGE when it was filed ALONE, apart
+ * from the rest of the patch (`updateSplittingCriteria`). `message` says in
+ * one plain sentence what applied and what was filed (`criteriaSplitMessage`).
+ */
+type CriteriaChangeOutcome =
+  | {
+      status: "proposed";
+      message: string;
+      proposalId: string;
+      proposalType?: string;
+      summary?: string;
+      reviewPath?: string;
+      reviewUrl?: string;
+    }
+  | { status: "applied"; message: string }
+  | { status: "not_filed"; message: string; reason: string };
+
 export type UpdateFocusSessionResult =
   | { status: "not_found" }
   /** A stale move (`expectedStatus` no longer holds): nothing was written. */
@@ -412,9 +454,16 @@ export type UpdateFocusSessionResult =
       filing?: SessionFilingDecision;
       /** The sub-sessions a filing applied before the rest was proposed carried (S5 Q7). */
       subSessionsFiled?: string[];
+      /** The criteria change, filed on its own beside this proposal. */
+      criteriaChange?: CriteriaChangeOutcome;
     }
   | {
       status: "updated";
+      /**
+       * The patch's criteria change, filed ON ITS OWN while the rest of the
+       * patch (this result) applied. Present only when the patch was split.
+       */
+      criteriaChange?: CriteriaChangeOutcome;
       session: typeof focusSessions.$inferSelect;
       /**
        * What the patch's `completeOutput` did — present only when the patch
@@ -482,6 +531,13 @@ export type UpdateFocusSessionResult =
        * patch landed); `granted` ⇒ it was attached with the rest.
        */
       handOff?: AgentHandOffDecision;
+      /**
+       * An agent's `removeAgentId` naming ANOTHER agent, decided by its own
+       * gate (`gateAgentRemoval`). Present only when the patch carried one:
+       * `proposed` ⇒ the agent stays on until a person approves; `granted` ⇒
+       * it was taken off.
+       */
+      removal?: AgentHandOffDecision;
       /**
        * An agent's filing (project, space, track) is its OWN proposal
        * (`session-filing-gate.ts`). Present only when the patch carried one:
@@ -1445,45 +1501,6 @@ export function keepUnlistedSlots(
 }
 
 /**
- * The stored twin of an incoming slot — by KEY first (stored or derived, the
- * same identity `findSlotIndex` resolves), then by the casefolded label — and
- * each stored slot's effective key. ONE matcher for the merge and the
- * authority detector, so the two cannot disagree about which stored slot a
- * patch item is talking about.
- */
-function storedTwins(outputs: OutputItem[]): {
-  twinOf: (item: OutputItem | undefined) => OutputItem | undefined;
-  keyOf: Map<OutputItem, string>;
-} {
-  const keys = deriveSlotKeys(outputs);
-  const byKey = new Map<string, OutputItem>();
-  const byLabel = new Map<string, OutputItem>();
-  const keyOf = new Map<OutputItem, string>();
-  outputs.forEach((o, i) => {
-    const key = keys[i];
-    if (key && o) {
-      keyOf.set(o, key);
-      if (!byKey.has(key)) byKey.set(key, o);
-    }
-    const label = normalizeExpectedLabel(o?.label);
-    // First wins: two slots sharing a label are already ambiguous everywhere
-    // else (the delegation and satisfy doors both take the first match), so
-    // this resolves it the same way rather than inventing a second answer.
-    if (label && !byLabel.has(label)) byLabel.set(label, o);
-  });
-  return {
-    twinOf: (item) => {
-      const key = typeof item?.key === "string" ? item.key.trim() : "";
-      const byItsKey = key ? byKey.get(key) : undefined;
-      if (byItsKey) return byItsKey;
-      const label = normalizeExpectedLabel(item?.label);
-      return label ? byLabel.get(label) : undefined;
-    },
-    keyOf,
-  };
-}
-
-/**
  * WHAT A CLIENT MAY AUTHOR AT DECLARATION TIME — the CREATE half of the write
  * authority floor that {@link mergeExpectedOutputs} enforces on every update.
  *
@@ -2134,23 +2151,100 @@ export function applyOutputMutations(
 }
 
 /**
- * Does `retireOutput: label` name a slot handed to the PERSON (`owner:
- * "human"`, not yet done)? Matched exactly like {@link applyOutputMutations}
- * (label, else slot key). Such a slot is the person's gate: an agent may only
- * PROPOSE withdrawing it (FB1020 w2 review M6), the person decides.
+ * The slots `retireOutput: label` names (label, else slot key, matched like
+ * {@link applyOutputMutations}) that are still waiting on the PERSON: owned
+ * by them, not done, not withdrawn. Pure.
  */
-export function retireTargetsHumanSlot(
+export function humanSlotsNamed(
   current: OutputItem[],
   label: string
-): boolean {
+): OutputItem[] {
   const keys = deriveSlotKeys(current);
-  return current.some(
+  return current.filter(
     (o, i) =>
       (o.label === label || keys[i] === label) &&
       o.owner === "human" &&
       o.status !== "done" &&
       o.retiredAt == null
   );
+}
+
+/**
+ * Did the acting agent pose this person-owned slot itself, as a question it
+ * may take back without asking the person? Read from the STORED slot:
+ * `askedBy` names the agent that handed it to the person (server-stamped,
+ * kept when its ask is re-posed, `stampAskProvenance`), and a list that
+ * changes it is refused at filing. Not when the pod raised it (`askCause`),
+ * the person's relayed answer waits for their tap, or it is a grade. The
+ * steps only the person may take are the relay door's rule, read by the door
+ * (`slotKeepsPersonsStep`). Pure.
+ */
+export function isOwnAsk(
+  slot: OutputItem,
+  actingAgentUserId: string | null | undefined
+): boolean {
+  return (
+    !!actingAgentUserId &&
+    slot.askedBy === actingAgentUserId &&
+    slot.askCause == null &&
+    slot.pendingRelay == null &&
+    // A grade: the relay door's rule reads only `kind`, which a declarer
+    // writes; `criterionKey` is server-stamped (`deliverable.ts` reads it
+    // as its own grade signal too).
+    !slot.criterionKey
+  );
+}
+
+/**
+ * The slots as this call's own outcomes (`expectedOutputs`, `addOutput`)
+ * leave them, before its `retireOutput` runs — what the withdrawal will
+ * really match. Pure.
+ */
+function slotsBeforeRetire(
+  current: OutputItem[],
+  params: { expectedOutputs?: OutputItem[]; addOutput?: AddOutputParams },
+  agentUserId: string
+): OutputItem[] {
+  return applyOutputMutations(
+    current,
+    { expectedOutputs: params.expectedOutputs, addOutput: params.addOutput },
+    { keepUnlisted: true, askedBy: agentUserId }
+  ).outputs;
+}
+
+/** What makes a person-owned slot the same question for the in-lock check. */
+function ownAskSignature(slot: OutputItem): string {
+  return JSON.stringify([
+    slot.key ?? null,
+    slot.label,
+    slot.owner ?? null,
+    slot.askedBy ?? null,
+    slot.askCause ?? null,
+    askFingerprint(effectiveSlotAsk(slot)),
+    slot.pendingRelay ? true : false,
+    slot.criterionKey ?? null,
+  ]);
+}
+
+function sameSlots(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sorted = [...b].sort();
+  return [...a].sort().every((x, i) => x === sorted[i]);
+}
+
+function retireChangedMeanwhile(label: string): RetireOutputOutcome {
+  return {
+    label,
+    retired: 0,
+    refusedDone: 0,
+    result: "refused",
+    message: `"${label}" changed while it was being withdrawn (a step waiting on the person is not the one checked), so nothing was withdrawn. Read the session again before retrying.`,
+  };
+}
+
+/** The room line for an agent withdrawing its own question. Pure. */
+export function ownAskWithdrawnLine(label: string): string {
+  return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list. Nothing else changed.`;
 }
 
 /** The retired reason the `retireOutput` verb stamps. */
@@ -2199,14 +2293,26 @@ export function describeRetireOutput(
  * changed statement, check or `required` is a change. Compared against the RAW
  * stored jsonb, not `readCriteria`'s tolerant read — a stored entry that reader
  * would drop makes any clean rewrite a change, which is the fail-closed side.
+ *
+ * ECHO: both sides are compared in the form the write schema stores
+ * (`storedSessionCriteriaSchema`, the WHOLE list's schema: a statement
+ * trimmed, an evidence check's key filled). A playbook-born session's list
+ * can hold more than a declared list may, and was copied by the tolerant reader
+ * (`collectPlaybookCriteria`), never through that schema, so an agent re-sending
+ * it unchanged read as a change and filed a CRITERIA_CHANGE for nothing. A side
+ * the strict schema refuses is compared RAW: still the fail-closed side.
  */
 export function criteriaDiffer(
   stored: unknown,
   next: SessionCriterion[]
 ): boolean {
   if (!Array.isArray(stored)) return true;
+  const canonical = (list: readonly unknown[]): readonly unknown[] => {
+    const parsed = storedSessionCriteriaSchema.safeParse(list);
+    return parsed.success ? parsed.data : list;
+  };
   const byKey = (list: readonly unknown[]) =>
-    [...list].sort((a, b) =>
+    [...canonical(list)].sort((a, b) =>
       String((a as { key?: unknown })?.key).localeCompare(
         String((b as { key?: unknown })?.key)
       )
@@ -2276,21 +2382,195 @@ export function sessionMoveRefusal(
 }
 
 /**
- * Is this session the acting agent's OWN (plan d679e92c C6, founder
- * 2026-10-31)? An AGENT-opened session the agent is on, that no person ever
- * wrote on. On it, the agent's criteria changes apply directly with a
- * revertible line in the room, instead of a `CRITERIA_CHANGE` proposal: they
- * were 15 of the 49 proposals waiting on the founder, all housekeeping. A
- * person's session, or one a person wrote on, keeps the proposal: its criteria
- * are the person's contract. Fail-closed: a failed read proposes.
+ * Did the acting agent START this session, and is it still on it? The stored
+ * fact first: `metadata.startedByAgentId` (`session-started-by.ts`), stamped
+ * by every door that seeds the roster with its acting agent — a playbook run
+ * the agent started included — and server-owned (a client metadata write
+ * never carries it, `withoutServerOwnedSessionMetadata`). A row stamped before
+ * the stamp existed keeps the older test: `origin: "agent"`. Pure.
  */
-export async function isAgentsOwnSession(
-  session: { id: string; origin: string | null; agentIds: string[] | null },
+export function agentStartedSession(
+  session: {
+    origin: string | null;
+    agentIds: string[] | null;
+    metadata: unknown;
+  },
   agentUserId: string | null | undefined
-): Promise<boolean> {
-  if (!agentUserId || session.origin !== "agent") return false;
+): boolean {
+  if (!agentUserId) return false;
   if (!(session.agentIds ?? []).includes(agentUserId)) return false;
+  const meta =
+    session.metadata && typeof session.metadata === "object"
+      ? (session.metadata as Record<string, unknown>)
+      : {};
+  const stamp = meta[SESSION_STARTED_BY_AGENT_KEY];
+  if (typeof stamp === "string" && stamp.length > 0) {
+    return stamp === agentUserId;
+  }
+  return session.origin === "agent";
+}
+
+/**
+ * How a criteria list moves the stored one, by key: ADDED (a key the stored
+ * list lacks), EDITED (same key, another criterion), DROPPED (a stored entry
+ * the new list leaves out). Each entry is compared in the form the write
+ * schema stores ONE criterion (`sessionCriterionSchema`: a statement trimmed,
+ * an evidence check's key filled — a playbook's copied list has none), RAW when
+ * that schema refuses it, which reads as edited: the fail-closed side. A
+ * stored entry with no key is dropped (a new list never holds it). Pure.
+ */
+export function criteriaChangeKeys(
+  stored: unknown,
+  next: readonly SessionCriterion[]
+): { added: string[]; edited: string[]; dropped: string[] } {
+  const canonical = (c: unknown): unknown => {
+    const parsed = sessionCriterionSchema.safeParse(c);
+    return parsed.success ? parsed.data : c;
+  };
+  const keyOf = (c: unknown): string | null => {
+    const key = (c as { key?: unknown } | null)?.key;
+    return typeof key === "string" ? key : null;
+  };
+  const before = new Map<string, unknown>();
+  const dropped: string[] = [];
+  for (const c of Array.isArray(stored) ? stored : []) {
+    const key = keyOf(c);
+    if (key === null) dropped.push("(no key)");
+    else before.set(key, canonical(c));
+  }
+  const added: string[] = [];
+  const edited: string[] = [];
+  const kept = new Set<string>();
+  for (const c of next) {
+    kept.add(c.key);
+    if (!before.has(c.key)) added.push(c.key);
+    else if (!isDeepStrictEqual(before.get(c.key), canonical(c))) {
+      edited.push(c.key);
+    }
+  }
+  for (const key of before.keys()) if (!kept.has(key)) dropped.push(key);
+  return { added, edited, dropped };
+}
+
+/** Check kinds an agent may ADD or EDIT on its own: none of them runs a verb. */
+const OWN_CRITERION_CHECK_KINDS: ReadonlySet<string> = new Set([
+  "evidence",
+  "human",
+  "judge",
+]);
+
+/**
+ * The keys of every criterion a playbook has given this session, from LASTING
+ * facts: the definition snapshot of each playbook run the session has had
+ * (`playbook_runs.definition_snapshot`, kept after a release), plus the live
+ * definition of the playbook it follows now. Never from the session's stored
+ * list or the caller.
+ *
+ * `null` when the session has followed a playbook (it follows one, was born
+ * from one, was released from one, or has a run) but no run snapshot proves
+ * which criteria came from it: nothing proven. An empty set when it never
+ * followed one.
+ */
+async function playbookCriterionKeys(session: {
+  id: string;
+  origin: string | null;
+  playbookId: string | null;
+  metadata: unknown;
+}): Promise<Set<string> | null> {
+  const runs = await db
+    .select({ snapshot: playbookRuns.definitionSnapshot })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.sessionId, session.id));
+  const meta =
+    session.metadata && typeof session.metadata === "object"
+      ? (session.metadata as Record<string, unknown>)
+      : {};
+  const followed =
+    !!session.playbookId ||
+    session.origin === "playbook" ||
+    meta[FOLLOWED_AT_METADATA_KEY] !== undefined ||
+    meta[UNFOLLOWED_AT_METADATA_KEY] !== undefined ||
+    runs.length > 0;
+  if (!followed) return new Set();
+  // Every run must prove its criteria: one with no saved definition (a run
+  // from before 0198) leaves its criteria unknown, so nothing is proven.
+  const snapshots = runs.map((r) => r.snapshot);
+  if (
+    snapshots.length === 0 ||
+    snapshots.some((snap) => !snap || typeof snap !== "object")
+  ) {
+    return null;
+  }
+  const keys = new Set<string>();
+  for (const snap of snapshots) {
+    for (const c of collectPlaybookCriteria(snap as Record<string, unknown>)) {
+      keys.add(c.key);
+    }
+  }
+  if (session.playbookId) {
+    const [live] = await db
+      .select({ criteria: playbooks.criteria, stages: playbooks.stages })
+      .from(playbooks)
+      .where(eq(playbooks.id, session.playbookId))
+      .limit(1);
+    if (live) for (const c of collectPlaybookCriteria(live)) keys.add(c.key);
+  }
+  return keys;
+}
+
+/**
+ * Is this criteria change the acting agent's OWN to apply? Then it applies
+ * directly, on a receipt with a line in the room and an Undo, instead of a
+ * `CRITERIA_CHANGE` proposal. All of these must hold:
+ *
+ *  - the agent STARTED the session and is still on it
+ *    ({@link agentStartedSession}), a playbook run it started included;
+ *  - every change in the patch can be undone (`isUndoableSessionPatch`), so
+ *    the receipt carries the Undo;
+ *  - every criterion it adds or edits is checked by evidence, a person or a
+ *    judge: a capability check runs a verb with its own params when graded;
+ *  - an EDIT or a DROP touches no criterion a playbook gave the session
+ *    ({@link playbookCriterionKeys}: the person's contract; unprovable is
+ *    protected), and no person ever wrote on the session
+ *    (`personTouchedSubjectIds`). A pure addition needs neither.
+ *
+ * Everything else proposes; a failed read proposes. The ONE predicate for both
+ * session update doors (`updateFocusSession`, Hub `PATCH /focus-sessions/:id`);
+ * the engine floor (`isFocusSessionCriteriaUpdate`, rung 2.1) lifts only on the
+ * `ownSessionCriteria` this proves.
+ */
+export async function isOwnSessionCriteriaChange(input: {
+  session: {
+    id: string;
+    origin: string | null;
+    agentIds: string[] | null;
+    metadata: unknown;
+    playbookId: string | null;
+    criteria: unknown;
+  };
+  next: readonly SessionCriterion[];
+  agentUserId: string | null | undefined;
+  /** The whole patch the criteria ride in, as the door will write it. */
+  patch: object;
+}): Promise<boolean> {
+  const { session, next, agentUserId } = input;
+  if (!agentStartedSession(session, agentUserId)) return false;
+  if (!isUndoableSessionPatch(input.patch)) return false;
+  const { added, edited, dropped } = criteriaChangeKeys(session.criteria, next);
+  const written = new Set([...added, ...edited]);
+  if (
+    next.some(
+      (c) => written.has(c.key) && !OWN_CRITERION_CHECK_KINDS.has(c.check.kind)
+    )
+  ) {
+    return false;
+  }
+  const lowered = [...edited, ...dropped];
+  if (lowered.length === 0) return true;
   try {
+    const fromPlaybook = await playbookCriterionKeys(session);
+    if (!fromPlaybook) return false;
+    if (lowered.some((key) => fromPlaybook.has(key))) return false;
     const touched = await personTouchedSubjectIds(db, "focus_session", [
       session.id,
     ]);
@@ -2327,6 +2607,43 @@ export function ownCriteriaChangeLine(input: {
 }
 
 /**
+ * Post the room line of an applied own-session criteria change (C6), once per
+ * write. `receiptId` only when the write was stamped with its Undo. Never
+ * throws: the change is already written. Shared by both session update doors.
+ */
+export async function postOwnCriteriaChangeNotice(input: {
+  sessionId: string;
+  before: unknown;
+  after: SessionCriterion[];
+  receiptId: string | undefined;
+  updatedAt: Date | string | null;
+}): Promise<void> {
+  const before = Array.isArray(input.before)
+    ? (input.before as SessionCriterion[])
+    : [];
+  // Dynamic on purpose: binding-call imports `executeCapability`, whose graph
+  // reaches `propose-capability-enable` → `permission-check`. A static edge
+  // here put that cycle inside permission-check's own graph, so a test's
+  // permission-check mock no longer reached its importers (backend#611 CI).
+  const { postSessionNotice } =
+    await import("../agent-dispatch/binding-call.js");
+  await postSessionNotice(
+    input.sessionId,
+    ownCriteriaChangeLine({
+      before,
+      after: input.after,
+      receiptLink: input.receiptId ? openLink(input.receiptId) : null,
+    }),
+    `own-criteria-change:${input.receiptId ?? input.sessionId}:${input.updatedAt ? new Date(input.updatedAt).toISOString() : ""}`
+  ).catch((err: unknown) =>
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "own-criteria room line not posted"
+    )
+  );
+}
+
+/**
  * SQL: the session's `metadata` with `patch` merged in; a key set to `null`
  * is REMOVED (a cleared step date), never stored as `null`. Shared by this
  * door and the `focus_session/update` approval replay.
@@ -2341,6 +2658,125 @@ export function mergeSessionMetadataSql(patch: Record<string, unknown>): SQL {
     drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb)`
   );
   return drizzleSql`${base} || ${JSON.stringify(keep)}::jsonb`;
+}
+
+/**
+ * The one sentence a split patch's reply carries: what applied, what was
+ * filed. Pure: every word is here.
+ */
+/** A reason as one sentence: closed by a stop unless it already ends in one. */
+function asSentence(text: string): string {
+  const t = text.trimEnd();
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
+export function criteriaSplitMessage(
+  rest: { status: "updated" } | { status: "proposed"; proposalId: string },
+  criteria:
+    | { status: "proposed"; proposalId: string }
+    | { status: "applied" }
+    | { status: "not_filed"; reason: string }
+): string {
+  const restLine =
+    rest.status === "updated"
+      ? "The rest of this update applied."
+      : `The rest of this update was filed for review on its own (proposal ${rest.proposalId}).`;
+  switch (criteria.status) {
+    case "proposed":
+      return `${restLine} The criteria change was filed on its own for review (proposal ${criteria.proposalId}); the criteria stay as they were until a person approves it.`;
+    case "applied":
+      return `${restLine} The criteria change applied too.`;
+    case "not_filed":
+      return `${restLine} The criteria change was not filed: ${asSentence(criteria.reason)} Send the criteria again on their own to file them.`;
+  }
+}
+
+/**
+ * A patch that CHANGES the criteria and also asks for other things, from an
+ * agent whose criteria change is not its own to apply: the criteria change is
+ * a contract change a person decides (`CRITERIA_CHANGE`, rung 2.1), the rest
+ * is progress (outcomes, stage, a completed output, a commit record) that was
+ * held hostage inside that one proposal (session 2c2942ab closed with its
+ * commit records stuck in pending proposal b1e2fedb). So the two halves take
+ * their own decisions, through this same door, every floor and rung included:
+ *
+ * 1. THE REST FIRST, criteria left out. Refused, conflicting or not found ⇒
+ *    that answer is returned and NOTHING is filed for the criteria: no
+ *    proposal may describe a session the caller's own patch could not reach.
+ *    A rest that throws files nothing either. Applied or proposed by its own
+ *    rung ⇒ step 2.
+ * 2. THE CRITERIA ALONE, re-read against the row as the rest left it. An
+ *    agent dropping or weakening its criteria still files `CRITERIA_CHANGE`:
+ *    nothing here decides that; the ordinary gate does.
+ *
+ * Not one transaction: the rest is committed before the criteria are filed.
+ * A failure filing the criteria is said back (`not_filed`), never thrown over
+ * a rest that landed.
+ */
+async function updateSplittingCriteria(
+  params: UpdateFocusSessionParams & { criteria: SessionCriterion[] }
+): Promise<UpdateFocusSessionResult> {
+  const rest = await updateFocusSession({ ...params, criteria: undefined });
+  // A refusal says the criteria change sent with it was not filed either.
+  if (rest.status === "denied") {
+    return {
+      ...rest,
+      reason: `${asSentence(rest.reason)} The criteria change sent with it was not filed either.`,
+    };
+  }
+  if (rest.status !== "updated" && rest.status !== "proposed") return rest;
+  let filed: UpdateFocusSessionResult;
+  try {
+    filed = await updateFocusSession({
+      sessionId: params.sessionId,
+      userId: params.userId,
+      agentUserId: params.agentUserId,
+      criteria: params.criteria,
+    });
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: params.sessionId },
+      "split session update: the rest landed, the criteria change was not filed"
+    );
+    filed = {
+      status: "denied",
+      reason: "The criteria change could not be filed (a server error).",
+    };
+  }
+  let criteriaChange: CriteriaChangeOutcome;
+  if (filed.status === "proposed") {
+    criteriaChange = {
+      status: "proposed",
+      message: criteriaSplitMessage(rest, filed),
+      proposalId: filed.proposalId,
+      ...(filed.proposalType ? { proposalType: filed.proposalType } : {}),
+      ...(filed.summary ? { summary: filed.summary } : {}),
+      ...(filed.reviewPath ? { reviewPath: filed.reviewPath } : {}),
+      ...(filed.reviewUrl ? { reviewUrl: filed.reviewUrl } : {}),
+    };
+  } else if (filed.status === "updated") {
+    criteriaChange = {
+      status: "applied",
+      message: criteriaSplitMessage(rest, { status: "applied" }),
+    };
+  } else {
+    const reason =
+      filed.status === "denied"
+        ? filed.reason
+        : filed.status === "not_found"
+          ? "the session was not found."
+          : "the session moved while it was being filed.";
+    criteriaChange = {
+      status: "not_filed",
+      reason,
+      message: criteriaSplitMessage(rest, { status: "not_filed", reason }),
+    };
+  }
+  // Criteria applied: the row they wrote is the latest the caller can read.
+  if (rest.status === "updated" && filed.status === "updated") {
+    return { ...rest, session: filed.session, criteriaChange };
+  }
+  return { ...rest, criteriaChange };
 }
 
 export async function updateFocusSession(
@@ -2424,11 +2860,21 @@ export async function updateFocusSession(
   ) {
     params = { ...params, workspaceId: undefined };
   }
+  // The same for deliverables: the MCP `outcomes` merge re-sends the whole
+  // stored list, so a criteria-only declaration carried an unchanged list,
+  // which made the patch look like more than criteria (a split, a second
+  // receipt, no Undo). An echo of the stored list writes nothing.
+  if (
+    params.expectedOutputs !== undefined &&
+    isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
+  ) {
+    params = { ...params, expectedOutputs: undefined };
+  }
   // Criteria are a CONTROL: refused whole when malformed, never half-applied,
   // and carried on as the write schema's output (an evidence check's key
   // filled in), the form they are stored in.
   if (params.criteria !== undefined) {
-    const parsed = sessionCriteriaSchema.safeParse(params.criteria);
+    const parsed = storedSessionCriteriaSchema.safeParse(params.criteria);
     if (!parsed.success) {
       return {
         status: "denied",
@@ -2447,9 +2893,47 @@ export async function updateFocusSession(
   const criteriaChange =
     params.criteria !== undefined &&
     criteriaDiffer(existing.criteria, params.criteria);
-  // C6: on the agent's OWN session, a criteria change applies directly.
+  // C6: a criteria change that is the agent's OWN to make applies directly.
   const ownSessionCriteria =
-    criteriaChange && (await isAgentsOwnSession(existing, agentUserId));
+    criteriaChange &&
+    params.criteria !== undefined &&
+    (await isOwnSessionCriteriaChange({
+      session: existing,
+      next: params.criteria,
+      agentUserId,
+      patch: params,
+    }));
+  // SPLIT: an agent's criteria change that is not its own to apply is filed
+  // ALONE; the rest of the patch takes its own decision first
+  // (`updateSplittingCriteria`). The compare-and-set keys are preconditions,
+  // not asks: a criteria change sent with only them is not split.
+  // NEVER with a playbook FOLLOW (`followPlaybookId`, `followStageKey`,
+  // `params`): the follow MERGES the playbook's criteria onto the row after
+  // the field write, so a criteria list filed apart from it would replace
+  // that merge when approved (or win by approval order). Such a patch is held
+  // whole, as before.
+  const followsPlaybook =
+    params.followPlaybookId !== undefined ||
+    params.followStageKey !== undefined ||
+    params.params !== undefined;
+  if (
+    agentUserId &&
+    criteriaChange &&
+    !ownSessionCriteria &&
+    !followsPlaybook &&
+    params.criteria !== undefined &&
+    patchAsksForMore(
+      {
+        ...params,
+        criteria: undefined,
+        expectedStatus: undefined,
+        expectedStage: undefined,
+      },
+      false
+    )
+  ) {
+    return updateSplittingCriteria({ ...params, criteria: params.criteria });
+  }
 
   // AUTHORITY FLOOR, BEFORE THE MEMBRANE. The merge enforces this too — it is
   // the one door and it throws — but reaching it via governance would mean an
@@ -2805,6 +3289,59 @@ export async function updateFocusSession(
     }
   }
 
+  // ROSTER REMOVAL — one agent off the roster (`removeAgentId`), decided and
+  // applied here as its own act, so it never rides the update membrane: a
+  // person, or an agent removing ITSELF (a worker refusing the session),
+  // applies at once; an agent removing ANOTHER agent asks the hand-off's
+  // governance (`gateAgentRemoval`: propose unless a rule says auto). When
+  // nothing else was asked for, its outcome IS the answer.
+  let removal: AgentHandOffDecision | undefined;
+  if (params.removeAgentId !== undefined) {
+    const removing = params.removeAgentId.trim();
+    params = { ...params, removeAgentId: undefined };
+    let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
+    if (agentUserId && removing !== agentUserId) {
+      removal = await gateAgentRemoval({
+        userId,
+        agentUserId,
+        workspaceId: existing.workspaceId,
+        sessionId,
+        goal: existing.goal,
+        title: existing.title,
+        agentId: removing,
+      });
+      if (removal.status === "denied") {
+        return { status: "denied", reason: removal.reason };
+      }
+    }
+    if (!removal || removal.status === "granted") {
+      const { detachSessionAgent } = await import("./attach-session-agent.js");
+      const detached = await detachSessionAgent({
+        sessionId,
+        agentId: removing,
+        userId,
+      });
+      if (detached.status === "detached") roster = detached.agentIds;
+    }
+    if (!patchAsksForMore(params, criteriaChange)) {
+      if (removal?.status === "proposed") {
+        return {
+          status: "proposed",
+          proposalId: removal.proposalId,
+          proposalType: removal.proposalType,
+          summary: removal.summary,
+          reviewPath: removal.reviewPath,
+          reviewUrl: removal.reviewUrl,
+        };
+      }
+      return {
+        status: "updated",
+        session: { ...existing, agentIds: roster },
+        ...(removal ? { removal } : {}),
+      };
+    }
+  }
+
   // FILING — an agent's project / space / track filing is its OWN forced
   // proposal (`session-filing-gate.ts`), decided before the update membrane
   // like the hand-off above, so a rename or progress tick sent with it is not
@@ -2953,19 +3490,56 @@ export async function updateFocusSession(
     appliedTrackFiling = trackFiling;
     trackFiling = undefined;
   }
-  // An AGENT withdrawing a slot it handed to the PERSON withdraws the person's
-  // gate (the A3 harm, through the explicit verb): never applied directly, only
-  // proposed — like `completeOutput`, which refuses such a slot outright. The
-  // approval executor applies it once a person said yes.
-  const retiresHumanSlot =
-    !!agentUserId &&
-    typeof params.retireOutput === "string" &&
-    retireTargetsHumanSlot(
-      Array.isArray(existing.expectedOutputs)
-        ? (existing.expectedOutputs as OutputItem[])
-        : [],
-      params.retireOutput
+  // An AGENT withdrawing a slot waiting on the PERSON withdraws the person's
+  // step: proposed, never applied — like `completeOutput`, which refuses such
+  // a slot outright; the approval executor applies it once a person said yes.
+  // Except a question the agent posed itself that is not a step only the
+  // person may take: that applies, with a line in the room below. Decided on
+  // the list as THIS call's own outcomes leave it (a rename in the same call
+  // must not hide the slot it withdraws), and checked again in the row lock.
+  const namedHumanSlots =
+    agentUserId && typeof params.retireOutput === "string"
+      ? humanSlotsNamed(
+          slotsBeforeRetire(
+            Array.isArray(existing.expectedOutputs)
+              ? (existing.expectedOutputs as OutputItem[])
+              : [],
+            params,
+            agentUserId
+          ),
+          params.retireOutput
+        )
+      : [];
+  let retiresHumanSlot = false;
+  let ownAskRetired: string | null = null;
+  let ownAskSignatures: string[] = [];
+  if (namedHumanSlots.length > 0) {
+    const { slotKeepsPersonsStep } = await import("./session-answer.js");
+    const own = await Promise.all(
+      namedHumanSlots.map(async (slot) => {
+        if (!isOwnAsk(slot, agentUserId)) return false;
+        try {
+          return !(await slotKeepsPersonsStep({
+            sessionId,
+            channelId: existing.channelId ?? null,
+            slot,
+          }));
+        } catch (err) {
+          // Fail closed: an unread fact proposes.
+          logger.warn(
+            { err, sessionId },
+            "own-ask read failed; the withdrawal will propose"
+          );
+          return false;
+        }
+      })
     );
+    retiresHumanSlot = own.some((o) => !o);
+    if (!retiresHumanSlot) {
+      ownAskRetired = namedHumanSlots[0]!.label;
+      ownAskSignatures = namedHumanSlots.map(ownAskSignature);
+    }
+  }
   // Decided BEFORE the gate: an update an Undo can restore keeps its
   // proposals receipt (the row patch is stamped on it below); any other
   // auto-approved update is bookkeeping, whose receipt goes to the session's
@@ -2999,7 +3573,16 @@ export async function updateFocusSession(
         action: "update",
         source: "intelligence",
         ...(undoable ? {} : { sessionReceipt: "activity" as const }),
-        ...(retiresHumanSlot ? { forcePropose: true } : {}),
+        // The engine's words-only reason carried with the force (rung 2.1).
+        // An agent letting a playbook go is the person's call: proposed.
+        ...(retiresHumanSlot
+          ? {
+              forcePropose: true,
+              forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
+            }
+          : agentUserId && params.followPlaybookId === null
+            ? { forcePropose: true }
+            : {}),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         data: {
           id: sessionId,
@@ -3193,13 +3776,26 @@ export async function updateFocusSession(
         const current: OutputItem[] = Array.isArray(locked?.expectedOutputs)
           ? (locked.expectedOutputs as OutputItem[])
           : [];
+        // The person-owned slots this withdrawal hits must be the agent's own
+        // questions the gate saw, unchanged: an answer relayed or a question
+        // re-posed meanwhile withdraws nothing (compare-and-set).
+        const changedMeanwhile =
+          !!agentUserId &&
+          typeof params.retireOutput === "string" &&
+          !sameSlots(
+            humanSlotsNamed(
+              slotsBeforeRetire(current, params, agentUserId),
+              params.retireOutput
+            ).map(ownAskSignature),
+            ownAskSignatures
+          );
         const applied = applyOutputMutations(
           current,
           {
             expectedOutputs: params.expectedOutputs,
             addOutput: params.addOutput,
             completeOutput: params.completeOutput,
-            retireOutput: params.retireOutput,
+            retireOutput: changedMeanwhile ? undefined : params.retireOutput,
           },
           // An agent's list adds and updates, never deletes (C6).
           { keepUnlisted: !!agentUserId, askedBy: agentUserId }
@@ -3215,7 +3811,10 @@ export async function updateFocusSession(
           ) ?? applied.outputs;
         set.expectedOutputs = applied.outputs;
         completeOutputOutcome = applied.completeOutput;
-        retireOutputOutcome = applied.retireOutput;
+        retireOutputOutcome =
+          changedMeanwhile && typeof params.retireOutput === "string"
+            ? retireChangedMeanwhile(params.retireOutput)
+            : applied.retireOutput;
         dedupedQuestions = applied.deduped ?? [];
         blockedByThisPatch = newlyBlockedSlots(current, applied.outputs);
         outputsBefore = current;
@@ -3282,26 +3881,13 @@ export async function updateFocusSession(
   }
   // C6: the own-session criteria change says so in the room, with its Undo.
   if (ownSessionCriteria && params.criteria) {
-    const before = Array.isArray(existing.criteria)
-      ? (existing.criteria as SessionCriterion[])
-      : [];
-    // Dynamic on purpose: binding-call imports `executeCapability`, whose graph
-    // reaches `propose-capability-enable` → `permission-check`. A static edge
-    // here put that cycle inside permission-check's own graph, so a test's
-    // permission-check mock no longer reached its importers (backend#611 CI).
-    const { postSessionNotice } =
-      await import("../agent-dispatch/binding-call.js");
-    await postSessionNotice(
+    await postOwnCriteriaChangeNotice({
       sessionId,
-      ownCriteriaChangeLine({
-        before,
-        after: params.criteria,
-        receiptLink: receiptId && undoable ? openLink(receiptId) : null,
-      }),
-      `own-criteria-change:${receiptId ?? sessionId}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
-    ).catch((err: unknown) =>
-      logger.warn({ err, sessionId }, "own-criteria room line not posted")
-    );
+      before: existing.criteria,
+      after: params.criteria,
+      receiptId: receiptId && undoable ? receiptId : undefined,
+      updatedAt: updated?.updatedAt ?? null,
+    });
   }
   // The tree, when its filing rode this write (a person's, or an agent's
   // filing granted with nothing else to decide): on the same receipt.
@@ -3344,6 +3930,21 @@ export async function updateFocusSession(
         await dropPendingRelayStamps(existing.channelId, label);
       }
     }
+  }
+
+  // The agent took back its own question (applied, not proposed): the room
+  // says so, so the person sees why it left their list and who withdrew it.
+  if (ownAskRetired && retireOutputOutcome?.result === "retired") {
+    // Dynamic for the reason the criteria line above gives (an import cycle).
+    const { postSessionNotice } =
+      await import("../agent-dispatch/binding-call.js");
+    await postSessionNotice(
+      sessionId,
+      ownAskWithdrawnLine(ownAskRetired),
+      `own-ask-withdrawn:${sessionId}:${ownAskRetired}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
+    ).catch((err: unknown) =>
+      logger.warn({ err, sessionId }, "own-ask withdrawn room line not posted")
+    );
   }
 
   // ── EVIDENCE VERDICT ────────────────────────────────────────────────────────
@@ -3617,6 +4218,7 @@ export async function updateFocusSession(
     ...(sentBack ? { sentBack } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(handOff ? { handOff } : {}),
+    ...(removal ? { removal } : {}),
     ...(filing ? { filing } : {}),
     ...(subSessionsFiled && subSessionsFiled.length > 0
       ? { subSessionsFiled }

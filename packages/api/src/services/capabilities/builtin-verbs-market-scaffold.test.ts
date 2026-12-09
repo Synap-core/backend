@@ -30,7 +30,14 @@ import {
   BUILTIN_VERB_PARAM_SCHEMAS,
   READ_ONLY_BUILTIN_VERBS,
 } from "./builtin-verbs.js";
-import { buildPackageSkeleton } from "./market-scaffold.js";
+import {
+  buildPackageSkeleton,
+  CONNECT_A_CAPABILITY_SKILL,
+} from "./market-scaffold.js";
+import { ParamObtainSchema } from "./param-obtain.js";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ENTITY_ID = "11111111-2222-3333-4444-555555555555";
 const PROPOSAL_ID = "99999999-8888-7777-6666-555555555555";
@@ -167,13 +174,111 @@ describe("market.scaffold", () => {
     );
   });
 
-  it("refuses category:'skill' WITH the Control-Plane reason", async () => {
-    await expect(
-      BUILTIN_VERBS["market.scaffold"](
-        { slug: "book-club", category: "skill" },
+  // The refusal this replaced ("no standalone slot") was stale: the CP has a
+  // singular `skill:` slot since 2026-10-06 and the pod installs it
+  // (`marketplace-install.ts` `case "skill"`, which reads `definition.skill`).
+  it("scaffolds category:'skill' into the CP's singular `skill` slot", async () => {
+    await BUILTIN_VERBS["market.scaffold"](
+      { slug: "book-club", category: "skill" },
+      ctx
+    );
+    expect(createMock).toHaveBeenCalledTimes(1);
+    const pkg = JSON.parse(
+      (createMock.mock.calls[0][0] as { content: string }).content
+    );
+    expect(pkg.category).toBe("skill");
+    // What the pod's install branch and create door read: a load_skill slug
+    // outside `system/`, and documentation (an empty body fails at install).
+    expect(pkg.definition.skill.slug).toBe("book-club");
+    expect(pkg.definition.skill.kind).toBe("instruction");
+    expect(pkg.definition.skill.body.length).toBeGreaterThan(40);
+  });
+
+  describe("capability auth: api-key", () => {
+    async function scaffoldApiKey() {
+      const out = (await BUILTIN_VERBS["market.scaffold"](
+        { slug: "acme", category: "capability", auth: "api-key" },
         ctx
-      )
-    ).rejects.toThrow(/no standalone slot/i);
-    expect(createMock).not.toHaveBeenCalled();
+      )) as Record<string, unknown>;
+      const pkg = JSON.parse(
+        (createMock.mock.calls[0][0] as { content: string }).content
+      );
+      return { out, cap: pkg.definition.capability };
+    }
+
+    // That it parses through the pod's install door schema is pinned by
+    // __tripwires__/connect-a-capability-skill-drift.test.ts (the skill's
+    // example IS this output); importing that schema here would pull the
+    // router graph past this file's `entities.js` mock.
+
+    it("the key reaches the tool: param → vault value → credentialRef, sent per config.auth", async () => {
+      const { cap } = await scaffoldApiKey();
+      const tool = cap.tools[0];
+      const vault = cap.vault.find(
+        (v: { ref: string }) => v.ref === tool.credentialRef
+      );
+      // credentialRef names a vault entry (the applier rewrites it to vault://<id>).
+      expect(vault).toBeDefined();
+      // The vault value is ONE placeholder of a declared param, never a key.
+      const token = /^\{\{(\w+)\}\}$/.exec(vault.value)?.[1];
+      expect(token).toBeDefined();
+      const param = cap.params.find((p: { name: string }) => p.name === token);
+      expect(param).toBeDefined();
+      // The CP refuses a secret param with a default; the form needs obtain.
+      expect(param.type).toBe("password");
+      expect(param.required).toBe(true);
+      expect("default" in param).toBe(false);
+      expect(ParamObtainSchema.safeParse(param.obtain).success).toBe(true);
+      // An api tool is executable for vault://, on a public https host.
+      expect(tool.kind).toBe("api");
+      expect(tool.config.baseUrl).toMatch(/^https:\/\/[a-z0-9.-]+$/);
+      expect(tool.config.auth).toEqual({
+        in: "header",
+        name: "Authorization",
+        prefix: "Bearer ",
+      });
+      // The verb calls that tool, and is a read.
+      const verb = cap.skills[0];
+      expect(verb.providerSpec.tool).toBe(tool.name);
+      expect(verb.requires).toEqual([tool.name]);
+      expect(verb.metadata.readOnly).toBe(true);
+    });
+
+    it("the reply sends the agent to the connection skill, which exists", async () => {
+      const { out } = await scaffoldApiKey();
+      expect(String(out.connect)).toContain(CONNECT_A_CAPABILITY_SKILL);
+      const stem = CONNECT_A_CAPABILITY_SKILL.split("/").slice(1).join("/");
+      expect(
+        existsSync(
+          resolve(
+            dirname(fileURLToPath(import.meta.url)),
+            `../../../../../skills/${stem}.md`
+          )
+        )
+      ).toBe(true);
+    });
+
+    it("a plain capability scaffold also names the skill and the api-key arm", async () => {
+      const out = (await BUILTIN_VERBS["market.scaffold"](
+        { slug: "acme", category: "capability" },
+        ctx
+      )) as Record<string, unknown>;
+      expect(String(out.connect)).toContain(CONNECT_A_CAPABILITY_SKILL);
+      expect(String(out.connect)).toContain('auth: "api-key"');
+      const pkg = JSON.parse(
+        (createMock.mock.calls[0][0] as { content: string }).content
+      );
+      expect(pkg.definition.capability.vault).toEqual([]);
+    });
+
+    it("refuses auth on another category, writing nothing", async () => {
+      await expect(
+        BUILTIN_VERBS["market.scaffold"](
+          { slug: "acme", category: "cell", auth: "api-key" },
+          ctx
+        )
+      ).rejects.toThrow(/capability/);
+      expect(createMock).not.toHaveBeenCalled();
+    });
   });
 });

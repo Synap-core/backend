@@ -74,6 +74,26 @@ export const WireFacetRowSchema = z
   .openapi("EntityFacetRow");
 export type WireFacetRow = z.infer<typeof WireFacetRowSchema>;
 
+/**
+ * `GET /entities/{id}`: the entity wire shape plus the role facets it wears,
+ * each with its overlay values (finding fee32117). The ONE read of one record
+ * carries what the record IS in each role (a lead's `leadStage`,
+ * `nextAction`), lean: the facet row, never its role's property schema
+ * (`GET /entities/{id}/facets` has that). Before, an agent's read of a lead
+ * showed no `leadStage`: the values sat only behind the facets door, whose
+ * rows carry every property definition of each role (26 KB for one person
+ * with three roles) and came last in the agent's read, so the IS's 40 KB
+ * tool-result cap cut them off.
+ */
+export const WireEntityDetailSchema = WireEntitySchema.extend({
+  facets: z
+    .array(WireFacetRowSchema)
+    .describe(
+      "Each role facet the entity wears that the caller may see, with its overlay values (e.g. a lead's `leadStage`). Empty when it wears none."
+    ),
+}).openapi("EntityDetail");
+export type WireEntityDetail = z.infer<typeof WireEntityDetailSchema>;
+
 /** One `file` a listed row links (`row --references--> file`) — enough to draw it. */
 export const WireMediaRefSchema = z
   .object({

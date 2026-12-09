@@ -23,10 +23,15 @@ import {
   and,
   isNull,
   getEffectiveFacets,
+  loadFacetRowsBatch,
   listableEntityWhere,
   getRequestGrant,
 } from "@synap/database";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  entityListOutsideGrant,
+  entityListOutsideMessage,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
 import { inArray } from "drizzle-orm";
 import { storage } from "@synap/storage";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
@@ -54,6 +59,7 @@ import {
   MAX_FILE_SIZE,
   isAllowedMimeType,
   maxBufferedUploadBytes,
+  mimeTypeNotAllowedMessage,
   parseUploadEntityFields,
   readableFileEntity,
   signFileEntityUrl,
@@ -101,7 +107,7 @@ import {
   UpdateEntityRequestSchema,
   UpdateEntityResponseSchema,
   LifecycleConflictResponseSchema,
-  WireEntitySchema,
+  WireEntityDetailSchema,
   WireListedEntitySchema,
   type WireListedEntity,
   entityToWire,
@@ -243,6 +249,30 @@ function resolveWorkspacePin(
   return { workspaceId: target, pinWorkspace: true };
 }
 
+/**
+ * A fenced key's list that its grant cannot reach at all (another space, a
+ * kind it does not read) is REFUSED, never answered `200 []`: an empty list
+ * is a fact about the data, a refusal is a fact about the key (finding
+ * 88167026). `null` when the list may go on to the floor, which narrows it.
+ */
+function refuseListOutsideGrant(
+  c: Context<{ Variables: HubVariables }>,
+  query: { profileSlug?: string; workspaceId?: string | null }
+) {
+  const grant = getRequestGrant();
+  if (!grant || !isFencedGrant(grant)) return null;
+  const refusal = entityListOutsideGrant(grant, query);
+  if (!refusal) return null;
+  return c.json(
+    {
+      error: entityListOutsideMessage(refusal),
+      code: "GRANT_LIST_OUTSIDE",
+      missing: [refusal.missing],
+    },
+    403
+  );
+}
+
 /** The `/files` doors' governed answer — one shape for buffered + presigned. */
 function respondGovernedFile(
   c: Context<{ Variables: HubVariables }>,
@@ -311,6 +341,73 @@ const EntityCountsSchema = z
     ),
   })
   .openapi("EntityCounts");
+
+/** `GET /entities/window`: the records dated in a window, across kinds. */
+const TimeWindowMatchSchema = z.object({
+  at: z.string().describe("ISO-8601 instant of the matched date."),
+  field: z.string().describe("The property that matched."),
+  role: z
+    .enum(["at", "start", "end", "due"])
+    .describe("What the date says: when it happens, starts, ends or is due."),
+  via: z
+    .enum(["kind", "role"])
+    .describe(
+      "kind = the record's own date; role = a date on one of its role facets."
+    ),
+  day: z
+    .string()
+    .optional()
+    .describe("An all-day date: its day (YYYY-MM-DD); place it by day."),
+  roleSlug: z.string().optional(),
+  facetId: z.string().optional(),
+  status: z.string().nullable().optional(),
+  statusCategory: z.string().nullable().optional(),
+});
+const TimeWindowSpanEndSchema = z.object({
+  at: z.string(),
+  day: z.string().optional(),
+  field: z.string(),
+});
+const TimeWindowSchema = z
+  .object({
+    from: z.string(),
+    to: z.string(),
+    items: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string().nullable(),
+        kind: z.string(),
+        workspaceId: z.string().nullable(),
+        status: z.string().nullable(),
+        statusCategory: z.string().nullable(),
+        matched: z.array(TimeWindowMatchSchema),
+        span: z
+          .object({
+            start: TimeWindowSpanEndSchema,
+            end: TimeWindowSpanEndSchema,
+          })
+          .optional()
+          .describe(
+            "The record's start → end span when it covers the whole window (neither date inside)."
+          ),
+        properties: z.record(z.string(), z.unknown()).optional(),
+        createdAt: z.string().optional(),
+        updatedAt: z.string().optional(),
+      })
+    ),
+    truncated: z
+      .boolean()
+      .describe(
+        "More matches exist past `limit`: narrow the window or raise it."
+      ),
+    temporalFields: z
+      .number()
+      .int()
+      .describe(
+        "How many (kind or role, date field) pairs were looked at. 0 = no kind declares when its records happen."
+      ),
+  })
+  .openapi("TimeWindow");
 
 export function registerEntitiesRoutes(app: HubHono): void {
   // ── GET /users/:userId/entities ─────────────────────────────────────────
@@ -461,6 +558,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedUserFilters.error }, 400);
     }
     const userFilters = parsedUserFilters.filters;
+    const outside = refuseListOutsideGrant(c, { profileSlug, workspaceId });
+    if (outside) return outside;
     try {
       // Listed under a ROLE, a lean row's status is that role's facet status:
       // the list loads the facet rows for it (`projectLeanEntityList`).
@@ -754,6 +853,124 @@ export function registerEntitiesRoutes(app: HubHono): void {
     }
   });
 
+  // ── GET /entities/window ────────────────────────────────────────────────
+  // The cross-kind time window (decision 34706bfd). Static path, so it is
+  // registered before GET /entities/:id.
+  const timeWindowRoute = createRoute({
+    method: "get",
+    path: "/entities/window",
+    tags: ["Entities"],
+    summary: "Everything dated in a window, across kinds",
+    description:
+      "The records whose dated fields (a date property its kind declares as " +
+      "when its records happen: at, start, end or due) fall in `[from, to)`, " +
+      "in a space (`workspaceId`), a project (`projectId`) or the project " +
+      "inside a space (both). One read across every kind; each record says " +
+      "which field matched and its role. A window spans at most 93 days. " +
+      "An empty window is `items: []`; `temporalFields: 0` means nothing " +
+      "declares a date yet.",
+    request: {
+      query: z.object({
+        workspaceId: uuidQueryParam.optional(),
+        projectId: uuidQueryParam.optional(),
+        from: z.string().describe("ISO-8601, inclusive."),
+        to: z.string().describe("ISO-8601, exclusive."),
+        statusCategory: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated lifecycle categories (open, active, paused, done, lost)."
+          ),
+        timeZone: z
+          .string()
+          .optional()
+          .describe(
+            "IANA zone an all-day date is read in (default UTC): it is in the window when its day, there, overlaps it."
+          ),
+        limit: z.string().optional().describe("Matches, 1-1000 (default 200)."),
+        detail: z.enum(["lean", "full"]).optional(),
+      }),
+    },
+    responses: {
+      ...trpcErrorResponses,
+      200: {
+        description: "The window",
+        content: { "application/json": { schema: TimeWindowSchema } },
+      },
+      400: {
+        description:
+          "No scope, a malformed date, or a window that is inverted or over 93 days.",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      401: {
+        description: "Unauthorized",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Missing scope, or a workspace the caller cannot read",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(timeWindowRoute, async (c) => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const userId = c.get("userId") as string;
+    if (!userId) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const query = c.req.valid("query");
+    const from = new Date(query.from);
+    const to = new Date(query.to);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      return c.json(
+        {
+          error:
+            "from and to must be ISO-8601 dates (e.g. 2026-12-04T00:00:00Z)",
+        },
+        400
+      );
+    }
+    const statusCategory = (query.statusCategory ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const limit = query.limit !== undefined ? Number(query.limit) : undefined;
+    if (limit !== undefined && !Number.isInteger(limit)) {
+      return c.json({ error: "limit must be an integer" }, 400);
+    }
+    const workspaceId = query.workspaceId || null;
+    try {
+      const caller = await getCaller(c, { workspaceId, userId });
+      const window = await caller.entities.windowEntities({
+        userId,
+        ...(query.workspaceId ? { workspaceId: query.workspaceId } : {}),
+        ...(query.projectId ? { projectId: query.projectId } : {}),
+        from,
+        to,
+        ...(statusCategory.length
+          ? {
+              statusCategory: statusCategory as Array<
+                "open" | "active" | "paused" | "done" | "lost"
+              >,
+            }
+          : {}),
+        ...(query.timeZone ? { timeZone: query.timeZone } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(query.detail ? { detail: query.detail } : {}),
+      });
+      return c.json(window, 200);
+    } catch (err) {
+      logger.error({ err, userId }, "GET /entities/window failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      ) as never; // typed routes can't take a union status; every status it can return is declared via trpcErrorResponses
+    }
+  });
+
   // ── GET /entities ───────────────────────────────────────────────────────
   // Canonical list/search endpoint. Must be registered before GET /entities/:id
   // so Hono's first-match router does not capture `/entities` as an id.
@@ -1022,6 +1239,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json({ error: parsedSort.error }, 400);
     }
     const orderBy = parsedSort?.orderBy;
+    const outside = refuseListOutsideGrant(c, {
+      profileSlug,
+      workspaceId: workspaceIdParam,
+    });
+    if (outside) return outside;
     const scope = query.scope;
     // Default TRUE: a workspace lens should include pod-wide globals (the caller's
     // own pod-personal entities with workspaceId IS NULL) so a CRM or agent view
@@ -1594,7 +1816,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     tags: ["Entities"],
     summary: "Fetch a single entity",
     description:
-      "Returns the entity row by ID. Verifies workspace access on shared pods.",
+      "Returns the entity row by ID, with the role facets it wears and their overlay values (`facets`). Verifies workspace access on shared pods.",
     request: {
       params: z.object({ id: uuidPathParam }),
       // No workspaceId: a single-entity fetch resolves visibility from the user
@@ -1608,8 +1830,9 @@ export function registerEntitiesRoutes(app: HubHono): void {
     responses: {
       ...trpcErrorResponses,
       200: {
-        description: "Canonical entity wire record",
-        content: { "application/json": { schema: WireEntitySchema } },
+        description:
+          "Canonical entity wire record, with its role facets (`facets`)",
+        content: { "application/json": { schema: WireEntityDetailSchema } },
       },
       403: {
         description: "Forbidden",
@@ -1670,7 +1893,20 @@ export function registerEntitiesRoutes(app: HubHono): void {
           return c.json({ error: "Access denied to entity's workspace" }, 403);
         }
       }
-      return c.json(entityToWire(result), 200);
+      // The roles it wears, with their values, under the same lens as the
+      // facets door (`resolveFacetVisibilityScope` + `facetVisibilityConditions`):
+      // one batched read, the projection list rows already use with
+      // `includeFacets` (finding fee32117: an agent could not read a lead's
+      // `leadStage` from its read of the lead).
+      const facets =
+        (
+          await loadFacetRowsBatch(
+            db,
+            [entityId],
+            await resolveFacetVisibilityScope(userId)
+          )
+        ).get(entityId) ?? [];
+      return c.json({ ...entityToWire(result), facets }, 200);
     } catch (err) {
       logger.error({ err, entityId }, "entities.get failed");
       return c.json(
@@ -2821,7 +3057,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     // to arbitrary mime must NOT open a stored-XSS vector (SVG/HTML served back
     // with the uploaded Content-Type). image/audio/video + a docs allowlist only.
     if (!isAllowedMimeType(mimeType)) {
-      return c.json({ error: `MIME type not allowed: ${mimeType}` }, 415);
+      return c.json({ error: mimeTypeNotAllowedMessage(mimeType) }, 415);
     }
 
     // Bind acting identity to the authenticated principal (service key may pass

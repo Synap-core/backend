@@ -99,8 +99,14 @@ import {
 } from "../../utils/event-backed-proposal.js";
 import {
   materializeCompositeGraph,
+  readPartialMaterialization,
   type MaterializeRelationFailure,
 } from "../../utils/materialize-composite.js";
+import {
+  memberRepairsOf,
+  partialApplyOf,
+  type ProposalPartialApply,
+} from "../proposals/member-fixes.js";
 import { makeExternalLinkIdempotency } from "../../utils/entity-link-idempotency.js";
 import {
   computeCaptureGraphIdempotencyKey,
@@ -133,8 +139,10 @@ import {
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
 import {
   buildMaterializedRecord,
+  materializedIdsOf,
   runMaterializationUnderReceipt,
   stampMaterialized,
+  type MaterializedIds,
 } from "../proposals/stamp-materialized.js";
 import { loadRelationTypeValidator } from "../../utils/relation-types.js";
 import {
@@ -536,7 +544,15 @@ export interface SubmitCaptureGraphResult {
    * its ref, kind and label. Pending steps carry `id: null` — ids exist only
    * once the plan applies. Omitted for a graph with no plan step.
    */
-  plan?: { steps: CapturePlanStepReceipt[] };
+  plan?: {
+    steps: CapturePlanStepReceipt[];
+    /**
+     * Applied plans only: each step's ref → the real id it produced (the
+     * map a proposal read gives once a pending plan applies). Absent while
+     * pending: refs never map to guessed ids.
+     */
+    materializedIds?: MaterializedIds;
+  };
   /** The session this proposal was filed in (its room is where it is discussed). */
   sessionId?: string | null;
   /**
@@ -622,6 +638,20 @@ export interface SubmitCaptureGraphResult {
    * can have failed. Omitted when nothing failed.
    */
   relationsFailed?: MaterializeRelationFailure[];
+  /**
+   * A capture that applied PART of itself (`writeReceipt.state: "partial"`,
+   * founder 3 Dec 2026): what landed (`filed` of `total`), each member that
+   * could not be filed with the fix to offer and why, and how many links
+   * wait on them. Omitted when the whole graph landed.
+   */
+  partial?: ProposalPartialApply & {
+    failed: Array<{
+      key: string;
+      title?: string;
+      errorClass: string;
+      reason: string;
+    }>;
+  };
   writeReceipt: {
     /**
      * `partial` is the Hub Protocol receipt word for exactly this shape (see
@@ -806,6 +836,42 @@ export async function buildCaptureGraphOperations(
 }
 
 /**
+ * The kinds a plan defines (`define_kind` steps), by the slug a record names
+ * them with: the step's slug, and the slug the kind door stores
+ * (`slugifyPropertyKey`, the one normalisation), each with the field slugs it
+ * declares required (`checkFieldSpec`, the door's own field check).
+ */
+async function planDefinedKinds(
+  operations: CompositeProposalOperation[]
+): Promise<Map<string, { required: string[] }>> {
+  const kinds = new Map<string, { required: string[] }>();
+  const defined = operations.filter(
+    (op): op is CompositeDefineKindOp => op.op === "define_kind"
+  );
+  if (defined.length === 0) return kinds;
+  const [{ slugifyPropertyKey }, { checkFieldSpec }] = await Promise.all([
+    import("@synap/database"),
+    import("../../routers/hub-protocol/define-profile.js"),
+  ]);
+  for (const op of defined) {
+    if (typeof op.slug !== "string" || !op.slug) continue;
+    const required = (Array.isArray(op.fields) ? op.fields : []).flatMap(
+      (spec) => {
+        const checked = checkFieldSpec(spec);
+        return "field" in checked &&
+          checked.field.required === true &&
+          checked.field.defaultValue === undefined
+          ? [checked.field.slug]
+          : [];
+      }
+    );
+    kinds.set(op.slug, { required });
+    kinds.set(slugifyPropertyKey(op.slug) || op.slug, { required });
+  }
+  return kinds;
+}
+
+/**
  * PREFLIGHT: never queue what can't materialize. Validates every NEW
  * `create_entity` op against its EFFECTIVE schema with the SAME
  * `validateProperties` path the materializer runs. The ONE implementation —
@@ -842,10 +908,32 @@ export async function preflightCaptureGraphOperations(
   const invalidEntities: CaptureGraphInvalidEntity[] = [];
   const unmodeledProperties: CaptureGraphUnmodeledEntity[] = [];
   const modeledFields: CaptureGraphModeledFields = {};
+  const planKinds = await planDefinedKinds(operations);
   for (const op of operations) {
     if (op.op !== "create_entity") continue;
     // Linking an existing entity materializes nothing new — no props to check.
     if (op.existingEntityId) continue;
+    // A record of a kind THIS plan defines (report 678f3b): the kind does not
+    // exist until the plan applies (its step runs before every record), so it
+    // resolves against the plan, never against the pod. Its required fields
+    // are the ones the plan declares; the kind door judges the rest.
+    const planKind = planKinds.get(op.profileSlug);
+    if (planKind) {
+      const props = op.properties ?? {};
+      const missing = planKind.required.filter(
+        (slug) => props[slug] === undefined || props[slug] === null
+      );
+      if (missing.length > 0)
+        invalidEntities.push({
+          label: op.title || op.ref || op.profileSlug,
+          profileSlug: op.profileSlug,
+          errors: missing.map(
+            (slug) =>
+              `"${slug}" is required by the kind "${op.profileSlug}" this plan defines`
+          ),
+        });
+      continue;
+    }
     // RESERVED KINDS (e.g. `project`) are refused HERE, with the floor's own
     // wording — not filed as a proposal that `entities.create` refuses at
     // approve. A project is a plan step, never an entity.
@@ -1800,16 +1888,53 @@ export async function submitCaptureGraph(
             ? { governanceProposalId: captureProposalId }
             : {}),
         };
-        const materialized = await materializeAgentGraphUnderReceipt(
-          compositeCtx,
-          {
+        let materialized: Awaited<
+          ReturnType<typeof materializeAgentGraphUnderReceipt>
+        >;
+        try {
+          materialized = await materializeAgentGraphUnderReceipt(compositeCtx, {
             receipt: captureReceipt,
             operations,
             agentUserId: input.agentUserId ?? null,
             source,
             idempotencyKey,
-          }
-        );
+          });
+        } catch (err) {
+          // PART of it landed (`applyWhatItCan`): the receipt already records
+          // what landed, each member that could not be filed and what waits
+          // (`runMaterializationUnderReceipt`). The caller is told exactly
+          // that, never the first member's error as if nothing landed.
+          const partialReply = captureReceipt?.id
+            ? await readCapturePartial(captureReceipt.id, err)
+            : null;
+          if (!partialReply) throw err;
+          const scope: StoredCaptureScope = storedScopeOfProposal(
+            captureReceipt!
+          );
+          return {
+            proposalId: captureReceipt!.id,
+            entityCount: graphEntities.length,
+            relationCount: partialReply.relationCount,
+            bindingCount: bindings.length,
+            reviewUrl: undefined,
+            summary,
+            applied: true,
+            sessionId: scope.sessionId,
+            scope,
+            ...(projectOutcome ? { project: projectOutcome } : {}),
+            ...placementReceipt,
+            partial: partialReply.partial,
+            writeReceipt: {
+              state: "partial",
+              proposalId: captureReceipt!.id,
+              effectiveWorkspaceId: scope.workspaceId,
+              ...(scope.projectId ? { projectId: scope.projectId } : {}),
+              ...(projectOutcome ? { project: projectOutcome } : {}),
+              source,
+              entityIds: partialReply.entityIds,
+            },
+          };
+        }
 
         // Complete the receipt inserted BEFORE materialization: fill in what
         // actually landed, so the row is traceable, shows in the Proposals app,
@@ -1849,6 +1974,14 @@ export async function submitCaptureGraph(
           }
         }
 
+        // Every step's ref → the id it got, read off the record the receipt
+        // row carries (the SAME map a proposal read gives once a pending plan
+        // applies): report 251a3e.
+        const appliedIds = isPlan
+          ? materializedIdsOf({
+              materialized: buildMaterializedRecord(materialized),
+            })
+          : undefined;
         return {
           proposalId: recordId,
           entityCount: graphEntities.length,
@@ -1898,6 +2031,7 @@ export async function submitCaptureGraph(
                       ),
                     ])
                   ),
+                  ...(appliedIds ? { materializedIds: appliedIds } : {}),
                 },
               }
             : {}),
@@ -2090,6 +2224,50 @@ export interface AgentGraphMaterializeCtx {
 }
 
 /**
+ * What a capture that applied part of itself answers its caller, read off its
+ * receipt as the failure path stamped it (`runMaterializationUnderReceipt`):
+ * the same reading the approve door answers a person with (`partialApplyOf`),
+ * plus each failed member's reason, the records that landed and the links.
+ * Null when the materializer's throw was not a partial apply (`err` carries
+ * no member failure), or the receipt records no failed member: the caller
+ * then re-throws, as before.
+ */
+export async function readCapturePartial(
+  proposalId: string,
+  err: unknown
+): Promise<{
+  partial: NonNullable<SubmitCaptureGraphResult["partial"]>;
+  entityIds: string[];
+  relationCount: number;
+} | null> {
+  if (!readPartialMaterialization(err)?.memberFailures?.length) return null;
+  const [row] = await db
+    .select({ data: proposals.data })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  const partial = row ? partialApplyOf(row.data) : null;
+  if (!row || !partial) return null;
+  const materialized = (row.data as { materialized?: Record<string, unknown> })
+    .materialized;
+  const ids = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  return {
+    partial: {
+      ...partial,
+      failed: memberRepairsOf(row.data).map((m) => ({
+        key: m.key,
+        ...(m.title ? { title: m.title } : {}),
+        errorClass: m.errorClass,
+        reason: m.reason,
+      })),
+    },
+    entityIds: ids(materialized?.entityIds),
+    relationCount: ids(materialized?.relationIds).length,
+  };
+}
+
+/**
  * Materialize an executing agent graph under its receipt, through the
  * composite callers this door wires (entities, relations, facets, plan steps,
  * Rule Loop config). Shared by the auto-apply above and the re-decide of an
@@ -2131,6 +2309,9 @@ export async function materializeAgentGraphUnderReceipt(
         ),
       {
         source,
+        // A capture applies what it can: a member that cannot be filed is
+        // recorded on the receipt, the rest lands (founder, 3 Dec 2026).
+        applyWhatItCan: true,
         // Homes are per-op via stampScopeAwareHomesOnOps (targetWorkspaceId
         // on workspace-scoped kinds only). Do NOT blanket workspaceScoped —
         // that re-pinned pod identity into the graph home (folder prison).

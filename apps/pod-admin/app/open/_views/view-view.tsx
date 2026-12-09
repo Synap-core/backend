@@ -5,7 +5,7 @@
  * view's own bound cell, else the installed bundle's default for its type,
  * picked by the one resolution in `RenderedObject`), the view itself runs in
  * the full-window reader (`OpenReader`, View template: fill): a slim bar with
- * its title, Share, "Open in app" and ⋯ (its facts and Advanced), and the
+ * its title, Copy link, "Open in app" and ⋯ (its facts and Advanced), and the
  * module frame filling the rest of the window. Otherwise this
  * page says which view it is and hands it to the app in ONE card; a pod
  * admin also reads there, in one line, that the renderers are not on this
@@ -21,6 +21,7 @@
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { shortDescription } from "../../_lib/object/object-summaries";
@@ -38,6 +39,7 @@ import {
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
 import { frameT } from "../../_lib/object/content/frame-copy";
+import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { readerLayout } from "../reader-model";
@@ -54,15 +56,10 @@ type ViewPayload = {
     workspaceId?: string | null;
     updatedAt?: Date | string | null;
     config?: unknown;
+    /** A canvas view's own document: its live room (`whiteboard-<id>`). */
+    documentId?: string | null;
   };
 };
-
-/** The view's `config.render` (its bound renderer, read by the resolution only). */
-function viewRender(config: unknown): unknown {
-  return config && typeof config === "object"
-    ? (config as { render?: unknown }).render
-    : undefined;
-}
 
 export function ViewView({
   id,
@@ -79,7 +76,9 @@ export function ViewView({
     kind: "view" as const,
     viewId: loaded?.id ?? id,
     viewType: loaded?.type?.trim() ?? "",
-    render: viewRender(loaded?.config),
+    // Its bound renderer, read by the resolution only (flat
+    // `config.rendererRef`, as the desktop writes it, else `config.render`).
+    render: viewBindingRender(loaded?.config),
   };
   // Whether a renderer draws it decides what sits around the drawing.
   const drawn = useDrawsCell(subject, loaded?.workspaceId ?? null);
@@ -142,9 +141,18 @@ export function ViewView({
         title,
         breadcrumb,
         summary: written ?? describeView(view, t),
-        ...(drawn
-          ? { secondaryActions: <OpenInAppLink type="view" id={id} /> }
-          : {}),
+        // The renderer drawing it, and the door to pick another (absent
+        // when nothing can draw it here).
+        secondaryActions: (
+          <>
+            <RendererSwitch
+              subject={subject}
+              workspaceId={view.workspaceId ?? null}
+              viewConfig={view.config}
+            />
+            {drawn && <OpenInAppLink type="view" id={id} />}
+          </>
+        ),
       }}
       facts={[
         ...(lens ? [{ label: "Layout", value: humanizeToken(lens) }] : []),
@@ -167,6 +175,10 @@ export function ViewView({
         title={title}
         fill
         fallback={({ notInstalled }) => identity(notInstalled)}
+        // A canvas's live room is its OWN document, read from the pod with
+        // the view: a cell that declares `document.room` joins it through
+        // the page, never by naming it.
+        roomDocumentId={canvas ? (view.documentId ?? null) : null}
       />
     </OpenObject>
   );

@@ -6,8 +6,11 @@
  * pod. The two callers differ only in two hooks:
  *   - `authorizeTarget`: a narrower caller (an app's grant) may refuse the
  *     resolved workspace/channel (403);
- *   - `appGrant`: set for an app, the per-turn IS token then carries the app's
- *     grant and a signing failure refuses the turn (never the stored key).
+ *   - `appTurn`: set for an app. It decides whether the app may start the
+ *     turn at all (`authorizeTarget`, the Synap AI gate). The turn's IS token
+ *     does NOT carry it: the AI reads under the person's Synap AI ceiling only
+ *     (`ceiling_required`), and a signing failure refuses the turn (never the
+ *     stored key).
  */
 
 import type { Context, Env } from "hono";
@@ -15,6 +18,7 @@ import { z } from "zod";
 import {
   db,
   agentOverridesForTurn,
+  persistAssistantReply,
   isDelegationHeaders,
   mintIsDelegationToken,
   IS_DELEGATION_HEADER,
@@ -34,16 +38,30 @@ import {
   hasUsefulAssistantForTurn,
   reopenChatTurn,
 } from "../../services/chat-turns/chat-turn-store.js";
-import { resolveChatTarget } from "../../utils/resolve-chat-target.js";
+import {
+  chatThreadTitle,
+  createChatThread,
+  resolveChatTarget,
+} from "../../utils/resolve-chat-target.js";
+import { createSseReplyCollector } from "./sse-reply-collector.js";
 import { ensurePersonalAgentUser } from "../../utils/personal-agent-user.js";
 import { synapAiGate } from "../synap-ai-ceiling.js";
 import { listEnabledModels } from "./enabled-models.js";
+import { resolveTurnPersonalityForDoor } from "../personalities/personalities.js";
 
 const logger = createLogger({ module: "external-chat" });
 
 export const streamBodySchema = z.object({
   query: z.string().min(1, "query is required"),
   channelId: z.string().uuid().optional(),
+  /**
+   * Start a NEW AI conversation with this id (a UUID the app mints), instead
+   * of the person's default thread: the pod makes it a thread in the turn's
+   * workspace on the first turn, and a later turn (or a retry) that sends the
+   * same id continues it. Never with `channelId`. The turn's first frame
+   * (`type: "turn"`) names the channel every turn ran in.
+   */
+  newChannelId: z.string().uuid().optional(),
   workspaceId: z.string().uuid().optional(),
   agentType: z.string().optional(),
   /** Client idempotency key (UUID). Also accepted via X-Request-Id header. */
@@ -53,6 +71,13 @@ export const streamBodySchema = z.object({
    * `GET /ai-providers/available` lists them). Pins the model for this turn only.
    */
   model: z.string().min(1).max(300).optional(),
+  /**
+   * The personality Synap AI wears on this turn, by slug (`GET
+   * /api/hub/personalities`). Unset: the channel's, else the space's, else
+   * none. A slug the person cannot wear is refused (400) before a turn is
+   * reserved.
+   */
+  personality: z.string().trim().min(1).max(100).optional(),
 });
 
 export interface ChatStreamTarget {
@@ -66,24 +91,29 @@ export interface ChatStreamOptions {
   /** Refuse a resolved target the caller's grant does not reach. */
   authorizeTarget?: (target: ChatStreamTarget) => boolean;
   /**
-   * The app's grant claim, when the caller is an app. The turn's IS token then
-   * carries it and cannot be built without it: a signing failure refuses the
-   * turn (503) instead of letting the IS use the stored full-access key.
-   * Unset (an API key): the person's own token, as the external door always did.
+   * The caller is an app (the Hub chat door, under the app's grant). The turn
+   * then needs the person's connected Synap AI, and its IS token reads under
+   * that AI's ceiling only (`ceilingRequired`, never the app's grant) and
+   * cannot be built without signing: a signing failure refuses the turn (503)
+   * instead of letting the IS use the stored full-access key. Unset (an API
+   * key): the person's own token, as the external door always did.
    */
-  appGrant?: Record<string, unknown> | null;
+  appTurn?: boolean;
 }
 
 /**
  * The delegation headers of one chat turn. Every turn acts as the person's ONE personal AI (decision 6b45c6c3), so
  * every token names it as the acting agent (`act.sub`): the hub accepts it as the persona of the turn's writes
  * (`resolveActorId`) and bounds the turn by the standing grant the person gave it (`resolveSynapAiCeiling`). An app's
- * turn (`appGrant`) also carries the app's claim, which narrows that further, and THROWS when the token cannot be
- * signed: the caller refuses the turn, the AI service never falls back to a stored key. A turn with no app grant keeps
- * the transition fallback of `isDelegationHeaders` (no token on a pod that cannot sign yet).
+ * turn (`appTurn`) carries NO app grant (founder, 2 Dec 2026, pod ask "chat-turn-grant-model": "the AI working should
+ * not have any logic with the app grant, and should be as separated from it as possible"): it is marked
+ * `ceilingRequired`, so the hub bounds it by the ceiling alone and refuses it when the person set none, and it THROWS
+ * when the token cannot be signed: the caller refuses the turn, the AI service never falls back to a stored key. A turn
+ * that is not an app's keeps the transition fallback of `isDelegationHeaders` (no token on a pod that cannot sign yet).
  */
 export async function chatTurnDelegation(opts: {
-  appGrant?: Record<string, unknown> | null;
+  /** The turn was started by an app (the Hub chat door, with the app's grant). */
+  appTurn: boolean;
   /** The person's personal AI (`ensurePersonalAgentUser`), resolved by the caller. */
   agentUserId: string;
   turn: {
@@ -93,13 +123,13 @@ export async function chatTurnDelegation(opts: {
     runId: string;
   };
 }): Promise<Record<string, string>> {
-  const { appGrant, agentUserId, turn } = opts;
-  return appGrant
+  const { appTurn, agentUserId, turn } = opts;
+  return appTurn
     ? {
         [IS_DELEGATION_HEADER]: mintIsDelegationToken({
           ...turn,
-          appGrant,
           agentUserId,
+          ceilingRequired: true,
         }),
       }
     : isDelegationHeaders({ ...turn, agentUserId });
@@ -109,7 +139,7 @@ export async function handleChatStream<E extends Env>(
   c: Context<E>,
   opts: ChatStreamOptions
 ): Promise<Response> {
-  const { userId, authorizeTarget, appGrant } = opts;
+  const { userId, authorizeTarget, appTurn = false } = opts;
 
   // Parse + validate request body
   let input: z.infer<typeof streamBodySchema>;
@@ -126,6 +156,12 @@ export async function handleChatStream<E extends Env>(
   } catch {
     return c.json({ error: "Request body must be valid JSON" }, 400);
   }
+  if (input.channelId && input.newChannelId) {
+    return c.json(
+      { error: "Send channelId (an existing chat) or newChannelId, not both" },
+      400
+    );
+  }
 
   // ── Steps 1-2: Resolve workspace + channel ──────────────────────────────
   // The ONE resolver, shared with `/api/chat/stream`: an explicit channelId
@@ -134,6 +170,7 @@ export async function handleChatStream<E extends Env>(
   const target = await resolveChatTarget(db, userId, {
     workspaceId: input.workspaceId,
     channelId: input.channelId,
+    newChannelId: input.newChannelId,
   });
   if (!target.ok) {
     return c.json({ error: target.error }, target.status);
@@ -150,7 +187,7 @@ export async function handleChatStream<E extends Env>(
 
   // An app's turn runs through the person's connected Synap AI (the grant they set once on its Your AI tab): not
   // connected (or paused) is refused BEFORE the turn starts, with the page where they connect it.
-  if (appGrant) {
+  if (appTurn) {
     const gate = await synapAiGate(
       userId,
       process.env.PUBLIC_URL || new URL(c.req.url).origin
@@ -162,8 +199,17 @@ export async function handleChatStream<E extends Env>(
   // BEFORE a turn is reserved, so a refusal leaves no turn row. The request's `agentOverrides` REPLACES what the IS would
   // read itself, so the person's other overrides ride along and only `modelOverride` is set; a failed read is never sent
   // as "no overrides" (`agentOverridesForTurn` → undefined): the turn is refused rather than run on a wrong config.
+  // With no `model`, the stored overrides ride as they are (model: person > space > pod default); a failed read is then
+  // omitted and the turn runs, as on every other turn path.
+  const agentType = input.agentType ?? "meta";
   let turnOverrides: Awaited<ReturnType<typeof agentOverridesForTurn>>;
-  if (input.model) {
+  if (!input.model) {
+    turnOverrides = await agentOverridesForTurn({
+      userId,
+      workspaceId: resolvedWorkspaceId,
+      agentType,
+    });
+  } else {
     let enabled: Awaited<ReturnType<typeof listEnabledModels>>;
     try {
       enabled = await listEnabledModels();
@@ -186,11 +232,51 @@ export async function handleChatStream<E extends Env>(
     turnOverrides = await agentOverridesForTurn({
       userId,
       workspaceId: resolvedWorkspaceId,
-      agentType: input.agentType ?? "meta",
+      agentType,
     });
     if (turnOverrides === undefined) {
       return c.json({ error: "Could not read this agent's settings" }, 503);
     }
+  }
+
+  // The personality the turn wears (pick › channel › space › none), read
+  // BEFORE a turn is reserved: a refused pick leaves no turn row.
+  const personality = await resolveTurnPersonalityForDoor(
+    {
+      userId,
+      pick: input.personality,
+      channelId: resolvedChannelId,
+      workspaceId: resolvedWorkspaceId,
+    },
+    (err) =>
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Failed to read the turn's personality"
+      )
+  );
+  if (!personality.ok) {
+    return c.json({ error: personality.error }, personality.status);
+  }
+
+  // A new conversation is made only now, once every refusal above is past:
+  // a refused turn never leaves an empty chat behind.
+  if (target.create) {
+    let made: boolean;
+    try {
+      made = await createChatThread(db, {
+        id: resolvedChannelId,
+        userId,
+        workspaceId: resolvedWorkspaceId,
+        title: chatThreadTitle(input.query),
+      });
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Failed to start the chat thread"
+      );
+      return c.json({ error: "Failed to start chat turn" }, 500);
+    }
+    if (!made) return c.json({ error: "Channel not found" }, 404);
   }
 
   // ── Step 3: Reserve durable chat_turn ────────────────────────────────────
@@ -244,6 +330,7 @@ export async function handleChatStream<E extends Env>(
                   type: "turn",
                   turnId: durableTurn!.id,
                   requestId: durableTurn!.requestId,
+                  channelId: resolvedChannelId,
                   status: "running",
                   reused: true,
                   error: "turn_in_progress",
@@ -276,6 +363,7 @@ export async function handleChatStream<E extends Env>(
         type: "turn",
         turnId: durableTurn.id,
         requestId: durableTurn.requestId,
+        channelId: resolvedChannelId,
         status: durableTurn.status,
         reused: true,
       })}\n\n`;
@@ -383,7 +471,7 @@ export async function handleChatStream<E extends Env>(
     userId,
     agentUserId: actingAgentUserId,
     workspaceId: resolvedWorkspaceId,
-    agentType: input.agentType ?? "meta",
+    agentType,
     ...getPodCallback(),
     stream: true,
     ...(input.model
@@ -398,6 +486,11 @@ export async function handleChatStream<E extends Env>(
             modelOverride: input.model,
           },
         }
+      : turnOverrides !== undefined
+        ? { agentOverrides: turnOverrides }
+        : {}),
+    ...(personality.personality
+      ? { personality: personality.personality }
       : {}),
   };
 
@@ -414,7 +507,7 @@ export async function handleChatStream<E extends Env>(
       runId: durableTurn.id,
     };
     delegationHeaders = await chatTurnDelegation({
-      appGrant,
+      appTurn,
       agentUserId: actingAgentUserId,
       turn,
     });
@@ -507,16 +600,46 @@ export async function handleChatStream<E extends Env>(
     );
   }
 
+  // The first frame names the turn and the channel it runs in (a new
+  // conversation's, or the default thread the pod picked).
   const leadingSseFrame = `data: ${JSON.stringify({
     type: "turn",
     turnId: durableTurn.id,
     requestId: durableTurn.requestId,
+    channelId: resolvedChannelId,
   })}\n\n`;
 
+  // The answer is the pod's to keep: the AI service streams it and keeps
+  // nothing, so it is read as it passes and written in the channel when the
+  // stream ends, as the reply to the person's message (whose turn reserved its
+  // id). The turn runs to its end when the app goes away (a closed page): the
+  // person finds the answer when they come back.
+  const turn = durableTurn;
+  const reply = createSseReplyCollector();
   const body = wrapUpstreamStreamWithTurnLifecycle({
     upstream: isResponse.body,
-    turnId: durableTurn.id,
+    turnId: turn.id,
     leadingSseFrame,
+    keepRunningWhenClientGoes: true,
+    onChunk: reply.feed,
+    beforeFinish: async () => {
+      const { text, completed } = reply.result();
+      if (!text.trim()) return;
+      await persistAssistantReply({
+        assistantId: turn.assistantMessageId,
+        channelId: resolvedChannelId,
+        userMessageId: turn.userMessageId,
+        triggerContent: input.query,
+        content: text,
+        userId,
+        metadata: {
+          source: "external_chat",
+          turnId: turn.id,
+          agentType,
+          ...(completed ? {} : { incomplete: true }),
+        },
+      });
+    },
   });
 
   return c.newResponse(body, 200, {

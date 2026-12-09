@@ -19,6 +19,7 @@ import {
   couldDrawHere,
   objectRendererState,
   readRenderersStatus,
+  readsBindings,
   resolveForPodAdmin,
   type RenderersStatus,
 } from "./use-object-renderer";
@@ -217,7 +218,7 @@ describe("objectRendererState — the reads, end to end", () => {
     ).toMatchObject({ state: "resolved", resolution: { kind: "none" } });
   });
 
-  it("couldDrawHere: any frame cell for a record; a declaring or default cell for a view", () => {
+  it("couldDrawHere: any installed cell for a record; a declaring or default frame cell for a view", () => {
     const status = readRenderersStatus(WIRE)!;
     expect(couldDrawHere(status, card)).toBe(true);
     expect(couldDrawHere(status, board)).toBe(true);
@@ -231,7 +232,42 @@ describe("objectRendererState — the reads, end to end", () => {
         { key: "x", runtime: "direct", contentKind: null, viewTypes: [] },
       ],
     })!;
-    expect(couldDrawHere(directOnly, card)).toBe(false);
+    // An HTML card (stored `iframe`, listed `direct`) runs in the page
+    // frame with no bundle: a record may be drawn by it (founder dogfood,
+    // 7 Dec 2026); a view is bound only to a frame cell.
+    expect(couldDrawHere(directOnly, card)).toBe(true);
+    expect(couldDrawHere(directOnly, board)).toBe(false);
+  });
+
+  it("readsBindings: a record's page is always read (its look may be an attached page); its card only when a cell could draw it", () => {
+    const none = readRenderersStatus({
+      bundle: null,
+      defaults: {},
+      installed: [],
+    })!;
+    const page: RendererSubject = { ...card, slot: "entity-detail" };
+    expect(readsBindings(none, page)).toBe(true);
+    expect(readsBindings(none, card)).toBe(false);
+    expect(readsBindings(none, board)).toBe(false);
+    expect(readsBindings(readRenderersStatus(WIRE)!, card)).toBe(true);
+    // End to end: no bundle, the record's own look is a page → it opens on it.
+    const state = objectRendererState({
+      subject: page,
+      status: ok({ bundle: null, defaults: {}, installed: [] }),
+      effective: ok({
+        attached: {
+          "entity-detail": {
+            surface: { type: "document", id: VIEW },
+            body: "html",
+          },
+          "entity-card": null,
+        },
+      }),
+    });
+    expect(state).toMatchObject({
+      state: "resolved",
+      resolution: { kind: "surface", surface: { id: VIEW }, body: "html" },
+    });
   });
 
   it("a failed bindings read still resolves, and says it read only part", () => {
@@ -276,6 +312,87 @@ describe("objectRendererState — the reads, end to end", () => {
         kind: "cell",
         ref: { cellKey: "cell:acme:deal-card" },
         via: "binding",
+      },
+    });
+  });
+});
+
+describe("a document: the bundle's document cell, for text only", () => {
+  const DOC_CELL = "cell:synap-renderers:document";
+  const withDocument = readRenderersStatus({
+    ...WIRE,
+    defaults: { ...WIRE.defaults, document: "document" },
+    installed: [
+      ...WIRE.installed,
+      {
+        key: DOC_CELL,
+        runtime: "frame",
+        contentKind: "document",
+        viewTypes: [],
+      },
+    ],
+  })!;
+  const docOf = (documentType: string): RendererSubject => ({
+    kind: "document",
+    documentId: ENTITY,
+    documentType,
+  });
+
+  it("reads the bundle's `defaults.document`", () => {
+    expect(withDocument.defaults.document).toBe("document");
+  });
+
+  it("a markdown or text document → the document cell", () => {
+    for (const type of ["markdown", "text"]) {
+      expect(bundleFallback(withDocument, docOf(type))).toEqual({
+        kind: "cell",
+        cellKey: DOC_CELL,
+        props: {},
+      });
+      expect(couldDrawHere(withDocument, docOf(type))).toBe(true);
+    }
+  });
+
+  it("an html page, a pdf or a Word file keeps its own reader", () => {
+    for (const type of ["html", "pdf", "docx"]) {
+      expect(bundleFallback(withDocument, docOf(type))).toBeNull();
+      expect(couldDrawHere(withDocument, docOf(type))).toBe(false);
+    }
+  });
+
+  it("a bundle without the document cell (an older one) draws nothing", () => {
+    const older = readRenderersStatus(WIRE)!;
+    expect(couldDrawHere(older, docOf("markdown"))).toBe(false);
+    expect(
+      objectRendererState({ subject: docOf("markdown"), status: ok(WIRE) })
+    ).toMatchObject({
+      state: "resolved",
+      resolution: { kind: "none", readFailed: false },
+    });
+  });
+
+  it("resolves through the one resolution to the host fallback", () => {
+    const wire = {
+      ...WIRE,
+      defaults: { ...WIRE.defaults, document: "document" },
+      installed: [
+        ...WIRE.installed,
+        {
+          key: DOC_CELL,
+          runtime: "frame",
+          contentKind: "document",
+          viewTypes: [],
+        },
+      ],
+    };
+    expect(
+      objectRendererState({ subject: docOf("markdown"), status: ok(wire) })
+    ).toMatchObject({
+      state: "resolved",
+      resolution: {
+        kind: "cell",
+        ref: { kind: "cell", cellKey: DOC_CELL, props: {} },
+        via: "host-fallback",
       },
     });
   });

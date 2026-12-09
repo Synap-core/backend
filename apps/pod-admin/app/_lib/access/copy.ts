@@ -41,6 +41,8 @@ export const en = {
 
   // AccessPanel.
   "access.panel.title": "What it can do",
+  // A product name, the same in every language.
+  "access.synapAi.name": "Synap AI",
   "access.panel.change": "Change",
   "access.panel.where.everywhere": "in every space",
   "access.panel.where.spaces": "in {spaces}",
@@ -186,6 +188,7 @@ export const fr: Catalog<typeof en> = {
   "access.state.unread": "Lecture impossible",
 
   "access.panel.title": "Ce qu’il peut faire",
+  "access.synapAi.name": "Synap AI",
   "access.panel.change": "Modifier",
   "access.panel.where.everywhere": "dans tous les espaces",
   "access.panel.where.spaces": "dans {spaces}",

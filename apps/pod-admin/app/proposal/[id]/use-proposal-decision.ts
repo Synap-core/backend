@@ -32,6 +32,11 @@ export interface ApproveChoice {
    * without review (`proposals.approve` `allowWithoutReview`).
    */
   allowWithoutReview?: boolean;
+  /**
+   * A move of several steps: approve only up to this one ("Stop at Fixed",
+   * `proposals.approve` `stopAt`). Absent: every step.
+   */
+  stopAt?: string;
 }
 
 /**
@@ -68,6 +73,7 @@ export function approveInput(
       ? { identityResolutionForTwins: choice.identityResolutionForTwins }
       : {}),
     ...(choice.allowWithoutReview ? { allowWithoutReview: true } : {}),
+    ...(choice.stopAt ? { stopAt: choice.stopAt } : {}),
   };
 }
 
@@ -78,8 +84,16 @@ export function useProposalDecision(
     onRejected,
     expectedRevision,
     revertable,
+    quietApplied = false,
   }: {
     onRejected?: () => void;
+    /**
+     * The host says the decision itself (an object's own page draws
+     * "Approved by you · Undo" where the bar was): an answer that simply
+     * applied gets no toast. Partial, background and failed answers keep
+     * theirs: the host's line does not say them.
+     */
+    quietApplied?: boolean;
     /** `renderedRevision` of the proposal this page drew. */
     expectedRevision?: number;
     /** The request's own `revertable`: whether Undo can take an approve back. */
@@ -100,10 +114,12 @@ export function useProposalDecision(
       if ((result as { queued?: boolean }).queued) {
         showApprovalProgressToast(proposalId);
       } else {
-        showDecisionReceipt(
-          decisionReceipt(readApproveAnswer(result), { revertable }),
-          { proposalId, verb: "approve" }
-        );
+        const outcome = readApproveAnswer(result);
+        if (!(quietApplied && outcome.state === "applied"))
+          showDecisionReceipt(decisionReceipt(outcome, { revertable }), {
+            proposalId,
+            verb: "approve",
+          });
       }
       onDecided();
     },
@@ -113,10 +129,12 @@ export function useProposalDecision(
 
   const rejectMutation = trpc.proposals.reject.useMutation({
     onSuccess: (result) => {
-      showDecisionReceipt(decisionReceipt(readRejectAnswer(result)), {
-        proposalId,
-        verb: "reject",
-      });
+      const outcome = readRejectAnswer(result);
+      if (!(quietApplied && outcome.state === "applied"))
+        showDecisionReceipt(decisionReceipt(outcome), {
+          proposalId,
+          verb: "reject",
+        });
       onRejected?.();
       onDecided();
     },

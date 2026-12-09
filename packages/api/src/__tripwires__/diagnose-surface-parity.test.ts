@@ -187,3 +187,36 @@ describe("the DISPLAY counts what the ENFORCER counts", () => {
     ).toBe(true);
   });
 });
+
+describe("the two diagnose doors share ONE fence (services/diagnose/fenced-modes.ts)", () => {
+  /*
+   * Hub `POST /diagnose` and MCP `synap_diagnose` must reach the diagnose
+   * service only through `diagnoseRouter`, which narrows a fenced key per mode.
+   * A door that called a reader directly (`diagnoseGlobal`, `listRuns`...)
+   * would answer a fenced key by the person's floor. Source scan: it proves
+   * the call sites, not what `diagnoseRouter` does (the PGlite tests).
+   */
+  it("both doors import only diagnoseRouter of the diagnose service", () => {
+    const rest = stripComments(
+      readFileSync(
+        join(HERE, "../routers/hub-protocol/rest/diagnose.ts"),
+        "utf8"
+      ),
+      "ts"
+    );
+    const mcp = stripComments(
+      readFileSync(join(HERE, "../routers/mcp/handlers/read.ts"), "utf8"),
+      "ts"
+    );
+    const importsOf = (src: string) =>
+      [...src.matchAll(/services\/diagnose\/([\w./-]+)/g)].map((m) => m[1]);
+    expect(importsOf(rest)).toEqual(["index.js"]);
+    expect(importsOf(mcp)).toEqual(["index.js"]);
+    expect(rest).toMatch(
+      /import \{ diagnoseRouter \} from "[^"]*services\/diagnose\/index\.js"/
+    );
+    expect(mcp).toMatch(
+      /const \{ diagnoseRouter \} =\s*await import\("[^"]*services\/diagnose\/index\.js"\)/
+    );
+  });
+});

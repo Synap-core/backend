@@ -22,6 +22,10 @@
  *     than asked is refused in every mode;
  *   - VERSION: the CP row's `package.version` is what is checked and stored,
  *     never `_meta.version`;
+ *   - the OUTCOME REPORT (plan fcd104ef §4.E): once the CP delivered a
+ *     version, the attempt is reported (installed, or install_failed with
+ *     its machine reason) with the install's timings; a refused fetch is
+ *     not; the report is never awaited and never fails the install;
  *   - the METADATA read (`?meta=1`, lane I1 contract, plan ad703ccd §3b.1):
  *     the newest row or one version's, parsed; the same refusals; a malformed
  *     answer throws (an unread version is never "no update").
@@ -33,6 +37,7 @@ const h = vi.hoisted(() => ({
   base: "https://cp.test" as string | null,
   auth: null as null | Record<string, unknown>,
   authCalls: 0,
+  hashPasses: 0,
   signature: null as Record<string, unknown> | null,
   digests: new Map<string, { version: string; contentHash: string }>(),
   install: vi.fn(async (_def: unknown, opts: { version: string }) => ({
@@ -41,6 +46,10 @@ const h = vi.hoisted(() => ({
     setSha256: "x",
     cells: [],
   })),
+  report: vi.fn(async (_report: Record<string, unknown>) => "sent"),
+  installedVersion: vi.fn(
+    async (_slug: string): Promise<string | null> => "h-000000000001"
+  ),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -63,11 +72,35 @@ vi.mock("@synap/database", async (importOriginal) => ({
       : null;
   },
 }));
+// Counts every digest pass: `officialContentHash` canonicalises exactly once
+// per hash, and the canonical form is imported across modules (a spy on
+// `officialContentHash` itself would miss the call inside the index check).
+vi.mock("@synap-core/types/marketplace-source", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@synap-core/types/marketplace-source")
+    >();
+  return {
+    ...actual,
+    canonicalDefinitionJson: (
+      ...args: Parameters<typeof actual.canonicalDefinitionJson>
+    ) => {
+      h.hashPasses += 1;
+      return actual.canonicalDefinitionJson(...args);
+    },
+  };
+});
 vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => h.base,
 }));
 vi.mock("./install-renderer-bundle.js", () => ({
   installRendererBundle: h.install,
+  readInstalledRendererBundleVersion: h.installedVersion,
+}));
+// The report's own transport is covered in renderer-bundle-outcome.test.ts.
+vi.mock("./renderer-bundle-outcome.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  reportRendererBundleOutcome: h.report,
 }));
 // The update row is the install doors' bookkeeping (its own pglite tests).
 vi.mock("./renderer-bundle-update-state.js", () => ({
@@ -82,6 +115,7 @@ import {
   RENDERER_BUNDLE_NO_CONTROL_PLANE,
   RENDERER_BUNDLE_PLAN_REQUIRED,
   RENDERER_BUNDLE_POD_NOT_ENROLLED,
+  RENDERER_BUNDLE_VERSION_GONE,
   RENDERER_BUNDLE_POD_NOT_LIVE,
 } from "./official-renderer-bundle.js";
 
@@ -188,6 +222,9 @@ beforeEach(() => {
     ],
   ]);
   h.install.mockClear();
+  h.report.mockClear();
+  h.report.mockImplementation(async () => "sent");
+  h.hashPasses = 0;
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -281,6 +318,17 @@ describe("installOfficialRendererBundle: delivery", () => {
     expect((await refusal(install())).code).toBe("NOT_FOUND");
   });
 
+  it("an exact version the control plane no longer holds says a newer one replaced it", async () => {
+    answer(404, { error: "Renderer bundle not found" });
+    const err = (await install("h-gone").catch((e: unknown) => e)) as Error;
+    expect(await refusal(Promise.reject(err))).toEqual({
+      code: "NOT_FOUND",
+      reason: RENDERER_BUNDLE_VERSION_GONE,
+    });
+    expect(err.message).toContain("a newer version replaced it");
+    expect(err.message).toContain("h-gone");
+  });
+
   it("a row with no version is not installed", async () => {
     answer(200, { package: { definition: DEFINITION } });
     expect((await refusal(install())).code).toBe("INTERNAL_SERVER_ERROR");
@@ -300,6 +348,8 @@ describe("installOfficialRendererBundle: delivery", () => {
       userId: "user-1",
       source: "synap",
       version: VERSION,
+      contentHash: HASH,
+      timer: expect.objectContaining({ time: expect.any(Function) }),
     });
 
     served();
@@ -317,6 +367,24 @@ describe("installOfficialRendererBundle: authenticity (the signed index)", () =>
     const out = await install();
     expect(out.version).toBe(VERSION);
     expect(h.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforce: the definition is hashed ONCE, and the install gets that hash", async () => {
+    signed(true);
+    served();
+    h.hashPasses = 0;
+    await install();
+    expect(h.hashPasses).toBe(1);
+    expect(h.install.mock.calls[0]?.[1]).toMatchObject({ contentHash: HASH });
+  });
+
+  it("no trust anchor: still hashed once, for the install", async () => {
+    h.digests.clear();
+    served();
+    h.hashPasses = 0;
+    await install();
+    expect(h.hashPasses).toBe(1);
+    expect(h.install.mock.calls[0]?.[1]).toMatchObject({ contentHash: HASH });
   });
 
   it("enforce: a definition changed after signing is refused", async () => {
@@ -472,5 +540,88 @@ describe("fetchOfficialRendererBundleMeta (?meta=1)", () => {
     }
     // The definition is never asked for by a metadata read.
     expect(h.install).not.toHaveBeenCalled();
+  });
+});
+
+describe("installOfficialRendererBundle: the outcome report (plan fcd104ef §4.E)", () => {
+  it("a landed install reports installed, with the version, the set and the install's timings", async () => {
+    served();
+    await installOfficialRendererBundle({
+      slug: "synap-renderers",
+      version: VERSION,
+      userId: "user-1",
+      appliedBy: "automatic",
+    });
+    expect(h.report).toHaveBeenCalledTimes(1);
+    const report = h.report.mock.calls[0]![0] as {
+      summary: { phasesMs: Record<string, number>; totalMs: number };
+    };
+    expect(report).toMatchObject({
+      slug: "synap-renderers",
+      version: VERSION,
+      phase: "installed",
+      appliedBy: "automatic",
+      setSha256: "x",
+      summary: { outcome: "installed" },
+    });
+    expect(Object.keys(report.summary.phasesMs)).toEqual(
+      expect.arrayContaining(["fetch", "parse", "admit"])
+    );
+    expect(report.summary.totalMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("a delivered version that fails to install reports install_failed with its machine reason, its own sentence and the version it kept", async () => {
+    signed(true);
+    served(TAMPERED);
+    const failure = (await install().catch((e: unknown) => e)) as {
+      message: string;
+      cause?: { code?: string };
+    };
+    expect(failure.cause?.code).toBe("MARKET_OFFICIAL_UNVERIFIED");
+    // Sent after the install gave up (the installed version is read first).
+    await vi.waitFor(() => expect(h.report).toHaveBeenCalledTimes(1));
+    expect(h.installedVersion).toHaveBeenCalledWith("synap-renderers");
+    const report = h.report.mock.calls[0]![0] as { message?: string };
+    expect(report).toMatchObject({
+      slug: "synap-renderers",
+      version: VERSION,
+      phase: "install_failed",
+      reasonCode: "MARKET_OFFICIAL_UNVERIFIED",
+      appliedBy: "person",
+      fromVersion: "h-000000000001",
+      summary: { outcome: "failed" },
+    });
+    // The pod's own sentence: the TRPCError the install threw.
+    expect(report.message).toBeTruthy();
+    expect(report.message).toBe(failure.message);
+  });
+
+  it("a failed install whose installed version cannot be read is still reported, without it", async () => {
+    h.installedVersion.mockRejectedValueOnce(new Error("db down"));
+    signed(true);
+    served(TAMPERED);
+    await refusal(install());
+    await vi.waitFor(() => expect(h.report).toHaveBeenCalledTimes(1));
+    const report = h.report.mock.calls[0]![0] as Record<string, unknown>;
+    expect(report.phase).toBe("install_failed");
+    expect(report.fromVersion).toBeUndefined();
+  });
+
+  it("a refused or failed fetch is not reported: the control plane already knows", async () => {
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_PLAN_REQUIRED" });
+    await install().catch(() => undefined);
+    fetchMock.mockRejectedValueOnce(new Error("socket hang up"));
+    await install().catch(() => undefined);
+    expect(h.report).not.toHaveBeenCalled();
+  });
+
+  it("the report is not awaited: a report that never settles or fails does not hold or fail the install", async () => {
+    h.report.mockImplementation(() => new Promise(() => undefined));
+    served();
+    expect((await install()).version).toBe(VERSION);
+    h.report.mockImplementation(async () => "failed");
+    served();
+    expect((await install()).version).toBe(VERSION);
+    expect(h.report).toHaveBeenCalledTimes(2);
   });
 });

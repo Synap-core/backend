@@ -42,9 +42,37 @@ _synap_lock_busy() { # <operation> <owner text> [mkdir lock dir] [flock file]
             return 0
         fi
     fi
+    # A live holder blocked writing to a terminal that stopped reading never
+    # finishes; "wait for it" would be wrong (finding 454a7fc9: 5 h 30 on 30 Nov).
+    _slb_stuck=""
+    for _slb_p in $_slb_pid $( [ -n "${4:-}" ] && _synap_lock_holders "$4" | cut -d' ' -f1 ); do
+        _slb_tty="$(_synap_pid_tty_stall "$_slb_p")" && { _slb_stuck="$_slb_p"; break; }
+    done
+    if [ -n "$_slb_stuck" ]; then
+        echo "❌ The update lock is held by a pod operation that is stuck writing to its terminal." >&2
+        echo "   Holder: ${2:-unknown}" >&2
+        echo "   pid ${_slb_stuck} is blocked writing to ${_slb_tty}, a terminal that stopped reading (an SSH session whose computer went to sleep, or output paused with Ctrl-S). It will not finish on its own." >&2
+        echo "   Resume that terminal (wake it, or press Ctrl-Q in it); if it is gone, stop the operation, then re-run '${1}':  kill ${_slb_stuck}" >&2
+        return 0
+    fi
     echo "❌ Another Synap pod operation is already running against this deploy dir." >&2
     echo "   Holder: ${2:-unknown}" >&2
-    echo "   Refusing to start '${1}' concurrently — wait for it to finish, then re-run." >&2
+    # The holder is an update that says what it is doing: name the phase and the
+    # ways out, instead of only "wait" (3 Dec 2026).
+    _slb_sd="$(dirname "${4:-${3:-}}")"
+    if [ -n "${4:-}${3:-}" ] && _synap_update_run_read "$_slb_sd" && [ "$_sur_pid" = "$_slb_pid" ]; then
+        echo "   It is ${_sur_mode:-an} update, in its '${_sur_phase}' phase since ${_sur_phase_since:-?} (started ${_sur_since:-?})." >&2
+        echo "   Refusing to start '${1}' concurrently." >&2
+        if [ "$_sur_safe" = 1 ]; then
+            echo "   Stop it (nothing has been changed on the pod yet):  synap update --cancel" >&2
+            echo "   Or replace it with what you meant to run:           synap update <your options> --replace" >&2
+        else
+            echo "   It is applying the release, so it cannot be stopped safely: it rolls back by itself if it fails." >&2
+        fi
+        echo "   Watch it:  synap update --follow${_sur_log:+   (log: ${_sur_log})}" >&2
+    else
+        echo "   Refusing to start '${1}' concurrently — wait for it to finish, then re-run." >&2
+    fi
     [ -n "${3:-}" ] && echo "   If no synap / eve process is running, remove ${3} and re-run." >&2
     return 0
 }
@@ -58,6 +86,55 @@ _synap_pid_alive() {
     fi
     [ -d /proc/self ] && return 1
     kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1
+}
+
+# The run of the ONE update engine, so a person who meets its lock can tell what
+# holds it and whether it may be stopped (3 Dec 2026: `synap update help` hit a
+# from-source build's lock and nothing said how to stop it). The engine writes
+# <state>/update-run (key=value, `synap` _ue_phase) at every phase and removes it
+# when it records an outcome. Sets _sur_pid _sur_mode _sur_phase _sur_safe
+# _sur_since _sur_phase_since _sur_log. 0 = a live run; 1 = none (a file whose
+# pid is gone is stale, never a run). safe=1 means nothing has been changed on the
+# pod yet: stopping the run changes nothing. Once the release is being applied it
+# is 0, and the engine rolls back by itself on a failure.
+_synap_update_run_read() { # <state dir>
+    _sur_f="$1/update-run"
+    _sur_pid=""; _sur_mode=""; _sur_phase=""; _sur_safe=0; _sur_since=""; _sur_phase_since=""; _sur_log=""
+    [ -r "$_sur_f" ] || return 1
+    while IFS='=' read -r _sur_k _sur_v; do
+        case "$_sur_k" in
+            pid) _sur_pid="$_sur_v" ;;
+            mode) _sur_mode="$_sur_v" ;;
+            phase) _sur_phase="$_sur_v" ;;
+            safe) _sur_safe="$_sur_v" ;;
+            since) _sur_since="$_sur_v" ;;
+            phase_since) _sur_phase_since="$_sur_v" ;;
+            log) _sur_log="$_sur_v" ;;
+        esac
+    done < "$_sur_f"
+    case "$_sur_pid" in ""|*[!0-9]*) return 1 ;; esac
+    _synap_pid_alive "$_sur_pid" || return 1
+    # A recycled pid is not the engine: where /proc says, it must be a synap process.
+    if [ -r "/proc/$_sur_pid/cmdline" ] && ! tr '\0' ' ' < "/proc/$_sur_pid/cmdline" 2>/dev/null | grep -q synap; then
+        return 1
+    fi
+    return 0
+}
+
+# The terminal <pid> is blocked writing to, or non-zero. Linux only:
+# /proc/<pid>/syscall names the call a sleeping process is in ("running" when
+# it runs). A write to a healthy terminal blocks for a moment too, so it must
+# still be blocked in the same write a second later.
+_synap_pid_tty_stall() {
+    case "$(uname -m 2>/dev/null)" in x86_64|amd64) _sts_nr=1 ;; aarch64|arm64) _sts_nr=64 ;; *) return 1 ;; esac
+    _sts_a="$(cat "/proc/$1/syscall" 2>/dev/null)" || return 1
+    case "$_sts_a" in "$_sts_nr "*) ;; *) return 1 ;; esac
+    sleep 1
+    [ "$(cat "/proc/$1/syscall" 2>/dev/null)" = "$_sts_a" ] || return 1
+    _sts_fd="$(printf '%s' "$_sts_a" | cut -d' ' -f2)"
+    _sts_fd=$(( $_sts_fd ))
+    _sts_tty="$(readlink "/proc/$1/fd/$_sts_fd" 2>/dev/null)" || return 1
+    case "$_sts_tty" in /dev/pts/*|/dev/tty*|/dev/console) printf '%s\n' "$_sts_tty" ;; *) return 1 ;; esac
 }
 
 # The processes that hold <file> open (Linux /proc), one "pid command" line

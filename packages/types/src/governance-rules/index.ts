@@ -168,6 +168,16 @@ const podSwitchWordsEn = {
     "A project an agent proposes with fewer records than this always comes to you.",
   "evidenceMin.unit": "Records",
   "evidenceMin.value": "{n, plural, one {# record} other {# records}}",
+  "readTrust.label": "Read-only recipes that run without asking",
+  "readTrust.line":
+    "When an agent runs a recipe on your computer that only reads, these run at once. Every other recipe asks you first.",
+  "readTrust.official.label": "Official Synap recipes only",
+  "readTrust.official.line":
+    "Recipes from Synap’s catalog, exactly as Synap published them.",
+  "readTrust.official_and_mine.label":
+    "Official, and recipes from my sources and my own",
+  "readTrust.official_and_mine.line":
+    "Also a recipe from a source you added or one of your own, as you approved it on your computer. A recipe an agent wrote that you never approved still asks.",
 } as const;
 
 const podSwitchWordsFr: Catalog<typeof podSwitchWordsEn> = {
@@ -197,6 +207,16 @@ const podSwitchWordsFr: Catalog<typeof podSwitchWordsEn> = {
     "Un projet proposé par une IA avec moins d’éléments vous est toujours soumis.",
   "evidenceMin.unit": "Éléments",
   "evidenceMin.value": "{n, plural, one {# élément} other {# éléments}}",
+  "readTrust.label": "Recettes en lecture seule qui s’exécutent sans demander",
+  "readTrust.line":
+    "Quand une IA lance sur votre ordinateur une recette qui ne fait que lire, celles-ci s’exécutent aussitôt. Toute autre recette vous demande d’abord.",
+  "readTrust.official.label": "Recettes officielles Synap uniquement",
+  "readTrust.official.line":
+    "Les recettes du catalogue Synap, exactement telles que Synap les a publiées.",
+  "readTrust.official_and_mine.label":
+    "Officielles, et celles de mes sources et les miennes",
+  "readTrust.official_and_mine.line":
+    "Aussi une recette d’une source que vous avez ajoutée ou l’une des vôtres, telle que vous l’avez approuvée sur votre ordinateur. Une recette écrite par une IA que vous n’avez jamais approuvée demande toujours.",
 };
 
 export const POD_SWITCH_WORDS: Catalogs<typeof podSwitchWordsEn> = {
@@ -262,16 +282,58 @@ export function podSettingWords(
   };
 }
 
+/** Each choice setting's slot, by its `config_settings` key. */
+const CHOICE_SLOT: Readonly<Record<string, "readTrust">> = {
+  "governance.read_recipe_trust": "readTrust",
+};
+
+/** The options of the choice settings that have words, per slot. */
+const CHOICE_OPTIONS = {
+  readTrust: ["official", "official_and_mine"],
+} as const satisfies Record<string, readonly string[]>;
+
 /**
- * The switches in English with the pod's default window, for the surfaces
- * that do not read the locale or the hours yet. New code reads
- * {@link podSwitchWords}.
+ * A governance CHOICE setting in words (`governanceRules.podFloorDefaults`
+ * `choices`, by key): its label, its line, and each option's label and line.
+ * A key or an option with no words reads as its humanized token, never raw.
  */
-export const POD_DEFAULT_WORDS: Readonly<
-  Record<RootSwitchPattern, { label: string; line: string }>
-> = Object.fromEntries(
-  ROOT_SWITCH_PATTERNS.map((p) => [p, podSwitchWords(p, { ownWorkHours: 24 })])
-) as Record<RootSwitchPattern, { label: string; line: string }>;
+export function podChoiceWords(
+  key: string,
+  locale: Locale = "en"
+): {
+  label: string;
+  line: string | null;
+  option: (value: string) => { label: string; line: string | null };
+} {
+  const slot = Object.prototype.hasOwnProperty.call(CHOICE_SLOT, key)
+    ? CHOICE_SLOT[key]!
+    : null;
+  const humanOption = (value: string) => ({
+    label: humanizeToken(value),
+    line: null,
+  });
+  if (!slot) {
+    return {
+      label: humanizeToken(key.slice(key.lastIndexOf(".") + 1)),
+      line: null,
+      option: humanOption,
+    };
+  }
+  const t = createT(locale, POD_SWITCH_WORDS);
+  const options: readonly string[] = CHOICE_OPTIONS[slot];
+  return {
+    label: t(`${slot}.label`),
+    line: t(`${slot}.line`),
+    option: (value) => {
+      if (!options.includes(value)) return humanOption(value);
+      const option = value as (typeof CHOICE_OPTIONS)[typeof slot][number];
+      return {
+        label: t(`${slot}.${option}.label`),
+        line: t(`${slot}.${option}.line`),
+      };
+    },
+  };
+}
 
 /**
  * A governance write MOTIF (`entity.update`, `note.delete`) in words, with the

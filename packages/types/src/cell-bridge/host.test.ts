@@ -16,6 +16,7 @@ import {
   type CellBridgeParamValue,
   type CellBridgeReadOp,
   type CellBridgeTarget,
+  type CellFrameReview,
 } from "./index.js";
 
 /** A fake frame window that records what the host posts to it. */
@@ -57,13 +58,17 @@ type Read = (
   params: Record<string, CellBridgeParamValue>
 ) => Promise<unknown>;
 
-function setup(read: Read = async () => ({ ok: true })) {
+function setup(
+  read: Read = async () => ({ ok: true }),
+  review?: CellFrameReview
+) {
   const { frame, posted, windowPosted, hello } = fakeFrame();
   let current: CellBridgeTarget | null = frame;
   const readSpy = vi.fn(read);
   const host = createCellBridgeHost({
     frameWindow: () => current,
     read: readSpy,
+    ...(review ? { review } : {}),
   });
   const send = (data: unknown, source: unknown = frame, origin = "null") =>
     host({ source, origin, data });
@@ -337,6 +342,97 @@ describe("the page bridge host — what it answers", () => {
   });
 });
 
+/**
+ * The page SDK asks an unanswered read again with the SAME message (`sdk.ts`:
+ * `RETRY_AFTER_MS`, `__synapOnChannelReady`). The Work board page (document
+ * 01593925, 3 Dec 2026) sent 3 reads and was told "Too many reads at once":
+ * each copy of a slow read was read again and counted again.
+ */
+describe("the page bridge host — a read the page asks again", () => {
+  function slowReads() {
+    const waiting: Array<{
+      resolve: (v: unknown) => void;
+      reject: (e: unknown) => void;
+    }> = [];
+    const read: Read = () =>
+      new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+    return { waiting, read };
+  }
+
+  it("a copy sent while its read runs starts no second read; the page gets one answer", async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", { limit: 50 }, "synap-1-abc");
+    const runs = [send(ask), send(ask), send(ask)];
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(posted).toEqual([]);
+    slow.waiting[0]!.resolve([{ id: "v1" }]);
+    await Promise.all(runs);
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "synap-1-abc", data: [{ id: "v1" }] },
+    ]);
+  });
+
+  it(`a read asked 5 times counts once toward the ${CELL_BRIDGE_MAX_IN_FLIGHT} in flight`, async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", {}, "board");
+    const runs = Array.from({ length: 5 }, () => send(ask));
+    for (let i = 1; i < CELL_BRIDGE_MAX_IN_FLIGHT; i++)
+      runs.push(send(query("views.list", {}, `other-${i}`)));
+    expect(read).toHaveBeenCalledTimes(CELL_BRIDGE_MAX_IN_FLIGHT);
+    expect(posted).toEqual([]);
+    // The cap still holds for a read that is not a copy.
+    runs.push(send(query("views.list", {}, "one-too-many")));
+    expect(posted.map((p) => p.message)).toEqual([
+      {
+        type: "synap:query:result",
+        id: "one-too-many",
+        error: "Too many reads at once. Wait for the others to finish.",
+      },
+    ]);
+    slow.waiting.forEach((w) => w.resolve([]));
+    await Promise.all(runs);
+    expect(posted.filter((p) => p.message.id === "board")).toHaveLength(1);
+    expect(posted).toHaveLength(CELL_BRIDGE_MAX_IN_FLIGHT + 1);
+  });
+
+  it("a read is let go once answered and once failed: the same message asked later is read again", async () => {
+    const slow = slowReads();
+    const { posted, read, send } = setup(slow.read);
+    const ask = query("views.list", {}, "q1");
+    const first = send(ask);
+    slow.waiting[0]!.resolve([]);
+    await first;
+    const second = send(ask);
+    expect(read).toHaveBeenCalledTimes(2);
+    slow.waiting[1]!.reject(new Error("The pod is down."));
+    await second;
+    const third = send(ask);
+    expect(read).toHaveBeenCalledTimes(3);
+    slow.waiting[2]!.resolve(["ok"]);
+    await third;
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "q1", data: [] },
+      { type: "synap:query:result", id: "q1", error: "The pod is down." },
+      { type: "synap:query:result", id: "q1", data: ["ok"] },
+    ]);
+  });
+
+  it("two different reads that share an id both run (a module frame's two SDKs number from 1 each)", async () => {
+    const slow = slowReads();
+    const { read, send } = setup(slow.read);
+    const runs = [
+      send(query("views.list", { limit: 5 }, "1")),
+      send(query("views.list", { limit: 10 }, "1")),
+      send(query("entities.list", {}, "1")),
+    ];
+    expect(read).toHaveBeenCalledTimes(3);
+    slow.waiting.forEach((w) => w.resolve([]));
+    await Promise.all(runs);
+  });
+});
+
 describe("cellBridgeAnswer — what crosses into the page", () => {
   it("an answer is plain JSON; one too large to hand over is an error", () => {
     const at = new Date("2026-11-09T00:00:00.000Z");
@@ -369,5 +465,65 @@ describe("cellBridgeAnswer — what crosses into the page", () => {
       "w".repeat(CELL_BRIDGE_MAX_ANSWER_CHARS - 2)
     );
     expect(under).toHaveProperty("data");
+  });
+});
+
+describe("the page bridge host — a page in review (review-mode.ts)", () => {
+  it("a candidate from outside the pod reads sample data only: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, {
+      source: "outside",
+      sample,
+    });
+    await send(query("entities.list", { profileSlug: "task" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledWith("entities.list", {
+      profileSlug: "task",
+    });
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: ["sample"] },
+    });
+  });
+
+  it("a candidate of this pod reads sample data by default: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, { source: "pod", sample });
+    await send(query("entities.list", { profileSlug: "task" }));
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledTimes(1);
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: ["sample"] },
+    });
+  });
+
+  it("once the person chose Run with my data, a candidate of this pod reads through the host's door, and still writes nothing", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup(undefined, {
+      source: "pod",
+      sample,
+      withMyData: true,
+    });
+    await send(query("entities.list", { profileSlug: "task" }));
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "create_entity",
+      payload: { profileSlug: "task" },
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(sample).not.toHaveBeenCalled();
+    expect(posted.map((p) => p.message)).toEqual([
+      { type: "synap:query:result", id: "q1", data: { ok: true } },
+      {
+        type: "synap:mutate:result",
+        id: "m1",
+        status: "denied",
+        error: CELL_BRIDGE_WRITE_REFUSED,
+      },
+    ]);
   });
 });

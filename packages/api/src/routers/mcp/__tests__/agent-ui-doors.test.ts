@@ -25,7 +25,8 @@ vi.mock("../../../services/workspace-ops-doors.js", async (importOriginal) => ({
 }));
 
 import { tools } from "../tools/index.js";
-import { TOOL_GROUPS, groupsForLoadSkillRef } from "../tool-profiles.js";
+import { groupsForLoadSkillRef } from "../tool-profiles.js";
+import { toolGroupMembers } from "../define-tool.js";
 import { buildHandlers } from "../handlers/build.js";
 import { workspaceHandlers } from "../handlers/workspace.js";
 
@@ -73,7 +74,7 @@ describe("the agent UI doors are listed and unlocked with the build tools", () =
   });
 
   it("both new tools sit in the build group that the synap-ui skill unlocks", () => {
-    expect(TOOL_GROUPS.build).toEqual(
+    expect(toolGroupMembers().build).toEqual(
       expect.arrayContaining(["synap_update_view", "synap_set_start_page"])
     );
     expect(groupsForLoadSkillRef("system/synap-ui/skill")).toContain("build");
@@ -135,6 +136,21 @@ describe("synap_set_start_page builds the one start-page descriptor", () => {
       },
       reasoning: undefined,
     });
+  });
+
+  it("a view: a bento as the space's Home (finding 963f50e9)", async () => {
+    await run({ viewId: VIEW, title: "Cockpit" });
+    expect(h.setStartPageDoor.mock.calls[0]![1]).toEqual({
+      workspaceId: WS,
+      primarySurface: { kind: "view", viewId: VIEW, title: "Cockpit" },
+      reasoning: undefined,
+    });
+  });
+
+  it("refuses a view and a cell at once, without reaching the door", async () => {
+    const out = await run({ viewId: VIEW, cellKey: "generated:a" });
+    expect(body(out as never).error).toMatch(/exactly one start page/);
+    expect(h.setStartPageDoor).not.toHaveBeenCalled();
   });
 
   it("a pod-app website", async () => {

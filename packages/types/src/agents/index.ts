@@ -1065,14 +1065,29 @@ export * from "./model-providers.js";
 export * from "./route-choice.js";
 // Agents inside a computer: seat + engine + role (0395).
 export * from "./seats.js";
+// What an agent is for: the duty catalog, its words and its one picker.
+export * from "./duties.js";
 // The message metadata keys only the pod writes, and the one helper that drops them.
 export * from "./server-owned-message-meta.js";
 // One agent's typed message to another session (the coordination post).
 export * from "./session-post.js";
 // Can the pod get an agent working now (the roster's `wake`), and its template.
 export * from "./wake.js";
-// The catalog kind `agent`: the pod's reading of `definition.agent` (D8).
-export * from "./agent-template.js";
+// The catalog kind `agent`: the pod's reading of `definition.agent` (D8). The
+// rule is the `@synap-core/types/agent-template` leaf; these are the names
+// this subpath exported before it.
+export {
+  AGENT_TEMPLATE_SLUG,
+  AGENT_WAKE_PARAM_TYPES,
+  parseAgentTemplateSpec,
+  type AgentWakeParamType,
+  type AgentTemplateDetect,
+  type AgentTemplateParse,
+  type AgentTemplateSpec,
+  type AgentTemplateWake,
+} from "../agent-template/index.js";
 export * from "./tool-surface.js";
 // Who runs a playbook for a person: asked once, remembered (slice 5a).
 export * from "./run-choice.js";
+// How a handed session is worked (code | work-folder), and what fits an agent.
+export * from "./work-protocol.js";

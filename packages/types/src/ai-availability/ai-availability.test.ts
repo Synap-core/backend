@@ -4,6 +4,7 @@ import {
   AI_AVAILABILITY_PRECEDENCE,
   AI_AVAILABILITY_RECOVERED_TITLE,
   AI_FAILURE_CODES,
+  IS_FAILURE_ACTIONS,
   aiAvailabilityBanner,
   aiAvailabilityCopy,
   resolveAiAvailability,
@@ -32,11 +33,12 @@ function billing(
 }
 
 describe("precedence — worst first", () => {
-  it("is suspended › not_entitled › credits_empty › budget_paused › service_down › provider_issue › credits_low › ok", () => {
+  it("is suspended › not_entitled › credits_empty › limit_reached › budget_paused › service_down › provider_issue › credits_low › ok", () => {
     expect(AI_AVAILABILITY_PRECEDENCE).toEqual([
       "suspended",
       "not_entitled",
       "credits_empty",
+      "limit_reached",
       "budget_paused",
       "service_down",
       "provider_issue",
@@ -647,5 +649,82 @@ describe("glyphs and the one noun", () => {
       role: "member",
     });
     expect(a.action).toBe("ask_admin");
+  });
+});
+
+describe("the owner's monthly spending limit (limit_reached)", () => {
+  it("the IS refusal spend_limit_reached proves limit_reached, a payer state", () => {
+    expect(resolveAiFailureState("spend_limit_reached")).toBe("limit_reached");
+    expect(resolveAiRefusal("spend_limit_reached")).toMatchObject({
+      kind: "limit_reached",
+      actor: "payer",
+    });
+  });
+
+  it("the CP's limit_reached block blocks the composer; the payer raises the limit", () => {
+    const a = resolveAiAvailability({
+      billing: billing({ state: "limit_reached", action: "raise_limit" }),
+    });
+    expect(a).toMatchObject({
+      kind: "limit_reached",
+      actor: "payer",
+      action: "raise_limit",
+      blocksComposer: true,
+      dismissScope: "session",
+    });
+    const copy = aiAvailabilityCopy(a, { resetsLabel: "Jan 1" })!;
+    expect(copy.title).toBe("You reached your monthly limit");
+    expect(copy.cta).toBe("Raise the limit");
+    expect(copy.composerHint).toBe("Monthly limit reached");
+    expect(copy.detail).toBe(
+      "This pod reached the monthly AI spending limit its owner set, so chat and agents are paused. Captures still save. The limit resets on Jan 1. Raise or remove the monthly limit to continue."
+    );
+    expect(copy.label).toBe(STATUS_LABELS.limit_reached);
+  });
+
+  it("a member asks an admin to raise it, with the deck's prefilled ask", () => {
+    const a = resolveAiAvailability({
+      billing: billing({
+        state: "limit_reached",
+        action: "ask_admin",
+        viewerRole: "member",
+      }),
+    });
+    expect(a.action).toBe("ask_admin");
+    const copy = aiAvailabilityCopy(a, { podName: "Acme" })!;
+    expect(copy.askAdminMessage).toBe(
+      "We reached our monthly AI limit — could you raise it for Acme?"
+    );
+    expect(copy.detail).toMatch(
+      /Ask an admin to raise the monthly AI limit\.$/
+    );
+  });
+
+  it("an empty balance outranks the limit; the limit outranks a paused budget", () => {
+    expect(
+      resolveAiAvailability({
+        billing: billing({ state: "limit_reached", action: "raise_limit" }),
+        failureCode: "credits_empty",
+      }).kind
+    ).toBe("credits_empty");
+    expect(
+      resolveAiAvailability({
+        billing: billing({ state: "limit_reached", action: "raise_limit" }),
+        failureCode: "llm_budget_exceeded",
+      }).kind
+    ).toBe("limit_reached");
+  });
+});
+
+describe("the payer actions are ONE list", () => {
+  it("IS_FAILURE_ACTIONS is the CP's BILLING_ACTIONS, in order, raise_limit included", () => {
+    expect([...IS_FAILURE_ACTIONS]).toEqual([
+      "top_up",
+      "upgrade",
+      "ask_admin",
+      "fix_payment",
+      "raise_limit",
+      "none",
+    ]);
   });
 });

@@ -34,6 +34,7 @@ import {
   callingKeyAttribution,
   getOpenSupersedes,
   isDerivedSession,
+  recordFiledProposal,
   type SessionSource,
 } from "./request-write-context.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -642,6 +643,17 @@ export async function deriveProposalProjectId(
 export async function insertPendingProposal(
   input: InsertPendingProposalInput,
   executor: typeof db | DbTx = db
+): Promise<InsertPendingProposalResult> {
+  const result = await insertPendingProposalOrReplace(input, executor);
+  // The MCP door hands the agent ONE link for its pending set: it reads what
+  // this request filed here (a no-op on every other door).
+  recordFiledProposal(result.proposal.id, result.proposal.sessionId);
+  return result;
+}
+
+async function insertPendingProposalOrReplace(
+  input: InsertPendingProposalInput,
+  executor: typeof db | DbTx
 ): Promise<InsertPendingProposalResult> {
   const replaces = getOpenSupersedes();
   if (!replaces) return insertPendingProposalRow(input, executor);

@@ -30,6 +30,11 @@
 #                 BACKUP_RETENTION=true, then at most daily.
 #   D. drill    — green on a faithful snapshot; RED on a fingerprint mismatch
 #                 and on a corrupt snapshot; never touches the live postgres.
+#   D2. drill files — a bounded sample of the snapshot's MinIO export is
+#                 restored one object at a time and compared with live MinIO;
+#                 RED on a mismatch, a short restore, nothing comparable or no
+#                 export at all; an object rewritten since is not red; never
+#                 writes to MinIO, leaves no scratch.
 #   R. restore  — fresh host: secrets → DBs → MinIO → fingerprint, in that
 #                 order; a mismatch is RED and leaves the staging dir.
 #   I2. init --non-interactive — no TTY: kit file 0600 (never stdout/argv), marker
@@ -38,6 +43,11 @@
 #                 read-back compares the password's last 6; the W7 layout
 #                 migrates into state/kit; the kit dir's owner uid equals the
 #                 backend image's user (deploy/Dockerfile).
+#   U. W0       — the dump, MinIO export and push run under nice/ionice (the
+#                 drill does not); a scheduled hour with an unchanged write
+#                 signature pushes nothing and records an ok row with the last
+#                 snapshot id; a pending failed push or an unpushed newest dump
+#                 is never skipped.
 #   L. layout   — the compose service's paths equal the script's _BK_CT_*.
 #
 # NOT covered (needs a daemon / network): real restic/mc/pg binaries, the
@@ -128,8 +138,8 @@ elif cmd == "snapshots":
         print(json.dumps(out)); sys.exit(0)
     s = pick(want[0]) if want else None
     if not s: sys.exit("Fatal: no matching ID found")
-    tags = json.load(open(os.path.join(snaps, s + ".meta")))["tags"]
-    print(json.dumps([{"time": "t", "hostname": "synap-pod", "tags": tags, "id": s, "short_id": s[:8]}], separators=(",", ":")))
+    m = json.load(open(os.path.join(snaps, s + ".meta")))
+    print(json.dumps([{"time": m.get("time", "2026-10-27T12:00:00Z"), "hostname": "synap-pod", "tags": m["tags"], "id": s, "short_id": s[:8]}], separators=(",", ":")))
 elif cmd == "restore":
     if os.environ.get("FAKE_RESTIC_CORRUPT"): sys.exit("Fatal: hash does not match id")
     s = pick(args[1])
@@ -137,6 +147,29 @@ elif cmd == "restore":
     target = args[args.index("--target") + 1]
     excl = [args[i + 1] for i, a in enumerate(args) if a == "--exclude"]
     shutil.copytree(os.path.join(snaps, s), target, dirs_exist_ok=True, ignore=lambda d, n: [x for x in n if x in excl])
+elif cmd == "ls":  # --json [--recursive] <snap> [dir...]: every node under the dirs
+    rest = [a for a in args[1:] if not a.startswith("--")]
+    s = pick(rest[0]) if rest else None
+    if not s: sys.exit("Fatal: no matching ID found")
+    root, dirs = os.path.join(snaps, s), [d.rstrip("/") for d in rest[1:]]
+    print(json.dumps({"message_type": "snapshot", "struct_type": "snapshot", "id": s}))
+    for dp, dn, fn in os.walk(root):
+        for name in sorted(dn) + sorted(fn):
+            full = os.path.join(dp, name); rel = "/" + os.path.relpath(full, root)
+            if dirs and not any(rel.startswith(d + "/") for d in dirs): continue
+            node = {"message_type": "node", "struct_type": "node", "name": name, "path": rel,
+                    "type": "dir" if os.path.isdir(full) else "file"}
+            if node["type"] == "file" and os.path.getsize(full): node["size"] = os.path.getsize(full)
+            print(json.dumps(node))
+elif cmd == "dump":  # <snap> <exact path>: that file's bytes on stdout
+    if os.environ.get("FAKE_RESTIC_CORRUPT"): sys.exit("Fatal: hash does not match id")
+    rest = [a for a in args[1:] if not a.startswith("--")]
+    s = pick(rest[0]) if rest else None
+    f = os.path.join(snaps, s) + rest[1] if s and len(rest) > 1 else ""
+    if not os.path.isfile(f): sys.exit("Fatal: cannot dump file: path not found in snapshot")
+    data = open(f, "rb").read()
+    if os.environ.get("FAKE_RESTIC_DUMP_TRUNCATE"): data = data[:-1]
+    sys.stdout.buffer.write(data)
 elif cmd == "forget":
     gone = [a for a in args[1:] if not a.startswith("--")]
     if "--dry-run" in args: print("total prune:        3 blobs / 1.000 MiB"); sys.exit(0)
@@ -145,6 +178,7 @@ elif cmd == "forget":
 else:
     print("ok")
 PY
+# A model of live MinIO: $FAKE_MINIO_LIVE/<bucket>/<key> (one bucket, "files").
 cat > "$T/bin/mc" <<'SH'
 #!/bin/sh
 echo "mc $*" >> "$CALLS"
@@ -152,16 +186,28 @@ while [ "${1#--}" != "$1" ]; do shift 2; done
 cmd=$1; shift
 case "$cmd" in
   alias|mb) exit 0 ;;
-  ls) echo "[2026-10-04 00:00:00 UTC]     0B files/" ;;
+  ls)
+    if [ "${1:-}" = --recursive ]; then (cd "$FAKE_MINIO_LIVE" && find . -type f | sed 's#^\./#[2026-10-04 00:00:00 UTC] 1B #')
+    else echo "[2026-10-04 00:00:00 UTC]     0B files/"; fi ;;
   mirror)
     while [ "${1#--}" != "$1" ]; do shift; done
-    case "$1" in synapbk/*) mkdir -p "$2" && echo object > "$2/obj.txt" ;; *) [ -f "$1/obj.txt" ] || exit 1 ;; esac ;;
+    case "$1" in synapbk/*) mkdir -p "$2" && cp -R "$FAKE_MINIO_LIVE/${1#synapbk/}/." "$2/" ;; *) [ -f "$1/obj.txt" ] || exit 1 ;; esac ;;
+  cat) f="$FAKE_MINIO_LIVE/${1#synapbk/}"; [ -f "$f" ] || { echo "Object does not exist" >&2; exit 1; }; cat "$f" ;;
+  stat) [ "$1" = --json ] && shift; [ -f "$FAKE_MINIO_LIVE/${1#synapbk/}" ] || exit 1
+        echo "{\"status\":\"success\",\"lastModified\":\"${FAKE_LIVE_MTIME:-2026-01-01T00:00:00Z}\"}" ;;
 esac
 SH
+export FAKE_MINIO_LIVE="$T/live"
+mkdir -p "$T/live/files/nested dir"
+echo object > "$T/live/files/obj.txt"
+echo "object two" > "$T/live/files/nested dir/obj 2.txt"
+head -c 3000 /dev/zero | tr '\0' x > "$T/live/files/big.bin"
+live_sum() { (cd "$T/live" && find . -type f | sort | while read -r f; do cksum "$f"; done); }
 cat > "$T/bin/psql" <<'SH'
 #!/bin/sh
 echo "psql PGHOST=${PGHOST:-} $*" >> "$CALLS"
 case "$*" in
+  *pg_stat_user_tables*) [ -n "${FAKE_SIG:-}" ] && echo "$FAKE_SIG" || exit 1 ;;
   *pg_database*) printf 'synap\nkratos\n' ;;
   *"from api_keys"*)
     case "${PGHOST:-}" in *synap-drill*) echo "${FAKE_DRILL_FP:-${FAKE_USERS:-5}|${FAKE_ENTS:-100}|1}" ;;
@@ -176,6 +222,9 @@ printf '#!/bin/sh\necho "pg_restore PGHOST=${PGHOST:-} $*" >> "$CALLS"; cat >/de
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
 printf '#!/bin/sh\necho "initdb $*" >> "$CALLS"\n' > "$T/bin/initdb"
 printf '#!/bin/sh\necho "pg_ctl $*" >> "$CALLS"\n' > "$T/bin/pg_ctl"
+# nice / ionice log their argv, then run the rest.
+printf '#!/bin/sh\necho "nice $*" >> "$CALLS"; [ "$1" = -n ] && shift 2; exec "$@"\n' > "$T/bin/nice"
+printf '#!/bin/sh\necho "ionice $*" >> "$CALLS"; while [ "${1#-}" != "$1" ]; do shift 2; done; exec "$@"\n' > "$T/bin/ionice"
 cat > "$T/bin/curl" <<'SH'
 #!/bin/sh
 echo "curl $*" >> "$CALLS"
@@ -445,6 +494,45 @@ ct FAKE_RESTIC_CORRUPT=1 sh "$SAFETY" drill >"$T/out" 2>&1; rc=$?
 ct sh "$SAFETY" drill nosuchsnap >"$T/out" 2>&1; rc=$?
 [ "$rc" = 1 ] && ok "unknown snapshot → drill RED" || bad "drill unknown snapshot: rc=$rc"
 
+echo "── D2. drill restores stored files (finding f3bc4d22)"
+before="$(live_sum)"; m=$(mark); : > "$RUNS"
+ct sh "$SAFETY" drill >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q "'drill', 'ok'.*files: 3 of 3 sampled objects restored and match MinIO" "$RUNS" \
+    && ok "green drill restores every sampled object and records it ('files: 3 of 3 … match MinIO')" || bad "drill files green: rc=$rc $(cat "$T/out") $(cat "$RUNS")"
+[ "$(calls_since "$m" | grep -c '^restic dump .*/backups/\.minio-mirror/files/')" = 3 ] \
+    && calls_since "$m" | grep >/dev/null '^mc .* cat synapbk/files/nested dir/obj 2.txt$' \
+    && ok "each sampled object is restored from the snapshot (restic dump) and compared with live MinIO (mc cat)" || bad "drill file calls: $(calls_since "$m" | grep -E '^(restic dump|mc)')"
+! calls_since "$m" | grep -E '^mc ' | grep >/dev/null -E ' (mirror|cp|mv|rm|rb|mb|put|pipe) ' && [ "$(live_sum)" = "$before" ] \
+    && [ -z "$(ls -A "$T/tmp" | grep synap-drill)" ] \
+    && ok "the drill writes nothing to MinIO (alias/ls/cat/stat only, live objects unchanged) and leaves no scratch" || bad "drill wrote: $(calls_since "$m" | grep '^mc ') tmp=$(ls -A "$T/tmp")"
+m=$(mark)
+ct BACKUP_DRILL_FILE_SAMPLE=2 BACKUP_DRILL_FILE_MAX_BYTES=100 sh "$SAFETY" drill >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(calls_since "$m" | grep -c '^restic dump')" = 2 ] && ! calls_since "$m" | grep >/dev/null '^restic dump .*big\.bin' \
+    && ok "bounded: BACKUP_DRILL_FILE_SAMPLE caps the sample, an object over BACKUP_DRILL_FILE_MAX_BYTES is never restored" || bad "drill bounds: rc=$rc $(calls_since "$m" | grep '^restic dump')"
+echo "tampered" > "$T/live/files/obj.txt"
+ct sh "$SAFETY" drill >"$T/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "files/obj.txt restored from snapshot .* differs from MinIO's copy" "$T/backups/.drill-failed" && grep -q "'drill', 'failed'" "$RUNS" \
+    && ok "a restored file that differs from MinIO (not rewritten since) → drill RED, recorded" || bad "drill file mismatch: rc=$rc $(cat "$T/out")"
+ct FAKE_LIVE_MTIME=2026-11-30T10:00:00.123Z sh "$SAFETY" drill >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q "files: 2 of 3 .* 1 changed since" "$T/out" \
+    && ok "an object rewritten after the snapshot is 'changed', not red" || bad "drill changed: rc=$rc $(cat "$T/out")"
+echo object > "$T/live/files/obj.txt"
+ct FAKE_RESTIC_DUMP_TRUNCATE=1 sh "$SAFETY" drill >"$T/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "restored as .* bytes, the snapshot lists" "$T/out" \
+    && ok "a file that does not restore whole → drill RED" || bad "drill truncated: rc=$rc $(cat "$T/out")"
+mv "$T/live/files" "$T/live-aside"; mkdir -p "$T/live/files"
+ct sh "$SAFETY" drill >"$T/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "none of the 3 sampled objects could be compared with MinIO" "$T/out" \
+    && ok "nothing left to compare with (MinIO empty or unreadable) → RED, never a silent green" || bad "drill all gone: rc=$rc $(cat "$T/out")"
+rm -rf "$T/live/files"; mv "$T/live-aside" "$T/live/files"
+nid="$(printf 'f%063x' 1)"; cp -R "$REPO/snaps/$snap_good" "$REPO/snaps/$nid"; cp "$REPO/snaps/$snap_good.meta" "$REPO/snaps/$nid.meta"
+rm -rf "$REPO/snaps/$nid/backups/.minio-mirror"
+ct sh "$SAFETY" drill "$nid" >"$T/out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "the snapshot holds no MinIO export, yet MinIO has objects" "$T/out" \
+    && ok "a snapshot with no MinIO export while MinIO has objects → drill RED" || bad "drill no export: rc=$rc $(cat "$T/out")"
+rm -rf "$REPO/snaps/$nid" "$REPO/snaps/$nid.meta"
+ct sh "$SAFETY" drill >"$T/out" 2>&1 && [ ! -e "$T/backups/.drill-failed" ] && ok "the next good drill clears .drill-failed" || bad "drill did not recover: $(cat "$T/out")"
+
 echo "── P. append-only"
 calls="$(grep -E "^restic" "$CALLS" | awk '{print $2}' | sort -u | tr '\n' ' ')"
 ! grep -qE "^restic( --[a-z-]+( [0-9]+m)?)* (forget|prune)" "$CALLS" && [ -n "$calls" ] && ok "no forget/prune across every run (restic subcommands used: $calls)" || bad "forget/prune called: $(grep -E '^restic (forget|prune)' "$CALLS")"
@@ -461,7 +549,41 @@ fresh_second
 ct sh -c '. "$1"; backup_run scheduled' _ "$SAFETY" >"$T/out" 2>&1; rc=$?
 [ "$rc" = 0 ] && calls_since "$m" | grep "^restic backup" | grep >/dev/null -- "--tag trigger:scheduled" \
     && ok "the loop's push (backup_run scheduled) is tagged trigger:scheduled" || bad "scheduled tag: rc=$rc $(calls_since "$m" | grep '^restic backup')"
-grep -q '^        if backup_run scheduled ' "$SAFETY" && ok "backup_loop pushes as scheduled" || bad "backup_loop does not call backup_run scheduled"
+grep -qE '^ +if backup_run scheduled ' "$SAFETY" && ok "backup_loop pushes as scheduled" || bad "backup_loop does not call backup_run scheduled"
+
+echo "── U. lowest priority, and an unchanged hour pushes nothing (finding 8e977380, decision D4 109ff6c8)"
+sched() { ct "$@" sh -c '. "$1"; backup_run scheduled' _ "$SAFETY"; }
+newest() { ls -1d "$T/backups/"*-auto 2>/dev/null | tail -n 1; }
+m=$(mark)
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+d="$(newest)"; sid="$(ls "$REPO/snaps" | grep -v meta | tail -1)"
+[ "$rc" = 0 ] && [ "$(cat "$d/snapshot" 2>/dev/null)" = "$sid" ] \
+    && ok "a pushed dump records its snapshot id beside it (what an unchanged run reports)" || bad "snapshot file: rc=$rc $(cat "$d/snapshot" 2>&1) sid=$sid $(cat "$T/out")"
+calls_since "$m" | grep -E '^nice -n 19 ionice -c 2 -n 7 ' | grep >/dev/null -E 'restic backup' \
+    && calls_since "$m" | grep -E '^nice -n 19 ionice -c 2 -n 7 ' | grep >/dev/null -E 'mc --config-dir [^ ]+ mirror' \
+    && calls_since "$m" | grep >/dev/null -E '^nice -n 19 ionice -c 2 -n 7 (timeout -k 60 [0-9]+ )?pg_dump ' \
+    && ok "dump, MinIO export and restic push all run under nice -n 19 + ionice best-effort level 7" || bad "push priority: $(calls_since "$m" | grep -E '^(nice|ionice)')"
+m=$(mark); : > "$RUNS"
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(newest)" = "$d" ] && ! calls_since "$m" | grep >/dev/null -E '^(restic backup|mc .* mirror)' \
+    && grep -q "'backup', 'ok'.*'$sid'.*'unchanged since " "$RUNS" && calls_since "$m" | grep >/dev/null "^curl .*https://hc.example/ping/abc" \
+    && ok "unchanged hour: no dump, no export, no push; an ok row with the last snapshot id; heartbeat pinged" \
+    || bad "unchanged push: rc=$rc newest=$(newest) runs=$(cat "$RUNS") $(calls_since "$m" | grep -E '^(restic|mc|curl)')"
+echo "push failed earlier" > "$T/backups/.push-failed"; m=$(mark)
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && calls_since "$m" | grep >/dev/null '^restic backup' && [ ! -e "$T/backups/.push-failed" ] \
+    && ok "a failed push pending → dumps and pushes even when unchanged" || bad "skipped with .push-failed: rc=$rc $(cat "$T/out")"
+rm -f "$(newest)/snapshot"; m=$(mark)
+fresh_second
+sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
+[ "$rc" = 0 ] && calls_since "$m" | grep >/dev/null '^restic backup' \
+    && ok "the newest dump never reached the repository → dumps and pushes even when unchanged" || bad "skipped an unpushed dump: rc=$rc"
+m=$(mark)
+ct sh "$SAFETY" drill >"$T/out" 2>&1
+! calls_since "$m" | grep >/dev/null -E '^nice ' && ok "the drill keeps its normal priority (only backup_run lowers itself)" || bad "drill ran niced: $(calls_since "$m" | grep '^nice')"
 
 echo "── T. retention (founder rules 2a/2b)"
 RREPO="$T/repo-ret"; mkdir -p "$RREPO/snaps"; cp "$REPO/config" "$RREPO/config"
@@ -530,7 +652,7 @@ rm -f "$T/backups/.last-retention"
 [ "$(rdue BACKUP_RETENTION=true)" = due ] && ok "BACKUP_RETENTION=true and never run → due" || bad "not due when enabled"
 date > "$T/backups/.last-retention"
 [ "$(rdue BACKUP_RETENTION=true)" = no ] && ok "ran within the interval → not due" || bad "due right after a run"
-grep -q '^            if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi' "$SAFETY" \
+grep -qE '^ +if _bk_retention_due; then _bk_lock retention && \{ backup_retention; _bk_unlock; \}; fi' "$SAFETY" \
     && ok "backup_loop runs retention behind _bk_retention_due, under the backup lock" || bad "backup_loop retention wiring"
 
 echo "── R. restore from snapshot (fresh host)"

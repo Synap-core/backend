@@ -81,8 +81,11 @@ export type FrameLinkAction =
    * a yes opens `href` (its origin and path, `frameExternalLink`) in a new tab.
    */
   | { action: "external"; href: string; host: string }
-  /** `declined`: the reader said no to the host's question. */
-  | { action: "ignore"; reason: "not-activated" | "declined" };
+  /**
+   * `declined`: the reader said no to the host's question. `review`: the page
+   * is not approved yet (`review-mode.ts`), so no link of it is followed.
+   */
+  | { action: "ignore"; reason: "not-activated" | "declined" | "review" };
 
 /** An address outside the console, as a host may open it. */
 export interface FrameExternalLink {
@@ -136,8 +139,14 @@ export function frameExternalLink(href: string): FrameExternalLink | null {
  */
 export function resolveFrameLink(
   nav: FrameNavigateMessage,
-  env: { ownOrigins: readonly string[]; activated: boolean | null }
+  env: {
+    ownOrigins: readonly string[];
+    activated: boolean | null;
+    /** The page is in review (`review-mode.ts`): every link is ignored. */
+    review?: boolean;
+  }
 ): FrameLinkAction {
+  if (env.review) return { action: "ignore", reason: "review" };
   if (env.activated === false)
     return { action: "ignore", reason: "not-activated" };
   const url = new URL(nav.href);
@@ -170,16 +179,24 @@ export const FRAME_SURFACE_OPEN_TYPE = "synap:surface:open" as const;
 
 /**
  * The objects a page may ask to open: what the page reads names (an entity, a
- * session, a document, a playbook, a goal, a proposal). Each is a kind of the
- * pod's typed `/open` route (`TYPED_OPEN_KINDS`, pinned by a test there).
+ * session, a document, a saved view, a playbook, a goal, a proposal). Each is
+ * a kind of the pod's typed `/open` route (`TYPED_OPEN_KINDS`, pinned by a
+ * test there). A `view` is how a frame that draws several views (a dashboard)
+ * gives a tile it cannot draw its door: the host opens the view on its own
+ * page (pod admin `/open/view/<id>`). A `workspace` is how a space map
+ * (frame contract 8) opens one of the spaces it draws: pod admin sends a pod
+ * admin to the space's page and draws the map for a member
+ * (`/open/workspace/<id>`).
  */
 export const FRAME_OPEN_KINDS = [
   "entity",
   "session",
   "document",
+  "view",
   "playbook",
   "track",
   "proposal",
+  "workspace",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];
 

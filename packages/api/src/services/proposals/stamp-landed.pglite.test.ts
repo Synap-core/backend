@@ -29,6 +29,12 @@ vi.mock("@synap/database", async (importOriginal) => {
 const defined = vi.hoisted(() => ({
   next: { id: "", changeType: "created" as "created" | "updated" },
 }));
+// The approver may make the cell live (owner/admin, founder 7 Dec 2026): the
+// rule is `cell-live-authority`'s, pinned in its own tests; this one is about
+// what an approval records.
+vi.mock("../cells/cell-live-authority.js", () => ({
+  cellLiveRefusal: async () => null,
+}));
 vi.mock("../cells/define-cell.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cells/define-cell.js")>()),
   defineCell: async () => defined.next,

@@ -22,6 +22,7 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../../access/session-counted-spaces.js";
 import {
@@ -33,8 +34,8 @@ import {
 } from "../../../services/focus-sessions/outcome-declarations.js";
 import { z } from "@hono/zod-openapi";
 import {
-  sessionCriteriaSchema,
   sessionEvidenceSchema,
+  storedSessionCriteriaSchema,
 } from "../../../schemas/session-criteria.js";
 import {
   db,
@@ -98,6 +99,7 @@ import {
   type SessionFilingDecision,
 } from "../../../services/focus-sessions/session-filing-gate.js";
 import { sessionListConditions } from "../../../services/focus-sessions/session-list-conditions.js";
+import { SESSION_QUERY_MAX_CHARS } from "../../../services/focus-sessions/session-topics.js";
 import {
   buildWorkGraph,
   toWorkGraphHubNode,
@@ -188,7 +190,14 @@ import {
   outputKeyWarnings,
   criteriaDiffer,
   dedupeOpenQuestions,
+  isOwnSessionCriteriaChange,
+  postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
+import { stampAskProvenance } from "../../../services/focus-sessions/slot-asked-event.js";
+import {
+  readSessionUndoSnapshot,
+  stampSessionUpdate,
+} from "../../../services/proposals/stamp-materialized.js";
 import {
   dedupedQuestionWarning,
   type DedupedQuestion,
@@ -216,6 +225,7 @@ import {
 } from "../../../services/focus-sessions/start-orchestrator.js";
 import {
   gateAgentHandOff,
+  gateAgentRemoval,
   handedOffAgentIds,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
@@ -285,6 +295,29 @@ const WorkGraphSectionWireSchema = z.object({
 
 /** `GET /focus-sessions/graph` — `WorkGraph` (`services/focus-sessions/work-graph.ts`). */
 const WorkGraphWireSchema = z.object({
+  /**
+   * With `query`: what each topic found (`resumeTopics`), by its words and
+   * by its meaning. `matched: 0` = none found, not "not started";
+   * `meaning.status: unavailable` = only its words were matched.
+   */
+  topics: z
+    .array(
+      z.object({
+        topic: z.string(),
+        words: z.array(z.string()),
+        matched: z.number(),
+        sessionIds: z.array(z.string()),
+        byWords: z.array(z.string()),
+        byMeaning: z.array(
+          z.object({ sessionId: z.string(), similarity: z.number() })
+        ),
+        meaning: z.object({
+          status: z.enum(["ok", "unavailable"]),
+          reason: z.string().optional(),
+        }),
+      })
+    )
+    .optional(),
   /** A list row (`focusSessions.list({ nextMove: true })`'s projection) + `inWindow`. */
   nodes: z.array(
     FocusSessionWireSchema.extend({
@@ -630,6 +663,11 @@ const UpdateBodySchema = z.object({
   // cannot lose a concurrent attach; the two may be sent together, in which
   // case the wholesale assignment lands first and the append is applied on top.
   addAgentId: z.string().min(1).optional(),
+  // Take ONE agent off the roster, through the ONE detach door
+  // (`detachSessionAgent`), never the wholesale `agentIds`. A person, and an
+  // agent removing ITSELF, apply at once; an agent removing ANOTHER agent is
+  // governed like a hand-off (`gateAgentRemoval`).
+  removeAgentId: z.string().min(1).optional(),
   // What the session must yield: UPSERTED by key onto the stored lists,
   // then written through `expectedOutputs` / `criteria` below (one merge).
   outcomes: outcomeDeclarationsSchema.optional(),
@@ -647,8 +685,9 @@ const UpdateBodySchema = z.object({
   // Free-form metadata bag — SHALLOW-MERGED into the existing row metadata.
   metadata: z.record(z.string(), z.unknown()).optional(),
   // DEPRECATED alias — prefer `outcomes` (kind "fact"). WHOLESALE replace of
-  // the session's binary acceptance criteria (max 12).
-  criteria: sessionCriteriaSchema.optional(),
+  // the session's binary acceptance criteria: the whole list, its playbook's
+  // and its own (max `MAX_STORED_SESSION_CRITERIA`).
+  criteria: storedSessionCriteriaSchema.optional(),
   // FOLLOW a playbook with this live session; `null` RELEASES it. The session
   // joins that playbook's runs and STAYS in the work lens (follow ≠ run,
   // 2026-10-12). ONE implementation (`follow-playbook.ts`), shared with the
@@ -1053,7 +1092,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "that follow a playbook: run from it, or filed in a goal whose method " +
       "it is (each window node's `playbookMatch` says which: `session` or " +
       "`goal`). `subjectEntityId` narrows it to the sessions on one thing " +
-      "(its subject, or a worker targeting it). Each goal carries its method " +
+      "(its subject, or a worker targeting it). `query` narrows it to the " +
+      "sessions found by words: topics separated by commas, every word of a " +
+      "topic in the session's title or goal, settled work of any age " +
+      "included, and to the sessions each topic MEANS (its words and the " +
+      "session's title and goal compared by the pod's embedding model, among " +
+      "the 95 open first then newest moved); `topics` says what each topic " +
+      "found, by words and by meaning with each similarity, and says when " +
+      "the meaning half could not be read. A query with no word to match is a 400. " +
+      "Each goal carries its method " +
       "(`playbookId`, `currentStage`, `stages`). For an unbound key, pod-wide when neither " +
       "`workspaceId` nor `projectId` is given. A workspace-bound key reads " +
       "its own workspace, far ends included, and another `workspaceId` is a " +
@@ -1091,6 +1138,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         rootSessionId: uuidQueryParam.optional(),
         playbookId: uuidQueryParam.optional(),
         subjectEntityId: uuidQueryParam.optional(),
+        // The resume read: topics split on commas, every word of a topic in
+        // the title or goal (`session-topics.ts`).
+        query: z.string().max(SESSION_QUERY_MAX_CHARS).optional(),
         // `lean` (default): each node as a pod app reads it; `full`: the row.
         detail: z.enum(WORK_GRAPH_HUB_DETAILS).optional(),
       }),
@@ -1779,7 +1829,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   });
 
   /**
-   * GET /focus-sessions/graph?workspaceId=&projectId=&windowHours=&kind=&lens=&trackId=&rootSessionId=&playbookId=&subjectEntityId=&detail=
+   * GET /focus-sessions/graph?workspaceId=&projectId=&windowHours=&kind=&lens=&trackId=&rootSessionId=&playbookId=&subjectEntityId=&query=&detail=
    *
    * The work graph (`buildWorkGraph`); `trackId` narrows it to one goal,
    * `rootSessionId` to one wave (one or the other). STATIC, so it is registered before
@@ -1888,6 +1938,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         return c.json({ error: `${name} is not a valid id: ${value}` }, 400);
       }
     }
+    // Absent (or empty) = no narrow; one with no word to match is refused by
+    // the service (BAD_REQUEST → 400), never read as "nothing matches".
+    const query = c.req.query("query") || undefined;
+    if (query && query.length > SESSION_QUERY_MAX_CHARS) {
+      return c.json(
+        { error: `query is longer than ${SESSION_QUERY_MAX_CHARS} characters` },
+        400
+      );
+    }
 
     try {
       const graph = await buildWorkGraph({
@@ -1910,6 +1969,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             : undefined,
         playbookId,
         subjectEntityId,
+        query,
       });
       // Lean by default: what a pod app reads of each node
       // (`toWorkGraphHubNode`); `detail=full` sends the whole row.
@@ -2484,6 +2544,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       ) {
         delete patch.criteria;
       }
+      // The same merge re-sends the whole stored deliverables list: an echo of
+      // it writes nothing, and must not make a criteria-only PATCH more.
+      if (
+        patch.expectedOutputs !== undefined &&
+        isDeepStrictEqual(patch.expectedOutputs, existing.expectedOutputs)
+      ) {
+        delete patch.expectedOutputs;
+      }
 
       // Step 2a: AUTHORITY FLOOR on the slots, before the membrane: the same
       // `fileableExpectedOutputs` as `updateFocusSession`.
@@ -2713,6 +2781,67 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         }
       }
 
+      // Step 2d': ROSTER REMOVAL — one agent off the roster (`removeAgentId`),
+      // decided and applied here as its own act (the MCP door's rule,
+      // `updateFocusSession`): a person, or an agent removing ITSELF (a worker
+      // refusing the session), at once; an agent removing ANOTHER agent asks
+      // the hand-off's governance. Nothing else asked ⇒ its outcome answers.
+      let removal: AgentHandOffDecision | undefined;
+      if (patch.removeAgentId !== undefined) {
+        const removing = patch.removeAgentId.trim();
+        delete patch.removeAgentId;
+        let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
+        if (agentUserId && removing !== agentUserId) {
+          removal = await gateAgentRemoval({
+            userId,
+            agentUserId,
+            workspaceId: existing.workspaceId,
+            sessionId: id,
+            goal: existing.goal,
+            title: existing.title,
+            agentId: removing,
+            reasoning: patch.reasoning,
+          });
+          if (removal.status === "denied") {
+            return c.json({ error: removal.reason }, 403);
+          }
+        }
+        if (!removal || removal.status === "granted") {
+          const { detachSessionAgent } =
+            await import("../../../services/focus-sessions/attach-session-agent.js");
+          const detached = await detachSessionAgent({
+            sessionId: id,
+            agentId: removing,
+            userId,
+          });
+          if (detached.status === "detached") roster = detached.agentIds;
+        }
+        if (!patchAsksForMore(patch, roster)) {
+          if (removal?.status === "proposed") {
+            return jsonGoverned(c, {
+              status: "proposed",
+              message: proposedMessageFor(
+                removal.proposalType,
+                "Taking an agent off this session was proposed for review"
+              ),
+              proposalId: removal.proposalId,
+              summary: removal.summary,
+              reviewPath: removal.reviewPath,
+              reviewUrl: removal.reviewUrl,
+              removal,
+              ...(handOffs.length > 0 ? { handOffs } : {}),
+              session: null,
+            });
+          }
+          return c.json({
+            ...existing,
+            agentIds: roster,
+            ...(removal ? { removal } : {}),
+            ...(handOffs.length > 0 ? { handOffs } : {}),
+          });
+        }
+      }
+
       // Step 2e: FILING — an agent's track filing is its OWN forced proposal
       // (`session-filing-gate.ts`, the MCP door's rule), so the rest of the
       // patch is not held with it. Proposed ⇒ dropped from this patch
@@ -2755,6 +2884,21 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         }
       }
 
+      // C6: a criteria change that is the agent's OWN to make applies
+      // directly: the SAME predicate `updateFocusSession` asks, read from the
+      // loaded row (a body `metadata` never reaches it: its server-owned keys
+      // were dropped above). It holds only for a patch an Undo can restore.
+      const nextCriteria = patch.criteria as SessionCriterion[] | undefined;
+      const ownSessionCriteria =
+        !!agentUserId &&
+        nextCriteria !== undefined &&
+        (await isOwnSessionCriteriaChange({
+          session: existing,
+          next: nextCriteria,
+          agentUserId,
+          patch,
+        }));
+
       // Gate data: every field being patched so focus_session/update can
       // materialize on approve. The goal rides ONLY when it changes; the session
       // is named by the display-only `sessionName` (`session-update-goal.ts`).
@@ -2780,8 +2924,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         reasoning: patch.reasoning,
         // This door stamps no Undo on its receipt, so nothing reads the row:
         // an auto-approved update's receipt is an event on the session's spine
-        // (`session-bookkeeping-receipt.ts`, plan 527996fa 0.7).
-        sessionReceipt: "activity",
+        // (`session-bookkeeping-receipt.ts`, plan 527996fa 0.7). The one
+        // exception: an own criteria change keeps its proposals receipt,
+        // stamped with its Undo below.
+        ...(ownSessionCriteria ? {} : { sessionReceipt: "activity" as const }),
+        ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
+        // An agent letting a playbook go is the person's call: proposed.
+        ...(agentUserId && patch.followPlaybookId === null
+          ? { forcePropose: true }
+          : {}),
         data: {
           id,
           ...sessionGoalPayload(existing, patch.goal),
@@ -2922,12 +3073,19 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // delegation, a reviewer's return note, or an approval's lineage.
       // An AGENT's list adds and updates, never deletes (C6) — the same mode
       // the MCP door and the approval executor apply.
-      if (patch.expectedOutputs !== undefined)
-        set.expectedOutputs = mergeExpectedOutputs(
-          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-          patch.expectedOutputs,
-          { keepUnlisted: !!agentUserId }
+      // Then the ONE ask stamp every door runs: who handed a slot to the
+      // person, kept when its ask is re-posed, and no commitment lowered.
+      if (patch.expectedOutputs !== undefined) {
+        const stored =
+          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+        set.expectedOutputs = stampAskProvenance(
+          stored,
+          mergeExpectedOutputs(stored, patch.expectedOutputs, {
+            keepUnlisted: !!agentUserId,
+          }),
+          { askedBy: agentUserId ?? null }
         );
+      }
       // Shallow-merge, exactly like the `metadata` bag below — `verificationReport`
       // is the SAME shape of thing: an open JSONB bag written by SEVERAL
       // independent producers at different moments in a session's life.
@@ -2972,6 +3130,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         set.metadata = drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(metadataPatch)}::jsonb`;
       }
 
+      // UNDO RECORD for an own criteria change (C6), as `updateFocusSession`
+      // stamps it: the before-state read right before the write.
+      const ownCriteriaReceiptId =
+        ownSessionCriteria && "granted" in perm
+          ? perm.autoApprovedProposalId
+          : undefined;
+      const undoBefore = ownCriteriaReceiptId
+        ? await readSessionUndoSnapshot(db, id)
+        : null;
+
       let updated: typeof focusSessions.$inferSelect | undefined;
       try {
         [updated] = await writeSessionPatch(db, {
@@ -2989,12 +3157,31 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         throw err;
       }
 
+      if (updated && ownCriteriaReceiptId) {
+        await stampSessionUpdate({
+          proposalId: ownCriteriaReceiptId,
+          sessionId: id,
+          before: undoBefore,
+          after: updated,
+        });
+      }
+
       // GRADES DECLARED UP FRONT (W5): a written criteria change keeps the
       // grade slots in step, as every criteria door does. Never throws.
       if (updated && patch.criteria !== undefined) {
         const { fileDeclaredGradeSlots } =
           await import("../../../services/focus-sessions/evaluations/record.js");
         await fileDeclaredGradeSlots(id);
+      }
+      // C6: the own criteria change says so in the room, with its Undo.
+      if (updated && ownSessionCriteria && nextCriteria !== undefined) {
+        await postOwnCriteriaChangeNotice({
+          sessionId: id,
+          before: existing.criteria,
+          after: nextCriteria,
+          receiptId: ownCriteriaReceiptId,
+          updatedAt: updated.updatedAt ?? null,
+        });
       }
 
       // The TARGETS, after the row write, through THE writer every door uses.
@@ -3200,6 +3387,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         // Which hand-offs to other agents this patch asked for, and which are
         // waiting on a person (not on the roster yet).
         ...(handOffs.length > 0 ? { handOffs } : {}),
+        // Taking another agent off, waiting on a person: still on the roster.
+        ...(removal ? { removal } : {}),
         // An agent's filing waiting on a person: NOT applied with the rest.
         ...(filing ? { filing } : {}),
         ...(blockGuidelines ? { blockGuidelines } : {}),

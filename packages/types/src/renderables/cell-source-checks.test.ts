@@ -253,6 +253,27 @@ describe("checkCellSource: advice is never a refusal", () => {
     expect(r.advice[0]!.line).toBe(1);
   });
 
+  it("a token name no host declares is advice naming the real one, once per name", () => {
+    const r = checkCellSource({
+      source:
+        "<style>\nbody { color: var(--synap-foreground); background: transparent; }\n.dot { fill: var(--synap-accent); stroke: var(--synap-bg); }\n.x { color: var(--synap-accent-contrast, var(--synap-bg)); }\n</style>",
+      mechanism: "iframe",
+    });
+    expect(r.refusals).toEqual([]);
+    expect(r.advice.map((a) => [a.code, a.line, a.message])).toEqual([
+      [
+        "unknown_token",
+        3,
+        "Line 3 reads var(--synap-bg), a token no host declares (2 reads): the nearest real one is var(--synap-background).",
+      ],
+      [
+        "unknown_token",
+        4,
+        "Line 4 reads var(--synap-accent-contrast), a token no host declares: the nearest real one is var(--synap-primary-button-text).",
+      ],
+    ]);
+  });
+
   it("tokens, alt text and buttons give no advice", () => {
     const r = checkCellSource({
       source:
@@ -287,5 +308,29 @@ describe("formatCellSourceRefusal", () => {
     expect(text).toContain('Line 20 imports "lib19"');
     expect(text).not.toContain("Line 21 imports");
     expect(text).toContain("…and 5 more.");
+  });
+});
+
+describe("kit layers (frame contract v6)", () => {
+  const frame = (source: string) =>
+    checkCellSource({ source, mechanism: "frame" }).refusals.map((r) => r.code);
+  it("a frame cell may import a kit layer, @synap/kit/<layer>", () => {
+    expect(frame('import { E } from "@synap/kit/editor";')).toEqual([]);
+    expect(
+      checkCellSource({
+        source: "export default 1;",
+        mechanism: "frame",
+        deps: { "@synap/kit/editor": "*" },
+      }).refusals
+    ).toEqual([]);
+  });
+  it("anything else under @synap/kit is still not provided", () => {
+    for (const s of [
+      'import x from "@synap/kit/Editor";',
+      'import x from "@synap/kit/editor/deep";',
+      'import x from "@synap/kitchen";',
+      'import x from "@synap/kit/";',
+    ])
+      expect(frame(s), s).toEqual(["unprovided_import"]);
   });
 });

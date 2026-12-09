@@ -26,8 +26,16 @@ import {
   type ComputerKeyState,
 } from "@synap-core/types/computers";
 import { computersT } from "./copy";
-import { AGENT_CONNECT_COMMAND } from "@synap-core/types/agents";
-import { resolveComputerBelongsToLabel } from "@synap-core/types/vocabulary";
+import {
+  AGENT_CONNECT_COMMAND,
+  WORK_PROTOCOLS,
+  type WorkProtocol,
+} from "@synap-core/types/agents";
+import {
+  resolveComputerBelongsToLabel,
+  resolveWorkProtocolLabel,
+  sentenceCaseLabel,
+} from "@synap-core/types/vocabulary";
 import type { SubjectEventLike } from "../../../_lib/object/subject-activity";
 import type { StatusKind } from "../../components/status-pill";
 
@@ -82,6 +90,8 @@ export interface ComputerLike {
   waker?: { online: boolean; wakesAgents: boolean } | null;
   /** Whose computer it is (0388): the person's own, an agent's, or shared. */
   belongsTo?: ComputerBelongsTo | null;
+  /** The work it takes, by work protocol (`machines.setTakes`): null = all. */
+  takes?: readonly WorkProtocol[] | null;
   agents: ComputerAgentLike[];
   owner?: { id: string; name: string } | null;
 }
@@ -440,14 +450,24 @@ export function revokeLine(c: ComputerLike): string {
 
 // ─── "Wakes agents": what the card says about the waker ──────────────
 
-/** The CLI, as every command the console hands over names it. */
-const CLI = AGENT_CONNECT_COMMAND.replace(/ init$/, "");
-/** Installs the waker as a login service: macOS only (synap-cli waker.ts). */
-export const WAKER_INSTALL_COMMAND = `${CLI} waker install`;
-/** Runs the waker in the foreground: any other OS keeps it running itself. */
-export const WAKER_RUN_COMMAND = `${CLI} waker`;
+/** The CLI package, as every command the console hands over names it. */
+const CLI_PACKAGE = AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
+  / init$/,
+  ""
+);
+/**
+ * The ONE command a computer runs, once: installs the CLI globally (a service
+ * cannot run from npx's cache, synap-cli `checkSynapEntry`), then installs the
+ * waker as a login service (launchd on macOS, a systemd user unit on Linux).
+ */
+export const WAKER_INSTALL_COMMAND = `npm install -g ${CLI_PACKAGE} && synap waker install`;
+/** Runs the waker in the foreground: an OS with no service keeps it running itself. */
+export const WAKER_RUN_COMMAND = `npx ${CLI_PACKAGE} waker`;
 /** Says whether the waker service runs and what the pod answers it. */
-export const WAKER_STATUS_COMMAND = `${CLI} waker status`;
+export const WAKER_STATUS_COMMAND = "synap waker status";
+/** Linux only: a user service stops at logout unless the user lingers (synap-cli prints this). */
+const LINGER_NOTE =
+  "It stops when you log out of this computer. To keep it running on a server, run once: sudo loginctl enable-linger $USER";
 
 export interface WakerWords {
   /** The card's sentence. */
@@ -461,8 +481,8 @@ export interface WakerWords {
 /**
  * The "Wakes agents" card's words, from the switch and the waker as the wake
  * rule reads it (`computerWakerOf`): `waker === null` = no waker ever polled
- * (hand over the command that starts one, `waker install` on macOS, which is
- * the only OS it installs on); `online === false` = one ran and its lease
+ * (hand over the command that installs one, on macOS and Linux, the OSes it
+ * installs a service on); `online === false` = one ran and its lease
  * lapsed (it is installed, so hand over `waker status`).
  */
 export function wakerWords(c: ComputerLike): WakerWords {
@@ -489,16 +509,83 @@ export function wakerWords(c: ComputerLike): WakerWords {
     };
   }
   const os = platformLabel(c.platform);
-  const mac = os === "macOS";
-  const keepRunning =
-    "keep it running (a service manager can start it at boot).";
+  const service = os === "macOS" || os === "Linux";
   return {
     line: `${lead} Start its waker on ${name}:`,
-    command: mac ? WAKER_INSTALL_COMMAND : WAKER_RUN_COMMAND,
-    note: mac
-      ? null
+    command: service ? WAKER_INSTALL_COMMAND : WAKER_RUN_COMMAND,
+    note: service
+      ? os === "Linux"
+        ? LINGER_NOTE
+        : null
       : os
-        ? `On ${os}, ${keepRunning}`
+        ? `The waker installs as a service on macOS and Linux only. On ${os}, keep it running (a service manager can start it at boot).`
         : "Keep it running (a service manager can start it at boot).",
   };
+}
+
+// ─── Takes (decision a47cab7b) ───────────────────────────────────────
+
+/** What it takes, as one choice: all work, one protocol, or (set elsewhere) none. */
+export type TakesChoice = "all" | "none" | WorkProtocol;
+
+/** Its `takes` as the one choice it reads as; absent or every protocol = all. */
+export function takesChoice(
+  takes: readonly WorkProtocol[] | null | undefined
+): TakesChoice {
+  if (!takes) return "all";
+  const named = WORK_PROTOCOLS.filter((p) => takes.includes(p));
+  if (named.length === WORK_PROTOCOLS.length) return "all";
+  return named[0] ?? "none";
+}
+
+/**
+ * The choices the card offers: all work, or one protocol only. Never none
+ * (`machines.setTakes` takes at least one).
+ */
+export function takesChoices(): Array<{
+  key: "all" | WorkProtocol;
+  label: string;
+}> {
+  const t = computersT();
+  return [
+    { key: "all", label: t("takes.choice.all") },
+    ...WORK_PROTOCOLS.map((p) => ({
+      key: p,
+      label: sentenceCaseLabel(resolveWorkProtocolLabel(p)),
+    })),
+  ];
+}
+
+/** What `machines.setTakes` is sent for a choice: all work is `null` (the default). */
+export function takesInput(
+  choice: "all" | WorkProtocol
+): WorkProtocol[] | null {
+  return choice === "all" ? null : [choice];
+}
+
+/** The card's sentence: what it takes, and what that refuses. */
+export function takesLine(c: Pick<ComputerLike, "name" | "takes">): string {
+  const t = computersT();
+  const choice = takesChoice(c.takes);
+  if (choice === "all") return t("takes.all", { computer: c.name });
+  if (choice === "none") return t("takes.none", { computer: c.name });
+  return t("takes.one", {
+    computer: c.name,
+    work: resolveWorkProtocolLabel(choice),
+  });
+}
+
+/** The receipt once it is changed. */
+export function takesSavedLine(
+  name: string,
+  takes: readonly WorkProtocol[] | null
+): string {
+  const t = computersT();
+  const choice = takesChoice(takes);
+  return choice === "all" || choice === "none"
+    ? t("takes.savedAll", { computer: name })
+    : t("takes.savedOne", {
+        computer: name,
+        work: resolveWorkProtocolLabel(choice),
+      });
 }

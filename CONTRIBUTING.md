@@ -111,7 +111,7 @@ Postgres, schema coherence, build, a boot smoke test, the Docker build) must be
 green for a commit to be released; its parts run as parallel "Release gate:
 …" jobs, and the check named **Release gate** passes only when every part it
 needs succeeded. **Full suite** (all tests, the test floor, the tripwires,
-`pnpm audit`) reports the rest.
+`pnpm audit` of the advisories the change adds) reports the rest.
 
 CI runs in three tiers. A pull request runs the tests of what it can break:
 the packages it changes, every workspace package that depends on them (read
@@ -121,7 +121,10 @@ code (outside a package, `packages/database`, `packages/types`,
 `packages/core`, CI files, the lockfile) runs the full suite, and **API e2e**
 runs only when the API surface changes (`scripts/ci/affected.mjs`). A check
 whose work is not needed still runs and passes through a "Not affected" step
-that writes why to the run's summary. Every push to `main` runs everything. A
+that writes why to the run's summary. A merge-queue entry runs the Release
+gate and the whole Full suite on the tree it will land (the pull request plus
+every entry ahead of it), and takes API e2e from the pull request's own run
+when that run passed it. Every push to `main` runs everything. A
 pod updates only to a `main` commit whose post-merge run had all four
 required checks green (`scripts/ci/release-gate-wait.mjs`).
 

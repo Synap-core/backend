@@ -43,9 +43,18 @@ export const CELL_BRIDGE_READ_OPS = {
   // things in each. What a board drawn from a playbook reads. Bounded like
   // the board: `firstN` cards per state (at most 50), `windowDays` of done
   // and lost; `properties` also carries each card's properties.
-  "flow.of": ["profileSlug", "trackId", "windowDays", "firstN", "properties"],
+  // `profileSlugs` (frame contract 8): several kinds in ONE read, answered
+  // per kind (`CellBridgeBatchAnswer`), instead of one read per kind.
+  "flow.of": [
+    "profileSlug",
+    "profileSlugs",
+    "trackId",
+    "windowDays",
+    "firstN",
+    "properties",
+  ],
   "lifecycle.throughput": ["profileSlug", "trackId", "bucket", "count"],
-  "attention.needsYou": ["profileSlug", "trackId", "limit"],
+  "attention.needsYou": ["profileSlug", "profileSlugs", "trackId", "limit"],
   "attention.count": ["profileSlug", "trackId"],
   "sessions.list": ["profileSlug", "entityId", "status", "kind", "limit"],
   "lifecycle.home": [],
@@ -58,8 +67,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // One object by id, read by the procedure its own page reads:
   // `focusSessions.getLean`, `playbooks.process`, `playbooks.scorecard`,
   // `projects.get` with its pillars (`projectPillarsAnswer`).
+  // `playbookIds` (frame contract 8): several processes in one read.
   "sessions.get": ["id"],
-  "playbook.process": ["playbookId"],
+  "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
   "project.pillars": ["id"],
@@ -83,6 +93,72 @@ export const CELL_BRIDGE_READ_OPS = {
   // Params: id (entity uuid), direction (source|target|both), type (relation type filter),
   // limit, offset. The host stamps its workspace lens.
   "graph.of": ["id", "direction", "type", "limit", "offset"],
+  // What a space RUNS, for a page that draws its machinery (the live
+  // machinery page, decision d2389fad): its automations with their run
+  // counts (`automations.list`, answered through `automationsListAnswer`:
+  // no flow definition, no trigger settings beyond the event or schedule),
+  // one automation's recent runs (`automations.listRuns`, through
+  // `automationRunsAnswer`: no payload, no snapshot), the playbooks usable in
+  // the space (`playbooks.listAllPage` narrowed to it, through
+  // `playbooksListAnswer`), and the surfaces one object carries
+  // (`surfaces.forObject`, through `surfacesOfAnswer`: no address).
+  "automations.list": ["status", "limit", "offset"],
+  "automations.runs": ["automationId", "limit"],
+  "playbooks.list": ["status", "limit", "cursor"],
+  "surfaces.of": ["kind", "id"],
+  // What a space CONNECTS to, for the outside layer of a space map (plan
+  // d6587451): its declared data sources (the spaces it reads a domain
+  // from, `settings.defaultSources` / `sourceRoles`), the projects that run
+  // through it, and its outbound webhooks without their address
+  // (`connectionsListAnswer`); and the capabilities usable in it, the
+  // integrations with their connected state and the standalone skills
+  // (`capabilities.registry.sections`, through `capabilitiesListAnswer`).
+  "connections.list": [],
+  "capabilities.list": ["limit"],
+  // ONE object of the machinery, by its id (wave eb60e1fd): what a cell that
+  // draws a single playbook, automation, run or capability reads. By id,
+  // whatever the lens, floored to the viewer like `sessions.get`; each through
+  // its own allowlist (`playbookGetAnswer`, `automationGetAnswer`,
+  // `automationRunAnswer`, `capabilityGetAnswer`). A playbook's RUN is a
+  // session: it reads through `sessions.get`.
+  "playbooks.get": ["id"],
+  "automations.get": ["id"],
+  "automations.run": ["id"],
+  "capabilities.get": ["id"],
+  // A space's HEALTH (frame contract 10): the space design rules as findings,
+  // the one judgement `synap_diagnose` (workspace mode) and orient read
+  // (`readSpaceHealth`, `services/space-contract`). A map draws the server's
+  // findings instead of judging the space a second way. Lean
+  // (`spaceHealthAnswer`); a failed read is an error, never "no issues".
+  "space.health": [],
+  // What the pod FORECASTS (frame contract 14): each measured trend the pod
+  // fits (today its disks: used space, growth a day, days until full), with
+  // the history the fit read. The ONE forecast the pod-health tick alerts on
+  // (`diskForecast`, `services/pod-health`) and the owner's disk card quotes:
+  // a cell draws it, never fits a second one. Pod-wide (no space); a pod
+  // admin's read only. Lean (`podForecastsAnswer`); a failed read is an
+  // error, never "nothing to forecast".
+  "pod.forecasts": [],
+  // The pod's MAPS (frame contract 17, graph consolidation step 7): lean
+  // networks a graph cell draws (`graph-maps.ts`). `kinds.map`: the kinds and
+  // roles the viewer reads, the relations declared between kinds and the
+  // kinds each role applies to, with a count per kind. `data.map`: the
+  // System Map's bounded entity graph (`graph.getSystemMapEntityGraph`),
+  // narrowed to one `kind` when asked, one page of at most 250 things.
+  // `engine.map`: the playbooks, automations and tools, an automation linked
+  // to each playbook it runs and a playbook to each tool it is granted. In
+  // the host's space when it names one, else the viewer's whole floor;
+  // `engine.map` on a project: one map of its spaces
+  // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  "kinds.map": [],
+  "data.map": ["kind", "limit", "offset"],
+  "engine.map": [],
+  // What the pod holds, BY KIND (frame contract 19): each kind's count and
+  // how the things of two kinds link, with how many links
+  // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
+  // host's space when it names one, else the viewer's whole floor; on a
+  // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  "data.kinds": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -106,7 +182,163 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * for every space, drawn in a frame that claims to be one space's.
  */
 export const CELL_BRIDGE_SPACE_READ_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["lens.page"]);
+  new Set<CellBridgeReadOp>(["lens.page", "connections.list", "space.health"]);
+
+/**
+ * Ops a cell on a PROJECT reads once per space of the project (the host names
+ * the project as its lens, `projectId` beside `workspaceId`): what one space
+ * holds, runs or connects to. The pod runs each in every space the project
+ * uses that the caller can read (never more: a scoped key stays in its grant)
+ * and answers a {@link CellBridgeProjectAnswer}. Every other op reads in the
+ * host's `workspaceId` lens, project or not.
+ *
+ * Not here: `profiles.list` (kinds are pod-wide or a space's own, read once),
+ * `lens.page` (one space's page by definition), and the reads of one object
+ * by its id (`entities.get`, `views.get`...), which the pod floors as is.
+ * `playbook.process` is one of those: it reads the playbook by its id, the
+ * caller's whole floor, and each part of it in the space that HOLDS the
+ * playbook (never the host's lens), so on a project it already reads a
+ * playbook of any space the caller reads, once.
+ * `automations.runs` and `surfaces.of` are here because their procedures
+ * narrow to the space: a space where the object is not answers nothing for
+ * it (left out of `spaces`, never "unavailable").
+ */
+export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>([
+    "entities.list",
+    "views.list",
+    "flow.of",
+    // What waits on the person, per space (frame contract 8): a kind's
+    // needs-you in every space of the project, as its flow is.
+    "attention.needsYou",
+    "automations.list",
+    "automations.runs",
+    "playbooks.list",
+    "surfaces.of",
+    "connections.list",
+    "capabilities.list",
+    "space.health",
+  ]);
+
+/**
+ * The pod's maps a project lens answers as ONE map of the op's own shape
+ * (decision 573c6a88: a project's Data and Engine), never per space, so a
+ * map cell draws a project as it draws a space. `data.kinds`: what is filed
+ * in the project, read once over the caller's floor (a thing counted once,
+ * a link between two of its spaces kept). `engine.map`: run in every space
+ * of the project the caller reads, merged (`mergeEngineMaps`); a space
+ * whose read fails fails the read.
+ */
+export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["data.kinds", "engine.map"]);
+
+/** The most spaces one project read runs in; the rest are counted in `omitted`. */
+export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
+
+/**
+ * How an op answers under the host's PROJECT FILTER (frame contract 16,
+ * `projectFilter` beside `workspaceId`; founder, 7 Dec 2026): "this space,
+ * only what is filed in this project". Distinct from the project LENS above
+ * (`projectId`, which runs an op in every space of a project).
+ *
+ *   - `filters`: the op's answer is a set of the space's records and the pod
+ *     narrows it to the project INSIDE the space (the intersection of the
+ *     space and the project, never the project across spaces).
+ *   - `unaffected`: not a set of the space's records (one object by its id,
+ *     the vocabulary, or what the space runs): the project does not apply and
+ *     the answer is the one a read without the filter gives.
+ *   - `refused`: a set of records the pod cannot yet prove it narrows to the
+ *     intersection: the door answers 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`,
+ *     never the whole space dressed as the project's.
+ *
+ * One entry per op (`Record<CellBridgeReadOp, …>`): a new op does not build
+ * until it is classified.
+ */
+export type CellBridgeProjectFilterMode = "filters" | "unaffected" | "refused";
+
+export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
+  Record<CellBridgeReadOp, CellBridgeProjectFilterMode>
+> = {
+  "entities.list": "filters",
+  // A KIND's board; a ROLE's board reads the project across spaces
+  // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
+  "lifecycle.board": "filters",
+  "entities.get": "unaffected",
+  "profiles.list": "unaffected",
+  "documents.get": "unaffected",
+  "sessions.get": "unaffected",
+  "playbook.process": "unaffected",
+  "playbook.scorecard": "unaffected",
+  "project.pillars": "unaffected",
+  "views.get": "unaffected",
+  "profiles.get": "unaffected",
+  "propertyDefs.list": "unaffected",
+  "lifecycle.get": "unaffected",
+  "graph.of": "unaffected",
+  "automations.list": "unaffected",
+  "automations.runs": "unaffected",
+  "playbooks.list": "unaffected",
+  "surfaces.of": "unaffected",
+  "connections.list": "unaffected",
+  "capabilities.list": "unaffected",
+  "space.health": "unaffected",
+  "pod.forecasts": "unaffected",
+  // One object of the machinery by its id (frame contract 15): not a set of records.
+  "playbooks.get": "unaffected",
+  "automations.get": "unaffected",
+  "automations.run": "unaffected",
+  "capabilities.get": "unaffected",
+  // Not proven to intersect: `flow.of` also counts the space's open runs per
+  // flow, `attention.*` / `sessions.list` / `lifecycle.home|moving` / `lens.page`
+  // fold halves some of which follow no project, `views.*` run a stored query.
+  "views.list": "refused",
+  "views.execute": "refused",
+  "flow.of": "refused",
+  "lifecycle.throughput": "refused",
+  "attention.needsYou": "refused",
+  "attention.count": "refused",
+  "sessions.list": "refused",
+  "lifecycle.home": "refused",
+  "lifecycle.moving": "refused",
+  "lens.page": "refused",
+  // The pod's maps (frame contract 17): counts and neighbours over the whole
+  // pod or space, not proven to narrow to a project.
+  "kinds.map": "refused",
+  "data.map": "refused",
+  "engine.map": "refused",
+  // What the pod holds by kind (frame contract 19): the same whole-pod or
+  // whole-space overview, not proven to narrow to a project.
+  "data.kinds": "refused",
+};
+
+/**
+ * One space's part of a project read: the op's own one-space answer, or the
+ * reason that space could not be read. A failed space is said, never folded
+ * into an empty answer. `name` is the space's name (frame contract 8), read
+ * once per project read on the viewer's floor; null when it could not be
+ * named.
+ */
+export type CellBridgeProjectSpaceAnswer =
+  | { workspaceId: string; name: string | null; status: "ok"; answer: unknown }
+  | {
+      workspaceId: string;
+      name: string | null;
+      status: "unavailable";
+      error: string;
+    };
+
+/**
+ * The answer to a {@link CELL_BRIDGE_PROJECT_SPACE_OPS} op read on a project:
+ * one entry per space the caller can read, in the project's order (its home
+ * space first, then the spaces it uses, oldest first). A space the caller
+ * cannot read is not listed. `omitted` counts readable spaces past
+ * {@link CELL_BRIDGE_PROJECT_MAX_SPACES}, not read.
+ */
+export interface CellBridgeProjectAnswer {
+  projectId: string;
+  spaces: CellBridgeProjectSpaceAnswer[];
+  omitted: number;
+}
 
 /** Why a host refuses `op` under this lens, or null when it may answer. */
 export function cellBridgeReadRefusal(
@@ -147,6 +379,1295 @@ export function projectPillarsAnswer(answer: unknown): {
   };
 }
 
+// ── What a space runs: lean answers (the machinery reads) ───────────────────
+// Each is an ALLOWLIST over the row its procedure returns, like
+// `projectPillarsAnswer`: a column added to the table later reaches no frame
+// until it is named here. An answer without its list was not that read: it
+// throws, so the page gets an error, never an empty space.
+
+const recordOf = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
+const textOrNull = (v: unknown, max: number): string | null =>
+  typeof v === "string" && v.length > 0 ? v.slice(0, max) : null;
+const numberOr0 = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : 0;
+const isoOrNull = (v: unknown): string | null =>
+  v instanceof Date
+    ? v.toISOString()
+    : typeof v === "string" && v.length > 0
+      ? v
+      : null;
+function listOf(answer: unknown, key: string, what: string): unknown[] {
+  const list = recordOf(answer)[key];
+  if (!Array.isArray(list)) throw new Error(`${what} could not be read.`);
+  return list;
+}
+
+/**
+ * When an automation fires, said without its settings: the event pattern of
+ * an event trigger, the schedule of a cron trigger, nothing of a webhook's
+ * (its configuration can hold the address that calls it) or a manual one.
+ * An event rule may keep its pattern on the flow (`flowDefinition.triggerConfig`).
+ */
+export function automationTriggerSummary(
+  triggerType: unknown,
+  triggerConfig: unknown,
+  flowDefinition: unknown
+): { eventPattern?: string; expression?: string; timezone?: string } {
+  const config = recordOf(triggerConfig);
+  if (triggerType === "event") {
+    const pattern =
+      textOrNull(config.eventPattern, 200) ??
+      textOrNull(
+        recordOf(recordOf(flowDefinition).triggerConfig).eventPattern,
+        200
+      );
+    return pattern ? { eventPattern: pattern } : {};
+  }
+  if (triggerType === "cron") {
+    const expression = textOrNull(config.expression, 100);
+    const timezone = textOrNull(config.timezone, 64);
+    return {
+      ...(expression ? { expression } : {}),
+      ...(timezone ? { timezone } : {}),
+    };
+  }
+  return {};
+}
+
+/** The playbooks an automation starts: its `playbook_run` steps. */
+function playbooksRunBy(
+  flowDefinition: unknown
+): Array<{ playbookId: string | null; playbookName: string | null }> {
+  const nodes = recordOf(flowDefinition).nodes;
+  if (!Array.isArray(nodes)) return [];
+  return nodes
+    .map(recordOf)
+    .filter((n) => n.type === "playbook_run")
+    .map((n) => {
+      const data = recordOf(n.data);
+      return {
+        playbookId: textOrNull(data.playbookId, 64),
+        playbookName: textOrNull(data.playbookName, 200),
+      };
+    });
+}
+
+export interface AutomationFrameRow {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  triggerType: string | null;
+  trigger: ReturnType<typeof automationTriggerSummary>;
+  /** How many steps its flow has (its trigger is not a step). */
+  steps: number;
+  runsPlaybooks: Array<{
+    playbookId: string | null;
+    playbookName: string | null;
+  }>;
+  runs: { total: number; succeeded: number; failed: number };
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  errorMessage: string | null;
+  workspaceId: string | null;
+}
+
+/** The `automations.list` answer: the space's automations, lean. */
+export function automationsListAnswer(answer: unknown): {
+  automations: AutomationFrameRow[];
+} {
+  const rows = listOf(answer, "automations", "The space's automations");
+  return {
+    automations: rows.map(recordOf).map((a) => {
+      const nodes = recordOf(a.flowDefinition).nodes;
+      return {
+        id: String(a.id),
+        name: textOrNull(a.name, 200) ?? "",
+        description: textOrNull(a.description, 500),
+        status: textOrNull(a.status, 32),
+        triggerType: textOrNull(a.triggerType, 32),
+        trigger: automationTriggerSummary(
+          a.triggerType,
+          a.triggerConfig,
+          a.flowDefinition
+        ),
+        steps: Array.isArray(nodes) ? nodes.length : 0,
+        runsPlaybooks: playbooksRunBy(a.flowDefinition),
+        runs: {
+          total: numberOr0(a.runCount),
+          succeeded: numberOr0(a.successCount),
+          failed: numberOr0(a.failureCount),
+        },
+        lastRunAt: isoOrNull(a.lastRunAt),
+        nextRunAt: isoOrNull(a.nextRunAt),
+        errorMessage: textOrNull(a.errorMessage, 280),
+        workspaceId: textOrNull(a.workspaceId, 64),
+      };
+    }),
+  };
+}
+
+/** The `automations.runs` answer: one automation's recent runs, lean. */
+export function automationRunsAnswer(answer: unknown): {
+  runs: Array<{
+    id: string;
+    status: string | null;
+    startedAt: string | null;
+    completedAt: string | null;
+    subjectEntityId: string | null;
+    triggeredBy: string | null;
+    stopReason: string | null;
+    errorMessage: string | null;
+    stepsCompleted: number;
+    stepsFailed: number;
+  }>;
+} {
+  const rows = listOf(answer, "runs", "The automation's runs");
+  return {
+    runs: rows.map(recordOf).map((r) => ({
+      id: String(r.id),
+      status: textOrNull(r.status, 32),
+      startedAt: isoOrNull(r.startedAt),
+      completedAt: isoOrNull(r.completedAt),
+      subjectEntityId: textOrNull(r.subjectEntityId, 64),
+      triggeredBy: textOrNull(r.triggeredBy, 64),
+      stopReason: textOrNull(r.stopReason, 280),
+      errorMessage: textOrNull(r.errorMessage, 280),
+      stepsCompleted: numberOr0(r.stepsCompleted),
+      stepsFailed: numberOr0(r.stepsFailed),
+    })),
+  };
+}
+
+/** The `playbooks.list` answer: the playbooks usable in the space, lean. */
+export function playbooksListAnswer(answer: unknown): {
+  playbooks: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    status: string | null;
+    scope: string | null;
+    subjectProfile: string | null;
+    executor: string | null;
+    /** The automation that runs it as a flow, when it has one. */
+    flowAutomationId: string | null;
+    stages: number;
+    /**
+     * The kinds of output it declares it makes (`playbookOutputKinds`); empty
+     * when it declares none. Optional: a pod older than this field leaves it
+     * out, which means "this pod does not say", never "none".
+     */
+    outputKinds?: string[];
+    workspaceId: string | null;
+    updatedAt: string | null;
+  }>;
+  nextCursor: string | null;
+} {
+  const rows = listOf(answer, "playbooks", "The space's playbooks");
+  return {
+    playbooks: rows.map(recordOf).map((p) => ({
+      id: String(p.id),
+      name: textOrNull(p.name, 200) ?? "",
+      description: textOrNull(p.description, 500),
+      status: textOrNull(p.status, 32),
+      scope: textOrNull(p.scope, 32),
+      subjectProfile: textOrNull(p.subjectProfile, 120),
+      executor: textOrNull(p.executor, 64),
+      flowAutomationId: textOrNull(p.flowAutomationId, 64),
+      stages: Array.isArray(p.stages) ? p.stages.length : 0,
+      outputKinds: playbookOutputKinds(p),
+      workspaceId: textOrNull(p.workspaceId, 64),
+      updatedAt: isoOrNull(p.updatedAt),
+    })),
+    nextCursor: textOrNull(recordOf(answer).nextCursor, 500),
+  };
+}
+
+/**
+ * The kinds of output a playbook declares it makes: the distinct `kind` of
+ * each slot of its own `expectedOutputs`, then of each stage's
+ * `expectedOutputs` in stage order, first seen first. A slot with no kind
+ * names none. A kind is the slot's own word (a record kind such as `post`,
+ * or an artifact such as `document`, `pull_request`), unmapped: the reader
+ * decides which of them are kinds of its space. At most 30. THE rule: the
+ * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it.
+ */
+export function playbookOutputKinds(p: Record<string, unknown>): string[] {
+  const slots = [
+    ...(Array.isArray(p.expectedOutputs) ? p.expectedOutputs : []),
+    ...(Array.isArray(p.stages) ? p.stages : [])
+      .slice(0, MAX_STAGES)
+      .flatMap((s) => {
+        const outputs = recordOf(s).expectedOutputs;
+        return Array.isArray(outputs) ? outputs : [];
+      }),
+  ];
+  const kinds = new Set<string>();
+  for (const slot of slots) {
+    const kind = textOrNull(recordOf(slot).kind, 64);
+    if (kind) kinds.add(kind);
+    if (kinds.size >= 30) break;
+  }
+  return [...kinds];
+}
+
+/**
+ * The `surfaces.of` answer: the surfaces one object carries, without their
+ * address (a page knows no pod URL; it opens an object by kind and id) or the
+ * store that answered. A store that could not be read stays listed: it is
+ * not "nothing there".
+ */
+export function surfacesOfAnswer(answer: unknown): {
+  rows: Array<{
+    id: string;
+    body: string | null;
+    relation: string | null;
+    anchor: { kind: string; id: string } | null;
+    title: string;
+    viewType: string | null;
+    cellKey: string | null;
+    slot: string | null;
+    readOnly: boolean;
+  }>;
+  unavailable: Array<{ source: string; error: string }>;
+} {
+  const rows = listOf(answer, "rows", "The object's surfaces");
+  const unavailable = recordOf(answer).unavailable;
+  return {
+    rows: rows.map(recordOf).map((s) => {
+      const anchor = recordOf(s.anchor);
+      return {
+        id: String(s.id),
+        body: textOrNull(s.body, 32),
+        relation: textOrNull(s.relation, 32),
+        anchor:
+          typeof anchor.kind === "string" && typeof anchor.id === "string"
+            ? { kind: anchor.kind, id: anchor.id }
+            : null,
+        title: textOrNull(s.title, 200) ?? "",
+        viewType: textOrNull(s.viewType, 32),
+        cellKey: textOrNull(s.cellKey, 200),
+        slot: textOrNull(s.slot, 32),
+        readOnly: s.readOnly === true,
+      };
+    }),
+    unavailable: Array.isArray(unavailable)
+      ? unavailable.map(recordOf).map((u) => ({
+          source: textOrNull(u.source, 64) ?? "",
+          error: textOrNull(u.error, 280) ?? "",
+        }))
+      : [],
+  };
+}
+
+// ── One object of the machinery: lean answers (the per-object engine reads) ──
+// A cell that draws ONE playbook, automation, run or capability reads these
+// (wave eb60e1fd; the flow-map adapters `fromPlaybook`, `fromAutomation`).
+// Each is an ALLOWLIST over the row its procedure returns, shaped so the
+// adapters read it as they read the procedure's own row: a column added to a
+// table later reaches no frame until it is named here.
+
+/** The most steps / edges of a flow one frame read carries (the rest is cut, `flowCut` says so). */
+export const AUTOMATION_FRAME_MAX_NODES = 200;
+export const AUTOMATION_FRAME_MAX_EDGES = 400;
+/** How many recent runs `automations.get` carries (constant: one bounded read). */
+export const AUTOMATION_FRAME_RECENT_RUNS = 5;
+
+const MAX_STAGES = 60;
+
+/**
+ * Who runs a playbook or one of its steps, as the author declared it: the run's
+ * own agent (`self`), Synap AI, a persona, an agent by id, a role on a
+ * computer, an engine on a computer. Names and ids only (never a credential);
+ * a list is the ordered fallbacks.
+ */
+export type PlaybookRunnerRefFrame =
+  | "self"
+  | "synap_ai"
+  | { synapAi: { persona?: string } }
+  | { agentId: string }
+  | { role: string; computer?: string }
+  | { engine: string; computer?: string };
+export type PlaybookRunnerFrame =
+  PlaybookRunnerRefFrame | PlaybookRunnerRefFrame[];
+
+function runnerRefOf(v: unknown): PlaybookRunnerRefFrame | null {
+  if (v === "self" || v === "synap_ai") return v;
+  const r = recordOf(v);
+  const computer = textOrNull(r.computer, 200);
+  if ("synapAi" in r) {
+    const persona = textOrNull(recordOf(r.synapAi).persona, 120);
+    return { synapAi: persona ? { persona } : {} };
+  }
+  const agentId = textOrNull(r.agentId, 200);
+  if (agentId) return { agentId };
+  const role = textOrNull(r.role, 120);
+  if (role) return { role, ...(computer ? { computer } : {}) };
+  const engine = textOrNull(r.engine, 120);
+  if (engine) return { engine, ...(computer ? { computer } : {}) };
+  return null;
+}
+
+function runnerOf(v: unknown): PlaybookRunnerFrame | null {
+  if (Array.isArray(v)) {
+    const refs = v
+      .slice(0, 8)
+      .map(runnerRefOf)
+      .filter((x): x is PlaybookRunnerRefFrame => x !== null);
+    return refs.length > 0 ? refs : null;
+  }
+  return runnerRefOf(v);
+}
+
+/** One declared activator (what starts a playbook), without anything a person typed as data. */
+export interface PlaybookActivatorFrame {
+  on: string;
+  status: string | string[] | null;
+  cron: string | null;
+  timezone: string | null;
+  startsPaused: boolean;
+  handToAgentId: string | null;
+  min: number | null;
+  playbook: string | null;
+  outcome: string | null;
+  size: string | null;
+  mode: string | null;
+  maxPendingApprovals: number | null;
+  /** Leave out a thing that carries this property. */
+  unless: { property: string } | null;
+  /** Keep a thing whose property holds one of these status values. */
+  only: { property: string; in: string[] } | null;
+}
+
+function activatorsOf(subjectProfile: unknown, row: unknown) {
+  const list = recordOf(subjectProfile).activators ?? recordOf(row).activators;
+  return (Array.isArray(list) ? list : [])
+    .slice(0, 12)
+    .map(recordOf)
+    .filter((a) => typeof a.on === "string")
+    .map((a): PlaybookActivatorFrame => {
+      const unless = recordOf(a.unless);
+      const only = recordOf(a.only);
+      return {
+        on: String(a.on).slice(0, 32),
+        status: Array.isArray(a.status)
+          ? a.status
+              .filter((x): x is string => typeof x === "string")
+              .slice(0, 20)
+              .map((x) => x.slice(0, 200))
+          : textOrNull(a.status, 200),
+        cron: textOrNull(a.cron, 120),
+        timezone: textOrNull(a.timezone, 64),
+        startsPaused: a.startsPaused === true,
+        handToAgentId: textOrNull(a.handToAgentId, 64),
+        min: typeof a.min === "number" ? a.min : null,
+        playbook: textOrNull(a.playbook, 200),
+        outcome: textOrNull(a.outcome, 32),
+        size: textOrNull(a.size, 32),
+        mode: textOrNull(a.mode, 32),
+        maxPendingApprovals:
+          typeof a.maxPendingApprovals === "number"
+            ? a.maxPendingApprovals
+            : null,
+        unless: textOrNull(unless.property, 120)
+          ? { property: textOrNull(unless.property, 120)! }
+          : null,
+        only: textOrNull(only.property, 120)
+          ? {
+              property: textOrNull(only.property, 120)!,
+              in: Array.isArray(only.in)
+                ? only.in
+                    .filter((x): x is string => typeof x === "string")
+                    .slice(0, 50)
+                    .map((x) => x.slice(0, 200))
+                : [],
+            }
+          : null,
+      };
+    });
+}
+
+/**
+ * The `playbooks.get` answer: ONE playbook as the flow-map adapter reads a
+ * playbook row (`fromPlaybook`): its definition with the stages (criteria and
+ * expected outputs, each trimmed), its params (names only), its schedule and
+ * the subject kind. Never the goal template, the tool and guidance lists, the
+ * runner or the input strategy. An answer without an id and a name was not a
+ * playbook read: it throws.
+ */
+export function playbookGetAnswer(answer: unknown): {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  scope: string | null;
+  executor: string | null;
+  version: number | null;
+  subjectProfile: string | null;
+  flowAutomationId: string | null;
+  /** Who runs it, as declared (a step may name its own). */
+  runner: PlaybookRunnerFrame | null;
+  /** What starts it (`subjectProfile.activators`). */
+  activators: PlaybookActivatorFrame[];
+  params: Array<{
+    name: string;
+    required: boolean;
+    description: string | null;
+  }>;
+  schedule: { cron: string; timezone: string | null; on: boolean } | null;
+  stages: Array<{
+    key: string;
+    name: string;
+    goal: string;
+    description: string | null;
+    category: string | null;
+    /** The subject status this step works in, and the one its approved work reaches. */
+    subjectStatus: string | null;
+    onApproved: string | null;
+    /** What the step waits for: a person, a check, or a named proposal. */
+    gate: { kind: string; proposalType: string | null } | null;
+    runner: PlaybookRunnerFrame | null;
+    criteria: Array<{
+      key: string;
+      label: string | null;
+      statement: string;
+      check: string | null;
+    }>;
+    expectedOutputs: Array<{
+      key: string | null;
+      kind: string;
+      label: string;
+      owner: "human" | "agent" | null;
+    }>;
+  }>;
+  workspaceId: string | null;
+  updatedAt: string | null;
+} {
+  const p = recordOf(answer);
+  if (typeof p.id !== "string" || typeof p.name !== "string") {
+    throw new Error("The playbook could not be read.");
+  }
+  const subject = recordOf(p.subjectProfile);
+  const schedule = recordOf(p.schedule);
+  const params = Array.isArray(p.params) ? p.params : [];
+  return {
+    id: p.id,
+    name: textOrNull(p.name, 200) ?? "",
+    description: textOrNull(p.description, 1000),
+    status: textOrNull(p.status, 32),
+    scope: textOrNull(p.scope, 32),
+    executor: textOrNull(p.executor, 64),
+    version: typeof p.version === "number" ? p.version : null,
+    subjectProfile:
+      typeof p.subjectProfile === "string"
+        ? textOrNull(p.subjectProfile, 120)
+        : (textOrNull(subject.profileSlug, 120) ??
+          textOrNull(subject.slug, 120)),
+    flowAutomationId: textOrNull(p.flowAutomationId, 64),
+    runner: runnerOf(p.runner),
+    activators: activatorsOf(p.subjectProfile, p),
+    params: params
+      .slice(0, 50)
+      .map(recordOf)
+      .filter((d) => typeof d.name === "string")
+      .map((d) => ({
+        name: String(d.name).slice(0, 120),
+        required: d.required === true,
+        description: textOrNull(d.description, 280),
+      })),
+    schedule:
+      typeof schedule.cron === "string"
+        ? {
+            cron: schedule.cron.slice(0, 100),
+            timezone: textOrNull(schedule.timezone, 64),
+            on: schedule.on === true,
+          }
+        : null,
+    stages: (Array.isArray(p.stages) ? p.stages : [])
+      .slice(0, MAX_STAGES)
+      .map(recordOf)
+      .filter((s) => typeof s.key === "string" || typeof s.name === "string")
+      .map((s) => ({
+        key: textOrNull(s.key, 120) ?? textOrNull(s.name, 120) ?? "",
+        name: textOrNull(s.name, 200) ?? textOrNull(s.key, 200) ?? "",
+        goal: textOrNull(s.goal, 1000) ?? "",
+        description: textOrNull(s.description, 500),
+        category: textOrNull(s.category, 32),
+        subjectStatus: textOrNull(s.subjectStatus, 200),
+        onApproved: textOrNull(s.onApproved, 200),
+        gate: textOrNull(recordOf(s.gate).kind, 32)
+          ? {
+              kind: textOrNull(recordOf(s.gate).kind, 32)!,
+              proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+            }
+          : typeof recordOf(s.gate).proposalType === "string"
+            ? {
+                // an awaited gate: no `kind`, only the proposal it waits for
+                kind: "awaits",
+                proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+              }
+            : null,
+        runner: runnerOf(s.runner),
+        criteria: (Array.isArray(s.criteria) ? s.criteria : [])
+          .slice(0, 30)
+          .map(recordOf)
+          .filter(
+            (c) => typeof c.key === "string" && typeof c.statement === "string"
+          )
+          .map((c) => ({
+            key: String(c.key).slice(0, 120),
+            label: textOrNull(c.label, 200),
+            statement: String(c.statement).slice(0, 500),
+            check:
+              typeof c.check === "string"
+                ? textOrNull(c.check, 64)
+                : textOrNull(recordOf(c.check).kind, 64),
+          })),
+        expectedOutputs: (Array.isArray(s.expectedOutputs)
+          ? s.expectedOutputs
+          : []
+        )
+          .slice(0, 30)
+          .map(recordOf)
+          .filter(
+            (o) => typeof o.label === "string" || typeof o.key === "string"
+          )
+          .map((o) => ({
+            key: textOrNull(o.key, 120),
+            kind: textOrNull(o.kind, 64) ?? "output",
+            label: textOrNull(o.label, 200) ?? textOrNull(o.key, 200) ?? "",
+            owner:
+              o.owner === "human"
+                ? "human"
+                : o.owner === "agent"
+                  ? "agent"
+                  : null,
+          })),
+      })),
+    workspaceId: textOrNull(p.workspaceId, 64),
+    updatedAt: isoOrNull(p.updatedAt),
+  };
+}
+
+/** A step's `data` keys a map reads; every other key (prompts, URLs, headers, credentials) stays on the pod. */
+const STEP_DATA_TEXT_KEYS = [
+  "label",
+  "name",
+  "triggerType",
+  "playbookId",
+  "playbookName",
+  "automationId",
+  "skillId",
+  "verbId",
+  "capabilityId",
+  "profileSlug",
+  // The labels the automation registry's summaries read (wave eb60e1fd,
+  // lane E): a step's title and its kind, never its configuration.
+  "commandTitle",
+  "skillTitle",
+  "automationName",
+  "verbLabel",
+  "capabilityName",
+  "cellKind",
+  "stepType",
+  "outputType",
+  "eventType",
+  "eventPattern",
+  "schedule",
+  "cronExpression",
+  "status",
+] as const;
+
+/** A condition's field and operator: structure. Its literal value can carry data and stays on the pod. */
+const CONDITION_FIELD_KEYS = ["field", "property", "key", "path"] as const;
+const CONDITION_OPERATOR_KEYS = ["operator", "op"] as const;
+
+function conditionRows(
+  v: unknown
+): Array<{ field: string | null; operator: string | null }> {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, 20)
+    .map(recordOf)
+    .map((c) => ({
+      field:
+        CONDITION_FIELD_KEYS.map((k) => textOrNull(c[k], 120)).find(Boolean) ??
+        null,
+      operator:
+        CONDITION_OPERATOR_KEYS.map((k) => textOrNull(c[k], 32)).find(
+          Boolean
+        ) ?? null,
+    }))
+    .filter((c) => c.field !== null || c.operator !== null);
+}
+
+function stepData(data: unknown): Record<string, unknown> {
+  const d = recordOf(data);
+  const out: Record<string, unknown> = {};
+  for (const key of STEP_DATA_TEXT_KEYS) {
+    const v = textOrNull(d[key], 200);
+    if (v) out[key] = v;
+  }
+  // A wait's duration ("5m", or a number of seconds).
+  if (typeof d.duration === "number" && Number.isFinite(d.duration)) {
+    out.duration = d.duration;
+  } else {
+    const duration = textOrNull(d.duration, 64);
+    if (duration) out.duration = duration;
+  }
+  // A condition's rows: the field and the operator, never the value compared
+  // with (a literal can be a person's data). A bare expression string is not
+  // kept for the same reason.
+  const conditions = conditionRows(d.conditions);
+  if (conditions.length > 0) out.conditions = conditions;
+  // A switch's cases: the handle and its label.
+  if (Array.isArray(d.cases)) {
+    out.cases = d.cases
+      .slice(0, 50)
+      .map(recordOf)
+      .filter((c) => typeof c.value === "string")
+      .map((c) => ({
+        value: String(c.value).slice(0, 120),
+        label: textOrNull(c.label, 200),
+      }));
+  }
+  // A trigger's event pattern, schedule and the kind it watches (not its
+  // other settings: a webhook's can hold the address that calls it).
+  const config = recordOf(d.config);
+  const slug = textOrNull(recordOf(config.filters).profileSlug, 120);
+  const kept: Record<string, unknown> = {};
+  const eventPattern = textOrNull(config.eventPattern, 200);
+  const expression = textOrNull(config.expression, 100);
+  const timezone = textOrNull(config.timezone, 64);
+  if (eventPattern) kept.eventPattern = eventPattern;
+  if (expression) kept.expression = expression;
+  if (timezone) kept.timezone = timezone;
+  if (slug) kept.filters = { profileSlug: slug };
+  if (Object.keys(kept).length > 0) out.config = kept;
+  return out;
+}
+
+/** One run of an automation, lean. `nodeStatus`: step id → its status in that run (`fromAutomation`'s `runNodeStatus`). */
+export interface AutomationRunFrameRow {
+  id: string;
+  status: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  subjectEntityId: string | null;
+  triggeredBy: string | null;
+  stopReason: string | null;
+  errorMessage: string | null;
+  stepsCompleted: number;
+  stepsFailed: number;
+  nodeStatus: Record<string, string>;
+}
+
+function automationRunRow(
+  r: Record<string, unknown>,
+  nodeStatus: Record<string, string>
+): AutomationRunFrameRow {
+  return {
+    id: String(r.id),
+    status: textOrNull(r.status, 32),
+    startedAt: isoOrNull(r.startedAt),
+    completedAt: isoOrNull(r.completedAt),
+    subjectEntityId: textOrNull(r.subjectEntityId, 64),
+    triggeredBy: textOrNull(r.triggeredBy, 64),
+    stopReason: textOrNull(r.stopReason, 280),
+    errorMessage: textOrNull(r.errorMessage, 280),
+    stepsCompleted: numberOr0(r.stepsCompleted),
+    stepsFailed: numberOr0(r.stepsFailed),
+    nodeStatus,
+  };
+}
+
+/** Step runs `{ nodeId, status }` → step id → status (the first row of a node wins). */
+export function nodeStatusOf(steps: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!Array.isArray(steps)) return out;
+  for (const s of steps
+    .slice(0, AUTOMATION_FRAME_MAX_NODES * 2)
+    .map(recordOf)) {
+    const node = textOrNull(s.nodeId, 120);
+    const status = textOrNull(s.status, 32);
+    if (node && status && !(node in out)) out[node] = status;
+  }
+  return out;
+}
+
+/**
+ * The `automations.get` answer: ONE automation with its flow and its most
+ * recent runs. The flow is `fromAutomation`'s input (`flowDefinition`: nodes
+ * `{ id, type, data }`, edges `{ id, source, target, sourceHandle, label }`),
+ * with each step's `data` cut to the keys a map reads (`stepData`: never a
+ * prompt, an address or a header), no positions, and at most
+ * `AUTOMATION_FRAME_MAX_NODES` steps (`flowCut` is true when it was cut).
+ * `runs` are the last `AUTOMATION_FRAME_RECENT_RUNS`, newest first, each with
+ * its per-step status. The trigger is said without its settings
+ * (`automationTriggerSummary`). An answer without an id was not an
+ * automation read: it throws.
+ */
+export function automationGetAnswer(
+  automation: unknown,
+  runs: ReadonlyArray<{ run: unknown; steps: unknown }>
+): {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string | null;
+  triggerType: string | null;
+  trigger: ReturnType<typeof automationTriggerSummary>;
+  flowDefinition: {
+    nodes: Array<{
+      id: string;
+      type: string;
+      data: Record<string, unknown>;
+    }>;
+    edges: Array<{
+      id: string;
+      source: string;
+      target: string;
+      sourceHandle: string | null;
+      label: string | null;
+    }>;
+  };
+  flowCut: boolean;
+  runs: AutomationRunFrameRow[];
+  runCounts: { total: number; succeeded: number; failed: number };
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  errorMessage: string | null;
+  workspaceId: string | null;
+} {
+  const a = recordOf(automation);
+  if (typeof a.id !== "string") {
+    throw new Error("The automation could not be read.");
+  }
+  const flow = recordOf(a.flowDefinition);
+  const nodes = (Array.isArray(flow.nodes) ? flow.nodes : [])
+    .map(recordOf)
+    .filter((n) => typeof n.id === "string");
+  const kept = nodes.slice(0, AUTOMATION_FRAME_MAX_NODES);
+  const ids = new Set(kept.map((n) => String(n.id)));
+  const allEdges = (Array.isArray(flow.edges) ? flow.edges : [])
+    .map(recordOf)
+    .filter(
+      (e) =>
+        typeof e.id === "string" &&
+        typeof e.source === "string" &&
+        typeof e.target === "string" &&
+        ids.has(e.source) &&
+        ids.has(e.target)
+    );
+  return {
+    id: a.id,
+    name: textOrNull(a.name, 200) ?? "",
+    description: textOrNull(a.description, 500),
+    status: textOrNull(a.status, 32),
+    triggerType: textOrNull(a.triggerType, 32),
+    trigger: automationTriggerSummary(
+      a.triggerType,
+      a.triggerConfig,
+      a.flowDefinition
+    ),
+    flowDefinition: {
+      nodes: kept.map((n) => ({
+        id: String(n.id).slice(0, 120),
+        type: textOrNull(n.type, 64) ?? "command",
+        data: stepData(n.data),
+      })),
+      edges: allEdges.slice(0, AUTOMATION_FRAME_MAX_EDGES).map((e) => ({
+        id: String(e.id).slice(0, 120),
+        source: String(e.source).slice(0, 120),
+        target: String(e.target).slice(0, 120),
+        sourceHandle: textOrNull(e.sourceHandle, 120),
+        label: textOrNull(e.label, 200),
+      })),
+    },
+    flowCut:
+      nodes.length > AUTOMATION_FRAME_MAX_NODES ||
+      allEdges.length > AUTOMATION_FRAME_MAX_EDGES,
+    runs: runs
+      .slice(0, AUTOMATION_FRAME_RECENT_RUNS)
+      .map(({ run, steps }) =>
+        automationRunRow(recordOf(run), nodeStatusOf(steps))
+      ),
+    runCounts: {
+      total: numberOr0(a.runCount),
+      succeeded: numberOr0(a.successCount),
+      failed: numberOr0(a.failureCount),
+    },
+    lastRunAt: isoOrNull(a.lastRunAt),
+    nextRunAt: isoOrNull(a.nextRunAt),
+    errorMessage: textOrNull(a.errorMessage, 280),
+    workspaceId: textOrNull(a.workspaceId, 64),
+  };
+}
+
+/**
+ * The `automations.run` answer: ONE automation run (`automations.getRun`, as
+ * pod admin's `runs.get` reads it) with each step's status, and no trigger
+ * payload, definition snapshot, step inputs or outputs. `automationId` names
+ * the automation it ran, so a cell can read its flow (`automations.get`). An
+ * answer without a run was not that read: it throws.
+ */
+export function automationRunAnswer(answer: unknown): AutomationRunFrameRow & {
+  automationId: string | null;
+  steps: Array<{
+    nodeId: string;
+    status: string | null;
+    errorMessage: string | null;
+    startedAt: string | null;
+    completedAt: string | null;
+  }>;
+  workspaceId: string | null;
+} {
+  const read = recordOf(answer);
+  const run = recordOf(read.run);
+  if (typeof run.id !== "string" || !Array.isArray(read.steps)) {
+    throw new Error("The automation run could not be read.");
+  }
+  const steps = read.steps
+    .slice(0, AUTOMATION_FRAME_MAX_NODES * 2)
+    .map(recordOf)
+    .filter((s) => typeof s.nodeId === "string");
+  return {
+    ...automationRunRow(run, nodeStatusOf(steps)),
+    automationId: textOrNull(run.automationId, 64),
+    steps: steps.map((s) => ({
+      nodeId: String(s.nodeId).slice(0, 120),
+      status: textOrNull(s.status, 32),
+      errorMessage: textOrNull(s.errorMessage, 280),
+      startedAt: isoOrNull(s.startedAt),
+      completedAt: isoOrNull(s.completedAt),
+    })),
+    workspaceId: textOrNull(run.workspaceId, 64),
+  };
+}
+
+/** One part (a connection, a built-in, a skill) of a capability. */
+interface CapabilityPartFrameRow {
+  id: string;
+  name: string;
+  kind: string | null;
+  approved: boolean;
+}
+
+/**
+ * The `capabilities.get` answer: ONE capability (a named bundle,
+ * `capabilities.containers.get`) with its parts grouped, the base it extends
+ * and its add-ons. Names, kinds and the approved flag; never the container's
+ * metadata, its creator or an agent id. An answer without a capability was
+ * not that read: it throws.
+ */
+export function capabilityGetAnswer(answer: unknown): {
+  id: string;
+  name: string;
+  description: string | null;
+  approved: boolean;
+  templateKey: string | null;
+  workspaceId: string | null;
+  updatedAt: string | null;
+  extends: { id: string; name: string } | null;
+  addOns: Array<{ id: string; name: string; description: string | null }>;
+  parts: {
+    connections: CapabilityPartFrameRow[];
+    builtins: CapabilityPartFrameRow[];
+    skills: CapabilityPartFrameRow[];
+  };
+} {
+  const read = recordOf(answer);
+  const cap = recordOf(read.capability);
+  if (typeof cap.id !== "string") {
+    throw new Error("The capability could not be read.");
+  }
+  const parts = recordOf(read.parts);
+  const partList = (v: unknown): CapabilityPartFrameRow[] =>
+    (Array.isArray(v) ? v : [])
+      .slice(0, 100)
+      .map(recordOf)
+      .filter((x) => typeof x.id === "string")
+      .map((x) => ({
+        id: String(x.id),
+        name: textOrNull(x.name, 200) ?? "",
+        kind: textOrNull(x.kind, 32),
+        approved: x.approved === true,
+      }));
+  const base = recordOf(read.extends);
+  return {
+    id: cap.id,
+    name: textOrNull(cap.name, 200) ?? "",
+    description: textOrNull(cap.description, 500),
+    approved: cap.approved === true,
+    templateKey: textOrNull(cap.templateKey, 200),
+    workspaceId: textOrNull(cap.workspaceId, 64),
+    updatedAt: isoOrNull(cap.updatedAt),
+    extends:
+      typeof base.id === "string"
+        ? { id: base.id, name: textOrNull(base.name, 200) ?? "" }
+        : null,
+    addOns: (Array.isArray(read.addOns) ? read.addOns : [])
+      .slice(0, 50)
+      .map(recordOf)
+      .filter((x) => typeof x.id === "string")
+      .map((x) => ({
+        id: String(x.id),
+        name: textOrNull(x.name, 200) ?? "",
+        description: textOrNull(x.description, 280),
+      })),
+    parts: {
+      connections: partList(parts.connections),
+      builtins: partList(parts.builtins),
+      skills: partList(parts.skills),
+    },
+  };
+}
+
+// ── What a space connects to: lean answers (the outside layer) ──────────────
+
+/** One part of `connections.list` that could not be read. */
+export interface ConnectionsListUnavailable {
+  part: "sources" | "webhooks";
+  error: string;
+}
+
+/** What `connections.list` reads, each part as it settled. */
+export interface ConnectionsListParts {
+  /** `workspaces.get` of the space (its settings and `usedByProjectIds`). */
+  workspace: PromiseSettledResult<unknown>;
+  /** `webhooks.listForWorkspace`: the space's active outbound webhooks. */
+  webhooks: PromiseSettledResult<unknown>;
+}
+
+export interface ConnectionsListAnswer {
+  /**
+   * The space's declared data edges, one per domain (`settings.sourceRoles`
+   * and `settings.defaultSources`): the role it plays for that domain and
+   * the space it reads the domain from. Empty when it declares none.
+   */
+  sources: Array<{
+    domain: string;
+    role: string | null;
+    sourceWorkspaceId: string | null;
+    label: string | null;
+  }>;
+  /** The projects that run through the space (that the viewer sees). */
+  usedByProjectIds: string[];
+  /**
+   * Its active outbound webhooks: where its events go, WITHOUT the address
+   * (a frame knows no URL) or the secret.
+   */
+  webhooks: Array<{
+    id: string;
+    name: string;
+    eventTypes: string[];
+    active: boolean;
+    lastTriggeredAt: string | null;
+  }>;
+  /** A part that could not be read: listed, never an empty list. */
+  unavailable: ConnectionsListUnavailable[];
+}
+
+const errorText = (reason: unknown): string =>
+  (reason instanceof Error ? reason.message : String(reason)).slice(0, 280) ||
+  "Could not be read.";
+
+/**
+ * The `connections.list` answer, an ALLOWLIST over its two reads. A part that
+ * failed is named in `unavailable` and its lists stay empty; when every part
+ * failed the read throws (the frame gets an error, never an empty space).
+ */
+export function connectionsListAnswer(
+  parts: ConnectionsListParts
+): ConnectionsListAnswer {
+  const unavailable: ConnectionsListUnavailable[] = [];
+  let sources: ConnectionsListAnswer["sources"] = [];
+  let usedByProjectIds: string[] = [];
+  let webhooks: ConnectionsListAnswer["webhooks"] = [];
+
+  if (parts.workspace.status === "fulfilled") {
+    const ws = recordOf(parts.workspace.value);
+    const settings = recordOf(ws.settings);
+    const roles = recordOf(settings.sourceRoles);
+    const defaults = recordOf(settings.defaultSources);
+    const domains = [
+      ...new Set([...Object.keys(roles), ...Object.keys(defaults)]),
+    ]
+      .sort()
+      .slice(0, 100);
+    sources = domains.map((domain) => {
+      const source = recordOf(defaults[domain]);
+      return {
+        domain: domain.slice(0, 120),
+        role: textOrNull(roles[domain], 32),
+        sourceWorkspaceId: textOrNull(source.workspaceId, 64),
+        label: textOrNull(source.label, 200),
+      };
+    });
+    usedByProjectIds = Array.isArray(ws.usedByProjectIds)
+      ? ws.usedByProjectIds
+          .filter((id): id is string => typeof id === "string")
+          .slice(0, 100)
+      : [];
+  } else {
+    unavailable.push({
+      part: "sources",
+      error: errorText(parts.workspace.reason),
+    });
+  }
+
+  if (parts.webhooks.status === "fulfilled") {
+    const rows = parts.webhooks.value;
+    if (Array.isArray(rows)) {
+      webhooks = rows.map(recordOf).map((w) => ({
+        id: String(w.id),
+        name: textOrNull(w.name, 200) ?? "",
+        eventTypes: Array.isArray(w.eventTypes)
+          ? w.eventTypes
+              .filter((t): t is string => typeof t === "string")
+              .slice(0, 50)
+              .map((t) => t.slice(0, 120))
+          : [],
+        active: w.active === true,
+        lastTriggeredAt: isoOrNull(w.lastTriggeredAt),
+      }));
+    } else {
+      unavailable.push({
+        part: "webhooks",
+        error: "The space's webhooks could not be read.",
+      });
+    }
+  } else {
+    unavailable.push({
+      part: "webhooks",
+      error: errorText(parts.webhooks.reason),
+    });
+  }
+
+  if (unavailable.length === 2) {
+    throw new Error(
+      `What the space connects to could not be read: ${unavailable
+        .map((u) => u.error)
+        .join("; ")}`
+    );
+  }
+  return { sources, usedByProjectIds, webhooks, unavailable };
+}
+
+export interface CapabilitiesListAnswer {
+  /** Connected services and API/MCP tools, one per name, verbs counted. */
+  integrations: Array<{
+    id: string;
+    name: string;
+    kind: string | null;
+    description: string | null;
+    /** Switched on by the person (any copy). */
+    enabled: boolean;
+    /** null: the integration needs no account. */
+    connected: boolean | null;
+    provider: string | null;
+    verbs: number;
+    containerName: string | null;
+  }>;
+  /** Standalone runnable skills. */
+  skills: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    enabled: boolean;
+  }>;
+  /** Built-in bricks every space has: counted, not listed. */
+  builtins: number;
+  commands: number;
+}
+
+/**
+ * The `capabilities.list` answer: an ALLOWLIST over the sectioned registry
+ * read (`capabilities.registry.sections`), with no verb ids, settings,
+ * reach or links. An answer without its lists was not that read: it throws.
+ */
+export function capabilitiesListAnswer(
+  answer: unknown
+): CapabilitiesListAnswer {
+  const integrations = listOf(answer, "integrations", "The capabilities");
+  const skills = listOf(answer, "skills", "The capabilities");
+  const read = recordOf(answer);
+  return {
+    integrations: integrations.map(recordOf).map((i) => {
+      const connection = recordOf(i.connection);
+      const hasConnection = typeof connection.connected === "boolean";
+      return {
+        id: String(i.id),
+        name: textOrNull(i.name, 200) ?? "",
+        kind: textOrNull(i.kind, 32),
+        description: textOrNull(i.description, 280),
+        enabled: i.enabled === true,
+        connected: hasConnection ? connection.connected === true : null,
+        provider: textOrNull(connection.provider, 120),
+        verbs: Array.isArray(i.verbs) ? i.verbs.length : 0,
+        containerName: textOrNull(i.containerName, 200),
+      };
+    }),
+    skills: skills.map(recordOf).map((s) => ({
+      id: String(s.id),
+      name: textOrNull(s.name, 200) ?? "",
+      description: textOrNull(s.description, 280),
+      enabled: s.enabled === true,
+    })),
+    builtins: Array.isArray(read.builtins) ? read.builtins.length : 0,
+    commands: Array.isArray(read.commands) ? read.commands.length : 0,
+  };
+}
+
+// ── A space's health (frame contract 10) ────────────────────────────────────
+
+/** A finding's tier: `error` makes the machinery wrong, `warn` drifts, `info` is worth a look. */
+export type SpaceHealthTier = "error" | "warn" | "info";
+
+/** One thing a finding rests on (a playbook, a rule, a property, a status...). */
+export interface SpaceHealthEvidence {
+  kind: string;
+  id: string | null;
+  name: string;
+  note: string | null;
+}
+
+/** One finding of a check: its stable key, tier, sentence, evidence and one-line fix. */
+export interface SpaceHealthFinding {
+  /** Stable: the key an ignore names, and the key `synap_diagnose` lists. */
+  key: string;
+  tier: SpaceHealthTier;
+  what: string;
+  evidence: SpaceHealthEvidence[];
+  /** All the evidence there was (`evidence` may be cut to fit). */
+  evidenceTotal: number;
+  fix: string;
+  /** Rests on a definition touched in the last days. */
+  recent: boolean;
+}
+
+/**
+ * One check, where it stands: `ok` (read, nothing deviates), `findings`,
+ * `missing` (the space declares nothing for it), `cannot_tell` (capped or
+ * withheld: NOT "none"), `unavailable` (its read failed; `reason` says why).
+ */
+export interface SpaceHealthCheck {
+  id: string;
+  status: "ok" | "findings" | "missing" | "cannot_tell" | "unavailable";
+  reason: string | null;
+  notes: string[];
+  findings: SpaceHealthFinding[];
+  /** The findings the check produced and not ignored (`findings` may be cut). */
+  total: number;
+}
+
+/** The `space.health` answer: the space's health as `synap_diagnose` reads it, lean. */
+export interface SpaceHealthAnswer {
+  workspaceId: string;
+  name: string;
+  derivedAt: string | null;
+  /** Findings per tier, ignored ones not counted. */
+  tiers: Record<SpaceHealthTier, number>;
+  /** Findings an ignore hides, per tier: an ignored error is never invisible. */
+  ignoredTiers: Record<SpaceHealthTier, number>;
+  checks: SpaceHealthCheck[];
+  /** Findings the space chose to ignore, each with its reason. */
+  ignored: Array<{
+    key: string;
+    check: string;
+    tier: SpaceHealthTier;
+    what: string;
+    reason: string;
+  }>;
+  ignoredTotal: number;
+  /** True when entries were cut to fit the report (totals and tiers stay whole). */
+  shed: boolean;
+}
+
+const HEALTH_STATUSES = new Set([
+  "ok",
+  "findings",
+  "missing",
+  "cannot_tell",
+  "unavailable",
+]);
+const tierOf = (v: unknown): SpaceHealthTier =>
+  v === "error" || v === "warn" ? v : "info";
+const tiersOf = (v: unknown): Record<SpaceHealthTier, number> => {
+  const t = recordOf(v);
+  return {
+    error: numberOr0(t.error),
+    warn: numberOr0(t.warn),
+    info: numberOr0(t.info),
+  };
+};
+
+/**
+ * The `space.health` answer: an ALLOWLIST over `readSpaceHealth` (the report
+ * `synap_diagnose` carries for a space). Each finding keeps the service's key,
+ * tier, sentence, evidence and fix; the ignore store's problems and the
+ * contract's own stamps stay on the server. An answer without its checks was
+ * not a health read: it throws, so the frame gets an error, never "no issues".
+ */
+export function spaceHealthAnswer(answer: unknown): SpaceHealthAnswer {
+  const checks = listOf(answer, "checks", "The space's health");
+  const read = recordOf(answer);
+  const ignored = Array.isArray(read.ignored) ? read.ignored : [];
+  return {
+    workspaceId: textOrNull(read.workspaceId, 64) ?? "",
+    name: textOrNull(read.name, 200) ?? "",
+    derivedAt: isoOrNull(read.derivedAt),
+    tiers: tiersOf(read.tiers),
+    ignoredTiers: tiersOf(read.ignoredTiers),
+    checks: checks.map(recordOf).map((c) => {
+      const status = HEALTH_STATUSES.has(c.status as string)
+        ? (c.status as SpaceHealthCheck["status"])
+        : "unavailable";
+      return {
+        id: textOrNull(c.id, 64) ?? "",
+        status,
+        reason: textOrNull(c.reason, 500),
+        notes: Array.isArray(c.notes)
+          ? c.notes
+              .filter((n): n is string => typeof n === "string")
+              .map((n) => n.slice(0, 500))
+          : [],
+        findings: (Array.isArray(c.findings) ? c.findings : [])
+          .map(recordOf)
+          .map((f) => ({
+            key: textOrNull(f.key, 300) ?? "",
+            tier: tierOf(f.tier),
+            what: textOrNull(f.what, 1000) ?? "",
+            evidence: (Array.isArray(f.evidence) ? f.evidence : [])
+              .map(recordOf)
+              .map((e) => ({
+                kind: textOrNull(e.kind, 32) ?? "",
+                id: textOrNull(e.id, 64),
+                name: textOrNull(e.name, 200) ?? "",
+                note: textOrNull(e.note, 500),
+              })),
+            evidenceTotal: numberOr0(f.evidenceTotal),
+            fix: textOrNull(f.fix, 1000) ?? "",
+            recent: f.recent === true,
+          })),
+        total: numberOr0(c.total),
+      };
+    }),
+    ignored: ignored.map(recordOf).map((i) => ({
+      key: textOrNull(i.key, 300) ?? "",
+      check: textOrNull(i.check, 64) ?? "",
+      tier: tierOf(i.tier),
+      what: textOrNull(i.what, 1000) ?? "",
+      reason: textOrNull(i.reason, 1000) ?? "",
+    })),
+    ignoredTotal: numberOr0(read.ignoredTotal),
+    shed: read.shed !== undefined && read.shed !== null,
+  };
+}
+
 /** The largest page of a view's rows a frame reads at once (`views.execute` `limit`). */
 export const CELL_BRIDGE_VIEW_PAGE_MAX = 100;
 /** The deepest row a frame pages to (`views.execute` `offset`). */
@@ -177,10 +1698,73 @@ export function cellBridgeViewPage(params: Record<string, unknown>): {
 /** A param value a host forwards: a primitive, nothing nested. */
 export type CellBridgeParamValue = string | number | boolean;
 
+// ── Batch reads (frame contract 8) ──────────────────────────────────────────
+// A map of a project asks a kind's flow and its needs-you per kind, and a
+// playbook's process per playbook: tens of reads, against a budget of
+// FRAME_READ_LIMIT a minute per surface. A LIST param asks several in one
+// read; the answer is one item per key, each its own outcome.
+
+/**
+ * The params that carry a LIST of keys (several kinds, several playbooks).
+ * A frame sends an array of strings (or one comma-separated string); the
+ * host forwards it as ONE comma-separated string, so a list rides every
+ * host as a plain param. Slugs and ids hold no comma.
+ */
+export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
+  "profileSlugs",
+  "playbookIds",
+]);
+
+/** The most keys one batch read answers; the rest are refused, never cut. */
+export const CELL_BRIDGE_BATCH_MAX = 50;
+
+/**
+ * A list param's keys: trimmed, non-empty, each at most 200 characters,
+ * duplicates once, in the order given. More than
+ * {@link CELL_BRIDGE_BATCH_MAX} keys is null (refused, never cut short).
+ */
+export function cellBridgeListKeys(value: unknown): string[] | null {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : null;
+  if (!raw) return null;
+  const keys: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") return null;
+    const key = item.trim();
+    if (!key) continue;
+    if (key.length > 200 || key.includes(",")) return null;
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys.length > 0 && keys.length <= CELL_BRIDGE_BATCH_MAX ? keys : null;
+}
+
+/** One key's part of a batch read. */
+export type CellBridgeBatchItem =
+  | { key: string; status: "ok"; answer: unknown }
+  /** The object the key names is not there, or not readable by the caller. */
+  | { key: string; status: "not_found" }
+  /** This key's read failed: its reason and code; the other keys still answer. */
+  | { key: string; status: "unavailable"; code: string; error: string };
+
+/**
+ * The answer to a read with a list param: one item per key, in the order
+ * asked. A failed key is said, never folded into an empty answer or into the
+ * other keys. On a project (`CELL_BRIDGE_PROJECT_SPACE_OPS`), each space's
+ * answer is one of these.
+ */
+export interface CellBridgeBatchAnswer {
+  items: CellBridgeBatchItem[];
+}
+
 /**
  * The frame's params narrowed to the op's own list: unknown names, the lens
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
- * Strings are capped at 200 characters (an id, a slug, a cursor).
+ * Strings are capped at 200 characters (an id, a slug, a cursor). A list
+ * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
+ * string of its keys (`cellBridgeListKeys`).
  */
 export function pickBridgeParams(
   op: CellBridgeReadOp,
@@ -194,6 +1778,13 @@ export function pickBridgeParams(
   for (const name of CELL_BRIDGE_READ_OPS[op] as readonly string[]) {
     if (!Object.prototype.hasOwnProperty.call(given, name)) continue;
     const value = given[name];
+    if (CELL_BRIDGE_LIST_PARAMS.has(name)) {
+      // A list rides as one comma-separated string; a list that is not one
+      // (a nested value, too many keys) is dropped like any bad value.
+      const keys = cellBridgeListKeys(value);
+      if (keys) out[name] = keys.join(",");
+      continue;
+    }
     if (typeof value === "string") {
       if (value.length > 0 && value.length <= 200) out[name] = value;
     } else if (typeof value === "number") {
@@ -203,4 +1794,144 @@ export function pickBridgeParams(
     }
   }
   return out;
+}
+
+// ── What the pod forecasts (frame contract 14) ──────────────────────────────
+
+/** Where a forecast stands, as the pod-health tick marks it. */
+export type PodForecastLevel = "ok" | "warning" | "critical" | "unavailable";
+
+/**
+ * Why a forecast has no days-left figure: too little history to fit a trend
+ * (`history`), a trend that is flat or shrinking (`not-growing`), or a value
+ * the host did not send this time (`unread`). Null when it has one.
+ */
+export type PodForecastGap = "history" | "not-growing" | "unread";
+
+/** One point of the history the trend was fitted to. */
+export interface PodForecastPoint {
+  at: string;
+  value: number;
+}
+
+/**
+ * One step in the history too big and too sudden to be growth (a cleanup, a
+ * move, a restore): left out of the growth a day and said as an event
+ * ("freed 22 GB on 5 Dec"). `change` < 0 = freed.
+ */
+export interface PodForecastEvent {
+  /** The reading after the step. */
+  at: string;
+  change: number;
+}
+
+/** One measured trend: a value, its limit, its growth and when it reaches the limit. */
+export interface PodForecast {
+  /** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
+  subject: string;
+  /** What is measured: today only `disk`. */
+  kind: "disk";
+  /** The measured thing's own name (`data`, `docker`). */
+  label: string;
+  unit: "bytes";
+  level: PodForecastLevel;
+  /** When its alert began (null when it is not alerting). */
+  since: string | null;
+  value: number | null;
+  limit: number | null;
+  free: number | null;
+  /** The value as a share of the limit (0-100), the threshold's measure. */
+  percent: number | null;
+  /** Growth a day over the history, its `events` left out; negative = shrinking. */
+  growthPerDay: number | null;
+  /** Whole days until the limit at that rate; null with a `gap`. */
+  daysLeft: number | null;
+  /** How many days the history spans. */
+  historyDays: number | null;
+  gap: PodForecastGap | null;
+  /** The history the trend was fitted to, oldest first. */
+  history: PodForecastPoint[];
+  /** The steps the trend left out, oldest first (an older pod sends none). */
+  events: PodForecastEvent[];
+}
+
+/** The `pod.forecasts` answer. */
+export interface PodForecastsAnswer {
+  /** When the host last sent its readings (null: never). */
+  sampledAt: string | null;
+  /** fresh | stale | unreadable | absent: the host's readings, as health reads them. */
+  hostState: "fresh" | "stale" | "unreadable" | "absent";
+  /** The least history (days) a trend is fitted on. */
+  minHistoryDays: number;
+  forecasts: PodForecast[];
+}
+
+const FORECAST_LEVELS = new Set(["ok", "warning", "critical", "unavailable"]);
+const FORECAST_GAPS = new Set(["history", "not-growing", "unread"]);
+const HOST_STATES = new Set(["fresh", "stale", "unreadable", "absent"]);
+const numberOrNull = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+/** The most history points one forecast carries (14 days at 6 h = 57). */
+export const POD_FORECAST_MAX_POINTS = 120;
+/** The most events one forecast carries. */
+export const POD_FORECAST_MAX_EVENTS = 12;
+
+/**
+ * The `pod.forecasts` answer: an ALLOWLIST over the pod-health forecasts
+ * read (`podHealth.forecasts`). An answer without its list was not a
+ * forecast read: it throws, so the frame gets an error, never "nothing to
+ * forecast".
+ */
+export function podForecastsAnswer(answer: unknown): PodForecastsAnswer {
+  const forecasts = listOf(answer, "forecasts", "The pod's forecasts");
+  const read = recordOf(answer);
+  return {
+    sampledAt: isoOrNull(read.sampledAt),
+    hostState: HOST_STATES.has(read.hostState as string)
+      ? (read.hostState as PodForecastsAnswer["hostState"])
+      : "unreadable",
+    minHistoryDays: numberOr0(read.minHistoryDays),
+    forecasts: forecasts.map(recordOf).map((f) => ({
+      subject: textOrNull(f.subject, 64) ?? "",
+      kind: "disk" as const,
+      label: textOrNull(f.label, 64) ?? "",
+      unit: "bytes" as const,
+      level: FORECAST_LEVELS.has(f.level as string)
+        ? (f.level as PodForecastLevel)
+        : "unavailable",
+      since: isoOrNull(f.since),
+      value: numberOrNull(f.value),
+      limit: numberOrNull(f.limit),
+      free: numberOrNull(f.free),
+      percent: numberOrNull(f.percent),
+      growthPerDay: numberOrNull(f.growthPerDay),
+      daysLeft: numberOrNull(f.daysLeft),
+      historyDays: numberOrNull(f.historyDays),
+      gap: FORECAST_GAPS.has(f.gap as string)
+        ? (f.gap as PodForecastGap)
+        : null,
+      history: (Array.isArray(f.history) ? f.history : [])
+        .map(recordOf)
+        .flatMap((p) => {
+          const at = isoOrNull(p.at);
+          const value = numberOrNull(p.value);
+          return at && value !== null ? [{ at, value }] : [];
+        })
+        .slice(-POD_FORECAST_MAX_POINTS),
+      events: (Array.isArray(f.events) ? f.events : [])
+        .map(recordOf)
+        .flatMap((e) => {
+          const at = isoOrNull(e.at);
+          const change = numberOrNull(e.change);
+          // An event is said with its day: one that has none is dropped.
+          return at &&
+            !Number.isNaN(Date.parse(at)) &&
+            change !== null &&
+            change !== 0
+            ? [{ at, change }]
+            : [];
+        })
+        .slice(-POD_FORECAST_MAX_EVENTS),
+    })),
+  };
 }

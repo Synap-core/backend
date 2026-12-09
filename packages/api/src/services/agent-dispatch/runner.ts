@@ -32,7 +32,9 @@ import { agentConfigs, users } from "@synap/database/schema";
 import type {
   RunnerPassedOver,
   RunnerRequiresState,
+  WorkProtocol,
 } from "@synap-core/types/agents";
+import { readAllowedWork } from "./work-fit.js";
 import {
   runnerChoices,
   type PlaybookRunner,
@@ -183,6 +185,13 @@ export async function resolveRunner(p: {
   requires?: readonly string[] | null;
   /** Synap AI may run it (the playbook's executor is not `external-agent`). */
   synapAiAllowed: boolean;
+  /**
+   * The session's work protocol, when the work is a known session
+   * (`sessionWorkProtocol`): a candidate whose template does not accept it or
+   * whose computer does not take it is passed over as `refused` (decision
+   * a47cab7b, `work-fit.ts`). Absent: not matched (no session yet).
+   */
+  work?: WorkProtocol;
 }): Promise<ResolvedRunner> {
   // "self" names the run's own agent: at the playbook level, nobody.
   const choices = runnerChoices(p.runner).filter((c) => c !== "self");
@@ -194,9 +203,19 @@ export async function resolveRunner(p: {
     ? await readAgentsForHandoff(p.ownerId)
     : { agents: [] as HandoffAgent[], computers: [] };
   const theirs = roster.agents.filter((a) => a.reach !== "pod");
-  const { role, presets } = needsRoster(choices)
-    ? await loadRoles(theirs.map((a) => a.agentUserId))
-    : { role: new Map(), presets: new Map() };
+  const [{ role, presets }, allowedWork] = await Promise.all([
+    needsRoster(choices)
+      ? loadRoles(theirs.map((a) => a.agentUserId))
+      : { role: new Map(), presets: new Map() },
+    p.work && theirs.length > 0
+      ? readAllowedWork(theirs.map((a) => a.agentUserId))
+      : null,
+  ]);
+  /** The candidate may not be handed this session's kind of work. */
+  const misfits = (agentUserId: string) =>
+    !!p.work &&
+    !!allowedWork &&
+    !(allowedWork.get(agentUserId) ?? []).includes(p.work);
   let computersRead: Promise<ComputerRef[]> | null = null;
   const computers = () => (computersRead ??= listPersonsComputers(p.ownerId));
 
@@ -283,7 +302,8 @@ export async function resolveRunner(p: {
       seen.add(c.agent.agentUserId);
       if (
         !c.agent.canTakeYourWork ||
-        (c.agent.reach !== "pull" && c.agent.reach !== "dispatch")
+        (c.agent.reach !== "pull" && c.agent.reach !== "dispatch") ||
+        misfits(c.agent.agentUserId)
       ) {
         passedOver.push({
           choice: index,

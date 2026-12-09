@@ -243,6 +243,28 @@ function skipString(source: string, i: number): number {
       continue;
     }
     if (source[j] === quote) return j;
+    // A template's `${ … }` is CODE, and may hold a template of its own
+    // (`${keys.map((k) => `\`${k}\``).join(", ")}`): read as text, its inner
+    // backtick closed the outer template and flipped code and text for the
+    // rest of the file, so every door after it went undiscovered.
+    if (quote === "`" && source[j] === "$" && source[j + 1] === "{") {
+      j = skipInterpolation(source, j + 1);
+    }
+  }
+  return source.length;
+}
+
+/** From a template's `${` brace to its matching `}`. String-aware. */
+function skipInterpolation(source: string, open: number): number {
+  let depth = 0;
+  for (let k = open; k < source.length; k += 1) {
+    const ch = source[k]!;
+    if (isQuote(ch)) {
+      k = skipString(source, k);
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}" && --depth === 0) return k;
   }
   return source.length;
 }
@@ -764,6 +786,7 @@ const ASK_PERSON_WITHHELD = [
   "completeOutput",
   "retireOutput",
   "addAgentId",
+  "removeAgentId",
   "subjectEntityId",
   "targets",
   "projectId",
@@ -951,6 +974,21 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "NO API KEY EXISTS ON THIS TRANSPORT. `boundWorkspaceId` is the workspace binding of the key a call authenticated with (`keyWorkspaceId`, set by the hub auth middleware and the MCP adapter). `protectedProcedure` authenticates a PERSON through the Kratos session, and `context.ts` carries no key, no key type and no binding (`keyWorkspaceId` has ZERO occurrences in it), so there is nothing server-side to forward. A body field would be self-declared confinement: a client could only narrow its own far ends, never be held to a binding it does not have. The Hub REST and MCP doors forward it from the key. If tRPC ever gains an API-key path, this entry becomes false and must be removed.",
   },
+  // ── Window ceiling: the MCP door's reply budget, not a caller's choice ──
+  {
+    service: "work-graph",
+    param: "ceiling",
+    door: "routers/focus-sessions.ts:graph",
+    reason:
+      "A DOOR'S OWN BUDGET, NOT A CALLER INPUT. `ceiling` narrows the window BEFORE the graph is built for a door whose reply is capped: the MCP door sets it to `MCP_WORK_GRAPH_CEILING` (its 16,000-character reply cap, finding 912b545f). The tRPC door has no reply cap and reads the default ceiling (`WORK_GRAPH_CEILING`, 500), as it did before the input existed; a client narrows the window with `trackId`, `rootSessionId`, `playbookId`, `subjectEntityId` or a lens. If tRPC ever caps its reply, this entry becomes false.",
+  },
+  {
+    service: "work-graph",
+    param: "ceiling",
+    door: "routers/hub-protocol/rest/focus-sessions.ts:/focus-sessions/graph",
+    reason:
+      "A DOOR'S OWN BUDGET, NOT A CALLER INPUT. `ceiling` narrows the window BEFORE the graph is built for a door whose reply is capped: the MCP door sets it to `MCP_WORK_GRAPH_CEILING` (its 16,000-character reply cap, finding 912b545f). Hub REST has no reply cap and reads the default ceiling (`WORK_GRAPH_CEILING`, 500), as it did before the input existed; a client narrows the window with `trackId`, `rootSessionId`, `playbookId`, `subjectEntityId` or a lens. If Hub REST ever caps its reply, this entry becomes false.",
+  },
   // ── Grant reach: derived from the key's grant, and only Hub REST narrows ──
   {
     service: "work-graph",
@@ -964,7 +1002,7 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     param: "reach",
     door: "routers/mcp/handlers/session.ts:synap_get_work_graph",
     reason:
-      "NO NARROWED KEY REACHES THIS DOOR. `reach` is derived from the calling key's grant, never a caller's choice. MCP `synap_get_work_graph` is declared `READS(...WORK_GRAPH_SUBJECTS)` (`MCP_READ_TOOL_DOORS`): it admits only a key that reads every subject of the graph unbounded, for which `workGraphReach` is `{ whole: true }`, the default when `reach` is absent. Only Hub REST admits a key holding `session.read` alone (NARROWED) and forwards its reach.",
+      "NO NARROWED KEY REACHES THIS DOOR. `reach` is derived from the calling key's grant, never a caller's choice. MCP `synap_get_work_graph` is declared `READS(...WORK_GRAPH_SUBJECTS)` (its `access` on its definition): it admits only a key that reads every subject of the graph unbounded, for which `workGraphReach` is `{ whole: true }`, the default when `reach` is absent. Only Hub REST admits a key holding `session.read` alone (NARROWED) and forwards its reach.",
   },
 ];
 
@@ -990,6 +1028,12 @@ function auditOf(service: string): Audit | undefined {
 
 describe("tripwire (T5): every service parameter is reachable at every door, or acknowledged", () => {
   // RULE 2 — a moved/renamed root or service file fails loudly.
+  it("a template holding a template is ONE string (the scan does not flip code and text after it)", () => {
+    const src = '`a ${xs.map((k) => `\\`${k}\\``).join(", ")} b`; f({ x: 1 });';
+    const end = skipString(src, 0);
+    expect(src.slice(end + 1)).toBe("; f({ x: 1 });");
+  });
+
   it("the routers scan root and the published MCP manifest exist", () => {
     expect(
       existsSync(ROUTERS_DIR),

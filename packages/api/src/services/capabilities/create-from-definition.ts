@@ -72,6 +72,7 @@ import {
 } from "@synap-core/types/vault";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
 import { mergeVerbCatalog } from "./verb-catalog.js";
+import { toolMethodRowSpecs, writeToolMethodRows } from "./tool-methods.js";
 import { findContainerByAddress } from "./container-address.js";
 import {
   catalogueAddOnVerbsOnBaseTool,
@@ -85,7 +86,12 @@ import { createLogger } from "@synap-core/core";
 // the SAME grammar the honest-menu "catalog"/"declared" tiers use. Sub-path
 // import for the same tsup code-splitting reason routers/automations.ts cites.
 import { validateEventPattern } from "@synap-core/types/events/unified";
-import { pickComputerSpec } from "@synap-core/types/capability-manifest";
+import {
+  capabilityAuthProblems,
+  pickComputerSpec,
+  toolAuthMethods,
+} from "@synap-core/types/capability-manifest";
+import { TRPCError } from "@trpc/server";
 import { canonicalNeedSlug } from "@synap-core/types/needs";
 import { playbooksRouter } from "../../routers/playbooks.js";
 import { automationsRouter } from "../../routers/automations.js";
@@ -797,7 +803,12 @@ export async function createCapabilityFromDefinition(
   // placeholders are RUNTIME verb arguments and are restored raw below.
   const credentialTemplates = [
     ...(rawDef.vault ?? []).map((v) => v.value),
-    ...(rawDef.tools ?? []).map((t) => t.credentialRef),
+    ...(rawDef.tools ?? []).flatMap((t) => [
+      t.credentialRef,
+      ...(Array.isArray(t.methods)
+        ? t.methods.map((m) => m?.credentialRef)
+        : []),
+    ]),
   ];
   for (const template of credentialTemplates) {
     if (typeof template !== "string") continue;
@@ -827,12 +838,6 @@ export async function createCapabilityFromDefinition(
       labels: missingLabels,
     });
   }
-
-  // A required PROVIDER connection that is not connected. Installing anyway
-  // produced a capability whose every verb 401s, filed as a raw sentence nobody
-  // could act on. Derived through the SAME `deriveConnection` the catalog card
-  // and the read-side `setup` use — three readers, one rule.
-  await assertProviderConnected(rawDef, userId);
 
   const def = interpolateDeep(rawDef, effectiveParams);
 
@@ -896,6 +901,21 @@ export async function createCapabilityFromDefinition(
   // checked BEFORE anything is written (see `assertVaultPlaceholdersDeclared`).
   assertVaultPlaceholdersDeclared(def);
 
+  // Each credentialRef names a scheme the runtime calls or a vault[] entry of
+  // THIS definition, and a per-principal authBinding sits on a vault key — the
+  // ONE rule the control plane's publish and the install card share. Checked on
+  // the interpolated definition, before anything is written: an unmapped ref
+  // used to be stored as is and fail at the tool's first call.
+  assertCapabilityAuth(def);
+
+  // A required PROVIDER connection that is not connected. Installing anyway
+  // produced a capability whose every verb 401s, filed as a raw sentence nobody
+  // could act on. Derived through the SAME `deriveConnection` the catalog card
+  // and the read-side `setup` use — three readers, one rule. Asked only once
+  // the definition itself is valid: a manifest that cannot work is refused
+  // (above), never turned into "connect <provider>" the person cannot fix.
+  await assertProviderConnected(rawDef, userId);
+
   // An MCP server row is a COMMAND the Intelligence Service may spawn, so
   // writing one needs the same role as the settings door
   // (`routers/mcp-servers.ts`). Checked before ANY write, so a refused install
@@ -927,6 +947,7 @@ export async function createCapabilityFromDefinition(
     vaultByRef.set(v.ref, vaultRef.vaultRef);
     createdVault.push({ ref: v.ref, ...vaultRef });
   }
+  await tagMethodSecrets(def, createdVault);
 
   // 1a. Hand each skill / tool the `vault://<id>` of its template's OWN secret
   //     (see `resolveVaultPlaceholders`). Grants nothing; idempotent.
@@ -1073,6 +1094,97 @@ export async function createCapabilityFromDefinition(
   );
   await assertInputMaps(def.skills, readerTrust);
   for (const t of def.tools) {
+    // SEVERAL WAYS TO CONNECT (design 26e884d9): a tool with `methods[]` is
+    // ONE anchor row (name, governance, grants, verb catalog, the proposal
+    // target) plus one row per method carrying its credential
+    // (`tool-methods.ts`). Its credential refs are remapped like a plain
+    // tool's below.
+    const methodRows = toolMethodRowSpecs(
+      t,
+      (ref) => vaultByRef.get(ref) ?? ref
+    );
+    if (methodRows) {
+      const verbs = deriveToolVerbs(
+        t.name,
+        def.skills,
+        GRANT_DEFAULT_EXEC_MODE,
+        knownIntents
+      );
+      // The anchor is found by name among the rows that are neither a method
+      // row nor credentialed (a plain tool of the same name is not it).
+      const [existingAnchor] = await db
+        .select()
+        .from(toolsTable)
+        .where(
+          and(
+            eq(toolsTable.name, t.name),
+            isNull(toolsTable.credentialRef),
+            isNull(toolsTable.methodOf),
+            connWorkspaceId
+              ? eq(toolsTable.workspaceId, connWorkspaceId)
+              : isNull(toolsTable.workspaceId)
+          )
+        )
+        .limit(1);
+      if (existingAnchor) {
+        toolIdByName.set(t.name, existingAnchor.id);
+        await applyTemplateToExistingTool(
+          db,
+          existingAnchor.id,
+          t,
+          null,
+          verbs
+        );
+        await writeToolMethodRows(
+          db,
+          { ...existingAnchor, name: t.name },
+          methodRows
+        );
+        createdTools.push({
+          name: t.name,
+          status: "created",
+          toolId: existingAnchor.id,
+          proposalId: null,
+        });
+        continue;
+      }
+      const result = await toolsCaller.create({
+        name: t.name,
+        kind: t.kind,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        methods: methodRows,
+        executor: t.executor ?? "is-agent",
+        config: t.config,
+        metadata: t.metadata,
+        workspaceId: connWorkspaceId,
+      });
+      const toolId = result.tool?.id ?? null;
+      if (toolId) toolIdByName.set(t.name, toolId);
+      if (result.proposalId) proposals.push(result.proposalId);
+      if (result.status === "created" && toolId) {
+        await issueCapabilityGrant(
+          "tool",
+          toolId,
+          userId,
+          connWorkspaceId ?? null
+        );
+        if (verbs.length > 0) {
+          await db
+            .update(toolsTable)
+            .set({ capabilities: verbs })
+            .where(eq(toolsTable.id, toolId));
+        }
+      }
+      createdTools.push({
+        name: t.name,
+        status: result.status,
+        toolId,
+        proposalId: result.proposalId,
+      });
+      continue;
+    }
+
     const credentialRef =
       t.credentialRef && vaultByRef.has(t.credentialRef)
         ? vaultByRef.get(t.credentialRef)
@@ -1134,6 +1246,10 @@ export async function createCapabilityFromDefinition(
       description: t.description,
       inputSchema: t.inputSchema,
       credentialRef,
+      // The declared binding lands on the row at create. A re-apply (the
+      // branch above) leaves an existing row's binding alone: after install it
+      // is the owner's (`tools.setAuthBinding`, which re-asks approval).
+      ...(t.authBinding ? { authBinding: t.authBinding } : {}),
       executor: t.executor ?? "is-agent",
       config: t.config,
       metadata: t.metadata,
@@ -2137,13 +2253,24 @@ async function assertProviderConnected(
   rawDef: CapabilityDefinitionWithPlaybooks,
   userId: string
 ): Promise<void> {
-  const refs = (rawDef.tools ?? []).map((t) => t.credentialRef ?? null);
-  if (!refs.some((r) => typeof r === "string" && r.startsWith("nango://"))) {
+  const tools = rawDef.tools ?? [];
+  const methodRefs = tools.map((t) =>
+    toolAuthMethods(t).map((m) => m.credentialRef)
+  );
+  if (
+    !methodRefs
+      .flat()
+      .some((r) => typeof r === "string" && r.startsWith("nango://"))
+  ) {
     return;
   }
-  const { deriveConnection, loadConnState } =
+  const { deriveConnection, loadConnState, connectionRefOf } =
     await import("./capability-catalog.js");
   const conn = await loadConnState(userId, []);
+  // A tool with several ways to connect is judged by the way that can work:
+  // one already connected, else a key (the params carry it), else its
+  // preferred provider (`connectionRefOf`, the catalog card's rule).
+  const refs = methodRefs.map((r) => connectionRefOf(r, conn));
   const connection = deriveConnection(refs, false, conn);
   if (connection.kind !== "provider" || !connection.required) return;
   if (connection.state === "connected") return;
@@ -2215,7 +2342,11 @@ async function requiredParamSecretsExist(
 type VaultPlaceholderCarrier = {
   key: string;
   vault?: ReadonlyArray<{ ref: string }>;
-  tools: Array<{ name: string; config?: unknown }>;
+  tools: Array<{
+    name: string;
+    config?: unknown;
+    methods?: Array<{ key?: unknown; config?: unknown }>;
+  }>;
   skills: Array<{ name: string; code?: string | null }>;
 };
 
@@ -2230,7 +2361,16 @@ export function assertVaultPlaceholdersDeclared(
 ): void {
   const declared = new Set((def.vault ?? []).map((v) => v.ref));
   for (const [where, value] of [
-    ...def.tools.map((t) => [`tool "${t.name}" config`, t.config] as const),
+    ...def.tools.flatMap((t) => [
+      [`tool "${t.name}" config`, t.config] as const,
+      ...(Array.isArray(t.methods) ? t.methods : []).map(
+        (m) =>
+          [
+            `tool "${t.name}" method "${String(m?.key)}" config`,
+            m?.config,
+          ] as const
+      ),
+    ]),
     ...def.skills.map((s) => [`skill "${s.name}" code`, s.code] as const),
   ]) {
     const unknown = vaultPlaceholderRefs(value).filter(
@@ -2242,6 +2382,27 @@ export function assertVaultPlaceholdersDeclared(
       );
     }
   }
+}
+
+/**
+ * Refuse a definition whose auth declarations cannot work
+ * (`capabilityAuthProblems`, @synap-core/types/capability-manifest), naming
+ * every problem at once. BAD_REQUEST: the caller's manifest is wrong, so the
+ * Hub door answers 400 with the message, never a retryable 500.
+ */
+export function assertCapabilityAuth(
+  def: Pick<CapabilityDefinitionWithPlaybooks, "key" | "vault" | "tools"> & {
+    mcpServers?: CapabilityMcpServerDef[];
+  }
+): void {
+  const problems = capabilityAuthProblems(def);
+  if (problems.length === 0) return;
+  throw new TRPCError({
+    code: "BAD_REQUEST",
+    message: `Capability "${def.key}" cannot be installed: ${problems
+      .map((p) => `${p.message} (at ${p.path})`)
+      .join(" ")} Nothing was installed.`,
+  });
 }
 
 /**
@@ -2262,10 +2423,43 @@ export function resolveVaultPlaceholders(
   for (const t of def.tools) {
     if (t.config !== undefined)
       t.config = interpolateVaultRefs(t.config, vaultByRef);
+    for (const m of Array.isArray(t.methods) ? t.methods : []) {
+      if (m && m.config !== undefined)
+        m.config = interpolateVaultRefs(m.config, vaultByRef);
+    }
   }
   for (const s of def.skills) {
     if (typeof s.code === "string")
       s.code = interpolateVaultRefs(s.code, vaultByRef);
+  }
+}
+
+/**
+ * Tag each secret the install wrote for a way to connect with that method's
+ * key (`secrets.auth_method`, 0491): a `vault[]` entry a tool's `methods[]`
+ * names by its ref. A secret already tagged keeps its tag (another
+ * capability's method named it first); a secret no method names stays
+ * untagged.
+ */
+async function tagMethodSecrets(
+  def: Pick<CapabilityDefinitionWithPlaybooks, "tools">,
+  created: ReadonlyArray<{ ref: string; secretId: string }>
+): Promise<void> {
+  const keyByRef = new Map<string, string>();
+  for (const t of def.tools ?? []) {
+    if (t.methods === undefined) continue;
+    for (const m of toolAuthMethods(t)) {
+      if (m.credentialRef && !keyByRef.has(m.credentialRef))
+        keyByRef.set(m.credentialRef, m.key);
+    }
+  }
+  for (const v of created) {
+    const key = keyByRef.get(v.ref);
+    if (!key) continue;
+    await db
+      .update(secrets)
+      .set({ authMethod: key })
+      .where(and(eq(secrets.id, v.secretId), isNull(secrets.authMethod)));
   }
 }
 

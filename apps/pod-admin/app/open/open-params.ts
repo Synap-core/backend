@@ -11,7 +11,9 @@
  * there when it is an instruction) and `tool` (an integration: the page of
  * the capability it belongs to, or its own), and `cell` (one cell, keyed by
  * its type KEY, not a uuid: a module cell or a page runs there, anything else
- * is handed to the app). Authoring stays in the app. Bounce kinds match the Hono
+ * is handed to the app), and `project` (its Home: what the one resolution
+ * draws for it, else the invitation to start one; lane G2, decision
+ * 544dfb81). Authoring stays in the app. Bounce kinds match the Hono
  * `/open/:type/:id` ALLOWED set minus host types: we never render them here,
  * we point at `synap://open/{type}/{id}`.
  *
@@ -43,16 +45,12 @@ export const HOST_TYPES = [
   "skill",
   "tool",
   "cell",
+  "project",
 ] as const;
 export type HostType = (typeof HOST_TYPES)[number];
 
 /** Known `synap://` bounce kinds that are not hosted on this page. */
-export const BOUNCE_TYPES = [
-  "proposal",
-  "project",
-  "workspace",
-  "settings",
-] as const;
+export const BOUNCE_TYPES = ["proposal", "workspace", "settings"] as const;
 export type BounceType = (typeof BOUNCE_TYPES)[number];
 
 export type KnownOpenType = HostType | BounceType;
@@ -111,8 +109,7 @@ export function parseOpenSurfaceParam(value: unknown): string | null {
 /**
  * The kinds whose page can open on an attached surface here: the anchor
  * kinds the typed open route serves (`OPENABLE_ANCHOR_KINDS`, the one list)
- * that this page hosts. A served kind it bounces (a space, a project) opens
- * in the app.
+ * that this page hosts. A served kind it bounces (a space) opens in the app.
  */
 export type SurfaceAnchorHostType = Extract<OpenableAnchorKind, HostType>;
 export const SURFACE_ANCHOR_HOST_TYPES: readonly SurfaceAnchorHostType[] =
@@ -148,23 +145,41 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
 
 /**
  * Where `/open/:type/:id` goes instead of drawing a card, or `null` to draw
- * it. A proposal has its review page; a space and an agent have their console
- * page, which only a pod admin may open (a member keeps the card `/open`
- * draws: the bounce card for a space, the agent's receiver page).
+ * it. A proposal has its review page; a space, a project and an agent have
+ * their console page, which only a pod admin may open (a member stays on
+ * `/open`: a space's map drawn there, decision 2fc8b713, `opensOnMap`; a
+ * project's Home, `ProjectView`; the agent's receiver page). The link's
+ * `?layer=` map focus goes along to a space's and a project's page (plan
+ * d6587451; `layer`, already checked by `parseMapLayer`), and a project's
+ * `?tab=` (`home` or `map`) to its page. A project link that opens on one of
+ * its surfaces (`?surface=`, the link an agent hands back) is never
+ * redirected: the console page has no surface view, so `/open` draws it
+ * (`AttachedSurfaceView`) for an admin too.
  */
 export function openRedirect(
   parsed: ParsedOpen,
-  viewerIsPodAdmin: boolean
+  viewerIsPodAdmin: boolean,
+  layer: string | null = null,
+  link: { surface?: string | null; tab?: string | null } = {}
 ): string | null {
+  const focus = layer ? `?layer=${encodeURIComponent(layer)}` : "";
   if (parsed.status === "host") {
-    return parsed.type === "agent" && viewerIsPodAdmin
-      ? agentHref(parsed.id)
-      : null;
+    if (!viewerIsPodAdmin) return null;
+    if (parsed.type === "agent") return agentHref(parsed.id);
+    if (parsed.type === "project") {
+      if (link.surface) return null;
+      const query = new URLSearchParams();
+      if (layer) query.set("layer", layer);
+      if (link.tab === "home" || link.tab === "map") query.set("tab", link.tab);
+      const qs = query.toString();
+      return `/projects/${encodeURIComponent(parsed.id)}${qs ? `?${qs}` : ""}`;
+    }
+    return null;
   }
   if (parsed.status !== "bounce") return null;
   if (parsed.type === "proposal") return `/proposal/${parsed.id}`;
   if (parsed.type === "workspace" && viewerIsPodAdmin) {
-    return `/workspaces/${encodeURIComponent(parsed.id)}`;
+    return `/workspaces/${encodeURIComponent(parsed.id)}${focus}`;
   }
   return null;
 }

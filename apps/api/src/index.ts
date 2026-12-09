@@ -85,7 +85,11 @@ import {
   packageUpdateOpenTarget,
   podAdminBrowserUrl,
 } from "./open-dispatch.js";
-import { setupEventBroadcasting, skillRuntimeHealth } from "@synap/api";
+import {
+  cachedSearchReadiness,
+  setupEventBroadcasting,
+  skillRuntimeHealth,
+} from "@synap/api";
 import { configureLocalMode, safeTokenEqual } from "@synap/auth";
 import { buildKratosProxyTargetUrl } from "./kratos-proxy-url.js";
 import { trpcSessionGate } from "./trpc-session-gate.js";
@@ -361,14 +365,19 @@ const podAuthHealth = cachedAuthHealth({
       : process.env.KRATOS_PUBLIC_URL || "http://localhost:4433",
 });
 
+// Search readiness for /health — Typesense's own /health (ok:true), the same
+// read as the pod's `search` resource alert (@synap/search readiness.ts).
+const podSearchHealth = cachedSearchReadiness();
+
 // Health check (public, no auth). HTTP 200 whenever the process serves.
 app.get("/health", async (c) => {
-  const [data, authHealth] = await Promise.all([
+  const [data, authHealth, searchHealth] = await Promise.all([
     podDataHealth(),
     podAuthHealth(),
+    podSearchHealth(),
   ]);
   return c.json({
-    status: healthStatusFor(data, authHealth),
+    status: healthStatusFor(data, authHealth, searchHealth),
     // ready · starting (boot hooks still running) · unknown (data check could
     // not answer). Body-only, like `data`: see readinessFor.
     readiness: readinessFor(data, startupHooksState()),
@@ -388,7 +397,7 @@ app.get("/health", async (c) => {
     //
     // DO NOT gate a deploy check on this field: it is not derived from the
     // running build, so it looks identical whether or not a deploy landed.
-    apiTypesVersion: "1.34.3",
+    apiTypesVersion: "1.34.6",
     mode: "multi-user",
     auth: "ory-stack",
     // Feature marks a client reads before it uses a newer door (0395:
@@ -405,6 +414,14 @@ app.get("/health", async (c) => {
     // Kratos /health/ready: "not_ready" also reads "degraded" (the CP health
     // check counts it as a failed check). `auth` above stays the stack name.
     authHealth,
+    // Typesense /health: "not_ready" (wedged, loading, or not answering) also
+    // reads "degraded"; "unknown" = no search engine configured. Status, time
+    // and a fixed phrase only (never the host or the raw error).
+    search: {
+      status: searchHealth.status,
+      checkedAt: searchHealth.checkedAt,
+      ...(searchHealth.error ? { error: searchHealth.error } : {}),
+    },
     // Where code skills run (intelligence-service, or the pod's runner pool)
     // and, for the pool, whether it can: `unavailable` + `reason` when a
     // runner cannot start. Body-only, like `data`.
@@ -1118,6 +1135,17 @@ app.post(
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
     return c.json(issueWsTicket(userId));
   }
+);
+
+// Renderer host modules at sha-addressed, immutable URLs (decision a2e3315c):
+// pod admin reads `renderers.hostModuleManifest`, then each module here, and
+// the browser keeps each one across page loads. Same principals as the
+// `renderers.hostModules` query (see routers/renderer-modules.ts).
+import { createRendererModulesRouter } from "./routers/renderer-modules.js";
+import { rendererModulesDeps } from "./routers/renderer-modules-deps.js";
+app.route(
+  "/api/renderers/modules",
+  createRendererModulesRouter(rendererModulesDeps)
 );
 
 // AI Providers — public model discovery for the synap CLI (keys never returned)

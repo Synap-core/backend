@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   openDocumentTitle,
@@ -30,10 +32,19 @@ describe("parseOpenParams", () => {
     });
   });
 
-  it("marks known bounce kinds (safe id) for the app deep link", () => {
+  it("hosts a project: its page opens on its Home (lane G2)", () => {
     expect(parseOpenParams("project", UUID)).toEqual({
-      status: "bounce",
+      status: "host",
       type: "project",
+      id: UUID,
+    });
+    expect(parseOpenParams("project", "not-a-uuid").status).toBe("invalid-id");
+  });
+
+  it("marks known bounce kinds (safe id) for the app deep link", () => {
+    expect(parseOpenParams("workspace", UUID)).toEqual({
+      status: "bounce",
+      type: "workspace",
       id: UUID,
     });
     expect(parseOpenParams("proposal", UUID)).toEqual({
@@ -107,7 +118,7 @@ describe("openRedirect", () => {
     );
   });
 
-  it("leaves a member on the bounce card (the space page is pod-admin only)", () => {
+  it("leaves a member on /open, where the space's map is drawn (the space page is pod-admin only)", () => {
     expect(openRedirect(parseOpenParams("workspace", UUID), false)).toBeNull();
   });
 
@@ -131,10 +142,82 @@ describe("openRedirect", () => {
     ).toBeNull();
   });
 
+  it("sends a pod admin from a project link to the project's console page", () => {
+    expect(openRedirect(parseOpenParams("project", UUID), true)).toBe(
+      `/projects/${UUID}`
+    );
+  });
+
+  it("leaves a member on /open, where the project's Home is drawn (the project page is pod-admin only)", () => {
+    expect(openRedirect(parseOpenParams("project", UUID), false)).toBeNull();
+  });
+
+  it("a pod admin's project link keeps its surface: /open draws it, no redirect", () => {
+    const SURFACE = "11111111-2222-4333-8444-555555555555";
+    expect(
+      openRedirect(parseOpenParams("project", UUID), true, null, {
+        surface: SURFACE,
+      })
+    ).toBeNull();
+  });
+
+  it("a pod admin's project link keeps its tab (home or map), and only those", () => {
+    expect(
+      openRedirect(parseOpenParams("project", UUID), true, "data", {
+        tab: "map",
+      })
+    ).toBe(`/projects/${UUID}?layer=data&tab=map`);
+    expect(
+      openRedirect(parseOpenParams("project", UUID), true, null, {
+        tab: "<x>",
+      })
+    ).toBe(`/projects/${UUID}`);
+  });
+
+  it("keeps the link's map focus (?layer=) on a space's and a project's page", () => {
+    expect(
+      openRedirect(parseOpenParams("workspace", UUID), true, "machinery")
+    ).toBe(`/workspaces/${UUID}?layer=machinery`);
+    expect(openRedirect(parseOpenParams("project", UUID), true, "data")).toBe(
+      `/projects/${UUID}?layer=data`
+    );
+  });
+
   it("draws every other kind", () => {
-    for (const type of ["entity", "project", "cell", "widget", "session"]) {
+    for (const type of ["entity", "cell", "widget", "session"]) {
       expect(openRedirect(parseOpenParams(type, UUID), true)).toBeNull();
     }
+  });
+});
+
+describe("a member's space link draws the map on /open (decision 2fc8b713)", () => {
+  const source = (path: string) =>
+    readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+
+  it("the bounce case tries the map before the card", () => {
+    const surface = source("./[type]/[id]/OpenSurface.tsx");
+    const bounce = surface.slice(surface.indexOf('case "bounce":'));
+    expect(bounce.indexOf("if (opensOnMap(parsed))")).toBeGreaterThan(-1);
+    expect(bounce.indexOf("<MapView")).toBeGreaterThan(-1);
+    expect(bounce.indexOf("<MapView")).toBeLessThan(
+      bounce.indexOf("<BounceView")
+    );
+  });
+
+  it("the link's ?layer= reaches the map", () => {
+    expect(source("./[type]/[id]/page.tsx")).toContain("layer={focus}");
+    expect(source("./[type]/[id]/OpenSurface.tsx")).toMatch(
+      /<MapView[^>]*layer=\{layer\}/
+    );
+    expect(source("./_views/map-view.tsx")).toContain("layer={layer}");
+  });
+
+  it("the map view draws the space map from mapOpenTarget, else the card", () => {
+    const view = source("./_views/map-view.tsx");
+    expect(view).toContain("mapOpenTarget(type, id, resolved.data)");
+    expect(view).toMatch(/<SpaceMap\s+anchor=\{target\.anchor\}/);
+    expect(view).toContain("workspaceId={target.workspaceId}");
+    expect(view).toContain("<BounceView");
   });
 });
 

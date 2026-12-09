@@ -39,6 +39,8 @@ export interface RendererBundleDefaultsRow {
   "entity-card"?: string;
   "entity-detail"?: string;
   views?: Record<string, string>;
+  /** The cell that draws a text document (frame contract v6). */
+  document?: string;
 }
 
 export const rendererBundles = pgTable("renderer_bundles", {
@@ -73,7 +75,7 @@ export const rendererHostModules = pgTable(
   "renderer_host_modules",
   {
     bundleSlug: text("bundle_slug").notNull(),
-    /** `react` | `reactDom` | `reactDomClient` | `jsxRuntime` | `jsxDevRuntime` | `kit` | `tokensCss`. */
+    /** `react` | `reactDom` | `reactDomClient` | `jsxRuntime` | `jsxDevRuntime` | `kit` | `tokensCss`, or a kit layer `kit:<layer>` (contract v6). */
     module: text("module").notNull(),
     source: text("source").notNull(),
     /** sha256 (hex) of the UTF-8 source, recomputed by the pod. */
@@ -131,6 +133,16 @@ export const rendererBundleUpdates = pgTable("renderer_bundle_updates", {
   /** RENDERER_BUNDLE_WAIT_REASONS. */
   waitReason: text("wait_reason"),
   applyAfter: timestamp("apply_after", { mode: "date", withTimezone: true }),
+  /**
+   * The OLDEST version newer than the installed one that the pod has waited
+   * on (not held), and its publish date: the soak counts from it, so a stream
+   * of new versions never restarts it (0481). Null when nothing waits.
+   */
+  waitingSinceVersion: text("waiting_since_version"),
+  waitingSincePublishedAt: timestamp("waiting_since_published_at", {
+    mode: "date",
+    withTimezone: true,
+  }),
   pausedAt: timestamp("paused_at", { mode: "date", withTimezone: true }),
   updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
     .defaultNow()

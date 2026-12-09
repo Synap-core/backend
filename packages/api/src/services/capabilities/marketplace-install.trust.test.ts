@@ -78,6 +78,12 @@ vi.mock("../../utils/permission-check.js", () => ({
 vi.mock("../../utils/tier-check.js", () => ({
   assertPackageTierAccess: h.tier,
 }));
+// The person installing here is a pod admin: a member's install is a request
+// (decision 8ec6b558), covered in marketplace-install.renderer-bundle.test.ts.
+vi.mock("../../utils/workspace-role.js", () => ({
+  isPodAdmin: async () => true,
+  getWorkspaceRole: async () => "owner",
+}));
 // Every source fetch goes through the test's network stand-in (the module's
 // own default is the public-address-only fetch).
 vi.mock(

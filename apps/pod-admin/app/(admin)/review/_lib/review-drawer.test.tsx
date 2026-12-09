@@ -273,6 +273,12 @@ const {
     },
     /** Every `signals.needsYou` call: its input and whether it was enabled. */
     needsYouCalls: [] as Array<{ sessionId?: unknown; enabled: boolean }>,
+    /** `connectors.*`: a setup's provider account, connected here (lane A3). */
+    connectors: {
+      providers: undefined as unknown,
+      sessionCalls: [] as unknown[],
+      disconnectCalls: [] as unknown[],
+    },
   };
   const reads = { ok, fail, cluster, ask, SESSION, SESSION_PARTS, contextOf };
   /** A query hook answering from `state` (disabled ⇒ no data, not loading). */
@@ -331,6 +337,9 @@ vi.mock("../../../../lib/trpc", async () => ({
     presence: (
       await import("../../../_lib/presence/__tests__/trpc-double")
     ).presenceTrpcDouble(),
+    connectors: (
+      await import("../../../_lib/connect/__tests__/trpc-double")
+    ).connectorsTrpcDouble(() => state.connectors),
     useUtils: () => ({}),
     proposals: {
       get: {
@@ -343,6 +352,15 @@ vi.mock("../../../../lib/trpc", async () => ({
       },
       source: {
         useQuery: () => ({ ...state.source, refetch() {} }),
+      },
+      // What work can start once it applied (`StartWorkExit`): none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
       },
       approvalProgress: {
         useQuery: () => ({
@@ -404,6 +422,13 @@ vi.mock("../../../../lib/trpc", async () => ({
 import { ReviewDock, ReviewDrawer } from "./review-drawer";
 import { en as REQUEST_EN } from "../../../_lib/request/copy";
 import { en as PAGE_EN } from "../../../proposal/[id]/copy";
+
+/* The change in words, as the entity's field draws it (W7 slice 2): its
+   label, then before and after, each named for a reader who cannot see the
+   strike and the underline. */
+const KIND_CHANGE = new RegExp(
+  `Kind ${PAGE_EN["object.markChange"]} ${PAGE_EN["object.markBefore"]} Finding ${PAGE_EN["object.markAfter"]} Issue`
+);
 import { ProposalReview } from "../../../proposal/[id]/ProposalReview";
 import { ProposalReviewBody } from "../../../proposal/[id]/ProposalReviewCard";
 import { ConsoleRoleProvider } from "../../components/side-nav-role";
@@ -457,6 +482,7 @@ const page = (identity = READER) =>
     <ConsoleRoleProvider role={viewer.role}>
       <ProposalReview
         proposalId={PROPOSAL_ID}
+        details
         podHost="pod.example.test"
         identity={identity}
       />
@@ -527,9 +553,9 @@ describe.each([
     expect(head).not.toMatch(/\bfor you\b/);
   });
 
-  it("the change comes first, in words: Kind Finding → Issue", () => {
+  it("the change comes first, in words: Kind, before Finding, after Issue", () => {
     const seen = text(render());
-    expect(seen).toMatch(/Kind Finding Issue/);
+    expect(seen).toMatch(KIND_CHANGE);
     expect(seen).not.toMatch(/ProfileSlug/);
     expect(seen.indexOf("Finding")).toBeLessThan(seen.indexOf(IDENTITY_MARK));
   });
@@ -628,7 +654,7 @@ describe.each([
     // What the session is for is not drawn here: its chip is the door.
     expect(html).not.toContain("data-review-session");
     // The change still comes first inside Now (in words, before the mark).
-    expect(text(html.slice(now))).toMatch(/Kind Finding Issue/);
+    expect(text(html.slice(now))).toMatch(KIND_CHANGE);
   });
 
   // Founder, 17 Nov 2026: the past is THIS request's. The fixture's session
@@ -783,6 +809,64 @@ describe.each([
     expect(count(seen, /Synap cannot tell what this needs/)).toBe(1);
     const bar = html.slice(at(html, "data-review-decision"));
     expect(bar).toContain('data-setup-block="unreadable"');
+    const approve = html.slice(
+      html.lastIndexOf("<button", html.indexOf(">Approve<")),
+      html.indexOf(">Approve<")
+    );
+    expect(approve).toMatch(/disabled/);
+  });
+
+  it("a provider account to connect: Connect Google right in the hand-over, Approve waits (lane A3)", () => {
+    const needsGoogle = {
+      blocking: true,
+      params: [],
+      connection: {
+        required: true,
+        kind: "provider",
+        provider: "google",
+        state: "missing",
+      },
+      nextAction: {
+        kind: "connect",
+        hint: 'Connect google (OAuth) to enable "google-calendar".',
+      },
+    };
+    Object.assign(state, {
+      proposal: { setup: needsGoogle },
+      repairOptions: {
+        proposalId: PROPOSAL_ID,
+        repairable: false,
+        fields: [],
+        setup: { ...needsGoogle, secretChoices: [] },
+      },
+      connectors: {
+        providers: {
+          configured: true,
+          nangoStatus: "ok",
+          tier: "managed",
+          connectorLimit: -1,
+          providers: [
+            {
+              id: "google",
+              provider: "google",
+              displayName: "Google",
+              connected: false,
+            },
+          ],
+        },
+        sessionCalls: [],
+        disconnectCalls: [],
+      },
+    });
+    const html = render();
+    const handOver = html.slice(at(html, "data-setup-hand-over"));
+    expect(handOver).toContain('data-provider-connect="not_connected"');
+    expect(handOver).toContain('data-connect-provider="google"');
+    expect(text(handOver)).toContain("Connect Google");
+    // The hand-over comes before the verbs, and Approve waits.
+    expect(at(html, "data-setup-hand-over")).toBeLessThan(
+      at(html, "data-review-decision")
+    );
     const approve = html.slice(
       html.lastIndexOf("<button", html.indexOf(">Approve<")),
       html.indexOf(">Approve<")

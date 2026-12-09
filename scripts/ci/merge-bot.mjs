@@ -68,10 +68,11 @@
  *    live rules say so (liveRequiredChecks); otherwise a dependent waits for
  *    its dependency to merge.
  * D. MAIN'S VICTIMS RUN AGAIN. After main's latest red→green transition of
- *    the last 24 h (mainRedWindow), every open, non-draft, non-queued PR whose
- *    latest CI run FAILED and was CREATED in the red window (from the first
- *    red push to the green run's end) gets ONE fresh CI run (victimReasons),
- *    at most MAX_TOGGLES_PER_SWEEP per sweep.
+ *    the last 24 h (mainRedWindow), or a main-red fix merged in the last 24 h
+ *    (mainRedFixWindow, below), every open, non-draft, non-queued PR whose
+ *    latest CI run FAILED and was CREATED in the window (from the first red
+ *    push to the green run's end; for a fix, before it merged) gets ONE fresh
+ *    CI run (victimReasons), at most MAX_TOGGLES_PER_SWEEP per sweep.
  *    NOT `gh run rerun --failed`: a re-run reuses the run's GITHUB_SHA, which
  *    for a pull_request run is GitHub's test merge AS IT WAS, red main
  *    included. Seen on run 40594912129: attempt 1 (22:31Z) and attempt 2
@@ -93,11 +94,29 @@
  *    The app has no `workflows` permission, so GitHub may refuse an update
  *    that brings in a change under .github/workflows/. Any refused update is
  *    told once, on the marker, and a person runs `gh pr update-branch <n>`.
- *    ONCE per main red: after the run it posts a neutral check run
+ *    ONCE per window: after the run it posts a neutral check run
  *    "Re-run after main green" on the PR's head with external_id
- *    `main-green-<green run id>`; a PR carrying it for that green run is
- *    skipped. (A re-run PR's newest run is also created after the window, so
+ *    `main-green-<green run id>` (or `main-red-fix-<PR number>`); a PR
+ *    carrying it for that window is skipped. (A re-run PR's newest run is also created after the window, so
  *    it no longer reads as a victim either.)
+ *    A MAIN-RED FIX OPENS A WINDOW TOO (mainRedFixWindow), whatever made the
+ *    PRs red. 1-2 Dec 2026: a security advisory turned Preflight's audit red
+ *    on every PR while main's push CI stayed green, so no red→green window
+ *    existed; after the fix (#1503, merged 13:42:11Z) the 13:42Z sweep logged
+ *    "no red→green transition to answer" and #1500-#1502 stayed red until a
+ *    person merged main into each by hand at 13:53Z. So when a main-red fix
+ *    (isMainRedFix: `fix/main-red-*`, the culprit finder's reverts included,
+ *    or a `fix: main red` title) merged into main in the last
+ *    WINDOW_MAX_AGE_HOURS, and main is not red, every PR whose latest CI run
+ *    FAILED and was CREATED before that merge is a victim the same way, once
+ *    per fix (external_id `main-red-fix-<PR number>`). A PR red for its own
+ *    reason is run again too, and stays red: it was tested on today's main.
+ *    Both windows share one sweep: one cap, a PR is run again once per sweep,
+ *    and a marker of either open window on its head keeps it from the other.
+ *    The marker sits on the head the bot judged: after an update-branch the
+ *    new head carries none, so a PR whose fresh run fails on its own, created
+ *    before a LATER fix merged, is run again once for that fix. One run per
+ *    fix merge, by design.
  * E. A /hold TAKES A QUEUED PR OUT (dequeueReason). A `/hold` only kept a PR
  *    from being enqueued: #1080 (16 Nov) was enqueued at 22:56Z, held at
  *    22:58Z and merged at 23:08Z. Every pass now takes out of the queue
@@ -759,6 +778,52 @@ export function mainRedWindow(
 }
 
 /**
+ * The newest main-red fix merged into main in the last WINDOW_MAX_AGE_HOURS,
+ * as a victim window, or null. `pulls` = closed PRs into main (REST
+ * pulls?state=closed); a fix is isMainRedFix on its head branch or title,
+ * whatever made main's PRs red (1-2 Dec 2026: a security advisory reddened
+ * every PR while main's push CI stayed green). `runs` = main's CI push runs:
+ * null while main is red (a fresh run would test a red main), as
+ * mainRedWindow. Window: (no lower bound, the merge]: a victim's failed run
+ * was created before the fix landed.
+ */
+export function mainRedFixWindow(
+  pulls,
+  runs,
+  { now = Date.now(), maxAgeHours = WINDOW_MAX_AGE_HOURS } = {}
+) {
+  if (mainState(runs) !== "green") return null;
+  const fix = (Array.isArray(pulls) ? pulls : [])
+    .filter(
+      (p) =>
+        p?.merged_at &&
+        p.base?.ref === "main" &&
+        at(p.merged_at) <= now &&
+        now - at(p.merged_at) <= maxAgeHours * 3600_000 &&
+        isMainRedFix({ headRefName: p.head?.ref, title: p.title })
+    )
+    .sort((a, b) => at(b.merged_at) - at(a.merged_at))[0];
+  if (!fix) return null;
+  return {
+    fix: { number: fix.number, title: fix.title, mergedAt: fix.merged_at },
+    start: null,
+    end: fix.merged_at,
+    key: `main-red-fix-${fix.number}`,
+  };
+}
+
+/** What opened a victim window, for the log and the marker. Pure. */
+export function windowCause(window) {
+  if (window.fix)
+    return `main-red fix #${window.fix.number} merged at ${window.fix.mergedAt}`;
+  const reds =
+    window.firstRed.id === window.lastRed.id
+      ? `red run ${window.lastRed.id}`
+      : `red runs ${window.firstRed.id}…${window.lastRed.id}`;
+  return `main went green in run ${window.green.id} after ${reds}`;
+}
+
+/**
  * Why a PR is NOT a victim to run again (empty = run it again). Pure. Each
  * input is judged only when given (`undefined` = not read yet), so the driver
  * reads lazily; victimDecision judges them all.
@@ -784,10 +849,14 @@ export function victimReasons({ pr, window, latestRun, markers, merge }) {
       r.push(`its run ended ${latestRun.conclusion}`);
     if (
       window &&
-      (at(latestRun.created_at) < at(window.start) ||
+      ((window.start && at(latestRun.created_at) < at(window.start)) ||
         at(latestRun.created_at) > at(window.end))
     )
-      r.push("its run was not created while main was red");
+      r.push(
+        window.fix
+          ? `its run was not created before main-red fix #${window.fix.number} merged`
+          : "its run was not created while main was red"
+      );
   }
   if (markers && window && markers.some((m) => m.external_id === window.key))
     r.push(`already run again for ${window.key}`);
@@ -1090,7 +1159,26 @@ export async function runBot({
     `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${event})`}: ${prs.length} open PR(s)`
   );
 
-  if (!prMode && mainRuns)
+  if (!prMode && mainRuns) {
+    // A main-red fix opens a window whatever made the PRs red (D).
+    let merged = [];
+    try {
+      merged =
+        gh.rest(
+          `repos/${repo}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`,
+          { token: readToken }
+        ) ?? [];
+    } catch (e) {
+      log(
+        `::warning::could not read the merged PRs (${e.message}); no main-red fix window this sweep`
+      );
+    }
+    const fixWindow = mainRedFixWindow(merged, mainRuns, { now });
+    // The list is one page: a fix it does not hold is not a fix that never merged.
+    if (!fixWindow && Array.isArray(merged) && merged.length >= 100)
+      log(
+        "::warning::the 100 most recently updated closed PRs hold no main-red fix merged in the last 24 h; an older-updated one would be missed"
+      );
     await victims({
       gh,
       repo,
@@ -1099,9 +1187,10 @@ export async function runBot({
       botToken,
       dryRun,
       log,
-      window: mainRedWindow(mainRuns, { now }),
+      windows: [mainRedWindow(mainRuns, { now }), fixWindow].filter(Boolean),
       out,
     });
+  }
 
   // A + B + C: the jumpers first, then the oldest first.
   const jumps = (p) => Boolean(jumpReason(p, { mainRed: mainRed === "red" }));
@@ -1273,20 +1362,27 @@ async function victims({
   botToken,
   dryRun,
   log,
-  window,
+  windows,
   out,
 }) {
-  if (!window) {
-    log("main: no red→green transition to answer");
+  if (!windows.length) {
+    log("main: no red→green transition and no main-red fix merged to answer");
     return;
   }
-  log(
-    `main went green in run ${window.green.id} after ${window.firstRed.id === window.lastRed.id ? `red run ${window.lastRed.id}` : `red runs ${window.firstRed.id}…${window.lastRed.id}`}: window ${window.start} → ${window.end}`
-  );
+  // A marker of ANY open window means the PR was already run again for it.
+  const openKeys = windows.map((w) => w.key);
+  for (const w of windows)
+    log(`${windowCause(w)}: window ${w.start ?? "…"} → ${w.end}`);
+  // A PR is run again at most once per sweep, whichever window chose it.
+  const chosen = new Set();
   let mainSha;
   let toggled = 0;
-  for (const pr of prs) {
+  const candidates = windows.flatMap((w) =>
+    prs.map((p) => ({ window: w, pr: p }))
+  );
+  for (const { window, pr } of candidates) {
     const tag = `#${pr.number}`;
+    if (chosen.has(pr.number)) continue;
     if (victimReasons({ pr, window }).length) continue;
     if (toggled >= MAX_TOGGLES_PER_SWEEP) {
       log(
@@ -1294,6 +1390,9 @@ async function victims({
       );
       break;
     }
+    const failedWhen = window.fix
+      ? `failed before main-red fix #${window.fix.number} merged`
+      : "failed while main was red";
     try {
       const runs =
         gh.rest(
@@ -1315,6 +1414,10 @@ async function victims({
           { token: readToken }
         )?.check_runs ?? [];
       why = victimReasons({ pr, window, latestRun, markers });
+      const other = markers.find(
+        (m) => m.external_id !== window.key && openKeys.includes(m.external_id)
+      );
+      if (other) why.push(`already run again for ${other.external_id}`);
       if (why.length) {
         log(`${tag} not run again: ${why.join("; ")}`);
         continue;
@@ -1344,13 +1447,14 @@ async function victims({
         continue;
       }
       toggled++;
+      chosen.add(pr.number);
       const how =
         d.how === "update-branch"
           ? `main brought in (${behindBy} commit(s) behind)`
           : "draft → ready";
       if (dryRun) {
         log(
-          `${tag} WOULD run CI again, ${how} (run ${latestRun.id} failed while main was red)`
+          `${tag} WOULD run CI again, ${how} (run ${latestRun.id} ${failedWhen})`
         );
         continue;
       }
@@ -1370,7 +1474,7 @@ async function victims({
       if (!refused) {
         out.rerun.push(pr.number);
         log(
-          `${tag} CI started again (${how}); run ${latestRun.id} failed while main was red`
+          `${tag} CI started again (${how}); run ${latestRun.id} ${failedWhen}`
         );
       }
       try {
@@ -1383,15 +1487,13 @@ async function victims({
             status: "completed",
             conclusion: "neutral",
             external_id: window.key,
-            output: refused
-              ? {
-                  title: `Main went green (run ${window.green.id}): bring it in by hand`,
-                  summary: `Run ${latestRun.id} failed while main was red (runs ${window.firstRed.id}…${window.lastRed.id}). The merge bot could not bring main into this branch (${refused}). Run \`gh pr update-branch ${pr.number}\` (scripts/ci/merge-bot.mjs). Once per main red.`,
-                }
-              : {
-                  title: `CI run again after main went green (run ${window.green.id})`,
-                  summary: `Run ${latestRun.id} failed while main was red (runs ${window.firstRed.id}…${window.lastRed.id}). The merge bot ${d.how === "update-branch" ? "merged main into this branch" : "marked this PR draft and ready again"} so CI tests it with today's main (scripts/ci/merge-bot.mjs). Once per main red.`,
-                },
+            output: markerOutput({
+              window,
+              latestRun,
+              pr,
+              refused,
+              how: d.how,
+            }),
           },
         });
       } catch (e) {
@@ -1404,6 +1506,27 @@ async function victims({
       log(`::error::${tag} victim: ${e.message}`);
     }
   }
+}
+
+/** The once-only marker's text: what opened the window, and what the bot did. Pure. */
+export function markerOutput({ window, latestRun, pr, refused, how }) {
+  const failed = window.fix
+    ? `Run ${latestRun.id} failed before main-red fix #${window.fix.number} merged (${window.fix.title}).`
+    : `Run ${latestRun.id} failed while main was red (runs ${window.firstRed.id}…${window.lastRed.id}).`;
+  const once = window.fix ? "Once per main-red fix." : "Once per main red.";
+  if (refused)
+    return {
+      title: window.fix
+        ? `Main-red fix #${window.fix.number} merged: bring main in by hand`
+        : `Main went green (run ${window.green.id}): bring it in by hand`,
+      summary: `${failed} The merge bot could not bring main into this branch (${refused}). Run \`gh pr update-branch ${pr.number}\` (scripts/ci/merge-bot.mjs). ${once}`,
+    };
+  return {
+    title: window.fix
+      ? `CI run again after main-red fix #${window.fix.number} merged`
+      : `CI run again after main went green (run ${window.green.id})`,
+    summary: `${failed} The merge bot ${how === "update-branch" ? "merged main into this branch" : "marked this PR draft and ready again"} so CI tests it with today's main (scripts/ci/merge-bot.mjs). ${once}`,
+  };
 }
 
 /**

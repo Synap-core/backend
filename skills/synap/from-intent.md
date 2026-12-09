@@ -12,12 +12,14 @@ Load: `system/synap/from-intent`.
 
 ### Classify first: which layer is this?
 
+The four layers (data, displays, engine, sources), their order and the display offer every new object gets: `system/synap/layers`. Read it first.
+
 Before the first write, name the layer in one word, then take its door. Most requests are not a new area at all, and the wrong layer is how a view gets faked as a note or a capability as a view. On a key that lists the starter tools only, `synap_load_skill` the group in brackets first.
 
 | Layer          | The user wants…                                                                                                  | Door                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **data**       | a thing remembered: a company, a note, a decision, a link between two                                            | `synap_capture` for messy input; `synap_create_entity` (`tools:data`) when the kind and fields are known. Never a note standing in for a view or a session.                                                                                                                                                                                                                                                                                                                                                                                    |
-| **surface**    | to SEE or SHOW something: a list, a board, a dashboard, a page, a deck, a brainstorm                             | Pick the body first and say which and why: records of one kind → a View; text to read → a Document (`synap_create_document`); a cockpit to monitor → a Bento (`synap_create_view` type `bento`); a page or deck for outside the pod → an HTML artifact (`synap_create_document` type `html`); thinking together → a Whiteboard. `synap_list_views` first, so you do not duplicate one; then `synap_create_view` (`tools:build`). Never copy records into a new space to show them. The full rule: `synap_load_skill("system/surfaces/skill")`. |
+| **surface**    | to SEE or SHOW something, or any new data that has no look yet (offer it, do not wait to be asked)               | Pick the body first and say which and why: records of one kind → a View; text to read → a Document (`synap_create_document`); a cockpit to monitor → a Bento (`synap_create_view` type `bento`); a page or deck for outside the pod → an HTML artifact (`synap_create_document` type `html`); thinking together → a Whiteboard. `synap_list_views` first, so you do not duplicate one; then `synap_create_view` (`tools:build`). Never copy records into a new space to show them. The full rule: `synap_load_skill("system/surfaces/skill")`. |
 | **capability** | access beyond the graph: connect Gmail, send mail, search the live web                                           | §2b: `synap_list_capabilities`, then run it or file its install. Never build a view to stand in for a capability.                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **session**    | "I'm starting work on X": one bounded piece of work                                                              | `synap_start_session` with a one-line goal. Not a task.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | **goal**       | a goal inside a project: "launch the new site" (a _track_)                                                       | §2c: `synap_list_tracks`, else `synap_start_track` (both on every key). Not a project, not a pack, not a playbook.                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -66,16 +68,18 @@ Hats are **not** limited to people and companies. A role is a hat on **whatever 
 After orient, your first user-facing message is:
 
 1. **Reuse or not** — name the existing project(s) that already match. If none, say you would create one (human / capture-plan / ≥5 evidence). Stop if they must choose.
-2. **What already covers the intent** — existing workspaces (do not onboard an **empty** domain unless this session's goal needs data there _now_). Existing kinds/roles (extend-first).
+2. **What already covers the intent** — existing workspaces (do not onboard an **empty** domain unless this session's goal needs data there _now_; linking a space the project needs is not onboarding: `synap_project_use_workspace` after the person confirms). Existing kinds/roles (extend-first).
 3. **Exactly one next write** you want confirmed. Examples of ONE: reuse+pin project lens; install one overlay template; widen one role; **or one connected PLAN** (below). Not: project + template + onboard Finance + declare all edges + playbook filed as five separate proposals.
 
 Then **wait**. After that write lands (`proposed` is success), the _next_ turn may offer the next one move.
 
 #### ONE write may be a whole connected PLAN
 
-`synap_capture` accepts `projects[]` / `sessions[]` / `documents[]` / `links[]` / `entities[]` / `relations[]` — and `workspaces[]` / `kinds[]` / `lifecycles[]` / `playbooks[]` / `skills[]` / `automations[]` / `rules[]` — in a **single call** that files **ONE proposal**. Steps reference each other by `ref`; ids exist only after approval, and the person's approval creates every step (an automation in it is turned on). A plan carrying a session or project applies **all-or-none**, compensated if any step fails.
+`synap_capture` accepts `projects[]` / `sessions[]` / `documents[]` / `links[]` / `entities[]` / `relations[]` — and `workspaces[]` / `kinds[]` / `lifecycles[]` / `playbooks[]` / `skills[]` / `automations[]` / `rules[]` — in a **single call** that files **ONE proposal**. Steps reference each other by `ref`; ids exist only after approval (the receipt lists each step with `id: null`; once applied, `synap_list_proposals` shows `materializedIds` ref → id), and the person's approval creates every step (an automation in it is turned on). A plan carrying a session or project applies **all-or-none**, compensated if any step fails. To change a plan still waiting for review, revise it; never file a second proposal that points at pending items.
 
-This is the difference between a reviewer seeing one graph and deciding once, and seeing fourteen cards with no visible relationship. **Prefer the plan whenever the structure is connected.** It is not a 7-step sequence — it is one decision about one shape.
+On an entry key these inputs are listed once their group is loaded: the plan lanes (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`, `edits[]`, `updates[]`) under `tools:tracks`, the domain and rule-loop lanes (`workspaces[]`, `kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `cells[]`, `renderers[]`, `skills[]`, `automations[]`, `rules[]`) under `tools:build`. Loading this skill loads both. They are taken either way.
+
+This is the difference between a reviewer seeing one graph and deciding once, and seeing fourteen cards with no visible relationship. **Prefer the plan whenever the structure is connected.** The display of the new objects (a view, a card, the project's home) belongs in the same plan when it references them. It is not a 7-step sequence — it is one decision about one shape.
 
 **The trigger is countable, so count.** The moment you are about to make a second `create_*` call for objects that reference each other — a kind and the playbook that uses it, a project and its sessions, a skill and the automation that calls it — stop: that is ONE plan, not N proposals. This is the check that was missing when an agent filed fourteen.
 
@@ -92,6 +96,18 @@ Do **not** declare every provides/consumes/trigger edge in the opening. Edges ar
 Do **not** invent CLI (`synap create project --evidenceEntityIds`, `synap marketplace install`, `synap declare workspace source`). Use the MCP/Hub tools this door actually exposes.
 
 Empty workspace ≠ broken. An empty Finance is fine until this intent needs a revenue number.
+
+### Starting a project: the flow
+
+When the intent is a project, take these in order (one short reply per step, not a wizard):
+
+1. **Understand it, reuse first.** `synap_orient` / `synap_ask`; an existing project that matches IS the project (§0). Never a twin.
+2. **Decide which spaces it runs through.** Take the spaces that fit from orient's space purposes (Brand, Content, CRM...: never invent a name), propose them, and `synap_project_use_workspace` once the person confirms. Never create a space named after the project.
+3. **Offer its home: a whiteboard, in one line; create it on yes.** Offer, do not impose (`layers`): "Shall I start a whiteboard to think the project through?" On yes, `synap_find_surfaces` first (`{kind: "project", id}`); else `synap_create_surface` with `anchor: {kind: "project", id}`, `body: "whiteboard"`, `slot: "detail"`. Only a surface in the project's `detail` slot is its home: a whiteboard made with `synap_create_view` is not. Board before data is the one deliberate exception to the data-first order of `layers`: the board is where the project's kinds, views, goals and structure are first drafted, with `synap_place_on_board` (`synap_read_board` to see what is there). Your placements arrive as pending proposals the person validates on the board. Once the person has validated it, the home may become a page or a bento in place of the whiteboard (Change Home on the project's page).
+4. **Hand back ONE link:** the project, `/open/project/<id>`, which opens on its home; the only link in the reply; everything else is reachable from it.
+5. **Then, in the order the intent needs:** data, a display for each kind (card or view), the engine (goals, playbooks), then sources.
+
+After you create data, offer its display as `system/synap/layers` says (one table, there).
 
 ### 2b. When the work needs a CAPABILITY (a verb an automation calls)
 
@@ -122,7 +138,7 @@ A **goal** is a _track_ in every tool and field name (`synap_start_track`, `trac
 | The user needs…                                  | Do this                                                                                                                                                            |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | a **goal** in an existing project                | `synap_list_tracks` (already running?) → `synap_start_track` (`name`, `endState`, 2–5 `criteria`; lasting: `direction`, optional `kpi`; `parentGoalId`, `pillars`) |
-| one piece of work toward it                      | a **session** born in the goal: `synap_start_session` (or `synap_run_playbook` for a session template) with `trackId`                                              |
+| one piece of work toward it                      | a **session** born in the goal: `synap_start_session` (a session template: `templateId`, `launch: true` to run it) with `trackId`                                  |
 | a repeatable way to do that work                 | a session template (`synap_create_playbook`, default scope) run with `trackId` — not a goal method                                                                 |
 | new **kinds of things** no workspace owns        | a workspace (four-test, `workspace-design`) — never to represent a goal                                                                                            |
 | a new long-lived commitment with its own gravity | a project — never a twin project for a goal of an existing one                                                                                                     |
@@ -187,7 +203,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Views / cards once the model exists          | `system/surfaces/skill`                                    |
 | What a word means (the one glossary)         | `system/synap/concepts`                                    |
 | Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
-| Four-test for a workspace                    | `system/synap/workspace-design`                            |
+| Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
 
 ### Firewalls (never)

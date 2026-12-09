@@ -13,6 +13,7 @@ const {
   decideAgentPolicyMock,
   selectQueue,
   insertPendingProposalMock,
+  findExistingPendingDuplicateMock,
   broadcastMock,
   emitSideEffectsMock,
 } = vi.hoisted(() => {
@@ -34,6 +35,9 @@ const {
     // calls — first the owning-user lookup, then the workspace lookup.
     selectQueue: { rows: [] as Array<Record<string, unknown>>[] },
     insertPendingProposalMock,
+    findExistingPendingDuplicateMock: vi.fn(
+      async (): Promise<{ id: string } | null> => null
+    ),
     broadcastMock: vi.fn(async () => undefined),
     emitSideEffectsMock: vi.fn(),
   };
@@ -67,6 +71,7 @@ vi.mock("@synap/database", (importOriginal) =>
     verifyPermission: verifyPermissionMock,
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: insertPendingProposalMock,
+    findExistingPendingDuplicate: findExistingPendingDuplicateMock,
   })
 );
 
@@ -117,6 +122,8 @@ beforeEach(() => {
     proposal: { id: "proposal-1" },
     deduped: false,
   });
+  findExistingPendingDuplicateMock.mockReset();
+  findExistingPendingDuplicateMock.mockResolvedValue(null);
   broadcastMock.mockClear();
   emitSideEffectsMock.mockClear();
   // Owning-user lookup returns an agent user (so agent governance applies and
@@ -258,5 +265,93 @@ describe("checkAutomationWriteOrPropose → proposeAutomationWrite", () => {
     };
     expect(inserted.data.reasoning).toBe("New signups need a welcome note");
     expect(inserted.data.policyReason).toBe("default propose");
+  });
+});
+
+/**
+ * Founder decision d475fb8c R9: a run opens its session only when a person or
+ * agent must work in it. An automation run with no session yet hands the gate
+ * its opener; the gate calls it ONLY to file a pending proposal.
+ */
+describe("checkAutomationWriteOrPropose: openSession (R9)", () => {
+  it("a PROPOSED write opens the run's session and the proposal carries it", async () => {
+    const openSession = vi.fn(async () => "opened-session");
+    const result = await checkAutomationWriteOrPropose({
+      ownerId: "agent-1",
+      workspaceId: "ws-1",
+      subjectType: "entity",
+      action: "update",
+      data: { entityId: "e-1", properties: {} },
+      automationRunId: "run-1",
+      openSession,
+    });
+
+    expect(result).toEqual({ proposed: true, proposalId: "proposal-1" });
+    expect(openSession).toHaveBeenCalledTimes(1);
+    const inserted = insertPendingProposalMock.mock.calls[0][0];
+    expect(inserted.sessionId).toBe("opened-session");
+  });
+
+  it("a write already pending returns that proposal and opens no session", async () => {
+    findExistingPendingDuplicateMock.mockResolvedValue({ id: "pending-1" });
+    const openSession = vi.fn(async () => "opened-session");
+    const result = await checkAutomationWriteOrPropose({
+      ownerId: "agent-1",
+      workspaceId: "ws-1",
+      subjectType: "entity",
+      action: "update",
+      data: { entityId: "e-1", properties: {} },
+      automationRunId: "run-2",
+      openSession,
+    });
+
+    expect(result).toEqual({
+      proposed: true,
+      proposalId: "pending-1",
+      deduped: true,
+    });
+    expect(openSession).not.toHaveBeenCalled();
+    expect(insertPendingProposalMock).not.toHaveBeenCalled();
+  });
+
+  it("a run that already has its session never opens another", async () => {
+    const openSession = vi.fn(async () => "opened-session");
+    await checkAutomationWriteOrPropose({
+      ownerId: "agent-1",
+      workspaceId: "ws-1",
+      subjectType: "entity",
+      action: "update",
+      data: { entityId: "e-1", properties: {} },
+      automationRunId: "run-1",
+      sessionId: "session-1",
+      openSession,
+    });
+
+    expect(openSession).not.toHaveBeenCalled();
+    expect(insertPendingProposalMock.mock.calls[0][0].sessionId).toBe(
+      "session-1"
+    );
+  });
+
+  it("a write that applies directly opens no session", async () => {
+    // A person's own automation: granted on their rights, nothing to review.
+    decideAgentPolicyMock.mockReturnValue({
+      verdict: "not-agent",
+      reason: "",
+    } as never);
+    const openSession = vi.fn(async () => "opened-session");
+    const result = await checkAutomationWriteOrPropose({
+      ownerId: "person-1",
+      workspaceId: "ws-1",
+      subjectType: "entity",
+      action: "update",
+      data: { entityId: "e-1", properties: {} },
+      automationRunId: "run-1",
+      openSession,
+    });
+
+    expect(result).toEqual({ granted: true });
+    expect(openSession).not.toHaveBeenCalled();
+    expect(insertPendingProposalMock).not.toHaveBeenCalled();
   });
 });

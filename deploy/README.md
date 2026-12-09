@@ -122,7 +122,19 @@ after the merge; the nightly publishes the newest such commit if none did, and
 `synap update --from-source` of a clean checkout whose commit has such a
 release applies that release instead of building (pull first,
 `SYNAP_SOURCE_PULL_FIRST=0` to always build); without one it says so and
-builds, each image bounded by `SYNAP_BUILD_TIMEOUT_SEC` (default 2400).
+builds, each image bounded by `SYNAP_BUILD_TIMEOUT_SEC` (default 2400) and by
+disk: the build is stopped when less than `SYNAP_BUILD_MIN_FREE_MB` (default
+3072) stays free where the pod writes, so a build never fills the disk the
+database and search live on.
+
+A build is refused, before anything is built or changed, when the host cannot
+carry it: under `SYNAP_BUILD_MIN_AVAIL_MB` (default 6144) of available memory,
+or memory pressure above `SYNAP_BUILD_MAX_MEM_PRESSURE` percent (default 20,
+the `some avg60` of `/proc/pressure/memory`, which an LXC reads from its host).
+It names the release path instead. Setting either to `0` switches that check
+off. BuildKit has no memory cap, so not starting is the only protection: on
+3 Dec 2026 a 34-minute build inside a 16 GB container pushed the running
+backend into swap and the pod stopped answering.
 
 Disk hygiene runs by itself: once a day the heal timer does what
 `synap clean images` does (release images older than the current and previous
@@ -169,6 +181,25 @@ synap config list               # the one validated writer of deploy/.env
 synap config set KEY=VALUE      # then `synap apply` to recreate services with it
 synap users list                # pod users (also add-admin, reset-password, delete)
 ```
+
+### Self-heal
+
+`synap heal` (`synap-heal.timer`, every 2 minutes) restarts a container
+Docker marks **unhealthy**, at most 3 times in 30 minutes per service (never
+`postgres` or `postgres-backup`), and the backend tells the pod's owner and
+admins about each restart, or that it gave up. A healthcheck therefore has to
+test that the service can do its job, not only that its port is open:
+Typesense's asks `GET /health` for `{"ok":true}` (on 1 Dec 2026 a full disk
+left it running with its port open and every search failing for two days).
+The backend also reads search readiness itself: `/health` reports `search`
+(`not_ready` makes `status` "degraded"), and Pod health raises a critical
+**Search** alert after about 6 minutes down. Index writes missed meanwhile
+are recorded in the database and reindexed once search is ready again.
+
+The disk is guarded the same way: a host image build (`--from-source`) stops
+itself when less than `SYNAP_BUILD_MIN_FREE_MB` (3072) would stay free, and
+when less than `SYNAP_DISK_LOW_MB` (5120) is free the heal tick runs the disk
+hygiene below at once (at most every 30 minutes) instead of once a day.
 
 ### Host resources and clean-ups
 
@@ -230,7 +261,22 @@ synap update                     # SYNAP_UPDATE_CHANNEL from deploy/.env, else s
 synap update --release fast      # the latest green main build
 synap update --release v1.1.3    # one specific release
 synap update --from-source       # build this checkout, apply it as a release (heavy; warns)
+synap update --status            # is an update running, in which phase, can it be stopped
+synap update --follow            # watch the running update again
+synap update --cancel            # stop it while that changes nothing on the pod
+synap update --release fast --replace   # stop a running update, then run this one
 ```
+
+A person's `synap update` runs on its own and the terminal only watches it
+(Ctrl-C stops the watching, never the update). The engine writes
+`deploy/state/update-run` with its phase: `resolve`, `build`, `checks`, `pull`
+and `backup` change nothing on the pod, so `--cancel` (and `--replace`) stop
+the update there and record `stopped by an operator`. From `apply` (migrations,
+swap) on, a stop is a rollback, which the engine does by itself on a failure:
+`--cancel` refuses, and says so. A word that is not a release id or a channel
+(`synap update help`, a typo) is refused before anything starts, and
+`synap update --help` never waits for the lock. When another operation holds
+the lock, the message names the phase and the commands above.
 
 Every update takes a lock, reads the release manifest, runs preflight checks,
 pulls images by digest, takes a verified backup, runs the migrations, starts a
@@ -240,6 +286,13 @@ the migrations left (migrations are forward-only, see CONTRIBUTING.md), and the
 engine prints the `synap restore <pre-update dump>` command for an operator who
 chooses to discard what was written since. The outcome is recorded in
 `deploy/state/last-update.json` (`dbRestored: false`, `schema`, `backup`).
+
+Started from a terminal, the update runs on its own and the terminal only
+watches its log (`deploy/state/runs/update-*.log`). Ctrl-C, a closed SSH session
+or a terminal that stopped reading (a laptop gone to sleep) stop the watching,
+never the update, which frees the update lock when it ends; `synap update
+--follow` watches again. An agent, the update unit or a pipe runs it in the
+foreground as before, and so does `SYNAP_UPDATE_FOREGROUND=1`.
 
 ### Automatic updates (owner setting) and failed updates
 

@@ -213,6 +213,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.preference.other": "Préférences",
   "kind.agent_skill.one": "Compétence",
   "kind.agent_skill.other": "Compétences",
+  "kind.object.one": "Objet",
+  "kind.object.other": "Objets",
   // ── Verbs: `action.<token>.imperative` (infinitive) / `.past` (masculine
   // participle, D4) / `.progressive` / `.present` ──
   "action.create.imperative": "Créer",
@@ -286,6 +288,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.capture.graph.past": "Capturé",
   "action.import.graph.imperative": "Importer",
   "action.import.graph.past": "Importé",
+  "action.save.imperative": "Enregistrer",
+  "action.save.past": "Enregistré",
   "action.send.imperative": "Envoyer",
   "action.send.past": "Envoyé",
   "action.send.progressive": "Envoi en cours",
@@ -331,6 +335,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.ask_admin.past": "Demandé à un admin",
   "action.fix_payment.imperative": "Corriger le paiement",
   "action.fix_payment.past": "Paiement corrigé",
+  "action.raise_limit.imperative": "Relever la limite",
+  "action.raise_limit.past": "Limite relevée",
   "action.reopen.imperative": "Rouvrir",
   "action.reopen.past": "Rouvert",
   "action.track.reopen.imperative": "Ouvrir une nouvelle version",
@@ -587,6 +593,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.public": "Public",
   "status.credits_low": "Crédits faibles",
   "status.credits_empty": "Plus de crédits",
+  "status.limit_reached": "Limite mensuelle atteinte",
   "status.not_entitled": "Pas de forfait IA",
   "status.account_inactive": "IA désactivée",
   "status.suspended": "Paiement requis",
@@ -622,6 +629,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "waitKind.try_it": "À essayer",
   "waitKind.access": "Accès",
   "waitKind.decide": "Votre décision",
+  "waitKind.agent_not_running": "Agent non lancé",
   "waitKind.their_reply": "Leur réponse",
   "waitKind.their_document": "Leur document",
   "waitKind.signature": "Signature",
@@ -684,6 +692,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "intent.download_media": "Télécharger un média",
   "intent.provision_compute": "Démarrer une machine cloud",
   "intent.release_compute": "Arrêter une machine cloud",
+  "intent.search_library": "Chercher dans une bibliothèque",
   // ── Needs-you counts: `needsYou.count.<kind>` (French counts 0 and 1 as
   // singular; `many` is a whole number of millions: "1000000 de décisions") ──
   "needsYou.count.decision":
@@ -775,6 +784,20 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.refusal.doNotContact.reason":
     "Rien n’a été envoyé\u00a0: {name} ne doit pas être contacté ({reason}).",
   "vocabulary.refusal.doNotContact.unnamed": "cette personne",
+  "vocabulary.refusal.route.paused":
+    "{who} est en pause\u00a0: il ne prend aucun nouveau travail tant qu’une personne ne le reprend pas.",
+  "vocabulary.refusal.route.not_owned":
+    "{who} n’agit pas pour la personne à qui appartient ce travail\u00a0: il ne le prendrait jamais.",
+  "vocabulary.refusal.route.wrong_reach":
+    "{who} est exécuté par le pod\u00a0: il répond dans les salons quand on le sollicite, il ne prend jamais de travail.",
+  "vocabulary.refusal.route.not_member": "{who} n’est pas dans ce salon.",
+  "vocabulary.refusal.route.wrong_work":
+    "{who} ne prend pas {work}\u00a0: il prend uniquement {takes}.",
+  "vocabulary.refusal.route.wrong_work.none":
+    "{who} ne prend pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur prend n’ont rien en commun.",
+  "vocabulary.workProtocol.code": "le travail de code",
+  "vocabulary.workProtocol.work-folder":
+    "les exécutions de playbook sur les données du pod",
   "vocabulary.runner.needs_permission.named": "Attend l’autorisation de {name}",
   "vocabulary.runner.needs_permission.unnamed": "Attend une autorisation",
   "vocabulary.runner.needs_answer.named": "Attend la réponse de {name}",
@@ -982,4 +1005,5 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     installation: { gender: "f", elides: true },
     preference: { gender: "f", elides: false },
     agent_skill: { gender: "f", elides: false },
+    object: { gender: "m", elides: true },
   };

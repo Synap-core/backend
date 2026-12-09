@@ -18,6 +18,7 @@ import {
   workspaceProcedure,
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
+import { escapeLikePattern } from "../utils/like-pattern.js";
 import { storage } from "@synap/storage";
 import {
   db,
@@ -29,6 +30,7 @@ import {
   isNotNull,
   isNull,
   documents,
+  documentReadColumns,
   documentVersions,
   documentSessions,
   normalizeDocumentType,
@@ -41,8 +43,17 @@ import {
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
+  exists,
+  inArray,
+  not,
+  drizzleSql,
+  links,
+  workspaces,
+  uuidFromTextSql,
+  type SQL,
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
+import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { requireUserId } from "../utils/user-scoped.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
@@ -53,6 +64,11 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { rosterReadFor } from "../access/session-visibility.js";
+import {
+  readDocumentOwner,
+  type DocumentOwner,
+} from "../services/document-owner/document-owner.js";
+import { canShareDocument } from "../services/sharing/can-share-document.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
@@ -84,6 +100,15 @@ const DocumentTypeSchema = z.enum([
   "docx",
 ]);
 
+/**
+ * `documents.get`'s owner and share right. Optional in the answer's TYPE only
+ * (additive for dependents); the door always fills both.
+ */
+interface DocumentSharing {
+  owner?: DocumentOwner | null;
+  canShare?: boolean;
+}
+
 function mimeTypeForDocType(type: string): string {
   const map: Record<string, string> = {
     markdown: "text/markdown",
@@ -105,6 +130,14 @@ const UploadDocumentSchema = z.object({
   mimeType: z.string().optional(),
   /** Optional: when omitted, uses X-Workspace-Id header (workspaceLink). */
   workspaceId: z.string().uuid().optional(),
+  /**
+   * An html page's DECLARED reads (`CellBridgeDeclaredReads`), checked by the
+   * HTML page door against the frame-read ceiling and stored on
+   * `metadata.reads`, as the Hub `createDocument` door does. Only an html
+   * page takes it. Absent = it declares none: stored `[]`, so the frame read
+   * door refuses every read it makes.
+   */
+  reads: z.unknown().optional(),
 });
 
 const UpdateDocumentSchema = z.object({
@@ -171,11 +204,171 @@ const CreateDocumentSchema = z.object({
   scope: z.unknown().optional(),
   /** The automation bound to refresh it (0387, decision D4). */
   refreshAutomationId: z.string().uuid().nullable().optional(),
+  /**
+   * An html page's DECLARED reads, as `UploadDocumentSchema.reads`: checked
+   * by the HTML page door, stored on `metadata.reads`; absent = `[]`.
+   */
+  reads: z.unknown().optional(),
 });
 
 // ============================================================================
 // ROUTER
 // ============================================================================
+
+// ── Pod admin › Display › Pages (`adminListPages`) ─────────────────────────
+//
+// Every page of the pod, for a pod admin: the HTML artifacts
+// (`documents.type = 'html'`) and every document attached to an object as a
+// surface (a `links` edge `<anchor> --attaches--> document`,
+// `services/surfaces/attach.ts`). `documents.list` is the caller's own floor
+// and `listGlobal` is the markdown file browser (no type filter, no surface
+// use, no paging). A raw pod-wide read of scoped tables, so it lives HERE,
+// beside its twin `listGlobal`, in a router the access ledger already lists
+// (eslint.config.mjs "By-construction access enforcement"): `scopedDb` has no
+// pod-admin mode, and a read outside routers/** would hide from the guard.
+// `podAdminProcedure`, read-only, lean rows (no content, no storage keys),
+// paged (offset, at most 100 rows). The page and its total run together, then
+// ONE grouped read counts the objects each page of rows is attached to
+// (bounded by the page, never one query per row).
+//
+// "Attached" is a correlated EXISTS cast on the VALUE side
+// (`documents.id = uuidFromTextSql(to_id)`), so `documents.id` keeps its
+// primary key index. Never `NOT IN (<subquery>)`: `links.to_id` is plain text
+// and a non-canonical one casts to NULL, and one NULL in a NOT IN list makes
+// the predicate NULL for every row (an empty "not attached" answer).
+
+export const DOCUMENTS_ADMIN_PAGES_MAX_LIMIT = 100;
+
+/** A page's type: an HTML artifact, or any other document (attached). */
+export const ADMIN_PAGE_TYPES = ["html", "document"] as const;
+
+export const documentsAdminListPagesInput = z.object({
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(DOCUMENTS_ADMIN_PAGES_MAX_LIMIT)
+    .default(50),
+  offset: z.number().int().min(0).max(100_000).default(0),
+  /** Words in the document's title. */
+  search: z.string().trim().max(200).optional(),
+  /** `html` = HTML artifacts; `document` = any other (attached) document. */
+  type: z.enum(ADMIN_PAGE_TYPES).optional(),
+  /** `true` = attached to at least one object; `false` = attached to none. */
+  attached: z.boolean().optional(),
+  /** One space; `null` = pod-wide documents (no space). Omitted = all. */
+  workspaceId: z.string().uuid().nullable().optional(),
+});
+
+export type DocumentsAdminListPagesInput = z.input<
+  typeof documentsAdminListPagesInput
+>;
+
+type DocumentsAdminListPagesOutput = z.output<
+  typeof documentsAdminListPagesInput
+>;
+
+/** The document of the outer row is attached to at least one object. */
+const isAttachedDocument = () =>
+  exists(
+    db
+      .select({ one: drizzleSql`1` })
+      .from(links)
+      .where(
+        and(
+          eq(links.linkType, "attaches"),
+          eq(links.toType, "document"),
+          eq(documents.id, uuidFromTextSql(drizzleSql`${links.toId}`))
+        )
+      )
+  );
+
+/** One page of the pod's pages, its total, and each row's attachment count. */
+async function listAdminPages(input: DocumentsAdminListPagesOutput) {
+  const isHtml = eq(documents.type, "html");
+  const isAttached = isAttachedDocument();
+  // A page is an HTML artifact OR an attached document; the filters narrow.
+  const where: SQL[] = [isNull(documents.deletedAt), or(isHtml, isAttached)!];
+  if (input.type === "html") where.push(isHtml);
+  else if (input.type === "document") where.push(not(isHtml));
+  if (input.attached === true) where.push(isAttached);
+  else if (input.attached === false) where.push(not(isAttached));
+  const term = input.search?.trim();
+  if (term) where.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
+  if (input.workspaceId === null) where.push(isNull(documents.workspaceId));
+  else if (input.workspaceId)
+    where.push(eq(documents.workspaceId, input.workspaceId));
+  const filter = and(...where);
+
+  const [rows, [totalRow]] = await Promise.all([
+    db
+      .select({
+        id: documents.id,
+        title: documents.title,
+        type: documents.type,
+        workspaceId: documents.workspaceId,
+        workspaceName: workspaces.name,
+        updatedAt: documents.updatedAt,
+      })
+      .from(documents)
+      .leftJoin(workspaces, eq(workspaces.id, documents.workspaceId))
+      .where(filter)
+      .orderBy(desc(documents.updatedAt), desc(documents.id))
+      .limit(input.limit)
+      .offset(input.offset),
+    db
+      .select({ count: drizzleSql<number>`count(*)::int` })
+      .from(documents)
+      .where(filter),
+  ]);
+
+  const counts =
+    rows.length === 0
+      ? []
+      : await db
+          .select({
+            id: links.toId,
+            count: drizzleSql<number>`count(*)::int`,
+          })
+          .from(links)
+          .where(
+            and(
+              eq(links.linkType, "attaches"),
+              eq(links.toType, "document"),
+              inArray(
+                links.toId,
+                rows.map((r) => r.id)
+              )
+            )
+          )
+          .groupBy(links.toId);
+  const attachedTo = new Map(counts.map((c) => [c.id, Number(c.count)]));
+
+  return {
+    items: rows.map((row) => ({
+      ...row,
+      /** How many objects carry this document as a surface. */
+      attachedCount: attachedTo.get(row.id) ?? 0,
+    })),
+    total: Number(totalRow?.count ?? 0),
+  };
+}
+
+/**
+ * `reads` declares what an html page reads: a document that is not a page is
+ * refused with it (the Hub `createDocument` door's sentence), never stored
+ * with a declaration nothing enforces. Null (no page) otherwise.
+ */
+function refuseReadsOnNonPage(reads: unknown): null {
+  if (reads !== undefined && reads !== null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        '`reads` declares what an html page reads: only a `type: "html"` document takes it.',
+    });
+  }
+  return null;
+}
 
 export const documentsRouter = router({
   /**
@@ -228,15 +421,20 @@ export const documentsRouter = router({
         ...(duplicatedFrom ? { metadata: { duplicatedFrom } } : {}),
         provenance: { createdByKind: "human" as const },
       };
-      if (docType === "html") assertHtmlPage({ content: createInput.content });
-      const document =
+      const page =
         docType === "html"
-          ? await createHtmlPage(db, eventRepository, createInput)
-          : await createDocumentWithContent(db, eventRepository, {
-              ...createInput,
-              type: docType,
-              mimeType: mimeTypeForDocType(docType),
-            });
+          ? assertHtmlPage({ content: createInput.content, reads: input.reads })
+          : refuseReadsOnNonPage(input.reads);
+      const document = page
+        ? await createHtmlPage(db, eventRepository, {
+            ...createInput,
+            reads: page.reads,
+          })
+        : await createDocumentWithContent(db, eventRepository, {
+            ...createInput,
+            type: docType,
+            mimeType: mimeTypeForDocType(docType),
+          });
 
       // OUTPUT LEDGER — the same writer the Hub twin and `entities.create` use.
       // `ctx.sessionId` is the VERIFIED header handle (`resolveHubSessionHeader`
@@ -296,9 +494,14 @@ export const documentsRouter = router({
         provenance: { createdByKind: "human" as const },
       };
       const isPage = isHtmlPageBody({ type: docType, mimeType });
-      if (isPage) assertHtmlPage({ content: input.content });
-      const document = isPage
-        ? await createHtmlPage(db, eventRepository, uploadInput)
+      const page = isPage
+        ? assertHtmlPage({ content: input.content, reads: input.reads })
+        : refuseReadsOnNonPage(input.reads);
+      const document = page
+        ? await createHtmlPage(db, eventRepository, {
+            ...uploadInput,
+            reads: page.reads,
+          })
         : await createDocumentWithContent(db, eventRepository, {
             ...uploadInput,
             type: docType,
@@ -369,10 +572,24 @@ export const documentsRouter = router({
       // Only FORBIDDEN reads as false; a failed membership read fails the get.
       // `editReason` is the gate's own machine code (null iff `canEdit`), so
       // the surface can say WHY the document is read-only.
-      const { allowed: canEdit, reason: editReason } = await canEditDocument(
-        userId,
-        document
-      );
+      // `owner`: the entity this document is the body of, by the one owner
+      // rule, only when the reader may read that entity (else null, as for no
+      // owner). `canShare`: the share doors' own gates, false for a viewer.
+      // Both run beside the edit check; a failed read fails the get, never
+      // reads as null or false.
+      // Typed OPTIONAL on the wire so a dependent built against the earlier
+      // answer (the app sample world's `satisfies` handlers) still compiles;
+      // this door always sends both.
+      const [{ allowed: canEdit, reason: editReason }, ownership] =
+        await Promise.all([
+          canEditDocument(userId, document),
+          readDocumentOwner(userId, document.id).then(
+            async (owner): Promise<DocumentSharing> => ({
+              owner,
+              canShare: await canShareDocument(userId, document.id, owner),
+            })
+          ),
+        ]);
 
       if (input.format === "readable") {
         // One rule with the agent read (`readsAsMarkdown`): a stored file or
@@ -386,14 +603,18 @@ export const documentsRouter = router({
         content = readableMarkdown(content);
       }
 
-      // The row without `workingState`: a base64 Yjs dump (often larger than
-      // the body) that only the realtime room reads, from the database.
-      const { workingState: _workingState, ...readable } = document;
+      // `document` carries no `workingState` (a base64 Yjs dump, often larger
+      // than the body, that only the realtime room reads): the read never
+      // loads it (`scopedDb` leaves it out; scoped-db-documents.test.ts).
+      // Spread: the output type stays the row's plain shape in the generated
+      // API types (the named `DocumentRow` alias would drag the whole drizzle
+      // table type into them).
       return {
-        document: readable,
+        document: { ...document },
         content,
         canEdit,
         editReason,
+        ...ownership,
         format: input.format,
         ...(omitted
           ? {
@@ -425,8 +646,23 @@ export const documentsRouter = router({
       // 2. Content goes through the ONE content-write door: compare-and-set on
       //    the content revision, author-switch checkpoint, storage upload.
       let revision = document.contentRevision;
+      let tookOver: string[] = [];
       if (input.delta) {
-        const newContent = input.delta[0]?.content || "";
+        let newContent = input.delta[0]?.content || "";
+        // Editing makes it yours: a person's save takes over the AI sections
+        // it changed, in the same write (`take-over-edited-sections.ts`).
+        // The text before is read only when the new text holds an AI section.
+        if (
+          document.storageKey &&
+          /synap-section[^\n]*\bowner="ai"/.test(newContent)
+        ) {
+          const before = (
+            await storage.downloadBuffer(document.storageKey)
+          ).toString("utf-8");
+          const taken = takeOverEditedSections(before, newContent);
+          newContent = taken.content;
+          tookOver = taken.takenOver;
+        }
         const claimed = await db.transaction((tx) =>
           claimDocumentRevision(
             tx,
@@ -469,6 +705,7 @@ export const documentsRouter = router({
           id: input.documentId,
           title: input.title || document.title,
           message: input.message,
+          ...(tookOver.length > 0 ? { tookOver } : {}),
         },
       });
 
@@ -502,6 +739,7 @@ export const documentsRouter = router({
       const userId = requireUserId(ctx.userId);
 
       const document = await db.query.documents.findFirst({
+        columns: { workingState: false },
         where: eq(documents.id, input.documentId),
       });
 
@@ -844,7 +1082,7 @@ export const documentsRouter = router({
       }
 
       const docs = await db
-        .select()
+        .select(documentReadColumns)
         .from(documents)
         .where(and(...conditions))
         .orderBy(desc(documents.updatedAt))
@@ -930,7 +1168,7 @@ export const documentsRouter = router({
       }
 
       const [document] = await db
-        .select()
+        .select(documentReadColumns)
         .from(documents)
         .where(
           and(
@@ -995,6 +1233,11 @@ export const documentsRouter = router({
       };
     }),
 
+  /** Pod admin › Display › Pages: HTML pages and attached documents. */
+  adminListPages: podAdminProcedure
+    .input(documentsAdminListPagesInput)
+    .query(({ input }) => listAdminPages(input)),
+
   /**
    * Pod-admin document listing across all workspaces.
    * Markdown-safe mode focuses on markdown/text files.
@@ -1046,7 +1289,7 @@ export const documentsRouter = router({
     .input(z.object({ documentId: z.string().uuid() }))
     .query(async ({ input }) => {
       const [document] = await db
-        .select()
+        .select(documentReadColumns)
         .from(documents)
         .where(
           and(eq(documents.id, input.documentId), isNull(documents.deletedAt))

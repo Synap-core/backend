@@ -169,9 +169,12 @@ export interface NotificationDef {
    *   neither is true, because whatever it announced has been resolved. A
    *   pointer row's `sourceId` must be the session id.
    * - `"from_system"` — no real asker raised it: news the pod wrote on nobody's
-   *   behalf (a blocker closed). Never a headline row: it sits in the needs-you
-   *   rule's `from_system` fold (`needsYouClass: "from_system"`), counted in
-   *   `count.folds.fromSystem`, never dropped.
+   *   behalf (a blocker closed, a status signal, an automation that stopped or
+   *   spoke). Never a headline row: it sits in the needs-you rule's
+   *   `from_system` fold (`needsYouClass: "from_system"`), counted in
+   *   `count.folds.fromSystem`, never dropped, and files under the `heads-up`
+   *   review package, never `questions` (decision a93a7086 Q9: notifications
+   *   leave Needs-you and the questions package for a Heads-up lane).
    * - `"suggestion"` — something an AI offered on its own initiative (a nudge,
    *   an insight, a briefing). It NEVER counts toward needs-you. It goes to
    *   its own sibling bucket instead: `signals.list({ lens: "suggestions" })`
@@ -259,8 +262,9 @@ export const AI_AVAILABILITY_DEDUPE_WINDOW_MS = 35 * 24 * 60 * 60 * 1000;
  * that a thing its owner owns is late, nearly due, stuck in its step, or
  * paused past its review date. One row per subject type, so the button opens
  * the right kind of object; the watcher writes the words. Raised once per
- * episode (no dedupe window), an item in needs-you folded per signal and
- * kind, stale after a week; pushes under `late-or-stuck`, inside the cap.
+ * episode (no dedupe window), a heads-up in needs-you's From the system fold
+ * (decision a93a7086 Q9) folded per signal and kind, stale after a week;
+ * pushes under `late-or-stuck`, inside the cap.
  */
 function statusSignalDef(
   type: string,
@@ -276,6 +280,9 @@ function statusSignalDef(
     bodyTemplate: "{{detail}}",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
+    // A heads-up, never a headline item (decision a93a7086 Q9): live, 8 Dec
+    // 2026, "paused longer than planned" ×15 and ×35 sat in the headline.
+    needsYou: "from_system",
     foldBy: "groupKey",
     expiresAfterMs: STALE_NEWS_EXPIRY_MS,
     actions: [
@@ -1005,6 +1012,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // automation + its target, so a step that fires every run is one row a
     // day per target, not one per run.
     dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
+    // What an automation says (a digest, a form's new request) is a heads-up,
+    // never a headline item (decision a93a7086 Q9).
+    needsYou: "from_system",
   },
   {
     // An automation the system flipped to status='error' has silently stopped
@@ -1021,6 +1031,8 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     defaultChannels: ["in_app"],
     ttl: 0,
     groupBy: "automationId",
+    // A heads-up, never a headline item (decision a93a7086 Q9).
+    needsYou: "from_system",
     actions: [
       {
         id: "view",
@@ -1231,7 +1243,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "library.build_suggestion",
     category: "data",
-    label: "Build a Library group",
+    label: "Build a Personal library group",
     icon: "library",
     priority: "low",
     titleTemplate: "Build {{groupName}}?",
@@ -1260,10 +1272,10 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "library.resurface",
     category: "data",
-    label: "From your Library",
+    label: "From your Personal library",
     icon: "library",
     priority: "low",
-    titleTemplate: "From your Library, for {{projectName}}",
+    titleTemplate: "From your Personal library, for {{projectName}}",
     bodyTemplate: "{{count}} kept item(s) look related: {{titles}}",
     defaultChannels: ["in_app"],
     ttl: 0,

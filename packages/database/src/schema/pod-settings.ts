@@ -6,8 +6,10 @@
  * their own `workspace.settings.*` slot is unset.
  *
  * Currently stores:
- *   - intelligenceDefaults: tier-based model defaults (chat / reasoning /
- *     embedding / vision). null fields fall through to the default IS.
+ *   - intelligenceDefaults: the embedding and vision model ids. null falls
+ *     through to the IS's own choice. (Chat and reasoning defaults were
+ *     dropped on 28 Nov 2026: what a pod runs chat on is its providers; old
+ *     rows may still hold those keys and nothing reads them.)
  *   - proactiveDefaults: pod-wide defaults for proactive AI (workspaces can
  *     override via workspace.settings.proactiveAi).
  *
@@ -19,9 +21,12 @@ import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core";
 import type { AiBillingInput } from "@synap-core/types/ai-availability";
 
 export interface PodIntelligenceDefaults {
-  chatModelId: string | null;
-  reasoningModelId: string | null;
+  /**
+   * The embedding model the IS runs on the pod's own provider that lists it
+   * (BYOK). Read by `readPodEmbeddingModel`; validated at save.
+   */
   embeddingModelId: string | null;
+  /** The preferred vision model (`readPodVisionModelPreference`). */
   visionModelId: string | null;
 }
 
@@ -380,6 +385,24 @@ export interface PodSettingsBlob {
    * (`@synap/search` `SEARCH_INDEX_VERSIONS`). Behind ⇒ the jobs boot reindexes.
    */
   searchIndexVersions?: Record<string, number>;
+  /**
+   * Search collection → when a write of it last missed the index (Typesense
+   * could not take it; `@synap/search` index-missed.ts). Cleared by a full
+   * reindex that started after it; the catch-up cron queues that reindex once
+   * search is ready.
+   */
+  searchIndexMissed?: Record<string, string>;
+  /**
+   * Search collection → its last full reindex in which Typesense REJECTED
+   * documents (a document the collection's schema refuses: permanent until a
+   * deploy changes the schema or the indexer; `@synap/search`
+   * index-rejected.ts). Cleared by a reindex that imports every row; read by
+   * the pod-health `searchIndex` reading.
+   */
+  searchIndexRejected?: Record<
+    string,
+    { at: string; rejected: number; error: string; attempts: number }
+  >;
   federationOidcClient?: FederationOidcClient;
   governanceRulesBackfill?: GovernanceBackfillMarker;
   marketplaceSources?: MarketplaceSourceSetting[];
@@ -422,13 +445,11 @@ export type PodSettings = typeof podSettings.$inferSelect;
 export type PodSettingsInsert = typeof podSettings.$inferInsert;
 
 /**
- * Default intelligence defaults — every tier inherits from the default IS
- * until the pod admin overrides them.
+ * Default intelligence defaults — both inherit from the default IS until the
+ * pod admin sets them.
  */
 export function getDefaultPodIntelligenceDefaults(): PodIntelligenceDefaults {
   return {
-    chatModelId: null,
-    reasoningModelId: null,
     embeddingModelId: null,
     visionModelId: null,
   };

@@ -129,6 +129,8 @@ export const WEB_HOSTED_OPEN_KINDS = [
   "skill",
   "tool",
   "cell",
+  // A project's page opens on its Home (lane G2, decision 544dfb81).
+  "project",
 ] as const;
 export type WebHostedOpenKind = (typeof WEB_HOSTED_OPEN_KINDS)[number];
 

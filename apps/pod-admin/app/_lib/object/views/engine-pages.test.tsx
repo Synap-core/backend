@@ -1,0 +1,369 @@
+/**
+ * The engine pages as drawn (UI review of the live pod, 8 Dec 2026): the REAL
+ * `ProcessObject`, `AutomationObject` and `RunObject` against a tRPC stub,
+ * their bodies' renderer resolution standing in as the page's own content.
+ *
+ *   - a playbook's needs that nothing installed can fill fold into ONE line
+ *     with its door, never a column of identical "No provider yet" rows; the
+ *     rest of the list is capped with "Show all"
+ *   - a tool or command a playbook needs reads in a person's words, never
+ *     "Gh pr view json state,merged at"
+ *   - the chip says the state alone: no "At least one execution is
+ *     currently in progress." under a Running chip
+ *   - a content hash is never shown as the template's version
+ *   - every engine page orders its header the same way: its act, then
+ *     "Open in app"
+ *   - a run opens the rule it is a run of, and says its skipped steps
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
+import type { ProcessNeed, ProcessRead } from "@synap-core/types/processes";
+
+const PLAYBOOK = "11111111-1111-4111-8111-111111111111";
+const RULE = "22222222-2222-4222-8222-222222222222";
+const RUN = "33333333-3333-4333-8333-333333333333";
+const SPACE = "44444444-4444-4444-8444-444444444444";
+
+const h = vi.hoisted(() => ({
+  process: undefined as unknown,
+  rule: undefined as unknown,
+  run: undefined as unknown,
+}));
+
+vi.mock("../../../../lib/trpc", () => {
+  const query = (data: () => unknown) => ({
+    useQuery: () => ({
+      data: data(),
+      isLoading: false,
+      isSuccess: true,
+      isError: false,
+      error: null,
+      refetch: () => undefined,
+    }),
+  });
+  const mutation = {
+    useMutation: () => ({
+      mutate: vi.fn(),
+      mutateAsync: vi.fn(),
+      isPending: false,
+      error: null,
+    }),
+  };
+  return {
+    trpc: {
+      useUtils: () => ({}),
+      playbooks: {
+        process: query(() => h.process),
+        archive: mutation,
+        update: mutation,
+      },
+      workspaces: {
+        list: query(() => [{ id: SPACE, name: "Builder" }]),
+        adminListAll: query(() => []),
+      },
+      // The space has no provider to choose for any of the needs.
+      needs: {
+        forWorkspace: query(() => ({ coverage: { needs: [] } })),
+        bind: mutation,
+      },
+      automations: {
+        get: query(() => h.rule),
+        listRuns: query(() => ({ runs: [] })),
+        pause: mutation,
+        activate: mutation,
+        trigger: mutation,
+      },
+      runs: { get: query(() => h.run), stopBox: mutation },
+      users: { me: query(() => ({ id: "me" })) },
+      playbookRuns: { cancelRun: mutation },
+      diagnose: { resolveOpen: query(() => undefined) },
+    },
+  };
+});
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("../../../../lib/exit-link", () => ({
+  ExitLink: ({ label }: { label: string }) => <span data-exit="">{label}</span>,
+}));
+vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
+// The bodies' renderer resolution is tested on its own: no cell answers here,
+// so each page's own body draws.
+vi.mock("../content/rendered-object", () => ({
+  RenderedObject: (p: { fallback: unknown }) =>
+    typeof p.fallback === "function"
+      ? (p.fallback as (c: { notInstalled: boolean }) => unknown)({
+          notInstalled: false,
+        })
+      : p.fallback,
+}));
+
+import { ObjectPage } from "../object-page";
+import type { ObjectFrame } from "./object-frame";
+import { NEEDS_PREVIEW, ProcessObject, splitNeeds } from "./process-object";
+import { AutomationObject } from "./automation-object";
+import { RunObject, runStepsWords } from "./run-object";
+
+const FRAME: ObjectFrame = {
+  loading: (label) => <p>{label}</p>,
+  failure: ({ failure }) => <p>{failure.title}</p>,
+  object: (props) => <ObjectPage {...props} />,
+};
+
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ");
+/** The header's markup alone. */
+const headerOf = (html: string) =>
+  html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+
+const need = (slug: string, over: Partial<ProcessNeed> = {}): ProcessNeed => ({
+  slug,
+  kind: "capability",
+  source: "tools",
+  state: "empty",
+  providers: [],
+  steps: [],
+  label: null,
+  ...over,
+});
+
+/** 18 tools nobody provides, as "Ship a change" named them on the live pod. */
+const UNFILLED = [
+  "synap_ask",
+  "synap_update_session",
+  "synap_evaluate_session",
+  "synap_post_message",
+  "synap_request_deploy_approval",
+  "synap_complete_session",
+  "devbox_status",
+  "devbox_queue",
+  "devbox_wait",
+  "devbox_result",
+  "devbox_cancel",
+  "pnpm preflight",
+  "gh pr create --draft",
+  "gh pr ready",
+  "gh pr checks --required",
+  "gh run view --log-failed",
+  "gh pr view --json state,mergedAt",
+  "Agent(separate read-only reviewer)",
+].map((slug) => need(slug));
+
+function processRead(over: Partial<ProcessRead> = {}): ProcessRead {
+  return {
+    playbook: {
+      id: PLAYBOOK,
+      name: "Ship a change",
+      description: "Take a shaped change from branch to merge.",
+      workspaceId: SPACE,
+      status: "active",
+      version: 13,
+      executor: "is-agent",
+      runner: null,
+      scope: "session",
+      subjectProfileSlug: null,
+      preApprovedVersion: null,
+      installedFrom: {
+        packageSlug: "builder-workspace",
+        packageVersion: "h-2e3745863e84",
+        installedAt: null,
+      },
+      updateAvailable: null,
+    },
+    when: { automations: [], workers: [], manualStart: false },
+    steps: [],
+    checks: { criteria: [], gates: [] },
+    moves: null,
+    needs: UNFILLED,
+    skills: [],
+    runs: {
+      counts: {
+        open: 68,
+        needsYou: 17,
+        doneThisWeek: 15,
+        failedThisWeek: 0,
+        total: 100,
+      },
+      recent: [],
+    },
+    health: { state: "running", reason: "running", runId: null },
+    unavailable: [],
+    ...over,
+  };
+}
+
+const renderProcess = () =>
+  renderToStaticMarkup(
+    <ProcessObject id={PLAYBOOK} frame={FRAME} viewerIsPodAdmin={false} />
+  );
+
+beforeEach(() => {
+  setAmbientCatalogLocale("en");
+  h.process = processRead();
+  h.rule = {
+    id: RULE,
+    name: "A pull request names its change's session",
+    description: null,
+    status: "active",
+    triggerType: "event",
+    triggerConfig: null,
+    workspaceId: SPACE,
+    lastRunAt: null,
+    nextRunAt: null,
+    runCount: 12931,
+    failureCount: 0,
+  };
+  h.run = {
+    run: {
+      id: RUN,
+      flowType: "automation",
+      flowId: RULE,
+      flowName: "A pull request names its change's session",
+      status: "completed",
+      startedAt: new Date("2026-12-08T14:21:00Z"),
+      completedAt: new Date("2026-12-08T14:21:01Z"),
+      triggeredBy: "me",
+      stepsCompleted: 1,
+      stepsFailed: 0,
+      stopReason: null,
+      error: null,
+      summary: null,
+      channelId: null,
+      workspaceId: SPACE,
+    },
+    activity: [
+      {
+        id: "a1",
+        at: null,
+        kind: "step",
+        status: "completed",
+        label: "It names one session",
+        hint: null,
+        detail: null,
+      },
+      ...[2, 3, 4, 5, 6].map((n) => ({
+        id: `a${n}`,
+        at: null,
+        kind: "step",
+        status: "skipped",
+        label: `Step ${n}`,
+        hint: null,
+        detail: null,
+      })),
+    ],
+    boxRun: null,
+  };
+});
+
+describe("a playbook's needs", () => {
+  it("fold the needs nothing can fill into ONE line with its door", () => {
+    const page = text(renderProcess());
+    expect(page).toContain("18 have no provider yet");
+    expect(page).toContain("Find one");
+    // Folded: none of the 18 rows, and no column of identical chips.
+    expect(page).not.toContain("Devbox queue");
+    expect(page).not.toContain("No provider yet");
+  });
+
+  it("the line is a disclosure, closed at rest, and its door is the Marketplace", () => {
+    const html = renderProcess();
+    const line = html.slice(html.indexOf("data-needs-unfilled"));
+    expect(line).toContain('aria-expanded="false"');
+    expect(line).toContain('href="/marketplace"');
+  });
+
+  it("caps the rows a person can act on, with Show all", () => {
+    const filled = Array.from({ length: NEEDS_PREVIEW + 3 }, (_, i) =>
+      need(`provider_${i}`, {
+        state: "filled",
+        providers: [
+          {
+            capabilityId: `c${i}`,
+            capabilityName: `Provider ${i}`,
+            verbId: null,
+          },
+        ],
+      })
+    );
+    h.process = processRead({ needs: filled });
+    const page = text(renderProcess());
+    expect(page).toContain(`Provider ${NEEDS_PREVIEW - 1}`);
+    expect(page).not.toContain(`Provider ${NEEDS_PREVIEW}`);
+    expect(page).toContain(`Show all ${NEEDS_PREVIEW + 3}`);
+    expect(page).not.toContain("have no provider yet");
+  });
+
+  it("folds nothing before the space's answer is in", () => {
+    const { open, unfilled } = splitNeeds(UNFILLED, null, false);
+    expect(unfilled).toEqual([]);
+    expect(open).toHaveLength(18);
+    expect(splitNeeds(UNFILLED, null, true).unfilled).toHaveLength(18);
+  });
+});
+
+describe("a playbook's header", () => {
+  it("says Running once, as a chip, with no sentence repeating it", () => {
+    const page = text(headerOf(renderProcess()));
+    expect(page).toContain("Running");
+    expect(page).not.toContain("currently in progress");
+  });
+
+  it("never shows a content hash as the template's version", () => {
+    const page = text(renderProcess());
+    expect(page).toContain("Builder workspace");
+    expect(page).not.toContain("h-2e3745863e84");
+  });
+
+  it("orders its acts as every engine page does: the act, then Open in app", () => {
+    const header = text(headerOf(renderProcess()));
+    expect(header.indexOf("Pause")).toBeGreaterThan(-1);
+    expect(header.indexOf("Pause")).toBeLessThan(header.indexOf("Open in app"));
+  });
+});
+
+describe("a rule's header", () => {
+  it("orders its acts the same way", () => {
+    const header = text(
+      headerOf(
+        renderToStaticMarkup(<AutomationObject id={RULE} frame={FRAME} />)
+      )
+    );
+    expect(header.indexOf("Pause")).toBeGreaterThan(-1);
+    expect(header.indexOf("Pause")).toBeLessThan(header.indexOf("Open in app"));
+  });
+});
+
+describe("a run's page", () => {
+  const renderRun = () =>
+    renderToStaticMarkup(
+      <RunObject id={RUN} flowType="automation" frame={FRAME} />
+    );
+
+  it("opens the rule it is a run of", () => {
+    const html = renderRun();
+    expect(html).toContain(`href="/open/automation/${RULE}"`);
+  });
+
+  it("says its skipped steps, never only the one done", () => {
+    expect(text(renderRun())).toContain("1 done · 5 skipped");
+    expect(runStepsWords({ done: 3, failed: 1, skipped: 0 })).toBe(
+      "3 done · 1 failed"
+    );
+  });
+
+  it("orders its acts the same way", () => {
+    const header = text(headerOf(renderRun()));
+    expect(header.indexOf("Run again")).toBeGreaterThan(-1);
+    expect(header.indexOf("Run again")).toBeLessThan(
+      header.indexOf("Open in app")
+    );
+  });
+});

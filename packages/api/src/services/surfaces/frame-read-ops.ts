@@ -18,16 +18,44 @@
  */
 
 import {
+  AUTOMATION_FRAME_RECENT_RUNS,
+  automationGetAnswer,
+  automationRunAnswer,
+  automationRunsAnswer,
+  automationsListAnswer,
+  capabilityGetAnswer,
+  playbookGetAnswer,
+  capabilitiesListAnswer,
+  dataKindsAnswer,
+  dataMapAnswer,
+  mergeEngineMaps,
+  type DataKindsAnswer,
+  type EngineMapAnswer,
+  DATA_MAP_MAX_NODES,
+  CELL_BRIDGE_BATCH_MAX,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
+  CELL_BRIDGE_PROJECT_MAX_SPACES,
+  cellBridgeListKeys,
   cellBridgeReadRefusal,
+  type CellBridgeBatchAnswer,
+  type CellBridgeBatchItem,
+  connectionsListAnswer,
+  type CellBridgeProjectAnswer,
+  type CellBridgeProjectSpaceAnswer,
   cellBridgeViewPage,
   narrowHomeToSpace,
+  playbooksListAnswer,
   projectPillarsAnswer,
+  spaceHealthAnswer,
+  podForecastsAnswer,
+  surfacesOfAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
+import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
 
 type Params = Record<string, CellBridgeParamValue>;
 
@@ -60,16 +88,164 @@ function required(op: string, name: string, v: string | undefined): string {
 }
 
 /**
+ * The keys of a batch read (frame contract 8): the list param `list`
+ * (`profileSlugs`, `playbookIds`), or null when the frame asked for one key
+ * with `single`. Both at once, or a list that holds no key or more than
+ * `CELL_BRIDGE_BATCH_MAX`, is the frame's error.
+ */
+function batchKeys(
+  op: string,
+  p: Params,
+  list: string,
+  single: string
+): string[] | null {
+  const raw = str(p[list]);
+  if (raw === undefined) return null;
+  if (str(p[single]) !== undefined) {
+    throw badRequest(`"${op}" takes ${single} or ${list}, not both.`);
+  }
+  const keys = cellBridgeListKeys(raw);
+  if (!keys) {
+    throw badRequest(
+      `"${op}" ${list} holds 1 to ${CELL_BRIDGE_BATCH_MAX} keys.`
+    );
+  }
+  return keys;
+}
+
+/** How many keys of one batch read run at once (in one space). */
+export const FRAME_BATCH_CONCURRENCY = 4;
+
+/**
+ * Run one read per key, at most `FRAME_BATCH_CONCURRENCY` at once, and answer
+ * a `CellBridgeBatchAnswer` in the order asked: each key its own outcome.
+ * A key whose object is not there (or not the caller's to read) is
+ * `not_found`; a key whose read failed is `unavailable` with its code and
+ * reason, and the other keys still answer. Never thrown, never folded into
+ * an empty answer. `run` reads one key; a parameter, so it is tested alone.
+ */
+export async function runFrameBatch(
+  keys: readonly string[],
+  run: (key: string) => Promise<unknown>
+): Promise<CellBridgeBatchAnswer> {
+  const items: CellBridgeBatchItem[] = new Array(keys.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < keys.length) {
+      const i = next++;
+      const key = keys[i]!;
+      try {
+        items[i] = { key, status: "ok", answer: await run(key) };
+      } catch (err) {
+        items[i] =
+          err instanceof TRPCError && err.code === "NOT_FOUND"
+            ? { key, status: "not_found" }
+            : {
+                key,
+                status: "unavailable",
+                code:
+                  err instanceof TRPCError ? err.code : "INTERNAL_SERVER_ERROR",
+                error: spaceErrorText(err),
+              };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(FRAME_BATCH_CONCURRENCY, keys.length) },
+      worker
+    )
+  );
+  return { items };
+}
+
+/** The most step rows read per recent run (`readRecentAutomationRuns`). */
+const AUTOMATION_FRAME_STEPS_PER_RUN = 400;
+
+/**
+ * The last `AUTOMATION_FRAME_RECENT_RUNS` runs of an automation the caller
+ * has already been shown (its floor is the caller's), newest first, each with
+ * its step statuses: ONE bounded read of runs (named columns, never the
+ * payload or the snapshot) and ONE `IN (...)` read of their steps (node id
+ * and status only, never a step's inputs or output). Constant limits: the
+ * runs, and their steps (`AUTOMATION_FRAME_STEPS_PER_RUN` each, a looping
+ * flow's runaway run never reads unbounded).
+ */
+async function readRecentAutomationRuns(
+  automationId: string
+): Promise<Array<{ run: unknown; steps: unknown }>> {
+  const { getDb, automationRuns, automationStepRuns, eq, desc, inArray } =
+    await import("@synap/database");
+  const database = await getDb();
+  const runs = await database
+    .select({
+      id: automationRuns.id,
+      status: automationRuns.status,
+      startedAt: automationRuns.startedAt,
+      completedAt: automationRuns.completedAt,
+      subjectEntityId: automationRuns.subjectEntityId,
+      triggeredBy: automationRuns.triggeredBy,
+      stopReason: automationRuns.stopReason,
+      errorMessage: automationRuns.errorMessage,
+      stepsCompleted: automationRuns.stepsCompleted,
+      stepsFailed: automationRuns.stepsFailed,
+    })
+    .from(automationRuns)
+    .where(eq(automationRuns.automationId, automationId))
+    .orderBy(desc(automationRuns.startedAt))
+    .limit(AUTOMATION_FRAME_RECENT_RUNS);
+  if (runs.length === 0) return [];
+  const steps = await database
+    .select({
+      runId: automationStepRuns.runId,
+      nodeId: automationStepRuns.nodeId,
+      status: automationStepRuns.status,
+    })
+    .from(automationStepRuns)
+    .where(
+      inArray(
+        automationStepRuns.runId,
+        runs.map((r) => r.id)
+      )
+    )
+    .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
+  return runs.map((run) => ({
+    run,
+    steps: steps.filter((s) => s.runId === run.id),
+  }));
+}
+
+/**
  * Run `op` as the viewer in `ctx`, in the space `workspaceId` (null: no
  * space). A refusal or a failed read THROWS: the frame gets an error, never
  * an empty answer.
+ *
+ * `projectFilter` (frame contract 16): "this space, only what is filed in
+ * this project", already judged by the door (the caller sees the project and
+ * it is homed in or used by the space). It needs a space; an op that
+ * `CELL_BRIDGE_PROJECT_FILTER_OPS` says `filters` narrows to the INTERSECTION
+ * of the space and the project; `unaffected` ignores it; `refused` throws.
  */
 export async function runFrameReadOp(
   viewerCtx: Context,
   op: CellBridgeReadOp,
   p: Params,
-  workspaceId: string | null
+  workspaceId: string | null,
+  projectFilter?: string | null
 ): Promise<unknown> {
+  if (projectFilter) {
+    if (!workspaceId) {
+      throw badRequest(`"${op}": a project filter needs a space.`);
+    }
+    if (CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "refused") {
+      throw badRequest(`Project filter not supported for "${op}".`);
+    }
+  }
+  /** The project the op narrows to (only an op that `filters`), else none. */
+  const narrowTo =
+    projectFilter && CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "filters"
+      ? projectFilter
+      : undefined;
   // The space the procedures that read it from the context see (the console
   // sends it as a header per call): the door's lens, nothing else. A role
   // derived for another space does not follow the lens: cleared, so a
@@ -94,6 +270,12 @@ export async function runFrameReadOp(
           limit: int(p.limit, 1, 100) ?? 50,
           offset: int(p.offset, 0, 100_000) ?? 0,
           workspaceId: ws,
+          // Space x project: without `projectWithinWorkspace` the procedure
+          // replaces the space with the caller's whole floor (the project
+          // across every space). It MUST stay on with a project filter.
+          ...(narrowTo
+            ? { projectId: narrowTo, projectWithinWorkspace: true }
+            : {}),
         })
       );
     }
@@ -125,9 +307,23 @@ export async function runFrameReadOp(
     case "lifecycle.board": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
       const days = int(p.windowDays, 1, 366);
+      const boardSlug = required(op, "a profileSlug", str(p.profileSlug));
+      if (narrowTo) {
+        // A KIND's board reads the intersection of the explicit space and the
+        // project (`kindVisibilityConditions`); a ROLE's board drops the space
+        // lens under a project (`roleVisibilityConditions`: the project across
+        // spaces), so it is refused, never answered wider.
+        const resolved = await resolveProfileLifecycle(boardSlug, ws);
+        if (resolved.profileKind === "role") {
+          throw badRequest(
+            `Project filter not supported for "${op}" of a role ("${boardSlug}").`
+          );
+        }
+      }
       return lifecycleRouter.createCaller(ctx).board(
         defined({
-          profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
+          profileSlug: boardSlug,
+          projectId: narrowTo,
           trackId: str(p.trackId),
           window: days ? { days } : undefined,
           firstN: int(p.firstN, 0, 50),
@@ -141,17 +337,23 @@ export async function runFrameReadOp(
     }
     case "flow.of": {
       const { flowRouter } = await import("../../routers/flow.js");
+      const caller = flowRouter.createCaller(ctx);
       const days = int(p.windowDays, 1, 366);
-      return flowRouter.createCaller(ctx).of(
-        defined({
-          profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-          trackId: str(p.trackId),
-          window: days ? { days } : undefined,
-          firstN: int(p.firstN, 0, 50),
-          properties: bool(p.properties),
-          workspaceId: ws,
-        })
-      );
+      const one = (profileSlug: string) =>
+        caller.of(
+          defined({
+            profileSlug,
+            trackId: str(p.trackId),
+            window: days ? { days } : undefined,
+            firstN: int(p.firstN, 0, 50),
+            properties: bool(p.properties),
+            workspaceId: ws,
+          })
+        );
+      const keys = batchKeys(op, p, "profileSlugs", "profileSlug");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "a profileSlug", str(p.profileSlug)));
     }
     case "lifecycle.throughput": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -175,15 +377,21 @@ export async function runFrameReadOp(
     }
     case "attention.needsYou": {
       const { signalsRouter } = await import("../../routers/signals.js");
-      return signalsRouter.createCaller(ctx).list(
-        defined({
-          lens: "needs-you" as const,
-          profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-          trackId: str(p.trackId),
-          limit: int(p.limit, 1, 100),
-          workspaceId: ws,
-        }) as never
-      );
+      const caller = signalsRouter.createCaller(ctx);
+      const one = (profileSlug: string) =>
+        caller.list(
+          defined({
+            lens: "needs-you" as const,
+            profileSlug,
+            trackId: str(p.trackId),
+            limit: int(p.limit, 1, 100),
+            workspaceId: ws,
+          }) as never
+        );
+      const keys = batchKeys(op, p, "profileSlugs", "profileSlug");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "a profileSlug", str(p.profileSlug)));
     }
     case "attention.count": {
       const { signalsRouter } = await import("../../routers/signals.js");
@@ -247,10 +455,19 @@ export async function runFrameReadOp(
     }
     case "documents.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
-      return documentsRouter.createCaller(ctx).get({
+      // `owner` and `canShare` are the host's header facts, never a frame's:
+      // a published page keeps its reads in a public snapshot, where the
+      // owning entity's kind and the publisher's share right would outlive
+      // the reader's floor.
+      const {
+        owner: _owner,
+        canShare: _canShare,
+        ...read
+      } = await documentsRouter.createCaller(ctx).get({
         documentId: required(op, "a documentId", str(p.documentId)),
         format: str(p.format) === "readable" ? "readable" : "raw",
       });
+      return read;
     }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
@@ -262,10 +479,15 @@ export async function runFrameReadOp(
         .getLean({ id: required(op, "an id", str(p.id)) });
     }
     case "playbook.process": {
+      // By id, whatever the lens: the process reads the playbook on the
+      // caller's floor and each part in the playbook's OWN space.
       const { playbooksRouter } = await import("../../routers/playbooks.js");
-      return playbooksRouter.createCaller(ctx).process({
-        playbookId: required(op, "a playbookId", str(p.playbookId)),
-      });
+      const caller = playbooksRouter.createCaller(ctx);
+      const one = (playbookId: string) => caller.process({ playbookId });
+      const keys = batchKeys(op, p, "playbookIds", "playbookId");
+      return keys
+        ? runFrameBatch(keys, one)
+        : one(required(op, "a playbookId", str(p.playbookId)));
     }
     case "playbook.scorecard": {
       const { playbooksRouter } = await import("../../routers/playbooks.js");
@@ -342,10 +564,334 @@ export async function runFrameReadOp(
         })
       );
     }
+    // ── What a space runs (the machinery reads, decision d2389fad). Each answer
+    // goes through its allowlist in `@synap-core/types/cell-bridge`, so a
+    // frame never receives a flow definition, a trigger's settings, a run's
+    // payload or a surface's address.
+    case "automations.list": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      const status = str(p.status);
+      return automationsListAnswer(
+        await automationsRouter.createCaller(ctx).list(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            // The procedure validates it (draft, active, paused, error).
+            status: status as never,
+            limit: int(p.limit, 1, 100) ?? 50,
+            offset: int(p.offset, 0, 100_000),
+          })
+        )
+      );
+    }
+    case "automations.runs": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      return automationRunsAnswer(
+        await automationsRouter.createCaller(ctx).listRuns(
+          defined({
+            automationId: required(op, "an automationId", str(p.automationId)),
+            workspaceId: workspaceId ?? undefined,
+            limit: int(p.limit, 1, 100) ?? 20,
+          })
+        )
+      );
+    }
+    case "playbooks.list": {
+      // `listAllPage` narrows to the playbooks usable in the space
+      // (`usableInSpaceWhere`: its home, pod-wide, or shared with it).
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      const status = str(p.status);
+      return playbooksListAnswer(
+        await playbooksRouter.createCaller(ctx).listAllPage(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            status: status as never,
+            limit: int(p.limit, 1, 100) ?? 50,
+            cursor: str(p.cursor),
+          })
+        )
+      );
+    }
+    // ── ONE object of the machinery, by its id (wave eb60e1fd). Unlensed like
+    // `sessions.get`: the procedure's own floor decides, and an object the
+    // viewer cannot read is that procedure's NOT_FOUND, whatever the space.
+    case "playbooks.get": {
+      const { playbooksRouter } = await import("../../routers/playbooks.js");
+      return playbookGetAnswer(
+        await playbooksRouter
+          .createCaller(ctx)
+          .get({ id: required(op, "an id", str(p.id)) })
+      );
+    }
+    case "automations.get": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      // The floor first (`get` finds nothing the viewer may not see); only
+      // then its recent runs, read by the id that floor proved.
+      const automation = await automationsRouter
+        .createCaller(ctx)
+        .get({ id: required(op, "an id", str(p.id)) });
+      return automationGetAnswer(
+        automation,
+        await readRecentAutomationRuns(automation.id)
+      );
+    }
+    case "automations.run": {
+      const { automationsRouter } =
+        await import("../../routers/automations.js");
+      return automationRunAnswer(
+        await automationsRouter
+          .createCaller(ctx)
+          .getRun({ runId: required(op, "an id", str(p.id)) })
+      );
+    }
+    case "capabilities.get": {
+      const { capabilityContainersRouter } =
+        await import("../../routers/capability-containers.js");
+      return capabilityGetAnswer(
+        await capabilityContainersRouter
+          .createCaller(ctx)
+          .get({ id: required(op, "an id", str(p.id)) })
+      );
+    }
+    case "surfaces.of": {
+      const { surfacesRouter } = await import("../../routers/surfaces.js");
+      return surfacesOfAnswer(
+        await surfacesRouter.createCaller(ctx).forObject({
+          // The procedure validates the kind against its anchor kinds.
+          kind: required(op, "a kind", str(p.kind)) as never,
+          id: required(op, "an id", str(p.id)),
+          workspaceId,
+        })
+      );
+    }
+    // ── What a space connects to (the outside layer of a space map). ──────
+    case "connections.list": {
+      // One space's own wiring: refused with no space to stamp.
+      const refusal = cellBridgeReadRefusal(op, { workspaceId });
+      if (refusal || !ws) throw badRequest(refusal ?? `"${op}" needs a space.`);
+      const [{ workspacesRouter }, { webhooksRouter }] = await Promise.all([
+        import("../../routers/workspaces.js"),
+        import("../../routers/webhooks.js"),
+      ]);
+      // Two independent reads, together; one that fails is named in the
+      // answer (`unavailable`), both failing is an error.
+      const [workspace, webhooks] = await Promise.allSettled([
+        workspacesRouter.createCaller(ctx).get({ id: ws }),
+        webhooksRouter.createCaller(ctx).listForWorkspace(),
+      ]);
+      return connectionsListAnswer({ workspace, webhooks });
+    }
+    case "capabilities.list": {
+      const { capabilitiesRouter } =
+        await import("../../routers/capabilities.js");
+      return capabilitiesListAnswer(
+        await capabilitiesRouter.createCaller(ctx).registry.sections(
+          defined({
+            workspaceId: workspaceId ?? undefined,
+            limit: int(p.limit, 1, 200) ?? 100,
+          })
+        )
+      );
+    }
+    // ── A space's health (frame contract 10): the ONE judgement of a space,
+    // the report `synap_diagnose` (workspace mode) carries. Read as the
+    // viewer (the contract read floors the space to them and to their key's
+    // grant); a space they cannot see, or a read that fails, throws: the frame
+    // gets an error, never "no issues".
+    case "space.health": {
+      const refusal = cellBridgeReadRefusal(op, { workspaceId });
+      if (refusal || !ws) throw badRequest(refusal ?? `"${op}" needs a space.`);
+      if (!ctx.userId) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+      }
+      const [{ readSpaceHealth }, { SpaceContractNotFound }] =
+        await Promise.all([
+          import("../space-contract/space-health-sources.js"),
+          import("../space-contract/space-contract.js"),
+        ]);
+      const health = await readSpaceHealth(
+        {
+          userId: ctx.userId,
+          agentUserId: ctx.agentUserId ?? null,
+          isHubProtocol: ctx.isHubProtocol,
+        },
+        ws
+      ).catch((err: unknown) => {
+        // Not there for this viewer: the caller's "not found", never a report.
+        if (err instanceof SpaceContractNotFound) {
+          throw new TRPCError({ code: "NOT_FOUND", message: err.message });
+        }
+        throw err;
+      });
+      return spaceHealthAnswer(health);
+    }
+    // ── What the pod forecasts (frame contract 14): its disks' trends, the
+    // ONE fit the pod-health tick alerts on. Pod-wide: the lens is not read.
+    // A pod admin's read (`podHealth.forecasts` is `podAdminProcedure`): any
+    // other viewer gets its FORBIDDEN, a failed read an error, never an
+    // empty forecast.
+    case "pod.forecasts": {
+      const { podHealthRouter } = await import("../../routers/pod-health.js");
+      return podForecastsAnswer(
+        await podHealthRouter.createCaller(ctx).forecasts()
+      );
+    }
+    // ── The pod's maps (frame contract 17): lean networks a graph cell
+    // draws. In the door's space when it names one, else the viewer's whole
+    // floor; each folded by its allowlist (`graph-maps.ts`).
+    case "kinds.map": {
+      const { readKindsMap } = await import("./frame-maps.js");
+      return readKindsMap(ctx, workspaceId);
+    }
+    case "data.map": {
+      // The System Map's bounded entity graph, as Library's map reads it:
+      // with no space, the viewer's whole floor (`allData`), never the
+      // globals-only lens a null workspace means there.
+      const { graphRouter } = await import("../../routers/graph.js");
+      return dataMapAnswer(
+        await graphRouter.createCaller(ctx).getSystemMapEntityGraph(
+          defined({
+            kind: str(p.kind),
+            workspaceId: ws,
+            allData: ws ? undefined : true,
+            limit: int(p.limit, 1, DATA_MAP_MAX_NODES) ?? 150,
+            offset: int(p.offset, 0, 100_000),
+          })
+        )
+      );
+    }
+    case "engine.map": {
+      const { readEngineMap } = await import("./frame-maps.js");
+      return readEngineMap(ctx, workspaceId);
+    }
+    // What the pod holds BY KIND (frame contract 19): the System Map's
+    // overview, the aggregate Library's map reads, in the same lens as
+    // `data.map` (with no space, the viewer's whole floor), folded by
+    // `dataKindsAnswer`: each kind's count and the links between kinds.
+    case "data.kinds": {
+      const { graphRouter } = await import("../../routers/graph.js");
+      return dataKindsAnswer(
+        await graphRouter.createCaller(ctx).getSystemMapOverview(
+          defined({
+            workspaceId: ws,
+            allData: ws ? undefined : true,
+          })
+        )
+      );
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
       throw new Error(`"${String(unanswered)}" has no frame read.`);
     }
   }
+}
+
+/** The reason a space's read failed, as the frame may read it. */
+function spaceErrorText(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.slice(0, 280) || "This space could not be read.";
+}
+
+/**
+ * Run a `CELL_BRIDGE_PROJECT_SPACE_OPS` op once per space of a project
+ * (`spaces`: the project's spaces the caller can read, in the project's
+ * order), together, and answer a `CellBridgeProjectAnswer`:
+ *
+ *   - a space that answered: `{status: "ok", answer}`, the op's own answer;
+ *   - a space whose read failed: `{status: "unavailable", error}`, never an
+ *     empty answer, and the other spaces still answer;
+ *   - a space where the object an op names is not (`NOT_FOUND`: the
+ *     automation of `automations.runs` lives in another space) is left out;
+ *     when no space has it, the read throws NOT_FOUND;
+ *   - a read the frame asked wrongly (`BAD_REQUEST`, a missing param) is the
+ *     frame's error, the same in every space: it throws.
+ *
+ * At most `CELL_BRIDGE_PROJECT_MAX_SPACES` spaces are read; the rest are
+ * counted in `omitted`. `run` reads one space (`runFrameReadOp` in the door);
+ * it is a parameter so the fold is tested on its own. `names` names each
+ * space (the door reads them once, `hydrateUsedWorkspaces`); a space it does
+ * not name is `name: null`.
+ */
+export async function runAcrossProjectSpaces(
+  projectId: string,
+  spaces: readonly string[],
+  run: (workspaceId: string) => Promise<unknown>,
+  names: ReadonlyMap<string, string> = new Map()
+): Promise<CellBridgeProjectAnswer> {
+  const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
+  const settled = await Promise.allSettled(read.map((ws) => run(ws)));
+  const out: CellBridgeProjectSpaceAnswer[] = [];
+  let notFound = 0;
+  settled.forEach((result, i) => {
+    const workspaceId = read[i]!;
+    const name = names.get(workspaceId) ?? null;
+    if (result.status === "fulfilled") {
+      out.push({ workspaceId, name, status: "ok", answer: result.value });
+      return;
+    }
+    const err: unknown = result.reason;
+    if (err instanceof TRPCError && err.code === "BAD_REQUEST") throw err;
+    if (err instanceof TRPCError && err.code === "NOT_FOUND") {
+      notFound += 1;
+      return;
+    }
+    out.push({
+      workspaceId,
+      name,
+      status: "unavailable",
+      error: spaceErrorText(err),
+    });
+  });
+  if (read.length > 0 && notFound === read.length) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Not found in any space of this project.",
+    });
+  }
+  return {
+    projectId,
+    spaces: out,
+    omitted: Math.max(0, spaces.length - read.length),
+  };
+}
+
+/**
+ * Data's map of a project (decision 573c6a88): what is FILED in the
+ * project (`getSystemMapOverview`'s project narrow, the cross-cutting data
+ * lens), read ONCE over the viewer's whole floor. One read, not one per
+ * space: a thing homed in one space that wears a role in another is
+ * counted once, and a link between two of its spaces is kept.
+ */
+export async function readProjectDataKinds(
+  ctx: Context,
+  projectId: string
+): Promise<DataKindsAnswer> {
+  const { graphRouter } = await import("../../routers/graph.js");
+  return dataKindsAnswer(
+    await graphRouter
+      .createCaller(ctx)
+      .getSystemMapOverview({ allData: true, projectId })
+  );
+}
+
+/**
+ * Engine's map of a project (decision 573c6a88): `engine.map` run in every
+ * space of the project the caller reads (at most
+ * `CELL_BRIDGE_PROJECT_MAX_SPACES`, together), answered as ONE map
+ * (`mergeEngineMaps`: a pod-wide part kept once). A space whose read fails
+ * fails the read: a merged map cannot say which part is missing, so it
+ * never draws a partial project as the whole. Spaces past the cap make it
+ * cut.
+ */
+export async function runEngineAcrossProjectSpaces(
+  spaces: readonly string[],
+  run: (workspaceId: string) => Promise<unknown>
+): Promise<EngineMapAnswer> {
+  const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
+  const answers = await Promise.all(read.map((ws) => run(ws)));
+  const merged = mergeEngineMaps(answers as EngineMapAnswer[]);
+  return spaces.length > read.length ? { ...merged, cut: true } : merged;
 }

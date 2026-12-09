@@ -1,13 +1,18 @@
 /**
  * The criteria WRITE boundary — strict where a typo would make a criterion
- * unmeetable, bounded at 12, keys unique.
+ * unmeetable, bounded (12 per declared list, 24 for a session's whole stored
+ * list), keys unique.
  */
 
 import { describe, it, expect } from "vitest";
-import { MAX_SESSION_CRITERIA } from "@synap/playbooks";
+import {
+  MAX_SESSION_CRITERIA,
+  MAX_STORED_SESSION_CRITERIA,
+} from "@synap/playbooks";
 import {
   sessionCriteriaSchema,
   sessionCriterionSchema,
+  storedSessionCriteriaSchema,
 } from "./session-criteria.js";
 import { playbookStageSchema } from "./playbook-stage.js";
 
@@ -182,6 +187,26 @@ describe("sessionCriteriaSchema", () => {
 
   it("refuses duplicate keys", () => {
     expect(sessionCriteriaSchema.safeParse([ok, ok]).success).toBe(false);
+  });
+
+  it("a session's whole stored list holds its playbook's 12 and 12 of its own, no more", () => {
+    const list = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...ok, key: `k${i}` }));
+    expect(MAX_STORED_SESSION_CRITERIA).toBe(2 * MAX_SESSION_CRITERIA);
+    expect(
+      storedSessionCriteriaSchema.safeParse(list(MAX_SESSION_CRITERIA + 2))
+        .success
+    ).toBe(true);
+    expect(
+      storedSessionCriteriaSchema.safeParse(list(MAX_STORED_SESSION_CRITERIA))
+        .success
+    ).toBe(true);
+    expect(
+      storedSessionCriteriaSchema.safeParse(
+        list(MAX_STORED_SESSION_CRITERIA + 1)
+      ).success
+    ).toBe(false);
+    expect(storedSessionCriteriaSchema.safeParse([ok, ok]).success).toBe(false);
   });
 });
 

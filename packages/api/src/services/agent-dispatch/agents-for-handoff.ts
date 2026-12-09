@@ -57,22 +57,22 @@ import {
   type AgentReach,
   type AgentTemplateRef,
   type AgentWake,
+  type WorkProtocol,
 } from "@synap-core/types/agents";
 import {
   plainComputerName,
   type ComputerBelongsTo,
 } from "@synap-core/types/computers";
 import { queryAgentUsers } from "../../routers/agent-users.js";
-import {
-  loadAgentPresence,
-  nobodyRunsOf,
-  PULL_LIVE_WINDOW_MS,
-} from "../agent-presence.js";
+import { loadAgentPresence, nobodyRunsOf } from "../agent-presence.js";
 import { machineName } from "../machine-roster.js";
 import { actorComputer } from "../actor-computer.js";
 import { loadAgentDispatchSummaries } from "./agent-binding.js";
 import { deriveAgentWake, resolveAgentTemplate } from "./agent-wake.js";
 import { loadInstalledAgentTemplates } from "../agent-templates/installed.js";
+import { listAgentDuties } from "../agent-duties.js";
+import { readAllowedWork } from "./work-fit.js";
+import type { AgentDuty } from "@synap-core/types/agents";
 import {
   computerWakerOf,
   loadWakerSeenAt,
@@ -109,6 +109,14 @@ export interface HandoffAgent {
   agentUserId: string;
   name: string | null;
   agentType: string | null;
+  /**
+   * What it is FOR: its duty (`users.agent_role`, a slug of the pod's duty
+   * catalog, 0469) with the catalog's name and sentence, so another agent
+   * can hand work "to my reviewer" without guessing from names. `null` =
+   * General, the engine's own agent. A value the catalog no longer lists
+   * shows its slug, never null.
+   */
+  duty: { slug: string; label: string; sentence: string | null } | null;
   /** The computer it runs on (`host_user_id`); null = it runs on none. */
   computer: HandoffComputer | null;
   /**
@@ -124,7 +132,8 @@ export interface HandoffAgent {
   /** Why not, in `route()`'s words; `null` when it can. */
   whyNot: RouteRefusal | null;
   /**
-   * pull: it called the pod within `PULL_LIVE_WINDOW_MS`; dispatch: its
+   * pull: a runner served it within `PULL_LIVE_WINDOW_MS` (`nobodyRuns ===
+   * false`; a key used by a conversation is not a runner); dispatch: its
    * binding resolves without an error; pod: the pod runs it itself.
    */
   live: boolean;
@@ -132,7 +141,7 @@ export interface HandoffAgent {
   lastSeenAt: string | null;
   /**
    * The newest call a process RUNNING this agent made (`X-Synap-Runner`,
-   * 0385); `null` = no runner ever said so. `live` does not read it yet.
+   * 0385); `null` = no runner ever said so. A pull agent's `live` reads it.
    */
   servedAt: string | null;
   /**
@@ -162,6 +171,13 @@ export interface HandoffAgent {
    * wake lease and its "Wakes agents" switch is on (`computer-waker.ts`).
    */
   wake: AgentWake;
+  /**
+   * The work it may be handed (`readAllowedWork`: its template's `accepts` ∩
+   * its computer's `takes`, decision a47cab7b): a session hand-off fits when
+   * the session's protocol (`sessionWorkProtocol`) is in it, else the
+   * hand-off is refused `wrong_work`.
+   */
+  allowedWork: WorkProtocol[];
   /** direct = lands on the roster now; asks_you = the person approves first. */
   handOff: HandOffPreview;
   /** Why it asks or is blocked (the resolver's or the route's words). */
@@ -192,6 +208,7 @@ export async function readAgentsForHandoff(
           agentType: users.agentType,
           templateSlug: users.agentTemplateSlug,
           hostUserId: users.hostUserId,
+          role: users.agentRole,
         })
         .from(users)
         .where(inArray(users.id, ids))
@@ -241,26 +258,47 @@ export async function readAgentsForHandoff(
     machineRows.map((m) => [m.id, wakesAgentsOf(m.agentMetadata)] as const)
   );
 
-  const [presence, dispatch, verdicts, gate, installedTemplates, wakerSeenAt] =
-    await Promise.all([
-      loadAgentPresence(agentIds, now),
-      loadAgentDispatchSummaries(agentIds),
-      namedVerdicts({ ownerId: userId, accept: HAND_OFF_ACCEPT }, agentIds),
-      // A person staffing their own session is never gated (agent-hand-off.ts).
-      caller
-        ? dryRunAgentGovernanceDecision({
-            db,
-            userId,
-            agentUserId: caller,
-            workspaceId: null,
-            subjectType: "focus_session",
-            action: "assign_agent",
-            door: "chat",
-          })
-        : null,
-      loadInstalledAgentTemplates(),
-      loadWakerSeenAt(machineIds),
-    ]);
+  const [
+    presence,
+    dispatch,
+    verdicts,
+    gate,
+    installedTemplates,
+    wakerSeenAt,
+    duties,
+    allowedWork,
+  ] = await Promise.all([
+    loadAgentPresence(agentIds, now),
+    loadAgentDispatchSummaries(agentIds),
+    namedVerdicts({ ownerId: userId, accept: HAND_OFF_ACCEPT }, agentIds),
+    // A person staffing their own session is never gated (agent-hand-off.ts).
+    caller
+      ? dryRunAgentGovernanceDecision({
+          db,
+          userId,
+          agentUserId: caller,
+          workspaceId: null,
+          subjectType: "focus_session",
+          action: "assign_agent",
+          door: "chat",
+        })
+      : null,
+    loadInstalledAgentTemplates(),
+    loadWakerSeenAt(machineIds),
+    // The duty catalog names each agent's duty; a failed read never costs
+    // the roster (the slug still shows).
+    agentRows.some((r) => kindOf.get(r.id)?.role)
+      ? listAgentDuties().catch((): AgentDuty[] => [])
+      : Promise.resolve<AgentDuty[]>([]),
+    readAllowedWork(agentIds),
+  ]);
+  const dutyOf = (role: string | null | undefined) => {
+    if (!role) return null;
+    const d = duties.find((x) => x.slug === role);
+    return d
+      ? { slug: d.slug, label: d.label, sentence: d.sentence }
+      : { slug: role, label: role, sentence: null };
+  };
 
   // At its proposal limit the caller's proposed hand-off is REFUSED, not
   // asked — the gate's own pair, read only when the gate would propose.
@@ -299,13 +337,6 @@ export async function readAgentsForHandoff(
     const summary = dispatch.get(r.id);
     const reach = summary?.reach ?? "pull";
     const lastSeenAt = seen?.lastSeenAt ?? null;
-    const live =
-      reach === "dispatch"
-        ? !!summary?.binding && !summary.binding.error
-        : reach === "pull"
-          ? !!lastSeenAt &&
-            now.getTime() - Date.parse(lastSeenAt) <= PULL_LIVE_WINDOW_MS
-          : true;
     const servedAt = seen?.servedAt ?? null;
     // Presence reads where it RAN, as before: its computer, else the
     // computer its key was last seen on (the wake rule is unchanged).
@@ -316,6 +347,15 @@ export async function readAgentsForHandoff(
       servedAt,
       now,
     });
+    // pull: a RUNNER serves it (decision 99fec634: live = a runner serves
+    // it), never "its key was used": an interactive conversation on the same
+    // identity takes no handed work.
+    const live =
+      reach === "dispatch"
+        ? !!summary?.binding && !summary.binding.error
+        : reach === "pull"
+          ? nobodyRuns === false
+          : true;
     const whyNot = verdicts.get(r.id)?.refusal ?? null;
     const resolved = resolveAgentTemplate(
       {
@@ -330,6 +370,7 @@ export async function readAgentsForHandoff(
           label: resolved.label,
           version: resolved.version,
           wake: resolved.wake,
+          run: resolved.run,
         }
       : null;
     const paused = r.pausedAt != null;
@@ -369,6 +410,7 @@ export async function readAgentsForHandoff(
       agentUserId: r.id,
       name: r.name,
       agentType: kindOf.get(r.id)?.agentType ?? null,
+      duty: dutyOf(kindOf.get(r.id)?.role),
       computer,
       lastSeenOn,
       reach,
@@ -382,6 +424,7 @@ export async function readAgentsForHandoff(
       open: resolveAgentLaunch({ agentType: kindOf.get(r.id)?.agentType }),
       template,
       wake,
+      allowedWork: allowedWork.get(r.id) ?? [],
       ...preview,
     };
   });

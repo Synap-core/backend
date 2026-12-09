@@ -329,6 +329,7 @@
       "packages/jobs/src/workers/structure-guideline-scanner.ts": {
         "count": 1
       }
-    }
+    },
+    "document-working-state": {}
   }
 }

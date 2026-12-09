@@ -129,6 +129,28 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
     }
   });
 
+  it("a space is a kind a frame may open (a space map's door to one of its spaces)", () => {
+    expect(FRAME_OPEN_KINDS).toContain("workspace");
+    expect(
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "workspace", objectId: ID })
+      )
+    ).toEqual({
+      type: "synap:surface:open",
+      surface: { kind: "object", objectKind: "workspace", objectId: ID },
+    });
+  });
+
+  it("a saved view is a kind a frame may open (a dashboard tile's door)", () => {
+    expect(FRAME_OPEN_KINDS).toContain("view");
+    expect(
+      parseFrameOpen(open({ kind: "object", objectKind: "view", objectId: ID }))
+    ).toEqual({
+      type: "synap:surface:open",
+      surface: { kind: "object", objectKind: "view", objectId: ID },
+    });
+  });
+
   it("keeps only the kind and the id: a url, a placement or a space is dropped", () => {
     expect(
       parseFrameOpen(
@@ -170,6 +192,19 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
 
 describe("resolveFrameLink — where a clicked link goes", () => {
   const live = { ownOrigins: OWN, activated: true };
+
+  it("a page in review follows no link, not even a console object door", () => {
+    for (const href of [
+      `${POD}/open/abc`,
+      `${CONSOLE}/x`,
+      "https://evil.example/x",
+    ]) {
+      expect(resolveFrameLink(nav(href), { ...live, review: true })).toEqual({
+        action: "ignore",
+        reason: "review",
+      });
+    }
+  });
 
   it("a console object door opens in the reader's own tab", () => {
     expect(resolveFrameLink(nav(`${POD}/open/abc`), live)).toEqual({

@@ -11,21 +11,29 @@ is frozen for new work (founder, 29 Nov 2026): it keeps the designs already draw
 a new design on it. Either way, the built screen is made from real components (section 5).
 
 The process "Design to implementation" (Builder space) carries a board design from draft to merged. A
-person, or an agent asked to, starts it on the request design with `synap_run_playbook`; it does not
+person, or an agent asked to, starts it on the request design with `synap_start_session` (`templateId`, `launch: true`); it does not
 start itself on every new `ui-design`, because sibling variants are `ui-design`s too.
 
 ## 0. A new screen: explore it as an HTML page
 
-Explore a new screen, page, component or user flow as one HTML page, attached on the pod to the record
-it designs. Components are optional; the tokens are always there.
+Explore a new screen, page, component or user flow as one HTML page, attached on the pod to its
+`ui-design` record. Components are optional; the tokens are always there.
 
-1. **Attach it to what it designs.** Find the `ui-page` or `ui-component` the screen changes, or the
-   `user-flow` it belongs to (`synap_find`). The Storybook sync writes `ui-page` and `ui-component`
-   records; never create one by hand. A screen with no record yet: attach it to its `user-flow`
-   (create the flow when none exists).
+1. **One `ui-design` per design request; the page hangs on it.** `synap_find` an open `ui-design` on
+   the same `target-surface` first; else create one (`synap_create_entity`, `profileSlug:
+"ui-design"`, a title, `target-surface`, `design-scope`, `design-goal`, `design-notes`; no
+   `design-json`, that is the frozen board's). Its status is the approval: it starts `draft`, you move
+   it to `in-review` when the page is ready, and `approved` is the person's. Link it to the `ui-page`
+   or `ui-component` the screen changes, or the `user-flow` it belongs to, with
+   `synap_link_entities` (`relates_to`) when one exists (the Storybook sync writes `ui-page` and
+   `ui-component`; never create one by hand).
 2. **Write one self-contained page**: `synap_create_document` with `type: "html"`, a `title`, the
-   whole page as `content`, and `attachTo: {kind: "entity", id: <the record>}`. Rules of an HTML page
-   (inline only, no network, read-only pod data through `reads`): load `system/surfaces/html`.
+   whole page as `content`, and `attachTo: {kind: "entity", id: <the ui-design>}`. The `ui-design`
+   kind opens on its first attached HTML page (`presentation.detail: attached-page`): the person
+   opens the design and sees the page running, its status and facts above it. Put the variants IN the
+   page (a switch at its top: A, B, C), not in sibling records, so one page compares them. Rules of an
+   HTML page (inline only, no network, read-only pod data through `reads`): load
+   `system/surfaces/html`.
 3. **Draw with the tokens.** The host injects every `--synap-*` variable at the reader's theme, light
    or dark: `var(--synap-background)`, `var(--synap-background-surface)`, `var(--synap-color)`,
    `var(--synap-color-secondary)`, `var(--synap-primary)`, `var(--synap-border-color)`,
@@ -38,9 +46,11 @@ it designs. Components are optional; the tokens are always there.
    state in the page are fine; the page never writes to the pod.
 5. **Look at it yourself** before you hand it over (checklist below).
 6. **Hand over the link the door returned**, exactly as returned: the reply's `link`. A `proposed`
-   write's link opens the review page, where the person sees the page and approves it; an applied
+   write's link opens the review page, where the person sees the page and approves it (until then the
+   page does not exist, so the `ui-design` opens on its fields: never write "page attached" in its
+   notes before it is); an applied
    write's link opens the record on that page. Once a proposal is approved,
-   `synap_find_surfaces {anchor: {kind: "entity", id: <the record>}}` gives the page's `openUrl`. Never build a link by hand and never give a devbox, localhost or Design app address:
+   `synap_find_surfaces {kind: "entity", id: <the record>}` gives the page's `openUrl`. Never build a link by hand and never give a devbox, localhost or Design app address:
    the link opens pod admin, where the person signs in, on a phone too.
 7. **The person discusses, asks for changes and validates.** Revise the same page
    (`synap_update_document`, read it first for its `revision`); never a second copy.
@@ -118,14 +128,46 @@ design on read (a page becomes one frame) and every save writes 3.
   "format": "synap-board/2",
   "frames": [
     {
-      "id": "f1", "name": "Home", "x": 0, "y": 0, "w": 1440, "h": 900,
+      "id": "f1",
+      "name": "Home",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
       "page": {
         "root": { "props": {} },
         "content": [
-          { "type": "Stack", "props": { "id": "s1", "gap": "space-300", "padding": "space-400", "children": [
-            { "type": "Heading", "props": { "id": "h1", "text": "Welcome back", "level": "title" } },
-            { "type": "SpatialButton", "props": { "id": "b1", "variant": "primary", "children": [
-              { "type": "Text", "props": { "id": "t1", "text": "Continue" } } ] } } ] } }
+          {
+            "type": "Stack",
+            "props": {
+              "id": "s1",
+              "gap": "space-300",
+              "padding": "space-400",
+              "children": [
+                {
+                  "type": "Heading",
+                  "props": {
+                    "id": "h1",
+                    "text": "Welcome back",
+                    "level": "title"
+                  }
+                },
+                {
+                  "type": "SpatialButton",
+                  "props": {
+                    "id": "b1",
+                    "variant": "primary",
+                    "children": [
+                      {
+                        "type": "Text",
+                        "props": { "id": "t1", "text": "Continue" }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
         ]
       }
     }
@@ -190,8 +232,8 @@ there: say so, and fall back to section 2.
   - `design.catalog {components: ["Section", "Stack", "Heading", "SpatialCard", ...]}`: the blocks you
     will use, kit components and canvas blocks alike, with their full specs (the select options, a
     list's item fields, what a slot takes). A name the catalog does not have comes back in `unknown`.
-  Read both before you design; never guess a component or a prop value. `detail: "full"` is the whole
-  catalog at once: too long for one reply, do not ask for it.
+    Read both before you design; never guess a component or a prop value. `detail: "full"` is the whole
+    catalog at once: too long for one reply, do not ask for it.
 - **`design.read {designId}`** (read): the design (`status`, `updatedAt`, `appId`, whether it is
   `editable`), its `board`, an outline per frame (width class, columns, block ids and types), and
   `dropped`: what the catalog cannot place. Keep `updatedAt`: it is your `baseUpdatedAt`.

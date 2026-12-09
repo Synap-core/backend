@@ -16,10 +16,13 @@ import {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_MOUNT_TIMEOUT_MS,
+  CELL_FRAME_PROPOSED_WRITE_REFUSED,
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameCsp,
   type CellFrameHostModules,
+  type CellFrameProposed,
+  type CellFrameStatus,
   type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
 
@@ -44,6 +47,7 @@ import {
   moduleFrameFailure,
   moduleFrameStatusOf,
   observeNear,
+  observeNearness,
   readsToRefresh,
   writeErrorReceipt,
   writeReceipt,
@@ -105,6 +109,15 @@ describe("ModuleSandbox — the isolation", () => {
     expect(attr(tag!, "referrerpolicy")).toBe("no-referrer");
     expect(attr(tag!, "src")).toBeNull();
     expect(attr(tag!, "title")).toBe("Board");
+  });
+
+  it("a frame inline in a page wears its ring; a frame that IS the page's body (bare) wears none", () => {
+    expect(attr(tag!, "class")).toContain("ring-1");
+    const [bare] = iframes(
+      html(<ModuleSandbox srcDoc="<p>x</p>" title="Document" bare />)
+    );
+    expect(attr(bare!, "class")).not.toContain("ring-1");
+    expect(attr(bare!, "class")).not.toContain("rounded-lg");
   });
 });
 
@@ -176,6 +189,8 @@ function harness(
     locale?: "en" | "fr";
     /** What the frame read door throws, when it refuses. */
     readError?: Error;
+    /** The proposed state the host hands a declaring cell (contract v9). */
+    proposed?: CellFrameProposed;
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -208,6 +223,7 @@ function harness(
     },
   } as unknown as BridgeClient;
   const answers: unknown[] = [];
+  const statuses: CellFrameStatus[] = [];
   const onMessage = createModuleFrameHost({
     frameWindow: () => frame,
     client,
@@ -224,7 +240,9 @@ function harness(
     theme: () => "dark",
     ...(opts.locale ? { locale: () => opts.locale! } : {}),
     mechanism: opts.mechanism,
+    ...(opts.proposed ? { proposed: opts.proposed } : {}),
     onWriteAnswer: (r) => answers.push(r),
+    onStatus: (s) => statuses.push(s),
   });
 
   // The frame's document hands over its reply port first (`frame-channel.ts`
@@ -244,7 +262,7 @@ function harness(
   });
   const send = (data: unknown, source: unknown = frame, origin = "null") =>
     onMessage({ source, origin, data });
-  return { posted, calls, answers, send, frame };
+  return { posted, calls, answers, statuses, send, frame };
 }
 
 const UPDATE = {
@@ -326,6 +344,30 @@ describe("moduleFrameStatusOf — what a frame's status draws", () => {
       })
     ).toBe("not-drawn");
   });
+
+  it("a frame opened without its subject needs input, never a failure (diagnosis 906929e9)", () => {
+    expect(
+      moduleFrameStatusOf({
+        state: "error",
+        message: "This renderer was opened without anything to show.",
+        reason: "needs-subject",
+      })
+    ).toBe("needs-input");
+  });
+
+  it("the seam: a frame's synap:error with reason needs-subject reaches the host as needs input", async () => {
+    const h = harness();
+    await h.send({ type: "synap:ready" });
+    await h.send({
+      type: "synap:error",
+      message: "This renderer was opened without anything to show.",
+      reason: "needs-subject",
+    });
+    const last = h.statuses.at(-1);
+    expect(last).toMatchObject({ state: "error", reason: "needs-subject" });
+    expect(moduleFrameStatusOf(last!)).toBe("needs-input");
+    expect(moduleFrameFailure(last!)).toBeNull();
+  });
 });
 
 describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", () => {
@@ -355,6 +397,29 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
     expect(out).toContain("DOOR");
     expect(out).not.toContain("Couldn’t draw");
     expect(out).not.toContain("Retry");
+  });
+
+  it("a frame opened without its subject asks for one: Display's empty state, no failure, no Retry", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="needs-input"
+        subject="view"
+        failedContent={HANDOFF}
+        door={DOOR}
+        onRetry={() => {}}
+      />
+    );
+    expect(out).toContain('data-preview-state="empty"');
+    expect(out).toContain(
+      "This cell needs something to draw: pick a record or view"
+    );
+    expect(out).toContain("DOOR");
+    expect(out).not.toContain("Couldn’t draw");
+    expect(out).not.toContain("Retry");
+    // The page's own content stays, under the state.
+    expect(out.indexOf("This cell needs something")).toBeLessThan(
+      out.indexOf("HANDOFF-CARD")
+    );
   });
 
   it("a frame that never started names the step, its wait and its tries", () => {
@@ -407,6 +472,13 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
         state: "error",
         message: "Not a list",
         reason: "not-drawn",
+      })
+    ).toBeNull();
+    expect(
+      moduleFrameFailure({
+        state: "error",
+        message: "This renderer was opened without anything to show.",
+        reason: "needs-subject",
       })
     ).toBeNull();
   });
@@ -657,6 +729,51 @@ describe("ModuleFrame — mounts only near the viewport", () => {
     let near = 0;
     observeNear({} as Element, () => (near += 1), undefined);
     expect(near).toBe(1);
+    const seen: boolean[] = [];
+    observeNearness({} as Element, (n) => seen.push(n), undefined);
+    expect(seen).toEqual([true]);
+  });
+
+  it("observeNearness reports every enter AND leave until stopped, at its margin", () => {
+    const made: Array<{
+      fire: (hit: boolean) => void;
+      disconnected: boolean;
+      margin?: string;
+    }> = [];
+    class FakeObserver {
+      record: (typeof made)[number];
+      constructor(
+        cb: (entries: Array<{ isIntersecting: boolean }>) => void,
+        init?: { rootMargin?: string }
+      ) {
+        this.record = {
+          fire: (hit) => cb([{ isIntersecting: hit }]),
+          disconnected: false,
+          margin: init?.rootMargin,
+        };
+        made.push(this.record);
+      }
+      observe() {}
+      disconnect() {
+        this.record.disconnected = true;
+      }
+    }
+    const seen: boolean[] = [];
+    const stop = observeNearness(
+      {} as Element,
+      (n) => seen.push(n),
+      FakeObserver as unknown as typeof IntersectionObserver,
+      "0px"
+    );
+    made[0]!.fire(true);
+    made[0]!.fire(false);
+    made[0]!.fire(true);
+    // A frame that left the screen is told so: it can unmount, and mount again.
+    expect(seen).toEqual([true, false, true]);
+    expect(made[0]!.disconnected).toBe(false);
+    expect(made[0]!.margin).toBe("0px");
+    stop?.();
+    expect(made[0]!.disconnected).toBe(true);
   });
 });
 
@@ -794,5 +911,49 @@ describe("readsToRefresh — an applied write refreshes what the page shows", ()
         { typeKey: TYPE, viewId: VIEW }
       )
     ).toEqual({ entityIds: [] });
+  });
+});
+
+describe("createModuleFrameHost — a proposed state (frame contract v9)", () => {
+  const PROPOSED: CellFrameProposed = {
+    op: "update",
+    fields: [
+      {
+        path: "properties.status",
+        op: "change",
+        before: "doing",
+        after: "done",
+        drift: "unchanged",
+      },
+    ],
+  };
+
+  it("init carries exactly the state it was handed, and none without one", async () => {
+    const h = harness({ proposed: PROPOSED });
+    await h.send({ type: "synap:ready" });
+    const context = (
+      h.posted[0]!.message as { context: Record<string, unknown> }
+    ).context;
+    expect(context.proposed).toEqual(PROPOSED);
+    expect(context.entityId).toBe(ENTITY);
+
+    const plain = harness();
+    await plain.send({ type: "synap:ready" });
+    expect(
+      (plain.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).not.toHaveProperty("proposed");
+  });
+
+  it("every write from it is answered denied, and the pod's door is never asked", async () => {
+    const h = harness({ proposed: PROPOSED });
+    await h.send(UPDATE);
+    expect(h.calls).toEqual([]);
+    expect(h.answers).toEqual([]);
+    expect(h.posted.at(-1)!.message).toMatchObject({
+      type: "synap:mutate:result",
+      id: "w1",
+      status: "denied",
+      error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
+    });
   });
 });

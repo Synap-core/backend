@@ -71,6 +71,7 @@ import {
   setRunStatus,
   setSessionStatus,
   sessionLastAgentWorkSql,
+  sessionHeldOnAiWhere,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { WORK_CLOCK, workClockIn } from "@synap-core/types/work-clock";
@@ -245,8 +246,21 @@ export const RUN_STAGE_NOT_WAITING = drizzleSql`NOT ${stageRunWaitsWhere(playboo
 export const RUN_STAGE_AGENT_NOT_LIVE = drizzleSql`NOT ${stageRunAgentLiveWhere(playbookRuns.sessionId)}`;
 
 /**
+ * A run whose session is HELD ON AI (its Synap AI turn was refused because
+ * AI is not available: out of credits, the AI budget paused...; api
+ * `run-turn-end.ts` `holdRunOnAi`), or held at a check gate whose AI judge
+ * could not run (api `checkGatePause`), is waiting, not idle: it resumes when AI
+ * is back, and a payer's wait has no end the pod sets (founder decision 3 of
+ * the AI credits wave). Never stale-marked, never failed, whatever its
+ * holder's window. `sessionHeldOnAiWhere` is the one rule the session stale
+ * flip reads too.
+ */
+export const RUN_NOT_HELD_ON_AI = drizzleSql`NOT ${sessionHeldOnAiWhere(playbookRuns.sessionId)}`;
+
+/**
  * A running run started more than `hours` ago whose session went quiet and
- * none of whose steps waits or is worked by a live agent.
+ * none of whose steps waits or is worked by a live agent, and that does not
+ * wait on AI.
  */
 function runQuietFor(hours: number) {
   return and(
@@ -255,7 +269,8 @@ function runQuietFor(hours: number) {
     sessionQuietFor(hours),
     RUN_STAGE_NOT_WAITING,
     RUN_STAGE_AGENT_NOT_LIVE,
-    RUN_SESSION_NOT_PLANNED
+    RUN_SESSION_NOT_PLANNED,
+    RUN_NOT_HELD_ON_AI
   )!;
 }
 

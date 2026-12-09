@@ -62,6 +62,10 @@ import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
 import { mayWriteStatusTarget } from "./status-write-floor.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
+import {
+  endMergedMove,
+  findMergeablePendingMove,
+} from "./merge-pending-move.js";
 
 export interface MoveStatusInput {
   entityId: string;
@@ -422,6 +426,18 @@ export async function moveStatus(
         target,
         to,
       }));
+    // SUCCESSIVE MOVES, ONE REQUEST (founder, 4 Dec 2026): this agent's own
+    // move of this thing still pending, extended forward by this one, makes
+    // this request a PATH (`merge-pending-move.ts`); the older one is ended
+    // as replaced once this one is filed. Governance below is unchanged.
+    const merge =
+      agent && input.actor.agentUserId && !podProposes
+        ? await findMergeablePendingMove({
+            agentUserId: input.actor.agentUserId,
+            target,
+            to,
+          })
+        : null;
     const data = {
       id: input.entityId,
       entityId: input.entityId,
@@ -437,6 +453,9 @@ export async function moveStatus(
       ...(occurredAt ? { occurredAt: occurredAt.toISOString() } : {}),
       // Why a reaction moved it (the replay restamps it, entity-transition.ts).
       ...(input.cause ? { cause: input.cause } : {}),
+      // Every step, in order (the last is `to`): applied one by one at
+      // approval, or up to the step the person stops at.
+      ...(merge ? { path: merge.path } : {}),
     };
     // The key's grant is checked on the row's own workspace — a pod-wide
     // entity is pod-scope, never the caller's lens (S7). A ROLE's move is a
@@ -539,6 +558,18 @@ export async function moveStatus(
       return { status: "denied", reason: perm.reason };
     }
     if ("proposalId" in perm) {
+      if (
+        merge &&
+        perm.proposalId !== merge.olderId &&
+        !(perm as { deduped?: boolean }).deduped
+      ) {
+        await endMergedMove({
+          olderId: merge.olderId,
+          replacementId: perm.proposalId,
+          entityId: input.entityId,
+          userId: input.actor.userId,
+        });
+      }
       return {
         status: "proposed",
         proposalId: perm.proposalId,

@@ -314,6 +314,55 @@ describe("moveToSpace — a playbook carries its automations", () => {
     expect(await homeOf("playbooks", pb)).toBe(A);
   });
 
+  it("an automation that only starts it (role starter) is not carried: it is checked as a runner", async () => {
+    const pb = await playbook("Collecter les soirées", A);
+    const starter = await automation("Collecte du lundi", A, undefined, {
+      flow: {
+        nodes: [{ id: "n1", type: "playbook_run", data: { playbookId: pb } }],
+      },
+    });
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'starter')`,
+      [pb, starter]
+    );
+    const err = await moveToSpace({
+      userId: PERSON,
+      objectType: "playbook",
+      objectId: pb,
+      workspaceId: B,
+    }).catch((e: unknown) => e as { code: string; message: string });
+    expect(err).toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect((err as { message: string }).message).toMatch(
+      /automation "Collecte du lundi" \(runs it\)/
+    );
+    expect(await homeOf("automations", starter)).toBe(A);
+    expect(await homeOf("playbooks", pb)).toBe(A);
+  });
+
+  it("a carried automation that also STARTS another playbook moves with it: a starter row is no reason to stay", async () => {
+    const pb = await playbook("Dossier de reprise", A);
+    const other = await playbook("Annonce", null);
+    const own = await automation("Dossier: retenue", A, pb, {
+      flow: {
+        nodes: [
+          { id: "n1", type: "playbook_run", data: { playbookId: other } },
+        ],
+      },
+    });
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'starter')`,
+      [other, own]
+    );
+    const out = await moveToSpace({
+      userId: PERSON,
+      objectType: "playbook",
+      objectId: pb,
+      workspaceId: B,
+    });
+    expect(out).toMatchObject({ status: "moved", carriedAutomationIds: [own] });
+    expect(await homeOf("automations", own)).toBe(B);
+  });
+
   it("a move to where it already lives changes nothing and files nothing", async () => {
     const pb = await playbook("Dossier de reprise", A);
     await expect(

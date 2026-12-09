@@ -22,6 +22,8 @@
 import {
   APP_PERSON_WRITE_UNSUPPORTED,
   appPersonWriteAllowed,
+  isDelegationDoorAllowed,
+  isDelegationDoorRefusal,
   GRANT_DOOR_UNSUPPORTED,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   isFencedGrant,
@@ -38,8 +40,10 @@ import {
   runWithActingAgent,
   runWithCallingKey,
   runWithClientKey,
+  runWithRunReport,
   runWithDelegatedTurnAgent,
   runWithGrant,
+  runWithTurnChannel,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -62,10 +66,7 @@ import {
   AppGrantClaimError,
   parseAppGrantClaim,
 } from "../../../services/app-grant-claim.js";
-import {
-  narrowedByApp,
-  resolveSynapAiCeiling,
-} from "../../../services/synap-ai-ceiling.js";
+import { resolveSynapAiCeiling } from "../../../services/synap-ai-ceiling.js";
 import {
   isPersonDeviceToken,
   resolvePersonDeviceSession,
@@ -255,12 +256,17 @@ async function authenticateIsDelegation(
   c.set("keyWorkspaceId", null);
   const refused = await refuseGuestPrincipal(c);
   if (refused) return refused;
-  // The turn's grant, from up to two bounds, each narrowing only. FAIL CLOSED: a claim that does not parse is refused,
-  // never widened to `*`; a paused Synap AI is refused; a ceiling that cannot be read throws (a failed read is not "none").
-  //  1. An APP's grant when the token carries one (`app_grant`).
-  //  2. The person's Synap AI ceiling when the token names their personal agent (`act.sub`) and they have set one
-  //     (`resolveSynapAiCeiling`): the standing grant they approved for their own AI; an app's grant narrows it further.
+  // The turn's grant. FAIL CLOSED: a claim that does not parse is refused, never widened to `*`; a paused Synap AI is
+  // refused; a ceiling that cannot be read throws (a failed read is not "none").
+  //  1. A turn that names the person's Synap AI (`act.sub`, `resolveSynapAiCeiling` applies) reads under the ceiling
+  //     they set for it, and ONLY that ceiling: an app's grant never narrows nor widens what the AI reads (founder,
+  //     2 Dec 2026, pod ask "chat-turn-grant-model": "the AI working should not have any logic with the app grant, and
+  //     should be as separated from it as possible"). The pod no longer mints an app grant into such a turn
+  //     (`chatTurnDelegation`); one that still arrives is ignored here and logged (defence in depth).
+  //  2. Any other delegation keeps an APP's grant when the token carries one (`app_grant`): an app's own session.
   //  With neither, the full-access delegation grant, as before (any other agent named in `act.sub` changes nothing).
+  // An app's turn (`ceiling_required`, or an app grant beside the personal agent) needs the ceiling: none, or no
+  // Synap AI named, is refused, never the full-access grant (what an app's turn without a ceiling met before too).
   let appGrant: KeyGrant | null = null;
   if (delegation.appGrant) {
     try {
@@ -276,13 +282,30 @@ async function authenticateIsDelegation(
       });
     }
   }
-  let grant: KeyGrant = appGrant ?? IS_DELEGATION_GRANT;
-  let bounded = appGrant !== null;
-  if (delegation.agentUserId) {
-    const ceiling = await resolveSynapAiCeiling(
-      delegation.operatorUserId,
-      delegation.agentUserId
+  const noSynapAiGrant = () => {
+    logger.warn(
+      { jti: delegation.jti },
+      "IS delegation refused: Synap AI has no grant"
     );
+    return authErrorResponse(c, "key_revoked", {
+      message:
+        "Synap AI has no access: choose what it may read on Intelligence, Your AI, in pod admin.",
+    });
+  };
+  const ceiling = delegation.agentUserId
+    ? await resolveSynapAiCeiling(
+        delegation.operatorUserId,
+        delegation.agentUserId
+      )
+    : ({ status: "not-applicable" } as const);
+  let grant: KeyGrant;
+  let bounded: boolean;
+  if (ceiling.status === "not-applicable") {
+    // No Synap AI on this turn. An app's turn that requires one is refused.
+    if (delegation.ceilingRequired) return noSynapAiGrant();
+    grant = appGrant ?? IS_DELEGATION_GRANT;
+    bounded = appGrant !== null;
+  } else {
     if (ceiling.status === "refused") {
       logger.warn(
         { jti: delegation.jti, reason: ceiling.reason },
@@ -292,30 +315,53 @@ async function authenticateIsDelegation(
         message: "Synap AI is paused: it does nothing until it is resumed.",
       });
     }
-    // An app's turn that names the personal agent but finds NO live grant (the person revoked it, or the key, since
-    // the turn began) stops here: falling back to the app's grant alone would make the turn wider the moment the
-    // person narrowed it. Without an app claim (the person's own sessions) `none` keeps today's behaviour.
-    if (ceiling.status === "none" && appGrant !== null) {
+    if (appGrant !== null)
       logger.warn(
-        { jti: delegation.jti },
-        "IS delegation refused: Synap AI has no grant"
+        { jti: delegation.jti, clientId: appGrant.clientId },
+        "IS delegation: app grant ignored on a Synap AI turn (it reads under the ceiling only)"
       );
-      return authErrorResponse(c, "key_revoked", {
-        message:
-          "Synap AI has no access: choose what it may read on Intelligence, Your AI, in pod admin.",
-      });
-    }
     if (ceiling.status === "ok") {
-      grant = narrowedByApp(ceiling.grant, appGrant);
+      grant = ceiling.grant;
       bounded = true;
+    } else {
+      // `none`: an app's turn whose person set no ceiling (or revoked it, or the key, since the turn began) stops
+      // here. The person's own sessions (no app) keep today's full-access delegation grant.
+      if (delegation.ceilingRequired || appGrant !== null)
+        return noSynapAiGrant();
+      grant = IS_DELEGATION_GRANT;
+      bounded = false;
     }
   }
   if (bounded) {
     // The same door fence an API key's grant meets (see the key path above).
+    // Plus the turn's own conversation and the AI service's runtime reads
+    // (`isDelegationDoorAllowed`: this door only, never an API key's).
     const rel = hubRelativePath(c.req.path);
-    if (isFencedGrant(grant) && !restDoorAllowed(c.req.method, rel, grant)) {
+    const askedSpace = c.req.query("workspaceId") ?? null;
+    if (
+      isFencedGrant(grant) &&
+      !restDoorAllowed(c.req.method, rel, grant) &&
+      !isDelegationDoorAllowed(
+        c.req.method,
+        rel,
+        delegation.channelId,
+        grant,
+        askedSpace,
+        c.req.query("channelId") ?? null
+      )
+    ) {
+      const refusal = isDelegationDoorRefusal(
+        c.req.method,
+        rel,
+        grant,
+        askedSpace
+      );
       return c.json(
-        { error: GRANT_DOOR_UNSUPPORTED, code: "GRANT_DOOR_UNSUPPORTED" },
+        {
+          error: refusal.error,
+          code: "GRANT_DOOR_UNSUPPORTED",
+          ...(refusal.missing ? { missing: refusal.missing } : {}),
+        },
         403
       );
     }
@@ -340,7 +386,10 @@ async function authenticateIsDelegation(
             operatorUserId: delegation.operatorUserId,
             agentUserId: delegation.agentUserId,
           },
-          () => next()
+          // The conversation the turn answers in reads beside its grant
+          // (`grantReadPredicate`): the fence admits its thread, the rows
+          // must follow, or it reads as "Thread not found".
+          () => runWithTurnChannel(delegation.channelId, () => next())
         )
       )
   );
@@ -731,11 +780,23 @@ export const hubAuthMiddleware = async (
               runWithReportedModel(
                 c.req.header(MODEL_HEADER),
                 c.req.header(MODEL_PROVIDER_HEADER),
-                () => {
-                  // 0384: what the runner says it is doing, recorded off the request path.
-                  void reportRunnerState();
-                  return runWithGrant(keyIdentity.grant, () => next());
-                }
+                () =>
+                  // 0497: what a worker's run says about itself (its session,
+                  // its live runs, its end), parsed once.
+                  runWithRunReport(
+                    (name) => c.req.header(name),
+                    () => {
+                      // 0384: what the runner says it is doing, recorded off the request path.
+                      void reportRunnerState({
+                        // The door's data floor: the person the key acts for.
+                        personId:
+                          (c.get("userId") as string | undefined) ?? null,
+                        agentUserId:
+                          (c.get("agentUserId") as string | undefined) ?? null,
+                      });
+                      return runWithGrant(keyIdentity.grant, () => next());
+                    }
+                  )
               ),
             c.req.header(CONVERSATION_CWD_HEADER),
             c.req.header(PROCESS_HEADER),

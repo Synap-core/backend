@@ -5,13 +5,20 @@
  * (`resolveObjectRenderer`, `@synap-core/types/renderer-resolution`), fed
  * with what only this host knows.
  *
- *   installed      the pod's frame cells (`renderers.status`)
- *   effective      the kind's bindings (`profiles.getEffectiveRenderers`),
- *                  for an entity slot; a view reads none
- *   localFallback  the installed bundle's DEFAULT for the slot or view type,
- *                  when that cell is installed; else nothing. Pod admin has
- *                  no built-in renderer of its own: when nothing resolves,
- *                  the page draws its identity card.
+ *   installed      the pod's frame and HTML page cells (`renderers.status`)
+ *   effective      the bindings (`profiles.getEffectiveRenderers`): an
+ *                  entity slot's kind, an engine object's or a scope's Home
+ *                  (`profileSlug` = its stored subject kind, `subjectId` =
+ *                  the object); a view and a document read none
+ *   localFallback  the installed bundle's DEFAULT for the slot, the view type,
+ *                  (a text document) `document`, or an engine object's kind
+ *                  (`defaults.<playbook|automation|run|capability>`), when
+ *                  that cell is installed; else nothing. Pod admin has no
+ *                  built-in renderer of its own: when nothing resolves, the
+ *                  page draws its own content (an engine object: its
+ *                  hand-drawn page). A scope's Home has NO fallback
+ *                  (decision 544dfb81, founder 7 Dec 2026: no look is drawn
+ *                  by default): nothing bound, the page invites to make one.
  *
  * Pod admin never re-derives the precedence: `resolveForPodAdmin` is the
  * adapter the hook calls, and its test runs every `RENDERER_RESOLUTION_CASES`
@@ -24,12 +31,15 @@
  * A pod with no frame cell that could draw the subject (a self-hosted pod
  * with no bundle, a view type no installed cell declares) resolves to
  * nothing as soon as the status answers: the bindings are not read, and
- * the page draws its own content with no skeleton.
+ * the page draws its own content with no skeleton. A record's page
+ * (`entity-detail`) still reads them: its own look may be an attached page
+ * (`readsBindings`), which needs no cell.
  */
 
 import {
   resolveObjectRenderer,
   type EffectiveRenderersRead,
+  type EngineObjectKind,
   type InstalledRenderer,
   type RendererCellRef,
   type RendererResolution,
@@ -55,7 +65,9 @@ export interface RenderersStatus {
     "entity-card"?: string;
     "entity-detail"?: string;
     views?: Record<string, string>;
-  };
+    /** The live document editor (frame contract v6, `defaults.document`). */
+    document?: string;
+  } & Partial<Record<EngineObjectKind, string>>;
   installed: readonly InstalledRenderer[];
 }
 
@@ -72,6 +84,26 @@ function readInstalled(row: unknown): InstalledRenderer | null {
     contentKind: isStr(r.contentKind) ? r.contentKind : null,
     viewTypes: Array.isArray(r.viewTypes) ? r.viewTypes.filter(isStr) : [],
   };
+}
+
+/** The engine kinds a bundle may carry a default page cell for. */
+const ENGINE_DEFAULT_KINDS: readonly EngineObjectKind[] = [
+  "playbook",
+  "automation",
+  "run",
+  "capability",
+];
+
+/** The bundle's engine page defaults (`defaults.playbook`, …), by kind. */
+function engineDefaults(
+  raw: Record<string, unknown>
+): Partial<Record<EngineObjectKind, string>> {
+  const out: Partial<Record<EngineObjectKind, string>> = {};
+  for (const kind of ENGINE_DEFAULT_KINDS) {
+    const key = raw[kind];
+    if (isStr(key)) out[kind] = key;
+  }
+  return out;
 }
 
 /**
@@ -110,6 +142,8 @@ export function readRenderersStatus(data: unknown): RenderersStatus | null {
       ...(isStr(raw["entity-detail"])
         ? { "entity-detail": raw["entity-detail"] }
         : {}),
+      ...(isStr(raw.document) ? { document: raw.document } : {}),
+      ...engineDefaults(raw),
       views,
     },
     installed: d.installed
@@ -124,19 +158,47 @@ export function bundleCellKey(slug: string, key: string): string {
 }
 
 /**
+ * The document types the bundle's document cell edits: text the editor reads
+ * as markdown. An html page, a pdf or a Word file keeps its own reader.
+ */
+export const EDITABLE_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
+  "markdown",
+  "text",
+]);
+
+/** The bundle's default cell NAME for a subject, before it is checked installed. */
+function defaultNameFor(
+  status: RenderersStatus,
+  subject: RendererSubject
+): string | undefined {
+  switch (subject.kind) {
+    case "view":
+      return status.defaults.views?.[subject.viewType];
+    case "document":
+      return EDITABLE_DOCUMENT_TYPES.has(subject.documentType)
+        ? status.defaults.document
+        : undefined;
+    case "entity":
+      return status.defaults[subject.slot];
+    case "engine":
+      return status.defaults[subject.objectKind];
+    case "home":
+      // Decision 544dfb81: a Home is never drawn by default.
+      return undefined;
+  }
+}
+
+/**
  * The host's fallback for a subject: the installed bundle's default cell for
- * its slot (or its view type), only when that cell is installed. Pod admin
- * has no built-in, so it is never "builtin".
+ * its slot, its view type or (a text document) `document`, only when that
+ * cell is installed. Pod admin has no built-in, so it is never "builtin".
  */
 export function bundleFallback(
   status: RenderersStatus,
   subject: RendererSubject
 ): RendererCellRef | null {
   if (!status.bundle) return null;
-  const name =
-    subject.kind === "view"
-      ? status.defaults.views?.[subject.viewType]
-      : status.defaults[subject.slot];
+  const name = defaultNameFor(status, subject);
   if (!name) return null;
   const key = bundleCellKey(status.bundle.slug, name);
   return status.installed.some((c) => c.key === key)
@@ -165,21 +227,44 @@ export function resolveForPodAdmin(
 /**
  * Whether any installed cell could draw `subject` here: for a view, a frame
  * cell that declares its type (or the bundle's default for it); for an entity
- * slot, any frame cell (a binding or an override may name any of them).
- * False → nothing can resolve to a cell pod admin runs, so nothing is read
- * further and nothing waits.
+ * slot, any installed cell (a binding or an override may name any of them,
+ * a kind's HTML card included, which needs no bundle); for a document, only
+ * the bundle's document cell (nothing binds a document). False → nothing can
+ * resolve to a cell pod admin runs, so nothing is read further and nothing
+ * waits.
  */
 export function couldDrawHere(
   status: RenderersStatus,
   subject: RendererSubject
 ): boolean {
+  if (subject.kind === "entity") return status.installed.length > 0;
   const frames = status.installed.filter((c) => c.runtime === "frame");
   if (frames.length === 0) return false;
-  if (subject.kind === "entity") return true;
+  if (subject.kind === "document")
+    return bundleFallback(status, subject) !== null;
+  // An engine object's page or a scope's Home: a binding may name any cell
+  // (its pages are wired by lane H of wave eb60e1fd).
+  if (subject.kind !== "view") return true;
   return (
     frames.some((c) => c.viewTypes.includes(subject.viewType)) ||
     bundleFallback(status, subject) !== null
   );
+}
+
+/**
+ * Whether the subject's bindings read is worth making: whenever a cell here
+ * could draw it, and ALWAYS for a record's page (`entity-detail`), an engine
+ * object's page and a scope's Home: their own look may be a page or a view
+ * attached or bound to them, which pod admin opens with no cell at all, so a
+ * pod with no bundle still opens it.
+ */
+export function readsBindings(
+  status: RenderersStatus,
+  subject: RendererSubject
+): boolean {
+  if (subject.kind === "engine" || subject.kind === "home") return true;
+  if (subject.kind !== "entity") return false;
+  return subject.slot === "entity-detail" || couldDrawHere(status, subject);
 }
 
 /** A read's state, as `useQuery` hands it. */
@@ -208,7 +293,7 @@ export type ObjectRendererState =
 export function objectRendererState(input: {
   subject: RendererSubject;
   status: ReadLike;
-  /** Only for an entity slot; a view reads no bindings. */
+  /** For an entity slot, an engine object or a Home; a view reads no bindings. */
   effective?: ReadLike;
   retry?: () => void;
 }): ObjectRendererState {
@@ -223,7 +308,10 @@ export function objectRendererState(input: {
   if (input.status.isLoading) return { state: "loading" };
   const status = readRenderersStatus(input.status.data);
   if (!status) return failed({ step: "resolve", unusable: true });
-  if (!couldDrawHere(status, input.subject)) {
+  if (
+    !couldDrawHere(status, input.subject) &&
+    !readsBindings(status, input.subject)
+  ) {
     return {
       state: "resolved",
       resolution: { kind: "none", readFailed: false },
@@ -232,7 +320,7 @@ export function objectRendererState(input: {
     };
   }
   let effective: EffectiveRenderersRead | undefined;
-  if (input.subject.kind === "entity" && input.effective) {
+  if (readsEffective(input.subject) && input.effective) {
     if (input.effective.error) effective = { state: "failed" };
     else if (input.effective.isLoading) return { state: "loading" };
     else effective = { state: "ok", result: input.effective.data };
@@ -251,33 +339,78 @@ export function objectRendererState(input: {
   };
 }
 
+/** Whether a subject's look is read from `profiles.getEffectiveRenderers`. */
+export function readsEffective(subject: RendererSubject): boolean {
+  return (
+    subject.kind === "entity" ||
+    subject.kind === "engine" ||
+    subject.kind === "home"
+  );
+}
+
+/**
+ * The bindings read (`profiles.getEffectiveRenderers`): one input, so the
+ * switch's Save reads the very answer the drawing used. A record names its
+ * kind and itself; an engine object and a Home name their STORED subject
+ * kind (`playbook`, `automation`, `run`, `capability`; a Home's `workspace`
+ * or `project`, `RENDERER_TARGETS.home`) and the object, in the page slot.
+ */
+export function effectiveRenderersInput(
+  subject: RendererSubject,
+  lens: { workspaceId: string | null }
+) {
+  switch (subject.kind) {
+    case "entity":
+      return {
+        profileSlug: subject.profileSlug,
+        contentKind: subject.slot,
+        workspaceId: lens.workspaceId,
+        subjectId: subject.entityId,
+      };
+    case "engine":
+      return {
+        profileSlug: subject.objectKind,
+        contentKind: "entity-detail" as const,
+        workspaceId: lens.workspaceId,
+        subjectId: subject.objectId,
+      };
+    case "home":
+      return {
+        profileSlug: subject.of,
+        contentKind: "entity-detail" as const,
+        workspaceId: lens.workspaceId,
+        subjectId: subject.id,
+      };
+    default:
+      return {
+        profileSlug: "",
+        contentKind: "entity-detail" as const,
+        workspaceId: lens.workspaceId,
+      };
+  }
+}
+
 /** Which renderer draws `subject`, read on the viewer's own floor. */
 export function useObjectRenderer(
   subject: RendererSubject,
   lens: { workspaceId: string | null }
 ): ObjectRendererState {
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
-  const entity = subject.kind === "entity" ? subject : null;
-  // The bindings are read only when a cell here could draw the entity.
+  const reads = readsEffective(subject);
+  // The bindings are read only when a cell here could draw the subject.
   const parsed = readRenderersStatus(status.data);
-  const worthReading =
-    entity !== null && parsed !== null && couldDrawHere(parsed, subject);
+  const worthReading = parsed !== null && readsBindings(parsed, subject);
   const effective = trpc.profiles.getEffectiveRenderers.useQuery(
-    {
-      profileSlug: entity?.profileSlug ?? "",
-      contentKind: entity?.slot ?? "entity-detail",
-      workspaceId: lens.workspaceId,
-      ...(entity ? { subjectId: entity.entityId } : {}),
-    },
+    effectiveRenderersInput(subject, lens),
     { enabled: worthReading, retry: false }
   );
   return objectRendererState({
     subject,
     status,
-    ...(entity ? { effective } : {}),
+    ...(reads ? { effective } : {}),
     retry: () => {
       void status.refetch();
-      if (entity) void effective.refetch();
+      if (reads) void effective.refetch();
     },
   });
 }

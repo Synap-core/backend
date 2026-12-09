@@ -99,8 +99,20 @@ vi.mock("../../../lib/trpc", async () => ({
         }),
       },
       reject: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      // A capture's items may be left out (`ProposedItem`).
+      rejectItem: { useMutation: () => ({ mutate() {}, isPending: false }) },
+      restoreItem: { useMutation: () => ({ mutate() {}, isPending: false }) },
       revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
       // Nothing is applying in the background (`approval-progress`).
+      // What work can start once it applied (`StartWorkExit`): none here.
+      offers: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
       approvalProgress: {
         useQuery: () => ({
           data: null,
@@ -118,6 +130,19 @@ vi.mock("../../../lib/trpc", async () => ({
       },
     },
     entities: { get: { useQuery: () => ({ data: undefined }) } },
+    /* A pending session update reads the session to draw the change on it
+       (`ProposedSession`, covered in `proposed-session.test.tsx`). Here the
+       viewer may not read it, so the page draws what the request sets. */
+    focusSessions: {
+      get: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          error: { data: { code: "NOT_FOUND" } },
+          refetch() {},
+        }),
+      },
+    },
     // A decided (or expired) proposal's page offers the next door from
     // Review's rows: nothing waits here.
     signals: {
@@ -296,7 +321,7 @@ const named = (html: string) =>
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 const press = (key: string) => {
@@ -632,6 +657,34 @@ describe("a skill rewrite (acts on its own)", () => {
     expect(seen).not.toContain(ALWAYS);
     // A plain change keeps the split.
     state.proposal = personCreate(null);
+    expect(named(render())).toContain(ALWAYS);
+  });
+});
+
+// Design c38564eb §3: a request a floor routed offers no "Always approve"
+// (the rule would be saved and never fire); it says which floor instead,
+// and "Always reject" stays (a deny is above the floors).
+describe("a request a floor routed", () => {
+  it("offers no Always approve, says why, and keeps Always reject", () => {
+    state.proposal = {
+      ...personCreate(null),
+      proposalType: "update",
+      governanceReason: "AGENT_SET_OFF_AUTOMATION",
+    };
+    const html = render();
+    const seen = named(html);
+    expect(seen).not.toContain(ALWAYS);
+    expect(seen).toContain(NEVER);
+    expect(text(html)).toContain(
+      "No rule can skip this: An AI's change set off one of your automations"
+    );
+  });
+
+  it("a reason a rule reaches keeps Always approve", () => {
+    state.proposal = {
+      ...personCreate(null),
+      governanceReason: "WRITES_REQUIRE_PROPOSAL",
+    };
     expect(named(render())).toContain(ALWAYS);
   });
 });
@@ -1208,7 +1261,9 @@ function mergedMove() {
 
 describe("a lifecycle move reads as the move", () => {
   it("draws Ready → Merged, final, never the raw payload or a 'Closes it' chip", () => {
-    state.proposal = mergedMove();
+    // Still to decide: approved, the page is the entity itself, the move
+    // folded under it (`proposed-entity.test.tsx`).
+    state.proposal = { ...mergedMove(), status: "pending", landed: [] };
     const html = render();
     expect(
       text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
@@ -1221,16 +1276,103 @@ describe("a lifecycle move reads as the move", () => {
     expect(move).toContain("data-status-final");
     const page = text(html);
     expect(page).not.toMatch(/changeStatus|Expected from|Closes it/);
-    expect(html).not.toContain("data-proposed-record");
+    // The move is drawn on the entity, in its status slot, inside the
+    // proposed frame (W7 slice 2): never a card of its own beside it.
+    const frame = html.indexOf('data-proposed-frame="proposed"');
+    const record = html.indexOf('data-proposed-op="move"');
+    const slot = html.indexOf("data-status-slot");
+    expect(frame).toBeGreaterThan(-1);
+    expect(frame).toBeLessThan(record);
+    expect(record).toBeLessThan(slot);
+    expect(slot).toBeLessThan(html.indexOf("data-status-move"));
+    // Read: the move stands alone (no fields to mark), and an unanswered
+    // read is never said as a failed one.
+    expect(html).not.toContain("data-layer-unread");
   });
 
-  it("approved, its object is the outcome's door, not a 'What it made' row", () => {
-    state.proposal = mergedMove();
+  /* Approved, its object's one door is the decided line's Open, never a
+     "What it made" row: pinned with the live entity it now is, in
+     `proposed-entity.test.tsx` ("has exactly ONE Open door"). */
+});
+
+/*
+ * Founder, 4 Dec 2026 (request 4520800f): an AI asked Fixing → Fixed, then
+ * Fixing → Verified; the pod merged them into ONE request with its path, and
+ * the finding has since moved to Fixed. The card says where it stands and
+ * what approving now does; a path still to walk offers "Approve to Verified"
+ * (the primary) and "Stop at Fixed", and each sends what it says.
+ */
+function findingPath(movedSince?: unknown) {
+  const base = mergedMove();
+  const FIXING = { key: "fixing", label: "Fixing", category: "active" };
+  const FIXED = { key: "fixed", label: "Fixed", category: "done" };
+  const VERIFIED = { key: "verified", label: "Verified", category: "done" };
+  return {
+    ...base,
+    status: "pending",
+    landed: [],
+    targetName: "Events reads hash all of a person's sessions",
+    statusMove: {
+      property: "status",
+      from: FIXING,
+      to: VERIFIED,
+      path: [FIXED, VERIFIED],
+      ...(movedSince ? { movedSince } : {}),
+      subjectKind: "finding",
+      subjectName: "Events reads hash all of a person's sessions",
+    },
+  };
+}
+
+describe("a move asked in two steps, and a thing that moved since", () => {
+  it("draws the path and its two verbs; each sends what it says", () => {
+    state.proposal = findingPath();
     const html = render();
-    expect(html).not.toContain("data-made=");
-    expect(html).toContain(
-      'data-outcome-open="0b6c2d1e-4f3a-4b5c-8d7e-9f0a1b2c3d4e"'
+    const move = html.slice(html.indexOf("data-status-move"));
+    expect(move).toContain('data-status-via="fixed"');
+    expect(move.indexOf('data-status-key="fixing"')).toBeLessThan(
+      move.indexOf('data-status-key="fixed"')
     );
+    expect(move.indexOf('data-status-key="fixed"')).toBeLessThan(
+      move.indexOf('data-status-key="verified"')
+    );
+    expect(html).not.toContain("data-moved-since");
+    press("Approve to Verified");
+    expect(approveCalls).toEqual([{ proposalId: ids.PROPOSAL }]);
+    approveCalls.length = 0;
+    expect(text(html)).toContain("Stop at Fixed");
+    press("stop-at:fixed");
+    expect(approveCalls).toEqual([
+      { proposalId: ids.PROPOSAL, stopAt: "fixed" },
+    ]);
+  });
+
+  it("moved forward since: says so, and the stop already passed is gone", () => {
+    state.proposal = findingPath({
+      now: { key: "fixed", label: "Fixed", category: "done" },
+      applies: true,
+      remaining: ["verified"],
+    });
+    const html = render();
+    expect(html).toContain('data-moved-since="applies"');
+    expect(text(html)).toContain(
+      "Moved since to Fixed · approving moves it Fixed → Verified"
+    );
+    expect(presses.has("stop-at:fixed")).toBe(false);
+    press(resolveActionLabel("approve"));
+    expect(approveCalls).toEqual([{ proposalId: ids.PROPOSAL }]);
+  });
+
+  it("moved back since: says it can't, and what to do", () => {
+    state.proposal = findingPath({
+      now: { key: "open", label: "Open", category: "open" },
+      applies: false,
+      refusal: "moved_back",
+    });
+    const html = render();
+    expect(html).toContain('data-moved-since="refused"');
+    expect(text(html)).toContain("Reject it, or ask for it again.");
+    expect(presses.has("stop-at:fixed")).toBe(false);
   });
 });
 

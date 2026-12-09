@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { parseOpenParams } from "./open-params";
 import {
   bounceAddressParams,
   bounceReceipt,
   bounceCard,
   entityPageMedia,
   entitySummary,
+  mapOpenTarget,
   openPathForResolved,
+  opensOnMap,
   packageUpdateOpenPath,
   redactSecretProperties,
   runFlowTypeOf,
@@ -332,5 +335,79 @@ describe("packageUpdateOpenPath — the links the CLI and agents print", () => {
     expect(packageUpdateOpenPath(["updates", "x"])).toBeNull();
     expect(packageUpdateOpenPath(["update", "a/b"])).toBeNull();
     expect(packageUpdateOpenPath(["update", "<script>"])).toBeNull();
+  });
+});
+
+describe("opensOnMap — a member's space link draws its map (decision 2fc8b713)", () => {
+  it("a space's link tries the map", () => {
+    expect(opensOnMap(parseOpenParams("workspace", WS))).toBe(true);
+  });
+
+  it("a project's link opens its page on its Home instead (lane G2)", () => {
+    expect(opensOnMap(parseOpenParams("project", ID))).toBe(false);
+  });
+
+  it("every other bounce kind keeps its card", () => {
+    expect(opensOnMap(parseOpenParams("proposal", ID))).toBe(false);
+    expect(opensOnMap(parseOpenParams("settings", "ai"))).toBe(false);
+  });
+
+  it("an id that is not a uuid is never looked up: it keeps the card", () => {
+    // A bounce id need only be a safe token; the resolver takes a uuid.
+    expect(parseOpenParams("workspace", "ws_1").status).toBe("bounce");
+    expect(opensOnMap(parseOpenParams("workspace", "ws_1"))).toBe(false);
+    expect(opensOnMap(parseOpenParams("workspace", "not a/safe id"))).toBe(
+      false
+    );
+  });
+
+  it("a hosted kind is drawn by its own page, never the map", () => {
+    expect(opensOnMap(parseOpenParams("entity", ID))).toBe(false);
+    expect(opensOnMap(parseOpenParams("view", ID))).toBe(false);
+  });
+});
+
+describe("mapOpenTarget — what a member's map link draws, or the card", () => {
+  it("a space the reader sees: its map, the space itself as the lens", () => {
+    expect(
+      mapOpenTarget(
+        "workspace",
+        WS,
+        resolved({ type: "workspace", id: WS, displayName: "Builder" })
+      )
+    ).toEqual({
+      anchor: { kind: "workspace", id: WS },
+      // The resolver's space for a space is itself; the bounce receipt
+      // drops it (a space has no space to name), the map needs it.
+      workspaceId: WS,
+      name: "Builder",
+    });
+  });
+
+  it("nothing the reader can see, or a stale id: the bounce card", () => {
+    expect(
+      mapOpenTarget(
+        "workspace",
+        WS,
+        resolved({ type: "unknown", displayName: null, openable: false })
+      )
+    ).toBeNull();
+    expect(mapOpenTarget("workspace", ID, undefined)).toBeNull();
+  });
+
+  it("an id the resolver reads as another kind: the bounce card", () => {
+    expect(
+      mapOpenTarget("workspace", ID, resolved({ type: "project" }))
+    ).toBeNull();
+  });
+
+  it("no name: the bounce card, never a map titled by a uuid", () => {
+    expect(
+      mapOpenTarget(
+        "workspace",
+        WS,
+        resolved({ type: "workspace", id: WS, displayName: "  " })
+      )
+    ).toBeNull();
   });
 });

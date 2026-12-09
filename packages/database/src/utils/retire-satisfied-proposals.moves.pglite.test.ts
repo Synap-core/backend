@@ -154,14 +154,29 @@ const move = async (subjectId: string, to: string, extra: MoveExtra = {}) => {
 };
 
 /** The delivery alone: what the reactor hands the rule for a stored move. */
-const deliver = (subjectId: string, to: string, extra: MoveExtra = {}) =>
+const deliver = (
+  subjectId: string,
+  to: string,
+  extra: MoveExtra = {},
+  lifecycle?: { options: { key: string; category: string }[] }
+) =>
   retireProposalsSatisfiedBy(
     {
       kind: "status_move",
       transition: { subjectType: "entity", subjectId, to, ...extra },
+      ...(lifecycle ? { lifecycle: lifecycle as never } : {}),
     },
     db
   );
+
+const FINDING = {
+  options: [
+    { key: "open", category: "open" },
+    { key: "fixing", category: "active" },
+    { key: "fixed", category: "done" },
+    { key: "verified", category: "done" },
+  ],
+};
 
 /** A revision as every revise door writes it: `by` is the HUMAN key owner. */
 const revision = (actingAgentUserId?: string) => ({
@@ -170,6 +185,27 @@ const revision = (actingAgentUserId?: string) => ({
   ...(actingAgentUserId ? { actingAgentUserId } : {}),
   before: {},
   patch: {},
+});
+
+describe("retireProposalsSatisfiedBy: status_move, forward moves (4 Dec 2026)", () => {
+  it("given the lifecycle, a request whose move still applies forward stays; one the move overtook or sent back is retired", async () => {
+    const E = entity();
+    // Filed open -> verified; the thing is now at fixed: verified is still ahead.
+    const ahead = await proposal(E, { expectedFrom: "open", to: "verified" });
+    // Filed open -> fixing; the thing is now at fixed: fixing is behind.
+    const behind = await proposal(E, { expectedFrom: "open", to: "fixing" });
+    await holdsStatus(E, "fixed");
+    const ids = await deliver(E, "fixed", {}, FINDING);
+    expect(ids).toEqual([behind]);
+    expect((await rowOf(ahead)).status).toBe("pending");
+  });
+
+  it("without the lifecycle nothing is spared (the strict rule)", async () => {
+    const E = entity();
+    const ahead = await proposal(E, { expectedFrom: "open", to: "verified" });
+    await holdsStatus(E, "fixing");
+    expect(await deliver(E, "fixing")).toEqual([ahead]);
+  });
 });
 
 describe("retireProposalsSatisfiedBy: status_move", () => {

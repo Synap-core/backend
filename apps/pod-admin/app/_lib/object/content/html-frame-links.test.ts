@@ -5,6 +5,11 @@ import {
   handleFrameOpen,
   type FrameLinkEnv,
 } from "./html-frame-links";
+import {
+  BESIDE_KINDS,
+  besideTarget,
+  opensBeside,
+} from "../../beside/beside-model";
 
 const POD = "https://pod.example.live";
 const CONSOLE = "https://pod-admin.example.live";
@@ -160,6 +165,28 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     expect(calls).toEqual([`here /open/session/${ID}`]);
   });
 
+  it("a saved view a frame opens (a dashboard tile it cannot draw) lands on the view's console page", () => {
+    const { e, calls } = env();
+    const done = handleFrameOpen(
+      { source: FRAME, data: open("view") },
+      FRAME,
+      e
+    );
+    expect(done).toEqual({ action: "here", href: `/open/view/${ID}` });
+    expect(calls).toEqual([`here /open/view/${ID}`]);
+  });
+
+  it("a space map opens a space on /open/workspace (a pod admin goes on to the space's page, a member gets its map)", () => {
+    const { e, calls } = env();
+    const done = handleFrameOpen(
+      { source: FRAME, data: open("workspace") },
+      FRAME,
+      e
+    );
+    expect(done).toEqual({ action: "here", href: `/open/workspace/${ID}` });
+    expect(calls).toEqual([`here /open/workspace/${ID}`]);
+  });
+
   it("every kind a page may open has a console page (none is a dead door)", () => {
     for (const kind of FRAME_OPEN_KINDS) {
       const { e, calls } = env();
@@ -216,6 +243,84 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
       handleFrameOpen({ source: FRAME, data: open("session") }, FRAME, e)
     ).toEqual({ action: "ignore", reason: "not-activated" });
     expect(calls).toEqual([]);
+  });
+
+  describe("beside the page (the beside host's `beside`)", () => {
+    // The real host decision, minus the window: on, wide, listed kind.
+    const host = (on: boolean, calls: string[]) =>
+      function beside(kind: string, id: string): boolean {
+        const target = besideTarget(kind, id);
+        if (!opensBeside(target, on, true)) return false;
+        calls.push(`beside ${kind}:${id}`);
+        return true;
+      };
+
+    // The beside kinds a frame may name (`FRAME_OPEN_KINDS`). A room
+    // (`channel`) opens beside from the console's own doors, not yet from a
+    // frame: the frame contract does not list it (checked below).
+    const frameBesideKinds = BESIDE_KINDS.filter((kind) =>
+      (FRAME_OPEN_KINDS as readonly string[]).includes(kind)
+    );
+
+    it("a listed kind opens beside, and the page stays where it is", () => {
+      expect(frameBesideKinds.length).toBeGreaterThan(0);
+      for (const kind of frameBesideKinds) {
+        const { e, calls } = env();
+        e.beside = host(true, calls);
+        const done = handleFrameOpen(
+          { source: FRAME, data: open(kind) },
+          FRAME,
+          e
+        );
+        expect(done?.action, kind).toBe("beside");
+        expect(calls, kind).toEqual([`beside ${kind}:${ID}`]);
+      }
+    });
+
+    it("a frame cannot name a room yet: nothing opens, beside or here", () => {
+      const { e, calls } = env();
+      e.beside = host(true, calls);
+      const done = handleFrameOpen(
+        { source: FRAME, data: open("channel") },
+        FRAME,
+        e
+      );
+      expect(done).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
+    it("a document, a view or a space still opens as its page", () => {
+      for (const kind of ["document", "view", "workspace"]) {
+        const { e, calls } = env();
+        e.beside = host(true, calls);
+        const done = handleFrameOpen(
+          { source: FRAME, data: open(kind) },
+          FRAME,
+          e
+        );
+        expect(done, kind).toEqual({
+          action: "here",
+          href: `/open/${kind}/${ID}`,
+        });
+        expect(calls, kind).toEqual([`here /open/${kind}/${ID}`]);
+      }
+    });
+
+    it("switched off, the page opens as before", () => {
+      const { e, calls } = env();
+      e.beside = host(false, calls);
+      handleFrameOpen({ source: FRAME, data: open("session") }, FRAME, e);
+      expect(calls).toEqual([`here /open/session/${ID}`]);
+    });
+
+    it("no recent activation: nothing opens beside either", () => {
+      const { e, calls } = env({ activated: () => false });
+      e.beside = host(true, calls);
+      expect(
+        handleFrameOpen({ source: FRAME, data: open("session") }, FRAME, e)
+      ).toEqual({ action: "ignore", reason: "not-activated" });
+      expect(calls).toEqual([]);
+    });
   });
 
   it("a link message is not an open, and an open is not a link", () => {

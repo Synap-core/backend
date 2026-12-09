@@ -45,9 +45,10 @@ import {
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
 import { createLogger } from "@synap-core/core";
-import type {
-  AnyTransitionPayload,
-  TransitionSubjectType,
+import {
+  isReactionCause,
+  type AnyTransitionPayload,
+  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import {
   BUILT_IN_REACTIONS,
@@ -236,9 +237,10 @@ export async function handleReactions(
     planned.push({ reaction, writes: await effect.plan(t, reaction) });
   }
 
-  const causedBy = t.cause?.reactionId
-    ? (all.find((r) => r.id === t.cause!.reactionId) ?? null)
-    : null;
+  // Only a reaction's cause names a rule; an automation's names none here.
+  const ruleId =
+    t.cause && isReactionCause(t.cause) ? t.cause.reactionId : undefined;
+  const causedBy = ruleId ? (all.find((r) => r.id === ruleId) ?? null) : null;
   const { decided, skipped } = decideReactionWrites({
     source: t,
     planned,

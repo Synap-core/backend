@@ -62,6 +62,11 @@ import {
   sessionSubjectWhere,
   type SessionSubject,
 } from "./session-subject-where.js";
+import {
+  sessionWorkedByConditions,
+  type SessionWorkedByFilter,
+} from "./session-worked-by.js";
+import { sessionTopicsWhere } from "./session-topics.js";
 
 /** Triage lens: `default` hides undecided agent drafts, `triage` shows only them. */
 export type SessionLens = "default" | "triage" | "all";
@@ -109,6 +114,13 @@ export interface SessionListQuery {
   ids?: readonly string[];
   /** Case-insensitive substring match on the session goal. */
   q?: string;
+  /**
+   * Only sessions whose title or goal holds every word of at least one topic
+   * (`session-topics.ts`, the resume read). A parsed query: never empty.
+   */
+  topics?: ReadonlyArray<{ words: readonly string[] }>;
+  /** With `topics`: sessions also admitted, the ones a topic means (`session-meaning.ts`). */
+  topicSessionIds?: readonly string[];
   /**
    * Only sessions filed in NO project (`projectId IS NULL`) — Home's "Unfiled".
    * A separate flag, not a project-lens value: in the shared scope filter a
@@ -167,6 +179,14 @@ export interface SessionListQuery {
    * the predicate of the partial index 0462, so the read skips those rows.
    */
   withoutAutomationSessions?: boolean;
+  /**
+   * Only sessions worked by this agent / an agent of this type / on this
+   * computer / in this repository (`session-worked-by.ts`, which derives the
+   * row fields the same way). Resolved by the door
+   * (`resolveSessionWorkedByFilter`); the person doors pass it, the agent
+   * doors never do.
+   */
+  workedBy?: SessionWorkedByFilter;
 }
 
 /**
@@ -227,6 +247,8 @@ export function sessionListConditions({
   openOrSettledSince,
   ids,
   q,
+  topics,
+  topicSessionIds,
   unfiled,
   includeTrackedRuns,
   trackId,
@@ -235,6 +257,7 @@ export function sessionListConditions({
   roster,
   subject,
   withoutAutomationSessions,
+  workedBy,
 }: SessionListQuery): SQL[] {
   const conditions: SQL[] = [
     sessionReadableWhere({ userId: requireUserId(userId), roster }),
@@ -329,6 +352,11 @@ export function sessionListConditions({
     conditions.push(sessionAutomationWhere(flow.automationId));
   }
 
+  // WHO / WHERE / WHICH REPO. Same derivation as the row fields, in SQL.
+  conditions.push(
+    ...sessionWorkedByConditions(workedBy, requireUserId(userId))
+  );
+
   // SEARCH. Searching the rows of an already-limited page would miss every
   // match past the limit.
   const term = q?.trim();
@@ -341,6 +369,9 @@ export function sessionListConditions({
         ilike(focusSessions.goal, pattern)
       )!
     );
+  }
+  if (topics && topics.length > 0) {
+    conditions.push(sessionTopicsWhere(topics, topicSessionIds));
   }
 
   return conditions;

@@ -44,6 +44,7 @@ import { documentPassages } from "../schema/document-passages.js";
 import { statusWaitEpisode } from "../schema/status-wait-episode.js";
 import { agentConfigs } from "../schema/agent-configs.js";
 import { agentTemplates } from "../schema/agent-templates.js";
+import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 
 /**
@@ -789,6 +790,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "declared",
     addedBy: "0456_frame_declared_reads.sql",
   },
+  // The door writes the project lens and the spaces read on every line; a
+  // missing column fails every frame read.
+  {
+    table: "frame_read_log",
+    column: "spaces_read",
+    addedBy: "0473_frame_read_log_project.sql",
+  },
   // The frame read door claims a draft id here before it answers a draft's
   // read; a missing table fails every draft read.
   {
@@ -807,6 +815,110 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "access_requests",
     column: "status",
     addedBy: "0465_access_requests.sql",
+  },
+  // Personalities, slice 1: every chat turn that names or inherits one reads
+  // this table before it reaches the IS.
+  {
+    table: "personalities",
+    column: "slug",
+    addedBy: "0471_personalities.sql",
+  },
+  // Pod health (0476): the 15-min health tick writes every due metric's
+  // reading here and diagnose `work` / `reactions` read it; a missing table
+  // fails both.
+  {
+    table: "health_snapshots",
+    column: "metric_key",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  {
+    table: "health_snapshots",
+    column: "mark",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  {
+    table: "health_snapshots",
+    column: "detail",
+    addedBy: "0476_health_snapshots.sql",
+  },
+  // Cell versions (0480): every cell write records a version and moves the
+  // row's pointer in the same transaction; a missing table or column fails
+  // every cell write.
+  {
+    table: "widget_definitions",
+    column: "live_version",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
+  {
+    table: "widget_definition_versions",
+    column: "definition",
+    addedBy: "0480_widget_definition_versions.sql",
+  },
+  // Renderer bundle soak (0481): every 10-minute update pass reads and
+  // writes the version the soak counts from; a missing column fails the pass.
+  {
+    table: "renderer_bundle_updates",
+    column: "waiting_since_version",
+    addedBy: "0481_renderer_bundle_waiting_since.sql",
+  },
+  {
+    table: "renderer_bundle_updates",
+    column: "waiting_since_published_at",
+    addedBy: "0481_renderer_bundle_waiting_since.sql",
+  },
+  // Draft cell versions (0482): every version write names whether it is a
+  // draft; a missing column fails every cell write.
+  {
+    table: "widget_definition_versions",
+    column: "draft",
+    addedBy: "0482_widget_definition_version_drafts.sql",
+  },
+  {
+    table: "widget_definition_versions",
+    column: "approved_from",
+    addedBy: "0482_widget_definition_version_drafts.sql",
+  },
+  // What a connection may reach (0485): the connection mirror writes and
+  // pod admin's Sources reads the granted scopes; a missing column fails both.
+  {
+    table: "secrets",
+    column: "granted_scopes",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_source",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  {
+    table: "secrets",
+    column: "scopes_read_at",
+    addedBy: "0485_secrets_granted_scopes.sql",
+  },
+  // A run that could not run (0484): its turn's end reads the refusals made
+  // in its session; a missing column fails every run turn's end.
+  {
+    table: "access_refusals",
+    column: "last_session_id",
+    addedBy: "0484_access_refusal_session.sql",
+  },
+  // Several ways to connect (0491): the capability installer writes a method
+  // row per way to connect, tied to its anchor tool; a missing column fails
+  // every install of a capability that declares methods[].
+  {
+    table: "tools",
+    column: "method_of",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "tools",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "secrets",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
   },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
@@ -2255,6 +2367,20 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "is_lifecycle",
     addedBy: "0319_lifecycle_columns.sql",
   },
+  // The temporal role (0477). Absence 500s every effective-property read
+  // (the link is selected whole) and the window read.
+  {
+    table: "profile_properties",
+    column: "temporal_role",
+    addedBy: "0477_temporal_role.sql",
+  },
+  // The day of an all-day date (0479): the index trigger writes it on every
+  // entity write; absence fails every entity write.
+  {
+    table: "entity_property_index",
+    column: "value_day",
+    addedBy: "0479_property_index_by_database.sql",
+  },
   // The transition outbox (0324, D8). Absence means every status move fails:
   // `applyStatusMove` inserts its owed event here inside the CAS transaction.
   {
@@ -2321,6 +2447,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_runners",
     column: "provider",
     addedBy: "0389_session_runners_model.sql",
+  },
+  // How a worker's run ended (0497). Absence means every runner stamp fails
+  // (its insert names `exit_code`, logged, never fatal) and a run's end is
+  // never recorded.
+  {
+    table: "session_runners",
+    column: "launched_by",
+    addedBy: "0497_session_runners_run_end.sql",
   },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
@@ -2390,6 +2524,20 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "lease_id",
     addedBy: "0409_installations.sql",
   },
+  // An installation's settings (0478). Absence means every installation
+  // read, request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "settings",
+    addedBy: "0478_installation_settings.sql",
+  },
+  // Where a tool's data lives (0486). Absence means every installation read,
+  // request and host-job lease would throw (42703).
+  {
+    table: "installations",
+    column: "locations",
+    addedBy: "0486_installation_locations.sql",
+  },
 
   // Needs (0426) — the need vocabulary. Absence means every run whose tools
   // name a need, the space binding door and the needs read would throw
@@ -2440,6 +2588,25 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "realtime_room_tickets",
     column: "api_key_id",
     addedBy: "0438_realtime_room_tickets.sql",
+  },
+  // Session room tickets (0470): pod admin's ticket for a cell's live room
+  // records its cell here; absence means every session ticket fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "for_cell",
+    addedBy: "0470_session_room_tickets.sql",
+  },
+  {
+    table: "realtime_room_tickets",
+    column: "kratos_session_id",
+    addedBy: "0470_session_room_tickets.sql",
+  },
+  // Presence tickets (0488): pod admin's ticket to its own /presence room;
+  // absence means every room ticket mint and claim fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "kind",
+    addedBy: "0488_presence_tickets.sql",
   },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
@@ -2705,6 +2872,69 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "agent_templates",
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
+  },
+  // The run fields a computer reads and the per-pod tried mark (0496): every
+  // agent_templates select reads them, so their absence would 500 the roster.
+  {
+    table: "agent_templates",
+    column: "mcp",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "accepts",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "run",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "requires",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "timeout_seconds",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "launch",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "reopen",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "doors",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_hash",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_at",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  // Agent duties (0469): every door that sets a role reads the catalog.
+  {
+    table: "agent_duties",
+    column: "sentence",
+    addedBy: "0469_agent_duties.sql",
+  },
+  {
+    table: "agent_duties",
+    column: "write_mode",
+    addedBy: "0469_agent_duties.sql",
   },
   {
     table: "automation_runs",
@@ -3133,6 +3363,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "surface",
     addedBy: "0299_renderer_bindings_surface.sql",
   },
+  // Renderer binding project scope (0487) — the column a project row is keyed
+  // on; the same migration adds the `project` enum value and the unique key.
+  {
+    table: "renderer_bindings",
+    column: "project_id",
+    addedBy: "0487_renderer_bindings_project_scope.sql",
+  },
   // Calendar feed tokens (0255) — the store behind the personal ICS feed. New
   // table; checking the lookup hash confirms the migration ran. Without it the
   // unauthenticated feed route errors on every poll from a subscribed calendar
@@ -3271,6 +3508,9 @@ const REQUIRED_INDEX_TABLES = [
   // Agent templates (0404): the install conflicts on `agent_templates_slug_unique`
   // (ON CONFLICT DO NOTHING), which IS "one installed template per slug".
   agentTemplates,
+  // Agent duties (0469): adding a duty conflicts on `agent_duties_slug_unique`
+  // (ON CONFLICT DO NOTHING), which IS "one duty per slug on the pod".
+  agentDuties,
   // One live run per object (0427): `uniq_focus_sessions_one_live_run` IS
   // "one live run of a playbook per object and person"; without it two
   // clicks that both read "nothing live" start two runs. Every other index
@@ -3369,6 +3609,23 @@ export async function validateSchemaCoherence(): Promise<void> {
       "SCHEMA COHERENCE CHECK FAILED — firewall trigger " +
         "'trg_channels_branch_purpose_immutable' is missing (migration 0169). " +
         "The client-comms immutability floor is down; the pod refuses to start."
+    );
+  }
+
+  // Index floor (0479): the database keeps entity_property_index. Without
+  // these triggers every write leaves the index stale and no error says so
+  // (dates in the time window and in indexed view filters stop moving).
+  const indexTriggers = await sql<Array<{ tgname: string }>>`
+    SELECT tgname FROM pg_trigger
+     WHERE tgname IN (${"entities_property_index_insert"}, ${"entities_property_index_update"})
+       AND NOT tgisinternal
+  `;
+  if (indexTriggers.length < 2) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the property index triggers " +
+        "'entities_property_index_insert' / 'entities_property_index_update' " +
+        "are missing (migration 0479_property_index_by_database.sql). Every " +
+        "entity write would leave entity_property_index stale; the pod refuses to start."
     );
   }
 
