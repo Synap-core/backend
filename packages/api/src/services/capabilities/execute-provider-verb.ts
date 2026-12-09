@@ -45,6 +45,8 @@ interface CallCtx {
   connectionSelector?: ConnectionSelector | null;
   /** The run's focus session — a stage worker's send ceiling counts by it. */
   sessionId?: string | null;
+  /** The verb (skill name): which ways to connect may serve it. */
+  verb?: string | null;
 }
 
 // ── dot-path getter ───────────────────────────────────────────────────────────
@@ -409,6 +411,7 @@ async function executeSingleCall(
     workspaceId: ctx.workspaceId,
     connectionSelector: ctx.connectionSelector,
     sessionId: ctx.sessionId ?? null,
+    verb: ctx.verb ?? null,
     alreadyApproved: isReadMethod,
   });
 
@@ -512,6 +515,11 @@ export async function executeProviderVerb(
     workspaceId?: string;
     connectionSelector?: ConnectionSelector | null;
     sessionId?: string | null;
+    /**
+     * The verb's name (its skill's): a tool with several ways to connect runs
+     * it only with the ways it accepts (design 26e884d9).
+     */
+    verb?: string | null;
   }
 ): Promise<unknown> {
   const ctx: CallCtx = {
@@ -520,6 +528,7 @@ export async function executeProviderVerb(
     tool: spec.tool,
     connectionSelector: opts.connectionSelector ?? null,
     sessionId: opts.sessionId ?? null,
+    verb: opts.verb ?? null,
   };
 
   const outcome = await executeSingleCall(spec, parameters ?? {}, ctx);
