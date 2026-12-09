@@ -16,20 +16,23 @@ const h = vi.hoisted(() => ({
   seen: new Set<string>(),
 }));
 
-vi.mock("@synap/database", () => ({
-  db: {},
-  recordInboundDelivery: async (
-    _db: unknown,
-    input: Record<string, unknown>
-  ) => {
-    if (h.failStore) throw new Error("db down");
-    const key = String(input.deliveryId);
-    if (h.seen.has(key)) return { id: `row-${key}`, duplicate: true };
-    h.seen.add(key);
-    h.stored.push(input);
-    return { id: `row-${key}`, duplicate: false };
-  },
-}));
+vi.mock("@synap/database", async (importOriginal) => {
+  const { databaseMock } = await import("@synap/database/testing");
+  return databaseMock(importOriginal, {
+    db: {},
+    recordInboundDelivery: async (
+      _db: unknown,
+      input: Record<string, unknown>
+    ) => {
+      if (h.failStore) throw new Error("db down");
+      const key = String(input.deliveryId);
+      if (h.seen.has(key)) return { id: `row-${key}`, duplicate: true };
+      h.seen.add(key);
+      h.stored.push(input);
+      return { id: `row-${key}`, duplicate: false };
+    },
+  });
+});
 vi.mock("@synap/events", () => ({
   N8N_INBOX_SOURCE: "n8n",
   dispatchInboundDelivery: async (id: string) => {
