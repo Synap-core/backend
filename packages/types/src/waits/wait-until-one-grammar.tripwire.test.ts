@@ -91,7 +91,7 @@ const RULES: Array<{ id: string; re: RegExp; fix: string }> = [
   },
   {
     id: "hand-read-ref",
-    re: /\b(?:moves|untilRef|until_ref|resolvesWhen\w*)\s*(?:\?\.|\.)\s*(?:startsWith|endsWith|split|indexOf|lastIndexOf|slice|substring|match|replace)\(/g,
+    re: /\b(?:moves|untilRef|until_ref|resolvesWhen\w*)\s*(?:(?:\?\.|\.)\s*(?:trim|toLowerCase)\(\)\s*)*(?:\?\.|\.)\s*(?:startsWith|endsWith|split|indexOf|lastIndexOf|slice|substring|match|replace)\(/g,
     fix: "classify the ref with parseWaitUntil / classifyUntilMoves (or the hold parsers) instead of cutting it by hand",
   },
 ];
@@ -120,6 +120,10 @@ describe("one until grammar (Waits plan W1)", () => {
       "hand-read-ref",
     ]);
     expect(ids("w.untilRef.split(':')")).toEqual(["hand-read-ref"]);
+    // A `.trim()` chain in front is still a hand read.
+    expect(ids('until.moves.trim().startsWith("pr:")')).toEqual([
+      "hand-read-ref",
+    ]);
     expect(ids("rw.resolvesWhen?.match(/x/)")).toEqual(["hand-read-ref"]);
     for (const fine of [
       "export const parseResolvesWhen = parseWaitUntil;",

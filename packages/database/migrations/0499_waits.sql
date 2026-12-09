@@ -22,9 +22,11 @@
 --   cause                           the move or run that made it (TransitionCause)
 --   origin                          the door that made it
 --
--- ONE WAITING ROW per (subject, part, until ref, until to): the partial unique
--- index makes a second create a no-op (ON CONFLICT DO NOTHING), so two racing
--- doors make one Wait. An ended Wait never blocks the next one.
+-- ONE WAITING ROW per (subject, part, until ref, until to, effect kind): the
+-- partial unique index makes a second create a no-op (ON CONFLICT DO NOTHING),
+-- so two racing doors make one Wait. The effect KIND is part of the key: two
+-- different effects waiting on one fact for one subject (a link release and a
+-- hold resume) are both legitimate. An ended Wait never blocks the next one.
 --
 -- The three partial indexes are what fires a Wait: a fact looks it up by its
 -- ref, the minute tick by its due date and by its lapse.
@@ -67,7 +69,7 @@ BEGIN
 END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_waits_waiting"
-  ON "waits" ("subject_type", "subject_id", "subject_part", "until_ref", "until_to")
+  ON "waits" ("subject_type", "subject_id", "subject_part", "until_ref", "until_to", (("then"->>'kind')))
   NULLS NOT DISTINCT
   WHERE "state" = 'waiting';
 

@@ -11,6 +11,8 @@
  *     transaction (a rolled-back caller leaves neither), an end is a
  *     compare-and-set (the second end of a Wait is `conflict`, writes
  *     nothing), the owner floor holds, and an ended Wait never blocks the next.
+ * NOTE: PGlite serializes its queries, so the "racing" cases prove the
+ * outcome of the compare-and-set / the unique key, not a real interleaving.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -268,6 +270,33 @@ describe("the one door — create", () => {
     expect(await count("events")).toBe(5);
   });
 
+  it("the effect kind is part of the key: two effects on one fact are two Waits; the same effect is one", async () => {
+    await reset();
+    const release = await createWait(
+      db,
+      input({ then: { kind: "release_link" } }),
+      NOW
+    );
+    const resume = await createWait(
+      db,
+      input({ then: { kind: "resume" } }),
+      NOW
+    );
+    expect(release.status).toBe("created");
+    expect(resume.status).toBe("created");
+    const again = await createWait(
+      db,
+      input({ then: { kind: "release_link", target: "other" } }),
+      NOW
+    );
+    expect(again.status).toBe("exists");
+    expect(again.status === "exists" && again.wait.then.kind).toBe(
+      "release_link"
+    );
+    expect(await count("waits")).toBe(2);
+    expect(await count("events")).toBe(2);
+  });
+
   it("a refused create writes nothing", async () => {
     await reset();
     for (const [bad, why] of [
@@ -284,6 +313,7 @@ describe("the one door — create", () => {
       [input({ onLapse: { kind: "notify" } }), /needs wait\.lapsesAt/],
       [input({ origin: " " }), /wait\.origin/],
       [input({ subjectId: "" }), /subjectId is required/],
+      [input({ workspaceId: "not-a-uuid" }), /workspaceId.*must be a uuid/],
     ] as const) {
       const r = await createWait(db, bad, NOW);
       expect(r.status).toBe("invalid");
@@ -339,6 +369,9 @@ describe("the one door — each end a compare-and-set", () => {
     ).toEqual(["wait.created", "wait.fired"]);
   });
 
+  // PGlite runs one query at a time, so these "races" are serialized: they
+  // prove the compare-and-set's outcome, not a real interleaving (CI's
+  // Postgres suites and the unique index are what hold under real concurrency).
   it("two racing ends: exactly one wins", async () => {
     await reset();
     const made = await createWait(db, input(), NOW);

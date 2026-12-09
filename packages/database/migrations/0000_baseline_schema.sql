@@ -6459,7 +6459,7 @@ BEGIN
 END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_waits_waiting"
-  ON "waits" ("subject_type", "subject_id", "subject_part", "until_ref", "until_to")
+  ON "waits" ("subject_type", "subject_id", "subject_part", "until_ref", "until_to", (("then"->>'kind')))
   NULLS NOT DISTINCT
   WHERE "state" = 'waiting';
 

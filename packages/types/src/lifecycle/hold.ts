@@ -20,6 +20,7 @@
  * Pure (relay and the browser read this module): its one run-time import is
  * the ONE UUID check (`isUuid`), for the wait refs' ids.
  */
+import { activityDayRange } from "../activity/heat.js";
 import { isUuid } from "../property-render/structured-value.js";
 import type { TransitionSubjectType } from "./index.js";
 
@@ -420,13 +421,22 @@ export const UNTIL_DATE_PREFIX = "date:";
 const DATE_ONLY_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 /**
  * An ISO-8601 instant WITH its offset: a moment with no zone is a different
- * moment on every device. The same shape as an ask's `answerBy`
- * (`isAskInstant`, `../ask`): this leaf module (relay and the browser read
- * it) does not pull in `../ask` and its zod schemas for one regex, and a
- * question's `resolvesWhen` (`../ask`) reads the grammar here.
+ * moment on every device. THE one shape: an ask's `answerBy`
+ * (`isAskInstant`, `../ask`) calls {@link isIsoInstant}, and a question's
+ * `resolvesWhen` reads the grammar here. This leaf module (relay and the
+ * browser read it) does not pull in `../ask` and its zod schemas.
  */
 const DATE_INSTANT_RE =
   /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$/;
+
+/** True for an ISO-8601 instant with an offset that names a real moment. */
+export function isIsoInstant(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    DATE_INSTANT_RE.test(value) &&
+    !Number.isNaN(Date.parse(value))
+  );
+}
 
 /**
  * Does `YYYY-MM-DD…` start with a day the calendar has? `Date.parse` rolls an
@@ -454,11 +464,25 @@ export function parseUntilDate(
   if (DATE_ONLY_RE.test(value)) {
     return startsWithRealDay(value) ? { kind: "day", day: value } : null;
   }
-  return DATE_INSTANT_RE.test(value) &&
-    !Number.isNaN(Date.parse(value)) &&
-    startsWithRealDay(value)
+  return isIsoInstant(value) && startsWithRealDay(value)
     ? { kind: "instant", at: value }
     : null;
+}
+
+/**
+ * The first instant of calendar `day` in `timeZone` (UTC when none or
+ * unknown): when a day-only `date:` is due (plan decision W5). Lives here so
+ * the one `until` rule ({@link untilProblem}) can judge "already past" by it;
+ * `@synap-core/types/waits` re-exports it.
+ */
+export function waitDayStart(day: string, timeZone?: string | null): Date {
+  try {
+    return new Date(activityDayRange(day, timeZone || "UTC").since);
+  } catch {
+    // An unknown zone is the owner's setting gone stale, not a reason to
+    // refuse the Wait: the day is read in UTC.
+    return new Date(activityDayRange(day, "UTC").since);
+  }
 }
 
 /** How one `until` is judged: whose words, and which forms it takes. */
@@ -474,6 +498,11 @@ export interface UntilProblemOptions {
   now?: Date;
   /** Shape only (an approved replay): a date that passed meanwhile is no fault. */
   shapeOnly?: boolean;
+  /**
+   * The owner's IANA zone: a day-only `date:` is due at the start of that day
+   * in it (UTC when absent or unknown), and is "already past" by it.
+   */
+  timeZone?: string | null;
 }
 
 /**
@@ -509,7 +538,11 @@ export function untilProblem(
       if (!date) {
         return `${field} '${UNTIL_DATE_PREFIX}' must be followed by an ISO day (2026-12-15) or an instant with its offset (2026-12-15T17:00:00Z).`;
       }
-      if (date.kind === "instant" && ahead(Date.parse(date.at))) {
+      const dueAt =
+        date.kind === "instant"
+          ? Date.parse(date.at)
+          : waitDayStart(date.day, opts.timeZone).getTime();
+      if (ahead(dueAt)) {
         return `${field} '${UNTIL_DATE_PREFIX}' must be in the future.`;
       }
       return null;

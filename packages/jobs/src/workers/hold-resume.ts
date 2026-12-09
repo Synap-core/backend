@@ -86,8 +86,10 @@ import {
 } from "@synap/events";
 import { settleParentAutomationRunFromChild } from "../utils/automation-parent-settle.js";
 import { createLogger } from "@synap-core/core";
-import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
-import { type SessionStatus } from "@synap-core/types/focus-sessions";
+import {
+  CHECK_GATE_METADATA_KEY,
+  type SessionStatus,
+} from "@synap-core/types/focus-sessions";
 import {
   holdWokenBy,
   parseHoldDevRef,

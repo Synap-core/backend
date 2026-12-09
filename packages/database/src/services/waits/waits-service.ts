@@ -2,7 +2,7 @@
  * THE ONE WRITE DOOR OF `waits` (Waits plan W1; tripwire `wait-one-door`).
  *
  *  - {@link createWait}: one INSERT … ON CONFLICT DO NOTHING RETURNING on the
- *    waiting-row unique index (`uq_waits_waiting`): two racing doors make ONE
+ *    waiting-row unique index (`uq_waits_waiting`: subject, part, until, effect kind): two racing doors make ONE
  *    Wait; the loser reads it back (`exists`). The `until` is judged by THE
  *    one rule and stored in its one spelling (`waitUntilOf`).
  *  - {@link fireWait} / {@link lapseWait} / {@link cancelWait} /
@@ -28,6 +28,7 @@ import {
   type TransitionCause,
   type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
+import { isUuid } from "@synap-core/types/property-render";
 import {
   WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
@@ -75,11 +76,15 @@ export type CreateWaitResult =
   | { status: "invalid"; message: string };
 
 const ORIGIN_MAX = 80;
+const CREATE_ATTEMPTS = 3;
 const PART_MAX = 500;
 
 /** What is wrong with a create, or null (no database read). */
 export function createWaitProblem(input: CreateWaitInput): string | null {
   if (!input.userId) return "A Wait needs its owner (userId).";
+  if (input.workspaceId != null && !isUuid(input.workspaceId)) {
+    return "wait.workspaceId, when given, must be a uuid.";
+  }
   if (
     !(TRANSITION_SUBJECT_TYPES as readonly string[]).includes(input.subjectType)
   ) {
@@ -186,7 +191,7 @@ function sameAs(column: AnyPgColumn, value: string | null) {
 
 /**
  * Make a Wait, or return the one already waiting on the same subject, part
- * and until (`exists`: nothing is written). Refused (`invalid`, nothing
+ * until and effect kind (`exists`: nothing is written). Refused (`invalid`, nothing
  * written) when its shape is wrong.
  */
 export async function createWait(
@@ -205,72 +210,69 @@ export async function createWait(
   // `db.transaction` opens one; a caller's `tx.transaction` a savepoint (the
   // same call at run time; TS cannot call a union of two generic signatures).
   return (db as Db).transaction(async (tx) => {
-    const [row] = await tx
-      .insert(waits)
-      .values({
-        userId: input.userId,
-        workspaceId: input.workspaceId ?? null,
-        subjectType: input.subjectType,
-        subjectId,
-        subjectPart: part,
-        untilRef: until.ref,
-        untilTo: until.to,
-        untilAt: until.at,
-        then: input.then,
-        lapsesAt: input.lapsesAt ?? null,
-        onLapse: input.onLapse ?? null,
-        since: input.since ?? now,
-        state: "waiting",
-        cause: input.cause ?? null,
-        origin: input.origin.trim(),
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoNothing({
-        target: [
-          waits.subjectType,
-          waits.subjectId,
-          waits.subjectPart,
-          waits.untilRef,
-          waits.untilTo,
-        ],
-        // The predicate of `uq_waits_waiting`, unqualified (an ON CONFLICT
-        // index predicate names the target's own columns).
-        where: sql`"state" = 'waiting'`,
-      })
-      .returning();
-    if (row) {
-      const wait = waitRecordOf(row);
-      const eventId = await appendWaitEvent(
-        tx,
-        WAIT_EVENT_TYPES.created,
-        wait,
-        now
-      );
-      return { status: "created" as const, wait, eventId };
-    }
-    const [existing] = await tx
-      .select()
-      .from(waits)
-      .where(
-        and(
-          eq(waits.subjectType, input.subjectType),
-          eq(waits.subjectId, subjectId),
-          sameAs(waits.subjectPart, part),
-          eq(waits.untilRef, until.ref),
-          sameAs(waits.untilTo, until.to),
-          eq(waits.state, "waiting")
+    // READ COMMITTED (the pod's default): each statement sees what committed
+    // before it. A conflict whose winner ended before our read-back leaves
+    // nothing to read: the next pass inserts. Bounded; only a pathological
+    // stream of Waits starting and ending on one key runs it out.
+    for (let attempt = 0; attempt < CREATE_ATTEMPTS; attempt++) {
+      const [row] = await tx
+        .insert(waits)
+        .values({
+          userId: input.userId,
+          workspaceId: input.workspaceId ?? null,
+          subjectType: input.subjectType,
+          subjectId,
+          subjectPart: part,
+          untilRef: until.ref,
+          untilTo: until.to,
+          untilAt: until.at,
+          then: input.then,
+          lapsesAt: input.lapsesAt ?? null,
+          onLapse: input.onLapse ?? null,
+          since: input.since ?? now,
+          state: "waiting",
+          cause: input.cause ?? null,
+          origin: input.origin.trim(),
+          createdAt: now,
+          updatedAt: now,
+        })
+        // No target: the key includes the effect kind, an EXPRESSION of
+        // `uq_waits_waiting` that ON CONFLICT cannot name through drizzle;
+        // the only unique constraint besides the random primary key.
+        .onConflictDoNothing()
+        .returning();
+      if (row) {
+        const wait = waitRecordOf(row);
+        const eventId = await appendWaitEvent(
+          tx,
+          WAIT_EVENT_TYPES.created,
+          wait,
+          now
+        );
+        return { status: "created" as const, wait, eventId };
+      }
+      const [existing] = await tx
+        .select()
+        .from(waits)
+        .where(
+          and(
+            eq(waits.subjectType, input.subjectType),
+            eq(waits.subjectId, subjectId),
+            sameAs(waits.subjectPart, part),
+            eq(waits.untilRef, until.ref),
+            sameAs(waits.untilTo, until.to),
+            sql`${waits.then}->>'kind' = ${input.then.kind}`,
+            eq(waits.state, "waiting")
+          )
         )
-      )
-      .limit(1);
-    if (!existing) {
-      // The conflicting row ended between the insert and this read: a
-      // second attempt makes the Wait (it no longer conflicts).
-      throw new Error(
-        "createWait: the waiting Wait it conflicted with ended meanwhile; retry."
-      );
+        .limit(1);
+      if (existing) {
+        return { status: "exists" as const, wait: waitRecordOf(existing) };
+      }
     }
-    return { status: "exists" as const, wait: waitRecordOf(existing) };
+    throw new Error(
+      "createWait: the waiting Wait it conflicted with kept ending before it could be read; retry."
+    );
   });
 }
 

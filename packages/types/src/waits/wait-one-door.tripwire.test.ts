@@ -62,7 +62,7 @@ function sourceRoots(): string[] {
 const DRIZZLE_WRITE = /\.(insert|update|delete)\(\s*(?:\w+\.)?waits\s*\)/g;
 /** A raw SQL write to the table, quoted or not, any case. */
 const SQL_WRITE =
-  /\b(?:(?:insert\s+into|delete\s+from)\s+(?:"?public"?\.)?"?waits"?(?=[\s(;"`]|$)|update\s+(?:"?public"?\.)?"?waits"?\s+set\b)/gi;
+  /\b(?:(?:insert\s+into|delete\s+from)\s+(?:"?public"?\.)?"?waits"?(?=[\s(;"`]|$)|update\s+(?:"?public"?\.)?"?waits"?(?:\s+(?:as\s+)?"?\w+"?)?\s+set\b)/gi;
 
 function writesIn(src: string): string[] {
   return [
@@ -79,6 +79,9 @@ describe("waits: one write door (Waits plan W1)", () => {
       "db.delete( schema.waits )",
       'sql`INSERT INTO "waits" (id) VALUES (1)`',
       "sql`update waits set state = 'fired'`",
+      // An aliased UPDATE is a write too.
+      "sql`UPDATE waits w SET state = 'fired' WHERE w.id = 1`",
+      'sql`UPDATE public."waits" AS w SET state = 1`',
       "`DELETE FROM public.waits WHERE id = $1`",
     ]) {
       expect(writesIn(write), write).toHaveLength(1);

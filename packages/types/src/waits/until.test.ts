@@ -178,6 +178,25 @@ describe("THE one problem rule, in each one's words", () => {
     expect(waitUntilProblem({ moves: "date:2026-12-01T00:00:00Z" })).toBeNull();
     expect(waitUntilProblem(null)).toBe("wait.until is required.");
   });
+
+  it("a day-only date is judged by when that day STARTS in the owner's zone", () => {
+    const day = (d: string, timeZone?: string) =>
+      waitUntilProblem({ moves: `date:${d}` }, { now: NOW, timeZone });
+    // Today began at 00:00Z: already past (UTC when no zone).
+    expect(day("2026-12-09")).toBe("wait.until 'date:' must be in the future.");
+    expect(day("2026-12-10")).toBeNull();
+    // 10 December began at 10:00Z on 9 December in UTC+14: past by NOW.
+    expect(day("2026-12-10", "Pacific/Kiritimati")).toBe(
+      "wait.until 'date:' must be in the future."
+    );
+    // ...and not yet begun in UTC-8 (08:00Z on 10 December).
+    expect(day("2026-12-10", "America/Los_Angeles")).toBeNull();
+    // An unknown zone reads in UTC; no clock judges the shape alone.
+    expect(day("2026-12-10", "Not/AZone")).toBeNull();
+    expect(
+      waitUntilProblem({ moves: "date:2026-12-01" }, { timeZone: "UTC" })
+    ).toBeNull();
+  });
 });
 
 describe("waitUntilOf: the one stored spelling", () => {

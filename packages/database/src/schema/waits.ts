@@ -73,9 +73,17 @@ export const waits = pgTable(
   },
   (t) => ({
     // NULLS NOT DISTINCT in the migration: a Wait on the subject itself (no
-    // part) and one with no `to` are one key too.
+    // part) and one with no `to` are one key too. The effect kind is part of
+    // the key (two different effects on one fact are two Waits).
     waitingUniq: uniqueIndex("uq_waits_waiting")
-      .on(t.subjectType, t.subjectId, t.subjectPart, t.untilRef, t.untilTo)
+      .on(
+        t.subjectType,
+        t.subjectId,
+        t.subjectPart,
+        t.untilRef,
+        t.untilTo,
+        sql`((${t.then}->>'kind'))`
+      )
       .where(sql`${t.state} = 'waiting'`),
     untilRefIdx: index("idx_waits_until_ref")
       .on(t.untilRef)

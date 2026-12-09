@@ -27,10 +27,14 @@ import {
   parseUntilDate,
   untilMovesRef,
   untilProblem,
+  waitDayStart,
   type HoldUntil,
+  type HoldWaitRef,
   type UntilTarget,
 } from "../lifecycle/hold.js";
-import { activityDayRange } from "../activity/heat.js";
+
+/** The first instant of a calendar day in a zone (moved to the hold module, which judges "already past" by it). */
+export { waitDayStart };
 
 /** What an `until` names, parsed (the hold module's one shape). */
 export type WaitTarget = UntilTarget;
@@ -51,7 +55,7 @@ export const WAIT_UNTIL_FIELD = "wait.until";
  */
 export function waitUntilProblem(
   until: WaitUntilInput | null | undefined,
-  opts: { now?: Date; field?: string } = {}
+  opts: { now?: Date; field?: string; timeZone?: string | null } = {}
 ): string | null {
   if (!until) return `${opts.field ?? WAIT_UNTIL_FIELD} is required.`;
   // A Wait's ref is read trimmed (its stored spelling is), as a question's is.
@@ -61,6 +65,7 @@ export function waitUntilProblem(
     field: opts.field ?? WAIT_UNTIL_FIELD,
     dateRef: true,
     now: opts.now,
+    timeZone: opts.timeZone,
   });
 }
 
@@ -125,17 +130,6 @@ export function waitUntilOf(
   };
 }
 
-/** The first instant of calendar `day` in `timeZone` (UTC when none or unknown). */
-export function waitDayStart(day: string, timeZone?: string | null): Date {
-  try {
-    return new Date(activityDayRange(day, timeZone || "UTC").since);
-  } catch {
-    // An unknown zone is the owner's setting gone stale, not a reason to
-    // refuse the Wait: the day is read in UTC.
-    return new Date(activityDayRange(day, "UTC").since);
-  }
-}
-
 /** Which recorded facts count for a ref (see the file header). */
 export type WaitLookBack = "state" | "edge" | "both";
 
@@ -181,7 +175,7 @@ export const WAIT_LOOK_BACK = {
 } as const satisfies {
   date: WaitLookBack;
   subject: WaitLookBack;
-  wait: Record<"answer" | "proposal", WaitLookBack>;
+  wait: Record<HoldWaitRef["kind"], WaitLookBack>;
   fact: FactLookBack;
 };
 
@@ -197,7 +191,15 @@ export function waitLookBack(target: WaitTarget): WaitLookBack {
     case "fact": {
       const rows: Record<string, WaitLookBack> =
         WAIT_LOOK_BACK.fact[target.ref.kind];
-      return rows[target.to ?? "default"] ?? rows.default!;
+      // A parsed target's `to` is one the hold grammar accepts, and every
+      // accepted `to` has a row (the table's type): a miss is a bug, loudly.
+      const row = rows[target.to ?? "default"];
+      if (!row) {
+        throw new Error(
+          `waitLookBack: no look-back row for ${target.ref.kind}:${target.to ?? "(none)"}.`
+        );
+      }
+      return row;
     }
   }
 }

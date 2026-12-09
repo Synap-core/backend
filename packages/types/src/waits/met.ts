@@ -28,9 +28,7 @@ import {
   type LifecycleCategory,
 } from "../lifecycle/index.js";
 import { isTerminalSessionStatus } from "../focus-sessions/statuses.js";
-// Through the package's own entry: these rules' module is the producer facts'
-// home, and its path names that domain.
-import { aiHoldMet, holdSettled } from "../index.js";
+import { aiHoldMet, holdSettled } from "../events/dev-hold.js";
 import { parseWaitUntil, waitDayStart } from "./until.js";
 
 // ─── The rules hold-resume and the evaluator share ─────────────────────────
