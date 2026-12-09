@@ -17,13 +17,16 @@ export function CopyButton({
   copiedLabel = "Copied",
   size = "sm",
   variant = "flat",
+  color = "default",
   ariaLabel,
 }: {
   text: string;
   label: string;
   copiedLabel?: string;
   size?: "sm" | "md";
-  variant?: "flat" | "light";
+  variant?: "flat" | "light" | "solid";
+  /** `primary` = the dialog's ONE filled act. */
+  color?: "default" | "primary";
   ariaLabel?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -41,6 +44,7 @@ export function CopyButton({
     <Button
       size={size}
       variant={variant}
+      color={color}
       radius="md"
       startContent={<Icon className="h-3.5 w-3.5" />}
       onPress={() => void copy()}

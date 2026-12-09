@@ -98,7 +98,17 @@
  *      `spawned_from` links between them, folded from the pod's one work
  *      graph read (`work-graph.ts`); read once on a project
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
- *  22  a block's action, as the person (`@synap-core/types/actions`): the
+ *  22  the command bar as a renderer cell (`command-bar.ts`, founder 7 Dec
+ *      2026): a bundle's `defaults["command-bar"]` names a cell whose
+ *      contentKind is `command-bar` (`HOST_SLOT_DEFAULT_SLOTS`); the host
+ *      tells the warm frame it is shown or hidden (`synap:command-bar`, with
+ *      the page's context) and the frame asks to close
+ *      (`synap:command-bar:dismiss`); what a bar reads: `find.things`,
+ *      `search.records`, `entities.recent`, `commands.list`, and
+ *      `playbooks.list` `params`; `catalogs`, `collections` and
+ *      `entityTypes` are list params. From 22 the shape also holds the host
+ *      slots, the bar's messages and its context's fields.
+ *  23  a block's action, as the person (`@synap-core/types/actions`): the
  *      write op `act { action, subjectId, input, fingerprint }` (today
  *      `answer-ask` → `focusSessions.answerOutput`), sent only by a frame its
  *      host lets act (`CellFrameHostOptions.acts`; declared only by a
@@ -107,4 +117,4 @@
  *      (`id`, `slot`): one question of a session, its stored slot, answer,
  *      asker and the viewer's role (`askSlotAnswer`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 22;
+export const CELL_BRIDGE_CONTRACT_VERSION = 23;

@@ -1,16 +1,17 @@
 "use client";
 
 /**
- * Home's pill (mockup "Home D2"): the pod's search, typed on the page. It is
- * the SAME search as the ⌘K bar (`usePodSearch`, `SearchRow`: one set of
- * reads, one result list, one row), drawn inline: the first rows under the
- * pill, Enter opens the highlighted one (the first by default), and "Show all
- * results" hands what was typed to the bar itself.
+ * Home's pill (mockup "Home D2"): the pod's ONE input, typed on the page. It
+ * is the same input as the ⌘K bar: one search (`usePodSearch`, `SearchRow`)
+ * and one set of routes (`useIntentRoutes`, `command-bar/routes-model.ts`).
  *
- * Day one it only FINDS. Attaching, dictating and starting work from what was
- * typed are the next lane's: none of their controls is drawn until it works.
- * The seam is the command bar (`CommandBarProvider`'s `bar` slot and
- * `open(query)`): what the bar learns to do, the pill hands over to.
+ * Under what was typed: a process the words match strongly, the first rows
+ * the pod found, then "Start work on" and "Keep as a note". Enter takes the
+ * highlighted row (the first by default), once the list has settled for the
+ * words typed; "Show all results" hands them to the bar itself.
+ *
+ * Attaching and dictating are not drawn: none of their controls is until it
+ * works.
  *
  * The send button is the page's one filled control.
  */
@@ -26,13 +27,28 @@ import {
   usePodSearch,
   type SearchResult,
 } from "../../(admin)/components/search-modal";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { useCommandBar } from "../command-bar/command-bar";
+import {
+  processHref,
+  RouteAsk,
+  RouteRowView,
+  RouteSaid,
+  useIntentRoutes,
+} from "../command-bar/intent-routes";
+import {
+  canTake,
+  intentRows,
+  moveHighlight,
+  type IntentRow,
+} from "../command-bar/routes-model";
 import { PROJECTS_HOME_CATALOGS } from "./copy";
-import { pillMove, pillRows } from "./projects-home-model";
+import { PILL_RESULTS_CAP } from "./projects-home-model";
 
 export function HomePill() {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const router = useRouter();
+  const role = useConsoleRole();
   const bar = useCommandBar();
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
@@ -42,38 +58,59 @@ export function HomePill() {
   const typed = query.trim();
   const active = typed.length > 0;
   const search = usePodSearch({ active, query });
-  const { shown, more } = pillRows(search.results);
+  const routes = useIntentRoutes({
+    active,
+    query,
+    onGo: (href) => router.push(href),
+    // Words typed while the note was being saved are not the note: kept.
+    onKept: (saved) => setQuery((q) => (q.trim() === saved ? "" : q)),
+  });
+  const rows = intentRows<SearchResult, NonNullable<typeof routes.process>>({
+    typed,
+    find: search.results,
+    findKey: (r) => `${r.category}-${r.id}`,
+    process: routes.process,
+    attached: false,
+    cap: PILL_RESULTS_CAP,
+  });
+  const more = search.results.length > PILL_RESULTS_CAP;
+  const settling = search.searching || routes.settling;
 
   useEffect(() => {
-    if (activeIdx >= shown.length) setActiveIdx(0);
-  }, [shown.length, activeIdx]);
+    if (activeIdx >= rows.length) setActiveIdx(0);
+  }, [rows.length, activeIdx]);
 
-  function open(r: SearchResult) {
-    router.push(r.href);
-  }
-
-  /** The send button and Enter: the highlighted row, else the bar itself. */
-  function submit() {
-    const r = shown[activeIdx];
-    if (r) open(r);
-    else bar?.open(typed);
+  function take(row: IntentRow<SearchResult> | undefined) {
+    if (!row) {
+      if (!settling) bar?.open(typed);
+      return;
+    }
+    if (!canTake(row, settling)) return;
+    if (row.kind === "find") router.push(row.result.href);
+    else if (row.kind === "process" && row.how.act === "page") {
+      router.push(processHref(role, row.process.id));
+    } else routes.take(row);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     // A key that confirms a composition (accents, CJK) is not a command.
     if (e.nativeEvent.isComposing) return;
+    // While a process asks for its inputs the rows are not drawn: no key
+    // moves or takes one.
+    if (routes.asking && e.key !== "Escape") return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIdx((i) => pillMove(i, e.key as "ArrowDown", shown.length));
+      setActiveIdx((i) => moveHighlight(i, e.key as "ArrowDown", rows.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      submit();
+      take(rows[activeIdx]);
     } else if (e.key === "Escape" && query) {
       e.preventDefault();
       setQuery("");
     }
   }
 
+  const first = rows[activeIdx];
   return (
     <section aria-label={t("pill.label")} className="flex flex-col gap-2">
       <Input
@@ -85,16 +122,21 @@ export function HomePill() {
         value={query}
         onValueChange={(next) => {
           setQuery(next);
-          // New words, new rows: Enter opens the first again.
+          // New words, new rows: Enter takes the first again.
           setActiveIdx(0);
         }}
         onKeyDown={onKeyDown}
         role="combobox"
         aria-expanded={active}
-        aria-controls={active && shown.length > 0 ? listboxId : undefined}
+        aria-busy={active && settling}
+        aria-controls={
+          active && rows.length > 0 && !routes.asking ? listboxId : undefined
+        }
         aria-autocomplete="list"
         aria-activedescendant={
-          active && shown.length > 0 ? optionId(activeIdx) : undefined
+          active && rows.length > 0 && !routes.asking
+            ? optionId(activeIdx)
+            : undefined
         }
         endContent={
           <Button
@@ -102,9 +144,14 @@ export function HomePill() {
             radius="full"
             color="primary"
             aria-label={
-              shown.length > 0 ? t("pill.send.open") : t("pill.send.search")
+              !first
+                ? t("pill.send.search")
+                : first.kind === "find"
+                  ? t("pill.send.open")
+                  : t("pill.send.take")
             }
-            onPress={submit}
+            isDisabled={routes.pending}
+            onPress={() => take(first)}
             className="h-11 w-11 min-w-11 shrink-0"
           >
             <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden />
@@ -117,9 +164,11 @@ export function HomePill() {
         }}
       />
 
-      {active && (
+      {(active || routes.said) && (
         <div className="overflow-hidden rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
-          {shown.length === 0 ? (
+          {routes.asking ? (
+            <RouteAsk routes={routes} />
+          ) : !active ? null : rows.length === 0 ? (
             <p
               role="status"
               className="px-4 py-5 text-[12.5px] text-foreground/65"
@@ -133,18 +182,33 @@ export function HomePill() {
               aria-label={t("pill.results")}
               className="p-2"
             >
-              {shown.map((r, idx) => (
-                <SearchRow
-                  key={`${r.category}-${r.id}`}
-                  id={optionId(idx)}
-                  result={r}
-                  active={idx === activeIdx}
-                  onSelect={open}
-                  onHover={() => setActiveIdx(idx)}
-                />
-              ))}
+              {rows.map((row, idx) =>
+                row.kind === "find" ? (
+                  <SearchRow
+                    key={row.key}
+                    id={optionId(idx)}
+                    result={row.result}
+                    active={idx === activeIdx}
+                    onSelect={() => take(row)}
+                    onHover={() => setActiveIdx(idx)}
+                  />
+                ) : (
+                  <RouteRowView
+                    key={row.key}
+                    id={optionId(idx)}
+                    row={row}
+                    typed={typed}
+                    active={idx === activeIdx}
+                    matchFailed={routes.matchFailed}
+                    onSelect={() => take(row)}
+                    onHover={() => setActiveIdx(idx)}
+                  />
+                )
+              )}
             </div>
           )}
+
+          <RouteSaid routes={routes} />
 
           {search.findFailed && (
             <div

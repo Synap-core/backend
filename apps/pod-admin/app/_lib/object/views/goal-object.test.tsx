@@ -16,6 +16,14 @@ const PROJECT = "d4b84ad8-6fbe-4c09-9cee-5715be1637d9";
 const h = vi.hoisted(() => ({
   goal: null as unknown,
   viewerId: "" as string,
+  /** `lifecycle.statusOf` (links, rollup): its answer, or a failed read. */
+  statusOf: undefined as unknown,
+  statusOfError: null as unknown,
+  /** `projects.get` include pillars. */
+  pillars: [] as unknown,
+  /** `renderers.status`: what the pod's bundle installs. */
+  installed: [] as unknown[],
+  cellAsked: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -34,7 +42,7 @@ vi.mock("../../../../lib/trpc", () => {
   };
   return {
     trpc: {
-      useUtils: () => ({}),
+      useUtils: () => ({ client: {} }),
       tracks: {
         get: query(() => h.goal),
         acceptCriterion: mutation,
@@ -43,7 +51,55 @@ vi.mock("../../../../lib/trpc", () => {
       },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {
-        get: query(() => ({ project: { id: PROJECT, name: "Synap" } })),
+        get: query(() => ({
+          project: { id: PROJECT, name: "Synap", workspaceId: null },
+          pillars: h.pillars,
+        })),
+      },
+      lifecycle: {
+        statusOf: {
+          useQuery: () => ({
+            data: h.statusOfError ? undefined : h.statusOf,
+            isLoading: false,
+            error: h.statusOfError,
+            refetch: () => undefined,
+          }),
+        },
+      },
+      renderers: {
+        status: query(() => ({
+          bundle: {
+            slug: "synap-renderers",
+            version: "1.0.0",
+            setSha256: "abc",
+            reactVersion: "19",
+          },
+          defaults: {},
+          installed: h.installed,
+        })),
+      },
+      // The cell's code, asked only when the bundle carries the cell.
+      widgetDefinitions: {
+        get: {
+          useQuery: (input: unknown) => {
+            h.cellAsked.push(input);
+            return {
+              isLoading: true,
+              error: null,
+              data: undefined,
+              refetch: () => {},
+            };
+          },
+        },
+      },
+      surfaces: {
+        context: {
+          useQuery: () => ({
+            data: undefined,
+            isError: false,
+            refetch: () => {},
+          }),
+        },
       },
       focusSessions: {
         list: query(() => [
@@ -59,7 +115,10 @@ vi.mock("../../../../lib/trpc", () => {
   };
 });
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => `/open/track/${GOAL}`,
+}));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
 }));
@@ -69,6 +128,8 @@ import { goalCriteriaCount, type GoalLike } from "@synap-core/types/goal";
 import { ObjectPage } from "../object-page";
 import { GoalObject } from "./goal-object";
 import type { ObjectFrame } from "./object-frame";
+import { resolveWaitKindLabel } from "@synap-core/types/vocabulary";
+import { en as WORK_MAP_EN } from "../../work-map/copy";
 
 const FRAME: ObjectFrame = {
   loading: (label) => <p>{label}</p>,
@@ -161,8 +222,33 @@ const CLAIMED = criterion("review-clean", "Every must-fix is merged.", {
 const render = () =>
   renderToStaticMarkup(<GoalObject id={GOAL} frame={FRAME} />);
 
+const PARENT = "5d0c3b1e-0000-4000-8000-000000000001";
+const SPACE = "7a1f0c2e-0000-4000-8000-000000000002";
+const WORK_MAP = "cell:synap-renderers:work-map";
+/** A root goal with nothing stuck: `statusOf` answers, and has nothing to say. */
+const QUIET = [
+  {
+    id: GOAL,
+    type: "goal",
+    links: { serves: [], servedBy: [] },
+    rollup: {
+      stuck: 0,
+      waits: {},
+      byCategory: {},
+      goals: 1,
+      sessions: 1,
+      children: [],
+    },
+  },
+];
+
 beforeEach(() => {
   h.viewerId = OWNER;
+  h.statusOf = QUIET;
+  h.statusOfError = null;
+  h.pillars = [];
+  h.installed = [];
+  h.cellAsked = [];
 });
 
 describe("GoalObject — what a goal link lands on", () => {
@@ -205,5 +291,85 @@ describe("GoalObject — what a goal link lands on", () => {
     expect(out).not.toContain("Send back");
     expect(out).not.toContain("Declare done");
     expect(out).toContain("Open in app");
+  });
+});
+
+describe("GoalObject — where the goal sits, and its work as a map", () => {
+  it("an older bundle (no work-map cell): the session list, the page as it was", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    const out = render();
+    expect(out).toContain("Resolver learns goals");
+    expect(h.cellAsked).toEqual([]);
+    expect(out).not.toContain('data-testid="work-map-frame"');
+    // A quiet root goal says nothing more: no empty fact, no empty line.
+    expect(out).not.toContain(WORK_MAP_EN["goal.parent"]);
+    expect(out).not.toContain(WORK_MAP_EN["goal.pillars"]);
+    expect(out).not.toContain('data-testid="goal-rollup"');
+  });
+
+  it("with the cell: this goal's sessions are the map, and the list is not drawn", () => {
+    h.installed = [{ key: WORK_MAP, runtime: "frame" }];
+    h.goal = goalWith(OPEN_CRITERIA);
+    const out = render();
+    expect(h.cellAsked).toEqual([{ typeKey: WORK_MAP }]);
+    expect(out).toContain('data-testid="work-map-frame"');
+    expect(out).not.toContain("Resolver learns goals");
+  });
+
+  it("shows its KPI as stated, the goal it is part of and its pillars as doors, and the rollup line", () => {
+    h.goal = {
+      ...goalWith(OPEN_CRITERIA),
+      kpi: { label: "Paying clients", target: 3, current: 1, updatedBy: OWNER },
+    };
+    h.statusOf = [
+      {
+        ...QUIET[0],
+        links: {
+          serves: [{ type: "goal", id: PARENT, name: "First three clients" }],
+          servedBy: [],
+        },
+        rollup: { ...QUIET[0]!.rollup, stuck: 2, waits: { approval: 1 } },
+      },
+    ];
+    h.pillars = [
+      {
+        workspaceId: SPACE,
+        workspaceName: "Sales",
+        goals: [{ goalId: GOAL, role: "primary" }],
+      },
+    ];
+    const out = render();
+    expect(out).toContain("Paying clients");
+    expect(out).toContain("1 / 3");
+    expect(out).toContain("stated by you, not measured");
+    expect(out).toMatch(
+      new RegExp(
+        `<a[^>]*href="[^"]*${PARENT}[^"]*"[^>]*>First three clients</a>`
+      )
+    );
+    expect(out).toMatch(
+      new RegExp(`<a[^>]*href="[^"]*${SPACE}[^"]*"[^>]*>Sales</a>`)
+    );
+    expect(out).toContain("2 sessions stuck");
+    expect(out).toContain(WORK_MAP_EN["goal.rollup.waits"]);
+    expect(out).toContain(`${resolveWaitKindLabel("approval")} (1)`);
+  });
+
+  it("a failed read of where it sits says so with Try again, never as a quiet root goal", () => {
+    h.statusOfError = new Error("500");
+    h.goal = goalWith(OPEN_CRITERIA);
+    const out = render();
+    expect(out).toContain(WORK_MAP_EN["goal.rollup.failed"]);
+    expect(out).toContain(WORK_MAP_EN["goal.retry"]);
+    // The page itself still stands.
+    expect(out).toContain("Done when");
+  });
+
+  it("pillars the pod could not read say so, never as no pillar", () => {
+    h.pillars = { status: "unavailable" };
+    h.goal = goalWith(OPEN_CRITERIA);
+    const out = render();
+    expect(out).toContain(WORK_MAP_EN["goal.pillars"]);
+    expect(out).toContain(WORK_MAP_EN["goal.pillars.failed"]);
   });
 });

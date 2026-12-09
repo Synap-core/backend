@@ -4,6 +4,7 @@ import { en, fr } from "./copy";
 import {
   filterProjects,
   goalProgress,
+  pillarsMark,
   projectStatusOf,
   projectStatusValues,
   type ProjectCardLike,
@@ -82,5 +83,31 @@ describe("a project card's progress", () => {
 describe("the Projects grid's words", () => {
   it("translates every English key, with the same arguments", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+});
+
+describe("what a card says about its pillars", () => {
+  it("counts the pillars moving out of those the project has", () => {
+    expect(pillarsMark({ pillarsMoving: 2, pillarsTotal: 3 })).toEqual({
+      state: "counted",
+      moving: 2,
+      total: 3,
+    });
+    expect(pillarsMark({ pillarsMoving: 0, pillarsTotal: 2 })).toEqual({
+      state: "counted",
+      moving: 0,
+      total: 2,
+    });
+  });
+
+  it("a failed read is failed, never zero pillars moving", () => {
+    expect(pillarsMark({ status: "unavailable" })).toEqual({ state: "failed" });
+  });
+
+  it("a project with no pillar, or a pod that sends no health, says nothing", () => {
+    expect(pillarsMark({ pillarsMoving: 0, pillarsTotal: 0 })).toEqual({
+      state: "omit",
+    });
+    expect(pillarsMark(undefined)).toEqual({ state: "omit" });
   });
 });

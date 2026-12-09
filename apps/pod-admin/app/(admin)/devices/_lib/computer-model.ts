@@ -84,6 +84,12 @@ export interface ComputerLike {
   runsScripts?: boolean;
   /** "Installs from the pod" is on: it leases the install, update and remove jobs of the tools on it (`host.runner`). */
   hostsServices?: boolean;
+  /**
+   * One of its live keys carries `host.runner`, what the install jobs' door
+   * reads. The switch on with this false: installs wait until the switch is
+   * applied to its key again (Repair) or the computer reconnects.
+   */
+  hostRunnerKey?: boolean;
   /** "Wakes agents" is on: the pod may count on its waker to start its agents. */
   wakesAgents?: boolean;
   /** Its waker as the wake rule reads it: null = none ever ran; online = within the lease. */

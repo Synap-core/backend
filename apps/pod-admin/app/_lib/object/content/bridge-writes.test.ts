@@ -287,7 +287,7 @@ describe("an approved write's data: ONE shape per op, on every host", () => {
   });
 });
 
-describe("act: a block's action reaches the ONE door its action names (frame contract 22)", () => {
+describe("act: a block's action reaches the ONE door its action names (frame contract 23)", () => {
   const SESSION = "44444444-4444-4444-8444-444444444444";
   const act = (payload: Record<string, unknown>) =>
     req("act", {

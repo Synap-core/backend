@@ -349,7 +349,7 @@ async function installTimed(
   // Every cell declares the bundle's read ops (the module doc).
   const reads = bundleDeclaredReads(def);
   // A cell that acts as the person (the live room, or a block's action:
-  // `act`, frame contract 22) comes only from a bundle from Synap; the host
+  // `act`, frame contract 23) comes only from a bundle from Synap; the host
   // lets a frame act only when its installed cell declares it.
   const roomCells = def.cells
     .filter((cell) =>

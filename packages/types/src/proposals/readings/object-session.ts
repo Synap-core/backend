@@ -67,6 +67,8 @@ export interface SessionLayerView {
   /** The goal it files the session into, by name. */
   goal: string | null;
   progress: number | null;
+  /** The agent it hands the session to, or takes off it. */
+  roster: SessionUpdateView["roster"];
   /** How many changes the corner mark counts. */
   changes: number;
 }
@@ -123,7 +125,8 @@ export function sessionUpdateChanges(view: SessionUpdateView): number {
     view.outputs.length +
     view.criteria.length +
     (view.goal ? 1 : 0) +
-    (view.progress !== null ? 1 : 0)
+    (view.progress !== null ? 1 : 0) +
+    (view.roster ? 1 : 0)
   );
 }
 
@@ -252,13 +255,15 @@ export function sessionLayer(
     criteria.filter((c) => c.mark !== "same").length +
     outputs.filter((o) => o.mark !== "same" || o.act).length +
     (view.goal ? 1 : 0) +
-    (view.progress !== null ? 1 : 0);
+    (view.progress !== null ? 1 : 0) +
+    (view.roster ? 1 : 0);
   return {
     step,
     criteria,
     outputs,
     goal: view.goal,
     progress: view.progress,
+    roster: view.roster,
     changes,
   };
 }

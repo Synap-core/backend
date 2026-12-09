@@ -89,6 +89,7 @@ import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import { openLink } from "../../utils/deep-links.js";
 import { readBoundRenderer } from "../renderers/renderer-target-checks.js";
 import { RENDERER_TARGETS } from "../renderers/renderer-targets.js";
+import { NOT_AN_EMPTY_AUTO_BOARD } from "../../utils/view-visibility.js";
 import { readAttachedSurfaces, SURFACE_SOURCE_LIMIT } from "./attach.js";
 
 export interface SurfacesForObjectContext {
@@ -464,23 +465,6 @@ function documentRow(
     source,
   };
 }
-
-/**
- * Leaves out the EMPTY boards the desktop app made by itself on first open
- * (`views.resolveScopedSurface`, `metadata.scopedSurface`): no blocks, no
- * canvas document, never edited since it was made (founder, 8 Dec 2026, Q3:
- * project Synap carried 3 such bentos that agents read as its "home"). The
- * row stays, so the desktop app's resolver finds it and makes no twin; no
- * list shows it. A whiteboard (it has a canvas document) is always listed.
- */
-const NOT_AN_EMPTY_AUTO_BOARD = drizzleSql`NOT (
-  coalesce(${views.metadata}->>'scopedSurface', '') = 'true'
-  AND ${views.documentId} IS NULL
-  AND ${views.updatedAt} = ${views.createdAt}
-  AND CASE WHEN jsonb_typeof(${views.config}->'blocks') = 'array'
-    THEN jsonb_array_length(${views.config}->'blocks') = 0
-    ELSE true END
-)`;
 
 const VIEW_COLUMNS = {
   id: true,

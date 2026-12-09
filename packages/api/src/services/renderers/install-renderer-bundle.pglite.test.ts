@@ -839,7 +839,7 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([]);
   });
 
-  it("a block's action (act, frame contract 22) is stored from Synap and refused from any other source, nothing written", async () => {
+  it("a block's action (act, frame contract 23) is stored from Synap and refused from any other source, nothing written", async () => {
     const err = await installRendererBundle(layered([{ op: "act" }]), {
       userId: "user-1",
       source: "acme",

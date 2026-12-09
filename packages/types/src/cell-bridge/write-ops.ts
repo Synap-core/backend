@@ -50,7 +50,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
     targetEntityId: "uuid!",
     type: "slug64!",
   },
-  // ONE action a block offers the person in place (frame contract 22,
+  // ONE action a block offers the person in place (frame contract 23,
   // `@synap-core/types/actions`). `action` names a row of the closed table
   // `BLOCK_ACTIONS`, which names the ONE door the host sends it to;
   // `subjectId` is the object it acts on; `input` is checked against that

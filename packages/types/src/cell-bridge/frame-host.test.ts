@@ -617,7 +617,7 @@ describe("writes", () => {
   });
 });
 
-describe("a block's action: act, as the person (frame contract 22)", () => {
+describe("a block's action: act, as the person (frame contract 23)", () => {
   const act = (id = "a1") => ({
     type: "synap:mutate",
     id,

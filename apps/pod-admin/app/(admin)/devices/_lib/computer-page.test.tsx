@@ -318,6 +318,21 @@ describe("/devices/[id] — the Installs from the pod card", () => {
     expect(page).not.toContain("Install from the pod here");
   });
 
+  // Rules out (X5 review): the switch reading "on" with no word while its
+  // key cannot take installs, every install on it waiting silently.
+  it("on, but the key lacks the permission: says so, with Repair", () => {
+    const page = render({ hostsServices: true, hostRunnerKey: false });
+    expect(page).toContain(
+      "The switch is on, but Build box's key does not have the permission to install yet"
+    );
+    expect(page).toContain("Repair");
+    expect(page).toContain("Stop installing from the pod");
+    expect(h.mutations).toContain("machines.setHostsServices");
+    const ok = render({ hostsServices: true, hostRunnerKey: true });
+    expect(ok).not.toContain("does not have the permission to install");
+    expect(ok).not.toContain("Repair");
+  });
+
   it("a revoked computer offers no switch", () => {
     const page = render({
       hostsServices: true,

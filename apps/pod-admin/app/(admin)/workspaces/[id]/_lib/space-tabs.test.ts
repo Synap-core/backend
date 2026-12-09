@@ -47,10 +47,10 @@ describe("the space page's tabs", () => {
       page.indexOf('key: "home"'),
       page.indexOf('key: "overview"')
     );
-    // The Home is mounted on the page's scope, with the picker as its door
-    // (an undrawable Home's "Choose another Home"; lane H3).
-    expect(home).toMatch(
-      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
+    // The Home is mounted on the page's scope, with its picker control
+    // (the invitation's and an undrawable Home's door; lane H3).
+    expect(home).toContain(
+      "<ScopeHome scope={homeScope} control={homeControl} />"
     );
     // The map the Map tab drew before #1755, the same cell, under the Home,
     // focused by the link's ?layer=.
