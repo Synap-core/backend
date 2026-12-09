@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 165 event types its doors emit or log. 85 reach reactions and automations, so a trigger can name them; the others are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 166 event types its doors emit or log. 85 reach reactions and automations, so a trigger can name them; the others are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -251,14 +251,15 @@ The pod's fact catalog: the 165 event types its doors emit or log. 85 reach reac
 
 ### Agents
 
-| Event type                     | Name               | Description                                    | Subject                   | Reach | Waitable | Filter keys |
-| ------------------------------ | ------------------ | ---------------------------------------------- | ------------------------- | ----- | -------- | ----------- |
-| `agentRun.create.completed`    | Agent run recorded | An agent run's cost and outcome were recorded. | `agentRun`: the agent run | log   | no       |             |
-| `agent_duty.create.completed`  | Agent duty created | An agent was given a duty.                     | `agent_duty`: the duty    | log   | no       |             |
-| `agent_user.create.completed`  | Agent created      | An agent was created.                          | `agent_user`: the agent   | log   | no       |             |
-| `agent_user.approve.completed` | Agent approved     | A person approved an agent.                    | `agent_user`: the agent   | log   | no       |             |
-| `agent_user.update.completed`  | Agent updated      | An agent's settings changed.                   | `agent_user`: the agent   | log   | no       |             |
-| `agent_user.delete.completed`  | Agent deleted      | An agent was deleted.                          | `agent_user`: the agent   | log   | no       |             |
+| Event type                     | Name               | Description                                                                                          | Subject                   | Reach | Waitable | Filter keys |
+| ------------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------- | ----- | -------- | ----------- |
+| `agentRun.create.completed`    | Agent run recorded | An agent run's cost and outcome were recorded.                                                       | `agentRun`: the agent run | log   | no       |             |
+| `user.create.completed`        | Agent add queued   | Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued). | `user`: the agent's user  | log   | no       |             |
+| `agent_duty.create.completed`  | Agent duty created | An agent was given a duty.                                                                           | `agent_duty`: the duty    | log   | no       |             |
+| `agent_user.create.completed`  | Agent created      | An agent was created.                                                                                | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.approve.completed` | Agent approved     | A person approved an agent.                                                                          | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.update.completed`  | Agent updated      | An agent's settings changed.                                                                         | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.delete.completed`  | Agent deleted      | An agent was deleted.                                                                                | `agent_user`: the agent   | log   | no       |             |
 
 ### Members
 

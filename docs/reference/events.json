@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 165,
+  "eventCount": 166,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2715,6 +2715,24 @@
       "domain": "Agents",
       "description": "An agent run's cost and outcome were recorded.",
       "subject": { "type": "agentRun", "id": "the agent run" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "waitable": false,
+      "filterKeys": [],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "AGENT_ADD_QUEUED",
+      "type": "user.create.completed",
+      "label": "Agent add queued",
+      "domain": "Agents",
+      "description": "Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued).",
+      "subject": { "type": "user", "id": "the agent's user" },
       "source": "pod",
       "class": "fact",
       "reach": "log",
