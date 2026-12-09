@@ -90,12 +90,12 @@ describe("POST /webhooks/n8n/inbox", () => {
       source: "n8n",
       userId: "user-1",
       workspaceId: WS,
-      deliveryId: "gmail:me@example.com:m1",
+      deliveryId: `gmail:me@example.com:${WS}:m1`,
       event: "inbox_item",
     });
     expect(h.dispatched).toEqual([
-      "row-gmail:me@example.com:m1",
-      "row-gmail:me@example.com:m2",
+      `row-gmail:me@example.com:${WS}:m1`,
+      `row-gmail:me@example.com:${WS}:m2`,
     ]);
   });
 
@@ -105,6 +105,17 @@ describe("POST /webhooks/n8n/inbox", () => {
     expect(again.status).toBe(200);
     expect(await again.json()).toMatchObject({ stored: 0, deduped: 1 });
     expect(h.dispatched).toHaveLength(1);
+  });
+
+  it("fires the same item posted to two spaces in both", async () => {
+    const WS2 = "44444444-4444-4444-8444-444444444444";
+    const a = await post([item("m1")], WS);
+    const b = await post([item("m1")], WS2);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(await b.json()).toMatchObject({ stored: 1, deduped: 0 });
+    expect(h.stored.map((r) => r.workspaceId)).toEqual([WS, WS2]);
+    expect(h.dispatched).toHaveLength(2);
   });
 
   it("answers 400 for an invalid item, after storing the valid ones", async () => {

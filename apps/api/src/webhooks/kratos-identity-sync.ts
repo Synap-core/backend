@@ -6,15 +6,15 @@
  *
  * A failure answers 500 (decision E7 of the durable-events plan 0cd0e3bc,
  * founder-validated in 04c6d6df: never answer 2xx from a catch). This route
- * used to answer 200 from its catch so that "authentication succeeds even if
- * the webhook fails", which told Kratos the sync had landed and left the
- * pod's copy of the identity stale with nothing to retry it. The sign-in and
+ * used to answer 200 from its catch, which told the caller the sync had
+ * landed when it had not. The 500 is honest to any caller that reads it, but
+ * Kratos does NOT retry a failed webhook on 5xx by itself, and no Kratos hook
+ * calls this route today (it is not wired in `generate_kratos_config`), so
+ * today a 500 only reports; it does not cause a retry. The sign-in and
  * settings gates that may block a person are separate routes
  * (`kratos-registration-gate.ts`, `kratos-cloud-trust.ts`); this one only
- * copies data, so a 5xx costs a retry, never a sign-in. The sync is an
- * upsert: a redelivery writes the same row again.
- *
- * Not wired in `generate_kratos_config` (`synap`) today: no hook calls it.
+ * copies data. The sync is an upsert: a redelivery writes the same row again,
+ * so answering 500 for a fan-out that could not be queued is safe too.
  */
 import { timingSafeEqual } from "crypto";
 import { Hono } from "hono";
@@ -27,8 +27,11 @@ export interface KratosIdentitySyncDeps {
   secret: () => string | undefined;
   /** Copy the Kratos identity into the pod's users row. Throws on failure. */
   syncUser: (identityId: string) => Promise<void>;
-  /** Fan the change out (fire-and-forget by contract). */
-  emitUpdated: (identityId: string) => Promise<void>;
+  /**
+   * Fan the change out (`user.updated`). Never throws; reports what it could
+   * not do (`queueDown`: nothing was attempted).
+   */
+  emitUpdated: (identityId: string) => Promise<{ queueDown: boolean }>;
 }
 
 function safeCompare(a: string, b: string): boolean {
@@ -91,11 +94,16 @@ export function createKratosIdentitySyncRouter(
       return c.json({ error: "Identity not synced" }, 500);
     }
 
-    await deps
-      .emitUpdated(identityId)
-      .catch((err) =>
-        logger.warn({ err, identityId }, "emitSideEffects failed (non-fatal)")
+    // The sync is an upsert, so a 500 here is safe to repeat: the row is
+    // written again and the fan-out gets another attempt.
+    const fanOut = await deps.emitUpdated(identityId);
+    if (fanOut.queueDown) {
+      logger.error(
+        { identityId },
+        "identity.updated synced but its fan-out has no queue — answered 500"
       );
+      return c.json({ error: "Identity change not fanned out" }, 500);
+    }
 
     logger.info(
       { identityId },

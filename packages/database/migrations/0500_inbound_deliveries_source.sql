@@ -15,7 +15,9 @@
 --   source           the door, when there is no source: 'n8n'
 --
 -- A door's delivery id is unique per (door, person): n8n's
--- `provider:account:externalId`, so a resent item is stored once.
+-- `provider:account:workspaceId:externalId` (the space is part of the id, so
+-- the same item posted to two spaces is two deliveries), so a resent item is
+-- stored once.
 --
 -- Fresh installs get all of this from 0000_baseline_schema.sql.
 

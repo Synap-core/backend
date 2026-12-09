@@ -120,7 +120,7 @@ n8nWebhookRouter.post("/inbox", webhookAuth, async (c) => {
         source: N8N_INBOX_SOURCE,
         userId,
         workspaceId,
-        deliveryId: n8nDeliveryId(validated),
+        deliveryId: n8nDeliveryId(validated, workspaceId),
         event: "inbox_item",
         payload: validated,
       });
@@ -158,15 +158,16 @@ n8nWebhookRouter.post("/inbox", webhookAuth, async (c) => {
 });
 
 /**
- * The sender's id for one item: unique per person through this door, so an
- * item n8n sends again is stored (and fired) once.
+ * The sender's id for one item: unique per person AND space through this
+ * door. An item n8n sends again to the same space is stored (and fired) once;
+ * the same item posted to two spaces is two deliveries and fires in both, as
+ * it did before the store.
  */
-export function n8nDeliveryId(item: {
-  provider: string;
-  account: string;
-  externalId: string;
-}): string {
-  return `${item.provider}:${item.account}:${item.externalId}`;
+export function n8nDeliveryId(
+  item: { provider: string; account: string; externalId: string },
+  workspaceId: string
+): string {
+  return `${item.provider}:${item.account}:${workspaceId}:${item.externalId}`;
 }
 
 /**

@@ -7,7 +7,7 @@ import { createKratosIdentitySyncRouter } from "./kratos-identity-sync.js";
 
 const SECRET = "test-webhook-secret";
 
-function world(opts: { syncFails?: boolean; emitFails?: boolean } = {}) {
+function world(opts: { syncFails?: boolean; queueDown?: boolean } = {}) {
   const synced: string[] = [];
   const emitted: string[] = [];
   const router = createKratosIdentitySyncRouter({
@@ -17,8 +17,9 @@ function world(opts: { syncFails?: boolean; emitFails?: boolean } = {}) {
       synced.push(id);
     },
     emitUpdated: async (id) => {
-      if (opts.emitFails) throw new Error("queue down");
+      if (opts.queueDown) return { queueDown: true };
       emitted.push(id);
+      return { queueDown: false };
     },
   });
   const post = (body: unknown, secret: string | null = SECRET) =>
@@ -51,11 +52,12 @@ describe("Kratos identity.updated sync", () => {
     expect(w.emitted).toEqual(["kratos-1"]);
   });
 
-  it("keeps the 200 when only the fan-out fails (the sync landed)", async () => {
-    const w = world({ emitFails: true });
+  it("answers 500 when the sync landed but the fan-out has no queue (the upsert is safe to repeat)", async () => {
+    const w = world({ queueDown: true });
     const res = await w.post(updated);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(500);
     expect(w.synced).toEqual(["kratos-1"]);
+    expect(w.emitted).toEqual([]);
   });
 
   it("refuses a wrong secret with 401 and syncs nothing", async () => {

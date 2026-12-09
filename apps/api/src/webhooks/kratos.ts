@@ -22,7 +22,7 @@ import {
   syncUserFromKratos,
 } from "@synap/api";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
+import { fanOutSideEffects } from "@synap/events";
 import { eq, getDb, TrustedIssuerService } from "@synap/database";
 import { users } from "@synap/database/schema";
 import {
@@ -64,7 +64,7 @@ kratosWebhookRouter.route(
       await syncUserFromKratos(identityId);
     },
     emitUpdated: (identityId) =>
-      emitSideEffects({
+      fanOutSideEffects({
         subjectType: "user",
         action: "updated",
         subjectId: identityId,
