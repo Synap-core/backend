@@ -1206,6 +1206,22 @@ export async function replaceSlot(input: {
           )
           .returning({ id: links.id });
         moved = moveRows.length > 0;
+        // The look named again: its label follows (a website Home set again
+        // with a new title keeps its one edge and shows the new title).
+        const label = input.label?.trim();
+        if (label) {
+          await tx
+            .update(links)
+            .set({
+              metadata: drizzleSql`${links.metadata} || jsonb_build_object('label', ${label}::text)`,
+            })
+            .where(
+              and(
+                eq(links.id, written.linkId),
+                drizzleSql`coalesce(${links.metadata}->>'label', '') <> ${label}`
+              )
+            );
+        }
       }
     }
     const previous = (
