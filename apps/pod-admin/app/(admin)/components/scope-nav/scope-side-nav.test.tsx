@@ -239,4 +239,46 @@ describe("the scope's sidebar, by state", () => {
     expect(html).not.toContain(">Room 8<");
     expect(html).toContain(">Show 3 more<");
   });
+
+  it("a project's Goals heading is the door to its goals map; its Spaces heading, and a space's Chats, stay words", () => {
+    const PR = "d4b84ad8-6fbe-4c09-9cee-5715be1637d9";
+    const project = { kind: "project", id: PR } as const;
+    at.path = `/projects/${PR}`;
+    at.search = "";
+    const html = renderToStaticMarkup(
+      <ConsoleRoleProvider role="admin">
+        <ScopeNavView
+          scope={project}
+          state={{
+            status: "ready",
+            name: "Launch",
+            nav: spaceNav({
+              scope: project,
+              goals: [{ id: "g1", name: "First three clients" }],
+              spaces: [{ id: WS, name: "Sales" }],
+            }),
+            retry,
+          }}
+          size="column"
+        />
+      </ConsoleRoleProvider>
+    );
+    expect(html).toMatch(
+      new RegExp(
+        `<a [^>]*href="/projects/${PR}/goals"[^>]*>${en["scope.group.goals"]}</a>`
+      )
+    );
+    // Each goal still opens its own page.
+    expect(html).toContain('href="/open/track/g1"');
+    expect(html).toMatch(
+      new RegExp(`<p class="[^"]*">${en["scope.group.spaces"]}</p>`)
+    );
+    at.path = `/workspaces/${WS}`;
+    const space = draw(
+      ready({ scope, chats: [{ id: "c1", title: "Sales team" }] })
+    );
+    expect(space).toMatch(
+      new RegExp(`<p class="[^"]*">${en["scope.group.chats"]}</p>`)
+    );
+  });
 });
