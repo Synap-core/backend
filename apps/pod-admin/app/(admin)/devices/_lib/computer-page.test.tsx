@@ -117,7 +117,8 @@ describe("/devices/[id] — whose computer it is", () => {
 });
 
 // Rules out (backend#909 review): a command written as literal backticks in a
-// sentence, `waker install` handed to a computer it throws on (macOS only),
+// sentence, `waker install` handed to a computer it throws on (a Windows one),
+// `npx` handed to a computer that refuses to install a service from it,
 // and "installed but not running" read as "never ran".
 describe("/devices/[id] — the Wakes agents card", () => {
   const render = (over: Record<string, unknown>) => {
@@ -127,19 +128,30 @@ describe("/devices/[id] — the Wakes agents card", () => {
   };
 
   it("no waker ever ran: the command that starts one, per OS, never in backticks", () => {
+    const install =
+      ">npm install -g @synap-core/cli &amp;&amp; synap waker install</code>";
     const linux = render({ wakesAgents: true, waker: null });
     expect(linux.page).toContain("Start its waker on Build box:");
-    expect(linux.html).toContain(">npx @synap-core/cli waker</code>");
+    expect(linux.html).toContain(install);
     expect(linux.page).toContain(
-      "On Linux, keep it running (a service manager can start it at boot)."
+      "To keep it running on a server, run once: sudo loginctl enable-linger $USER"
     );
-    expect(linux.page).not.toContain("waker install");
+    expect(linux.html).not.toContain("npx @synap-core/cli");
     expect(linux.page).not.toContain("`");
 
     const mac = render({ platform: "darwin", wakesAgents: false, waker: null });
-    expect(mac.html).toContain(">npx @synap-core/cli waker install</code>");
+    expect(mac.html).toContain(install);
+    expect(mac.html).not.toContain("npx @synap-core/cli");
     expect(mac.page).not.toContain("keep it running");
+    expect(mac.page).not.toContain("loginctl");
     expect(mac.page).not.toContain("`");
+
+    const win = render({ platform: "win32", wakesAgents: true, waker: null });
+    expect(win.html).toContain(">npx @synap-core/cli waker</code>");
+    expect(win.page).toContain(
+      "The waker installs as a service on macOS and Linux only. On Windows, keep it running"
+    );
+    expect(win.page).not.toContain("waker install");
   });
 
   it("a waker that ran but is not running now: says so and hands over status", () => {
@@ -148,7 +160,7 @@ describe("/devices/[id] — the Wakes agents card", () => {
       waker: { online: false, wakesAgents: true },
     });
     expect(page).toContain("Build box's waker isn't running right now.");
-    expect(html).toContain(">npx @synap-core/cli waker status</code>");
+    expect(html).toContain(">synap waker status</code>");
     expect(page).not.toContain("Start its waker");
   });
 
