@@ -143,6 +143,7 @@ import {
 const OWNER = randomUUID();
 const WS = randomUUID();
 const WS_B = randomUUID(); // a second space of the same person
+const FOREIGN = randomUUID(); // a space the owner is NOT a member of
 const POST = randomUUID(); // the object the media is for
 const FILE_PROFILE = randomUUID();
 
@@ -187,6 +188,10 @@ beforeAll(async () => {
       [randomUUID(), ws, OWNER]
     );
   }
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Not mine',$2,'{}'::jsonb)`,
+    [FOREIGN, randomUUID()]
+  );
   // The production shape: `file` is a POD-scope kind (ensure-system-profiles
   // POD_WIDE_SLUGS), so a held file has no `workspace_id` and names the
   // space it came from as its HOME (0355).
@@ -885,6 +890,147 @@ describe("holdExternalMedia on PGlite", () => {
         reason: "no_workspace",
       });
       expect(requests).toEqual([]);
+    });
+
+    it("a space the actor cannot write to is refused as a home: denied, nothing fetched or stored", async () => {
+      const url = "https://v3.fal.media/files/foreign-home.png";
+      web[url] = serve(Buffer.from(png(65, 30)));
+      const before = await count("documents");
+      const report = await holdExternalMedia(
+        capabilityCall([url], {
+          home: { kind: "space", workspaceId: FOREIGN },
+        }),
+        deps()
+      );
+      expect(report.items[0]).toMatchObject({
+        status: "failed",
+        reason: "denied",
+      });
+      expect(requests).toEqual([]);
+      expect(await count("documents")).toBe(before);
+    });
+
+    it("owner-only + a channel: the file is held, the channel link is refused (never a row), nothing is linked", async () => {
+      const url = "https://v3.fal.media/files/owner-only-channel.png";
+      web[url] = serve(Buffer.from(png(66, 30)));
+      const linked: unknown[] = [];
+      const report = await holdExternalMedia(
+        capabilityCall([url], {
+          home: { kind: "owner-only" },
+          links: { channel: { channelId: randomUUID(), messageId: "m-1" } },
+        }),
+        { ...deps(), linkChannel: async (row) => void linked.push(row) }
+      );
+      const item = report.items[0]!;
+      expect(item.status).toBe("held");
+      expect(item.links).toEqual([
+        expect.objectContaining({ relation: "channel", state: "failed" }),
+      ]);
+      expect(linked).toEqual([]);
+    });
+
+    it("a space home still links the channel (the refusal is owner-only's alone)", async () => {
+      const url = "https://v3.fal.media/files/space-channel.png";
+      web[url] = serve(Buffer.from(png(67, 30)));
+      const linked: Array<{ workspaceId: string | null }> = [];
+      const report = await holdExternalMedia(
+        capabilityCall([url], {
+          home: { kind: "space", workspaceId: WS_B },
+          links: { channel: { channelId: randomUUID(), messageId: "m-2" } },
+        }),
+        { ...deps(), linkChannel: async (row) => void linked.push(row) }
+      );
+      expect(report.items[0]!.links).toEqual([
+        expect.objectContaining({ relation: "channel", state: "linked" }),
+      ]);
+      expect(linked).toEqual([expect.objectContaining({ workspaceId: WS_B })]);
+    });
+
+    it("owner-only under a strict policy: proposed, the default space never asked, the channel link not pending", async () => {
+      mode = "proposed";
+      const url = "https://v3.fal.media/files/owner-only-proposed.png";
+      web[url] = serve(Buffer.from(png(68, 30)));
+      let defaultAsked = 0;
+      const report = await holdExternalMedia(
+        capabilityCall([url], {
+          actor: { userId: OWNER },
+          home: { kind: "owner-only" },
+          links: {
+            entities: [{ entityId: POST, relation: "media_for" }],
+            channel: { channelId: randomUUID(), messageId: "m-3" },
+          },
+        }),
+        {
+          ...deps(),
+          defaultWorkspace: async () => {
+            defaultAsked++;
+            return WS;
+          },
+        }
+      );
+      const item = report.items[0]!;
+      expect(item.status).toBe("proposed");
+      expect(item.links).toEqual([
+        expect.objectContaining({ relation: "media_for", state: "pending" }),
+        expect.objectContaining({ relation: "channel", state: "failed" }),
+      ]);
+      expect(defaultAsked).toBe(0);
+    });
+
+    it("owner-only: a streamed video is stored with no space (pod key, no reuse lookup)", async () => {
+      const url = "https://v3.fal.media/files/owner-only-clip.mp4";
+      web[url] = serve(Buffer.from(mp4Head("isom")), "video/mp4");
+      const adopted: Array<{ workspaceId: string | null }> = [];
+      let held = 0;
+      const base = deps();
+      const report = await holdExternalMedia(
+        {
+          ...capabilityCall([], { links: {} }),
+          actor: { userId: OWNER },
+          home: { kind: "owner-only" },
+          sources: [{ url, kind: "video" }],
+          policy: { kinds: ["video"], role: "generated" },
+        },
+        {
+          ...base,
+          store: {
+            ...base.store,
+            findHeldFile: async () => {
+              held++;
+              return null;
+            },
+            adoptStoredObject: async (a) => {
+              adopted.push(a);
+              const id = randomUUID();
+              await q(
+                `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
+                 values ($1,$2,$3,$4,'file','',$5,$6,$7,$8::jsonb)`,
+                [
+                  id,
+                  a.userId,
+                  a.workspaceId,
+                  a.filename,
+                  a.storageKey,
+                  a.size,
+                  a.mimeType,
+                  JSON.stringify(a.metadata ?? {}),
+                ]
+              );
+              return {
+                documentId: id,
+                storageKey: a.storageKey,
+                storageUrl: "",
+                size: a.size,
+                document: { id, storageKey: a.storageKey },
+              } as never;
+            },
+          },
+        }
+      );
+      expect(report.items[0]!.status).toBe("held");
+      expect(adopted).toEqual([expect.objectContaining({ workspaceId: null })]);
+      expect(uploaded[0]).toMatch(/^files\/pod\//);
+      expect(held).toBe(0);
     });
   });
 });

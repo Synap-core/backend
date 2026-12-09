@@ -39,11 +39,13 @@
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  getWorkspaceMembership,
   channelContextItems,
   ChannelContextObjectType,
   ChannelContextRelationshipType,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import {
   CONNECTOR_BUFFERED_MAX_BYTES,
   MEDIA_KINDS,
@@ -255,6 +257,8 @@ export interface HoldExternalMediaDeps extends AcquireDeps {
     workspaceId: string | null;
   }) => Promise<void>;
   defaultWorkspace?: (userId: string) => Promise<string | null>;
+  /** May this person write in the space? (asked for an explicit `home` only) */
+  canWriteSpace?: (userId: string, workspaceId: string) => Promise<boolean>;
   rateLimit?: (key: string) => void;
 }
 
@@ -403,6 +407,16 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
           })
           .onConflictDoNothing();
       }),
+    canWriteSpace:
+      deps.canWriteSpace ??
+      (async (userId: string, workspaceId: string) => {
+        const member = await getWorkspaceMembership(
+          deps.database ?? db,
+          workspaceId,
+          userId
+        );
+        return !!member && isSpaceWriteRole(member.role);
+      }),
     defaultWorkspace:
       deps.defaultWorkspace ??
       ((userId: string) =>
@@ -489,12 +503,20 @@ export async function holdExternalMedia(
 
   // The home: named by the caller (owner-only = no space, never defaulted),
   // else the actor's space, else the person's default space.
+  const ownerOnlyFile = input.home?.kind === "owner-only" && as.kind === "file";
   let workspaceId: string | null;
   try {
     if (input.home?.kind === "owner-only") {
       workspaceId = null;
     } else if (input.home?.kind === "space") {
       workspaceId = input.home.workspaceId;
+      // The door stamps the document in this space: an explicit home is
+      // checked once against the person (an absent home is the caller's own
+      // space and stays the caller's check, as before).
+      if (!(await d.canWriteSpace(input.actor.userId, workspaceId))) {
+        failRest(0, "denied");
+        return finish(input, items);
+      }
     } else {
       workspaceId =
         input.actor.workspaceId ??
@@ -510,10 +532,7 @@ export async function holdExternalMedia(
   }
   // No space is a refusal unless the caller asked for owner-only; a source
   // blob always needs a space.
-  if (
-    !workspaceId &&
-    (input.home?.kind !== "owner-only" || as.kind !== "file")
-  ) {
+  if (!workspaceId && !ownerOnlyFile) {
     failRest(0, "no_workspace");
     return finish(input, items);
   }
@@ -634,7 +653,10 @@ export async function holdExternalMedia(
     if (acquired.outcome === "staged") {
       const target = as.kind === "source-of" ? as.entityId : "";
       let attached: StoreEntitySourceBlobResult;
-      if (actor.workspaceId === null) return failed("no_workspace");
+      // Invariant: only a `source-of` call stages, and it has a space.
+      if (actor.workspaceId === null) {
+        throw new Error("a staged source blob always has a space");
+      }
       try {
         attached = await d.attachSource({
           userId: actor.userId,
@@ -723,11 +745,13 @@ export async function holdExternalMedia(
           })),
           ...(input.links?.channel
             ? [
-                {
-                  target: input.links.channel.channelId,
-                  relation: "channel",
-                  state: "pending" as const,
-                },
+                ownerOnlyFile
+                  ? ownerOnlyChannelRefusal(input.links.channel.channelId)
+                  : {
+                      target: input.links.channel.channelId,
+                      relation: "channel",
+                      state: "pending" as const,
+                    },
               ]
             : []),
         ];
@@ -792,7 +816,11 @@ export async function holdExternalMedia(
         });
       }
     }
-    if (input.links?.channel) {
+    if (input.links?.channel && ownerOnlyFile) {
+      // A channel's members must never hold a reference to a file only its
+      // owner may read: the file stays held, the link is refused.
+      links.push(ownerOnlyChannelRefusal(input.links.channel.channelId));
+    } else if (input.links?.channel) {
       const { channelId, messageId } = input.links.channel;
       try {
         await d.linkChannel({
@@ -827,6 +855,17 @@ export async function holdExternalMedia(
     });
     return { ...base, ...facts, status, fileEntityId, documentId, links };
   }
+}
+
+/** The refusal of a channel link for an owner-only file (the file is kept). */
+function ownerOnlyChannelRefusal(channelId: string): HeldMediaLink {
+  return {
+    target: channelId,
+    relation: "channel",
+    state: "failed",
+    error:
+      "an owner-only file is not linked to a channel: its members could not read it",
+  };
 }
 
 /** One structured line per item (host only), then the report. */
