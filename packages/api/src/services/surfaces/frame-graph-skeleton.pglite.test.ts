@@ -337,10 +337,11 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
   });
 
   it("through a key with a grant and no binding (even a full-access one), her own floor", async () => {
+    // A full-access key: every permission, any space (no workspace list).
     const grant: KeyGrant = {
-      scopes: [{ permissions: ["*"], workspaceIds: ["*"] }],
-      clientId: "app_test",
-    } as unknown as KeyGrant;
+      scopes: [{ permissions: ["*"], workspaceIds: null }],
+      clientId: null,
+    };
     const read = (await runWithGrant(grant, () =>
       runFrameReadOp(as(CAROL), "graph.skeleton", {}, null)
     )) as GraphSkeletonAnswer;
