@@ -78,12 +78,22 @@ export function runnerStateRank(state: string | null | undefined): number {
 
 /**
  * How a worker's run ENDED, as its last call says (`X-Synap-Run-Verdict`,
- * recorded on its `session_runners` row, 0497): `done` (it finished its
- * work), `blocked` (it stopped on something only a person can clear),
- * `failed` (it broke, or ended without a verdict and a bad exit).
+ * recorded on its `session_runners` row, 0497), each with what it means.
  */
-export const RUN_VERDICTS = ["done", "blocked", "failed"] as const;
-export type RunVerdict = (typeof RUN_VERDICTS)[number];
+const RUN_VERDICT_ENDS = {
+  done: "it finished its work",
+  blocked: "it stopped on something only a person can clear",
+  failed: "it broke, or ended badly without a verdict",
+} as const;
+export type RunVerdict = keyof typeof RUN_VERDICT_ENDS;
+/**
+ * Every verdict. Not a session or run STATUS set (the status-lists tripwire's
+ * concern): it is what a worker's run says of itself as it ends, whatever
+ * becomes of its session.
+ */
+export const RUN_VERDICTS = Object.keys(
+  RUN_VERDICT_ENDS
+) as ReadonlyArray<RunVerdict>;
 
 /**
  * Which program launched a run's process, from the program half of its

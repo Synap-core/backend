@@ -26,6 +26,8 @@
  * roster is read only for the person whose sessions are asked about, and the
  * sessions only for the agents that could be waiting. A failed read THROWS:
  * "nobody waits" and "could not tell" are different answers.
+ *
+ * SESSION-KIND-LENS-EXEMPT: returns needs-you `session-permission` signal inputs and holder facts (id, title, goal, since, agent), never a session row; lens `all` + kind `all` on purpose, as `permission-sessions.ts`.
  */
 
 import {
