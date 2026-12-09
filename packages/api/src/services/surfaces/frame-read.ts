@@ -145,6 +145,7 @@ import {
   BOARD_FRAME_READS,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
+  CELL_BRIDGE_PROJECT_MERGED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
   isCellBridgeReadOp,
@@ -164,7 +165,11 @@ import {
   listProjectSpaceIds,
 } from "../../utils/project-workspace.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import { runAcrossProjectSpaces, runFrameReadOp } from "./frame-read-ops.js";
+import {
+  runAcrossProjectSpaces,
+  runFrameReadOp,
+  runMergedAcrossProjectSpaces,
+} from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
 import { TRPCError } from "@trpc/server";
 import {
@@ -920,7 +925,11 @@ export async function frameRead(
     }
     // A project lens: the space ops read across the project's spaces the
     // caller reads. A project the caller cannot see reads nothing.
-    if (input.projectId && CELL_BRIDGE_PROJECT_SPACE_OPS.has(op)) {
+    if (
+      input.projectId &&
+      (CELL_BRIDGE_PROJECT_SPACE_OPS.has(op) ||
+        CELL_BRIDGE_PROJECT_MERGED_OPS.has(op))
+    ) {
       projectSpaces = await callerProjectSpaces(principal, input.projectId);
       if (!projectSpaces) {
         throw new FrameReadError(
@@ -1039,6 +1048,16 @@ export async function frameRead(
       reviewNoun && !declared
         ? `This ${reviewNoun} declares no reads, so in review it reads nothing ("${op}" refused).`
         : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
+    );
+  }
+  if (
+    projectSpaces &&
+    input.projectId &&
+    (op === "data.kinds" || op === "engine.map")
+  ) {
+    // A project's map: one map of its spaces (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+    return runMergedAcrossProjectSpaces(op, projectSpaces.ids, (ws) =>
+      runFrameReadOp(ctx, op, params, ws)
     );
   }
   if (projectSpaces && input.projectId) {

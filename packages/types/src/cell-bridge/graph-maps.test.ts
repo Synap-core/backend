@@ -27,6 +27,8 @@ import {
   hostShowsMapSelection,
   kindsMapAnswer,
   mapSelectionMeta,
+  mergeDataKinds,
+  mergeEngineMaps,
   parseMapSelection,
 } from "./graph-maps.js";
 import {
@@ -662,5 +664,109 @@ describe("a map's selected node", () => {
     expect(hostShowsMapSelection({ selection: "frame" })).toBe(false);
     expect(hostShowsMapSelection({})).toBe(false);
     expect(hostShowsMapSelection(undefined)).toBe(false);
+  });
+});
+
+/**
+ * A project's map (decision 573c6a88): its spaces' answers as one. Rows rule
+ * out a pod-wide part counted once per space, a kind's things or a link's
+ * count taken from one space only, and a cut space hidden in the merge.
+ */
+describe("a map across a project's spaces", () => {
+  it("data: sums each kind and each link by id, and the totals", () => {
+    const a = {
+      kinds: [
+        { kind: "lead", count: 3 },
+        { kind: "note", count: 1 },
+      ],
+      links: [
+        {
+          id: "r:lead:note:mentions",
+          source: "lead",
+          target: "note",
+          relation: "mentions",
+          via: "relation" as const,
+          count: 2,
+        },
+      ],
+      total: 4,
+      cut: false,
+    };
+    const b = {
+      kinds: [{ kind: "lead", count: 5 }],
+      links: [
+        {
+          id: "r:lead:note:mentions",
+          source: "lead",
+          target: "note",
+          relation: "mentions",
+          via: "relation" as const,
+          count: 1,
+        },
+      ],
+      total: 5,
+      cut: true,
+    };
+    expect(mergeDataKinds([a, b])).toEqual({
+      kinds: [
+        { kind: "lead", count: 8 },
+        { kind: "note", count: 1 },
+      ],
+      links: [{ ...a.links[0], count: 3 }],
+      total: 9,
+      cut: true,
+    });
+    expect(mergeDataKinds([])).toEqual({
+      kinds: [],
+      links: [],
+      total: 0,
+      cut: false,
+    });
+  });
+
+  it("engine: keeps a pod-wide part and an edge once", () => {
+    const pb = {
+      id: "pb",
+      type: "playbook" as const,
+      name: "Qualify",
+      status: null,
+      subtype: null,
+      workspaceId: null,
+    };
+    const a1 = {
+      id: "a1",
+      type: "automation" as const,
+      name: "On lead",
+      status: null,
+      subtype: null,
+      workspaceId: "w1",
+    };
+    const a2 = {
+      id: "a2",
+      type: "automation" as const,
+      name: "On deal",
+      status: null,
+      subtype: null,
+      workspaceId: "w2",
+    };
+    const merged = mergeEngineMaps([
+      {
+        nodes: [pb, a1],
+        edges: [
+          { id: "runs:a1:pb", source: "a1", target: "pb", relation: "runs" },
+        ],
+        cut: false,
+      },
+      {
+        nodes: [pb, a2],
+        edges: [
+          { id: "runs:a2:pb", source: "a2", target: "pb", relation: "runs" },
+        ],
+        cut: false,
+      },
+    ]);
+    expect(merged.nodes.map((n) => n.id)).toEqual(["pb", "a1", "a2"]);
+    expect(merged.edges.map((e) => e.id)).toEqual(["runs:a1:pb", "runs:a2:pb"]);
+    expect(merged.cut).toBe(false);
   });
 });

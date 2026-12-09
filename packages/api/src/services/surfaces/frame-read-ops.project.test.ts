@@ -27,6 +27,7 @@ import {
   FRAME_BATCH_CONCURRENCY,
   runAcrossProjectSpaces,
   runFrameBatch,
+  runMergedAcrossProjectSpaces,
 } from "./frame-read-ops.js";
 
 const P = "project-1";
@@ -199,5 +200,61 @@ describe("runFrameBatch", () => {
     expect(most).toBe(FRAME_BATCH_CONCURRENCY);
     expect(answer.items.map((i) => i.key)).toEqual(keys);
     expect((await runFrameBatch([], async () => 1)).items).toEqual([]);
+  });
+});
+
+/**
+ * A project's map (decision 573c6a88): `data.kinds` and `engine.map` on a
+ * project are ONE map of its spaces. Rows rule out: the map of one space
+ * shown as the project's, a failed space hidden in a partial map, and
+ * spaces past the cap dropped without the map saying it was cut.
+ */
+describe("runMergedAcrossProjectSpaces", () => {
+  const kinds = (kind: string, count: number) => ({
+    kinds: [{ kind, count }],
+    links: [],
+    total: count,
+    cut: false,
+  });
+
+  it("merges every space's map into one of the same shape", async () => {
+    const merged = await runMergedAcrossProjectSpaces(
+      "data.kinds",
+      ["w1", "w2"],
+      async (ws) => (ws === "w1" ? kinds("lead", 2) : kinds("lead", 3))
+    );
+    expect(merged).toEqual({
+      kinds: [{ kind: "lead", count: 5 }],
+      links: [],
+      total: 5,
+      cut: false,
+    });
+  });
+
+  it("fails the read when a space fails: never a partial project drawn whole", async () => {
+    await expect(
+      runMergedAcrossProjectSpaces("engine.map", ["w1", "w2"], async (ws) => {
+        if (ws === "w2") throw new Error("the read timed out");
+        return { nodes: [], edges: [], cut: false };
+      })
+    ).rejects.toThrow("the read timed out");
+  });
+
+  it("past the cap, the spaces left out make the map cut", async () => {
+    const spaces = Array.from(
+      { length: CELL_BRIDGE_PROJECT_MAX_SPACES + 1 },
+      (_, i) => `w${i}`
+    );
+    const asked: string[] = [];
+    const merged = await runMergedAcrossProjectSpaces(
+      "data.kinds",
+      spaces,
+      async (ws) => {
+        asked.push(ws);
+        return kinds("note", 1);
+      }
+    );
+    expect(asked).toHaveLength(CELL_BRIDGE_PROJECT_MAX_SPACES);
+    expect(merged.cut).toBe(true);
   });
 });

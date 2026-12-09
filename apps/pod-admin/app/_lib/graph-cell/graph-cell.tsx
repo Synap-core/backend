@@ -40,6 +40,16 @@ const NO_FILTERS = { filters: {} };
 /** The map on its own page: the host shows the node the person selects. */
 const HOST_SELECTS = { filters: { ...MAP_HOST_SELECTS } };
 
+/**
+ * The scope a map on its own page reads in (decision 573c6a88): the pod,
+ * one space (its lens), or one project (its anchor: the frame reads with
+ * the project lens, one map of its spaces).
+ */
+export type GraphMapScope =
+  | { kind: "pod" }
+  | { kind: "workspace"; id: string }
+  | { kind: "project"; id: string };
+
 function MapAbsent({
   map,
   plan,
@@ -76,6 +86,7 @@ export function GraphMapView({
   onRetry,
   door,
   screen = false,
+  scope = { kind: "pod" },
 }: {
   map: GraphMapId;
   placement: BundleCellPlacement;
@@ -88,6 +99,8 @@ export function GraphMapView({
    * it), and the page shows the selected node beside it.
    */
   screen?: boolean;
+  /** Where it reads (a screen map only); default the pod. */
+  scope?: GraphMapScope;
 }) {
   const t = useT(GRAPH_CELL_CATALOGS);
   switch (placement.state) {
@@ -115,9 +128,20 @@ export function GraphMapView({
           data-testid={`${map}-frame`}
         >
           <CellByKey
+            // Another scope is another frame: its lens rides its start.
+            key={scope.kind === "pod" ? "pod" : `${scope.kind}:${scope.id}`}
             cellKey={placement.cellKey}
-            identity={screen ? HOST_SELECTS : NO_FILTERS}
-            workspaceId={null}
+            identity={
+              screen
+                ? scope.kind === "project"
+                  ? {
+                      ...HOST_SELECTS,
+                      anchor: { kind: "project", id: scope.id },
+                    }
+                  : HOST_SELECTS
+                : NO_FILTERS
+            }
+            workspaceId={scope.kind === "workspace" ? scope.id : null}
             title={t(`${map}.frame`)}
             fill
             fallback={<MapAbsent map={map} plan={false} door={door} />}

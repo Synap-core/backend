@@ -28,6 +28,10 @@ import {
   capabilitiesListAnswer,
   dataKindsAnswer,
   dataMapAnswer,
+  mergeDataKinds,
+  mergeEngineMaps,
+  type DataKindsAnswer,
+  type EngineMapAnswer,
   DATA_MAP_MAX_NODES,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
@@ -853,4 +857,29 @@ export async function runAcrossProjectSpaces(
     spaces: out,
     omitted: Math.max(0, spaces.length - read.length),
   };
+}
+
+/**
+ * A map op (`CELL_BRIDGE_PROJECT_MERGED_OPS`: `data.kinds`, `engine.map`)
+ * read on a project (decision 573c6a88: a project's Data and Engine): run
+ * in every space of the project the caller reads (at most
+ * `CELL_BRIDGE_PROJECT_MAX_SPACES`, together) and answered as ONE map of the
+ * op's own shape. A space whose read fails fails the read: a merged map
+ * cannot say which part is missing, so it never draws a partial project as
+ * the whole. A project with no space the caller reads is an empty map.
+ */
+export async function runMergedAcrossProjectSpaces(
+  op: "data.kinds" | "engine.map",
+  spaces: readonly string[],
+  run: (workspaceId: string) => Promise<unknown>
+): Promise<DataKindsAnswer | EngineMapAnswer> {
+  const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
+  const answers = await Promise.all(read.map((ws) => run(ws)));
+  const cutBySpaces = spaces.length > read.length;
+  if (op === "data.kinds") {
+    const merged = mergeDataKinds(answers as DataKindsAnswer[]);
+    return cutBySpaces ? { ...merged, cut: true } : merged;
+  }
+  const merged = mergeEngineMaps(answers as EngineMapAnswer[]);
+  return cutBySpaces ? { ...merged, cut: true } : merged;
 }
