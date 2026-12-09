@@ -65,7 +65,7 @@ import {
 import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { installOfficialAgentTemplates } from "./official.js";
-import { installAgentTemplate } from "./install.js";
+import { installAgentTemplate, isOfficialAgentTemplate } from "./install.js";
 import { loadInstalledAgentTemplates } from "./installed.js";
 import { checkConnectTemplate, linkAgentToTemplate } from "./link.js";
 import { resolveAgentTemplate } from "../agent-dispatch/agent-wake.js";
@@ -454,6 +454,47 @@ describe("0496 — install keeps every field a computer reads", () => {
       (row.metadata as { marketSource: { baseline: { tried: boolean } } })
         .marketSource.baseline.tried
     ).toBe(false);
+  });
+
+  it("a field a newer catalog adds is dropped, not refused: the template installs (forward compatibility)", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: { agent: { ...FULL.agent, sandbox: { network: false } } },
+      official: true,
+    });
+    expect(res.status).toBe("installed");
+    const baseline = (
+      (await stored()).metadata as {
+        marketSource: { baseline: Record<string, unknown> };
+      }
+    ).marketSource.baseline;
+    expect(baseline).not.toHaveProperty("sandbox");
+    expect(baseline.run).toEqual(FULL.agent.run);
+  });
+
+  it("only Synap's own catalog row is official: the official source AND the official vendor", () => {
+    const official = officialMarketSource().cacheKey;
+    expect(
+      isOfficialAgentTemplate({
+        source: official,
+        vendor: OFFICIAL_VENDOR_SLUG,
+      })
+    ).toBe(true);
+    // Listed by the official source, published by someone else (#1754).
+    expect(isOfficialAgentTemplate({ source: official, vendor: "acme" })).toBe(
+      false
+    );
+    expect(isOfficialAgentTemplate({ source: official, vendor: null })).toBe(
+      false
+    );
+    // Another source that claims Synap's vendor.
+    expect(
+      isOfficialAgentTemplate({ source: "acme", vendor: OFFICIAL_VENDOR_SLUG })
+    ).toBe(false);
+    expect(isOfficialAgentTemplate(null)).toBe(false);
   });
 
   it("a malformed new field is refused, naming it; nothing is written", async () => {

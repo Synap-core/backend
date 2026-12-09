@@ -56,8 +56,14 @@ export const MCP_KEY_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 export const AGENT_ACCEPTS = ["code", "work-folder", "playbook"] as const;
 /** What a run of its wake prints. */
 export const AGENT_RUN_OUTPUTS = ["stream-json", "text"] as const;
-/** How a run's verdict is read: its `WORKER-RESULT:` line, or its exit code. */
-export const AGENT_RUN_VERDICTS = ["worker-result-line", "exit-code"] as const;
+/**
+ * WHERE a run's verdict is read from: its `WORKER-RESULT:` line, or its exit
+ * code. Not the verdict itself (`RUN_VERDICTS`, done | blocked | failed).
+ */
+export const AGENT_RUN_VERDICT_SOURCES = [
+  "worker-result-line",
+  "exit-code",
+] as const;
 /** The one placeholder each `run` argument list may hold. */
 export const RUN_ARG_PLACEHOLDERS = {
   sessionArgs: "sessionId",
@@ -73,7 +79,7 @@ export const AGENT_WAKE_PARAM_TYPES = WAKE_PARAM_TYPES;
 export type AgentWakeParamType = (typeof WAKE_PARAM_TYPES)[number];
 export type AgentAccept = (typeof AGENT_ACCEPTS)[number];
 export type AgentRunOutput = (typeof AGENT_RUN_OUTPUTS)[number];
-export type AgentRunVerdict = (typeof AGENT_RUN_VERDICTS)[number];
+export type AgentRunVerdictSource = (typeof AGENT_RUN_VERDICT_SOURCES)[number];
 
 const kebab = (what: string) =>
   z
@@ -107,42 +113,37 @@ function strayPlaceholders(
 }
 
 export const agentWakeSchema = z
-  .object(
-    {
-      program: bareProgram,
-      args: z.array(z.string()),
-      params: z
-        .record(
-          z
-            .string()
-            .regex(/^[a-zA-Z][a-zA-Z0-9_]*$/, "a param name is an identifier"),
-          z
-            .object({
-              type: z.enum(WAKE_PARAM_TYPES, {
-                message: oneOf("a param type", WAKE_PARAM_TYPES),
-              }),
-              required: z.boolean().optional(),
-            })
-            .strict()
-        )
-        .optional(),
-      env: z
-        .object({
-          strip: z
-            .array(
-              z
-                .string()
-                .regex(/^[A-Z_][A-Z0-9_]*$/, "an environment variable name")
-            )
-            .optional(),
-        })
-        .strict()
-        .optional(),
-    },
-    {
-      message: "wake is data ({ program, args, params }), never a shell line",
-    }
-  )
+  .object({
+    program: bareProgram,
+    args: z.array(z.string()),
+    params: z
+      .record(
+        z
+          .string()
+          .regex(/^[a-zA-Z][a-zA-Z0-9_]*$/, "a param name is an identifier"),
+        z
+          .object({
+            type: z.enum(WAKE_PARAM_TYPES, {
+              message: oneOf("a param type", WAKE_PARAM_TYPES),
+            }),
+            required: z.boolean().optional(),
+          })
+          .strict()
+      )
+      .optional(),
+    env: z
+      .object({
+        strip: z
+          .array(
+            z
+              .string()
+              .regex(/^[A-Z_][A-Z0-9_]*$/, "an environment variable name")
+          )
+          .optional(),
+      })
+      .strict()
+      .optional(),
+  })
   .strict()
   .superRefine((wake, ctx) => {
     const declared = new Set(Object.keys(wake.params ?? {}));
@@ -156,6 +157,23 @@ export const agentWakeSchema = z
       });
   });
 export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
+
+/**
+ * `wake` as the spec reads it: a value that is not an object (a shell line)
+ * is refused with its own sentence before the block is read. Not a param
+ * message on the object: zod 4 would put it on every issue inside (an
+ * unknown key too), zod 3 on the type only; this says the same on both.
+ */
+const agentWakeField = z
+  .unknown()
+  .superRefine((v, ctx) => {
+    if (typeof v !== "object" || v === null || Array.isArray(v))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "wake is data ({ program, args, params }), never a shell line",
+      });
+  })
+  .pipe(agentWakeSchema);
 
 export const agentMcpSchema = z
   .object({
@@ -190,8 +208,8 @@ export const agentRunSchema = z
     output: z.enum(AGENT_RUN_OUTPUTS, {
       message: oneOf("run.output", AGENT_RUN_OUTPUTS),
     }),
-    verdict: z.enum(AGENT_RUN_VERDICTS, {
-      message: oneOf("run.verdict", AGENT_RUN_VERDICTS),
+    verdict: z.enum(AGENT_RUN_VERDICT_SOURCES, {
+      message: oneOf("run.verdict", AGENT_RUN_VERDICT_SOURCES),
     }),
     sessionArgs: z.array(z.string()).optional(),
     resumeArgs: z.array(z.string()).optional(),
@@ -283,62 +301,72 @@ export const agentReopenSchema = z
   });
 export type AgentTemplateReopen = z.infer<typeof agentReopenSchema>;
 
+/** The fields of `definition.agent`, one entry each. */
+const agentSpecShape = {
+  harness: kebab("harness"),
+  aliases: z.array(kebab("an alias")).optional(),
+  worker: z.boolean(),
+  tried: z.boolean(),
+  detect: z
+    .object({
+      bins: z.array(bareProgram).optional(),
+      homePaths: z
+        .array(
+          z
+            .string()
+            .min(1)
+            .refine(
+              (p) => !p.startsWith("/") && !p.split(/[\\/]/).includes(".."),
+              "a home path is relative to $HOME, without .."
+            )
+        )
+        .optional(),
+    })
+    .strict()
+    .optional(),
+  wake: agentWakeField.optional(),
+  practices: z
+    .object({ skills: z.array(z.string().min(1)) })
+    .strict()
+    .optional(),
+  mcp: agentMcpSchema.optional(),
+  toolProfile: z
+    .enum(MCP_TOOL_PROFILES, {
+      message: oneOf("toolProfile", MCP_TOOL_PROFILES),
+    })
+    .optional(),
+  toolGroups: z
+    .array(
+      z.enum(MCP_TOOL_GROUP_NAMES, {
+        message: `toolGroups are tool group names (${MCP_TOOL_GROUP_NAMES.join(", ")})`,
+      })
+    )
+    .optional(),
+  accepts: z
+    .array(z.enum(AGENT_ACCEPTS, { message: oneOf("accepts", AGENT_ACCEPTS) }))
+    .optional(),
+  run: agentRunSchema.optional(),
+  requires: agentRequiresSchema.optional(),
+  timeoutSeconds: z.number().int().positive().optional(),
+  launch: agentLaunchSchema.optional(),
+  reopen: agentReopenSchema.optional(),
+  doors: z
+    .array(z.enum(HARNESS_DOORS, { message: oneOf("doors", HARNESS_DOORS) }))
+    .min(1)
+    .optional(),
+};
+/** Every top-level key `definition.agent` may carry, in schema order. */
+export const AGENT_SPEC_KEYS = Object.keys(agentSpecShape) as Array<
+  keyof typeof agentSpecShape
+>;
+
+/**
+ * THE rule, strict at every level: what the catalog validates before it
+ * publishes. The pod reads with {@link parseAgentTemplateSpec}, which drops
+ * an unknown TOP-level key first (forward compatibility, see there).
+ */
 export const agentSpecSchema = z
-  .object({
-    harness: kebab("harness"),
-    aliases: z.array(kebab("an alias")).optional(),
-    worker: z.boolean(),
-    tried: z.boolean(),
-    detect: z
-      .object({
-        bins: z.array(bareProgram).optional(),
-        homePaths: z
-          .array(
-            z
-              .string()
-              .min(1)
-              .refine(
-                (p) => !p.startsWith("/") && !p.split(/[\\/]/).includes(".."),
-                "a home path is relative to $HOME, without .."
-              )
-          )
-          .optional(),
-      })
-      .strict()
-      .optional(),
-    wake: agentWakeSchema.optional(),
-    practices: z
-      .object({ skills: z.array(z.string().min(1)) })
-      .strict()
-      .optional(),
-    mcp: agentMcpSchema.optional(),
-    toolProfile: z
-      .enum(MCP_TOOL_PROFILES, {
-        message: oneOf("toolProfile", MCP_TOOL_PROFILES),
-      })
-      .optional(),
-    toolGroups: z
-      .array(
-        z.enum(MCP_TOOL_GROUP_NAMES, {
-          message: `toolGroups are tool group names (${MCP_TOOL_GROUP_NAMES.join(", ")})`,
-        })
-      )
-      .optional(),
-    accepts: z
-      .array(
-        z.enum(AGENT_ACCEPTS, { message: oneOf("accepts", AGENT_ACCEPTS) })
-      )
-      .optional(),
-    run: agentRunSchema.optional(),
-    requires: agentRequiresSchema.optional(),
-    timeoutSeconds: z.number().int().positive().optional(),
-    launch: agentLaunchSchema.optional(),
-    reopen: agentReopenSchema.optional(),
-    doors: z
-      .array(z.enum(HARNESS_DOORS, { message: oneOf("doors", HARNESS_DOORS) }))
-      .min(1)
-      .optional(),
-  })
+  .object(agentSpecShape)
   .strict()
   .superRefine((spec, ctx) => {
     if (spec.worker && !spec.wake)
@@ -419,15 +447,37 @@ export interface AgentTemplateSpec {
 }
 
 export type AgentTemplateParse =
-  { ok: true; spec: AgentTemplateSpec } | { ok: false; reason: string };
+  | {
+      ok: true;
+      spec: AgentTemplateSpec;
+      /** Top-level keys this schema does not know, dropped (sorted). */
+      ignoredKeys: string[];
+    }
+  | { ok: false; reason: string };
 
 /**
- * Read `definition.agent` with {@link agentSpecSchema}. Refuses, with one
- * sentence (the first problem, its field named), anything the pod would
- * have to guess about; returns the stored shape otherwise.
+ * The POD's reading of `definition.agent`: {@link agentSpecSchema} after an
+ * unknown TOP-level key is dropped and named in `ignoredKeys`. A catalog
+ * push publishes at once while pods update later, so the first field a newer
+ * catalog adds must not make an older pod refuse every official template;
+ * the catalog's own validation stays strict (`agentSpecSchema`), and a key
+ * inside a known block (`wake`, `run`…) is still refused. Refuses, with one
+ * sentence (the first problem, its field named), anything the pod would have
+ * to guess about; returns the stored shape otherwise.
  */
 export function parseAgentTemplateSpec(raw: unknown): AgentTemplateParse {
-  const parsed = agentSpecSchema.safeParse(raw);
+  const known = new Set<string>(AGENT_SPEC_KEYS);
+  const ignoredKeys: string[] = [];
+  let input = raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const kept: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (known.has(k)) kept[k] = v;
+      else ignoredKeys.push(k);
+    }
+    input = kept;
+  }
+  const parsed = agentSpecSchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
@@ -441,6 +491,7 @@ export function parseAgentTemplateSpec(raw: unknown): AgentTemplateParse {
   const s = parsed.data;
   return {
     ok: true,
+    ignoredKeys: ignoredKeys.sort(),
     spec: {
       harness: s.harness,
       aliases: [...(s.aliases ?? [])],

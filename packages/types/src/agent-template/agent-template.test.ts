@@ -125,7 +125,6 @@ describe("every field is kept in the stored shape", () => {
 
 describe("each mutation is refused, its field named", () => {
   const cases: Array<[string, unknown, RegExp]> = [
-    ["an unknown key", { ...FULL, extra: 1 }, /extra/],
     [
       "an unknown key inside run",
       { ...FULL, run: { ...FULL.run, shell: "x" } },
@@ -246,6 +245,36 @@ describe("each mutation is refused, its field named", () => {
     for (const [, raw] of cases)
       expect(agentSpecSchema.safeParse(raw).success).toBe(false);
     expect(agentSpecSchema.safeParse(FULL).success).toBe(true);
+  });
+});
+
+describe("forward compatibility: a field a newer catalog adds", () => {
+  const NEWER = { ...FULL, sandbox: { network: false }, zeta: 1 };
+
+  it("the pod's reader drops an unknown TOP-level key, names it, and keeps the rest", () => {
+    const r = parseAgentTemplateSpec(NEWER);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.ignoredKeys).toEqual(["sandbox", "zeta"]);
+    expect(r.spec).not.toHaveProperty("sandbox");
+    expect(r.spec.run).toEqual(FULL.run);
+    // Nothing to drop: an empty list, never undefined.
+    const plain = parseAgentTemplateSpec(FULL);
+    expect(plain.ok && plain.ignoredKeys).toEqual([]);
+  });
+
+  it("the catalog's rule stays strict: the same key is refused by agentSpecSchema", () => {
+    const r = agentSpecSchema.safeParse(NEWER);
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toMatch(/sandbox/);
+  });
+
+  it("an unknown key INSIDE a known block is still refused by the pod's reader", () => {
+    expect(refusal({ ...FULL, run: { ...FULL.run, shell: "x" } })).toMatch(
+      /^run: .*shell/
+    );
+    expect(
+      refusal({ ...FULL, wake: { ...(CLAUDE.wake as object), cwd: "/" } })
+    ).toMatch(/^wake: .*cwd/);
   });
 });
 
