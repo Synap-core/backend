@@ -62,6 +62,7 @@ import {
   cpCatalogCache,
   users,
 } from "@synap/database/schema";
+import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { installOfficialAgentTemplates } from "./official.js";
 import { installAgentTemplate } from "./install.js";
@@ -138,7 +139,12 @@ const CURSOR = {
 async function list(
   slug: string,
   definition: Record<string, unknown> | null,
-  over: { source?: string; version?: string; retiredAt?: Date } = {}
+  over: {
+    source?: string;
+    version?: string;
+    retiredAt?: Date;
+    vendor?: string | null;
+  } = {}
 ) {
   await (h.db as any).insert(cpCatalogCache).values({
     source: over.source ?? officialMarketSource().cacheKey,
@@ -147,6 +153,7 @@ async function list(
     name: (definition?.name as string) ?? slug,
     version: over.version ?? `h-${slug.padEnd(12, "0").slice(0, 12)}`,
     definition,
+    vendor: over.vendor === undefined ? OFFICIAL_VENDOR_SLUG : over.vendor,
     retiredAt: over.retiredAt ?? null,
   });
 }
@@ -244,6 +251,20 @@ describe("D8 — the catalog installs every official agent template on the pod",
     const report = await installOfficialAgentTemplates();
     expect(report.installed).toEqual([]);
     expect(await rows()).toEqual([]);
+  });
+
+  it("installs only the official vendor's: another vendor's or an unstamped row under the official source is skipped and reported", async () => {
+    await list("claude-code", CLAUDE_CODE);
+    await list("hermes", HERMES, { vendor: "acme-tools" });
+    await list("cursor", CURSOR, { vendor: null });
+
+    const report = await installOfficialAgentTemplates();
+    expect(report.installed).toEqual(["claude-code"]);
+    expect(report.skipped.map((s) => s.slug).sort()).toEqual([
+      "cursor",
+      "hermes",
+    ]);
+    expect((await rows()).map((r) => r.slug)).toEqual(["claude-code"]);
   });
 
   it("one bad template is refused alone: a wake given as a shell line, a worker without a wake, an unvouched definition", async () => {
