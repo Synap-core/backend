@@ -7,6 +7,7 @@ import {
   transitionProposal,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { createLogger } from "@synap-core/core";
 import { workspaceRuntimePrimarySurfaceSchema } from "../../../schemas/workspace-primary-surface.js";
 import {
@@ -957,9 +958,25 @@ export function registerWorkspaceExecutors(): void {
       // APPROVER — the additive reconcile, the same layer 2, then the
       // `--onto` identity's stamp / the pack's version, only on convergence.
       const definition = (inner.definition ?? {}) as Record<string, unknown>;
-      // A package composed onto a space reaches the pod: a pod admin's.
+      // A package composed onto a space reaches the pod: a pod admin's. The
+      // apply runs as the approver and writes into the space (layer 1, then
+      // layer 2), so the approver also needs write access to it: a pod admin
+      // outside a member's private space is told so before anything is
+      // written (finding e5d12f7d; a decision is asked on its session).
       if (workspaceWriteAppliesTemplate("update", proposal.data)) {
         await assertMayInstallTemplate(userId, "approve");
+        const membership = await getWorkspaceMembership(
+          db,
+          targetWorkspaceId,
+          userId
+        );
+        if (!membership || !isSpaceWriteRole(membership.role)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "To approve an install onto this space you need to be one of its members with write access: ask its owner to add you, then approve it.",
+          });
+        }
       }
       const { applyTemplate } =
         await import("../../../services/template-apply/index.js");

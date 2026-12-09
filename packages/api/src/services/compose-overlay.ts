@@ -39,7 +39,6 @@ import {
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
-import { isPodAdmin } from "../utils/workspace-role.js";
 import {
   refusalCodeInCause,
   type RefusalTrpcCode,
@@ -114,14 +113,6 @@ export interface ComposeOntoBaseInput {
   /** The resolved base workspace to layer onto. */
   composeTargetWorkspaceId: string;
   userId: string;
-  /**
-   * A person approved this install (`actor.approved` of the one template
-   * apply). An install onto a space is a pod admin's to approve (finding
-   * e5d12f7d), and a pod admin is not a member of a member's private space:
-   * an approved pod admin passes the write gate here. Anyone else, and every
-   * direct (unapproved) compose, still needs write access to the space.
-   */
-  approvedInstall?: boolean;
   /** The OVERLAY's definition — layered additively onto the base. */
   definition: WorkspaceDefinitionInput;
   /**
@@ -213,12 +204,10 @@ export async function composeOntoBaseWorkspace(
   const recordPack = !!overlaySlug && overlaySlug !== baseIdentity;
 
   try {
-    if (!(input.approvedInstall && (await isPodAdmin(userId)))) {
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: baseWs.id,
-        ownerId: baseWs.ownerId,
-      });
-    }
+    await assertWorkspaceWrite(db, userId, {
+      workspaceId: baseWs.id,
+      ownerId: baseWs.ownerId,
+    });
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,

@@ -1870,15 +1870,15 @@ describe("a compose onto a space the caller may only VIEW is refused as such", (
   });
 });
 
-// ── An install onto a member's private space is a pod admin's to approve ──
+// ── An install onto a member's private space ───────────────────────────────
 //
 // Finding e5d12f7d: only a pod admin decides a template install, and a pod
-// admin is not a member of a member's private space. The approved compose
-// still lands there (the write gate admits an APPROVED pod admin), where a
-// direct compose by the same person is refused (above).
+// admin may not be a member of a member's private space. The apply runs as
+// the approver and writes into the space, so the approval is refused with
+// what to do, before anything is written (no pack recorded, no playbook).
 
-describe("a pod admin approves a pack onto a member's private space", () => {
-  it("the approved compose lands, though the approver is not in the space", async () => {
+describe("a pod admin outside a member's private space approves a pack onto it", () => {
+  it("is refused with what to do, and nothing is written", async () => {
     const id = randomUUID();
     const member = randomUUID();
     const base = `private-${id.slice(0, 8)}`;
@@ -1913,8 +1913,16 @@ describe("a pod admin approves a pack onto a member's private space", () => {
       },
       id
     );
-    didNotBreach(run);
-    expect(await playbooksIn(id)).toContain("Private pack play");
+    expect(run.threw).toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("ask its owner to add you"),
+    });
+    expect(await playbooksIn(id)).not.toContain("Private pack play");
+    const { rows } = await q<{ settings: unknown }>(
+      `select settings from workspaces where id = $1`,
+      [id]
+    );
+    expect(readTemplateState(rows[0]!.settings)?.packs ?? []).toEqual([]);
   });
 });
 
