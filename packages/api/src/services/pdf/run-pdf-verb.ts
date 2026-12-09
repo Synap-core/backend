@@ -311,7 +311,7 @@ async function fileTheResult(args: {
   /** One `derived_from` edge through the governed `relations.create`. */
   link: DerivedLinkCaller["create"];
 }): Promise<PdfVerbResult> {
-  const { verb, result, title, home, ctx, link: makeEdge, note } = args;
+  const { verb, result, title, ctx, link: makeEdge, note } = args;
   const filename = `${safeFileStem(title)}.${extensionOf(result.mimeType)}`;
   const agentUserId = getActingAgentUserId() ?? ctx.agentUserId ?? undefined;
 
@@ -323,6 +323,7 @@ async function fileTheResult(args: {
       // the person's default space (finding 3725e619).
       actor: {
         userId: ctx.userId,
+        workspaceId: ctx.workspaceId ?? null,
         ...(agentUserId ? { agentUserId } : {}),
         sessionId: ctx.sessionId ?? null,
       },
@@ -330,9 +331,6 @@ async function fileTheResult(args: {
       // checks the person may write there (a reader who may not is refused:
       // `PDF_RESULT_NOT_KEPT`, class permission). No shared home: owner-only,
       // stored pod-personal, minted un-homed, never reused from the ledger.
-      home: home
-        ? { kind: "space", workspaceId: home }
-        : { kind: "owner-only" },
       origin: { kind: "capability", verb },
       // The engine's output is buffered up to its own bound (the one it had
       // before this door), not the door's 10 MB default.
