@@ -2722,24 +2722,36 @@ export interface SessionPostRef {
 	/** For `slot`: the slot's declared label. */
 	label?: string;
 }
-declare const AGENT_WAKE_PARAM_TYPES: readonly [
-	"text",
-	"model",
-	"path"
-];
-export type AgentWakeParamType = (typeof AGENT_WAKE_PARAM_TYPES)[number];
-/** How a computer starts the program on handed work: data, never a shell line. */
-export interface AgentTemplateWake {
-	program: string;
-	args: string[];
-	params?: Record<string, {
-		required?: boolean;
-		type: AgentWakeParamType;
+declare const agentWakeSchema: z.ZodObject<{
+	args: z.ZodArray<z.ZodString>;
+	env: z.ZodOptional<z.ZodObject<{
+		strip: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	}, z.core.$strict>>;
+	params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			model: "model";
+			path: "path";
+			text: "text";
+		}>;
+	}, z.core.$strict>>>;
+	program: z.ZodString;
+}, z.core.$strict>;
+export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
+declare const agentRunSchema: z.ZodObject<{
+	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	output: z.ZodEnum<{
+		"stream-json": "stream-json";
+		text: "text";
 	}>;
-	env?: {
-		strip?: string[];
-	};
-}
+	resumeArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	sessionArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	verdict: z.ZodEnum<{
+		"exit-code": "exit-code";
+		"worker-result-line": "worker-result-line";
+	}>;
+}, z.core.$strict>;
+export type AgentTemplateRun = z.infer<typeof agentRunSchema>;
 declare const AGENT_WAKE_STATES: readonly [
 	"awake",
 	"can_wake",
@@ -2786,6 +2798,11 @@ export interface AgentTemplateRef {
 	 * (the pod holds no wake block for it).
 	 */
 	wake: AgentTemplateWake | null;
+	/**
+	 * How a run of that wake is read (`agent_templates.run`), as installed;
+	 * `null` = the installed template declares none, or it is built in.
+	 */
+	run: AgentTemplateRun | null;
 }
 /** What a person can choose: Synap AI, or one of their agents. */
 export type RunChoice = {

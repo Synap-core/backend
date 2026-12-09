@@ -12,11 +12,16 @@
  * installed, the BASE of every later keep/drop diff. Install never overwrites:
  * a slug that is already installed is left as it is (an update is a diff the
  * person keeps or drops, never a re-install).
+ *
+ * `tried` is the catalog's claim that the template's wake ran on a real
+ * computer. Only Synap's official source is taken at its word: a template
+ * from any other source installs not tried, whatever it says (decision
+ * 99fec634: tried is earned on this pod, per template and run mark).
  */
 
 import { db, eq } from "@synap/database";
 import { agentTemplates } from "@synap/database/schema";
-import { parseAgentTemplateSpec } from "@synap-core/types/agents";
+import { parseAgentTemplateSpec } from "@synap-core/types/agent-template";
 import {
   buildMarketSource,
   stampMarketSource,
@@ -48,6 +53,8 @@ export async function installAgentTemplate(input: {
   /** The display name: the definition's, else the catalog listing's. */
   name: string;
   definition: Record<string, unknown> | null;
+  /** It comes from Synap's official source (`CatalogSource.official`). */
+  official: boolean;
   now?: Date;
 }): Promise<AgentTemplateInstall> {
   const [existing] = await db
@@ -71,12 +78,20 @@ export async function installAgentTemplate(input: {
     harness: spec.harness,
     aliases: spec.aliases,
     worker: spec.worker,
-    tried: spec.tried,
+    tried: input.official ? spec.tried : false,
     detect: spec.detect,
     wake: spec.wake,
     practices: spec.practices,
     toolProfile: spec.toolProfile,
     toolGroups: spec.toolGroups,
+    mcp: spec.mcp,
+    accepts: spec.accepts,
+    run: spec.run,
+    requires: spec.requires,
+    timeoutSeconds: spec.timeoutSeconds,
+    launch: spec.launch,
+    reopen: spec.reopen,
+    doors: spec.doors,
   };
   const metadata = stampMarketSource(
     undefined,

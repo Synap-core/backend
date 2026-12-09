@@ -115,6 +115,7 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
           entry.name ||
           entry.slug,
         definition,
+        official: true,
       });
       if (res.status === "installed") report.installed.push(entry.slug);
       else if (res.status === "exists") report.existing.push(entry.slug);

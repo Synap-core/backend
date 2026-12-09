@@ -60,7 +60,7 @@ import {
   agentTemplates,
 } from "@synap/database/schema";
 import type { CatalogKind } from "@synap/jobs";
-import { parseAgentTemplateSpec } from "@synap-core/types/agents";
+import { parseAgentTemplateSpec } from "@synap-core/types/agent-template";
 
 import {
   readMarketSource,

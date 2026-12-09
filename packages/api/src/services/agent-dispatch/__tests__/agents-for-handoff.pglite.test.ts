@@ -540,12 +540,14 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       label: "Claude Code",
       version: null,
       wake: null,
+      run: null,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
       slug: "codex",
       label: "Codex",
       version: null,
       wake: null,
+      run: null,
     });
     // A type that names no template: none, never a guess.
     for (const id of [HOUSE, BOUND, NEVER]) expect(row(id).template).toBeNull();

@@ -3395,6 +3395,13 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   practices: "Skills its agents get",
   toolProfile: "Tools its agents start with",
   toolGroups: "Tool groups its agents start with",
+  mcp: "Where it reads its MCP servers",
+  accepts: "Work it takes",
+  run: "How its runs are read",
+  requires: "Sign-in check",
+  launch: "How a person starts it",
+  reopen: "How a conversation is reopened",
+  doors: "How it reaches the pod",
 };
 
 export function resolvePackageFieldLabel(key: string): string {
