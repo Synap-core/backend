@@ -746,14 +746,6 @@ interface MailgunWebhookConfig {
 // before any lookup; this cuts a CHUNKED body (no Content-Length) at the same
 // bound. Form parsing buffers the whole body, and the bound is 40x the other
 // webhooks' (the email's files ride it), so it must hold for every body.
-webhooksInboundRouter.use(
-  "/mailgun/:token",
-  bodyLimit({
-    maxSize: MAX_MAILGUN_INBOUND_BODY,
-    onError: (c) => c.json({ error: "Payload too large" }, 413),
-  })
-);
-
 webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   const token = c.req.param("token");
 
