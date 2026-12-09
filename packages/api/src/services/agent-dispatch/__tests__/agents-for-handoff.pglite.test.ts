@@ -311,18 +311,20 @@ describe("readAgentsForHandoff — is anything running it (servedAt)", () => {
     expect(row(ON_DEVBOX).nobodyRuns).toBe(false);
   });
 
-  it("served outside the window: nobody runs it, and `live` keeps reading key use", () => {
+  it("served outside the window: nobody runs it, so it is not live (a key use is no runner)", () => {
     expect(row(ON_LABEL).nobodyRuns).toBe(true);
     expect(row(ON_LABEL).live).toBe(false);
-    // Called 30 s ago (live), but no runner within the window.
+    // Called 30 s ago, but no runner within the window: not live (0497,
+    // decision 99fec634: live = a runner serves it).
     expect(row(PAUSED).nobodyRuns).toBe(true);
-    expect(row(PAUSED).live).toBe(true);
+    expect(row(PAUSED).live).toBe(false);
   });
 
   it("never stamped: not measured (null), never 'nobody runs it'", () => {
     expect(row(ON_LABEL_DEVBOX).servedAt).toBeNull();
     expect(row(ON_LABEL_DEVBOX).nobodyRuns).toBeNull();
-    expect(row(ON_LABEL_DEVBOX).live).toBe(true);
+    // Its key was used a minute ago, but no runner ever served it.
+    expect(row(ON_LABEL_DEVBOX).live).toBe(false);
   });
 
   it("not a pull agent on a computer: not applicable (null), never 'somebody runs it'", () => {
@@ -439,7 +441,7 @@ describe("readAgentsForHandoff — can it take your work, now", () => {
       paused: true,
       canTakeYourWork: false,
       whyNot: "paused",
-      live: true,
+      live: false,
     });
     expect(row(ON_DEVBOX)).toMatchObject({
       paused: false,
@@ -461,10 +463,10 @@ describe("readAgentsForHandoff — can it take your work, now", () => {
     });
   });
 
-  it("pull is live inside the window and not outside it", () => {
-    expect(row(ON_DEVBOX).live).toBe(true);
-    expect(row(ON_LABEL_DEVBOX).live).toBe(true); // a minute inside the edge
-    expect(row(ON_LABEL).live).toBe(false); // two hours
+  it("pull is live only while a runner serves it, never on key use alone", () => {
+    expect(row(ON_DEVBOX).live).toBe(true); // served 30 s ago
+    expect(row(ON_LABEL_DEVBOX).live).toBe(false); // key used, never served
+    expect(row(ON_LABEL).live).toBe(false); // served two hours ago
     expect(row(NEVER).live).toBe(false);
   });
 
@@ -567,8 +569,8 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
     });
   });
 
-  it("key use is not a runner: live but never served is not awake", () => {
-    expect(row(ON_LABEL_DEVBOX).live).toBe(true);
+  it("key use is not a runner: a key used but never served is neither live nor awake", () => {
+    expect(row(ON_LABEL_DEVBOX).live).toBe(false);
     expect(row(ON_LABEL_DEVBOX).wake).toEqual({
       state: "cant_wake",
       how: "runner",

@@ -93,13 +93,16 @@ import {
   users,
   messages,
   proposals,
+  runWithCallingKey,
   runWithClientKey,
   runWithReportedModel,
+  runWithRunReport,
 } from "@synap/database";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { sessionHandlers } from "../../../routers/mcp/handlers/session.js";
 import { startSessionChangedListener } from "../../../utils/session-changed-listener.js";
 import {
+  bumpRunningRunners,
   foldRunnerState,
   loadSessionRunners,
   reportRunnerState,
@@ -115,6 +118,7 @@ const TEAMMATE = "33333333-3333-4333-8333-333333333333";
 const AGENT = "22222222-2222-4222-8222-222222222222";
 const MACHINE = "44444444-4444-4444-8444-444444444444";
 const KEY_ID = "55555555-5555-4555-8555-555555555555";
+const TEAMMATE_KEY = "66666666-6666-4666-8666-666666666666";
 const CC_ID = "0f1e2d3c-4b5a-4968-8776-655443322110";
 const CLIENT_KEY = `key:${KEY_ID}|conv:claude-code:${CC_ID}`;
 const CWD = "/Users/someone/code/project";
@@ -286,6 +290,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0373_session_runners_process.sql"));
   await h.client!.exec(migration("0384_session_runners_state.sql"));
   await h.client!.exec(migration("0389_session_runners_model.sql"));
+  await h.client!.exec(migration("0497_session_runners_run_end.sql"));
   await q(
     `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id) values
       ($1, 'o@example.test', 'Owner', 'UTC', 'human', null, null),
@@ -1187,5 +1192,172 @@ describe("runner model and provider (0389)", () => {
       await stamp(sessionId, "x".repeat(500), "https://api.z.ai/api/anthropic")
     ).toBe(true);
     expect(await row(sessionId)).toEqual({ model: null, provider: "other" });
+  });
+});
+
+describe("a worker's run on its runner row (0497)", () => {
+  const RUN = "worker-host:901:1761700000000";
+  beforeEach(async () => {
+    await q(`delete from session_runners where client_key = $1`, [CLIENT_KEY]);
+    resetRunnerReportDebounce();
+  });
+  /** One call of a worker's run: its MCP config's headers, plus `extra`. */
+  const call = <T>(
+    fn: () => Promise<T>,
+    p: {
+      state: string;
+      headers?: Record<string, string>;
+      proc?: string;
+    }
+  ) =>
+    runWithCallingKey(KEY_ID, () =>
+      runWithClientKey(
+        CLIENT_KEY,
+        () => runWithRunReport((name) => p.headers?.[name], fn),
+        CWD,
+        p.proc ?? RUN,
+        p.state
+      )
+    );
+  const report = (personId: string) => () =>
+    reportRunnerState({ personId, agentUserId: AGENT });
+  const ledger = async (sessionId: string) =>
+    (
+      await q<{
+        state: string | null;
+        exit_code: string | null;
+        verdict: string | null;
+        launched_by: string | null;
+        agent_user_id: string | null;
+        seen_s: number;
+      }>(
+        `select state, exit_code, verdict, launched_by, agent_user_id,
+           extract(epoch from now() - last_seen_at)::int as seen_s
+         from session_runners where session_id = $1 and process_key = $2`,
+        [sessionId, RUN]
+      )
+    ).rows[0];
+
+  it("a run that only reads and posts gets its row from the session it names", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-runner": "synap-worker/1.4.0",
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "busy",
+      launched_by: "worker",
+      agent_user_id: AGENT,
+      exit_code: null,
+      verdict: null,
+    });
+    const [r] = await loadSessionRunners(sessionId);
+    expect(r).toMatchObject({ processId: RUN, live: true, state: "busy" });
+  });
+
+  it("another person's session is refused: no row", async () => {
+    const { sessionId } = await seed();
+    await call(report(TEAMMATE), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    expect(await ledger(sessionId)).toBeUndefined();
+  });
+
+  it("a quiet run past the live window still records its end, with the exit code and the verdict", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    // Quiet for ten minutes: the row left the 150 s window.
+    await q(
+      `update session_runners set last_seen_at = now() - interval '10 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    // Reports are ordered by the millisecond they were heard.
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "SIGTERM",
+        "x-synap-run-verdict": "failed",
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      exit_code: "SIGTERM",
+      verdict: "failed",
+    });
+    const [r] = await loadSessionRunners(sessionId);
+    expect(r).toMatchObject({ state: "ended", live: false });
+  });
+
+  it("an end on a row it never named (an older worker): recorded past the window too", async () => {
+    const { sessionId } = await seed();
+    await call(() => stampSessionRunner({ sessionId, ownerId: OWNER }), {
+      state: "busy",
+    });
+    await q(
+      `update session_runners set last_seen_at = now() - interval '10 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: { "x-synap-run-exit": "0", "x-synap-run-verdict": "done" },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      exit_code: "0",
+      verdict: "done",
+    });
+  });
+
+  it("the poll's heartbeat keeps the calling key's live runs live, never an ended one", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    // The poll: no conversation of its own, only the live runs it holds.
+    await runWithCallingKey(KEY_ID, () =>
+      runWithRunReport(
+        (name) => (name === "x-synap-running" ? `${RUN},junk` : undefined),
+        () => reportRunnerState()
+      )
+    );
+    expect((await ledger(sessionId))!.seen_s).toBeLessThan(5);
+    // Another key cannot keep it live.
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    resetRunnerReportDebounce();
+    expect(
+      await runWithCallingKey(TEAMMATE_KEY, () =>
+        bumpRunningRunners({ running: [RUN] })
+      )
+    ).toBe(0);
+    // An ended run is not revived by a stale poll (neither the debounce nor
+    // the minute's throttle is what stops it).
+    await q(
+      `update session_runners set state = 'ended', last_seen_at = now() - interval '2 minutes' where session_id = $1`,
+      [sessionId]
+    );
+    resetRunnerReportDebounce();
+    expect(
+      await runWithCallingKey(KEY_ID, () =>
+        bumpRunningRunners({ running: [RUN] })
+      )
+    ).toBe(0);
   });
 });

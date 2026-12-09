@@ -32,6 +32,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../../../services/capabilities/marketplace-install.js";
+import { assertMayApplyCapabilityDefinition } from "../../../services/capabilities/install-scope.js";
 import {
   isSetupRequiredLike,
   SETUP_FAILURE_CLASSES,
@@ -960,6 +961,14 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
           404
         );
       }
+
+      // Installed only where the person may install it (finding 15f4851e);
+      // a refusal is a 403 (FORBIDDEN, below).
+      await assertMayApplyCapabilityDefinition({
+        userId: acting.userId,
+        definition,
+        workspaceId: workspaceId ?? null,
+      });
 
       const ctx = await createHubProtocolCallerContext(
         acting.userId,

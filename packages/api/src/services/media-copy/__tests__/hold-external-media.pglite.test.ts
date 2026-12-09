@@ -129,6 +129,7 @@ import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { checkPodFilesAtAsk } from "../../capabilities/file-parameters.js";
 import {
+  CONNECTOR_ATTACHMENT_POLICY,
   holdExternalMedia,
   type HoldExternalMediaDeps,
   type HoldExternalMediaInput,
@@ -582,6 +583,37 @@ describe("holdExternalMedia on PGlite", () => {
   // Fails with the fix reverted (the ledger stamped on staged provenance
   // under `intakeSource`): `discardSourceBlob` keeps the row, so a refused
   // store_file attach leaves its document (and object) forever.
+  // A connector's attachment can arrive as BYTES (an email's file part). Fails
+  // with the fix reverted: bytes in hand met only the store's allow-list,
+  // which admits text/html, so the runnable type was held.
+  it("bytes in hand under the connector policy: a runnable type is refused, a pdf is held", async () => {
+    const report = await holdExternalMedia(
+      {
+        sources: [
+          {
+            bytes: Buffer.from("<script>1</script>"),
+            mime: "text/html",
+            name: "page.html",
+          },
+          {
+            bytes: Buffer.from("%PDF-1.4\n"),
+            mime: "application/pdf",
+            name: "report.pdf",
+          },
+        ],
+        actor: { userId: OWNER, workspaceId: WS },
+        origin: { kind: "connector", provider: "mailgun" },
+        policy: CONNECTOR_ATTACHMENT_POLICY,
+      },
+      deps()
+    );
+    expect(report.items[0]).toMatchObject({
+      status: "failed",
+      reason: "type_not_allowed",
+    });
+    expect(report.items[1]).toMatchObject({ status: "held" });
+  });
+
   it("a refused attach (store_file attachToEntityId) leaves no document and no object", async () => {
     const documentsBefore = await count("documents");
     const report = await holdExternalMedia(

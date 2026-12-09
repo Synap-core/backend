@@ -46,13 +46,17 @@ import {
   samePullRequest,
 } from "./dev-loop.js";
 import { record } from "./fact-record.js";
-import { foldPullRequestState, type DevLoopEventRowLike } from "./pr-state.js";
+import {
+  PR_EVENT_STATE,
+  foldPullRequestState,
+  type DevLoopEventRowLike,
+} from "./pr-state.js";
 
 /**
  * The hold ref (`until.moves`, in its stored spelling) a just-recorded fact may
  * resume: a PR's merge or close, a snapshot whose main is green, a devbox
  * job's end. `null` when no hold can wait on this fact. A cheap pre-filter for
- * the observation door; {@link holdDevRefMet} still decides.
+ * the observation door; {@link holdSettled} still decides.
  */
 export function holdDevFactOf(type: string, data: unknown): string | null {
   const d = record(data);
@@ -106,7 +110,7 @@ export function holdWaitsOnPrChecks(
  * or closed, the first).
  */
 export function holdReadsChecks(to: string | null | undefined): boolean {
-  return to === "checks_failed" || to === "checks_green" || to === "settles";
+  return holdWaitsOnPrChecks(to) || to === "settles";
 }
 
 /**
@@ -126,12 +130,24 @@ export interface HoldDevRun {
  * WHICH fact ended a dev hold, so the resume can say what happened, not only
  * that "it is in": a PR merged or closed, its required checks' verdict (with
  * the run), main green, a devbox job's verdict (with the run), AI back.
+ * `eventId` names the `events` row of that fact, so the wake can cite it;
+ * absent when the reader did not select row ids.
  */
-export type HoldDevSettled =
+export type HoldDevSettled = (
   | { by: "merged" | "closed" }
   | { by: "checks"; verdict: "red" | "green"; run: HoldDevRun }
   | { by: "main_green" }
-  | { by: "job"; verdict: "passed" | "failed"; run: HoldDevRun };
+  | { by: "job"; verdict: "passed" | "failed"; run: HoldDevRun }
+) & { eventId?: string };
+
+/** The `eventId` a settled fact carries: its row's id, when the row has one. */
+function factOf(row: { id?: string } | null | undefined): {
+  eventId?: string;
+} {
+  return typeof row?.id === "string" && row.id.length > 0
+    ? { eventId: row.id }
+    : {};
+}
 
 /** Where a failed run broke, as the producer posted it; null when it sent none. */
 export function holdRunFailureOf(data: Record<string, unknown>) {
@@ -162,7 +178,11 @@ function checksRun(
   ref: { repo: string; number: number },
   sinceMs: number,
   rows: readonly DevLoopEventRowLike[]
-): { verdict: string | null; run: HoldDevRun } | null {
+): {
+  verdict: string | null;
+  run: HoldDevRun;
+  fact: { eventId?: string };
+} | null {
   const run = newest(
     rows,
     (row, data) =>
@@ -182,6 +202,7 @@ function checksRun(
   return {
     verdict: checks.success ? checks.data.verdict : null,
     run: runOf(run.data, checks.success ? (checks.data.failing ?? []) : []),
+    fact: factOf(run.row),
   };
 }
 
@@ -233,13 +254,6 @@ export interface HoldEnded {
   settled: HoldDevSettled;
 }
 
-/** Is the dev fact a hold waits on in? {@link holdSettled}, said yes or no. */
-export function holdDevRefMet(
-  ...args: Parameters<typeof holdSettled>
-): boolean {
-  return holdSettled(...args) !== null;
-}
-
 /**
  * THE rule of a dev hold: the fact that ended it, or null while it waits.
  * One decision for the resume (met or not) and its words (what happened).
@@ -258,25 +272,51 @@ export function holdSettled(
         const checks = checksRun(ref, sinceMs, rows);
         const want = CHECKS_VERDICT[until.to];
         return checks?.verdict === want
-          ? { by: "checks", verdict: want, run: checks.run }
+          ? {
+              by: "checks",
+              verdict: want,
+              run: checks.run,
+              ...checks.fact,
+            }
           : null;
       }
       const facts = foldPullRequestState(ref, rows);
+      // The fact that recorded the end the fold read: the newest event about
+      // this PR whose type means that state, for its row id.
+      const about = { repo: ref.repo.toLowerCase(), number: ref.number };
+      const endOf = (state: "merged" | "closed") =>
+        newest(
+          rows,
+          (row, data) =>
+            PR_EVENT_STATE[row.type] === state &&
+            data.number === about.number &&
+            typeof data.repo === "string" &&
+            data.repo.toLowerCase() === about.repo,
+          (row) => new Date(row.timestamp).getTime()
+        )?.row;
       if (until.to === "settles") {
         // The PR's end comes first: a red recorded before it merged or
         // closed is no longer what the waiter must act on.
         const end = facts?.state;
-        if (end === "merged" || end === "closed") return { by: end };
+        if (end === "merged" || end === "closed") {
+          return { by: end, ...factOf(endOf(end)) };
+        }
         const checks = checksRun(ref, sinceMs, rows);
         return checks?.verdict === "red"
-          ? { by: "checks", verdict: "red", run: checks.run }
+          ? {
+              by: "checks",
+              verdict: "red",
+              run: checks.run,
+              ...checks.fact,
+            }
           : null;
       }
       if (!facts) return null;
       const want = until.to ?? "merged";
       if (facts.state !== want) return null;
       if (want === "merged" && facts.intoDefault === false) return null;
-      return { by: want === "closed" ? "closed" : "merged" };
+      const by = want === "closed" ? "closed" : "merged";
+      return { by, ...factOf(endOf(by)) };
     }
     case "main": {
       const repo = ref.repo.toLowerCase();
@@ -291,7 +331,9 @@ export function holdSettled(
         (_row, data) => Date.parse(data.observedAt as string)
       );
       const main = seen ? record(seen.data.main) : null;
-      return main?.health === "ok" ? { by: "main_green" } : null;
+      return main?.health === "ok"
+        ? { by: "main_green", ...factOf(seen?.row) }
+        : null;
     }
     case "job": {
       const workflow = devboxJobWorkflow(ref.name);
@@ -308,7 +350,7 @@ export function holdSettled(
       const verdict = ciVerdictOf(run.data.status as string);
       if (!verdict) return null;
       if (until.to != null && verdict !== until.to) return null;
-      return { by: "job", verdict, run: runOf(run.data) };
+      return { by: "job", verdict, run: runOf(run.data), ...factOf(run.row) };
     }
   }
 }
@@ -329,6 +371,18 @@ export function holdEndedNote({ ref, settled }: HoldEnded): {
   line: string;
   untrusted: string | null;
 } {
+  const note = endedNote(ref, settled);
+  // The fact's own record (an `events.id`, a uuid the pod made), so the woken
+  // agent can read it.
+  return settled.eventId
+    ? { ...note, line: `${note.line} Event: ${settled.eventId}.` }
+    : note;
+}
+
+function endedNote(
+  ref: HoldDevEventRef,
+  settled: HoldDevSettled
+): { line: string; untrusted: string | null } {
   const name = holdDevRefLabel(ref);
   switch (settled.by) {
     case "merged":

@@ -2627,6 +2627,7 @@ export const WAIT_KIND_LABELS = {
   try_it: "To try",
   access: "Access",
   decide: "Your decision",
+  agent_not_running: "Agent not running",
   their_reply: "Their reply",
   their_document: "Their document",
   signature: "Signature",
@@ -4459,9 +4460,9 @@ export const AGENT_WAKE_REFUSAL_FIXES = {
   no_template_wake:
     "Its program cannot be started by a computer. It works when someone opens it.",
   no_computer:
-    "It is on no computer. Run the Synap worker for it on the computer that has its program.",
+    "It is on no computer. Install the waker on the computer that has its program.",
   no_waker:
-    "Nothing on its computer starts agents yet. Run the Synap worker for it on that computer.",
+    "Nothing on its computer starts agents yet. Install the waker on that computer.",
   computer_offline:
     "Its computer is offline. Turn it on, or start Synap on it.",
   wakes_off:

@@ -146,15 +146,11 @@ export function retireSuppliedParamSlots(
     return {
       ...o,
       retiredAt: at,
-      retiredReason: PARAM_SUPPLIED_REASON,
+      retiredReason: "param_supplied" as const satisfies OutputRetiredReason,
     };
   });
   return changed ? next : null;
 }
-
-/** The retired reason {@link retireSuppliedParamSlots} stamps. */
-export const PARAM_SUPPLIED_REASON =
-  "param_supplied" as const satisfies OutputRetiredReason;
 
 /** The names in a params bag that hold a value (an empty string is none). Pure. */
 export function suppliedParamNames(params: unknown): string[] {

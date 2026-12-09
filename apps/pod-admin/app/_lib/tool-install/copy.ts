@@ -51,7 +51,6 @@ export const en = {
     "Its choices appear once it is installed. Type a value, or leave it to its default.",
   "field.choicesNotYet":
     "Type a value: the computer’s own list is not offered here yet.",
-  "field.onePerLine": "One per line.",
   "field.folderRw": "The tool may read and write in this folder.",
   "field.folderR": "The tool may read this folder.",
   "field.folderRules":
@@ -65,9 +64,23 @@ export const en = {
   "field.unit.minutes": "minutes",
   "field.unit.hours": "hours",
   "field.computer": "Computer",
-  "field.computerOffline": "{name} (offline)",
   "field.folderOn": "Folder on that computer",
+  "field.locationRules":
+    "A full path as that computer names it, starting with /. Not ~.",
+  "field.locationWrong": "This folder will be refused on that computer.",
+  "field.computersUnread":
+    "Your computers could not be read here. Reload the page to try again.",
+  "field.noComputers": "You have no computer connected yet.",
+  "field.freeOn": "{free} free in {path} on {computer}, checked {when}.",
+  "field.freeUnknown":
+    "Free space there is not known yet: the computer reports it once it checks the folder.",
+  "field.overFree": "More than the {free} free there.",
+  "field.addApp": "Add an app",
+  "field.noMatch": "Nothing matches.",
+  "field.addValue": "Type a value, then press Enter.",
   "form.problems": "These settings can’t be saved:",
+  "form.more": "{n, plural, one {# more setting} other {# more settings}}",
+  "form.fewer": "Fewer settings",
   "consent.title": "Before it installs on {computer}",
   "consent.installs": "What it installs on {system}",
   "consent.noSystem": "It declares nothing to install on {system}.",
@@ -157,7 +170,6 @@ export const fr: Catalog<typeof en> = {
     "Ses choix apparaissent une fois installé. Saisissez une valeur, ou laissez sa valeur par défaut.",
   "field.choicesNotYet":
     "Saisissez une valeur : la liste de l’ordinateur n’est pas encore proposée ici.",
-  "field.onePerLine": "Un par ligne.",
   "field.folderRw": "L’outil peut lire et écrire dans ce dossier.",
   "field.folderR": "L’outil peut lire ce dossier.",
   "field.folderRules":
@@ -170,11 +182,25 @@ export const fr: Catalog<typeof en> = {
   "field.unit.minutes": "minutes",
   "field.unit.hours": "heures",
   "field.computer": "Ordinateur",
-  "field.computerOffline": "{name} (hors ligne)",
   "field.folderOn": "Dossier sur cet ordinateur",
+  "field.locationRules":
+    "Un chemin complet tel que cet ordinateur le nomme, qui commence par /. Pas ~.",
+  "field.locationWrong": "Ce dossier sera refusé sur cet ordinateur.",
+  "field.computersUnread":
+    "Vos ordinateurs n’ont pas pu être lus ici. Rechargez la page pour réessayer.",
+  "field.noComputers": "Aucun ordinateur n’est encore connecté.",
+  "field.freeOn": "{free} libres dans {path} sur {computer}, vérifié {when}.",
+  "field.freeUnknown":
+    "L’espace libre n’y est pas encore connu : l’ordinateur l’indique quand il vérifie le dossier.",
+  "field.overFree": "Plus que les {free} libres à cet endroit.",
+  "field.addApp": "Ajouter une app",
+  "field.noMatch": "Aucun résultat.",
+  "field.addValue": "Saisissez une valeur, puis appuyez sur Entrée.",
   "field.maxItems":
     "{n, plural, one {Jusqu’à # élément.} other {Jusqu’à # éléments.}}",
   "form.problems": "Ces réglages ne peuvent pas être enregistrés :",
+  "form.more": "{n, plural, one {# autre réglage} other {# autres réglages}}",
+  "form.fewer": "Moins de réglages",
   "consent.title": "Avant l’installation sur {computer}",
   "consent.installs": "Ce qu’il installe sur {system}",
   "consent.noSystem": "Il ne déclare rien à installer sur {system}.",

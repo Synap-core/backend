@@ -37,6 +37,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { apiKeys } from "@synap/database/schema";
+import { runWithRunReport } from "@synap/database";
 import { recordWorkerServed, workerRunnerVersion } from "./worker-served.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -137,6 +138,33 @@ describe("recordWorkerServed — the stamp", () => {
       worker_served_at: null,
       worker_served_version: null,
     });
+  });
+
+  it("a one-shot worker (X-Synap-Runner-Mode: once) never stamps (0497)", async () => {
+    const headers: Record<string, string> = {
+      "x-synap-runner": "synap-worker/0.9.1",
+      "x-synap-runner-mode": "once",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => headers[name],
+        () => recordWorkerServed(key, "synap-worker/0.9.1", NOW)
+      )
+    ).toBe(false);
+    expect(await stampOf(key)).toEqual({
+      worker_served_at: null,
+      worker_served_version: null,
+    });
+    // The same worker without the mode stamps (the control).
+    const plain: Record<string, string> = {
+      "x-synap-runner": "synap-worker/0.9.1",
+    };
+    expect(
+      await runWithRunReport(
+        (name) => plain[name],
+        () => recordWorkerServed(key, "synap-worker/0.9.1", NOW)
+      )
+    ).toBe(true);
   });
 
   it("no key, no write", async () => {

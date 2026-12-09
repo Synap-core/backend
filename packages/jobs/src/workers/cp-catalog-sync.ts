@@ -518,7 +518,8 @@ async function fetchPackagesPages(
         description?: string | null;
         version?: string;
         requiredTier?: string | null;
-        vendorId?: string | null;
+        /** The vendor's slug: what the pod can compare (an id means nothing to it). */
+        vendorSlug?: string | null;
         tags?: string[];
         retired?: RetiredDto | null;
       }>;
@@ -535,7 +536,7 @@ async function fetchPackagesPages(
           description: p.description ?? null,
           version: p.version ?? null,
           tier: p.requiredTier ?? null,
-          vendor: p.vendorId ?? null,
+          vendor: p.vendorSlug ?? null,
           tags: p.tags ?? null,
           // List view omits the definition body by design — null here means a
           // per-slug GET /api/packages/:slug/:version fetch is required at

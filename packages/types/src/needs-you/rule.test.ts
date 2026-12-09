@@ -209,7 +209,9 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
   });
 
   // M4: closing keeps a person deliverable owed, and "Resume or close" can
-  // never clear it: it is the person's to do, so it stays in the headline.
+  // never clear it: it is the person's to do. Decision a93a7086 (founder,
+  // 8 Dec 2026): on ENDED work it is no longer the headline, it waits in
+  // Review later; on a quiet session that has not ended it stays.
   describe("a person deliverable is never Stopped", () => {
     const closed = { ...live, status: "closed" };
     const quiet = {
@@ -226,11 +228,11 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
       ["a confirm the closing agent kept owed", { keptOwedAt: ago(DAY) }],
     ])("%s on a closed or a quiet session", (_name, patch) => {
       const slot = { ...ask, ...patch };
-      expect(classifyOwedAsk(slot, closed, NOW)).toBe("needs_you");
+      expect(classifyOwedAsk(slot, closed, NOW)).toBe("review_later");
       expect(classifyOwedAsk(slot, quiet, NOW)).toBe("needs_you");
       // The same slot, one fact away: the age clause still applies.
       expect(
-        classifyOwedAsk({ ...slot, owedSince: ago(9 * DAY) }, closed, NOW)
+        classifyOwedAsk({ ...slot, owedSince: ago(9 * DAY) }, quiet, NOW)
       ).toBe("review_later");
     });
 
@@ -260,6 +262,74 @@ describe("stopped: the agent's question on work no agent moved for 7 days, or th
         NOW
       )
     ).toBe("live");
+  });
+
+  // Decision a93a7086: an ask on ENDED work is never the headline. Live,
+  // 8 Dec 2026: "A pod Hub key with hub-protocol.write…", a secret provide
+  // (a commitment, which never ages) on a closed session, 41 days in the
+  // headline. Each row's twin one fact away (the session not ended) needs you.
+  describe("ended work is never the headline", () => {
+    const secret = {
+      ...ask,
+      ask: { mode: "provide", provide: { kind: "secret", name: "KEY" } },
+    };
+    it.each([
+      ["a secret provide (a commitment)", secret],
+      [
+        "stakes: commitment",
+        { ...ask, ask: { mode: "act", stakes: "commitment" } },
+      ],
+      ["a gate", { ...ask, ask: undefined, askCause: { kind: "gate" } }],
+      [
+        "a relay waiting for the tap",
+        { ...ask, ask: { mode: "act" }, pendingRelay: { text: "yes" } },
+      ],
+      ["a fresh act", { ...ask, ask: { mode: "act" } }],
+    ])("%s on a closed, failed or cancelled session", (_name, slot) => {
+      for (const status of ["closed", "failed", "cancelled"]) {
+        expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
+          "review_later"
+        );
+      }
+      for (const status of ["active", "paused", "stale"]) {
+        expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
+          "needs_you"
+        );
+      }
+    });
+
+    // The agent's own question (a choose, which ends with its session) on
+    // ended work stays Stopped, a relay waiting for the tap included: the
+    // Stopped arm comes first, Review later takes only what it leaves.
+    // Lead, 8 Dec 2026: an ask that blocks an OPEN PR is live work, ended
+    // session or not: it stays in the headline (and never ages).
+    it("an ask on ended work that blocks an open PR stays in the headline", () => {
+      for (const slot of [
+        { ...ask, ask: { mode: "act" } },
+        { ...ask, owedSince: ago(30 * DAY) },
+        secret,
+        ask,
+      ]) {
+        for (const status of ["closed", "failed", "cancelled"]) {
+          expect(
+            classifyOwedAsk(slot, { ...live, status, blocksOpenPr: true }, NOW)
+          ).toBe("needs_you");
+          expect(classifyOwedAsk(slot, { ...live, status }, NOW)).not.toBe(
+            "needs_you"
+          );
+        }
+      }
+    });
+
+    it("the agent's question on ended work stays Stopped, a relay too", () => {
+      for (const slot of [ask, { ...ask, pendingRelay: { text: "yes" } }]) {
+        for (const status of ["closed", "failed", "cancelled"]) {
+          expect(classifyOwedAsk(slot, { ...live, status }, NOW)).toBe(
+            "stopped"
+          );
+        }
+      }
+    });
   });
 
   it("outranks working: an agent turn on an ended session is still stopped", () => {

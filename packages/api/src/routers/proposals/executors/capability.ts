@@ -19,6 +19,7 @@ import {
 } from "../../../services/capabilities/execute-capability.js";
 import {
   applyMarketInstall,
+  assertApproverMayInstall,
   type MarketInstallKind,
 } from "../../../services/capabilities/marketplace-install.js";
 import { setCapabilityRenderer } from "../../../services/capabilities/set-capability-renderer.js";
@@ -605,6 +606,18 @@ export function registerCapabilityExecutors(): void {
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
       }
+
+      // The approver may install it where it lands (finding 15f4851e),
+      // re-derived from the package as it is now: the install rung decided
+      // on the reach stamped when it was filed, this is the backstop.
+      await assertApproverMayInstall({
+        userId,
+        kind,
+        slug,
+        source: typeof data.source === "string" ? data.source : undefined,
+        version: data.version as string | null | undefined,
+        workspaceId: proposal.workspaceId ?? null,
+      });
 
       const installResult = await applyMarketInstall({
         kind,

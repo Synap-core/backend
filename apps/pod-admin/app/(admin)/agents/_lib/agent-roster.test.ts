@@ -306,7 +306,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     why,
   });
 
-  it("no computer: the reason, the fix, and the worker command with its name", () => {
+  it("no computer: the reason, the fix, the waker install command and the computers page", () => {
     const v = agentWakeView(
       row({}),
       read([{ agentUserId: "a1", template: claude, wake: cant("no_computer") }])
@@ -317,11 +317,24 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       state: "Can't wake",
       cantWake: true,
       why: "No computer",
-      command: "synap worker --agent devbox-worker",
-      fixHref: null,
+      command: "npm install -g @synap-core/cli && synap waker install",
+      fixHref: "/devices",
     });
-    expect(v.kind === "known" && v.fix).toMatch(/Run the Synap worker/);
+    expect(v.kind === "known" && v.command).not.toMatch(/synap worker/);
+    expect(v.kind === "known" && v.fix).toMatch(/Install the waker/);
     expect(agentWakeLine(v)).toBe("Claude Code · Can't wake: No computer");
+  });
+
+  it("no waker: the install command and its computer's page", () => {
+    const v = agentWakeView(
+      row({ hostComputer: { id: "c1", name: "mac" } }),
+      read([{ agentUserId: "a1", template: claude, wake: cant("no_waker") }])
+    );
+    expect(v).toMatchObject({
+      kind: "known",
+      command: "npm install -g @synap-core/cli && synap waker install",
+    });
+    expect(v.kind === "known" && v.fixHref).toBe("/devices/c1");
   });
 
   it("computer offline: the door is its computer's page, no command", () => {

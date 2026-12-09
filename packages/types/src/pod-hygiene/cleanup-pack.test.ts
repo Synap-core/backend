@@ -292,7 +292,7 @@ describe("describeCleanupAction (moved from api, same output)", () => {
       "Retire 12 unused kinds"
     );
     expect(describeCleanupAction("withdraw_ask", 3)).toBe(
-      "Withdraw 3 asks left on ended or idle sessions"
+      "Withdraw 3 asks nobody is waiting on"
     );
     expect(describeCleanupAction("archive_automation", 1)).toBe(
       "Archive 1 automation that never ran"
@@ -360,7 +360,7 @@ describe("cleanupItemReason", () => {
 
   it("ask: how long its session (ended or idle) has been quiet, and since when it is owed", () => {
     expect(cleanupItemReason(askItem("s1", "brief"), NOW)).toBe(
-      "No activity on its session for 12 days · owed since 3 Aug"
+      "Quiet for 12 days · owed since 3 Aug"
     );
   });
 

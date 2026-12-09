@@ -3242,7 +3242,8 @@
               "data-changes",
               "hand-offs",
               "knowledge",
-              "bookkeeping"
+              "bookkeeping",
+              "heads-up"
             ],
             "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
           },
@@ -7596,9 +7597,10 @@
                     "type": "object",
                     "properties": {
                       "id": { "type": "string" },
-                      "resume": { "type": "boolean", "enum": [true] }
+                      "resume": { "type": "boolean", "enum": [true] },
+                      "running": { "type": "boolean" }
                     },
-                    "required": ["id"]
+                    "required": ["id", "running"]
                   }
                 }
               },
@@ -54081,6 +54083,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54200,6 +54203,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54403,6 +54407,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -54518,6 +54523,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",

@@ -518,6 +518,17 @@ describe("entities.window — every record dated in a window, across kinds", () 
       timeZone: "America/New_York",
     });
     expect(ids(dec11)).not.toContain(T1);
+    // An evening west of UTC (finding 0ed0393e): 22:00-24:00 on Dec 12 in
+    // Honolulu (UTC-10) is [12-13T08:00Z, 12-13T10:00Z); T1's day value sits
+    // at 12-12T00:00Z, 32 h before the window starts. A scan that reaches
+    // back only 1 day never sees it.
+    const honoluluEvening = await window({
+      workspaceId: WS,
+      from: "2026-12-13T08:00:00.000Z",
+      to: "2026-12-13T10:00:00.000Z",
+      timeZone: "Pacific/Honolulu",
+    });
+    expect(ids(honoluluEvening)).toContain(T1);
     await expect(
       window({ workspaceId: WS, timeZone: "Mars/Olympus" })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });

@@ -629,6 +629,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "waitKind.try_it": "À essayer",
   "waitKind.access": "Accès",
   "waitKind.decide": "Votre décision",
+  "waitKind.agent_not_running": "Agent non lancé",
   "waitKind.their_reply": "Leur réponse",
   "waitKind.their_document": "Leur document",
   "waitKind.signature": "Signature",

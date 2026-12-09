@@ -321,8 +321,12 @@ function ReadyNav({
 
   return (
     <>
+      {/* `shrink-0`: a truncating line in the scrolling column would shrink
+          under the rows below once the nav is taller than the window, and
+          the Home row would cover the space's name. */}
       <p
-        className="truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
+        className="shrink-0 truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
+        data-scope-title=""
         style={{ fontFamily: "var(--synap-font-heading)" }}
         title={name}
       >

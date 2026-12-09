@@ -3588,6 +3588,18 @@ async function applyFoldAnchorsIntoAttachments(
       ) => `${b}.subject_kind IN ('workspace', 'project')
             AND ${b}.subject_id IS NOT NULL AND ${b}.content_kind = 'entity-detail'
             AND ${b}.surface = 'app' AND ${b}.revoked_at IS NULL`;
+      // The space a workspace row names, or NULL for an id that is no uuid
+      // (never cast unguarded: one such row would abort the conversion).
+      const subjectSpace = (b: string) =>
+        `(CASE WHEN ${b}.subject_id ~ ${UUID_TEXT} THEN ${b}.subject_id::uuid END)`;
+      // A row the reader READ as the space's Home: a space's Home resolved in
+      // that space, so a workspace-scope row of another space never answered
+      // (the retired `bindingLensFor`); a workspace row whose id is no uuid
+      // names no space. Such a row is never promoted to a Home.
+      const wasRead = (b: string) => `(${b}.subject_kind <> 'workspace'
+            OR (${subjectSpace(b)} IS NOT NULL
+                AND (${b}.scope_kind::text <> 'workspace'
+                     OR ${b}.workspace_id = ${subjectSpace(b)})))`;
       await runStatement(
         tx,
         `
@@ -3602,13 +3614,13 @@ async function applyFoldAnchorsIntoAttachments(
           SELECT DISTINCT ON (b.subject_kind, b.subject_id)
                  b.subject_kind AS anchor_kind, b.subject_id AS anchor_id,
                  b.ref AS r, 'binding'::text AS src, b.id::text AS binding_id,
-                 CASE WHEN b.subject_kind = 'workspace' THEN b.subject_id::uuid
+                 CASE WHEN b.subject_kind = 'workspace' THEN ${subjectSpace("b")}
                       ELSE coalesce(b.workspace_id, p.workspace_id) END AS workspace_id,
                  b.created_by AS user_id
           FROM renderer_bindings b
           LEFT JOIN projects p ON b.subject_kind = 'project' AND p.id::text = b.subject_id
           WHERE ${perScopeBinding("b")} AND b.scope_kind::text <> 'user'
-            AND ${usable("b.ref")}
+            AND ${wasRead("b")} AND ${usable("b.ref")}
           ORDER BY b.subject_kind, b.subject_id,
                    CASE b.scope_kind::text WHEN 'workspace' THEN 0 WHEN 'project' THEN 1 ELSE 2 END,
                    b.created_at DESC
@@ -3644,7 +3656,7 @@ async function applyFoldAnchorsIntoAttachments(
            WHERE x.r->>'kind' = 'cell' AND x.workspace_id IS NULL)
           + (SELECT count(*)::int FROM renderer_bindings b
              WHERE ${perScopeBinding("b")} AND b.scope_kind::text <> 'user'
-               AND NOT ${usable("b.ref")})
+               AND (NOT ${wasRead("b")} OR NOT ${usable("b.ref")}))
           + (SELECT count(*)::int FROM workspaces w
              WHERE w.settings->'layout'->'primarySurface' IS NOT NULL
                AND jsonb_typeof(w.settings->'layout'->'primarySurface') = 'object'

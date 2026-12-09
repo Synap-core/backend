@@ -3,7 +3,10 @@
  * switch, the frames it must keep working, and the proxy that sends it.
  *
  * Negative control: with the proxy's `withFrameCsp` removed (the state before
- * this file), the "proxy sends it" cases fail: no header at all.
+ * this file), the "proxy sends it" cases fail: no header at all. With the
+ * default put back to report-only (in `frame-csp.ts` and the compose file),
+ * every "enforce by default" case fails: the default is asserted as the
+ * literal "enforce", never through FRAME_CSP_DEFAULT_MODE alone.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -35,11 +38,12 @@ function directives(policy: string): Map<string, string[]> {
 }
 
 describe("frameCspMode: the switch", () => {
-  it("defaults to report-only when unset or empty", () => {
-    expect(FRAME_CSP_DEFAULT_MODE).toBe("report-only");
-    expect(frameCspMode(undefined)).toBe("report-only");
-    expect(frameCspMode(null)).toBe("report-only");
-    expect(frameCspMode("")).toBe("report-only");
+  it("enforces by default when unset or empty (founder, 8 Dec 2026)", () => {
+    expect(FRAME_CSP_DEFAULT_MODE).toBe("enforce");
+    expect(frameCspMode(undefined)).toBe("enforce");
+    expect(frameCspMode(null)).toBe("enforce");
+    expect(frameCspMode("")).toBe("enforce");
+    expect(frameCspMode("   ")).toBe("enforce");
   });
 
   it("reads each mode, whatever its case or spaces", () => {
@@ -49,10 +53,11 @@ describe("frameCspMode: the switch", () => {
     expect(frameCspMode("off")).toBe("off");
   });
 
-  it("falls back to the default on an unknown value, never to off", () => {
-    expect(frameCspMode("enforced")).toBe("report-only");
-    expect(frameCspMode("false")).toBe("report-only");
-    expect(frameCspMode("0")).toBe("report-only");
+  it("falls back to enforce on an unknown value: a typo never lowers the protection", () => {
+    expect(frameCspMode("enforced")).toBe("enforce");
+    expect(frameCspMode("report")).toBe("enforce");
+    expect(frameCspMode("false")).toBe("enforce");
+    expect(frameCspMode("0")).toBe("enforce");
   });
 
   it("lists exactly the modes deploy/env.schema accepts", () => {
@@ -72,6 +77,10 @@ describe("frameCspMode: the switch", () => {
     );
     expect(compose).toContain(
       `${FRAME_CSP_ENV}: \${${FRAME_CSP_ENV}:-${FRAME_CSP_DEFAULT_MODE}}`
+    );
+    // A pod that sets nothing gets the compose default: enforce.
+    expect(compose).toContain(
+      `${FRAME_CSP_ENV}: \${${FRAME_CSP_ENV}:-enforce}`
     );
   });
 });
@@ -217,22 +226,34 @@ describe("the proxy sends the policy on every page document", () => {
   const run = (path: string) =>
     proxy(new NextRequest(new URL(path, "https://admin.pod.test")));
 
-  it("report-only by default, on a public page (sign-in) and a gated redirect", async () => {
+  it("enforce by default, on a public page (sign-in) and a gated redirect", async () => {
     delete process.env[FRAME_CSP_ENV];
     for (const path of ["/login", "/open/proposal/abc"]) {
       const res = await run(path);
-      expect(res.headers.get("content-security-policy-report-only"), path).toBe(
+      expect(res.headers.get("content-security-policy"), path).toBe(
         FRAME_CSP_POLICY
       );
-      expect(res.headers.get("content-security-policy"), path).toBeNull();
+      expect(
+        res.headers.get("content-security-policy-report-only"),
+        path
+      ).toBeNull();
     }
   });
 
-  it("enforce sends the blocking header", async () => {
+  it("enforce, set by hand, sends the blocking header", async () => {
     process.env[FRAME_CSP_ENV] = "enforce";
     const res = await run("/login");
     expect(res.headers.get("content-security-policy")).toBe(FRAME_CSP_POLICY);
     expect(res.headers.get("content-security-policy-report-only")).toBeNull();
+  });
+
+  it("report-only stays selectable: it reports and blocks nothing", async () => {
+    process.env[FRAME_CSP_ENV] = "report-only";
+    const res = await run("/login");
+    expect(res.headers.get("content-security-policy-report-only")).toBe(
+      FRAME_CSP_POLICY
+    );
+    expect(res.headers.get("content-security-policy")).toBeNull();
   });
 
   it("off sends neither (the one-switch rollback)", async () => {

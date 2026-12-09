@@ -619,7 +619,7 @@ describe("the status watcher", () => {
     ]);
   });
 
-  it("shows up in needs-you", async () => {
+  it("shows up in needs-you's From the system fold, never the headline (decision a93a7086 Q9)", async () => {
     const ctx = {
       db: null,
       authenticated: true,
@@ -627,8 +627,10 @@ describe("the status watcher", () => {
       workspaceId: null,
     } as never;
     const count = await signalsRouter.createCaller(ctx).count({} as never);
-    expect(count.notifications).toBe(1);
-    expect(count.needsYou).toBeGreaterThanOrEqual(1);
+    // The signal is read (non-vacuity: it lands in a fold) …
+    expect(count.folds.fromSystem).toBeGreaterThanOrEqual(1);
+    // … and is no headline notification.
+    expect(count.notifications).toBe(0);
   });
 });
 

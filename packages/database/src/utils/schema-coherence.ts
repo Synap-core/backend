@@ -2430,6 +2430,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "provider",
     addedBy: "0389_session_runners_model.sql",
   },
+  // How a worker's run ended (0497). Absence means every runner stamp fails
+  // (its insert names `exit_code`, logged, never fatal) and a run's end is
+  // never recorded.
+  {
+    table: "session_runners",
+    column: "launched_by",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
   {

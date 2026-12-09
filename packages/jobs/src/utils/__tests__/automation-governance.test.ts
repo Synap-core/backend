@@ -13,6 +13,7 @@ const {
   decideAgentPolicyMock,
   selectQueue,
   insertPendingProposalMock,
+  findExistingPendingDuplicateMock,
   broadcastMock,
   emitSideEffectsMock,
 } = vi.hoisted(() => {
@@ -34,6 +35,9 @@ const {
     // calls — first the owning-user lookup, then the workspace lookup.
     selectQueue: { rows: [] as Array<Record<string, unknown>>[] },
     insertPendingProposalMock,
+    findExistingPendingDuplicateMock: vi.fn(
+      async (): Promise<{ id: string } | null> => null
+    ),
     broadcastMock: vi.fn(async () => undefined),
     emitSideEffectsMock: vi.fn(),
   };
@@ -67,6 +71,7 @@ vi.mock("@synap/database", (importOriginal) =>
     verifyPermission: verifyPermissionMock,
     ProposalStatus: { PENDING: "pending" },
     insertPendingProposal: insertPendingProposalMock,
+    findExistingPendingDuplicate: findExistingPendingDuplicateMock,
   })
 );
 
@@ -117,6 +122,8 @@ beforeEach(() => {
     proposal: { id: "proposal-1" },
     deduped: false,
   });
+  findExistingPendingDuplicateMock.mockReset();
+  findExistingPendingDuplicateMock.mockResolvedValue(null);
   broadcastMock.mockClear();
   emitSideEffectsMock.mockClear();
   // Owning-user lookup returns an agent user (so agent governance applies and
@@ -283,6 +290,28 @@ describe("checkAutomationWriteOrPropose: openSession (R9)", () => {
     expect(openSession).toHaveBeenCalledTimes(1);
     const inserted = insertPendingProposalMock.mock.calls[0][0];
     expect(inserted.sessionId).toBe("opened-session");
+  });
+
+  it("a write already pending returns that proposal and opens no session", async () => {
+    findExistingPendingDuplicateMock.mockResolvedValue({ id: "pending-1" });
+    const openSession = vi.fn(async () => "opened-session");
+    const result = await checkAutomationWriteOrPropose({
+      ownerId: "agent-1",
+      workspaceId: "ws-1",
+      subjectType: "entity",
+      action: "update",
+      data: { entityId: "e-1", properties: {} },
+      automationRunId: "run-2",
+      openSession,
+    });
+
+    expect(result).toEqual({
+      proposed: true,
+      proposalId: "pending-1",
+      deduped: true,
+    });
+    expect(openSession).not.toHaveBeenCalled();
+    expect(insertPendingProposalMock).not.toHaveBeenCalled();
   });
 
   it("a run that already has its session never opens another", async () => {

@@ -29,7 +29,9 @@ let inboundSources: Array<Record<string, unknown>> = [];
 const captured: {
   inserts: Array<Record<string, unknown>>;
   updates: Array<Record<string, unknown>>;
-} = { inserts: [], updates: [] };
+  /** `starter` rows removed by the flow's sync (`syncPlaybookRunStarters`). */
+  deletes: number;
+} = { inserts: [], updates: [], deletes: 0 };
 
 vi.mock("../client-pg.js", () => {
   const db = {
@@ -82,6 +84,14 @@ vi.mock("../client-pg.js", () => {
       }),
     }),
   };
+  Object.assign(db, {
+    delete: () => ({
+      where: async () => {
+        captured.deletes += 1;
+        return [];
+      },
+    }),
+  });
   return { getDb: async () => db, sql: {} };
 });
 
@@ -140,6 +150,7 @@ beforeEach(() => {
   inboundSources = [];
   captured.inserts = [];
   captured.updates = [];
+  captured.deletes = 0;
 });
 
 describe("reconcile: automations (version-aware)", () => {
@@ -207,6 +218,37 @@ describe("reconcile: automations (version-aware)", () => {
     // Never clobber the rest of the metadata bag.
     expect(meta.tags).toEqual(["keep-me"]);
     expect(meta.createdVia).toBe("template");
+  });
+
+  it("the flow it writes or overwrites keeps its playbook's starter rows in step", async () => {
+    const OLD_PB = "11111111-1111-4111-8111-111111111111";
+    const NEW_PB = "22222222-2222-4222-8222-222222222222";
+    const runs = (playbookId: string) => ({
+      nodes: [{ id: "run", type: "playbook_run", data: { playbookId } }],
+      edges: [],
+    });
+    const starting = { ...AUTO, flowDefinition: runs(NEW_PB) };
+
+    // Created: its starter row, written for the new row.
+    await runWith({ flowAutomations: [starting] });
+    expect(captured.inserts).toContainEqual([
+      { playbookId: NEW_PB, automationId: "new-id", role: "starter" },
+    ]);
+    expect(captured.deletes).toBe(0);
+
+    // Overwritten on drift: the new flow's row, and the old flow's removed.
+    captured.inserts = [];
+    existingAutomation = {
+      id: "auto-1",
+      version: 1,
+      metadata: { seedVersion: "deadbeef" },
+      flowDefinition: runs(OLD_PB),
+    };
+    await runWith({ flowAutomations: [starting] });
+    expect(captured.inserts).toEqual([
+      [{ playbookId: NEW_PB, automationId: "auto-1", role: "starter" }],
+    ]);
+    expect(captured.deletes).toBe(1);
   });
 
   it("MIGRATION: a legacy int seedVersion (5) differs from any hash → overwrites (self-heals the v5 freeze)", async () => {

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The cell page's inspector parts for a custom cell's versions: "What this
- * cell should do" and its name (the form over the selected version), the
+ * The cell page's inspector parts for a custom cell's versions: its
+ * description and its name (the form over the selected version), the
  * JSON behind its props and reads (Advanced), and the version list. Drawn by
  * `cell-console.tsx`; every rule they draw is `cell-versions-model.ts`.
  */
@@ -27,7 +27,11 @@ import type { CellVersions } from "./use-cell-versions";
 
 type Words = TFunction<typeof en>;
 
-/** "What this cell should do" and its name: the form over the selected version. */
+/**
+ * Its description and its name: the form over the selected version. The
+ * description describes the cell; nothing generates code from it, so it is
+ * labelled for what it is (review round, 8 Dec 2026).
+ */
 export function SettingsForm({
   form,
   set,
@@ -77,9 +81,10 @@ export function SettingsForm({
   return (
     <div className="flex flex-col gap-3">
       <Textarea
-        label={t("cells.form.instructions")}
+        label={t("cells.form.description")}
         labelPlacement="outside"
-        placeholder={t("cells.form.instructionsHint")}
+        placeholder={t("cells.form.descriptionHint")}
+        description={t("cells.form.descriptionNote")}
         value={form.description}
         onValueChange={set("description")}
         minRows={3}

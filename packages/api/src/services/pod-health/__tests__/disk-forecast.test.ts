@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   appendDiskHistory,
   diskForecast,
+  diskSteps,
   emptyAlertState,
   evaluateResources,
   parseAlertState,
@@ -195,6 +196,33 @@ describe("the days-left forecast", () => {
     const shrinking = diskForecast(history(10, -GB), 40 * GB);
     expect(shrinking?.daysLeft).toBeNull();
     expect(shrinking?.growthBytesPerDay).toBeCloseTo(-GB, -4);
+  });
+
+  // Catches (live, pod a6efaaf1, 8 Dec 2026): the 5 Dec cleanup (archive and
+  // backups moved to the HDD volume) fitted as a trend read "Not filling,
+  // 13.3 GB less a day" for two weeks. A one-off step is an event; the
+  // growth around it is the trend, and the days left do not stretch.
+  it("a one-off drop is a step, never the slope: the days left stay what the growth says", () => {
+    const steady = history(14, 0.5 * GB);
+    const dropAt = 5 * 4; // day 5, at 6 h a point
+    const dropped = steady.map((p, i) =>
+      i >= dropAt ? { ...p, usedBytes: p.usedBytes - 22 * GB } : p
+    );
+    const plain = diskForecast(steady, 40 * GB);
+    const f = diskForecast(dropped, 40 * GB);
+    expect(plain?.daysLeft).toBeCloseTo(80, 5);
+    expect(f?.growthBytesPerDay).toBeCloseTo(0.5 * GB, -4);
+    expect(f?.daysLeft).toBeCloseTo(plain?.daysLeft ?? NaN, 5);
+    expect(diskSteps(dropped).steps).toEqual([
+      { at: dropped[dropAt].at, bytes: -22 * GB + 0.125 * GB },
+    ]);
+    // And a one-off rise (a restore) does not shorten them either.
+    const risen = steady.map((p, i) =>
+      i >= dropAt ? { ...p, usedBytes: p.usedBytes + 22 * GB } : p
+    );
+    expect(diskForecast(risen, 40 * GB)?.daysLeft).toBeCloseTo(80, 5);
+    // Ordinary growth, even fast, is never cut into steps.
+    expect(diskSteps(history(10, 6 * GB)).steps).toEqual([]);
   });
 
   // Catches: the founder's case — a calm percentage, weeks left, no word.

@@ -171,8 +171,7 @@ export async function moveStatusFromAutomation(input: {
   stepRunId?: string;
   nodeId?: string;
   producerAgentUserId?: string | null;
-  /** Opens the run's session when the move is PROPOSED (a person reviews it);
-   *  a move that applies directly opens none (decision d475fb8c R9). */
+  /** Opens the run's session when the move is PROPOSED (decision d475fb8c R9). */
   openSession?: () => Promise<string | undefined>;
 }): Promise<AutomationStatusMoveResult> {
   const resolved = await resolveStatusMoveTarget(db, {

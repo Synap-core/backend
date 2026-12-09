@@ -18,6 +18,10 @@
  * same read an agent's own orient makes). The waker starts each one's worker;
  * it decides nothing here. With the "Wakes agents" switch off the list is
  * empty and says so (`wakesAgents: false`): the switch is the person's.
+ * Each session says whether a run of THAT agent is on it now (`running`: a
+ * live `session_runners` row of the agent, 0497), so the waker skips a
+ * session already being run and starts the others: dedupe per session, not
+ * per agent.
  *
  * Checks a hub scope (`hub-protocol.read`, every computer key holds it) and,
  * because the poll stamps the key (`apiKeys.workerServedAt`), refuses a
@@ -52,6 +56,7 @@ import {
   workerRunnerVersion,
 } from "../../../services/worker-served.js";
 import { recordDeviceReport } from "../../../services/fleet/devices.js";
+import { loadSessionRunnersFor } from "../../../services/focus-sessions/session-runners.js";
 
 /** What `GET /computers/me/wakes` answers (200). */
 const ComputerWakesSchema = z
@@ -67,7 +72,11 @@ const ComputerWakesSchema = z
         template: z.unknown().nullable(),
         wake: z.object({ state: z.literal("can_wake") }).passthrough(),
         sessions: z.array(
-          z.object({ id: z.string(), resume: z.literal(true).optional() })
+          z.object({
+            id: z.string(),
+            resume: z.literal(true).optional(),
+            running: z.boolean(),
+          })
         ),
       })
     ),
@@ -190,7 +199,7 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       (a) =>
         a.computer?.agentUserId === machine.id && a.wake.state === "can_wake"
     );
-    const agents = [];
+    const handedTo = [];
     const unreadable: string[] = [];
     for (const a of mine) {
       const handed = await readHandedToYou(machine.owner, a.agentUserId);
@@ -201,18 +210,42 @@ export function registerComputerWakesRoutes(app: HubHono): void {
         continue;
       }
       if (handed.items.length === 0) continue;
-      agents.push({
-        agentUserId: a.agentUserId,
-        name: a.name,
-        agentType: a.agentType,
-        template: a.template,
-        wake: a.wake,
-        sessions: handed.items.map((s) => ({
-          id: s.id,
-          ...("resume" in s && s.resume ? { resume: true } : {}),
-        })),
-      });
+      handedTo.push({ a, items: handed.items });
     }
+    // Which of those sessions a run of the agent is on now: ONE read of their
+    // runners. A failed read fails the poll (503), never "nothing runs".
+    let runners;
+    try {
+      runners = await loadSessionRunnersFor(
+        handedTo.flatMap((h) => h.items.map((s) => s.id))
+      );
+    } catch (err) {
+      logger.warn(
+        { err, machineId: machine.id },
+        "computer wakes: runners unreadable"
+      );
+      return c.json(
+        {
+          code: "ROSTER_UNAVAILABLE",
+          error: "The agents could not be read. Try again.",
+        },
+        503
+      );
+    }
+    const agents = handedTo.map(({ a, items }) => ({
+      agentUserId: a.agentUserId,
+      name: a.name,
+      agentType: a.agentType,
+      template: a.template,
+      wake: a.wake,
+      sessions: items.map((s) => ({
+        id: s.id,
+        ...("resume" in s && s.resume ? { resume: true as const } : {}),
+        running: (runners.get(s.id) ?? []).some(
+          (r) => r.live && r.agentUserId === a.agentUserId
+        ),
+      })),
+    }));
     return c.json({
       computer,
       wakesAgents: true,
