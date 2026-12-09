@@ -736,15 +736,34 @@ export async function acquireMediaBytes(
     ({ mime, kind, size } = judged);
     bytes = result.bytes;
   } else {
-    // Bytes in hand are the caller's own (an agent's inline file): the
-    // store's type rule, as at the upload doors; no sniff.
     bytes = src.bytes;
-    mime = baseMimeType(src.mime) ?? "";
-    kind = src.kind ?? mediaKindOfMime(mime);
-    if (!isAllowedMimeType(mime)) {
-      return { ok: false, ...typeNotAllowed(mime), attempts };
+    if (accept === "any-inert") {
+      // An untrusted party's own bytes (a connector's attachment: an email's
+      // file part): the SAME rule as downloaded bytes, the declared type
+      // being the hint (a runnable type is refused, an image or a video is
+      // what its bytes prove). The store's allow-list alone would admit
+      // `text/html`.
+      const judged = judgeDownloaded(
+        bytes,
+        null,
+        baseMimeType(src.mime),
+        accept
+      );
+      if (!judged.ok) {
+        const { ok: _ok, ...refusal } = judged;
+        return { ok: false, ...refusal, attempts };
+      }
+      ({ mime, kind, size } = judged);
+    } else {
+      // Bytes in hand are the caller's own (an agent's inline file): the
+      // store's type rule, as at the upload doors; no sniff.
+      mime = baseMimeType(src.mime) ?? "";
+      kind = src.kind ?? mediaKindOfMime(mime);
+      if (!isAllowedMimeType(mime)) {
+        return { ok: false, ...typeNotAllowed(mime), attempts };
+      }
+      size = imageSizeOf(bytes, mime);
     }
-    size = imageSizeOf(bytes, mime);
   }
   const refused = bufferedPolicyRefusal(input, kind, mime, bytes.length);
   if (refused) return { ok: false, ...refused, attempts };
