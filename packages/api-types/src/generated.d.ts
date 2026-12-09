@@ -7664,6 +7664,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"offset"
 	];
+	readonly "graph.skeleton": readonly [
+		"version"
+	];
 	readonly "kinds.map": readonly [
 	];
 	readonly "lens.page": readonly [
@@ -20674,6 +20677,9 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 			}, z.core.$strict>,
 			z.ZodObject<{
 				fields: z.ZodArray<z.ZodObject<{
+					choicesFrom: z.ZodOptional<z.ZodObject<{
+						recipe: z.ZodString;
+					}, z.core.$strict>>;
 					default: z.ZodOptional<z.ZodUnknown>;
 					description: z.ZodOptional<z.ZodString>;
 					integer: z.ZodOptional<z.ZodBoolean>;
@@ -20684,10 +20690,16 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
 						icon: z.ZodOptional<z.ZodString>;
 						label: z.ZodOptional<z.ZodString>;
+						tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
 						value: z.ZodString;
 					}, z.core.$strict>>>;
 					required: z.ZodOptional<z.ZodBoolean>;
+					showWhen: z.ZodOptional<z.ZodObject<{
+						field: z.ZodString;
+						tag: z.ZodString;
+					}, z.core.$strict>>;
 					type: z.ZodEnum<{
+						app: "app";
 						boolean: "boolean";
 						choice: "choice";
 						number: "number";
@@ -20705,6 +20717,7 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
 			icon: z.ZodOptional<z.ZodString>;
 			label: z.ZodOptional<z.ZodString>;
+			tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
 			value: z.ZodString;
 		}, z.core.$strict>>>;
 		required: z.ZodOptional<z.ZodBoolean>;
