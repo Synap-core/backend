@@ -57,6 +57,20 @@ export class UnfiledAskDefinitionError extends Error {
 }
 
 /**
+ * True for the refusal above, also across a module copy (duck-typed on the
+ * name): a worker that retries on a throw must refuse this one ONCE, since it
+ * can never succeed on a retry.
+ */
+export function isUnfiledAskDefinitionError(
+  err: unknown
+): err is UnfiledAskDefinitionError {
+  return (
+    err instanceof UnfiledAskDefinitionError ||
+    (err instanceof Error && err.name === "UnfiledAskDefinitionError")
+  );
+}
+
+/**
  * The shared writers' last guard: throws when an AGENT's words (`agentUserId`
  * present) hold a definition. A person's or the pod's write (no agent) passes.
  */
