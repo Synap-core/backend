@@ -34,6 +34,54 @@ export const en = {
   "ask.title": "{name} needs",
   "ask.run": "Run",
   "ask.back": "Back",
+  // A file attached to the input: it rides on the two routes only.
+  "attach.add": "Attach a file",
+  "attach.remove": "Remove {name}",
+  "attach.with": "{line} · with {name}",
+  "attach.noSession":
+    "A file needs a space to live in, and work started here has none yet. Keep it as a note.",
+  "note.rowFile": "Keep as a note: {name}",
+  "attach.empty": "{name} is empty. Pick another file.",
+  "attach.tooLarge":
+    "{name} is larger than {limit}, the most one attached file can be here.",
+  "attach.unreadable": "Couldn’t read {name} on this device.",
+  "attach.refused.signIn":
+    "Your sign-in has expired. Sign in again, then retry.",
+  "attach.refused.space": "You can’t add files to the session’s space.",
+  "attach.refused.size": "The pod refused the file: it is larger than {limit}.",
+  "attach.refused.type": "This type of file can’t be stored on the pod.",
+  "attach.refused.other": "The upload didn’t go through.",
+  "route.keep.proposedFile":
+    "The note and its file wait for approval before they are saved.",
+  "route.keepFile.done": "Kept as a note in your pod, with its file.",
+  "route.keepFile.proposed": "The note is kept. Its file waits for approval.",
+  "route.keepFile.denied": "The note is kept, but its file was refused.",
+  "route.keepFile.failed": "The note is kept, but its file was not saved.",
+  "route.session.fileNoSpace":
+    "The session started without its file: the session is in no space, so there is nowhere to keep a file.",
+  "route.session.fileFailed": "The session started without its file.",
+  // Dictating into the input.
+  "voice.start": "Dictate",
+  "voice.stop": "Stop and write what was said",
+  "voice.listening": "Listening…",
+  "voice.listeningHint": "Say what you are looking for or what to work on.",
+  "voice.writing": "Writing what you said…",
+  "voice.denied":
+    "The microphone is blocked for this page. Allow it in your browser’s site settings, then try again.",
+  "voice.noMicrophone": "No microphone was found on this device.",
+  "voice.notStarted": "Couldn’t start recording.",
+  "voice.nothingHeard": "Nothing was recorded. Try again.",
+  "voice.tooLong":
+    "The recording is larger than {limit}, the most the pod writes down at once. Record a shorter one.",
+  "voice.refused.signIn":
+    "Your sign-in has expired. Sign in again, then retry.",
+  "voice.refused.type": "The pod can’t read this browser’s recording format.",
+  "voice.refused.budget":
+    "The pod’s AI budget is used up: nothing was written down.",
+  "voice.refused.notConfigured":
+    "Dictation is not set up on this pod: nothing was written down.",
+  "voice.refused.other": "Couldn’t write down what you said. Try again.",
+  "voice.empty": "The pod heard no words in the recording.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -66,6 +114,57 @@ export const fr: Catalog<typeof en> = {
   "ask.title": "{name} a besoin de",
   "ask.run": "Lancer",
   "ask.back": "Retour",
+  "attach.add": "Joindre un fichier",
+  "attach.remove": "Retirer {name}",
+  "attach.with": "{line} · avec {name}",
+  "attach.noSession":
+    "Un fichier a besoin d’un espace où vivre, et un travail démarré ici n’en a pas encore. Gardez-le comme note.",
+  "note.rowFile": "Garder comme note : {name}",
+  "attach.empty": "{name} est vide. Choisissez un autre fichier.",
+  "attach.tooLarge":
+    "{name} dépasse {limit}, le maximum pour un fichier joint ici.",
+  "attach.unreadable": "Impossible de lire {name} sur cet appareil.",
+  "attach.refused.signIn":
+    "Votre session a expiré. Reconnectez-vous, puis réessayez.",
+  "attach.refused.space":
+    "Vous ne pouvez pas ajouter de fichier dans l’espace de la session.",
+  "attach.refused.size": "Le pod a refusé le fichier : il dépasse {limit}.",
+  "attach.refused.type":
+    "Ce type de fichier ne peut pas être enregistré sur le pod.",
+  "attach.refused.other": "L’envoi n’a pas abouti.",
+  "route.keep.proposedFile":
+    "La note et son fichier attendent une approbation avant d’être enregistrés.",
+  "route.keepFile.done": "Gardée comme note dans votre pod, avec son fichier.",
+  "route.keepFile.proposed":
+    "La note est gardée. Son fichier attend une approbation.",
+  "route.keepFile.denied": "La note est gardée, mais son fichier a été refusé.",
+  "route.keepFile.failed":
+    "La note est gardée, mais son fichier n’a pas été enregistré.",
+  "route.session.fileNoSpace":
+    "La session a démarré sans son fichier : elle n’est dans aucun espace, il n’y a donc nulle part où garder un fichier.",
+  "route.session.fileFailed": "La session a démarré sans son fichier.",
+  "voice.start": "Dicter",
+  "voice.stop": "Arrêter et écrire ce qui a été dit",
+  "voice.listening": "Écoute…",
+  "voice.listeningHint": "Dites ce que vous cherchez ou sur quoi travailler.",
+  "voice.writing": "Écriture de ce que vous avez dit…",
+  "voice.denied":
+    "Le microphone est bloqué pour cette page. Autorisez-le dans les réglages du site de votre navigateur, puis réessayez.",
+  "voice.noMicrophone": "Aucun microphone n’a été trouvé sur cet appareil.",
+  "voice.notStarted": "Impossible de démarrer l’enregistrement.",
+  "voice.nothingHeard": "Rien n’a été enregistré. Réessayez.",
+  "voice.tooLong":
+    "L’enregistrement dépasse {limit}, le maximum que le pod écrit en une fois. Enregistrez-en un plus court.",
+  "voice.refused.signIn":
+    "Votre session a expiré. Reconnectez-vous, puis réessayez.",
+  "voice.refused.type":
+    "Le pod ne sait pas lire le format d’enregistrement de ce navigateur.",
+  "voice.refused.budget":
+    "Le budget IA du pod est épuisé : rien n’a été écrit.",
+  "voice.refused.notConfigured":
+    "La dictée n’est pas configurée sur ce pod : rien n’a été écrit.",
+  "voice.refused.other": "Impossible d’écrire ce que vous avez dit. Réessayez.",
+  "voice.empty": "Le pod n’a entendu aucun mot dans l’enregistrement.",
 };
 
 /** A key of this catalog: what the rules may name (checked by the build). */

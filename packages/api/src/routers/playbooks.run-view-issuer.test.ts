@@ -1,5 +1,5 @@
 /**
- * `playbooks.run` from a FRAMED VIEW (frame contract 23: a command bar drawn
+ * `playbooks.run` from a FRAMED VIEW (frame contract 24: a command bar drawn
  * by a renderer cell runs a playbook through `run_playbook`). The host stamps
  * the view's identity (`viewContext`); the door resolves its trust from the
  * pod's own rows (`resolveViewTrust`) and hands it to the ONE gate as the

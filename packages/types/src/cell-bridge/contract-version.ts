@@ -108,7 +108,15 @@
  *      `playbooks.list` `params`; `catalogs`, `collections` and
  *      `entityTypes` are list params. From 22 the shape also holds the host
  *      slots, the bar's messages and its context's fields.
- *  23  what a command bar runs and asks (founder 9 Dec 2026: the browser's
+ *  23  a block's action, as the person (`@synap-core/types/actions`): the
+ *      write op `act { action, subjectId, input, fingerprint }` (today
+ *      `answer-ask` → `focusSessions.answerOutput`), sent only by a frame its
+ *      host lets act (`CellFrameHostOptions.acts`; declared only by a
+ *      renderer bundle from Synap), answered `data.result` (`applied |
+ *      proposed | denied | stale | failed`); and the read `sessions.ask`
+ *      (`id`, `slot`): one question of a session, its stored slot, answer,
+ *      asker and the viewer's role (`askSlotAnswer`)
+ *  24  what a command bar runs and asks (founder 9 Dec 2026: the browser's
  *      palette, whole): the write ops `run_playbook` (`playbooks.run`, its
  *      launch choice `resolveRunChoice`) and `run_capability`
  *      (`capabilities.execute`), each governed with the frame as its issuer
@@ -119,4 +127,4 @@
  *      `synap:surface:open` is THE door a frame opens an object through;
  *      `synap:navigate` stays a clicked link (an href).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 23;
+export const CELL_BRIDGE_CONTRACT_VERSION = 24;

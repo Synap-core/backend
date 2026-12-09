@@ -8,10 +8,16 @@
  *                     with `expectedStatus`)
  *   delete_entity   → entities.delete
  *   create_relation → relations.create
- *   run_playbook    → playbooks.run (frame contract 23: its launch choice
+ *   run_playbook    → playbooks.run (frame contract 24: its launch choice
  *                     `resolveRunChoice`, the view as the gate's issuer)
  *   run_capability  → capabilities.execute (the view's trust resolved by
  *                     the service: an untrusted cell's run proposes)
+ *   act             → the ONE door its action names (`BLOCK_ACTIONS`,
+ *                     `@synap-core/types/actions`): `answer-ask` →
+ *                     focusSessions.answerOutput, as the person, only while
+ *                     the question is still open (`requireOpen`) and as it
+ *                     was shown (`askFingerprint`). Only a frame its host lets
+ *                     act sends it (`CellFrameHostOptions.acts`).
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
@@ -29,6 +35,9 @@
  *   update_entity   → the entity record as the write left it (`id` + `written`)
  *   delete_entity   → `{ id }`
  *   create_relation → the relation record (`id`, both ends, `type`)
+ *   act             → `{ result }` (`blockActionAnswer`): `applied`, or a
+ *                     denial whose `data.result` says `denied`, `stale` or
+ *                     `failed` (`blockActionErrorResult`); never thrown on
  *   run_playbook    → `{ sessionId, runId }` of the run that started
  *   run_capability  → `{ result }`, what the run answered
  *
@@ -37,6 +46,11 @@
  * (refused, skipped, not found, failed) is `denied` with the pod's sentence.
  */
 
+import {
+  blockActionAnswer,
+  blockActionErrorResult,
+  pickBlockActionInput,
+} from "@synap-core/types/actions";
 import type {
   CellBridgeMutateResult,
   CellFrameWriteRequest,
@@ -204,6 +218,47 @@ function lensContext(request: CellFrameWriteRequest) {
   return ws ? { context: { workspaceId: ws } } : undefined;
 }
 
+/**
+ * A block's action (`act`) → the one door the action table names. The input
+ * is checked against that action's own rule first (nothing is sent on a
+ * refusal); the door's refusal is the person's result (`stale`, `denied`,
+ * `failed`), with its sentence only when it is a readable one.
+ */
+async function actForFrame(
+  client: BridgeClient,
+  payload: Extract<CellFrameWriteRequest, { op: "act" }>["payload"]
+): Promise<CellBridgeMutateResult> {
+  const picked = pickBlockActionInput(payload.action, payload.input);
+  if (!picked.ok) return blockActionAnswer("denied", { error: picked.error });
+  switch (picked.action) {
+    case "answer-ask": {
+      const { slot, text, value } = picked.input;
+      try {
+        await client.focusSessions.answerOutput.mutate({
+          sessionId: payload.subjectId,
+          expectedLabel: slot,
+          ...(text !== undefined ? { text } : {}),
+          // The door parses it (`AskAnswerValueSchema`): a bad one is refused.
+          ...(value !== undefined
+            ? {
+                value: value as Parameters<
+                  BridgeClient["focusSessions"]["answerOutput"]["mutate"]
+                >[0]["value"],
+              }
+            : {}),
+          askFingerprint: payload.fingerprint,
+          requireOpen: true,
+        });
+      } catch (err) {
+        return blockActionAnswer(blockActionErrorResult(err), {
+          error: readableError((err as WriteError)?.message),
+        });
+      }
+      return blockActionAnswer("applied");
+    }
+  }
+}
+
 /** One checked, stamped write → the pod's governed door → its answer. */
 export async function writeForFrame(
   client: BridgeClient,
@@ -310,6 +365,8 @@ export async function writeForFrame(
           })
         );
       }
+      case "act":
+        return await actForFrame(client, request.payload);
       default: {
         // Every op of the one write table has a case: a new op fails the build here.
         const unanswered: never = request;

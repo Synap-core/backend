@@ -47,8 +47,11 @@ import {
  * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table; 18
  * adds the project filter (`CELL_BRIDGE_PROJECT_FILTER_OPS`); 19 adds
  * `data.kinds`; 20 adds `graph.skeleton`; 21 adds `work.graph`; from 22
- * also the host slots, the command bar's messages and its context's fields; 23 adds the runs
- * (`run_playbook`, `run_capability`), `ask.answer` and four open kinds.
+ * also the host slots, the command bar's messages and its context's fields;
+ * 23 adds the block action (`act`) and one question of a session
+ * (`sessions.ask`).
+ * 24 adds the runs (`run_playbook`, `run_capability`), `ask.answer` and
+ * four open kinds.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -72,7 +75,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   20: "df5e39240433747b6fc4d494d41ce26103818a1aa7ac7dcaecd0965b33185332",
   21: "86eb5d569238d89771de981512fce8aa17be82a9cdd70ebdc60cd2ae780167fe",
   22: "06b6d4dbb9d38cf9c4250ce5fc04540eae50740d1a1e7909dbc95929158c8752",
-  23: "542421188e758c92de562647ae47a6c41e888cade2d4ade3312e7f37c7e93ff0",
+  23: "dde3e57d6605fd38e3a6027613ab207b1bc1862a8fcdbc1fecd13f3ddbcb4543",
+  24: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
 };
 
 describe("the frame contract's version", () => {
@@ -140,6 +144,17 @@ describe("the frame contract's version", () => {
       "delete",
       "move",
     ]);
+  });
+
+  it("is at least 23 from the block action on (act, and one question of a session)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(23);
+    expect(CELL_BRIDGE_WRITE_OPS.act).toEqual({
+      action: "slug64!",
+      subjectId: "uuid!",
+      input: "object!",
+      fingerprint: "string!",
+    });
+    expect(CELL_BRIDGE_READ_OPS["sessions.ask"]).toEqual(["id", "slot"]);
   });
 
   it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {

@@ -738,7 +738,7 @@ describe("honest install doors and a visible wait", () => {
       >
     ).find((c) => c.name === "Old Mac")!;
     expect(old).toMatchObject({ installsFromPod: true, canInstall: false });
-    expect(old.why).toMatch(/does not carry it yet/);
+    expect(old.why).toMatch(/does not have the permission to install yet/);
     const ask = await asAgent("synap_request_installation", {
       capabilityKey: "media-ffmpeg",
       computer: OLD,
@@ -775,7 +775,7 @@ describe("honest install doors and a visible wait", () => {
     ).rows as [{ id: string }];
     expect(await waitingOn(OLD)).toEqual({
       reason: "RUNNER_NEVER_SEEN",
-      text: "The computer has not asked for its installs yet: is synap worker running on it?",
+      text: "Old Mac has not asked for its installs yet: check that Synap is running on it.",
       since: null,
     });
 

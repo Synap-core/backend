@@ -69,6 +69,13 @@ export const CELL_BRIDGE_READ_OPS = {
   // `projects.get` with its pillars (`projectPillarsAnswer`).
   // `playbookIds` (frame contract 8): several processes in one read.
   "sessions.get": ["id"],
+  // ONE question of a session (frame contract 23): the stored slot with its
+  // answer, the asker and the viewer's role, read on the viewer's own floor
+  // (`focusSessions.askSlot`, lean through `askSlotAnswer`), the read the
+  // shared `askEmbedRead` draws an ask card from. `slot` is the slot's key or
+  // label, as a `:::synap-ask` directive names it. A session or a slot the
+  // viewer cannot read is an error, never an empty answer.
+  "sessions.ask": ["id", "slot"],
   "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
@@ -202,7 +209,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "search.records": ["query", "collections", "entityTypes", "limit", "prefix"],
   "entities.recent": ["profileSlug", "limit"],
   "commands.list": ["limit"],
-  // ONE ANSWER from the pod (frame contract 23): the recall door
+  // ONE ANSWER from the pod (frame contract 24): the recall door
   // (`knowledge.answer`, what `synap_ask` answers), brief, with the sources it
   // drew from (`askAnswerAnswer`). It runs a model: a bar asks it when the
   // person asks, never per keystroke. No stream: one answer, the frame draws
@@ -323,6 +330,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
   "sessions.get": "unaffected",
+  // One question of one session by its id (frame contract 23).
+  "sessions.ask": "unaffected",
   "playbook.process": "unaffected",
   "playbook.scorecard": "unaffected",
   "project.pillars": "unaffected",
@@ -381,7 +390,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "commands.list": "unaffected",
   "find.things": "refused",
   "search.records": "refused",
-  // One answer over the whole space's recall (frame contract 23).
+  // One answer over the whole space's recall (frame contract 24).
   "ask.answer": "refused",
 };
 
@@ -864,7 +873,7 @@ export interface CommandFrame {
   /** Its declared parameter schema, never a made-up form. */
   parameters: Record<string, unknown>;
   /**
-   * The page it opens on (frame contract 23), through `synap:surface:open`:
+   * The page it opens on (frame contract 24), through `synap:surface:open`:
    * its tool's page for a tool verb, its skill's page for a skill. Absent
    * when the pod could not name one.
    */
@@ -1868,7 +1877,7 @@ export function capabilitiesListAnswer(
   };
 }
 
-// ── One answer from the pod (frame contract 23) ─────────────────────────────
+// ── One answer from the pod (frame contract 24) ─────────────────────────────
 
 /** One source an answer drew from. */
 export interface AskSourceFrame {

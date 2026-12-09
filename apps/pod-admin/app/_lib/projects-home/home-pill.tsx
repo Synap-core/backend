@@ -10,8 +10,12 @@
  * highlighted row (the first by default), once the list has settled for the
  * words typed; "Show all results" hands them to the bar itself.
  *
- * Attaching and dictating are not drawn: none of their controls is until it
- * works.
+ * Inside the pill (`command-bar/input-extras.tsx`, shared with the bar): "+"
+ * attaches ONE file, shown as a chip; with a file the list offers only the
+ * routes that can carry it ("Start work on", "Keep as a note"), never find
+ * rows. The microphone dictates into the pill; it is drawn only when the pod
+ * can write a recording down, and while it listens a stop control takes its
+ * place.
  *
  * The send button is the page's one filled control.
  */
@@ -30,8 +34,19 @@ import {
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { useCommandBar } from "../command-bar/command-bar";
 import {
+  AttachControl,
+  AttachmentChip,
+  InputSaid,
+  useAttachment,
+  useDictation,
+  VoiceControl,
+  VoiceMark,
+} from "../command-bar/input-extras";
+import { COMMAND_BAR_CATALOGS } from "../command-bar/copy";
+import {
   processHref,
   RouteAsk,
+  RouteFileLine,
   RouteRowView,
   RouteSaid,
   useIntentRoutes,
@@ -42,11 +57,13 @@ import {
   moveHighlight,
   type IntentRow,
 } from "../command-bar/routes-model";
+import { withDictation } from "../command-bar/voice-model";
 import { PROJECTS_HOME_CATALOGS } from "./copy";
 import { PILL_RESULTS_CAP } from "./projects-home-model";
 
 export function HomePill() {
   const t = useT(PROJECTS_HOME_CATALOGS);
+  const tr = useT(COMMAND_BAR_CATALOGS);
   const router = useRouter();
   const role = useConsoleRole();
   const bar = useCommandBar();
@@ -55,26 +72,42 @@ export function HomePill() {
   const listboxId = useId();
   const optionId = (idx: number) => `${listboxId}-option-${idx}`;
 
+  const attach = useAttachment();
+  const attached = attach.file !== null;
+  const voice = useDictation({
+    // What was said joins the words; the person reads it, then sends.
+    onText: (said) => {
+      setQuery((q) => withDictation(q, said));
+      setActiveIdx(0);
+    },
+  });
+  const listening = voice.phase !== "idle";
+
   const typed = query.trim();
-  const active = typed.length > 0;
-  const search = usePodSearch({ active, query });
+  // A file alone is something to act on: it can be kept.
+  const active = typed.length > 0 || attached;
+  // A file has no door to a find: with one, nothing is searched.
+  const search = usePodSearch({ active: active && !attached, query });
   const routes = useIntentRoutes({
     active,
     query,
+    attachment: attach.file,
     onGo: (href) => router.push(href),
     // Words typed while the note was being saved are not the note: kept.
     onKept: (saved) => setQuery((q) => (q.trim() === saved ? "" : q)),
+    onFileSent: attach.clear,
   });
   const rows = intentRows<SearchResult, NonNullable<typeof routes.process>>({
     typed,
     find: search.results,
     findKey: (r) => `${r.category}-${r.id}`,
     process: routes.process,
-    attached: false,
+    attached,
     cap: PILL_RESULTS_CAP,
   });
-  const more = search.results.length > PILL_RESULTS_CAP;
-  const settling = search.searching || routes.settling;
+  const more = !attached && search.results.length > PILL_RESULTS_CAP;
+  // With a file nothing is searched: only the routes can still settle.
+  const settling = (!attached && search.searching) || routes.settling;
 
   useEffect(() => {
     if (activeIdx >= rows.length) setActiveIdx(0);
@@ -82,10 +115,12 @@ export function HomePill() {
 
   function take(row: IntentRow<SearchResult> | undefined) {
     if (!row) {
-      if (!settling) bar?.open(typed);
+      if (!settling && !listening) bar?.open(typed);
       return;
     }
-    if (!canTake(row, settling)) return;
+    // While the pill listens or writes, nothing is taken: the words that
+    // are coming belong to the row chosen after them.
+    if (listening || !canTake(row, settling)) return;
     if (row.kind === "find") router.push(row.result.href);
     else if (row.kind === "process" && row.how.act === "page") {
       router.push(processHref(role, row.process.id));
@@ -98,6 +133,7 @@ export function HomePill() {
     // While a process asks for its inputs the rows are not drawn: no key
     // moves or takes one.
     if (routes.asking && e.key !== "Escape") return;
+    if (listening) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       setActiveIdx((i) => moveHighlight(i, e.key as "ArrowDown", rows.length));
@@ -107,6 +143,9 @@ export function HomePill() {
     } else if (e.key === "Escape" && query) {
       e.preventDefault();
       setQuery("");
+    } else if (e.key === "Backspace" && !e.repeat && !query && attached) {
+      // Nothing left to erase but the file.
+      attach.clear();
     }
   }
 
@@ -117,13 +156,20 @@ export function HomePill() {
         size="lg"
         radius="full"
         variant="flat"
-        placeholder={t("pill.placeholder")}
+        placeholder={
+          voice.phase === "listening"
+            ? tr("voice.listeningHint")
+            : t("pill.placeholder")
+        }
+        isReadOnly={listening}
         aria-label={t("pill.label")}
         value={query}
         onValueChange={(next) => {
           setQuery(next);
           // New words, new rows: Enter takes the first again.
           setActiveIdx(0);
+          attach.dismiss();
+          voice.dismiss();
         }}
         onKeyDown={onKeyDown}
         role="combobox"
@@ -138,31 +184,46 @@ export function HomePill() {
             ? optionId(activeIdx)
             : undefined
         }
+        startContent={
+          <span className="flex min-w-0 shrink-0 items-center gap-2">
+            <AttachControl
+              attach={attach}
+              isDisabled={routes.pending || listening}
+            />
+            <AttachmentChip attach={attach} />
+            <VoiceMark voice={voice} />
+          </span>
+        }
         endContent={
-          <Button
-            isIconOnly
-            radius="full"
-            color="primary"
-            aria-label={
-              !first
-                ? t("pill.send.search")
-                : first.kind === "find"
-                  ? t("pill.send.open")
-                  : t("pill.send.take")
-            }
-            isDisabled={routes.pending}
-            onPress={() => take(first)}
-            className="h-11 w-11 min-w-11 shrink-0"
-          >
-            <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden />
-          </Button>
+          <span className="flex shrink-0 items-center gap-1">
+            <VoiceControl voice={voice} isDisabled={routes.pending} />
+            <Button
+              isIconOnly
+              radius="full"
+              color="primary"
+              aria-label={
+                !first
+                  ? t("pill.send.search")
+                  : first.kind === "find"
+                    ? t("pill.send.open")
+                    : t("pill.send.take")
+              }
+              isDisabled={routes.pending || listening}
+              onPress={() => take(first)}
+              className="h-11 w-11 min-w-11 shrink-0"
+            >
+              <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden />
+            </Button>
+          </span>
         }
         classNames={{
           inputWrapper:
-            "h-14 bg-foreground/[0.04] pl-6 pr-1.5 shadow-none ring-1 ring-inset ring-foreground/10",
+            "h-14 bg-foreground/[0.04] pl-2 pr-1.5 shadow-none ring-1 ring-inset ring-foreground/10",
           input: "text-[15px]",
         }}
       />
+
+      <InputSaid attach={attach} voice={voice} />
 
       {(active || routes.said) && (
         <div className="overflow-hidden rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
@@ -198,6 +259,7 @@ export function HomePill() {
                     id={optionId(idx)}
                     row={row}
                     typed={typed}
+                    attachedName={attach.file?.name}
                     active={idx === activeIdx}
                     matchFailed={routes.matchFailed}
                     onSelect={() => take(row)}
@@ -208,6 +270,7 @@ export function HomePill() {
             </div>
           )}
 
+          {!routes.asking && <RouteFileLine attached={attached} />}
           <RouteSaid routes={routes} />
 
           {search.findFailed && (

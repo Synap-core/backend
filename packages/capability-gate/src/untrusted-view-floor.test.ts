@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 
 /**
- * A run asked for by an UNTRUSTED FRAMED VIEW (frame contract 23: a command
+ * A run asked for by an UNTRUSTED FRAMED VIEW (frame contract 24: a command
  * bar drawn by a renderer cell runs a capability) ALWAYS files a proposal.
  * The door resolves the view's trust server-side (`resolveViewTrust`) and
  * hands the gate `untrustedView`; this file tries to DEFEAT the floor:

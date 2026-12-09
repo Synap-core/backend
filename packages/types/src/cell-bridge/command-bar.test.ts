@@ -253,7 +253,7 @@ describe("the lean answers", () => {
   });
 });
 
-describe("what a command bar runs and asks (frame contract 23)", () => {
+describe("what a command bar runs and asks (frame contract 24)", () => {
   it("an action names the page it opens on, checked", () => {
     const action = {
       verbId: "summarize",

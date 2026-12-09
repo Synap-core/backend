@@ -949,7 +949,7 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     param: "viewContext",
     door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
     reason:
-      "NOT A FRAME HOST. `viewContext` is the identity of a framed view (a renderer cell, frame contract 23) that pod admin's frame host stamps on the person's tRPC run; the service resolves its trust from the cell's row and an untrusted view's run proposes. A Hub key is an agent or an app, never a frame: a key naming a view would only TIGHTEN its own run, and a frame never holds a key (no token crosses into a sandbox). Frames reach this service through `capabilities.execute` alone.",
+      "NOT A FRAME HOST. `viewContext` is the identity of a framed view (a renderer cell, frame contract 24) that pod admin's frame host stamps on the person's tRPC run; the service resolves its trust from the cell's row and an untrusted view's run proposes. A Hub key is an agent or an app, never a frame: a key naming a view would only TIGHTEN its own run, and a frame never holds a key (no token crosses into a sandbox). Frames reach this service through `capabilities.execute` alone.",
   },
   {
     service: "execute-capability",

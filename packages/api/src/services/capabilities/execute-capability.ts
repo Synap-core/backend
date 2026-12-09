@@ -611,7 +611,7 @@ export async function executeCapability(input: {
    */
   automationRun?: AutomationRunContext | null;
   /**
-   * The FRAMED VIEW that asked for this run (frame contract 23: a command bar
+   * The FRAMED VIEW that asked for this run (frame contract 24: a command bar
    * drawn by a renderer cell), as the host stamped it: an IDENTITY, never a
    * trust claim. Its trust is resolved here, server-side (`resolveViewTrust`:
    * the cell's `trust_level`), and a view that cannot be proven trusted makes

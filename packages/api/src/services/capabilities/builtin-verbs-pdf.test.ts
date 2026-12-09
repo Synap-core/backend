@@ -19,7 +19,12 @@
  * under the agent; a proposed file reports `link: "pending"` and makes no
  * edge; a failed edge is reported, never swallowed; the same bytes already
  * held are REUSED; a file the door does not keep is `PDF_RESULT_NOT_KEPT`;
- * `pdf.info` creates nothing.
+ * `pdf.info` creates nothing. PLACEMENT (finding 3725e619): the door runs in
+ * the home the sources share, never the caller's lens or a default space; a
+ * private source, or sources homed apart, give an owner-only file (stored
+ * with no space, minted un-homed, nothing reused). The real door's homing
+ * and read floor are driven on PGlite in
+ * `services/pdf/__tests__/pdf-placement.pglite.test.ts`.
  *
  * NOT covered here: the engine wire (stirling-client.test.ts); the doors'
  * own governance (their own suites); a live pod (the devbox/CI pglite run).
@@ -35,8 +40,24 @@ const h = vi.hoisted(() => ({
   findHeld: vi.fn(),
   createCaller: vi.fn(),
   linkCreate: vi.fn(),
-  defaultWorkspace: vi.fn(),
+  /** The sources' placement rows (`sourceHomes` reads `entities`). */
+  homeRows: vi.fn(),
+  /** The door's check that the person may write in an explicit home. */
+  membership: vi.fn(),
 }));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const chain = {
+    from: () => chain,
+    where: async () => h.homeRows(),
+  };
+  return {
+    ...actual,
+    db: { select: () => chain },
+    getWorkspaceMembership: h.membership,
+  };
+});
 
 vi.mock("../../routers/file-upload.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -56,9 +77,6 @@ vi.mock("../focus-sessions/record-session-artifact.js", () => ({
 vi.mock("../../routers/relations.js", () => ({
   relationsRouter: { createCaller: h.createCaller },
 }));
-vi.mock("../../utils/user-default-workspace.js", () => ({
-  findUserDefaultWorkspaceId: h.defaultWorkspace,
-}));
 vi.mock("../pdf/stirling-client.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../pdf/stirling-client.js")>();
@@ -76,6 +94,7 @@ const SRC = "11111111-1111-4111-8111-111111111111";
 const SRC_2 = "22222222-2222-4222-8222-222222222222";
 const NEW_FILE = "33333333-3333-4333-8333-333333333333";
 const WS = "44444444-4444-4444-8444-444444444444";
+const OTHER_WS = "55555555-5555-4555-8555-555555555555";
 const PDF = Buffer.from("%PDF-1.7\nresult\n%%EOF");
 
 const ctx: BuiltinVerbContext = {
@@ -133,7 +152,16 @@ beforeEach(() => {
   });
   h.linkCreate.mockResolvedValue({ id: "rel-1", status: "created" });
   h.createCaller.mockReturnValue({ create: h.linkCreate });
-  h.defaultWorkspace.mockResolvedValue(null);
+  // By default every source is a pod-wide file homed in WS.
+  h.homeRows.mockImplementation(async () =>
+    [SRC, SRC_2].map((id) => ({
+      id,
+      workspaceId: null,
+      homeWorkspaceId: WS,
+    }))
+  );
+  // The person writes in every space unless a test says otherwise.
+  h.membership.mockResolvedValue({ role: "editor" });
 });
 afterEach(() => {
   if (ORIGINAL_URL === undefined) delete process.env.STIRLING_URL;
@@ -149,6 +177,7 @@ describe("registration", () => {
     "pdf.redact",
     "pdf.to_pdf",
     "pdf.to_markdown",
+    "pdf.from_document",
     "pdf.info",
   ];
   it("every PDF verb has a handler and a param schema; only pdf.info is read-only", () => {
@@ -242,14 +271,6 @@ describe("refusals: nothing runs, the class and code say why", () => {
     const err = await refusalOf(run("pdf.ocr", { fileId: SRC }));
     expect(err.code).toBe("NOT_A_PDF");
     expect(h.callStirling).not.toHaveBeenCalled();
-  });
-
-  it("no space to file the result in: validation PDF_NO_SPACE, nothing stored", async () => {
-    const err = await refusalOf(
-      run("pdf.compress", { fileId: SRC }, { ...ctx, workspaceId: null })
-    );
-    expect(err.code).toBe("PDF_NO_SPACE");
-    expect(h.storeFile).not.toHaveBeenCalled();
   });
 });
 
@@ -407,9 +428,87 @@ describe("the happy path: a governed new file, linked derived_from its source", 
     expect(files[0].filename).toBe("Brief.docx");
     expect(h.storeFile.mock.calls[0]![1].title).toBe("Brief (PDF)");
   });
+});
 
-  it("no ambient workspace: the person's default space is used", async () => {
-    h.defaultWorkspace.mockResolvedValueOnce(WS);
+describe("placement: the sources' home, never the caller's lens (finding 3725e619)", () => {
+  it("a PRIVATE source (no space, no home): owner-only, even called from WS: stored with no space, minted with none, nothing reused", async () => {
+    h.homeRows.mockResolvedValueOnce([
+      { id: SRC, workspaceId: null, homeWorkspaceId: null },
+    ]);
+    // A file of WS already holds these bytes: it is readable by WS, wider
+    // than the source, so it is never the answer.
+    h.findHeld.mockResolvedValue({
+      fileEntityId: "held-in-ws",
+      documentId: "held-doc",
+      size: PDF.length,
+    });
+    const out = await run(
+      "pdf.compress",
+      { fileId: SRC },
+      { ...ctx, workspaceId: WS }
+    );
+    expect(h.findHeld).not.toHaveBeenCalled();
+    // Owner-only asks no space's membership: there is no space.
+    expect(h.membership).not.toHaveBeenCalled();
+    expect(h.storeDoc.mock.calls[0]![0].workspaceId).toBeNull();
+    expect(h.storeFile.mock.calls[0]![1].workspaceId).toBeNull();
+    // The derived_from edge still goes through the governed caller, with
+    // no space on it.
+    expect(h.linkCreate).toHaveBeenCalledTimes(1);
+    expect(h.linkCreate.mock.calls[0]![0]).toMatchObject({
+      sourceEntityId: NEW_FILE,
+      targetEntityId: SRC,
+      type: "derived_from",
+    });
+    expect(h.linkCreate.mock.calls[0]![0]).not.toHaveProperty("workspaceId");
+    expect(out).toMatchObject({ status: "created", fileEntityId: NEW_FILE });
+    expect(out.reused).toBeUndefined();
+  });
+
+  it("a source IN a space homes the result there, whatever the caller's lens", async () => {
+    h.homeRows.mockResolvedValueOnce([
+      { id: SRC, workspaceId: OTHER_WS, homeWorkspaceId: null },
+    ]);
+    await run("pdf.compress", { fileId: SRC }, { ...ctx, workspaceId: WS });
+    // The door checked the PERSON may write in that home, once.
+    expect(h.membership.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      [OTHER_WS, "user-1"],
+    ]);
+    expect(h.findHeld.mock.calls[0]![0].workspaceId).toBe(OTHER_WS);
+    expect(h.storeDoc.mock.calls[0]![0].workspaceId).toBe(OTHER_WS);
+    expect(h.storeFile.mock.calls[0]![1].workspaceId).toBe(OTHER_WS);
+    expect(h.linkCreate.mock.calls[0]![0].workspaceId).toBe(OTHER_WS);
+  });
+
+  it("a person who only READS the sources' home: refused (PDF_RESULT_NOT_KEPT, permission), nothing stored, no edge", async () => {
+    h.homeRows.mockResolvedValueOnce([
+      { id: SRC, workspaceId: OTHER_WS, homeWorkspaceId: null },
+    ]);
+    h.membership.mockResolvedValue({ role: "viewer" });
+    const err = await refusalOf(
+      run("pdf.compress", { fileId: SRC }, { ...ctx, workspaceId: WS })
+    );
+    expect(err.code).toBe("PDF_RESULT_NOT_KEPT");
+    expect(err.errorClass).toBe("permission");
+    expect(h.storeDoc).not.toHaveBeenCalled();
+    expect(h.storeFile).not.toHaveBeenCalled();
+    expect(h.linkCreate).not.toHaveBeenCalled();
+  });
+
+  it("pdf.merge of sources homed apart: owner-only (never the wider of the two)", async () => {
+    h.readable.mockImplementation(async (_u: string, id: string) =>
+      readableFile({ id, storageKey: `k/${id}` })
+    );
+    h.homeRows.mockResolvedValueOnce([
+      { id: SRC, workspaceId: null, homeWorkspaceId: WS },
+      { id: SRC_2, workspaceId: OTHER_WS, homeWorkspaceId: null },
+    ]);
+    await run("pdf.merge", { fileIds: [SRC, SRC_2] });
+    expect(h.storeDoc.mock.calls[0]![0].workspaceId).toBeNull();
+    expect(h.storeFile.mock.calls[0]![1].workspaceId).toBeNull();
+  });
+
+  it("no ambient workspace and a homed source: the source's home", async () => {
     await run("pdf.compress", { fileId: SRC }, { ...ctx, workspaceId: null });
     expect(h.storeFile.mock.calls[0]![1].workspaceId).toBe(WS);
     expect(h.linkCreate.mock.calls[0]![0].workspaceId).toBe(WS);

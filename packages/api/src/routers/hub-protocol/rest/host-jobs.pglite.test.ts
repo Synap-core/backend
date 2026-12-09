@@ -226,7 +226,12 @@ describe("host-jobs routes — who may call", () => {
         {}
       );
       expect(res.status).toBe(403);
-      expect(await res.json()).toMatchObject({ code: "SCOPE_REQUIRED" });
+      const body = (await res.json()) as { code: string; error: string };
+      expect(body.code).toBe("SCOPE_REQUIRED");
+      // The runner logs these words as they are (synap-cli wire.ts): they
+      // must hold when the switch is already on and only the key lacks the
+      // permission, so never "turn it on" alone.
+      expect(body.error).toMatch(/press Repair there if it is already on/);
     }
   });
 

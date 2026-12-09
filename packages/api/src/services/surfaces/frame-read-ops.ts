@@ -520,6 +520,17 @@ export async function runFrameReadOp(
         .createCaller(ctx)
         .getLean({ id: required(op, "an id", str(p.id)) });
     }
+    // One question of one session (frame contract 23): the read an ask card
+    // draws from, on the viewer's floor; no slot is the procedure's
+    // NOT_FOUND, never an empty question.
+    case "sessions.ask": {
+      const { focusSessionsRouter } =
+        await import("../../routers/focus-sessions.js");
+      return focusSessionsRouter.createCaller(ctx).askSlot({
+        id: required(op, "an id", str(p.id)),
+        slot: required(op, "a slot", str(p.slot)),
+      });
+    }
     case "playbook.process": {
       // By id, whatever the lens: the process reads the playbook on the
       // caller's floor and each part in the playbook's OWN space.
@@ -745,7 +756,7 @@ export async function runFrameReadOp(
         { workspaceId: lens, userId },
         { limit: null }
       );
-      // Each action with the page it opens on (frame contract 23): its skill,
+      // Each action with the page it opens on (frame contract 24): its skill,
       // else the tool row that owns its verb.
       const actions = projectWithSource(capabilities).map(
         ({ action, source }) => ({
@@ -765,7 +776,7 @@ export async function runFrameReadOp(
         int(p.limit, 1, COMMANDS_FRAME_MAX) ?? COMMANDS_FRAME_MAX
       );
     }
-    // ── ONE ANSWER from the pod (frame contract 23): the recall door, brief.
+    // ── ONE ANSWER from the pod (frame contract 24): the recall door, brief.
     // Floored like every recall (`resolveKnowledgeLens`: the space must be the
     // caller's), lean through `askAnswerAnswer`.
     case "ask.answer": {
