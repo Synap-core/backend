@@ -446,9 +446,10 @@ export const NAV_PAGES = [
     audience: "member",
   },
   {
-    // The pod's machine: memory, disks, database connections against
-    // their alert thresholds, and the safe actions that free room
-    // (plan P3, G10). Home's "resources" row opens here.
+    // ONE pod's health (pod health W3): its work and reactions (the
+    // bundle's `health-section` cell), "Analyze with AI", and its machine
+    // as one section, against its alert thresholds with the safe actions
+    // that free room (plan P3, G10, Q1). Home's "resources" row opens here.
     id: "health",
     href: "/health",
     label: "Pod health",

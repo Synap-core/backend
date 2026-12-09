@@ -1,8 +1,11 @@
 /**
- * Pod health's body, rendered (react-dom/server) in each state it answers:
- * loading, a failed read (error + Retry, never an empty healthy page), an
- * unreadable answer, all good (no actions), and alerts whose actions are the
- * ones that help them.
+ * Pod health's Machine section, rendered (react-dom/server) in each state it
+ * answers: loading, a failed read (error + Retry, never an empty healthy
+ * section), an unreadable answer, all good, and alerts. At rest it shows the
+ * mark and the sentence only; the readings, the actions that help the
+ * current alerts and the thresholds sit behind "Readings and what frees room"
+ * (`MachineDetails`). Nothing in it is a filled button: the page's one filled
+ * button is the header's.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -13,7 +16,11 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 
-import { HealthBody, type HealthHandlers } from "./health-view";
+import {
+  MachineDetails,
+  MachineSection,
+  type HealthHandlers,
+} from "./health-view";
 import { parsePodHealth, type PodHealthView } from "./health-model";
 import { at, NOW, wire } from "./health-fixture";
 
@@ -30,16 +37,24 @@ const view = (over: Record<string, unknown> = {}): PodHealthView => {
   return v;
 };
 
-const render = (state: Parameters<typeof HealthBody>[0]["state"]) =>
+const render = (state: Parameters<typeof MachineSection>[0]["state"]) =>
   renderToStaticMarkup(
-    <HealthBody state={state} handlers={handlers} now={NOW} />
+    <MachineSection state={state} handlers={handlers} now={NOW} />
+  );
+const details = (v: PodHealthView) =>
+  renderToStaticMarkup(
+    <MachineDetails view={v} handlers={handlers} now={NOW} />
   );
 
-describe("HealthBody states", () => {
-  it("loading draws the readings card's skeleton", () => {
+/** HeroUI's solid (filled) button is the only one with this class. */
+const filled = (html: string) =>
+  (html.match(/text-primary-foreground/g) ?? []).length;
+
+describe("Machine section states", () => {
+  it("loading draws the Machine card's skeleton", () => {
     const out = render({ kind: "loading" });
     expect(out).toContain('aria-busy="true"');
-    expect(out).toContain("Readings");
+    expect(out).toContain("Machine");
     expect(out).not.toContain("All good");
   });
 
@@ -57,18 +72,18 @@ describe("HealthBody states", () => {
     expect(out).toContain(">Retry<");
   });
 
-  it("all good: the sentence, the readings, no actions, thresholds behind a disclosure", () => {
+  it("at rest: the mark and the sentence, the rest behind one disclosure", () => {
     const out = render({ kind: "ready", view: view() });
+    expect(out).toContain("Machine");
     expect(out).toContain("All good");
-    expect(out).toContain("Memory");
-    expect(out).toContain("52% · 8.0 GB available of 16 GB");
-    expect(out).toContain("Not measured");
-    expect(out).not.toContain("What frees room");
-    expect(out).toContain("Change thresholds");
-    expect(out).not.toContain("Save thresholds");
+    expect(out).toContain(">Readings and what frees room<");
+    expect(out).toContain('aria-expanded="false"');
+    expect(out).not.toContain("Memory");
+    expect(out).not.toContain("Change thresholds");
+    expect(filled(out)).toBe(0);
   });
 
-  it("a disk alert: the mark and sentence first, then what frees room", () => {
+  it("an alert at rest: its sentence first, its actions one rung away", () => {
     const out = render({
       kind: "ready",
       view: view({
@@ -83,19 +98,47 @@ describe("HealthBody states", () => {
         ],
       }),
     });
-    expect(out).toContain("Critical");
     expect(out).toContain("The data disk is nearly full since 21:05");
+    expect(out).not.toContain(">Trim<");
+    expect(filled(out)).toBe(0);
+  });
+
+  it("behind the disclosure, all good: the readings, no actions, thresholds behind their own", () => {
+    const out = details(view());
+    expect(out).toContain("Memory");
+    expect(out).toContain("52% · 8.0 GB available of 16 GB");
+    expect(out).toContain("Not measured");
+    expect(out).not.toContain("What frees room");
+    expect(out).toContain("Change thresholds");
+    expect(out).not.toContain("Save thresholds");
+  });
+
+  it("a disk alert, behind the disclosure: what frees room, never filled", () => {
+    const out = details(
+      view({
+        level: "critical",
+        alerts: [
+          {
+            metric: "disk:data",
+            level: "critical",
+            since: at(21, 5),
+            value: 96,
+          },
+        ],
+      })
+    );
     expect(out).toContain("What frees room");
     expect(out).toContain("Frees up to 853 MB. Docker keeps 2 GB");
     expect(out).toContain("Keeps the current and the previous release");
     expect(out).toContain(">Trim<");
     expect(out).not.toContain("Restart a service");
+    // The page's one filled button is the header's.
+    expect(filled(out)).toBe(0);
   });
 
   it("memory pressure: pause doors and a restart, never a disk action", () => {
-    const out = render({
-      kind: "ready",
-      view: view({
+    const out = details(
+      view({
         level: "warning",
         alerts: [
           {
@@ -105,9 +148,8 @@ describe("HealthBody states", () => {
             value: 12,
           },
         ],
-      }),
-    });
-    expect(out).toContain("Memory pressure is high since 22:40");
+      })
+    );
     // Runs left the console: the door opens Work in the app.
     expect(out).not.toContain('href="/runs"');
     expect(out).toContain('href="synap://open/app/sessions?view=moving"');
