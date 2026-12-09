@@ -749,7 +749,7 @@ describe("a run-mark update: tried until the wake or run changes", () => {
     await markHermes();
     expect(await servedTried()).toBe(true);
 
-    h.catalogs.hermes = catalog("h-2", hermes({ wake: WAKE_HERMES_V2 }));
+    h.catalogs.hermes = thirdParty("h-2", hermes({ wake: WAKE_HERMES_V2 }));
     expect(
       (
         await applyPackageUpdate(person(), {
@@ -761,7 +761,7 @@ describe("a run-mark update: tried until the wake or run changes", () => {
     expect(await mark()).toEqual({ tried_hash: null, tried_at: null });
     expect(await servedTried()).toBe(false);
 
-    h.catalogs.hermes = catalog("h-3", hermes({ wake: WAKE_HERMES }));
+    h.catalogs.hermes = thirdParty("h-3", hermes({ wake: WAKE_HERMES }));
     expect(
       (
         await applyPackageUpdate(person(), {
@@ -777,7 +777,7 @@ describe("a run-mark update: tried until the wake or run changes", () => {
   it("an update that leaves wake and run alone keeps the mark", async () => {
     await markHermes();
     const before = await mark();
-    h.catalogs.hermes = catalog("h-2", hermes({ timeoutSeconds: 3600 }));
+    h.catalogs.hermes = thirdParty("h-2", hermes({ timeoutSeconds: 3600 }));
     const report = await reconcileStandaloneConfigsToTemplates({
       packageSlugs: ["hermes"],
     });
