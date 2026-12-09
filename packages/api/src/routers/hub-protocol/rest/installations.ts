@@ -136,7 +136,7 @@ const InstallationSchema = z
       })
       .nullable()
       .describe(
-        "Why a planned installation has not started: the switch is off (INSTALLS_OFF), it is on but no live key of the computer carries it (INSTALLS_KEY_MISSING), the computer's runner never asked for work (RUNNER_NEVER_SEEN) or not since `since` (RUNNER_QUIET), else QUEUED; `text` is the sentence for the person. Null when it is not planned or a job of it is running"
+        "Why a planned installation has not started: the switch is off (INSTALLS_OFF), it is on but no live key of the computer carries it (INSTALLS_KEY_MISSING), no job of it is queued because it waits for a prerequisite (PREREQUISITE) or nothing queued it (NOT_QUEUED), the computer's runner never asked for work (RUNNER_NEVER_SEEN) or not since `since` (RUNNER_QUIET), else QUEUED; `text` is the sentence for the person. Null when it is not planned or a job of it is running"
       ),
     updatedAt: z.string(),
   })

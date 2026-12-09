@@ -749,7 +749,7 @@ describe("honest install doors and a visible wait", () => {
     });
   });
 
-  it("a planned install says why it waits: the key, the runner, then queued; nothing once a job is out", async () => {
+  it("a planned install says why it waits: the key, nothing queued, the runner, then queued; nothing once a job is out", async () => {
     const [{ id }] = (
       await q<{ id: string }>(
         `INSERT INTO installations (user_id, kind, capability_key, machine_user_id, manifest, desired_state, status)
@@ -763,6 +763,16 @@ describe("honest install doors and a visible wait", () => {
       `UPDATE api_keys SET scope = array_append(scope, 'host.runner') WHERE user_id = $1`,
       [OLD]
     );
+    // No job of it queued (and no prerequisite): never "Queued".
+    expect((await waitingOn(OLD))?.reason).toBe("NOT_QUEUED");
+
+    const [{ id: jobId }] = (
+      await q<{ id: string }>(
+        `INSERT INTO host_jobs (kind, installation_id, user_id, machine_user_id, spec, status)
+         VALUES ('install', $1, $2, $3, '{}'::jsonb, 'queued') RETURNING id`,
+        [id, PERSON, OLD]
+      )
+    ).rows as [{ id: string }];
     expect(await waitingOn(OLD)).toEqual({
       reason: "RUNNER_NEVER_SEEN",
       text: "The computer has not asked for its installs yet: is synap worker running on it?",
@@ -780,11 +790,7 @@ describe("honest install doors and a visible wait", () => {
     );
     expect((await waitingOn(OLD))?.reason).toBe("QUEUED");
 
-    await q(
-      `INSERT INTO host_jobs (kind, installation_id, user_id, machine_user_id, spec, status)
-       VALUES ('install', $1, $2, $3, '{}'::jsonb, 'leased')`,
-      [id, PERSON, OLD]
-    );
+    await q(`UPDATE host_jobs SET status = 'leased' WHERE id = $1`, [jobId]);
     expect(await waitingOn(OLD)).toBeNull();
   });
 });

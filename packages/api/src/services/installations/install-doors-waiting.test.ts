@@ -23,6 +23,7 @@ import {
   installRefusal,
   type ComputerRef,
   type WaitingComputer,
+  type WaitingJobs,
 } from "./installations.js";
 import { computerChoices, computerRefusal } from "./request-installation.js";
 import { liveKeyCarriesHostRunner } from "../machine-roster.js";
@@ -43,7 +44,7 @@ const TOOL = pickComputerSpec(
 const mac = (over: Partial<ComputerRef> = {}): ComputerRef => ({
   id: "c-mac",
   ownerUserId: "person",
-  name: "MacBook-Pro-de-Antoine.local",
+  name: "studio-mac.local",
   os: "darwin",
   arch: "arm64",
   installsFromPod: true,
@@ -64,7 +65,7 @@ describe("a computer takes installs only when its switch AND a live key say so",
     expect(refusal).toEqual({
       reason: "INSTALLS_KEY_MISSING",
       error:
-        "Installs from the pod is on for MacBook-Pro-de-Antoine.local, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.",
+        "Installs from the pod is on for studio-mac.local, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.",
     });
     // The install form greys it with that why; the approval refuses it too
     // (the executor reads `installRefusal`).
@@ -123,14 +124,22 @@ describe("installationWaiting: why a planned install has not started", () => {
     desiredState: "installed" as const,
   };
   const computer = (over: Partial<WaitingComputer> = {}): WaitingComputer => ({
-    name: "MacBook-Pro-de-Antoine.local",
+    name: "studio-mac.local",
     installsFromPod: true,
     hostRunnerKey: true,
     hostRunnerSeenAt: new Date(NOW.getTime() - 60_000),
     ...over,
   });
+  // A planned install the reconciler queued: the case every reason below starts from.
+  const jobs = (over: Partial<WaitingJobs> = {}): WaitingJobs => ({
+    inFlight: false,
+    queued: true,
+    computerBusy: false,
+    prerequisites: [],
+    ...over,
+  });
   const reason = (c: WaitingComputer, inFlight = false) =>
-    installationWaiting(planned, c, inFlight, NOW)?.reason ?? null;
+    installationWaiting(planned, c, jobs({ inFlight }), NOW)?.reason ?? null;
 
   it("each reason, in order: switch, key, never seen, quiet, queued", () => {
     expect(
@@ -162,7 +171,7 @@ describe("installationWaiting: why a planned install has not started", () => {
 
   it("the sentences a person reads", () => {
     const at = (c: WaitingComputer) =>
-      installationWaiting(planned, c, false, NOW);
+      installationWaiting(planned, c, jobs(), NOW);
     expect(at(computer({ installsFromPod: false }))?.text).toBe(
       "This computer does not take installs: turn on Installs from the pod."
     );
@@ -199,7 +208,7 @@ describe("installationWaiting: why a planned install has not started", () => {
       installationWaiting(
         { status: "installed", desiredState: "installed" },
         computer({ installsFromPod: false }),
-        false,
+        jobs(),
         NOW
       )
     ).toBeNull();
@@ -207,9 +216,56 @@ describe("installationWaiting: why a planned install has not started", () => {
       installationWaiting(
         { status: "planned", desiredState: "removed" },
         computer({ installsFromPod: false }),
-        false,
+        jobs(),
         NOW
       )
     ).toBeNull();
+  });
+
+  it("nothing queued is never 'Queued': it waits for its prerequisite, or says nothing is queued", () => {
+    // nextJobFor queues nothing while a prerequisite (placement.requires) is not ready.
+    expect(
+      installationWaiting(
+        planned,
+        computer(),
+        jobs({ queued: false, prerequisites: ["media-ffmpeg"] }),
+        NOW
+      )
+    ).toEqual({
+      reason: "PREREQUISITE",
+      text: "It waits for media-ffmpeg on studio-mac.local: it starts once that is installed.",
+      since: null,
+    });
+    expect(
+      installationWaiting(planned, computer(), jobs({ queued: false }), NOW)
+        ?.reason
+    ).toBe("NOT_QUEUED");
+    // The switch and the key still come first: they are what the person fixes.
+    expect(
+      installationWaiting(
+        planned,
+        computer({ hostRunnerKey: false }),
+        jobs({ queued: false, prerequisites: ["media-ffmpeg"] }),
+        NOW
+      )?.reason
+    ).toBe("INSTALLS_KEY_MISSING");
+  });
+
+  it("a runner busy with another install is not quiet", () => {
+    const long = computer({
+      hostRunnerSeenAt: new Date(
+        NOW.getTime() - (HOST_RUNNER_QUIET_SECONDS + 600) * 1000
+      ),
+    });
+    expect(
+      installationWaiting(planned, long, jobs({ computerBusy: true }), NOW)
+    ).toEqual({
+      reason: "QUEUED",
+      text: "Queued: the computer is busy with another install and picks it up next.",
+      since: null,
+    });
+    expect(installationWaiting(planned, long, jobs(), NOW)?.reason).toBe(
+      "RUNNER_QUIET"
+    );
   });
 });

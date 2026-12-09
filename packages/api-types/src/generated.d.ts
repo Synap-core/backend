@@ -26133,6 +26133,8 @@ export interface InstallationView {
 declare const INSTALLATION_WAITING_REASONS: readonly [
 	"INSTALLS_OFF",
 	"INSTALLS_KEY_MISSING",
+	"PREREQUISITE",
+	"NOT_QUEUED",
 	"RUNNER_NEVER_SEEN",
 	"RUNNER_QUIET",
 	"QUEUED"

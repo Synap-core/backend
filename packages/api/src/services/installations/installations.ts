@@ -34,7 +34,16 @@
  * report them.
  */
 
-import { and, db, desc, drizzleSql, eq, inArray, ne } from "@synap/database";
+import {
+  and,
+  db,
+  desc,
+  drizzleSql,
+  eq,
+  inArray,
+  ne,
+  or,
+} from "@synap/database";
 import {
   capabilities,
   hostJobs,
@@ -303,6 +312,8 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
 export const INSTALLATION_WAITING_REASONS = [
   "INSTALLS_OFF",
   "INSTALLS_KEY_MISSING",
+  "PREREQUISITE",
+  "NOT_QUEUED",
   "RUNNER_NEVER_SEEN",
   "RUNNER_QUIET",
   "QUEUED",
@@ -329,6 +340,18 @@ export const HOST_RUNNER_QUIET_SECONDS = 2 * HOST_RUNNER_SEEN_WRITE_SECONDS;
 /** The sentence for "the switch is on, but no live key carries it". */
 export function installsKeyMissingText(computerName: string): string {
   return `Installs from the pod is on for ${computerName}, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.`;
+}
+
+/** What the waiting derivation reads of the installation's jobs. */
+export interface WaitingJobs {
+  /** A lifecycle job of it is leased or running. */
+  inFlight: boolean;
+  /** A lifecycle job of it is queued (the runner's next pass takes it). */
+  queued: boolean;
+  /** Another lifecycle job is leased or running on its computer: its runner is busy, not quiet. */
+  computerBusy: boolean;
+  /** The capabilities it needs first on its computer (`requiredCapabilityKeys`). */
+  prerequisites: readonly string[];
 }
 
 /** What the waiting derivation reads of the computer. */
@@ -365,18 +388,20 @@ function plainMoment(d: Date): string {
  * Why this installation waits, or null when it does not: only a `planned`
  * one the person still wants, with no job of it leased or running. Checked
  * in order: the switch is off; the switch is on but no live key carries
- * `host.runner` (the lease door refuses the computer); its runner never
- * leased; it has not leased for {@link HOST_RUNNER_QUIET_SECONDS}; else it is
- * queued for the runner's next pass. Pure.
+ * `host.runner` (the lease door refuses the computer); no job of it is
+ * queued (it waits for a prerequisite, `nextJobFor`, or nothing queued it);
+ * its runner never leased; it has not leased for
+ * {@link HOST_RUNNER_QUIET_SECONDS} while nothing else runs there; else it
+ * is queued for the runner's next pass. Pure.
  */
 export function installationWaiting(
   row: Pick<InstallationRow, "status" | "desiredState">,
   computer: WaitingComputer,
-  jobInFlight: boolean,
+  jobs: WaitingJobs,
   now: Date = new Date()
 ): InstallationWaiting | null {
   if (row.status !== "planned" || row.desiredState !== "installed") return null;
-  if (jobInFlight) return null;
+  if (jobs.inFlight) return null;
   if (!computer.installsFromPod)
     return {
       reason: "INSTALLS_OFF",
@@ -389,6 +414,18 @@ export function installationWaiting(
       text: installsKeyMissingText(computer.name),
       since: null,
     };
+  if (!jobs.queued)
+    return jobs.prerequisites.length > 0
+      ? {
+          reason: "PREREQUISITE",
+          text: `It waits for ${jobs.prerequisites.join(", ")} on ${computer.name}: it starts once ${jobs.prerequisites.length > 1 ? "those are" : "that is"} installed.`,
+          since: null,
+        }
+      : {
+          reason: "NOT_QUEUED",
+          text: "Nothing is queued for it: ask a check from this computer's page to try again.",
+          since: null,
+        };
   const seen = computer.hostRunnerSeenAt;
   if (!seen)
     return {
@@ -396,7 +433,10 @@ export function installationWaiting(
       text: "The computer has not asked for its installs yet: is synap worker running on it?",
       since: null,
     };
-  if ((now.getTime() - seen.getTime()) / 1000 > HOST_RUNNER_QUIET_SECONDS)
+  if (
+    !jobs.computerBusy &&
+    (now.getTime() - seen.getTime()) / 1000 > HOST_RUNNER_QUIET_SECONDS
+  )
     return {
       reason: "RUNNER_QUIET",
       text: `The computer has not asked for work since ${plainMoment(seen)}.`,
@@ -404,7 +444,9 @@ export function installationWaiting(
     };
   return {
     reason: "QUEUED",
-    text: "Queued: the computer picks it up on its next pass.",
+    text: jobs.computerBusy
+      ? "Queued: the computer is busy with another install and picks it up next."
+      : "Queued: the computer picks it up on its next pass.",
     since: null,
   };
 }
@@ -415,7 +457,7 @@ export function toInstallationView(
   now: Date = new Date(),
   computerOs: string | null = null,
   /** What the waiting derivation reads; absent, a planned row reads no wait. */
-  waitingOn: { computer: WaitingComputer; jobInFlight: boolean } | null = null
+  waitingOn: { computer: WaitingComputer; jobs: WaitingJobs } | null = null
 ): InstallationView {
   const health = installationHealth(row, now);
   let postInstall: PostInstall | null = null;
@@ -448,7 +490,7 @@ export function toInstallationView(
     postInstallProblem,
     toolState: toolStateOf(row, now),
     waiting: waitingOn
-      ? installationWaiting(row, waitingOn.computer, waitingOn.jobInFlight, now)
+      ? installationWaiting(row, waitingOn.computer, waitingOn.jobs, now)
       : null,
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -656,10 +698,14 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
   const planned = rows.filter(
     (r) => r.status === "planned" && r.desiredState === "installed"
   );
-  const [names, keyHolders, inFlight] = await Promise.all([
+  const plannedComputers = [...new Set(planned.map((r) => r.machineUserId))];
+  const [names, keyHolders, open] = await Promise.all([
     namesOf([...new Set(rows.map((r) => r.machineUserId))]),
-    loadHostRunnerKeyHolders([...new Set(planned.map((r) => r.machineUserId))]),
-    jobsInFlight(planned.map((r) => r.id)),
+    loadHostRunnerKeyHolders(plannedComputers),
+    openLifecycleJobs(
+      planned.map((r) => r.id),
+      plannedComputers
+    ),
   ]);
   const now = new Date();
   return rows.map((r) => {
@@ -672,27 +718,68 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
         hostRunnerKey: keyHolders.has(r.machineUserId),
         hostRunnerSeenAt: computer?.hostRunnerSeenAt ?? null,
       },
-      jobInFlight: inFlight.has(r.id),
+      jobs: {
+        inFlight: open.inFlight.has(r.id),
+        queued: open.queued.has(r.id),
+        computerBusy: open.busyComputers.has(r.machineUserId),
+        prerequisites: requiredCapabilityKeys(
+          r,
+          r.observedOs ?? computer?.os ?? null
+        ),
+      },
     });
   });
 }
 
-/** The installations among `ids` with a lifecycle job leased or running, in ONE read. */
-async function jobsInFlight(ids: readonly string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
+/**
+ * The open lifecycle jobs the waiting derivation reads, in ONE read: which of
+ * the installations `ids` have one leased or running (`inFlight`) or queued
+ * (`queued`), and which of the `computers` run one now (`busyComputers`).
+ */
+async function openLifecycleJobs(
+  ids: readonly string[],
+  computers: readonly string[]
+): Promise<{
+  inFlight: Set<string>;
+  queued: Set<string>;
+  busyComputers: Set<string>;
+}> {
+  const out = {
+    inFlight: new Set<string>(),
+    queued: new Set<string>(),
+    busyComputers: new Set<string>(),
+  };
+  if (ids.length === 0) return out;
   const rows = await db
-    .select({ installationId: hostJobs.installationId })
+    .select({
+      installationId: hostJobs.installationId,
+      machineUserId: hostJobs.machineUserId,
+      status: hostJobs.status,
+    })
     .from(hostJobs)
     .where(
       and(
-        inArray(hostJobs.installationId, [...ids]),
         ne(hostJobs.kind, "verb"),
-        inArray(hostJobs.status, ["leased", "running"])
+        or(
+          and(
+            inArray(hostJobs.installationId, [...ids]),
+            inArray(hostJobs.status, ["queued", "leased", "running"])
+          ),
+          and(
+            inArray(hostJobs.machineUserId, [...computers]),
+            inArray(hostJobs.status, ["leased", "running"])
+          )
+        )
       )
     );
-  return new Set(
-    rows.map((r) => r.installationId).filter((id): id is string => !!id)
-  );
+  const mine = new Set(ids);
+  for (const r of rows) {
+    const running = r.status === "leased" || r.status === "running";
+    if (running) out.busyComputers.add(r.machineUserId);
+    if (!r.installationId || !mine.has(r.installationId)) continue;
+    (running ? out.inFlight : out.queued).add(r.installationId);
+  }
+  return out;
 }
 
 // ── The manifest a request installs ────────────────────────────────────────
