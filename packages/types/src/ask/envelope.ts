@@ -196,6 +196,11 @@ export function effectiveOnLapse(
  *   - the ask cites what the agent looked at, and states its stakes;
  *   - a confirm or a choose recommends one answer;
  *   - `onLapse: 'recommended'` needs a recommended answer and a routine ask.
+ * LIMIT: zod runs the refinement only when the structure parsed. A structural
+ * issue (an unknown `ask.mode`, a wrong type, an unknown key) ABORTS the parse
+ * first, so the rules above (a missing `why` included) are said only once the
+ * structure is fixed: one more round for that asker, by design (pinned in
+ * envelope.test.ts).
  * Clock rules (a past or too-far `lapsesAt`, a past `date:`, a past
  * `answerBy`) are {@link askEnvelopeProblems}'s: a schema never reads the clock.
  */

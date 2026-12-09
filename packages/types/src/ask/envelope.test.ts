@@ -109,6 +109,20 @@ describe("AskEnvelopeSchema is DERIVED, never a twin", () => {
     );
   });
 
+  it("pins the aborting-issue limit: a structural issue ends the parse before the rules", () => {
+    // zod runs the refinement only when the structure parsed, so an unknown
+    // `ask.mode` is the ONE thing said: the missing `why` is not (it shows
+    // once the mode is fixed). Documented on AskEnvelopeSchema.
+    const { why: _w, ...noWhy } = valid();
+    const codes = codesOf({
+      ...noWhy,
+      ask: { ...noWhy.ask, mode: "not-a-mode" },
+    });
+    expect(codes.length).toBeGreaterThan(0);
+    expect(codes).not.toContain("why_required");
+    expect(codesOf(noWhy)).toEqual(["why_required"]);
+  });
+
   it("keeps the wire's own bounds (a `why` the slot refuses, the envelope refuses)", () => {
     const long = "x".repeat(501);
     expect(AskSlotWireFieldsSchema.safeParse({ why: long }).success).toBe(

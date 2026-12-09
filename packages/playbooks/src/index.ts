@@ -768,7 +768,7 @@ export interface ExpectedOutput {
    * the slot is handed back (`stampUnblocked`) — the ask was the person's to
    * answer; the answer's `question` keeps what was asked.
    */
-  ask?: SlotAsk | null;
+  ask?: SlotAskRead | null;
   /**
    * WHO asked — the agent user that handed this slot to the person (or posed
    * its current ask). SERVER-STAMPED from the acting door's verified auth
@@ -996,6 +996,18 @@ export interface PlaybookStageOnFail {
  * `@synap-core/types/ask`, where the schema, its limits and its rules live.
  */
 export type SlotAsk = Ask;
+
+/**
+ * The ask as a READER sees it: the owed read stamps a server-resolved `title`
+ * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
+ * the union stays a union. The write path keeps {@link SlotAsk}.
+ */
+export type SlotAskRead = Ask extends infer A
+  ? A extends unknown
+    ? Omit<A, "lookedAt"> & { lookedAt?: SlotAskLookedAt[] }
+    : never
+  : never;
 
 /** Derived from `ASK_URGENCIES` (@synap-core/types/ask). */
 export type SlotAskUrgency = NonNullable<Ask["urgency"]>;
