@@ -116,7 +116,9 @@ export async function listSessionsNobodyRuns(q: {
     ...(q.sessionIds ? { ids: q.sessionIds } : {}),
   });
   if (q.sessionId) conditions.push(eq(focusSessions.id, q.sessionId));
-  const lastAgent = drizzleSql`${focusSessions.agentIds}[array_upper(${focusSessions.agentIds}, 1)]`;
+  const lastAgent = drizzleSql<
+    string | null
+  >`${focusSessions.agentIds}[array_upper(${focusSessions.agentIds}, 1)]`;
   // 1. The candidates, with no roster read: active sessions HANDED to an
   // agent (the last on the roster, and it did not start the session itself:
   // its own session is its conversation's, not handed work) with no live run

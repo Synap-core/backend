@@ -189,7 +189,10 @@ describe("recordWorkerServed — the stamp", () => {
       `insert into api_keys (id, user_id, key_name, key_prefix, key_hash) values ($1, 'agent-c', 'c', 'synap_hub_live_', $2)`,
       [onceKey, `hash-${onceKey}`]
     );
-    const once = { ...run, "x-synap-runner-mode": "once" };
+    const once: Record<string, string> = {
+      ...run,
+      "x-synap-runner-mode": "once",
+    };
     expect(
       await runWithRunReport(
         (name) => once[name],

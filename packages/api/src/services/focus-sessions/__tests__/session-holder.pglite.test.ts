@@ -618,7 +618,7 @@ async function withWaker(fn: () => Promise<void>): Promise<void> {
 
 describe("nobody is running it: the review round of #1753", () => {
   it("SCAN: 201 idle sessions agents started themselves never hide a session really handed", async () => {
-    const own = Array.from({ length: 201 }, () => randomUUID());
+    const own: string[] = Array.from({ length: 201 }, () => randomUUID());
     await q(
       `insert into focus_sessions (id, user_id, workspace_id, title, goal, status, origin, agent_ids, expected_outputs, metadata, started_at, created_at, updated_at)
        select id, $2, $3, 'Its own', 'Its own', 'active', 'agent', array[$4]::text[], '[]'::jsonb,
