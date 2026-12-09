@@ -1295,7 +1295,7 @@ export async function setMachineKeyTtlDays(keyTtlDays: number): Promise<void> {
  * approver chose, applied as is (`agentPostureOfWriteMode`: normal = no
  * override, the pod default acts); none chosen = {@link postureFirst}.
  */
-async function agentPostureAtConnect(
+export async function agentPostureAtConnect(
   agentUserId: string,
   by: string,
   mode: AgentWriteMode | null

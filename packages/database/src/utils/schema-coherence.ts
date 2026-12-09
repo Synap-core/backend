@@ -2524,6 +2524,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "lease_id",
     addedBy: "0409_installations.sql",
   },
+  // Adding an agent from pod admin (0498). Absence means every host-job
+  // lease, finish and the agent's key collection would throw (42703).
+  {
+    table: "host_jobs",
+    column: "key_collected_at",
+    addedBy: "0498_host_jobs_agent_add.sql",
+  },
   // An installation's settings (0478). Absence means every installation
   // read, request and host-job lease would throw (42703).
   {
