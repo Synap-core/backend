@@ -37,6 +37,7 @@ import {
   buildObjectActionTitle,
   resolveObjectNoun,
   resolveRunnerStateLabel,
+  resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
@@ -165,7 +166,9 @@ export type SignalKind =
    * (a question, a plan to accept) (0384; decision D-R1, the rule's
    * `classifyRunnerWait`). ONE row per session, whatever its runners; the
    * door is the session. Its runner word rides in `why`, its wait kind in
-   * `waitKind` (`approval` / `answer`, the one runner order).
+   * `waitKind` (`approval` / `answer`, the one runner order). Also a session
+   * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
+   * kind `agent_not_running`, the person starts it or picks another runner.
    */
   | "session-permission"
   /**
@@ -1626,13 +1629,19 @@ export function signalFromReviewSession(
   };
 }
 
-/** One session waiting for the person at the terminal (`listSessionsWaitingForPermission`). */
+/**
+ * One session waiting for the person at the terminal
+ * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ */
 export interface PermissionSessionSignalInput {
   id: string;
   title: string | null;
   goal: string | null;
-  /** Its most urgent live runner word: `needs_permission` or `needs_answer`. */
-  runnerState: LiveRunnerState;
+  /** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
+  runnerState: LiveRunnerState | null;
+  /** Nobody runs the agent it was handed to (0497): that agent. */
+  notRunning?: { agentUserId: string; agentName: string | null };
   /** When its longest-waiting live runner began to wait. */
   since: Date;
   projectId?: string | null;
@@ -1657,13 +1666,17 @@ export function signalFromPermissionSession(
   return {
     id: `permission:${row.id}`,
     kind: "session-permission",
-    waitKind: RUNNER_STATE_WAIT_KIND[row.runnerState],
+    waitKind: row.runnerState
+      ? RUNNER_STATE_WAIT_KIND[row.runnerState]
+      : "agent_not_running",
     title,
     count: 1,
     occurredAt: row.since,
     target: { kind: "session", id: row.id },
     category: "ai",
-    why: resolveRunnerStateLabel(row.runnerState),
+    why: row.runnerState
+      ? resolveRunnerStateLabel(row.runnerState)
+      : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
     ...(row.goal ? { sessionGoal: row.goal } : {}),
     ...(title ? { sessionTitle: title } : {}),

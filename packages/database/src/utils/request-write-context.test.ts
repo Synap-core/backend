@@ -25,6 +25,9 @@ import {
   parseProcessIdentity,
   getRequestProcess,
   parseRunnerState,
+  parseRunReport,
+  runWithRunReport,
+  getRequestRunReport,
   getRequestRunnerState,
   RUNNER_STATES,
   runWithReportedModel,
@@ -405,5 +408,60 @@ describe("no grant for a verdict about the person (runWithoutGrant)", () => {
     );
     // No grant in force: a plain call.
     expect(runWithoutGrant(() => getRequestGrant())).toBeUndefined();
+  });
+});
+
+describe("the run report (0497)", () => {
+  const from = (h: Record<string, string>) => (name: string) => h[name];
+  const SID = "0F1E2D3C-4B5A-4968-8776-655443322110";
+
+  it("parses every header a worker's run sends, normalised", () => {
+    expect(
+      parseRunReport(
+        from({
+          "x-synap-session": SID,
+          "x-synap-running":
+            "Mac-A:42:1761600000000, junk,mac-a:42:1761600000000",
+          "x-synap-run-exit": "137",
+          "x-synap-run-verdict": "Done",
+          "x-synap-runner": "synap-worker/1.4.0",
+          "x-synap-runner-mode": "once",
+        })
+      )
+    ).toEqual({
+      sessionId: SID.toLowerCase(),
+      running: ["mac-a:42:1761600000000"],
+      exitCode: "137",
+      verdict: "done",
+      launchedBy: "worker",
+      once: true,
+    });
+    expect(parseRunReport(from({ "x-synap-run-exit": "SIGTERM" }))).toEqual({
+      exitCode: "SIGTERM",
+    });
+  });
+
+  it("drops what does not parse, and says nothing when nothing does", () => {
+    expect(
+      parseRunReport(
+        from({
+          "x-synap-session": "not-a-uuid",
+          "x-synap-running": "junk",
+          "x-synap-run-exit": "exit 1",
+          "x-synap-run-verdict": "great",
+          "x-synap-runner": "claude-code/2.0",
+          "x-synap-runner-mode": "forever",
+        })
+      )
+    ).toBeUndefined();
+  });
+
+  it("rides the request: read inside, gone outside", () => {
+    expect(
+      runWithRunReport(from({ "x-synap-runner-mode": "once" }), () =>
+        getRequestRunReport()
+      )
+    ).toEqual({ once: true });
+    expect(getRequestRunReport()).toBeUndefined();
   });
 });

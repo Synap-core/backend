@@ -63,6 +63,11 @@ const PERSON = "person-a";
 const MACHINE = "machine-1";
 const OTHER_MACHINE = "machine-2";
 const KEY = "00000000-0000-4000-8000-000000000001";
+// Session ids are uuids: the runners read (`session_runners.session_id`) is one.
+const S1 = "00000000-0000-4000-8000-0000000000a1";
+const S2 = "00000000-0000-4000-8000-0000000000a2";
+const S3 = "00000000-0000-4000-8000-0000000000a3";
+const S4 = "00000000-0000-4000-8000-0000000000a4";
 
 function appAs(vars: {
   userId: string;
@@ -107,6 +112,14 @@ beforeAll(async () => {
       created_by_user_id text, agent_metadata jsonb);
     CREATE TABLE api_keys (id uuid PRIMARY KEY, user_id text NOT NULL,
       worker_served_at timestamptz, worker_served_version text);
+    CREATE TABLE session_runners (session_id uuid NOT NULL, client_key text NOT NULL,
+      user_id text NOT NULL, agent_user_id text, api_key_id uuid, harness text NOT NULL,
+      conversation_id text NOT NULL, cwd text, machine_user_id text,
+      process_key text NOT NULL DEFAULT '', process_host text, process_started_at timestamptz,
+      state text, state_since timestamptz, state_reported_at timestamptz, model text,
+      provider text, exit_code text, verdict text, launched_by text,
+      first_seen_at timestamptz NOT NULL DEFAULT now(),
+      last_seen_at timestamptz NOT NULL DEFAULT now());
   `);
   await q(
     `INSERT INTO users VALUES ($1, 'person', NULL, NULL, NULL), ($2, 'devbox', 'machine', $1, '{"wakesAgents": true}'), ($3, 'laptop', 'machine', $1, NULL), ('agent-x', 'Claude', 'claude-code', $1, NULL)`,
@@ -164,9 +177,9 @@ describe("GET /computers/me/wakes", () => {
       count: 2,
       countIsLowerBound: false,
       items: [
-        { id: "s-1", goal: "g", startedAt: null },
+        { id: S1, goal: "g", startedAt: null },
         {
-          id: "s-2",
+          id: S2,
           goal: "g",
           startedAt: null,
           resume: true,
@@ -177,14 +190,36 @@ describe("GET /computers/me/wakes", () => {
     h.handed.set("awake-here", {
       count: 1,
       countIsLowerBound: false,
-      items: [{ id: "s-3", goal: "g", startedAt: null }],
+      items: [{ id: S3, goal: "g", startedAt: null }],
     });
     h.handed.set("cc-elsewhere", {
       count: 1,
       countIsLowerBound: false,
-      items: [{ id: "s-4", goal: "g", startedAt: null }],
+      items: [{ id: S4, goal: "g", startedAt: null }],
     });
     h.handed.set("broken-read", { status: "unavailable" });
+    // A run of cc-here is on S2 now; S1 has only an ended run of cc-here and
+    // another agent's live run: S1 is not being run by cc-here.
+    const runner = (
+      session: string,
+      agent: string,
+      proc: string,
+      extra: string
+    ) =>
+      q(
+        `INSERT INTO session_runners (session_id, client_key, user_id, agent_user_id, harness, conversation_id, process_key, state, last_seen_at)
+         VALUES ($1, 'key:k|conv:claude-code:c', $2, $3, 'claude-code', 'c', $4, ${extra})`,
+        [session, PERSON, agent, proc]
+      );
+    await runner(S2, "cc-here", "devbox:1:1761600000000", "'busy', now()");
+    await runner(S1, "cc-here", "devbox:2:1761600000000", "'ended', now()");
+    await runner(
+      S1,
+      "cc-here",
+      "devbox:3:1761600000000",
+      "'busy', now() - interval '10 minutes'"
+    );
+    await runner(S1, "idle-here", "devbox:4:1761600000000", "'busy', now()");
 
     const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
     expect(res.status).toBe(200);
@@ -197,9 +232,11 @@ describe("GET /computers/me/wakes", () => {
     expect(body.wakesAgents).toBe(true);
     expect(body.leaseMs).toBe(120_000);
     expect(body.agents.map((a) => a.agentUserId)).toEqual(["cc-here"]);
+    // `running`: a live run of THAT agent is on the session (0497): the
+    // waker skips S2 and starts S1, per session, not per agent.
     expect(body.agents[0]!.sessions).toEqual([
-      { id: "s-1" },
-      { id: "s-2", resume: true },
+      { id: S1, running: false },
+      { id: S2, resume: true, running: true },
     ]);
     expect(body.unreadable).toEqual(["broken-read"]);
     // The roster was read for the computer's person, AFTER this read renewed the lease.

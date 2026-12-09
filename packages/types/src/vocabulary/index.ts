@@ -2627,6 +2627,7 @@ export const WAIT_KIND_LABELS = {
   try_it: "To try",
   access: "Access",
   decide: "Your decision",
+  agent_not_running: "Agent not running",
   their_reply: "Their reply",
   their_document: "Their document",
   signature: "Signature",
