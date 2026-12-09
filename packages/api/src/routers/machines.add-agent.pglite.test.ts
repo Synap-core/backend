@@ -140,6 +140,11 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index agent_configs_user_preset_unique on agent_configs (user_id, preset_key) where preset_key is not null`
   );
+  // SQL defaults the plain DDL leaves out, as the migrations declare them.
+  await h.client!.exec(
+    `alter table host_jobs alter column queued_at set default now();
+     alter table host_jobs alter column parameters set default '{}'::jsonb;`
+  );
   h.admins.add(ADMIN);
   for (const id of [HUMAN, STRANGER, ADMIN])
     await q(
