@@ -340,49 +340,33 @@ describe("the update plan of an agent template", () => {
 });
 
 describe("the start-up pass", () => {
-  it("advances the untouched field, keeps the person's, and never applies wake", async () => {
+  it("keeps the person's fields, and holds tried and wake for a person (both person-only)", async () => {
     const report = await reconcileStandaloneConfigsToTemplates({
       packageSlugs: ["claude-code"],
       receipt: { source: "automatic" },
     });
-    expect(report.updated).toEqual([
-      expect.objectContaining({
-        kind: "agent",
-        id: CLAUDE_ID,
-        reason: "updated: [tried]",
-      }),
-    ]);
-    expect(report.ownerOwnedSkipped[0]!.reason).toBe(
-      "owner-owned (left alone): [detect,practices]; conflicted (the catalog changed them too): [detect]; yours only: [practices]"
-    );
+    expect(report.updated).toEqual([]);
     expect(report.skipped.map((e) => e.reason)).toEqual([
-      `${HELD_FOR_A_PERSON}: [wake]`,
+      `${HELD_FOR_A_PERSON}: [tried,wake]`,
     ]);
 
     const r = await row(CLAUDE_ID);
-    expect(r.tried).toBe(true);
+    expect(r.tried).toBe(false);
     expect(r.wake).toEqual(WAKE_CLAUDE);
     expect(r.practices).toEqual({ skills: ["synap", "house-style"] });
     expect(r.detect).toEqual({ bins: ["claude", "claude-code"] });
     const source = readMarketSource(r.metadata)!;
-    expect(source.baseline.tried).toBe(true);
+    expect(source.baseline.tried).toBe(false);
     expect(source.baseline.wake).toEqual(WAKE_CLAUDE);
 
-    // The wake change still waits for a person.
-    expect((await fieldState("claude-code")).wake).toBe("updates");
-    const [receipt] = await listPackageUpdateReceipts({ slug: "claude-code" });
-    expect(receipt).toMatchObject({
-      source: "automatic",
-      changes: [
-        {
-          rowKind: "agent",
-          rowId: CLAUDE_ID,
-          field: "tried",
-          before: false,
-          after: true,
-        },
-      ],
+    // Both still wait for a person.
+    expect(await fieldState("claude-code")).toMatchObject({
+      tried: "updates",
+      wake: "updates",
     });
+    expect(
+      await listPackageUpdateReceipts({ slug: "claude-code" })
+    ).toEqual([]);
   });
 
   it("a catalog wake change alone: nothing applied, no version stamped, still listed", async () => {
@@ -698,7 +682,7 @@ describe("an agent's apply", () => {
   });
 
   it("of a field that is not a person's goes to the gate as any write does", async () => {
-    h.catalogs.hermes = catalog("h-5", hermes({ tried: false }));
+    h.catalogs.hermes = catalog("h-5", hermes({ timeoutSeconds: 3600 }));
     const res = await applyPackageUpdate(agent(), {
       slug: "hermes",
       expectedVersion: "h-5",
@@ -708,8 +692,54 @@ describe("an agent's apply", () => {
       agentUserId: AGENT,
       forcePropose: false,
     });
-    expect((await row(HERMES_ID)).tried).toBe(false);
+    const t = await q<{ timeout_seconds: number | null }>(
+      `select timeout_seconds from agent_templates where id = $1`,
+      [HERMES_ID]
+    );
+    expect(t.rows[0]!.timeout_seconds).toBe(3600);
   });
+
+  // aliases and doors pick which harness's launch, reopen and account door a
+  // template supplies (resolveHarnessFacts); tried is the pod's to write.
+  it.each([
+    ["aliases", { aliases: ["claude-code"] }],
+    ["doors", { doors: ["account", "pod"] }],
+    ["tried", { tried: false }],
+  ] as const)(
+    "of %s is proposed and writes nothing; the start-up pass holds it for a person",
+    async (field, change) => {
+      h.catalogs.hermes = catalog("h-6", hermes(change));
+      const before = (
+        await q<Record<string, unknown>>(
+          `select aliases, doors, tried from agent_templates where id = $1`,
+          [HERMES_ID]
+        )
+      ).rows[0]!;
+      const res = await applyPackageUpdate(agent(), {
+        slug: "hermes",
+        expectedVersion: "h-6",
+      });
+      expect(res.status).toBe("proposed");
+      expect(h.gate.at(-1)).toMatchObject({
+        agentUserId: AGENT,
+        forcePropose: true,
+      });
+      const report = await reconcileStandaloneConfigsToTemplates({
+        packageSlugs: ["hermes"],
+      });
+      expect(report.updated).toEqual([]);
+      expect(report.skipped.map((e) => e.reason)).toEqual([
+        `${HELD_FOR_A_PERSON}: [${field}]`,
+      ]);
+      const after = (
+        await q<Record<string, unknown>>(
+          `select aliases, doors, tried from agent_templates where id = $1`,
+          [HERMES_ID]
+        )
+      ).rows[0]!;
+      expect(after).toEqual(before);
+    }
+  );
 });
 
 /**
@@ -784,5 +814,30 @@ describe("a run-mark update: tried until the wake or run changes", () => {
     expect(report.updated.map((u) => u.id)).toEqual([HERMES_ID]);
     expect(await mark()).toEqual(before);
     expect(await servedTried()).toBe(true);
+  });
+});
+
+/**
+ * The served `tried` (decision of the W4b review round): a run proved here,
+ * or the official catalog's word while the template still runs the
+ * catalog's wake and run. Row a looser read gets wrong: a person's own edit
+ * of the wake keeps `tried` true under `tried OR triedHere`.
+ */
+describe("the served tried: the catalog's word holds only for the catalog's wake", () => {
+  const servedTried = async () =>
+    (await loadServedAgentTemplates("hermes"))[0]!.tried;
+
+  it("official and untouched: tried; a person edits the wake: not tried", async () => {
+    // Hermes is installed official, tried by the catalog.
+    expect(await servedTried()).toBe(true);
+    const { updateAgentTemplate } = await import("./update.js");
+    expect(
+      await updateAgentTemplate(person(), {
+        id: HERMES_ID,
+        fields: { wake: { ...WAKE_HERMES, args: ["chat", "-q", "{prompt}", "-v"] } },
+      })
+    ).toEqual({ status: "updated" });
+    expect((await row(HERMES_ID)).tried).toBe(true);
+    expect(await servedTried()).toBe(false);
   });
 });

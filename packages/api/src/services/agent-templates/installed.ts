@@ -156,9 +156,10 @@ export async function loadTemplateToolSurface(
 /**
  * An installed template as `GET /api/hub/agent-templates/:slug` serves it to
  * a computer: what it needs to detect, connect and run the program, so it
- * keeps no copy of its own. `tried` is the EFFECTIVE one: the catalog's
- * (official templates only, `install.ts`), or a run that proved THIS wake and
- * run on this pod (`tried_hash` = their `templateRunHash`, decision 99fec634).
+ * keeps no copy of its own. `tried` is the EFFECTIVE one: a run that proved
+ * THIS wake and run on this pod (`tried_hash` = their `templateRunHash`,
+ * decision 99fec634), or the official catalog's word while the template's
+ * wake and run still equal the catalog's (a person's edit of either ends it).
  * A failed read throws.
  */
 export async function loadServedAgentTemplates(slug?: string) {
@@ -176,6 +177,10 @@ export async function loadServedAgentTemplates(slug?: string) {
       version: drizzleSql<
         string | null
       >`${agentTemplates.metadata} #>> '{marketSource,packageVersion}'`,
+      // The catalog's wake and run as last converged (the update baseline):
+      // what the catalog's `tried` speaks of.
+      catalogWake: drizzleSql<AgentTemplateWake | null>`${agentTemplates.metadata} #> '{marketSource,baseline,wake}'`,
+      catalogRun: drizzleSql<AgentTemplateRun | null>`${agentTemplates.metadata} #> '{marketSource,baseline,run}'`,
     })
     .from(agentTemplates);
   const rows = slug
@@ -183,16 +188,22 @@ export async function loadServedAgentTemplates(slug?: string) {
     : await q.orderBy(agentTemplates.slug);
   return Promise.all(
     rows.map(async (r) => {
-      const triedHere =
-        r.triedHash != null &&
-        r.triedHash === (await templateRunHash({ wake: r.wake, run: r.run }));
+      const runHash = await templateRunHash({ wake: r.wake, run: r.run });
+      const triedHere = r.triedHash != null && r.triedHash === runHash;
+      // `tried` holds only the official catalog's word (any other template
+      // installs and updates false): it speaks of the catalog's wake and
+      // run, so it holds while the template still runs exactly those.
+      const triedByCatalog =
+        r.tried &&
+        runHash ===
+          (await templateRunHash({ wake: r.catalogWake, run: r.catalogRun }));
       return {
         slug: r.slug,
         name: r.name,
         harness: r.harness,
         aliases: Array.isArray(r.aliases) ? r.aliases : [],
         worker: r.worker,
-        tried: r.tried || triedHere,
+        tried: triedHere || triedByCatalog,
         detect: r.detect ?? null,
         mcp: r.mcp ?? null,
         accepts: r.accepts ?? null,
