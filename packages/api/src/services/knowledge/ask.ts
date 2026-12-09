@@ -373,7 +373,13 @@ export async function ask(params: AskParams): Promise<AskResult> {
   const episodicP = substrates.includes("episodic")
     ? settle(
         workspaceId
-          ? searchFactsInSpace({ userId, workspaceId, query, limit })
+          ? searchFactsInSpace({
+              userId,
+              workspaceId,
+              projectId,
+              query,
+              limit,
+            })
           : knowledgeRepository.searchFacts({ userId, query, limit })
       )
     : Promise.resolve(null);
@@ -823,6 +829,7 @@ async function keepSpaceOwnCatalog(
 async function searchFactsInSpace(args: {
   userId: string;
   workspaceId: string;
+  projectId?: string | null;
   query: string;
   limit: number;
 }): Promise<unknown[]> {
@@ -837,7 +844,8 @@ async function searchFactsInSpace(args: {
   const inSpace = await entityIdsInSpace(
     sources,
     args.userId,
-    args.workspaceId
+    args.workspaceId,
+    args.projectId
   );
   return facts
     .filter((f) => f.sourceEntityId && inSpace.has(f.sourceEntityId))

@@ -184,7 +184,8 @@ describe("ask — an explicit space lens returns no out-of-space source", () => 
     expect(inSpaceMock).toHaveBeenCalledWith(
       ["e-space", "e-other"],
       USER,
-      SPACE
+      SPACE,
+      undefined
     );
     expect(ids(r, "catalog")).toEqual(["sk-space", "pb-space"]);
     expect(libraryLaneMock).toHaveBeenCalledWith(
