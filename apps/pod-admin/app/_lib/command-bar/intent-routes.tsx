@@ -48,6 +48,7 @@ import {
   noteTitle,
   ROUTE_MIN_CHARS,
   runOutcome,
+  SESSION_FROM_WORDS_HOLDS_FILE,
   sessionFileOutcome,
   type IntentRow,
   type KeepAnswerLike,
@@ -413,6 +414,20 @@ export function RouteRowView({
         </span>
       </div>
     </div>
+  );
+}
+
+/**
+ * Under the list while a file is attached and "Start work on" is not offered:
+ * why, in one line (`SESSION_FROM_WORDS_HOLDS_FILE`).
+ */
+export function RouteFileLine({ attached }: { attached: boolean }) {
+  const t = useT(COMMAND_BAR_CATALOGS);
+  if (!attached || SESSION_FROM_WORDS_HOLDS_FILE) return null;
+  return (
+    <p data-file-line className="px-4 pb-2.5 text-[11.5px] text-foreground/65">
+      {t("attach.noSession")}
+    </p>
   );
 }
 
