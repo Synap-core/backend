@@ -69,7 +69,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   18: "6cad8f27b96c6479f13111350b3ca8203f194befeffc9503ccd55ef79a845647",
   19: "6680cd787d12b6ffc19d0f84e6b987e3fa3747ca5999fd47068d90e0bc8ccb95",
   20: "df5e39240433747b6fc4d494d41ce26103818a1aa7ac7dcaecd0965b33185332",
-  21: "PENDING",
+  21: "248a66979e25bfcecd8ef8459a73d11aed444fab315296e1f73cc25d74019fb5",
 };
 
 describe("the frame contract's version", () => {
@@ -151,8 +151,11 @@ describe("the frame contract's version", () => {
     // Only an op the pod PROVES intersects the space and the project
     // (`graph.skeleton`: frame-graph-skeleton.pglite.test.ts, "under a
     // project filter").
+    // `entities.recent` (frame contract 21) is `entities.list` called the
+    // same way (`projectWithinWorkspace` on), ordered by its last change.
     expect(narrowed.sort()).toEqual([
       "entities.list",
+      "entities.recent",
       "graph.skeleton",
       "lifecycle.board",
     ]);
