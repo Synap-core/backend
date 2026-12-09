@@ -2,131 +2,334 @@
 
 # Events
 
-The pod's event catalog: the 37 event types an automation trigger can name.
+The pod's fact catalog: the 165 event types its doors emit or log. 85 reach reactions and automations, so a trigger can name them; the others are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
 ### Entity
 
-| Event type                    | Name           | Description                                                                                                                | Filter keys                                                                                                  |
-| ----------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `entity.create.completed`     | Entity created | Fires after any entity is successfully created.                                                                            | `profileSlug`                                                                                                |
-| `entity.update.completed`     | Entity updated | Fires after any entity field or property is updated.                                                                       | `profileSlug`, `changedKeys`, `changed.<fieldName>`, `previous.<fieldName>`, `<fieldName>`                   |
-| `entity.transition.completed` | Status changed | Fires when a thing's lifecycle status moves (the kind's own, or a role's), through the one moveStatus door.                | `lifecycleProfile`, `profileSlug`, `role`, `property`, `from`, `to`, `fromCategory`, `category`, `actorKind` |
-| `entity.signal.completed`     | Needs a look   | Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review. | `signal`, `lifecycleProfile`, `profileSlug`, `role`, `status`, `category`, `ownerId`, `projectId`, `trackId` |
-| `entity.delete.completed`     | Entity deleted | Fires after an entity is permanently deleted.                                                                              | `profileSlug`                                                                                                |
+| Event type                      | Name            | Description                                                                                                                | Subject                                                              | Reach   | Waitable | Filter keys                                                                                                             |
+| ------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `entity.create.completed`       | Entity created  | Fires after any entity is successfully created.                                                                            | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`                                                                                                           |
+| `entity.update.completed`       | Entity updated  | Fires after any entity field or property is updated.                                                                       | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `changedKeys`, `changed.<fieldName>`, `previous.<fieldName>`, `<fieldName>`                              |
+| `entity.transition.completed`   | Status changed  | Fires when a thing's lifecycle status moves (the kind's own, or a role's), through the one moveStatus door.                | `entity`: the entity (a role's move: the entity that holds the role) | fan-out | yes      | `lifecycleProfile`, `profileSlug`, `role`, `property`, `from`, `to`, `fromCategory`, `category`, `actorKind`            |
+| `entity.signal.completed`       | Needs a look    | Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review. | `entity`: the entity                                                 | fan-out | yes      | `signal`, `lifecycleProfile`, `profileSlug`, `role`, `status`, `category`, `ownerId`, `projectId`, `trackId`            |
+| `entity.delete.completed`       | Entity deleted  | Fires after an entity is permanently deleted.                                                                              | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`                                                                                                           |
+| `entity.restore.completed`      | Entity restored | Fires when a deleted entity comes back (restored from the bin, or an unmerge).                                             | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `reason`, `winnerId`                                                                                     |
+| `entity_facet.attach.completed` | Role attached   | A role was attached to a thing (a person became a lead…).                                                                  | `entity_facet`: the role (facet row)                                 | fan-out | yes      | `batchId`, `changedKeys`, `contextEntityTitle`, `entityId`, `entityTitle`, `facetId`, `profileSlug`, `reason`, `status` |
+| `entity_facet.update.completed` | Role updated    | A role's fields changed on a thing.                                                                                        | `entity_facet`: the role (facet row)                                 | fan-out | yes      | `batchId`, `changedKeys`, `contextEntityTitle`, `entityId`, `entityTitle`, `facetId`, `profileSlug`, `reason`, `status` |
+| `entity_facet.detach.completed` | Role detached   | A role was taken off a thing.                                                                                              | `entity_facet`: the role (facet row)                                 | fan-out | yes      | `batchId`, `changedKeys`, `contextEntityTitle`, `entityId`, `entityTitle`, `facetId`, `profileSlug`, `reason`, `status` |
+| `entity.move.completed`         | Entity moved    | A thing moved to another space.                                                                                            | `entity`: the entity                                                 | log     | no       |                                                                                                                         |
 
 ### Focus sessions
 
-| Event type                              | Name                   | Description                                                                                         | Filter keys                                                                              |
-| --------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `focus_session.stage_changed.completed` | Playbook stage changed | Fires when a focus session advances to a different playbook stage.                                  | `toStage`, `fromStage`, `playbookId`                                                     |
-| `focus_session.transition.completed`    | Session status changed | Fires when a focus session's status moves (active, paused, stale, closed…).                         | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId`            |
-| `focus_session.signal.completed`        | Needs a look           | Runs once when a paused session is ready to be reviewed.                                            | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`                        |
-| `slot.transition.completed`             | Ask or output changed  | Fires when a session's ask or declared output changes state (owed by you, answered, done, retired). | `from`, `to`, `fromCategory`, `category`, `actorKind`, `slotKey`, `projectId`, `trackId` |
+| Event type                                    | Name                            | Description                                                                                         | Subject                           | Reach   | Waitable | Filter keys                                                                                                                                  |
+| --------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `focus_session.stage_changed.completed`       | Playbook stage changed          | Fires when a focus session advances to a different playbook stage.                                  | `focus_session`: the session      | fan-out | yes      | `toStage`, `fromStage`, `playbookId`                                                                                                         |
+| `focus_session.transition.completed`          | Session status changed          | Fires when a focus session's status moves (active, paused, stale, closed…).                         | `focus_session`: the session      | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId`                                                                |
+| `focus_session.signal.completed`              | Needs a look                    | Runs once when a paused session is ready to be reviewed.                                            | `focus_session`: the session      | fan-out | yes      | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`                                                                            |
+| `slot.transition.completed`                   | Ask or output changed           | Fires when a session's ask or declared output changes state (owed by you, answered, done, retired). | `slot`: `<session id>/<slot key>` | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `slotKey`, `projectId`, `trackId`                                                     |
+| `focus_session.closed.completed`              | Session closed                  | A work session was closed (done, not done, cancelled), through its one close door.                  | `focus_session`: the session      | fan-out | yes      | `attached`, `closedAs`, `goal`, `origin`, `playbookId`, `projectId`, `sessionId`, `status`, `subjectId`, `summary`, `userId`, `workspaceId`  |
+| `focus_session.slot_answered.completed`       | Question answered               | The person answered what an agent asked about one of a session's slots.                             | `focus_session`: the session      | fan-out | yes      | `answeredAt`, `answeredBy`, `confirmedAt`, `decisionId`, `expectedLabel`, `handedBack`, `kind`, `messageId`, `relayedBy`, `sessionId`, `via` |
+| `focus_session.slot_attested.completed`       | Marked as done by you           | The person said they did a slot they owed ("I did this"): the slot is done.                         | `focus_session`: the session      | fan-out | yes      | `askMode`, `attestedAt`, `attestedBy`, `blockedReason`, `expectedLabel`, `kind`, `sessionId`                                                 |
+| `focus_session.relay_corrected.completed`     | Relayed answer corrected        | The person said "Not what I said" about an answer an agent relayed: the question is theirs again.   | `focus_session`: the session      | fan-out | yes      | `correctedAt`, `expectedLabel`, `questionId`, `relayedBy`, `sessionId`                                                                       |
+| `focus_session.triage_accepted.completed`     | Session accepted                | The person took a session an agent or automation started out of triage.                             | `focus_session`: the session      | fan-out | yes      |                                                                                                                                              |
+| `focus_session.triage_discarded.completed`    | Session discarded               | The person threw away a session from triage (it is cancelled, not deleted).                         | `focus_session`: the session      | fan-out | yes      |                                                                                                                                              |
+| `focus_session.spawned_project.completed`     | Session became a project        | A session was turned into a project.                                                                | `focus_session`: the session      | fan-out | no       |                                                                                                                                              |
+| `focus_session.promoted_playbook.completed`   | Session became a playbook       | A session was turned into a playbook.                                                               | `focus_session`: the session      | fan-out | no       | `goal`, `playbookId`, `playbookName`, `renamedFrom`, `reused`, `sessionId`, `userId`, `workspaceId`                                          |
+| `focus_session.conversion_reverted.completed` | Conversion undone               | A session's conversion into a project or a playbook was undone inside its window.                   | `focus_session`: the session      | fan-out | no       |                                                                                                                                              |
+| `focus_session.grant_capability.completed`    | Capability granted to a session | A capability was granted to a session.                                                              | `focus_session`: the session      | fan-out | no       | `capabilityId`, `capabilityKind`                                                                                                             |
+| `focus_session.update.completed`              | Session updated                 | A session's fields changed (title, goal, outputs…).                                                 | `focus_session`: the session      | log     | no       |                                                                                                                                              |
+| `focus_session.slot_asked.completed`          | Question asked                  | An agent asked the person something about one of a session's slots.                                 | `focus_session`: the session      | log     | no       |                                                                                                                                              |
+| `focus_session.question_withdrawn.completed`  | Question withdrawn              | An agent withdrew a question it had asked the person.                                               | `focus_session`: the session      | log     | no       |                                                                                                                                              |
+| `focus_session.slot_handed_back.completed`    | Handed back                     | The person said "Not mine" about a slot an agent handed them.                                       | `focus_session`: the session      | log     | no       |                                                                                                                                              |
 
 ### Tracks
 
-| Event type                      | Name                | Description                                                                      | Filter keys                                                                   |
-| ------------------------------- | ------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `track.stage_changed.completed` | Track stage changed | Fires when a project's track (a method it runs) moves to a different stage.      | `toStage`, `fromStage`, `playbookId`, `projectId`, `trackId`                  |
-| `track.transition.completed`    | Goal status changed | Fires when a project's goal (a track) moves status (active, paused, completed…). | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId` |
-| `track.signal.completed`        | Needs a look        | Runs once when a paused goal is ready to be reviewed.                            | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`             |
+| Event type                      | Name                | Description                                                                      | Subject                   | Reach   | Waitable | Filter keys                                                                   |
+| ------------------------------- | ------------------- | -------------------------------------------------------------------------------- | ------------------------- | ------- | -------- | ----------------------------------------------------------------------------- |
+| `track.stage_changed.completed` | Track stage changed | Fires when a project's track (a method it runs) moves to a different stage.      | `track`: the goal (track) | fan-out | yes      | `toStage`, `fromStage`, `playbookId`, `projectId`, `trackId`                  |
+| `track.transition.completed`    | Goal status changed | Fires when a project's goal (a track) moves status (active, paused, completed…). | `track`: the goal (track) | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `projectId`, `trackId` |
+| `track.signal.completed`        | Needs a look        | Runs once when a paused goal is ready to be reviewed.                            | `track`: the goal (track) | fan-out | yes      | `signal`, `status`, `category`, `ownerId`, `projectId`, `trackId`             |
+| `track.create.completed`        | Goal created        | A goal (track) was started in a project.                                         | `track`: the goal (track) | fan-out | yes      | `playbookId`, `projectId`, `trackId`                                          |
+| `track.update.completed`        | Goal updated        | A goal (track) changed: its status, its verdict or its loop.                     | `track`: the goal (track) | fan-out | yes      | `fromStatus`, `loop`, `projectId`, `toStatus`, `trackId`                      |
 
 ### Playbook runs
 
-| Event type                          | Name               | Description                                                                             | Filter keys                                                                                               |
-| ----------------------------------- | ------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `playbook_run.transition.completed` | Run status changed | Fires when a playbook run's status moves (running, waiting on you, completed, failed…). | `from`, `to`, `fromCategory`, `category`, `actorKind`, `playbookId`, `stopReason`, `projectId`, `trackId` |
+| Event type                          | Name               | Description                                                                             | Subject                 | Reach   | Waitable | Filter keys                                                                                               |
+| ----------------------------------- | ------------------ | --------------------------------------------------------------------------------------- | ----------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `playbook_run.transition.completed` | Run status changed | Fires when a playbook run's status moves (running, waiting on you, completed, failed…). | `playbook_run`: the run | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `playbookId`, `stopReason`, `projectId`, `trackId` |
 
 ### Proposals
 
-| Event type                      | Name                    | Description                                                                             | Filter keys                                                                         |
-| ------------------------------- | ----------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `proposal.created.completed`    | Proposal created        | A new AI proposal is pending review.                                                    | `proposalStatus`, `targetType`, `changeType`                                        |
-| `proposal.approved.completed`   | Proposal approved       | An AI proposal was approved and applied.                                                | `proposalStatus`, `targetType`                                                      |
-| `proposal.rejected.completed`   | Proposal rejected       | An AI proposal was rejected.                                                            | `proposalStatus`, `targetType`                                                      |
-| `proposal.transition.completed` | Proposal status changed | Fires when a proposal's status moves (approved, rejected, expired, withdrawn, failed…). | `from`, `to`, `fromCategory`, `category`, `actorKind`, `proposalType`, `targetType` |
+| Event type                           | Name                         | Description                                                                             | Subject                  | Reach   | Waitable | Filter keys                                                                         |
+| ------------------------------------ | ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------ | ------- | -------- | ----------------------------------------------------------------------------------- |
+| `proposal.created.completed`         | Proposal created             | A new AI proposal is pending review.                                                    | `proposal`: the proposal | fan-out | yes      | `proposalStatus`, `targetType`, `changeType`                                        |
+| `proposal.approved.completed`        | Proposal approved            | An AI proposal was approved and applied.                                                | `proposal`: the proposal | fan-out | yes      | `proposalStatus`, `targetType`                                                      |
+| `proposal.rejected.completed`        | Proposal rejected            | An AI proposal was rejected.                                                            | `proposal`: the proposal | fan-out | yes      | `proposalStatus`, `targetType`                                                      |
+| `proposal.transition.completed`      | Proposal status changed      | Fires when a proposal's status moves (approved, rejected, expired, withdrawn, failed…). | `proposal`: the proposal | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `proposalType`, `targetType` |
+| `proposal.delete.completed`          | Proposal reverted            | A proposal was reverted: what it created was deleted.                                   | `proposal`: the proposal | log     | no       |                                                                                     |
+| `proposal.restore.completed`         | Proposal reverted (restored) | A proposal was reverted: what it deleted was restored.                                  | `proposal`: the proposal | log     | no       |                                                                                     |
+| `proposal.auto_apply.attempted`      | Auto-apply attempted         | An auto-approved proposal was applied, or failed to.                                    | `proposal`: the proposal | log     | no       |                                                                                     |
+| `proposal.failure_handled.completed` | Failed proposal handed back  | A proposal that failed to apply was handed back to its author.                          | `proposal`: the proposal | log     | no       |                                                                                     |
 
 ### Relations
 
-| Event type                  | Name             | Description                              | Filter keys    |
-| --------------------------- | ---------------- | ---------------------------------------- | -------------- |
-| `relation.create.completed` | Relation created | Two entities were linked.                | `relationType` |
-| `relation.delete.completed` | Relation deleted | A relation between entities was removed. | `relationType` |
+| Event type                  | Name             | Description                              | Subject                  | Reach   | Waitable | Filter keys                                            |
+| --------------------------- | ---------------- | ---------------------------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------ |
+| `relation.create.completed` | Relation created | Two entities were linked.                | `relation`: the relation | fan-out | yes      | `relationType`                                         |
+| `relation.delete.completed` | Relation deleted | A relation between entities was removed. | `relation`: the relation | fan-out | yes      | `relationType`                                         |
+| `relation.update.completed` | Relation updated | A relation between entities changed.     | `relation`: the relation | fan-out | yes      | `fromEntityId`, `reason`, `relationType`, `toEntityId` |
 
 ### Links
 
-| Event type              | Name                | Description                                                     | Filter keys                      |
-| ----------------------- | ------------------- | --------------------------------------------------------------- | -------------------------------- |
-| `link.create.completed` | Dependency declared | A unit of work was marked as blocked by (or replacing) another. | `linkType`, `fromType`, `toType` |
-| `link.delete.completed` | Dependency removed  | A blocked-by (or replaces) edge was removed.                    | `linkType`, `fromType`, `toType` |
+| Event type              | Name                | Description                                                     | Subject                            | Reach   | Waitable | Filter keys                      |
+| ----------------------- | ------------------- | --------------------------------------------------------------- | ---------------------------------- | ------- | -------- | -------------------------------- |
+| `link.create.completed` | Dependency declared | A unit of work was marked as blocked by (or replacing) another. | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType` |
+| `link.delete.completed` | Dependency removed  | A blocked-by (or replaces) edge was removed.                    | `link`: the `links` row (the edge) | fan-out | yes      | `linkType`, `fromType`, `toType` |
 
 ### Documents
 
-| Event type                  | Name             | Description                        | Filter keys   |
-| --------------------------- | ---------------- | ---------------------------------- | ------------- |
-| `document.create.completed` | Document created | Fires after a document is created. | `profileSlug` |
-| `document.update.completed` | Document updated | Fires after a document is updated. | `profileSlug` |
+| Event type                  | Name             | Description                        | Subject                  | Reach   | Waitable | Filter keys   |
+| --------------------------- | ---------------- | ---------------------------------- | ------------------------ | ------- | -------- | ------------- |
+| `document.create.completed` | Document created | Fires after a document is created. | `document`: the document | fan-out | yes      | `profileSlug` |
+| `document.update.completed` | Document updated | Fires after a document is updated. | `document`: the document | fan-out | yes      | `profileSlug` |
+| `document.delete.completed` | Document deleted | Fires after a document is deleted. | `document`: the document | fan-out | yes      | `id`, `title` |
 
 ### Capture
 
-| Event type                   | Name              | Description                    | Filter keys   |
-| ---------------------------- | ----------------- | ------------------------------ | ------------- |
-| `capture.complete.completed` | Capture completed | A capture finished processing. | `profileSlug` |
+| Event type                     | Name              | Description                                     | Subject                                            | Reach   | Waitable | Filter keys                    |
+| ------------------------------ | ----------------- | ----------------------------------------------- | -------------------------------------------------- | ------- | -------- | ------------------------------ |
+| `capture.complete.completed`   | Capture completed | A capture finished processing.                  | `capture`: the capture run's own id                | fan-out | yes      | `profileSlug`                  |
+| `hydration.imported.completed` | Import reviewed   | An import was reviewed and its records written. | `hydration`: a fresh id per import (no stored row) | fan-out | no       | `totalCreated`, `totalMatched` |
 
 ### Commands
 
-| Event type                  | Name             | Description                               | Filter keys   |
-| --------------------------- | ---------------- | ----------------------------------------- | ------------- |
-| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `commandSlug` |
+| Event type                  | Name             | Description                               | Subject                                                     | Reach   | Waitable | Filter keys   |
+| --------------------------- | ---------------- | ----------------------------------------- | ----------------------------------------------------------- | ------- | -------- | ------------- |
+| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (`cmd-<time>` when it has no id) | fan-out | yes      | `commandSlug` |
 
 ### Connectors
 
-| Event type                          | Name             | Description                                                                                                                                                                                                                                               | Filter keys              |
-| ----------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `connector_sync.complete.completed` | Connector synced | A connection finished a sync run — once per connection per run. Data: provider, connectionId, syncStatus ('success' \| 'error'), kinds (phase per kind), counts {fetched, created, merged, skipped}, proposalIds when the run filed an import for review. | `provider`, `syncStatus` |
+| Event type                           | Name             | Description                                                                                                                                                                                                                                               | Subject                                                        | Reach   | Waitable | Filter keys                               |
+| ------------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------- | -------- | ----------------------------------------- |
+| `connector_sync.complete.completed`  | Connector synced | A connection finished a sync run — once per connection per run. Data: provider, connectionId, syncStatus ('success' \| 'error'), kinds (phase per kind), counts {fetched, created, merged, skipped}, proposalIds when the run filed an import for review. | `connector_sync`: the connection (a bulk import: its sync run) | fan-out | yes      | `provider`, `syncStatus`                  |
+| `connection_sync.progress.completed` | Sync progress    | A connection's sync moved on for one kind of data.                                                                                                                                                                                                        | `connection_sync`: the connection                              | fan-out | no       | `kind`, `phase`, `proposalId`, `provider` |
 
 ### Intelligence
 
-| Event type                 | Name           | Description                                          | Filter keys     |
-| -------------------------- | -------------- | ---------------------------------------------------- | --------------- |
-| `proactive.post.completed` | Proactive post | The proactive AI posted a message into your channel. | `proactiveType` |
+| Event type                                    | Name                   | Description                                                         | Subject                                                | Reach   | Waitable | Filter keys     |
+| --------------------------------------------- | ---------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ | ------- | -------- | --------------- |
+| `proactive.post.completed`                    | Proactive post         | The proactive AI posted a message into your channel.                | `proactive`: the posted message                        | fan-out | no       | `proactiveType` |
+| `ai.nudge.posted`                             | AI nudge posted        | The intelligence service posted a nudge through the proactive door. | `ai`: the nudge                                        | log     | no       |                 |
+| `ai_confirmation.accept_suggestion.completed` | AI suggestion accepted | A person accepted an AI suggestion on a thing.                      | `ai_confirmation`: the entity the suggestion was about | log     | no       |                 |
 
 ### Notifications
 
-| Event type                       | Name                 | Description                | Filter keys                    |
-| -------------------------------- | -------------------- | -------------------------- | ------------------------------ |
-| `notification.created.completed` | Notification created | A notification was raised. | `notificationType`, `category` |
+| Event type                       | Name                 | Description                | Subject                          | Reach   | Waitable | Filter keys                    |
+| -------------------------------- | -------------------- | -------------------------- | -------------------------------- | ------- | -------- | ------------------------------ |
+| `notification.created.completed` | Notification created | A notification was raised. | `notification`: the notification | fan-out | no       | `notificationType`, `category` |
 
 ### Messaging
 
-| Event type                                          | Name                                 | Description                                                 | Filter keys                |
-| --------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------- | -------------------------- |
-| `channel_message.created.completed`                 | Channel message created              | A new message was posted into a Synap channel.              | `channelId`, `messageRole` |
-| `external_message.received.completed`               | External message received            | An inbound message arrived on a connected external channel. | `provider`, `channelId`    |
-| `messaging_account.created.completed`               | Messaging account connected          | A messaging account was connected.                          | `provider`                 |
-| `messaging_account.reconnection_required.completed` | Messaging account needs reconnection | A messaging account requires reconnection.                  | `provider`                 |
-| `messaging_account.disconnected.completed`          | Messaging account disconnected       | A messaging account was disconnected.                       | `provider`                 |
+| Event type                                          | Name                                 | Description                                                                                               | Subject                                                                                 | Reach   | Waitable | Filter keys                                                                                                                                     |
+| --------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `channel_message.created.completed`                 | Channel message created              | A new message was posted into a Synap channel.                                                            | `channel_message`: the message                                                          | fan-out | yes      | `channelId`, `messageRole`                                                                                                                      |
+| `external_message.received.completed`               | External message received            | An inbound message arrived on a connected external channel.                                               | `external_message`: the conversation's context object, else the channel                 | fan-out | yes      | `provider`, `channelId`                                                                                                                         |
+| `messaging_account.created.completed`               | Messaging account connected          | A messaging account was connected.                                                                        | `messaging_account`: the messaging account                                              | fan-out | no       | `provider`                                                                                                                                      |
+| `messaging_account.reconnection_required.completed` | Messaging account needs reconnection | A messaging account requires reconnection.                                                                | `messaging_account`: the messaging account                                              | fan-out | yes      | `provider`                                                                                                                                      |
+| `messaging_account.disconnected.completed`          | Messaging account disconnected       | A messaging account was disconnected.                                                                     | `messaging_account`: the messaging account                                              | fan-out | yes      | `provider`                                                                                                                                      |
+| `channel_message.update.completed`                  | Channel message edited               | A message in a Synap channel was edited.                                                                  | `channel_message`: the message                                                          | fan-out | no       | `channelId`                                                                                                                                     |
+| `channel_message.delete.completed`                  | Channel message deleted              | A message in a Synap channel was deleted.                                                                 | `channel_message`: the message                                                          | fan-out | no       | `channelId`                                                                                                                                     |
+| `external_message.sent.completed`                   | External message sent                | A message went out on a connected external channel: sent through the pod, or seen on the provider's side. | `external_message`: the conversation's context object (or the person), else the channel | fan-out | yes      | `channelId`, `content`, `entityId`, `externalMessageId`, `first`, `messageId`, `messagePreview`, `proposalId`, `provider`, `source`, `threadId` |
+| `messaging_account.updated.completed`               | Messaging account updated            | A messaging account (or a device's push registration) changed.                                            | `messaging_account`: the messaging account                                              | fan-out | no       | `displayName`, `externalId`, `provider`, `status`                                                                                               |
+| `file.sent`                                         | File sent                            | A file was sent through a capability.                                                                     | `file`: the file                                                                        | log     | no       |                                                                                                                                                 |
+| `message.received`                                  | Message received                     | A message arrived in a channel (the message log).                                                         | `channel`: the channel                                                                  | log     | no       | `channelId`, `entityId`, `messageId`                                                                                                            |
+| `message.sent`                                      | Message sent                         | A message was sent in a channel (the message log).                                                        | `channel`: the channel                                                                  | log     | no       | `channelId`, `entityId`, `messageId`                                                                                                            |
+| `messages.delete.completed`                         | Message deleted                      | A stored message was deleted (repository echo).                                                           | `messages`: the message                                                                 | log     | no       |                                                                                                                                                 |
 
 ### Feed
 
-| Event type                | Name          | Description                                   | Filter keys                              |
-| ------------------------- | ------------- | --------------------------------------------- | ---------------------------------------- |
-| `feed.new_item.completed` | Feed new item | A new item appeared in the intelligence feed. | `feedArchetype`, `feedMinRelevanceScore` |
+| Event type                      | Name          | Description                                                                         | Subject                               | Reach   | Waitable | Filter keys                                                                                                                   |
+| ------------------------------- | ------------- | ----------------------------------------------------------------------------------- | ------------------------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `feed.new_item.completed`       | Feed new item | A new item appeared in the intelligence feed.                                       | `feed`: the entity made from the item | log     | no       | `feedArchetype`, `feedMinRelevanceScore`                                                                                      |
+| `feed.entity_extract.completed` | Feed read     | A feed subscription was read: items received, deduplicated, classified and created. | `feed`: the extraction job run        | fan-out | no       | `durationMs`, `feedId`, `itemsClassified`, `itemsCreated`, `itemsDeduped`, `itemsFiltered`, `itemsReceived`, `subscriptionId` |
 
 ### Inbox
 
-| Event type                      | Name                | Description                                             | Filter keys  |
-| ------------------------------- | ------------------- | ------------------------------------------------------- | ------------ |
-| `inbox_item.received.completed` | Inbox item received | A new item arrived from an external integration.        | `sourceType` |
-| `inbox_item.analyzed.completed` | Inbox item analyzed | An inbox item was analyzed by the intelligence service. | `sourceType` |
+| Event type                      | Name                | Description                                             | Subject                      | Reach   | Waitable | Filter keys  |
+| ------------------------------- | ------------------- | ------------------------------------------------------- | ---------------------------- | ------- | -------- | ------------ |
+| `inbox_item.received.completed` | Inbox item received | A new item arrived from an external integration.        | `inbox_item`: the inbox item | fan-out | yes      | `sourceType` |
+| `inbox_item.analyzed.completed` | Inbox item analyzed | An inbox item was analyzed by the intelligence service. | `inbox_item`: the inbox item | fan-out | yes      | `sourceType` |
 
 ### Identity
 
-| Event type               | Name         | Description                  | Filter keys |
-| ------------------------ | ------------ | ---------------------------- | ----------- |
-| `user.updated.completed` | User updated | A user identity was updated. |             |
+| Event type               | Name                           | Description                                 | Subject                                   | Reach   | Waitable | Filter keys |
+| ------------------------ | ------------------------------ | ------------------------------------------- | ----------------------------------------- | ------- | -------- | ----------- |
+| `user.updated.completed` | User updated                   | A user identity was updated.                | `user`: the person's identity (Kratos id) | fan-out | no       |             |
+| `user.update.completed`  | Account updated                | An account (a machine's user) changed.      | `user`: the user                          | log     | no       |             |
+| `users.update.completed` | Account updated (materializer) | A user row was written by the materializer. | `users`: the user                         | log     | no       |             |
+
+### Workspaces
+
+| Event type                          | Name                      | Description                                                  | Subject                 | Reach   | Waitable | Filter keys                      |
+| ----------------------------------- | ------------------------- | ------------------------------------------------------------ | ----------------------- | ------- | -------- | -------------------------------- |
+| `workspace.create.completed`        | Space created             | A space (workspace) was created, from scratch or a template. | `workspace`: the space  | fan-out | no       | `createdBy`, `id`, `packageSlug` |
+| `workspace.update.completed`        | Space updated             | A space's settings changed.                                  | `workspace`: the space  | fan-out | no       |                                  |
+| `workspace.delete.completed`        | Space deleted             | A space was deleted.                                         | `workspace`: the space  | fan-out | no       |                                  |
+| `workspaces.create.completed`       | Space created (audit)     | Audit row of a space created.                                | `workspaces`: the space | log     | no       |                                  |
+| `workspaces.update.completed`       | Space updated (audit)     | Audit row of a space changed.                                | `workspaces`: the space | log     | no       |                                  |
+| `workspaces.delete.completed`       | Space deleted (audit)     | Audit row of a space deleted.                                | `workspaces`: the space | log     | no       |                                  |
+| `workspaces.archive.completed`      | Space archived            | A space was archived.                                        | `workspaces`: the space | log     | no       |                                  |
+| `workspaces.unarchive.completed`    | Space unarchived          | An archived space was brought back.                          | `workspaces`: the space | log     | no       |                                  |
+| `workspaces.admin_delete.completed` | Space deleted by an admin | A pod admin deleted a space.                                 | `workspaces`: the space | log     | no       |                                  |
+
+### Projects
+
+| Event type                 | Name            | Description            | Subject                | Reach   | Waitable | Filter keys |
+| -------------------------- | --------------- | ---------------------- | ---------------------- | ------- | -------- | ----------- |
+| `project.create.completed` | Project created | A project was created. | `project`: the project | fan-out | no       |             |
+| `project.update.completed` | Project updated | A project changed.     | `project`: the project | fan-out | no       |             |
+| `project.delete.completed` | Project deleted | A project was deleted. | `project`: the project | fan-out | no       |             |
+
+### Views
+
+| Event type              | Name         | Description               | Subject          | Reach   | Waitable | Filter keys          |
+| ----------------------- | ------------ | ------------------------- | ---------------- | ------- | -------- | -------------------- |
+| `view.create.completed` | View created | A saved view was created. | `view`: the view | fan-out | no       | `id`, `name`, `type` |
+| `view.update.completed` | View updated | A saved view changed.     | `view`: the view | fan-out | no       | `id`, `name`, `type` |
+| `view.delete.completed` | View deleted | A saved view was deleted. | `view`: the view | fan-out | no       | `id`, `name`, `type` |
+
+### Access
+
+| Event type                          | Name                     | Description                                         | Subject                                | Reach   | Waitable | Filter keys |
+| ----------------------------------- | ------------------------ | --------------------------------------------------- | -------------------------------------- | ------- | -------- | ----------- |
+| `role.create.completed`             | Access role created      | A custom access role was created.                   | `role`: the access role                | fan-out | no       |             |
+| `role.update.completed`             | Access role updated      | A custom access role changed.                       | `role`: the access role                | fan-out | no       |             |
+| `role.delete.completed`             | Access role deleted      | A custom access role was deleted.                   | `role`: the access role                | fan-out | no       |             |
+| `capability_grant.revoke.completed` | Capability grant revoked | A grant on a capability was revoked.                | `capability_grant`: the granted object | log     | no       |             |
+| `accessLogs.create`                 | Hub access logged        | A satellite read or wrote through the Hub Protocol. | `accessLogs`: the hub request          | log     | no       |             |
+
+### Skills
+
+| Event type               | Name          | Description                                           | Subject            | Reach   | Waitable | Filter keys |
+| ------------------------ | ------------- | ----------------------------------------------------- | ------------------ | ------- | -------- | ----------- |
+| `skill.create.completed` | Skill created | A skill (an instruction or a capability) was created. | `skill`: the skill | fan-out | no       |             |
+| `skill.update.completed` | Skill updated | A skill changed.                                      | `skill`: the skill | fan-out | no       |             |
+| `skill.delete.completed` | Skill deleted | A skill was deleted.                                  | `skill`: the skill | fan-out | no       |             |
+
+### Templates
+
+| Event type                  | Name             | Description                     | Subject                  | Reach   | Waitable | Filter keys |
+| --------------------------- | ---------------- | ------------------------------- | ------------------------ | ------- | -------- | ----------- |
+| `template.create.completed` | Template created | An entity template was created. | `template`: the template | fan-out | no       |             |
+| `template.update.completed` | Template updated | An entity template changed.     | `template`: the template | fan-out | no       |             |
+| `template.delete.completed` | Template deleted | An entity template was deleted. | `template`: the template | fan-out | no       |             |
+
+### Tools
+
+| Event type                      | Name                | Description                       | Subject          | Reach   | Waitable | Filter keys |
+| ------------------------------- | ------------------- | --------------------------------- | ---------------- | ------- | -------- | ----------- |
+| `tool.create.completed`         | Tool created        | A tool was created.               | `tool`: the tool | fan-out | no       |             |
+| `tool.delete.completed`         | Tool deleted        | A tool was deleted.               | `tool`: the tool | fan-out | no       |             |
+| `tool.update.completed`         | Tool updated        | A tool changed.                   | `tool`: the tool | log     | no       |             |
+| `tool.setAuthBinding.completed` | Tool connection set | A tool was bound to a connection. | `tool`: the tool | log     | no       |             |
+
+### Keys
+
+| Event type                  | Name                 | Description                                                              | Subject                         | Reach   | Waitable | Filter keys |
+| --------------------------- | -------------------- | ------------------------------------------------------------------------ | ------------------------------- | ------- | -------- | ----------- |
+| `apiKey.create.completed`   | Key created          | An API key was issued (a person's, an agent's, an app's or a machine's). | `apiKey`: the key               | fan-out | no       |             |
+| `apiKey.update.completed`   | Key updated          | An API key's grants changed.                                             | `apiKey`: the key               | fan-out | no       |             |
+| `apiKey.revoke.completed`   | Key revoked          | An API key was revoked.                                                  | `apiKey`: the key               | fan-out | no       |             |
+| `apiKey.rotate.completed`   | Key rotated          | An API key was replaced by a new one.                                    | `apiKey`: the new key           | fan-out | no       |             |
+| `apiKey.create.approved`    | Key request approved | A request for a key (an app, a device) was approved.                     | `apiKey`: the key request       | log     | no       |             |
+| `apiKey.create.rejected`    | Key request rejected | A request for a key was rejected.                                        | `apiKey`: the key request       | log     | no       |             |
+| `apiKey.create.failed`      | Key request failed   | A request for a key could not be completed.                              | `apiKey`: the key request       | log     | no       |             |
+| `apiKey.delete.completed`   | Key deleted          | An API key was deleted.                                                  | `apiKey`: the key               | log     | no       |             |
+| `api_keys.revoke.completed` | App access revoked   | An app's client access was revoked.                                      | `api_keys`: the app's client id | log     | no       |             |
+
+### Agents
+
+| Event type                     | Name               | Description                                    | Subject                   | Reach | Waitable | Filter keys |
+| ------------------------------ | ------------------ | ---------------------------------------------- | ------------------------- | ----- | -------- | ----------- |
+| `agentRun.create.completed`    | Agent run recorded | An agent run's cost and outcome were recorded. | `agentRun`: the agent run | log   | no       |             |
+| `agent_duty.create.completed`  | Agent duty created | An agent was given a duty.                     | `agent_duty`: the duty    | log   | no       |             |
+| `agent_user.create.completed`  | Agent created      | An agent was created.                          | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.approve.completed` | Agent approved     | A person approved an agent.                    | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.update.completed`  | Agent updated      | An agent's settings changed.                   | `agent_user`: the agent   | log   | no       |             |
+| `agent_user.delete.completed`  | Agent deleted      | An agent was deleted.                          | `agent_user`: the agent   | log   | no       |             |
+
+### Members
+
+| Event type                                | Name                               | Description                                        | Subject                                   | Reach | Waitable | Filter keys |
+| ----------------------------------------- | ---------------------------------- | -------------------------------------------------- | ----------------------------------------- | ----- | -------- | ----------- |
+| `invite.update.completed`                 | Invitation updated                 | An invitation changed.                             | `invite`: the invitation                  | log   | no       |             |
+| `invite.delete.completed`                 | Invitation deleted                 | An invitation was withdrawn.                       | `invite`: the invitation                  | log   | no       |             |
+| `projectMember.create.completed`          | Project member added               | A person was added to a project.                   | `projectMember`: the membership           | log   | no       |             |
+| `projectMember.delete.completed`          | Project member removed             | A person was removed from a project.               | `projectMember`: the person               | log   | no       |             |
+| `projectMembers.add.completed`            | Project member added (echo)        | Repository echo of a project member added.         | `projectMembers`: the membership          | log   | no       |             |
+| `projectMembers.remove.completed`         | Project member removed (echo)      | Repository echo of a project member removed.       | `projectMembers`: the membership          | log   | no       |             |
+| `projectMembers.updateRole.completed`     | Project member role changed (echo) | Repository echo of a project member's role change. | `projectMembers`: the membership          | log   | no       |             |
+| `workspaceMember.add.completed`           | Member added                       | A person was added to a space.                     | `workspaceMember`: the membership         | log   | no       |             |
+| `workspaceMember.remove.completed`        | Member removed                     | A person was removed from a space.                 | `workspaceMember`: `<space id>-<user id>` | log   | no       |             |
+| `workspaceMember.removeFromPod.completed` | Member removed from the pod        | A person was removed from every space of the pod.  | `workspaceMember`: the person             | log   | no       |             |
+| `workspaceMember.updateRole.completed`    | Member role changed                | A space member's role changed.                     | `workspaceMember`: the membership         | log   | no       |             |
+| `workspaceMembers.add.completed`          | Member added (echo)                | Repository echo of a space member added.           | `workspaceMembers`: the membership        | log   | no       |             |
+| `workspaceMembers.remove.completed`       | Member removed (echo)              | Repository echo of a space member removed.         | `workspaceMembers`: the membership        | log   | no       |             |
+| `workspaceMembers.updateRole.completed`   | Member role changed (echo)         | Repository echo of a space member's role change.   | `workspaceMembers`: the membership        | log   | no       |             |
+
+### Packages
+
+| Event type                | Name                    | Description                                             | Subject                          | Reach | Waitable | Filter keys |
+| ------------------------- | ----------------------- | ------------------------------------------------------- | -------------------------------- | ----- | -------- | ----------- |
+| `package.updated`         | Package updated         | An installed package took an update.                    | `package`: the installed package | log   | no       |             |
+| `package.updates_paused`  | Package updates paused  | Automatic updates of an installed package were paused.  | `package`: the installed package | log   | no       |             |
+| `package.updates_resumed` | Package updates resumed | Automatic updates of an installed package were resumed. | `package`: the installed package | log   | no       |             |
+| `package.update_undone`   | Package update undone   | An installed package's update was undone.               | `package`: the installed package | log   | no       |             |
+
+### Presence
+
+| Event type                              | Name                         | Description                                    | Subject                                                     | Reach | Waitable | Filter keys |
+| --------------------------------------- | ---------------------------- | ---------------------------------------------- | ----------------------------------------------------------- | ----- | -------- | ----------- |
+| `person_device.revoke.completed`        | Device revoked               | One of the person's devices was revoked.       | `person_device`: the device                                 | log   | no       |             |
+| `presence_device_key.enroll.completed`  | Device key enrolled          | A device key was enrolled for presence checks. | `presence_device_key`: the device key                       | log   | no       |             |
+| `presence_device_key.revoke.completed`  | Device key revoked           | A device key was revoked.                      | `presence_device_key`: the device key                       | log   | no       |             |
+| `presence_mode.update.completed`        | Presence mode changed        | The person's presence mode changed.            | `presence_mode`: the constant `presence_mode`               | log   | no       |             |
+| `presence_sensitivity.update.completed` | Presence sensitivity changed | The person's presence sensitivity changed.     | `presence_sensitivity`: the constant `presence_sensitivity` | log   | no       |             |
+| `presence_totp_factor.enroll.completed` | Authenticator added          | An authenticator app was added.                | `presence_totp_factor`: the authenticator                   | log   | no       |             |
+| `presence_totp_factor.revoke.completed` | Authenticator removed        | An authenticator app was removed.              | `presence_totp_factor`: the authenticator                   | log   | no       |             |
+
+### Profiles
+
+| Event type                                        | Name                   | Description                                      | Subject                                                            | Reach | Waitable | Filter keys |
+| ------------------------------------------------- | ---------------------- | ------------------------------------------------ | ------------------------------------------------------------------ | ----- | -------- | ----------- |
+| `profile.create.completed`                        | Kind created           | A kind (entity profile) was defined.             | `profile`: the profile                                             | log   | no       |             |
+| `profile.retire.completed`                        | Kind retired           | A kind (entity profile) was retired.             | `profile`: the profile                                             | log   | no       |             |
+| `profile.declare_lifecycle.completed`             | Lifecycle declared     | A kind or role got its lifecycle (its statuses). | `profile`: the profile                                             | log   | no       |             |
+| `profile_relation.create.completed`               | Kind relation added    | A relation between two kinds was declared.       | `profile_relation`: `<source profile>:<target profile>:<relation>` | log   | no       |             |
+| `profile_relation.delete.completed`               | Kind relation removed  | A relation between two kinds was removed.        | `profile_relation`: `<source profile>:<target profile>:<relation>` | log   | no       |             |
+| `property_def.retire.completed`                   | Field retired          | A field (property definition) was retired.       | `property_def`: the field                                          | log   | no       |             |
+| `property_def.change_lifecycle_options.completed` | Status options changed | A lifecycle's status options changed.            | `property_def`: the field                                          | log   | no       |             |
+| `relation_def.create.completed`                   | Relation type created  | A relation type was defined.                     | `relation_def`: the relation type                                  | log   | no       |             |
+| `relation_def.update.completed`                   | Relation type updated  | A relation type changed.                         | `relation_def`: the relation type                                  | log   | no       |             |
+| `relation_def.delete.completed`                   | Relation type deleted  | A relation type was deleted.                     | `relation_def`: the relation type                                  | log   | no       |             |
+
+### Secrets
+
+| Event type                                | Name                     | Description                        | Subject                    | Reach | Waitable | Filter keys |
+| ----------------------------------------- | ------------------------ | ---------------------------------- | -------------------------- | ----- | -------- | ----------- |
+| `secret.delete.completed`                 | Secret deleted           | A stored secret was deleted.       | `secret`: the secret       | log   | no       |             |
+| `vault_secret.grant_ai_access.completed`  | Secret shared with AI    | AI access to a secret was granted. | `vault_secret`: the secret | log   | no       |             |
+| `vault_secret.revoke_ai_access.completed` | Secret withdrawn from AI | AI access to a secret was revoked. | `vault_secret`: the secret | log   | no       |             |
+
+### Sharing
+
+| Event type                 | Name          | Description                              | Subject                                             | Reach | Waitable | Filter keys |
+| -------------------------- | ------------- | ---------------------------------------- | --------------------------------------------------- | ----- | -------- | ----------- |
+| `sharing.create.completed` | Shared        | Something was shared or published.       | `sharing`: the share (or the shared object)         | log   | no       |             |
+| `sharing.update.completed` | Share updated | A share or a published site changed.     | `sharing`: the share, the site or the space         | log   | no       |             |
+| `sharing.delete.completed` | Share removed | A share or a published site was removed. | `sharing`: the share, the site or the shared object | log   | no       |             |
 
 ## System events
 
