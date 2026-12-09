@@ -78,10 +78,36 @@ describe("fact catalog entries", () => {
       if (logged.has(key)) expect(e.reach, key).toBe("log");
   });
 
-  it("every catalogued type is a known event type", () => {
+  it("a type is a valid event type to emit only when it reaches the fan-out", () => {
     for (const [, e] of entries)
-      expect(isValidEventType(e.type), e.type).toBe(true);
+      expect(isValidEventType(e.type), e.type).toBe(e.reach === "fan-out");
   });
+
+  /**
+   * A trigger's `filters` narrow on a `data` key. A declared filter key the
+   * payload does not carry is a filter that never matches. The matcher's own
+   * specials (read from the config or the previous state, not from `data`)
+   * are named here, and only here.
+   */
+  const MATCHER_SPECIALS = new Set(["feedMinRelevanceScore"]);
+  const isMatcherSpecial = (k: string) =>
+    MATCHER_SPECIALS.has(k) || k.startsWith("previous.");
+
+  it.each(entries.filter(([, e]) => e.filterKeys?.length))(
+    "%s: every declared filter key is a payload key or a named matcher special",
+    (_key, e) => {
+      const props = Object.keys(
+        (factPayloadJsonSchema(e.payload).properties ?? {}) as object
+      );
+      const strays = (e.filterKeys ?? []).filter(
+        (k) => !props.includes(k) && !isMatcherSpecial(k)
+      );
+      expect(
+        strays,
+        `${e.type} declares filter keys its payload (${props.join(", ") || "none"}) does not carry: add them to the schema (@synap-core/types/fact-catalog) or drop them.`
+      ).toEqual([]);
+    }
+  );
 });
 
 describe("filterKeysOf derives the scalar top-level keys", () => {
@@ -115,17 +141,80 @@ describe("served catalog", () => {
     expect(JSON.parse(JSON.stringify(all))).toEqual(all);
   });
 
-  it("getEventCatalog (the pickers) serves only what can fire", () => {
-    expect(picker.length).toBe(
-      entries.filter(([, e]) => e.reach === "fan-out").length
+  it("serves reachesMatcher as a boolean, false only for a fan-out type no door scopes to a space", () => {
+    for (const e of all) expect(typeof e.reachesMatcher).toBe("boolean");
+    const noTrigger = all.filter(
+      (e) => e.reach === "fan-out" && !e.reachesMatcher
     );
-    expect(picker.every((e) => e.reach === "fan-out")).toBe(true);
+    expect(noTrigger.map((e) => e.type).sort()).toEqual(
+      entries
+        .filter(([, e]) => e.reachesMatcher === false)
+        .map(([, e]) => e.type)
+        .sort()
+    );
+    expect(noTrigger.length).toBeGreaterThan(0);
+    for (const e of all.filter((x) => x.reach === "log"))
+      expect(e.reachesMatcher, e.type).toBe(false);
+  });
+
+  it("getEventCatalog (the pickers) serves only the facts that can fire a trigger", () => {
+    expect(picker.length).toBe(
+      entries.filter(
+        ([, e]) =>
+          e.reach === "fan-out" &&
+          e.reachesMatcher !== false &&
+          e.class === "fact"
+      ).length
+    );
+    expect(
+      picker.every(
+        (e) => e.reach === "fan-out" && e.reachesMatcher && e.class === "fact"
+      )
+    ).toBe(true);
+    // Emitted with no workspace everywhere: reactions get it, no trigger can.
+    for (const t of [
+      "apiKey.update.completed",
+      "channel_message.update.completed",
+      "channel_message.delete.completed",
+      "inbox_item.analyzed.completed",
+    ])
+      expect(
+        picker.some((e) => e.type === t),
+        t
+      ).toBe(false);
+    // A projection signal (sync progress) is a refresh hint, not a trigger.
+    expect(
+      all.find((e) => e.class === "projection-signal"),
+      "there is at least one signal"
+    ).toBeDefined();
+    for (const e of all.filter((x) => x.class === "projection-signal"))
+      expect(
+        picker.some((p) => p.type === e.type),
+        e.type
+      ).toBe(false);
+    expect(
+      picker.some((e) => e.type === "external_webhook.received.completed")
+    ).toBe(true);
     expect(picker.some((e) => e.type === "feed.new_item.completed")).toBe(
       false
     );
     expect(picker.some((e) => e.type === "workspaceMember.add.completed")).toBe(
       false
     );
+  });
+
+  it("hands out copies: editing a served entry never edits the catalog", () => {
+    const first = getFactCatalog();
+    const e = first.find((x) => x.type === "entity.create.completed")!;
+    e.filterKeys.push("sabotage");
+    (e.payloadSchema as { type: string }).type = "sabotage";
+    e.subject.type = "sabotage";
+    const again = getFactCatalog().find(
+      (x) => x.type === "entity.create.completed"
+    )!;
+    expect(again.filterKeys).not.toContain("sabotage");
+    expect(again.payloadSchema.type).toBe("object");
+    expect(again.subject.type).toBe("entity");
   });
 
   it("keeps a hand-declared filterKeys list, derives the others", () => {

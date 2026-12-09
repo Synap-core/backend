@@ -23,17 +23,32 @@ describe("event-catalog ref", () => {
 });
 
 describe("renderEventCatalog", () => {
-  const all = renderEventCatalog("");
+  const index = renderEventCatalog("");
+  const everyLine = (prefixes: string[]) =>
+    prefixes.map((p) => renderEventCatalog(p)).join("\n");
 
-  it("lists every catalogued type once", () => {
+  it("the bare ref is a small index: domains with counts, no event lines", () => {
     const types = getFactCatalog().map((e) => e.type);
     expect(types.length).toBeGreaterThan(150);
+    expect(index).toContain(`${types.length} event types`);
+    expect(index).toContain("**Focus sessions**");
+    expect(index).toContain("focus_session (");
+    expect(index).toContain("event-catalog/<prefix>");
+    // No per-type line, and a fraction of the whole (~11k tokens).
+    expect(index).not.toContain("`focus_session.closed.completed`");
+    expect(index.length).toBeLessThan(8000);
+  });
+
+  it("each prefix of the index, read together, lists every catalogued type once", () => {
+    const types = getFactCatalog().map((e) => e.type);
+    const prefixes = [...new Set(types.map((t) => t.split(".")[0]!))];
+    const all = everyLine(prefixes.map((p) => `${p}.`));
     for (const t of types) expect(all).toContain(`\`${t}\``);
-    expect(all).toContain(`${types.length} event types`);
   });
 
   it("carries reach, waitable, subject, filter keys and payload keys", () => {
-    const closed = all
+    const sessions = renderEventCatalog("focus_session");
+    const closed = sessions
       .split("\n")
       .find((l) => l.includes("`focus_session.closed.completed`"))!;
     expect(closed).toContain("fires reactions");
@@ -41,12 +56,16 @@ describe("renderEventCatalog", () => {
     expect(closed).toContain("subject focus_session (the session)");
     expect(closed).toContain("filter: ");
     expect(closed).toContain("closedAs");
-    const logged = all
+    const logged = renderEventCatalog("workspaceMember")
       .split("\n")
       .find((l) => l.includes("`workspaceMember.add.completed`"))!;
     expect(logged).toContain("logged only");
     expect(logged).not.toContain("waitable");
     expect(logged).toContain("not read yet");
+    const noWorkspace = renderEventCatalog("apiKey")
+      .split("\n")
+      .find((l) => l.includes("`apiKey.update.completed`"))!;
+    expect(noWorkspace).toContain("reactions only, no trigger");
   });
 
   it("narrows to a prefix, and says so when nothing matches", () => {

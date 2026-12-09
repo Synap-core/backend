@@ -15,6 +15,17 @@
  * (`presence_mode`, `workspaces`… are not trigger subjects). That every
  * fan-out entry stays in `event-types.ts` is asserted by
  * `__tripwires__/emitted-types-catalogued.test.ts`.
+ *
+ * SINGULAR/PLURAL TWINS (TODO, wave W-c): five subjects are catalogued twice,
+ * the singular one by the doors that write the event (`workspace.*`,
+ * `message.*`, `user.*`, `workspaceMember.*`, `projectMember.*`) and the
+ * plural one by the repository echo and the older `auditLog` calls
+ * (`workspaces.*`, `messages.delete`, `users.update`, `workspaceMembers.*`,
+ * `projectMembers.*`). They are one fact each; the plural entries here are the
+ * ones the BaseRepository echo writes today, and they go when wave W-c retires
+ * the echo (see `UNRESOLVED_CEILING` in `emitted-types-catalogued.test.ts`).
+ * Until then a reader must not treat `workspaces.create.completed` and
+ * `workspace.create.completed` as two events.
  */
 
 import * as P from "@synap-core/types/fact-catalog";

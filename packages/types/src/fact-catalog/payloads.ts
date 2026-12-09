@@ -9,7 +9,10 @@
  * the wave that moves its door to the outbox and owes its schema.
  */
 
-import { z } from "zod";
+// `zod/v4`, not `zod`: this package admits zod 3.25 or 4 (`peerDependencies`),
+// and `z.looseObject` / `z.toJSONSchema` exist only in the v4 API, which 3.25
+// ships under this sub-path.
+import { z } from "zod/v4";
 
 /** An id-like string. Ids are not validated: these describe, they do not refuse. */
 const id = z.string();
@@ -448,6 +451,21 @@ export const MessagingAccountPayload = z.object({
   externalId: z.string().optional(),
   displayName: z.string().nullable().optional(),
   status: z.string().optional(),
+});
+
+/**
+ * `external_webhook.received`: a stored inbound delivery fanned out by the
+ * outbox (`events/inbound-delivery.ts`, a payload BUILDER, not a literal emit).
+ * The matcher's webhook branch reads it.
+ */
+export const ExternalWebhookReceivedPayload = z.object({
+  subscriptionId: id,
+  /** What the outside service sent, as received. */
+  payload: z.unknown(),
+  event: z.string().optional(),
+  deliveryId: z.string().optional(),
+  /** The stored delivery (`inbound_deliveries.id`). */
+  inboundDeliveryId: id,
 });
 
 export const InboxItemReceivedPayload = z.object({

@@ -27,6 +27,16 @@
  * validated, denied): those rows are the proposal spine, not facts. A type
  * found at a fan-out door must also be catalogued `reach: "fan-out"`.
  *
+ * MATCHER REACH. A fan-out type whose every door emits it with no
+ * `workspaceId` never reaches the automation matcher
+ * (`side-effects.ts`, `automation-trigger-match`: a workspace-scoped event, a
+ * pod-wide `external_message`, a pod-wide role attach), so its entry must say
+ * `reachesMatcher: false` and no picker offers it (`getEventCatalog`); the
+ * reverse holds too. The same condition 2 of
+ * `api/src/__tripwires__/trigger-subject-has-producer.test.ts`.
+ * A PAYLOAD BUILDER (`function f(…): SideEffectPayload { return { … } }`
+ * fanned out by `fanOutSideEffects(f(…))`) is a producer too.
+ *
  * WHAT IT DOES NOT SEE, measured and stated (see `UNRESOLVED_CEILING`):
  *   - a call whose subject, action or type is a VARIABLE (`opts.channel`, a
  *     function parameter, a local `const action = …`), each
@@ -66,7 +76,23 @@ const SKIP_DIRS = new Set([
 ]);
 
 /** The doors that hand an event to `emitSideEffects` (reactions, automations). */
-const FAN_OUT_DOORS = new Set(["emitSideEffects", "recordDomainMutation"]);
+const FAN_OUT_DOORS = new Set([
+  "emitSideEffects",
+  "recordDomainMutation",
+  // A payload BUILDER fanned out by `fanOutSideEffects(build(…))` (an outbox
+  // fans out from a stored row: `events/inbound-delivery.ts`).
+  "fanOutSideEffects",
+]);
+
+/**
+ * The types the automation matcher takes WITHOUT a workspace
+ * (`automation-trigger-match` in `side-effects.ts`: a workspace-scoped event,
+ * a pod-wide `external_message`, a pod-wide role attach). Every other fan-out
+ * type reaches the matcher only when a door emits it with a `workspaceId`.
+ */
+const MATCHER_WITHOUT_WORKSPACE = (type: string) =>
+  type.startsWith("external_message.") ||
+  type === "entity_facet.attach.completed";
 
 /**
  * Call sites whose type the scan cannot resolve, per door, at the time this
@@ -250,6 +276,8 @@ interface Scan {
   unresolved: Map<string, string[]>;
   /** type → the doors it was found at. */
   types: Map<string, Set<string>>;
+  /** type → its fan-out emit sites that pass a workspace, and those that do not. */
+  workspaced: Map<string, { with: number; without: number }>;
 }
 
 function scan(): Scan {
@@ -261,6 +289,22 @@ function scan(): Scan {
   const sites = new Map<string, number>();
   const unresolved = new Map<string, string[]>();
   const types = new Map<string, Set<string>>();
+  const workspaced = new Map<string, { with: number; without: number }>();
+  /** Does the payload object pass a workspace (a key that is not a literal null)? */
+  const noteWorkspace = (
+    values: string[] | null,
+    keys: Map<string, string> | null
+  ) => {
+    if (!values || !keys) return;
+    const w = keys.get("workspaceId");
+    const passes = w !== undefined && !/^(?:null|undefined)$/.test(w);
+    for (const t of values) {
+      const n = workspaced.get(t) ?? { with: 0, without: 0 };
+      if (passes) n.with++;
+      else n.without++;
+      workspaced.set(t, n);
+    }
+  };
 
   const found = (door: string, values: string[] | null, where: string) => {
     sites.set(door, (sites.get(door) ?? 0) + 1);
@@ -308,7 +352,31 @@ function scan(): Scan {
             );
         }
         found(door, values, at(m.index!));
+        if (FAN_OUT_DOORS.has(door))
+          noteWorkspace(values, obj === null ? null : objectKeys(src, obj));
       }
+    }
+
+    // A payload BUILDER: `function f(…): SideEffectPayload { return { … } }`
+    // whose result this file fans out (`fanOutSideEffects(f(…))` or
+    // `emitSideEffects(f(…))`). A builder nothing fans out is not a producer.
+    for (const b of src.matchAll(
+      /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*(?=\{)/g
+    )) {
+      const fannedOut = new RegExp(
+        `\\b(?:fanOutSideEffects|emitSideEffects)\\s*\\(\\s*${b[1]}\\s*\\(`
+      ).test(src);
+      if (!fannedOut) continue;
+      const open = b.index! + b[0].length;
+      const keys = objectKeys(src, open);
+      const subjects = resolve(keys.get("subjectType"));
+      const actions = resolve(keys.get("action"));
+      const values =
+        subjects && actions
+          ? subjects.flatMap((s) => actions.map((a) => `${s}.${a}.completed`))
+          : null;
+      found("fanOutSideEffects", values, at(b.index!));
+      noteWorkspace(values, keys);
     }
 
     for (const door of ["createSynapEvent", "emitMessageEvent"]) {
@@ -350,7 +418,7 @@ function scan(): Scan {
     }
   });
 
-  return { sites, unresolved, types };
+  return { sites, unresolved, types, workspaced };
 }
 
 const result = scan();
@@ -382,6 +450,19 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     );
     // An `auditLog` with its phase.
     expect(at("workspaceMember.add.completed")).toContain("auditLog");
+    // A payload BUILDER fanned out from a stored row (`inbound-delivery.ts`).
+    expect(at("external_webhook.received.completed")).toContain(
+      "fanOutSideEffects"
+    );
+    // A fan-out emit with no `workspaceId` is seen as such (`key-grant-change.ts`).
+    expect(result.workspaced.get("apiKey.update.completed")).toEqual({
+      with: 0,
+      without: 1,
+    });
+    // ...and one that passes it (`apps/api/src/webhooks/n8n.ts`).
+    expect(
+      result.workspaced.get("inbox_item.received.completed")?.with
+    ).toBeGreaterThan(0);
     // A governance phase is found, and then not required.
     expect(result.types.has("entity.update.requested")).toBe(true);
     expect(required.some(([t]) => t === "entity.update.requested")).toBe(false);
@@ -406,6 +487,44 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
       CATALOG_BY_TYPE.get(type)?.reach,
       `"${type}" is passed to emitSideEffects / recordDomainMutation, so reactions and automations receive it: its entry must say reach: "fan-out".`
     ).toBe("fan-out");
+  });
+
+  // MATCHER REACH. `automation-trigger-match` takes a workspace-scoped event, a
+  // pod-wide external message and a pod-wide role attach, nothing else: a
+  // fan-out type every door emits with no workspace never fires a trigger, so
+  // its entry says `reachesMatcher: false` and no picker offers it. A type with
+  // ONE workspace-passing site reaches the matcher from that site (kept).
+  const neverMatched = [...result.workspaced.entries()]
+    .filter(
+      ([t, n]) =>
+        n.with === 0 &&
+        n.without > 0 &&
+        !MATCHER_WITHOUT_WORKSPACE(t) &&
+        CATALOG_BY_TYPE.has(t)
+    )
+    .map(([t]) => t)
+    .sort();
+
+  it.each(neverMatched.map((t) => [t]))(
+    "%s is emitted with no workspace anywhere, so it never reaches the matcher",
+    (type) => {
+      expect(
+        (CATALOG_BY_TYPE.get(type) as { reachesMatcher?: false })
+          .reachesMatcher,
+        `"${type}" is emitted at the fan-out by doors that all omit workspaceId, so automation-trigger-match drops it. Add reachesMatcher: false to its entry (no picker offers it), or pass a workspaceId at its door.`
+      ).toBe(false);
+    }
+  );
+
+  it.each(
+    Object.values(CATALOG)
+      .filter((e) => (e as { reachesMatcher?: false }).reachesMatcher === false)
+      .map((e) => [e.type])
+  )("%s says reachesMatcher: false, and no door passes a workspace", (type) => {
+    expect(
+      neverMatched,
+      `"${type}" has a door that passes a workspaceId`
+    ).toContain(type);
   });
 
   it("counts the BaseRepository echo as known debt (retired in wave W-c)", () => {

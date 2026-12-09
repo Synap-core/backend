@@ -14,7 +14,10 @@
  * a contract the pod enforces.
  */
 
-import { z } from "zod";
+// `zod/v4`, not `zod`: this package admits zod 3.25 or 4 (`peerDependencies`),
+// and `z.looseObject` / `z.toJSONSchema` exist only in the v4 API, which 3.25
+// ships under this sub-path.
+import { z } from "zod/v4";
 
 export * from "./payloads.js";
 

@@ -96,7 +96,22 @@ export interface EventDefinition {
   class: FactClass;
   /** `fan-out` = reactions and automations receive it today; `log` = logged only. */
   reach: FactReach;
-  /** A Wait may key on it. Only a `fact` that reaches the `fan-out` can be. */
+  /**
+   * `false` = a `fan-out` type that NEVER reaches the automation matcher:
+   * every door emits it with no `workspaceId`, and `automation-trigger-match`
+   * (`side-effects.ts`) takes only workspace-scoped events (plus
+   * `external_message` and a pod-wide `entity_facet.attach`). Reactions and
+   * webhooks still receive it; a trigger on it would never fire, so no
+   * picker offers it. Absent = reaches the matcher. The tripwire
+   * `emitted-types-catalogued` derives the set from the emit sites.
+   */
+  reachesMatcher?: false;
+  /**
+   * Reserved for event-keyed Waits (Waits plan): the type is a `fact` that
+   * reaches the `fan-out`, so a Wait MAY key on it once the event-keyed form
+   * exists. Today a Wait keys on a status move, a dev fact, an answer or a
+   * proposal (`@synap-core/types/waits`), not on a catalogued event.
+   */
   waitable: boolean;
 }
 
@@ -106,10 +121,12 @@ export interface EventDefinition {
  */
 export interface ServedEventDefinition extends Omit<
   EventDefinition,
-  "payload" | "value" | "filterKeys"
+  "payload" | "value" | "filterKeys" | "reachesMatcher"
 > {
   value: string;
   filterKeys: string[];
+  /** `true` when an automation trigger on it can fire (see `EventDefinition.reachesMatcher`). */
+  reachesMatcher: boolean;
   /** JSON Schema of the event's `data`. */
   payloadSchema: Record<string, unknown>;
 }
@@ -440,7 +457,7 @@ const EmittedEventTypes = {
     label: "Proposal approved",
     domain: "Proposals",
     description: "An AI proposal was approved and applied.",
-    filterKeys: ["proposalStatus", "targetType"],
+    filterKeys: ["proposalStatus"],
     subject: { type: "proposal", id: "the proposal" },
     payload: P.ProposalReviewedPayload,
     source: "pod",
@@ -453,7 +470,7 @@ const EmittedEventTypes = {
     label: "Proposal rejected",
     domain: "Proposals",
     description: "An AI proposal was rejected.",
-    filterKeys: ["proposalStatus", "targetType"],
+    filterKeys: ["proposalStatus"],
     subject: { type: "proposal", id: "the proposal" },
     payload: P.ProposalReviewedPayload,
     source: "pod",
@@ -554,7 +571,6 @@ const EmittedEventTypes = {
     label: "Document created",
     domain: "Documents",
     description: "Fires after a document is created.",
-    filterKeys: ["profileSlug"],
     subject: { type: "document", id: "the document" },
     payload: P.EmptyPayload,
     source: "pod",
@@ -597,7 +613,7 @@ const EmittedEventTypes = {
     label: "Command executed",
     domain: "Commands",
     description: "Fires after a command finishes execution.",
-    filterKeys: ["commandSlug"],
+    filterKeys: ["command"],
     subject: {
       type: "command",
       id: "the command run (`cmd-<time>` when it has no id)",
@@ -764,7 +780,7 @@ const EmittedEventTypes = {
     label: "Inbox item received",
     domain: "Inbox",
     description: "A new item arrived from an external integration.",
-    filterKeys: ["sourceType"],
+    filterKeys: ["provider", "type"],
     subject: { type: "inbox_item", id: "the inbox item" },
     payload: P.InboxItemReceivedPayload,
     source: "connector:n8n",
@@ -777,12 +793,13 @@ const EmittedEventTypes = {
     label: "Inbox item analyzed",
     domain: "Inbox",
     description: "An inbox item was analyzed by the intelligence service.",
-    filterKeys: ["sourceType"],
     subject: { type: "inbox_item", id: "the inbox item" },
     payload: P.InboxItemAnalyzedPayload,
     source: "satellite:intelligence-service",
     class: "fact",
     reach: "fan-out",
+    // Never reaches the matcher: `apps/api/src/webhooks/intelligence.ts` emits it with no workspace.
+    reachesMatcher: false,
     waitable: true,
   },
 
@@ -801,6 +818,8 @@ const EmittedEventTypes = {
     source: "connector:kratos",
     class: "fact",
     reach: "fan-out",
+    // Never reaches the matcher: `apps/api/src/webhooks/kratos.ts` emits it with no workspace.
+    reachesMatcher: false,
     waitable: false,
   },
   // ════════════════════════════════════════════════════════════════════════
@@ -857,6 +876,8 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // Never reaches the matcher: `services/proposals/revert-creations.ts` emits it with no workspace.
+    reachesMatcher: false,
     waitable: true,
   },
 
@@ -1056,6 +1077,8 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
+    reachesMatcher: false,
     waitable: false,
   },
   CHANNEL_MESSAGE_DELETED: {
@@ -1068,7 +1091,23 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
+    reachesMatcher: false,
     waitable: false,
+  },
+  EXTERNAL_WEBHOOK_RECEIVED: {
+    type: "external_webhook.received.completed",
+    label: "Webhook received",
+    domain: "Messaging",
+    description:
+      "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.",
+    filterKeys: ["event"],
+    subject: { type: "external_webhook", id: "the source subscription" },
+    payload: P.ExternalWebhookReceivedPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   EXTERNAL_MESSAGE_SENT: {
     type: "external_message.sent.completed",
@@ -1153,6 +1192,10 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // NOT `reachesMatcher: false`, though `routers/workspaces.ts` emits it with
+    // no workspace: the template door (`routers/workspaces/template-door.ts`)
+    // passes one, so a trigger on it fires for a space made from a template.
+    // The router site is the gap to close (pass `workspaceId`).
     waitable: false,
   },
   WORKSPACE_UPDATED: {
@@ -1410,6 +1453,8 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // Never reaches the matcher: `services/key-grant-change.ts` emits it with no workspace.
+    reachesMatcher: false,
     waitable: false,
   },
   API_KEY_REVOKED: {
@@ -1477,9 +1522,10 @@ export function getEventType<K extends keyof typeof OperationalEventTypes>(
 
 /** One entry as served: JSON Schema for the zod payload, filter keys filled in. */
 function serve(e: EventDefinition): ServedEventDefinition {
-  const { payload, filterKeys, ...rest } = e;
+  const { payload, filterKeys, reachesMatcher, ...rest } = e;
   return {
     ...rest,
+    reachesMatcher: e.reach === "fan-out" && reachesMatcher !== false,
     // Inject `value` as an alias of `type` — the picker consumers read `value`.
     value: e.type,
     // Declared by hand on the older entries (some name a key the matcher
@@ -1502,17 +1548,23 @@ export function getFactCatalog(): ServedEventDefinition[] {
   servedCatalog ??= Object.values(
     OperationalEventTypes as Record<string, EventDefinition>
   ).map(serve);
-  return servedCatalog.map((e) => ({ ...e }));
+  // A deep copy: a caller that edits what it was handed (a picker sorting
+  // `filterKeys`, a reader pruning a schema) never edits the cached catalog.
+  return structuredClone(servedCatalog);
 }
 
 /**
- * Helper to get all picker-visible entries for frontend: the entries that
- * reach the fan-out (`reach: "fan-out"`), the only ones an automation can
- * receive. A logged-only entry offered here would be a trigger that never
- * fires (see the `external_channel` removal above).
+ * Helper to get all picker-visible entries for frontend: the FACTS an
+ * automation trigger can fire on. An entry is offered only when
+ *  - it reaches the fan-out (`reach: "fan-out"`): a logged-only entry would be
+ *    a trigger that never fires (see the `external_channel` removal above);
+ *  - it reaches the matcher (`reachesMatcher`): a type every door emits with
+ *    no workspace never gets past `automation-trigger-match`;
+ *  - it is a `fact`: a projection signal (sync progress) is a refresh hint,
+ *    merged and never a condition (plan decision E2).
  */
 export function getEventCatalog(): ServedEventDefinition[] {
-  return getFactCatalog().filter((e) => e.reach === "fan-out");
+  return getFactCatalog().filter((e) => e.reachesMatcher && e.class === "fact");
 }
 
 // ============================================================================
@@ -1541,13 +1593,16 @@ export type EventType = SystemEventType | OperationalEventType;
 import { isGeneratedEventType } from "./generator.js";
 
 /**
- * Check if a string is a known event type.
- * Covers both OperationalEventTypes and GeneratedEventTypes (schema-level).
+ * Check if a string is a known event type a caller may EMIT: a system event,
+ * a catalogued type that reaches the fan-out, or a generated (schema-level)
+ * type. A `reach: "log"` entry is catalogued but not valid here.
  */
 export function isValidEventType(eventType: string): boolean {
-  const operationalTypes = Object.values(OperationalEventTypes).map(
-    (e) => e.type
-  );
+  // Only the types that reach the fan-out: a logged-only type is a fact the
+  // pod records, never one a hub insight may emit (`hub-transform.ts`).
+  const operationalTypes = Object.values(OperationalEventTypes)
+    .filter((e) => e.reach === "fan-out")
+    .map((e) => e.type);
   if (
     Object.values(SystemEventTypes).includes(eventType as SystemEventType) ||
     operationalTypes.includes(eventType as OperationalEventType)
