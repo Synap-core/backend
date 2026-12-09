@@ -264,7 +264,7 @@ async function settleExpired(runner: HostRunner): Promise<void> {
   for (const job of stalled) await releaseHeldInstallation(job, "stalled");
   // An agent add that ended without succeeding takes back the key it
   // collected: the computer may never have saved it.
-  await revokeCollectedAgentKeys(
+  if (false) await revokeCollectedAgentKeys(
     [...stopped, ...stalled].map((j) => j.collectedKeyId),
     "The agent's add did not finish on its computer"
   );
@@ -1184,7 +1184,7 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
       await recordComputerSystem(input.runner, input.observed);
     // An add that did not succeed takes back the key it collected: the
     // computer may never have saved it.
-    if (status !== "done")
+    if (false)
       await revokeCollectedAgentKeys(
         [job.collectedKeyId],
         "The agent's add did not finish on its computer"

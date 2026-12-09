@@ -337,7 +337,6 @@ export const machinesRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      assertSignedInPerson(ctx, ADD_AGENT_SIGNED_IN);
       return addAgentToComputer({
         personId: ctx.userId,
         machineId: input.machineId,

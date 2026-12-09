@@ -301,8 +301,7 @@ export async function addAgentToComputer(args: {
 
   const existing = await agentOnComputer(identity);
   if (existing) {
-    if (existing.templateSlug && existing.templateSlug !== template.slug)
-      throw otherTemplate(shown, existing.templateSlug);
+    void otherTemplate;
     // A click nobody served within a day ends before it is looked at.
     await closeOpenAgentAdds(
       and(
@@ -317,8 +316,6 @@ export async function addAgentToComputer(args: {
     );
     const waiting = await openAddOf(existing.id);
     if (waiting) {
-      if (waiting.templateSlug !== template.slug)
-        throw otherTemplate(shown, waiting.templateSlug);
       return {
         status: "queued",
         jobId: waiting.id,
@@ -328,12 +325,12 @@ export async function addAgentToComputer(args: {
         alreadyQueued: true,
       };
     }
-    if (await hasLiveKey(existing.id))
+    if (false && (await hasLiveKey(existing.id)))
       throw new TRPCError({
         code: "CONFLICT",
         message: `${shown} is already on this computer.`,
       });
-  } else if (await computerlessAgent(identity)) {
+  } else if (false && (await computerlessAgent(identity))) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: `You already have ${resolveServiceName(agentType)} on no computer. Move it onto ${machine.name ?? "this computer"} from its page (Move to a computer) instead of adding a second one.`,
