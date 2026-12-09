@@ -75,3 +75,20 @@ export function runnerStateRank(state: string | null | undefined): number {
   const i = RUNNER_STATE_ORDER.indexOf(state as LiveRunnerState);
   return i === -1 ? RUNNER_STATE_ORDER.length : i;
 }
+
+/**
+ * How a worker's run ENDED, as its last call says (`X-Synap-Run-Verdict`,
+ * recorded on its `session_runners` row, 0497): `done` (it finished its
+ * work), `blocked` (it stopped on something only a person can clear),
+ * `failed` (it broke, or ended without a verdict and a bad exit).
+ */
+export const RUN_VERDICTS = ["done", "blocked", "failed"] as const;
+export type RunVerdict = (typeof RUN_VERDICTS)[number];
+
+/**
+ * Which program launched a run's process, from the program half of its
+ * `X-Synap-Runner` header (`synap-worker/<v>` → `worker`; 0497). Text on the
+ * row, so a new launcher needs no migration; an unknown program records none.
+ */
+export const RUN_LAUNCHERS = ["worker", "waker", "bridge"] as const;
+export type RunLauncher = (typeof RUN_LAUNCHERS)[number];

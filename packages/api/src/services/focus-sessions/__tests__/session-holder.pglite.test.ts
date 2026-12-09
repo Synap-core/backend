@@ -63,6 +63,15 @@ import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
 import { attachSessionHolder, readSessionHolder } from "../session-holder.js";
 import { attachSessionLiveness } from "../session-list-rows.js";
 import { projectContinuationPacket } from "../continuation-packet.js";
+import {
+  NOBODY_RUNNING_AFTER_MS,
+  nobodyRunningSince,
+} from "../../agent-dispatch/nobody-running.js";
+import { listSessionsWaitingOnYouToRun } from "../../signals/permission-sessions.js";
+import {
+  countNeedsYou,
+  signalFromPermissionSession,
+} from "../../signals/needs-you-union.js";
 
 const OWNER = randomUUID();
 const W = randomUUID();
@@ -242,14 +251,16 @@ describe("readSessionHolder", () => {
     expect(section.holder.since).not.toBeNull();
   });
 
-  it("held but nothing runs the agent: stopped, and nobodyRuns says so", async () => {
+  it("handed but nothing runs the agent, and nothing can wake it: the person's, at once (0497)", async () => {
+    // STALE's computer has no waker: `cant_wake` (no_waker), so the session
+    // handed to it waits on the person from the moment it was handed.
     const section = await read(S_NOBODY_RUNS);
     expect(section).toMatchObject({
       status: "ok",
       holder: {
-        kind: "agent",
-        waitKind: "agent_stopped",
-        source: { from: "live", working: false },
+        kind: "person",
+        waitKind: "agent_not_running",
+        source: { from: "nobody_running" },
         agent: {
           agentUserId: STALE,
           displayName: "Codex on devbox",
@@ -257,6 +268,7 @@ describe("readSessionHolder", () => {
         },
       },
     });
+    if (section.status === "ok") expect(section.holder.since).not.toBeNull();
   });
 
   it("handed back to the person: the person's wait kind, the agent still named", async () => {
@@ -373,7 +385,13 @@ describe("the rows' holder (attachSessionHolder, cockpit C5)", () => {
       r.holder.status === "ok" ? r.holder.holder.waitKind : "unavailable"
     );
     expect(words).toEqual(
-      expect.arrayContaining(["agent_work", "answer", "agent_stopped", null])
+      expect.arrayContaining([
+        "agent_work",
+        "answer",
+        "agent_stopped",
+        "agent_not_running",
+        null,
+      ])
     );
     expect(words).not.toContain("unavailable");
   });
@@ -443,6 +461,103 @@ describe("the packet's holder", () => {
       const packet = await projectContinuationPacket(r, { userId: OWNER });
       const alone = await readSessionHolder(r, { userId: OWNER });
       expect(packet.holder).toEqual(alone);
+    }
+  });
+});
+
+describe("nobody is running it (0497)", () => {
+  it("the rule: at once when it cannot be woken; after the lease and the claim window when it can; never while a runner serves it", () => {
+    const handedAt = new Date("2026-12-09T10:00:00Z");
+    const at = (ms: number) => new Date(handedAt.getTime() + ms);
+    expect(
+      nobodyRunningSince({ wake: "cant_wake", handedAt, now: at(1_000) })
+    ).toEqual(handedAt);
+    expect(
+      nobodyRunningSince({
+        wake: "can_wake",
+        handedAt,
+        now: at(NOBODY_RUNNING_AFTER_MS - 1),
+      })
+    ).toBeNull();
+    expect(
+      nobodyRunningSince({
+        wake: "can_wake",
+        handedAt,
+        now: at(NOBODY_RUNNING_AFTER_MS),
+      })
+    ).toEqual(at(NOBODY_RUNNING_AFTER_MS));
+    expect(
+      nobodyRunningSince({ wake: "awake", handedAt, now: at(3_600_000) })
+    ).toBeNull();
+  });
+
+  it("surfaces in needs-you: one session-permission row, wait kind agent_not_running, counted", async () => {
+    const { sessions } = await listSessionsWaitingOnYouToRun({
+      userId: OWNER,
+    });
+    const mine = sessions.filter((r) => r.id === S_NOBODY_RUNS);
+    expect(mine).toHaveLength(1);
+    // S_RUNNER_ENDED's agent is served (awake): its runner takes it, no row.
+    expect(sessions.map((r) => r.id)).not.toContain(S_RUNNER_ENDED);
+    // A session with a live run of its agent never waits on the person.
+    expect(sessions.map((r) => r.id)).not.toContain(S_RUNNING);
+    const signal = signalFromPermissionSession(mine[0]!);
+    expect(signal).toMatchObject({
+      kind: "session-permission",
+      waitKind: "agent_not_running",
+      why: "Agent not running",
+      needsYouClass: "needs_you",
+      target: { kind: "session", id: S_NOBODY_RUNS },
+    });
+    expect(
+      countNeedsYou({
+        distinctClusters: 0,
+        clustersTruncated: false,
+        notifications: [],
+        clusters: [],
+        notificationsTruncated: false,
+        owedSlots: [],
+        owedTruncated: false,
+        permissionSessions: mine,
+      }).needsYou
+    ).toBe(1);
+  });
+
+  it("a wakeable agent: the person is told only once the lease and the claim window passed", async () => {
+    // A waker holds DEVBOX's lease with "Wakes agents" on: STALE can_wake.
+    const wakerKey = randomUUID();
+    await q(
+      `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, worker_served_at, created_at)
+       values ($1, $2, 'user_pat', $3, true, now(), now())`,
+      [wakerKey, DEVBOX, OWNER]
+    );
+    await q(
+      `update users set agent_metadata = '{"wakesAgents": true}'::jsonb where id = $1`,
+      [DEVBOX]
+    );
+    try {
+      // Handed just now: not yet.
+      expect(await read(S_NOBODY_RUNS)).toMatchObject({
+        status: "ok",
+        holder: { kind: "agent", waitKind: "agent_stopped" },
+      });
+      // Handed past the lease and the claim window: the person's.
+      await q(
+        `update focus_sessions set started_at = now() - make_interval(secs => $2) where id = $1`,
+        [S_NOBODY_RUNS, NOBODY_RUNNING_AFTER_MS / 1000 + 60]
+      );
+      expect(await read(S_NOBODY_RUNS)).toMatchObject({
+        status: "ok",
+        holder: { kind: "person", waitKind: "agent_not_running" },
+      });
+    } finally {
+      await q(`delete from api_keys where id = $1`, [wakerKey]);
+      await q(`update users set agent_metadata = null where id = $1`, [
+        DEVBOX,
+      ]);
+      await q(`update focus_sessions set started_at = now() where id = $1`, [
+        S_NOBODY_RUNS,
+      ]);
     }
   });
 });

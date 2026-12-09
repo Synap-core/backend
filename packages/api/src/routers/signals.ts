@@ -149,7 +149,7 @@ import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
 import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
 import { listConvertibleGoals } from "../services/signals/convertible-goals.js";
 import { listSessionsAwaitingReview } from "../services/projects/project-needs-you.js";
-import { listSessionsWaitingForPermission } from "../services/signals/permission-sessions.js";
+import { listSessionsWaitingOnYouToRun } from "../services/signals/permission-sessions.js";
 import { sessionsWithOpenQuestion } from "../services/signals/open-question-sessions.js";
 import {
   inContainerLens,
@@ -612,12 +612,14 @@ async function readAttention(
     ),
     // The PERMISSION half (decision D-R1): a session whose live runner waits
     // on the person's permission dialog — one row per session, same lenses.
+    // Beside it, a session handed to an agent NOBODY RUNS (0497): the person
+    // starts it. One row per session: a terminal wait outranks it.
     half(
       "permission",
       { sessions: [] as PermissionSessionSignalInput[], truncated: false },
       async () =>
         follows
-          ? await listSessionsWaitingForPermission({
+          ? await listSessionsWaitingOnYouToRun({
               userId,
               workspaceId: input.workspaceId,
               projectId: input.projectId,
