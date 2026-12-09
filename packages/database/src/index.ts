@@ -506,6 +506,8 @@ export {
   listDueInboundDeliveries,
   pruneInboundDeliveries,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
+  INBOUND_DELIVERY_SOURCES,
+  type InboundDeliverySource,
   type RecordInboundDeliveryInput,
 } from "./services/inbound-delivery-outbox.js";
 export {
