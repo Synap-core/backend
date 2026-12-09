@@ -51,3 +51,11 @@ export function returnFocus(target: FocusTarget | null | undefined): boolean {
   target.focus({ preventScroll: true });
   return true;
 }
+
+/**
+ * What the bar opens on. Only words handed over count (Home's pill): the
+ * chord passes nothing and a press passes its event, and both open it empty.
+ */
+export function handedQuery(query: unknown): string {
+  return typeof query === "string" ? query : "";
+}
