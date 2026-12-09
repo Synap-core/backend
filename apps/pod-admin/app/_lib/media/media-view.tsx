@@ -20,9 +20,13 @@
  *   · failed  — why, in the reader's words, with "Try again" when asking
  *               again can help, and the file when the browser could not play
  *               it. A failure never looks like "no image".
+ *
+ * `InlinePicture` is the same door for a small picture a value carries
+ * inline (an app's icon): only an allowlisted raster `data:` URL is drawn
+ * (`inlinePictureSrc`), anything else draws the caller's `fallback`.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Button,
   Modal,
@@ -36,6 +40,7 @@ import { EXTERNAL_REL } from "../object/content/markdown-model";
 import {
   fileTypeLabel,
   imageDraw,
+  inlinePictureSrc,
   withLoadFailure,
   type ImageDraw,
 } from "./stored-media-model";
@@ -322,5 +327,39 @@ export function MediaView({
         </Modal>
       )}
     </>
+  );
+}
+
+/**
+ * A small picture carried inside a value (an app's icon), drawn only when it
+ * is an allowlisted raster `data:` URL (`inlinePictureSrc`); else the
+ * caller's `fallback`. Decorative: the name it stands beside says what it is.
+ */
+export function InlinePicture({
+  value,
+  edge,
+  className,
+  fallback = null,
+}: {
+  value: string | null | undefined;
+  /** Its width and height in pixels. */
+  edge: number;
+  className?: string;
+  fallback?: ReactNode;
+}) {
+  const src = inlinePictureSrc(value);
+  // A picture the browser cannot decode falls back too, never a broken icon.
+  const [broken, setBroken] = useState<string | null>(null);
+  if (!src || broken === src) return <>{fallback}</>;
+  return (
+    <img
+      src={src}
+      alt=""
+      width={edge}
+      height={edge}
+      decoding="async"
+      onError={() => setBroken(src)}
+      className={className}
+    />
   );
 }
