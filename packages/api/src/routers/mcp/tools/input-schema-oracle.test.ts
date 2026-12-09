@@ -49,6 +49,9 @@ const ASK_PRESENTATION =
 const E3_PARAMS =
   "E3 (decision a93a7086 Q4): an agent's start or follow missing a required param is refused; only a person's owes it (backend#1723), after the manifest was frozen";
 
+const ASK_URGENCY_NOW =
+  "an ask's urgency takes three tiers, now | today | whenever (plan b4e8769a P9, A1): every ask's enum is ASK_URGENCIES, after the manifest was frozen";
+
 const WORK_FIT =
   "an agent's accepted work is matched before a hand-off, and one agent can be taken off a session (`removeAgentId`; decision a47cab7b), after the manifest was frozen";
 
@@ -177,8 +180,13 @@ const ACCEPTED: Record<string, string> = {
         `${tool}.properties.expectedOutputs.items.properties.ask`,
         `${tool}.properties.stages.items.properties.expectedOutputs.items.properties.ask`,
       ]),
-    ].map((ask) => [`${ask}.properties.presentation`, ASK_PRESENTATION])
+    ].flatMap((ask) => [
+      [`${ask}.properties.presentation`, ASK_PRESENTATION],
+      [`${ask}.properties.urgency.enum`, ASK_URGENCY_NOW],
+    ])
   ),
+  "synap_ask_person.properties.urgency.enum": ASK_URGENCY_NOW,
+  "synap_ask_person.properties.urgency.description": ASK_URGENCY_NOW,
 };
 
 /** Key order, `required` order and an empty `required` carry no meaning. */
