@@ -29,7 +29,13 @@ import { trpc } from "../../../../lib/trpc";
 import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { bundleCellPlacement } from "../../../_lib/bundle-cell/placement";
 import { GraphMapView } from "../../../_lib/graph-cell/graph-cell";
-import { FillBottomGapContext } from "../../../_lib/object/content/fill-height";
+import {
+  FillBottomGapContext,
+  FILL_MIN_HEIGHT,
+  FillMinHeightContext,
+  fillHeightOf,
+  scrolledAround,
+} from "../../../_lib/object/content/fill-height";
 import { FrameSelectionProvider } from "../../../_lib/object/content/frame-selection";
 import { PageHeader, PageShell } from "../page-header";
 import { useSectionDashboard } from "../section-hub";
@@ -40,10 +46,9 @@ import {
   MAP_OP,
   mapAnswerOf,
   panelStateOf,
-  type MapAnswer,
+  type MapRead,
   type MapSectionId,
 } from "./map-panel-model";
-import type { ReadState } from "../section-dashboard-model";
 
 const CATALOGS = { en, fr };
 const HUB_CATALOGS = { en: hubEn, fr: hubFr };
@@ -54,6 +59,42 @@ const MAP_OF = { data: "data-map", engine: "engine-map" } as const;
 const SHEET = { low: 0.42, tall: 0.82 } as const;
 /** What stays under the map on a wide window: the region's own padding. */
 const WIDE_GAP = 16;
+/** The map above a phone's sheet: as short as its region, never under this. */
+const PHONE_MAP_MIN = 160;
+
+/**
+ * The page's height: the window under where it starts (a banner above it,
+ * the member preview's, shortens it), followed as the window resizes.
+ */
+function useRemainingHeight(ref: { current: HTMLElement | null }): number | undefined {
+  const [h, setH] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const measure = () => {
+      const el = ref.current;
+      if (!el) return;
+      setH(
+        fillHeightOf({
+          top: el.getBoundingClientRect().top,
+          scrolled: scrolledAround(el),
+          viewport: window.innerHeight,
+          gap: 0,
+          min: 0,
+        })
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const Observer = globalThis.ResizeObserver;
+    const parent = ref.current?.parentElement ?? null;
+    const observer = Observer && parent ? new Observer(measure) : null;
+    if (observer && parent) observer.observe(parent);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer?.disconnect();
+    };
+  }, [ref]);
+  return h;
+}
 
 /** The window's height, followed as it resizes (0 before mount). */
 function useWindowHeight(): number {
@@ -76,13 +117,33 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
   const [tall, setTall] = useState(false);
   const [selection, setSelection] = useState<MapSelection | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const height = useRemainingHeight(rootRef);
+  // A change made from the panel (a row, Close) moves focus to the panel's
+  // new heading, so a keyboard keeps its place; a click on the map keeps
+  // focus in the map.
+  const focusNext = useRef(false);
 
   const select = useCallback((next: MapSelection | null) => {
     setSelection(next);
     panelRef.current?.scrollTo?.({ top: 0 });
   }, []);
   const door = useMemo(() => ({ select }), [select]);
-  const close = useCallback(() => select(null), [select]);
+  const selectFromPanel = useCallback(
+    (next: MapSelection | null) => {
+      focusNext.current = true;
+      select(next);
+    },
+    [select]
+  );
+  const close = useCallback(() => selectFromPanel(null), [selectFromPanel]);
+  useEffect(() => {
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    panelRef.current
+      ?.querySelector<HTMLElement>("[data-panel-heading]")
+      ?.focus();
+  }, [selection]);
 
   // Esc returns the panel to rest (a key pressed inside the map's frame
   // stays the frame's: the panel's Close is the door there).
@@ -109,12 +170,14 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
     },
     { enabled: cellKey !== null, staleTime: 30_000, retry: false }
   );
-  const mapRead: ReadState<MapAnswer> = useMemo(() => {
+  const mapRead: MapRead = useMemo(() => {
+    // No Synap plan: no map to read (its place says so); nothing failed.
+    if (placement.state === "absent") return { state: "absent" };
     if (answer.data !== undefined) {
       const read = mapAnswerOf(id, answer.data);
       return read ? { state: "ready", value: read } : { state: "failed" };
     }
-    if (answer.isError || placement.state === "failed" || placement.state === "absent")
+    if (answer.isError || placement.state === "failed")
       return { state: "failed" };
     return { state: "loading" };
   }, [answer.data, answer.isError, placement.state, id]);
@@ -140,20 +203,27 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
     : Math.round((windowHeight || 800) * sheet) + 12;
 
   return (
-    <div className="flex h-full min-h-0 flex-col lg:flex-row" data-map-page={id}>
+    <div
+      ref={rootRef}
+      className="flex min-h-0 flex-col lg:flex-row"
+      style={{ height: height ?? "100%" }}
+      data-map-page={id}
+    >
       <section
         aria-label={t("map.label")}
         className="min-h-0 min-w-0 flex-1 p-3 lg:p-4"
       >
         <FillBottomGapContext.Provider value={gap}>
-          <FrameSelectionProvider value={door}>
-            <GraphMapView
-              map={map}
-              placement={placement}
-              onRetry={() => void status.refetch()}
-              screen
-            />
-          </FrameSelectionProvider>
+          <FillMinHeightContext.Provider value={wide ? FILL_MIN_HEIGHT : PHONE_MAP_MIN}>
+            <FrameSelectionProvider value={door}>
+              <GraphMapView
+                map={map}
+                placement={placement}
+                onRetry={() => void status.refetch()}
+                screen
+              />
+            </FrameSelectionProvider>
+          </FillMinHeightContext.Provider>
         </FillBottomGapContext.Provider>
       </section>
       <aside
@@ -182,12 +252,17 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
           </div>
         )}
         {panel.mode === "rest" ? (
-          <PanelRest section={id} dash={dash} unmapped={panel.unmapped} />
+          <PanelRest
+            section={id}
+            dash={dash}
+            unmapped={panel.unmapped}
+            onRetryMap={() => void answer.refetch()}
+          />
         ) : (
           <PanelSelected
             state={panel}
             dash={dash}
-            onSelect={select}
+            onSelect={selectFromPanel}
             onClose={close}
             onRetry={() => void answer.refetch()}
             workspaceId={null}

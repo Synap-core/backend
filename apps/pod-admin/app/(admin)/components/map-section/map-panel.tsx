@@ -20,7 +20,7 @@ import type {
   MapSelection,
 } from "@synap-core/types/cell-bridge";
 
-import { navHref, objectHrefFor } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
 import { trpc } from "../../../../lib/trpc";
@@ -41,6 +41,8 @@ import {
   type MapSectionId,
   type PanelState,
   type UnmappedRow,
+  type UnmappedState,
+  enginePartHref,
 } from "./map-panel-model";
 
 const CATALOGS = { en, fr };
@@ -96,10 +98,13 @@ export function PanelRest({
   section,
   dash,
   unmapped,
+  onRetryMap,
 }: {
   section: MapSectionId;
   dash: Dashboard;
-  unmapped: UnmappedRow[] | null;
+  unmapped: UnmappedState;
+  /** Read the map's answer again (what it leaves out failed). */
+  onRetryMap: () => void;
 }) {
   const t = useT(CATALOGS);
   const th = useT(HUB_CATALOGS);
@@ -108,7 +113,11 @@ export function PanelRest({
   return (
     <div className="flex flex-col gap-6" data-panel="rest" data-section={section}>
       <header className="flex flex-col gap-1">
-        <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+        <h1
+          tabIndex={-1}
+          data-panel-heading
+          className="font-heading text-[20px] font-medium tracking-tight text-foreground focus-visible:outline-none"
+        >
           {dash.title}
         </h1>
         <p className="text-[12.5px] leading-relaxed text-foreground/65">{dash.about}</p>
@@ -143,10 +152,15 @@ export function PanelRest({
         </Section>
       )}
 
-      {unmapped && unmapped.length > 0 && (
+      {unmapped.state === "failed" && (
+        <Section title={t("unmapped.title")}>
+          <ResourceRowError message={t("unmapped.failed")} onRetry={onRetryMap} />
+        </Section>
+      )}
+      {unmapped.state === "ready" && unmapped.rows.length > 0 && (
         <Section title={t("unmapped.title")}>
           <div className="-mx-2 flex flex-col">
-            {unmapped.map((row) => (
+            {unmapped.rows.map((row) => (
               <DoorRow key={row.key} href={unmappedHref(row)}>
                 <span className="min-w-0 flex-1">{t(`unmapped.${row.key}`, { n: row.count })}</span>
                 <span className="shrink-0 text-foreground/55">{t("unmapped.show")}</span>
@@ -177,7 +191,11 @@ function DetailHead({
   return (
     <header className="flex items-start gap-2">
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <h1 className="break-words font-heading text-[20px] font-medium tracking-tight text-foreground">
+        <h1
+          tabIndex={-1}
+          data-panel-heading
+          className="break-words font-heading text-[20px] font-medium tracking-tight text-foreground focus-visible:outline-none"
+        >
           {title}
         </h1>
         <div className="flex flex-wrap items-center gap-2 text-[12px] text-foreground/65">{meta}</div>
@@ -286,12 +304,15 @@ function KindPanel({
           <ResourceRowError message={t("kind.latest.failed")} onRetry={() => void latest.refetch()} />
         ) : (
           <div className="-mx-2 flex flex-col">
+            {(latest.data?.items ?? []).length === 0 && (
+              <p className="px-2 text-[12px] text-foreground/55">{t("kind.latest.none")}</p>
+            )}
             {(latest.data?.items ?? []).map((item) => (
               <DoorRow
                 key={item.id}
                 href={openIn({ kind: "object", objectKind: "entity", id: item.id }).href}
               >
-                <span className="min-w-0 flex-1 truncate">{item.title || item.id}</span>
+                <span className="min-w-0 flex-1 truncate">{item.title?.trim() || t("untitled")}</span>
                 <span className="shrink-0 text-foreground/55">
                   {formatRelative(item.updatedAt, Date.now(), { locale })}
                 </span>
@@ -314,18 +335,6 @@ function KindPanel({
   );
 }
 
-/** Where an engine part's own page is, for this viewer. */
-function partHref(node: EngineMapNode, role: "admin" | "member"): string {
-  if (node.type === "automation")
-    return objectHrefFor(role, `${navHref("automations")}/${encodeURIComponent(node.id)}`, "automation", node.id);
-  if (node.type === "playbook")
-    return objectHrefFor(role, `${navHref("processes")}/${encodeURIComponent(node.id)}`, "playbook", node.id);
-  if (node.subtype === "capability" || node.subtype === "skill") {
-    return openIn({ kind: "object", objectKind: node.subtype, id: node.id }).href;
-  }
-  return navHref("tools");
-}
-
 function EnginePanel({
   detail,
   role,
@@ -343,11 +352,11 @@ function EnginePanel({
   const { node } = detail;
   const pill =
     node.type === "tool" ? null : machinePill(node.type, node.status);
-  const href = partHref(node, role);
+  const href = enginePartHref(node, role);
   return (
     <div className="flex flex-col gap-6" data-panel={node.type}>
       <DetailHead
-        title={node.name}
+        title={node.name.trim() || t("unnamed")}
         meta={
           <>
             {pill && <StatusPill kind={pill.kind} label={pill.label} />}
@@ -372,7 +381,7 @@ function EnginePanel({
               <div className="-mx-2 flex flex-col">
                 {shown.map((r) => (
                   <SelectRow key={r.id} onSelect={() => onSelect({ type: r.type, id: r.id })}>
-                    <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                    <span className="min-w-0 flex-1 truncate">{r.name.trim() || t("unnamed")}</span>
                     <span className="shrink-0 text-foreground/55">{t(`part.${r.type}`)}</span>
                   </SelectRow>
                 ))}

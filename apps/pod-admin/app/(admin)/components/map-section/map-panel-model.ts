@@ -28,6 +28,8 @@ import type {
   EngineMapNodeType,
   MapSelection,
 } from "@synap-core/types/cell-bridge";
+import { navHref, objectHrefFor } from "../../../../lib/console-nav";
+import { openIn } from "../../../../lib/open-in";
 import type {
   NowCard,
   ReadState,
@@ -202,8 +204,13 @@ export interface UnmappedRow {
   page: "kinds" | "automations" | "processes" | "tools";
 }
 
-/** What the data map draws linked to nothing: kinds whose things link to no other kind. */
+/**
+ * What the data map draws linked to nothing: kinds whose things link to no
+ * other kind. A cut answer (a cap dropped links) cannot say a kind links to
+ * nothing: none is claimed.
+ */
 export function dataUnmapped(answer: DataKindsAnswer): UnmappedRow[] {
+  if (answer.cut) return [];
   const linked = new Set<string>();
   for (const l of answer.links) {
     if (l.source === l.target) continue;
@@ -214,8 +221,9 @@ export function dataUnmapped(answer: DataKindsAnswer): UnmappedRow[] {
   return count > 0 ? [{ key: "kinds-unlinked", count, page: "kinds" }] : [];
 }
 
-/** The engine parts linked to nothing, per type. */
+/** The engine parts linked to nothing, per type (none claimed from a cut answer). */
 export function engineUnmapped(answer: EngineMapAnswer): UnmappedRow[] {
+  if (answer.cut) return [];
   const linked = new Set<string>();
   for (const e of answer.edges) {
     linked.add(e.source);
@@ -244,12 +252,21 @@ export type NodeDetailState =
   | { state: "missing" }
   | { state: "ready"; detail: KindDetail | EngineDetail };
 
+/**
+ * The map's answer as the panel reads it: `absent` when the pod has no map
+ * to draw (no Synap plan: the map's place says so, nothing failed).
+ */
+export type MapRead = ReadState<MapAnswer> | { state: "absent" };
+
+/** What the map links to nothing, as far as it is known. */
+export type UnmappedState =
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "absent" }
+  | { state: "ready"; rows: UnmappedRow[] };
+
 export type PanelState =
-  | {
-      mode: "rest";
-      /** What the map links to nothing; null while its read is out or failed. */
-      unmapped: UnmappedRow[] | null;
-    }
+  | { mode: "rest"; unmapped: UnmappedState }
   | { mode: "selected"; selection: MapSelection; detail: NodeDetailState };
 
 /**
@@ -259,23 +276,30 @@ export type PanelState =
 export function panelStateOf(input: {
   section: MapSectionId;
   selection: MapSelection | null;
-  map: ReadState<MapAnswer>;
+  map: MapRead;
 }): PanelState {
   const { section, selection, map } = input;
   const answer =
     map.state === "ready" && map.value.section === section ? map.value : null;
   if (!selectionFits(section, selection)) {
-    return {
-      mode: "rest",
-      unmapped: answer
-        ? answer.section === "data"
-          ? dataUnmapped(answer.answer)
-          : engineUnmapped(answer.answer)
-        : null,
-    };
+    const unmapped: UnmappedState = answer
+      ? {
+          state: "ready",
+          rows:
+            answer.section === "data"
+              ? dataUnmapped(answer.answer)
+              : engineUnmapped(answer.answer),
+        }
+      : map.state === "ready"
+        ? { state: "failed" }
+        : { state: map.state };
+    return { mode: "rest", unmapped };
   }
   if (map.state === "loading") {
     return { mode: "selected", selection, detail: { state: "loading" } };
+  }
+  if (map.state === "absent") {
+    return { mode: "selected", selection, detail: { state: "missing" } };
   }
   if (map.state === "failed" || !answer) {
     return { mode: "selected", selection, detail: { state: "failed" } };
@@ -333,3 +357,37 @@ export function mapAnswerOf(
 
 /** The op each map page's panel reads: the one its map cell reads first. */
 export const MAP_OP = { data: "data.kinds", engine: "engine.map" } as const;
+
+/**
+ * Where an engine part's own page is, for this viewer: an automation's and
+ * a process's console page (a member: its `/open` page), a capability's or
+ * a tool's object page. A tool an automation calls by name has no row of
+ * its own (`step:<type>:<ref>`, `engineMapAnswer`): the Tools list is where
+ * it is found, never an object page that cannot find it.
+ */
+export function enginePartHref(
+  node: EngineMapNode,
+  role: "admin" | "member"
+): string {
+  const enc = encodeURIComponent;
+  if (node.type === "automation")
+    return objectHrefFor(
+      role,
+      `${navHref("automations")}/${enc(node.id)}`,
+      "automation",
+      node.id
+    );
+  if (node.type === "playbook")
+    return objectHrefFor(
+      role,
+      `${navHref("processes")}/${enc(node.id)}`,
+      "playbook",
+      node.id
+    );
+  if (node.id.startsWith("step:")) return navHref("tools");
+  return openIn({
+    kind: "object",
+    objectKind: node.subtype === "capability" ? "capability" : "tool",
+    id: node.id,
+  }).href;
+}

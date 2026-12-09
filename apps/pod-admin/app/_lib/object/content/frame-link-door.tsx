@@ -53,9 +53,11 @@ export function useFrameLinkDoor(
   const env = useMemo(
     () => ({
       ...browserFrameLinkEnv(setAsking),
-      ...(besideOpen ? { beside: besideOpen } : {}),
+      // Beside a map with its own panel, nothing opens beside too: one
+      // side panel per screen (an object the map opens changes the page).
+      ...(besideOpen && !selection ? { beside: besideOpen } : {}),
     }),
-    [besideOpen]
+    [besideOpen, selection]
   );
 
   useEffect(() => {

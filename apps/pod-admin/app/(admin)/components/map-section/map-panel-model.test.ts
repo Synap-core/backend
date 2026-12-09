@@ -28,6 +28,7 @@ import {
   capped,
   dataUnmapped,
   engineDetail,
+  enginePartHref,
   engineUnmapped,
   kindDetail,
   mapAnswerOf,
@@ -199,13 +200,30 @@ describe("what the map links to nothing", () => {
     ]);
   });
 
-  it("rest: unknown while the read is out, never an empty list", () => {
-    expect(
-      panelStateOf({ section: "engine", selection: null, map: { state: "loading" } })
-    ).toEqual({ mode: "rest", unmapped: null });
-    expect(
-      panelStateOf({ section: "engine", selection: null, map: { state: "failed" } })
-    ).toEqual({ mode: "rest", unmapped: null });
+  it("rest: loading, failed and no map are three facts, never an empty list", () => {
+    const rest = (map: Parameters<typeof panelStateOf>[0]["map"]) =>
+      panelStateOf({ section: "engine", selection: null, map });
+    expect(rest({ state: "loading" })).toEqual({
+      mode: "rest",
+      unmapped: { state: "loading" },
+    });
+    expect(rest({ state: "failed" })).toEqual({
+      mode: "rest",
+      unmapped: { state: "failed" },
+    });
+    expect(rest({ state: "absent" })).toEqual({
+      mode: "rest",
+      unmapped: { state: "absent" },
+    });
+    expect(rest(ready({ section: "engine" as const, answer: ENGINE }))).toEqual({
+      mode: "rest",
+      unmapped: { state: "ready", rows: engineUnmapped(ENGINE) },
+    });
+  });
+
+  it("claims nothing is linked to nothing from a cut answer", () => {
+    expect(dataUnmapped({ ...DATA, cut: true })).toEqual([]);
+    expect(engineUnmapped({ ...ENGINE, cut: true })).toEqual([]);
   });
 });
 
@@ -285,5 +303,31 @@ describe("the map's answer, as the panel reads it", () => {
     expect(mapAnswerOf("engine", DATA)).toBeNull();
     expect(mapAnswerOf("data", null)).toBeNull();
     expect(mapAnswerOf("data", [])).toBeNull();
+  });
+});
+
+describe("an engine part's own page", () => {
+  const n = (over: Partial<ReturnType<typeof node>>) => ({ ...node("x", "tool"), ...over });
+
+  it("a tool an automation calls by name opens the Tools list, never a page that cannot find it", () => {
+    for (const subtype of ["capability", "skill", "tool"]) {
+      expect(
+        enginePartHref(n({ id: `step:${subtype}:send-email`, subtype }), "admin")
+      ).toBe("/tools");
+    }
+  });
+
+  it("a granted capability or tool opens its object page; automations and processes their console page", () => {
+    expect(enginePartHref(n({ id: "c-1", subtype: "capability" }), "admin")).toBe(
+      "/open/capability/c-1"
+    );
+    expect(enginePartHref(n({ id: "t-1", subtype: "mcp" }), "admin")).toBe(
+      "/open/tool/t-1"
+    );
+    expect(enginePartHref(node("a1", "automation"), "admin")).toBe("/automations/a1");
+    expect(enginePartHref(node("a1", "automation"), "member")).toBe(
+      "/open/automation/a1"
+    );
+    expect(enginePartHref(node("p1", "playbook"), "admin")).toBe("/processes/p1");
   });
 });
