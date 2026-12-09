@@ -5,9 +5,10 @@
  *
  * Pinned (finding f6724a36):
  *   - THE route's refusal runs on this door too (`sessionHandOffRefusal` →
- *     `handOffRefusal` with the session): an agent whose computer does not
+ *     `handOffRefusalOf` with the session): an agent whose computer does not
  *     take the session's work is refused `wrong_work` by name, and so is a
- *     paused one; nothing is written.
+ *     paused one; nothing is written; the typed reason rides the error's
+ *     `cause.reasonCode` (`data.reasonCode` on the wire).
  *   - `removeAgentId` hands OVER in one act: the new agent on, the replaced
  *     one off (`detachSessionAgent`, the MCP / Hub PATCH door's); without it
  *     the roster only grows.
@@ -73,6 +74,16 @@ const roster = async (id: string): Promise<string[]> =>
     )
   )[0]!.agent_ids ?? [];
 
+/** The refusal's typed reason (the `cause` init-trpc forwards as `data.reasonCode`). */
+async function reasonOf(call: Promise<unknown>): Promise<unknown> {
+  try {
+    await call;
+    return "applied";
+  } catch (err) {
+    return (err as { cause?: { reasonCode?: unknown } }).cause?.reasonCode;
+  }
+}
+
 /** A code session (no playbook) of `owner`, handed to `agentIds`. */
 async function session(owner = USER, agentIds: string[] = [OLD]) {
   const id = randomUUID();
@@ -129,13 +140,20 @@ describe("focusSessions.attachAgent — THE route's refusal on a person's door",
       ),
     });
     expect(await roster(id)).toEqual([OLD]);
+    // The typed reason a person's surface words (`data.reasonCode`).
+    expect(
+      await reasonOf(caller(USER).attachAgent({ id, agentId: ON_MAC }))
+    ).toBe("wrong_work");
   });
 
-  it("a paused agent is refused; nothing written", async () => {
+  it("a paused agent is refused, typed `paused`; nothing written", async () => {
     const id = await session();
     await expect(
       caller(USER).attachAgent({ id, agentId: PAUSED })
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(
+      await reasonOf(caller(USER).attachAgent({ id, agentId: PAUSED }))
+    ).toBe("paused");
     expect(await roster(id)).toEqual([OLD]);
   });
 

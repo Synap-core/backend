@@ -10,7 +10,7 @@
  *   `action.<token>.imperative|past|progressive|present`, `status.<token>`,
  *   `needsYou.count.<kind>`, `runner.<state>`, `waitKind.<kind>`,
  *   `stepRunner.<kind>`, `deviceStatus.<status>`, `need.<slug>`,
- *   `intent.<slug>`. A row added to a table is a key of this
+ *   `intent.<slug>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`. A row added to a table is a key of this
  *   catalog, and `Catalog<VocabularyEn>` then refuses every translation
  *   without it;
  * - the SENTENCES the door used to splice by hand (titles, button labels,
@@ -34,6 +34,8 @@ import type {
   DeviceStatusLabelRows,
   NeedLabelRows,
   IntentLabelRows,
+  AgentWakeRefusalLabelRows,
+  AgentWakeRefusalFixRows,
 } from "./index.js";
 import type { ObjectKindRows } from "./object-kinds.js";
 
@@ -65,6 +67,9 @@ type StepRunnerKey = `stepRunner.${keyof StepRunnerKindLabelRows & string}`;
 type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
+type AgentWakeRefusalKey =
+  | `agentWake.refusal.${keyof AgentWakeRefusalLabelRows & string}`
+  | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
 
 /**
  * The door's sentences. Each English text reproduces what the door returned
@@ -289,7 +294,8 @@ export type VocabularyEn = Readonly<
     | StepRunnerKey
     | DeviceStatusKey
     | NeedKey
-    | IntentKey,
+    | IntentKey
+    | AgentWakeRefusalKey,
     string
   >
 > &
@@ -311,6 +317,8 @@ export interface VocabularyTables {
   readonly deviceStatuses: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
+  readonly agentWakeRefusals: Readonly<Record<string, string>>;
+  readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
 }
 
 /**
@@ -362,6 +370,12 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [slug, label] of Object.entries(tables.intents)) {
     words[`intent.${slug}`] = label;
+  }
+  for (const [why, label] of Object.entries(tables.agentWakeRefusals)) {
+    words[`agentWake.refusal.${why}`] = label;
+  }
+  for (const [why, fix] of Object.entries(tables.agentWakeRefusalFixes)) {
+    words[`agentWake.fix.${why}`] = fix;
   }
   return { ...words, ...vocabularySentencesEn } as VocabularyEn;
 }

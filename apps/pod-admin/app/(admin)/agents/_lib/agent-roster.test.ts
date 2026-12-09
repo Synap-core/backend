@@ -320,6 +320,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       why: "No computer",
       command: "npm install -g @synap-core/cli && synap waker install",
       fixHref: "/devices",
+      fixKind: "computers",
     });
     expect(v.kind === "known" && v.command).not.toMatch(/synap worker/);
     expect(v.kind === "known" && v.fix).toMatch(/Install the waker/);
@@ -335,7 +336,8 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       kind: "known",
       command: "npm install -g @synap-core/cli && synap waker install",
     });
-    expect(v.kind === "known" && v.fixHref).toBe("/devices/c1");
+    // THE map (`wakeFixDoor`): its computer's Wakes agents card.
+    expect(v.kind === "known" && v.fixHref).toBe("/devices/c1#wakes-agents");
   });
 
   it("computer offline: the door is its computer's page, no command", () => {
@@ -347,7 +349,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     );
     expect(v).toMatchObject({ kind: "known", command: null });
     expect(v.kind === "known" && v.fixHref).toBe(
-      hostComputerHref(row({ hostComputer: { id: "c1", name: "mac" } }))
+      `${hostComputerHref(row({ hostComputer: { id: "c1", name: "mac" } }))}#wakes-agents`
     );
   });
 
@@ -358,6 +360,10 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     );
     expect(agentWakeLine(v)).toBe("Can't wake: No agent template");
     expect(v.kind === "known" && v.fix).toMatch(/Marketplace/);
+    expect(v).toMatchObject({
+      fixHref: "/marketplace",
+      fixKind: "marketplace",
+    });
   });
 
   it("awake: the state only, no reason, no fix", () => {
