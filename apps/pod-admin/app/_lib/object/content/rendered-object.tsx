@@ -73,6 +73,7 @@ import { humanizeBytes } from "../../../../lib/format";
 import { moduleFrameAnchor } from "./use-frame-context";
 import {
   DrawFailed,
+  ENGINE_FRAME_HEIGHT,
   ModuleFrame,
   RendererSkeleton,
   useFocusAfterRetry,
@@ -189,6 +190,7 @@ export function ModuleCell({
   proposed,
   review,
   readSurface,
+  initialHeight,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -213,6 +215,8 @@ export function ModuleCell({
   review?: CellFrameReview | null;
   /** The surface its reads are checked as (a kept version). */
   readSurface?: FrameSurface | null;
+  /** Its height until the cell says its own (`ModuleFrame`). */
+  initialHeight?: number;
 }) {
   // The kit layers the cell imports (`@synap/kit/editor`), read on demand.
   const layers = useMemo(() => cellModuleKitLayers(source.code), [source.code]);
@@ -254,6 +258,7 @@ export function ModuleCell({
           proposed={proposed}
           review={review}
           readSurface={readSurface}
+          initialHeight={initialHeight}
         />
       );
   }
@@ -285,6 +290,7 @@ export function CellByKey({
   proposed,
   basicDoor,
   fit = false,
+  initialHeight,
   sayTooLarge = false,
 }: {
   cellKey: string;
@@ -316,6 +322,8 @@ export function CellByKey({
    * record's card. A page or a record's detail keeps the inline height.
    */
   fit?: boolean;
+  /** A module cell's height until it says its own (`ModuleFrame`). */
+  initialHeight?: number;
   /**
    * Say so above the fallback when the cell is an HTML page too large to run
    * (`CELL_FRAME_MAX_BYTES`): a page where an editor checks a look (Looks'
@@ -413,6 +421,7 @@ export function CellByKey({
         // A proposed state joins no live room: it is read-only.
         room={proposed ? null : room}
         proposed={proposed ?? null}
+        initialHeight={initialHeight}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
@@ -618,6 +627,11 @@ export function RenderedObject({
           basicDoor={basicDoor}
           // A record's card is drawn at its own height, not a page's.
           fit={subject.kind === "entity" && subject.slot === "entity-card"}
+          // An engine object's canvas (a flow) gets room before it says
+          // its own height.
+          {...(subject.kind === "engine"
+            ? { initialHeight: ENGINE_FRAME_HEIGHT }
+            : {})}
           sayTooLarge={sayTooLarge}
           {...(record ? { cover: fallbackNode } : {})}
         />
