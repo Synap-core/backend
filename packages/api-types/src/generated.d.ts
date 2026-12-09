@@ -7468,6 +7468,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "commands.list": readonly [
+		"limit"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -7492,6 +7495,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"includeDescendants",
 		"limit",
 		"offset"
+	];
+	readonly "entities.recent": readonly [
+		"profileSlug",
+		"limit"
+	];
+	readonly "find.things": readonly [
+		"query",
+		"catalogs",
+		"limit"
 	];
 	readonly "flow.of": readonly [
 		"profileSlug",
@@ -7553,7 +7565,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "playbooks.list": readonly [
 		"status",
 		"limit",
-		"cursor"
+		"cursor",
+		"params"
 	];
 	readonly "pod.forecasts": readonly [
 	];
@@ -7569,6 +7582,13 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "propertyDefs.list": readonly [
 		"profileId"
+	];
+	readonly "search.records": readonly [
+		"query",
+		"collections",
+		"entityTypes",
+		"limit",
+		"prefix"
 	];
 	readonly "sessions.get": readonly [
 		"id"

@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  HOST_SLOT_DEFAULT_SLOTS,
   RENDERER_BUNDLE_KIT_BUDGET_BYTES,
   RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES,
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
@@ -588,5 +589,55 @@ describe("a cell's declared inputs (frame contract v9, the proposed input)", () 
     }
     const [problem] = validateRendererBundleDefinition(withInputs(["draft"]));
     expect(problem!.message).toContain('"draft" is not an input');
+  });
+});
+
+describe("the command bar default (contract 22, a host slot)", () => {
+  const withBar = (contentKind: string) => {
+    const d = bundle();
+    d.cells.push({
+      key: "command-bar",
+      name: "Command bar",
+      code: 'import { Card } from "@synap/kit";\nexport default function K() { return null; }',
+      sha256: SHA,
+      contentKind,
+      kitImports: ["Card"],
+    });
+    return d;
+  };
+
+  it("is the host's own slot, beside the object pages", () => {
+    expect(HOST_SLOT_DEFAULT_SLOTS).toEqual(["command-bar"]);
+  });
+
+  it("accepts a cell whose contentKind is command-bar", () => {
+    const d = withBar("command-bar");
+    d.defaults["command-bar"] = "command-bar";
+    expect(validateRendererBundleDefinition(d)).toEqual([]);
+  });
+
+  it("refuses a cell made for another slot, even an entity page", () => {
+    for (const kind of ["entity-detail", "widget", "collection"]) {
+      const d = withBar(kind);
+      d.defaults["command-bar"] = "command-bar";
+      expect(validateRendererBundleDefinition(d)).toEqual([
+        {
+          path: "defaults.command-bar",
+          message: '"command-bar" does not draw the command-bar slot.',
+        },
+      ]);
+    }
+  });
+
+  it("refuses a name that is no cell of the bundle", () => {
+    const d = withBar("command-bar");
+    d.defaults["command-bar"] = "nope";
+    expect(paths(d)).toEqual(["defaults.command-bar"]);
+  });
+
+  it("a bundle without it still has no problems (the host keeps its own bar)", () => {
+    expect(validateRendererBundleDefinition(withBar("command-bar"))).toEqual(
+      []
+    );
   });
 });
