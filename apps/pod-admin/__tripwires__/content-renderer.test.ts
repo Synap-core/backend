@@ -572,6 +572,9 @@ describe("content is drawn, never injected", () => {
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
         // Storage's page mounts the forecast section (`ForecastSection`).
         join("app", "(admin)", "disk", "page.tsx"),
+        // Pod health's page mounts its sections (`HealthSections`): one
+        // frame per page.
+        join("app", "(admin)", "health", "page.tsx"),
         join("app", "(admin)", "workspaces", "[id]", "page.tsx"),
         join("app", "open", "[type]", "[id]", "OpenSurface.tsx"),
         join("app", "open", "_views", "attached-surface-view.tsx"),
