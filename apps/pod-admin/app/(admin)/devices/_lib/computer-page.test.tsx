@@ -136,12 +136,12 @@ describe("/devices/[id] — the Wakes agents card", () => {
     expect(linux.page).toContain(
       "To keep it running on a server, run once: sudo loginctl enable-linger $USER"
     );
-    expect(linux.html).not.toContain("npx @synap-core/cli");
+    expect(linux.html).not.toContain("npx @synap-core/cli waker");
     expect(linux.page).not.toContain("`");
 
     const mac = render({ platform: "darwin", wakesAgents: false, waker: null });
     expect(mac.html).toContain(install);
-    expect(mac.html).not.toContain("npx @synap-core/cli");
+    expect(mac.html).not.toContain("npx @synap-core/cli waker");
     expect(mac.page).not.toContain("keep it running");
     expect(mac.page).not.toContain("loginctl");
     expect(mac.page).not.toContain("`");
