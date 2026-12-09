@@ -116,6 +116,20 @@ export function readMaxRunsPerDay(triggerConfig: unknown): MaxRunsPerDayRead {
 /** The cap window, in milliseconds: a rolling day. */
 export const DAILY_CAP_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * CAUSED-RUNS RATE GUARD (reactions plan R2, P5): an event a chain caused
+ * (an automation's write, a reaction's move, an agent's write in a session
+ * an automation started) starts at most this many runs of ONE rule on ONE
+ * object per {@link CAUSED_RUN_RATE_WINDOW_MS}. The runs already counted are
+ * every non-skipped run of that rule on that object in the window, whatever
+ * started them. A person's own events are never limited by it: a person
+ * editing one record many times is not a loop. Always on, unlike the opt-in
+ * `maxRunsPerDay`. A default (founder may change it): a rule that reacts to
+ * its own chain on one object 10 times in 10 minutes is looping.
+ */
+export const MAX_CAUSED_RUNS_PER_OBJECT = 10;
+export const CAUSED_RUN_RATE_WINDOW_MS = 10 * 60 * 1000;
+
 // ── 3. Skip reasons ─────────────────────────────────────────────────────────
 
 /**
@@ -127,6 +141,9 @@ export const AUTOMATION_SKIP_REASONS = {
   eventClaimAlreadyHeld: "event_claim_already_held",
   /** The rule hit `maxRunsPerDay` in the last 24h. Run row. */
   dailyCapReached: "daily_cap_reached",
+  /** A caused event would run the rule on one object past
+   *  `MAX_CAUSED_RUNS_PER_OBJECT` in its window. Run row. */
+  causedRunRateReached: "caused_run_rate_reached",
   /** A propose-mode THEN found its pending proposal for the same subject.
    *  Step output (`{ status: "skipped", reason, proposalId }`). */
   alreadyProposed: "already_proposed",
