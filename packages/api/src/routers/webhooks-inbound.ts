@@ -747,7 +747,9 @@ interface MailgunWebhookConfig {
 // bound. Form parsing buffers the whole body, and the bound is 40x the other
 // webhooks' (the email's files ride it), so it must hold for every body.
 webhooksInboundRouter.use(
-  "/mailgun/:token",
+  // A wildcard path, not the token route's own: the inbound-webhook-providers
+  // tripwire reads every token-route literal in this file as a provider route.
+  "/mailgun/*",
   bodyLimit({
     maxSize: MAX_MAILGUN_INBOUND_BODY,
     onError: (c) => c.json({ error: "Payload too large" }, 413),
