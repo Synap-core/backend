@@ -114,7 +114,10 @@ export type BlockActionInput<A extends BlockActionSlug> = CellBridgeFieldsOf<
 /** One action a block offers, derived from its read. */
 export interface BlockAction {
   action: BlockActionSlug;
-  subject: { kind: (typeof BLOCK_ACTIONS)[BlockActionSlug]["subjectKind"]; id: string };
+  subject: {
+    kind: (typeof BLOCK_ACTIONS)[BlockActionSlug]["subjectKind"];
+    id: string;
+  };
   door: BlockActionDoor;
   /** The input rule the host checks (`pickBlockActionInput`). */
   input: (typeof BLOCK_ACTIONS)[BlockActionSlug]["input"];

@@ -531,7 +531,13 @@ describe("shared sessions — owner + human roster read, owner-only write", () =
     });
     // Nothing else of the session crosses.
     expect(Object.keys(own).sort()).toEqual(
-      ["expectedOutputs", "participants", "status", "title", "viewerRole"].sort()
+      [
+        "expectedOutputs",
+        "participants",
+        "status",
+        "title",
+        "viewerRole",
+      ].sort()
     );
     // The frame read op answers exactly the procedure's answer.
     expect(

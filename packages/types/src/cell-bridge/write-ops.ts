@@ -152,21 +152,20 @@ export type CellBridgeJsonValue =
 
 /** The value a field of this rule holds once checked. */
 export type CellBridgeFieldValue<R extends FieldRule> = R extends
-  | "object"
-  | "object!"
+  "object" | "object!"
   ? Record<string, CellBridgeJsonValue>
   : R extends "string|null"
     ? string | null
     : string;
 /** A field spec's payload type: required fields as such, the rest optional. */
 export type CellBridgeFieldsOf<S> = {
-  -readonly [K in keyof S as S[K] extends `${string}!`
-    ? K
-    : never]: CellBridgeFieldValue<S[K] & FieldRule>;
+  -readonly [
+    K in keyof S as S[K] extends `${string}!` ? K : never
+  ]: CellBridgeFieldValue<S[K] & FieldRule>;
 } & {
-  -readonly [K in keyof S as S[K] extends `${string}!`
-    ? never
-    : K]?: CellBridgeFieldValue<S[K] & FieldRule>;
+  -readonly [
+    K in keyof S as S[K] extends `${string}!` ? never : K
+  ]?: CellBridgeFieldValue<S[K] & FieldRule>;
 };
 
 /** The checked payload of one write op. */
@@ -283,9 +282,7 @@ export function pickBridgeFields(
   rules: Readonly<Record<string, CellBridgeFieldRule>>,
   payload: unknown,
   oneOf?: readonly string[]
-):
-  | { ok: true; value: Record<string, unknown> }
-  | { ok: false; error: string } {
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
   if (!payload || typeof payload !== "object" || Array.isArray(payload))
     return { ok: false, error: `"${name}" needs a payload object.` };
   const given = payload as Record<string, unknown>;

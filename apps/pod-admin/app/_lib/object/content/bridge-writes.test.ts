@@ -324,7 +324,10 @@ describe("act: a block's action reaches the ONE door its action names (frame con
     await writeForFrame(
       client,
       act({
-        input: { slot: "budget-2", value: { type: "confirm", confirmed: true } },
+        input: {
+          slot: "budget-2",
+          value: { type: "confirm", confirmed: true },
+        },
       })
     );
     expect(calls[0]![1]).toEqual({
@@ -382,16 +385,16 @@ describe("act: a block's action reaches the ONE door its action names (frame con
     ).toMatchObject({ status: "denied", data: { result: "denied" } });
     expect(
       await writeForFrame(
-        refusing("FORBIDDEN", "Only the person can answer — an agent key cannot."),
+        refusing(
+          "FORBIDDEN",
+          "Only the person can answer — an agent key cannot."
+        ),
         act(input)
       )
     ).toMatchObject({ status: "denied", data: { result: "denied" } });
     // Never thrown on: the frame reads failed, with a retry of its own.
     expect(
-      await writeForFrame(
-        refusing("INTERNAL_SERVER_ERROR", "boom"),
-        act(input)
-      )
+      await writeForFrame(refusing("INTERNAL_SERVER_ERROR", "boom"), act(input))
     ).toMatchObject({ status: "denied", data: { result: "failed" } });
   });
 });
