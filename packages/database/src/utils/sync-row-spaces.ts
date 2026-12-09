@@ -9,6 +9,7 @@
  */
 import { inArray, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
+import { isUuid } from "@synap-core/types/property-render";
 import { db } from "../client-pg.js";
 import { entities } from "../schema/entities.js";
 import { views } from "../schema/views.js";
@@ -52,10 +53,9 @@ export const SYNC_ROW_KINDS = [
 ] as const;
 export type SyncRowKind = (typeof SYNC_ROW_KINDS)[number];
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Ids that can name a row here (every synced table keys on a uuid). */
 export function isRowId(id: unknown): id is string {
-  return typeof id === "string" && UUID.test(id);
+  return isUuid(id);
 }
 
 /** id → the row's space (null = a row in no space), for the rows that exist. */
