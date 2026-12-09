@@ -270,7 +270,7 @@ function Detail({ target }: { target: Target }) {
           { label: "Package id", value: pkg.id },
           ...(pkg.version ? [{ label: "Version", value: pkg.version }] : []),
           { label: "Source id", value: pkg.source },
-          ...(pkg.vendor ? [{ label: "Vendor id", value: pkg.vendor }] : []),
+          ...(pkg.vendor ? [{ label: "Vendor", value: pkg.vendor }] : []),
         ]}
       />
     </PageShell>
