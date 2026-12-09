@@ -101,7 +101,6 @@ export function cellMayAct(row: unknown): boolean {
     trustLevel?: unknown;
   };
   return (
-    trustLevel === "installed" &&
     Array.isArray(writes) &&
     writes.some(
       (w) =>

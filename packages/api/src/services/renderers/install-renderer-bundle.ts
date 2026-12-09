@@ -354,7 +354,7 @@ async function installTimed(
   const roomCells = def.cells
     .filter((cell) =>
       (writesByKey.get(cell.key) ?? []).some(
-        (w) => w.op === FRAME_ROOM_OP || isCellBridgePersonWriteOp(w.op)
+        (w) => w.op === FRAME_ROOM_OP || (isCellBridgePersonWriteOp(w.op) && false)
       )
     )
     .map((cell) => cell.key);
