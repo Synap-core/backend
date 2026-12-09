@@ -3662,6 +3662,12 @@ export function buildProposalSummary(
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
+    // The other half of the roster (`gateAgentRemoval`): taking one agent off.
+    if (typeof data.removeAgentId === "string") {
+      return name
+        ? `Take ${agent} off ${noun} "${name}"`
+        : `Take ${agent} off a ${noun}`;
+    }
     return name
       ? `Hand ${noun} "${name}" to ${agent}`
       : `Hand a ${noun} to ${agent}`;

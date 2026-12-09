@@ -1684,8 +1684,8 @@ export interface HubSessionCriterion {
  * Input for PATCH /api/hub/focus-sessions/:id. Every field is a WHOLESALE
  * replace except `expectedOutputs` (merged server-side by label — see
  * `FocusSessionExpectedOutput`), `metadata`/`verificationReport` (shallow-
- * merged into the existing bag) and `addAgentId` (an APPEND alongside the
- * `agentIds` replace). `null` on `title`/`subjectEntityId`/`followPlaybookId`/
+ * merged into the existing bag), `addAgentId` (an APPEND alongside the
+ * `agentIds` replace) and `removeAgentId` (one agent off). `null` on `title`/`subjectEntityId`/`followPlaybookId`/
  * `followStageKey` CLEARS the field; `undefined` (the default) leaves it alone.
  */
 export interface UpdateFocusSessionInput {
@@ -1697,6 +1697,8 @@ export interface UpdateFocusSessionInput {
   goal?: string;
   agentIds?: string[];
   addAgentId?: string;
+  /** Take ONE agent off the roster (never the wholesale `agentIds`). */
+  removeAgentId?: string;
   expectedOutputs?: FocusSessionExpectedOutput[];
   verificationReport?: Record<string, unknown>;
   currentStage?: string;

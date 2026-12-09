@@ -918,9 +918,9 @@ function PlanGroup({
 }
 
 /**
- * Where the entry came from, in words. The catalog stores publisher ids, not
- * names, so the vendor id and the source id live in Advanced rather than
- * being dressed up as an identity here.
+ * Where the entry came from, in words. The catalog stores the publisher's
+ * vendor slug and the source id, not display names, so both live in Advanced
+ * rather than being dressed up as an identity here.
  */
 function Provenance({ pkg }: { pkg: CatalogDetail }) {
   return (

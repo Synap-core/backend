@@ -6,7 +6,8 @@
  * primary key is what the throttled upsert conflicts on, and a deleted session
  * takes its runners with it. 0384 adds the runner's state (three columns) and
  * the client-key index its non-wait write reads; 0389 the model and provider
- * the runner says it runs on.
+ * the runner says it runs on; 0497 how a worker's run ended (exit code,
+ * verdict) and which program launched it.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -35,6 +36,10 @@ const M0389 = readFileSync(
   resolve(HERE, "../migrations/0389_session_runners_model.sql"),
   "utf8"
 );
+const M0497 = readFileSync(
+  resolve(HERE, "../migrations/0497_session_runners_run_end.sql"),
+  "utf8"
+);
 const BASELINE = readFileSync(
   resolve(HERE, "../migrations/0000_baseline_schema.sql"),
   "utf8"
@@ -57,10 +62,12 @@ describe("migration 0342 — session_runners", () => {
     await pg.exec(M0384);
     await pg.exec(M0389);
     await pg.exec(M0389);
+    await pg.exec(M0497);
+    await pg.exec(M0497);
     const cols = await pg.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_name = 'session_runners'`
     );
-    expect(declaredColumns.length).toBe(19);
+    expect(declaredColumns.length).toBe(22);
     expect(cols.rows.map((r) => r.column_name).sort()).toEqual(
       [...declaredColumns].sort()
     );
@@ -123,7 +130,9 @@ describe("migration 0342 — session_runners", () => {
       return { cols: cols.rows, pk: pk.rows.map((r) => r.attname) };
     };
     const fromBaseline = await shape(baselineCreate);
-    expect(fromBaseline).toEqual(await shape(M0342 + M0373 + M0384 + M0389));
+    expect(fromBaseline).toEqual(
+      await shape(M0342 + M0373 + M0384 + M0389 + M0497)
+    );
     expect(fromBaseline.pk).toEqual([
       "client_key",
       "process_key",
@@ -140,6 +149,7 @@ describe("migration 0342 — session_runners", () => {
         "process_key",
         "state_reported_at",
         "provider",
+        "launched_by",
       ])
     );
   }, 60_000);

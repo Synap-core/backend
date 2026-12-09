@@ -396,3 +396,82 @@ export function enginePartHref(
     id: node.id,
   }).href;
 }
+
+// ── A section inside a space or a project (decision 573c6a88) ──────────────
+
+/** Where a map page reads: the pod, or one space or project. */
+export type MapScope =
+  | { kind: "pod" }
+  | { kind: "workspace"; id: string }
+  | { kind: "project"; id: string };
+
+/** A scoped card: a count read from the map's own answer, a door when its list filters. */
+export interface ScopedCard {
+  key: "kinds" | "records" | "processes" | "automations" | "tools";
+  count: number;
+  /** The list filtered to the scope; null when that list cannot filter to it yet. */
+  href: string | null;
+}
+
+/**
+ * The cards of a section inside a scope, counted from the SAME answer the
+ * map draws (the pod's own cards count the whole pod). A card is a door
+ * only to a list that filters to the scope (Entities and Processes take a
+ * space): a list that would show the whole pod under the scope's name is
+ * not offered.
+ */
+export function scopedCards(
+  map: MapAnswer,
+  scope: Exclude<MapScope, { kind: "pod" }>
+): ScopedCard[] {
+  const space = scope.kind === "workspace" ? scope.id : null;
+  // The scope rides along (`?scope=`): the sidebar stays the space's there.
+  const inScope = { scope: `${scope.kind}:${scope.id}` };
+  if (map.section === "data") {
+    return [
+      { key: "kinds", count: map.answer.kinds.length, href: null },
+      {
+        key: "records",
+        count: map.answer.total,
+        href: space ? navHref("entities", { space, ...inScope }) : null,
+      },
+    ];
+  }
+  const count = (type: EngineMapNodeType) =>
+    map.answer.nodes.filter((n) => n.type === type).length;
+  return [
+    {
+      key: "processes",
+      count: count("playbook"),
+      href: space ? navHref("processes", { space, ...inScope }) : null,
+    },
+    { key: "automations", count: count("automation"), href: null },
+    { key: "tools", count: count("tool"), href: null },
+  ];
+}
+
+/**
+ * The panel's read of the map's op, through the frame read door as the
+ * map's own cell, in the page's scope: a space is its lens, a project its
+ * project lens (one map of its spaces), the pod neither. The frame reads in
+ * the same lens (`GraphMapView`'s scope), so the panel and the map agree.
+ */
+export function mapReadInput(
+  section: MapSectionId,
+  cellKey: string,
+  scope: MapScope
+): {
+  surface: { kind: "cell"; typeKey: string };
+  op: (typeof MAP_OP)[MapSectionId];
+  params: Record<string, never>;
+  workspaceId: string | null;
+  projectId?: string;
+} {
+  return {
+    surface: { kind: "cell", typeKey: cellKey },
+    op: MAP_OP[section],
+    params: {},
+    workspaceId: scope.kind === "workspace" ? scope.id : null,
+    ...(scope.kind === "project" ? { projectId: scope.id } : {}),
+  };
+}

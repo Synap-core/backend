@@ -10,10 +10,17 @@
  * the pack (apply) or who undoes the item (revert), so a person who may not
  * pause this agent is refused by the door itself.
  *
- * Idleness is measured, each fact said: its last call through a key, its
- * last request (proposal), its last session it was attached to, its last
- * playbook run. An agent active in the last AGENT_IDLE_DAYS, or made less
- * than that ago, is not offered.
+ * Three measured reasons, each said as the item's `why` fact:
+ *   `host_revoked`  the computer it runs on was revoked (every key of it is
+ *                   revoked): the agent cannot work, whatever it did before;
+ *   `never_served`  a pull agent no runner ever served (`worker_served_at`
+ *                   null on all its keys) whose keys were not used for
+ *                   AGENT_IDLE_DAYS: nothing will ever pick its work up;
+ *   `idle`          idleness, each fact said: its last call through a key,
+ *                   its last request (proposal), its last session it was
+ *                   attached to, its last playbook run. An agent active in
+ *                   the last AGENT_IDLE_DAYS, or made less than that ago, is
+ *                   not offered.
  */
 
 import { createHash } from "node:crypto";
@@ -30,6 +37,8 @@ import {
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { loadAgentPresence } from "../../agent-presence.js";
+import { resolveAgentReachMany } from "../../agent-dispatch/agent-binding.js";
+import { isMachineRevoked, loadMachineNames } from "../../machine-roster.js";
 import { setAgentPaused } from "../../agent-dispatch/agent-assignment.js";
 import { registerCleanupAction } from "./registry.js";
 
@@ -38,6 +47,9 @@ export const AGENT_IDLE_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const iso = (v: Date | string): string => new Date(v).toISOString();
+
+const fingerprintOf = (parts: unknown[]): string =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 
 /** What the undo reads back. */
 interface RetireAgentMaterialized {
@@ -59,6 +71,7 @@ registerCleanupAction({
         pausedAt: users.agentPausedAt,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,
+        hostUserId: users.hostUserId,
       })
       .from(users)
       .where(eq(users.id, subjectId));
@@ -76,6 +89,39 @@ registerCleanupAction({
     if (!theirs) return { ok: false, reason: "Not this person's agent" };
 
     const now = Date.now();
+
+    // Its computer was revoked: it cannot work, so it needs no idle window.
+    let revokedHost: { name: string } | null = null;
+    if (agent.hostUserId && (await isMachineRevoked(agent.hostUserId, now))) {
+      revokedHost =
+        (await loadMachineNames([agent.hostUserId])).get(agent.hostUserId) ??
+        null;
+    }
+    if (revokedHost) {
+      return {
+        ok: true,
+        subjectName: agent.name?.trim() || agent.email,
+        evidence: {
+          createdAt: iso(agent.createdAt),
+          lastActivityAt: null,
+          facts: [
+            { key: "why", value: "host_revoked" },
+            { key: "hostName", value: revokedHost.name },
+          ],
+        },
+        snapshot: {
+          updatedAt: iso(agent.updatedAt),
+          fingerprint: fingerprintOf([
+            agent.owner,
+            agent.pausedAt,
+            "host_revoked",
+            agent.hostUserId,
+          ]),
+        },
+        params: {},
+      };
+    }
+
     if (now - new Date(agent.createdAt).getTime() < AGENT_IDLE_DAYS * DAY_MS) {
       return {
         ok: false,
@@ -84,8 +130,9 @@ registerCleanupAction({
     }
 
     // Independent reads, together. A failed read throws: never "idle".
-    const [presence, [proposal], [session], [run]] = await Promise.all([
+    const [presence, reach, [proposal], [session], [run]] = await Promise.all([
       loadAgentPresence([subjectId]),
+      resolveAgentReachMany([subjectId]),
       db
         .select({ at: max(proposals.createdAt) })
         .from(proposals)
@@ -100,12 +147,19 @@ registerCleanupAction({
         .where(eq(playbookRuns.agentUserId, subjectId)),
     ]);
     const lastCall = presence.get(subjectId)?.lastSeenAt ?? null;
+    // A pull agent no runner ever served, its keys unused for the window.
+    const neverServed =
+      reach.get(subjectId) === "pull" &&
+      !presence.get(subjectId)?.servedAt &&
+      (lastCall === null ||
+        now - Date.parse(lastCall) >= AGENT_IDLE_DAYS * DAY_MS);
     const seen = [lastCall, proposal?.at, session?.at, run?.at]
       .filter((v): v is Date | string => v !== null && v !== undefined)
       .map(iso)
       .sort();
     const lastActivity = seen.length > 0 ? seen[seen.length - 1]! : null;
     if (
+      !neverServed &&
       lastActivity &&
       now - Date.parse(lastActivity) < AGENT_IDLE_DAYS * DAY_MS
     ) {
@@ -114,7 +168,10 @@ registerCleanupAction({
         reason: `Active in the last ${AGENT_IDLE_DAYS} days`,
       };
     }
-    const idleSince = lastActivity ?? iso(agent.createdAt);
+    const why = neverServed ? "never_served" : "idle";
+    // Never served: the days are since its last call, not other activity.
+    const idleSince =
+      (neverServed ? lastCall : lastActivity) ?? iso(agent.createdAt);
     const at = (v: Date | string | null | undefined) => (v ? iso(v) : "never");
     return {
       ok: true,
@@ -123,9 +180,10 @@ registerCleanupAction({
         createdAt: iso(agent.createdAt),
         lastActivityAt: lastActivity,
         facts: [
+          { key: "why", value: why },
           {
             key: "daysIdle",
-            value: Math.floor((now - Date.parse(idleSince)) / DAY_MS),
+            value: Math.floor((now - Date.parse(iso(idleSince))) / DAY_MS),
           },
           { key: "lastCallAt", value: at(lastCall) },
           { key: "lastRequestAt", value: at(proposal?.at) },
@@ -137,10 +195,12 @@ registerCleanupAction({
       snapshot: {
         updatedAt: iso(agent.updatedAt),
         // A pause, a resume, a new owner or any new activity moves it.
-        fingerprint: createHash("sha256")
-          .update(JSON.stringify([agent.owner, agent.pausedAt, lastActivity]))
-          .digest("hex")
-          .slice(0, 16),
+        fingerprint: fingerprintOf([
+          agent.owner,
+          agent.pausedAt,
+          lastActivity,
+          why,
+        ]),
       },
       params: {},
     };

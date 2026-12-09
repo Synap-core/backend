@@ -47,6 +47,8 @@ import {
   MACHINE_AGENT_TYPE,
   agentDisplayName,
   type AgentEffectiveWriteMode,
+  computerTakesOf,
+  type WorkProtocol,
 } from "@synap-core/types/agents";
 import { readEffectiveAgentWriteMode } from "@synap/database/agent-governance";
 import type { ComputerBelongsTo } from "@synap-core/types/computers";
@@ -144,6 +146,11 @@ export interface MachineView {
   /** "Wakes agents" is on: the pod may count on this computer's waker. */
   wakesAgents: boolean;
   /**
+   * The work it takes, by work protocol (`agentMetadata.takes`,
+   * `computerTakesOf`): `null` = every protocol, the default.
+   */
+  takes: WorkProtocol[] | null;
+  /**
    * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
    * waker ever ran on it; `online` = it polled within the wake lease.
    */
@@ -177,6 +184,31 @@ function pickKey(rows: KeyRow[], now: number): KeyRow | null {
     sorted[0] ??
     null
   );
+}
+
+/**
+ * Whether a computer's newest key reads "revoked" (`machineKeyState`, the
+ * roster's one rule). A computer with a live, expired or no key at all is
+ * not: only a revoked one is measured, never a missing key.
+ */
+export async function isMachineRevoked(
+  machineUserId: string,
+  now: number = Date.now()
+): Promise<boolean> {
+  const keys = await db
+    .select({
+      id: apiKeys.id,
+      userId: apiKeys.userId,
+      isActive: apiKeys.isActive,
+      expiresAt: apiKeys.expiresAt,
+      revokedAt: apiKeys.revokedAt,
+      lastUsedAt: apiKeys.lastUsedAt,
+      workerServedAt: apiKeys.workerServedAt,
+      createdAt: apiKeys.createdAt,
+    })
+    .from(apiKeys)
+    .where(eq(apiKeys.userId, machineUserId));
+  return machineKeyState(pickKey(keys, now), now) === "revoked";
 }
 
 function newest(dates: Array<Date | null>): Date | null {
@@ -446,6 +478,7 @@ async function loadMachineViews(
         accessName: labels.length > 0 ? [...new Set(labels)].join(", ") : null,
         runsScripts: meta.runsScripts === true,
         wakesAgents: wakesAgentsOf(meta),
+        takes: computerTakesOf(meta),
         waker: computerWakerOf(
           {
             wakerSeenAt: newest(own.map((k) => k.workerServedAt)),
@@ -613,6 +646,29 @@ export async function setMachineWakesAgents(
       agentMetadata: enabled
         ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || '{"wakesAgents": true}'::jsonb`
         : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'wakesAgents'`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(eq(users.id, machineUserId), eq(users.agentType, MACHINE_AGENT_TYPE))
+    );
+}
+
+/**
+ * "Takes" (decision a47cab7b): the work protocols this computer takes, or
+ * `null` for every protocol (the key is removed). Recorded on the computer
+ * (`agentMetadata.takes`); the hand-off refusal (`handOffRefusal`) and the
+ * waker's work list read it. A setting only: no key changes.
+ */
+export async function setMachineTakes(
+  machineUserId: string,
+  takes: readonly WorkProtocol[] | null
+): Promise<void> {
+  await db
+    .update(users)
+    .set({
+      agentMetadata: takes
+        ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('takes', ${JSON.stringify(takes)}::jsonb)`
+        : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'takes'`,
       updatedAt: new Date(),
     })
     .where(

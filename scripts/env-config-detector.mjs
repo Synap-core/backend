@@ -228,6 +228,9 @@ export const ALLOW_CLASSES = {
       "LOCAL_STORAGE_DIR",
       "LOOP_TEMPLATES_DIR",
       "POD_ID",
+      // The folder the root backup loop and the backend share for the backup
+      // plan (state/backup-plan: plan.json, base.json; W2a).
+      "SYNAP_BACKUP_PLAN_DIR",
       "SYNAP_BACKUP_USAGE_PATH",
       "SYNAP_CLEAN_REQUEST_PATH",
       "SYNAP_CLEAN_RESULT_PATH",

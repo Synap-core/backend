@@ -9,6 +9,17 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   "panel.label": "About this map",
+  "scope.workspace": "Space: {name}",
+  "scope.project": "Project: {name}",
+  "scope.whole": "Whole pod",
+  "scope.this.workspace": "this space",
+  "scope.this.project": "this project",
+  "scope.about.data": "What {name} holds: its kinds and the things in them.",
+  "scope.about.engine":
+    "What moves {name}: its processes, the automations that start them and the tools they use.",
+  "scope.now": "Now",
+  "scope.records.workspace": "Records in this space",
+  "scope.records.project": "Records in its spaces",
   "map.label": "The map",
   "sheet.raise": "Raise the panel",
   "sheet.lower": "Lower the panel",
@@ -66,6 +77,18 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "panel.label": "À propos de cette carte",
+  "scope.workspace": "Espace : {name}",
+  "scope.project": "Projet : {name}",
+  "scope.whole": "Tout le pod",
+  "scope.this.workspace": "cet espace",
+  "scope.this.project": "ce projet",
+  "scope.about.data":
+    "Ce que contient {name} : ses types et les choses qu’ils contiennent.",
+  "scope.about.engine":
+    "Ce qui fait avancer {name} : ses processus, les automatisations qui les lancent et les outils qu’ils utilisent.",
+  "scope.now": "Maintenant",
+  "scope.records.workspace": "Fiches de cet espace",
+  "scope.records.project": "Fiches de ses espaces",
   "map.label": "La carte",
   "sheet.raise": "Agrandir le panneau",
   "sheet.lower": "Réduire le panneau",
