@@ -126,9 +126,8 @@ export function RefuseSheet({
   busy: boolean;
   pending: boolean;
   /**
-   * What refusing THIS request does, in the request's own words (an ask's
-   * card says it here, where the person decides, never as a standing line on
-   * the card: founder, 8 Dec 2026). Absent: the sheet's general reassurance.
+   * What turning THIS request down does, said where the person decides.
+   * Absent: the sheet's general reassurance.
    */
   consequence?: string | null;
   /**
