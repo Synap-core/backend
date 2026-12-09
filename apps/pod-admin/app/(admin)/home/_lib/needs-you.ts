@@ -121,7 +121,7 @@ const SEVERITY: Record<NeedsYouRow["tone"], number> = {
 };
 
 function consoleRoute(href: string): Exit {
-  return { href, isDesktopLink: false };
+  return { href };
 }
 
 /** The one queue every decision lands in. */

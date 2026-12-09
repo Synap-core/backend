@@ -13,12 +13,6 @@ import { ArrowRight, Check } from "lucide-react";
 import { trpc } from "../../../lib/trpc";
 import { navHref } from "../../../lib/console-nav";
 import { openIn, type Exit } from "../../../lib/open-in";
-import {
-  PlacedFallback,
-  rowHref,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../lib/exit-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import type { TrpcErrorLike } from "../../_lib/object/load-failure";
 import {
@@ -104,7 +98,7 @@ export function AfterDecision({
   if (after.kind === "review") {
     return (
       <DoorButton
-        exit={{ href: navHref("review"), isDesktopLink: false }}
+        exit={{ href: navHref("review") }}
         marker="review"
         focus={focus}
       >
@@ -147,8 +141,7 @@ function QueueRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /**
- * The one primary once the decision is made. A device that cannot follow the
- * exit gets the fallback line `ExitLink` gives, never a silent nothing.
+ * The one primary once the decision is made.
  */
 function DoorButton({
   exit,
@@ -161,34 +154,26 @@ function DoorButton({
   focus: boolean;
   children: ReactNode;
 }) {
-  const placed = usePlacedExit(exit);
-  const open = useAppOpenAttempt(placed);
-  const href = rowHref(placed);
   // HeroUI types `ref` for the button it renders by default; with `as="a"`
   // the node is an anchor, so a callback ref takes it as an HTMLElement.
   const ref = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (focus) ref.current?.focus();
   }, [focus]);
-  if (href === null) return <PlacedFallback placed={placed} />;
   return (
-    <>
-      <Button
-        as="a"
-        ref={(node: HTMLElement | null) => {
-          ref.current = node;
-        }}
-        href={href}
-        onPress={open.onOpen}
-        data-review-next={marker}
-        color="primary"
-        variant="flat"
-        className="min-h-10 max-w-full justify-start self-start"
-        endContent={<ArrowRight aria-hidden size={16} />}
-      >
-        <span className="truncate">{children}</span>
-      </Button>
-      {open.offer}
-    </>
+    <Button
+      as="a"
+      ref={(node: HTMLElement | null) => {
+        ref.current = node;
+      }}
+      href={exit.href}
+      data-review-next={marker}
+      color="primary"
+      variant="flat"
+      className="min-h-10 max-w-full justify-start self-start"
+      endContent={<ArrowRight aria-hidden size={16} />}
+    >
+      <span className="truncate">{children}</span>
+    </Button>
   );
 }

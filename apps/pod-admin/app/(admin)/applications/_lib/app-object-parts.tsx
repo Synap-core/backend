@@ -208,12 +208,10 @@ export function KeyList({
 }
 
 /**
- * A failed app read, in the console frame. An app's page lives only here —
- * the Synap app has no page for a connected app — so neither the words nor
- * the frame offer to open it there; the sentences say where to look instead.
+ * A failed app read, in the console frame: the sentences say where to look
+ * instead.
  */
 const APP_WORDING: FailureWording = {
-  inApp: false,
   notFound:
     "It may have been removed for good, or the link is stale. Every app still connected is on the Apps list.",
   forbidden:
@@ -231,6 +229,5 @@ export function appFailure(
     failure:
       loadFailure(error, "App", APP_WORDING) ??
       couldNotLoad("App", APP_WORDING),
-    openIn: false,
   });
 }

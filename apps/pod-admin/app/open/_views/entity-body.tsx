@@ -48,7 +48,6 @@
  * own moves set off; omitted when none.
  */
 
-import type { ReactNode } from "react";
 import { Chip } from "@heroui/react";
 import { planEntityFields } from "@synap-core/types/property-render";
 import { objectNextOf, type ObjectNext } from "@synap-core/types/units";
@@ -74,7 +73,6 @@ import { NextStepBlock } from "../../_lib/object/next-step";
 import { nextStepOf } from "../../_lib/object/next-step-model";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import { RulesAroundSection } from "../../_lib/object/views/rules-around-section";
-import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import {
   RenderedObject,
   type AttachedLookToDraw,
@@ -247,18 +245,15 @@ export function attachedPageId(look: AttachedLookToDraw): string | null {
 function AttachedPageLook({
   documentId,
   title,
-  openInApp,
 }: {
   documentId: string;
   title: string;
-  openInApp: ReactNode;
 }) {
   const page = useDocumentContent(documentId);
   return (
     <DocumentContentSection
       title={title}
       content={page.content}
-      openInApp={openInApp}
       onRetry={page.retry}
       // The whole design, never cut under a scroll of its own: the frame
       // takes the page's height (founder review e870b7f6).
@@ -309,7 +304,6 @@ export function EntityBody({
   const { title, profileSlug, summary, plan, prose, proseKeys, properties } =
     entityPageOf(entity, data);
   const roles = roleSlugs(data);
-  const openInApp = <OpenInAppLink type="entity" id={id} />;
   const hasBody = bodyDocumentId !== null;
   const headerStatus = statusInHeader ? lifecycleStatusOf(plan) : null;
   const facts = (
@@ -327,7 +321,6 @@ export function EntityBody({
       key={field.key}
       title={field.label}
       prepared={prepareContent(field.text, "markdown")}
-      openInApp={openInApp}
     />
   ));
 
@@ -389,7 +382,6 @@ export function EntityBody({
               <AttachedPageLook
                 documentId={attachedPageId(look)!}
                 title={look.title ?? title}
-                openInApp={openInApp}
               />
               {proseBlocks}
             </>
@@ -401,7 +393,6 @@ export function EntityBody({
         <DocumentContentSection
           title="Content"
           content={body.content}
-          openInApp={openInApp}
           onRetry={body.retry}
         />
       )}

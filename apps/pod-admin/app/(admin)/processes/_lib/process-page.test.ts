@@ -340,27 +340,19 @@ describe("stepUses", () => {
 });
 
 describe("countExitTarget", () => {
-  it("opens the process's activity on the desktop for a run count", () => {
+  it("a run count has no page of its own: words, no door", () => {
     for (const key of ["open", "doneThisWeek", "failedThisWeek"] as const) {
-      expect(countExitTarget(key, "p1", {})).toEqual({
-        kind: "objectInApp",
-        objectKind: "playbook",
-        id: "p1",
-        params: { facet: "activity" },
-      });
+      expect(countExitTarget(key, { sessionId: "s1" })).toBeNull();
     }
   });
-  it("opens the waiting session for what needs you, else the process", () => {
-    expect(countExitTarget("needsYou", "p1", { sessionId: "s1" })).toEqual({
-      kind: "objectInApp",
+  it("opens the waiting session's page for what needs you, else nothing", () => {
+    expect(countExitTarget("needsYou", { sessionId: "s1" })).toEqual({
+      kind: "object",
       objectKind: "session",
       id: "s1",
     });
-    expect(countExitTarget("needsYou", "p1", { sessionId: null })).toEqual({
-      kind: "objectInApp",
-      objectKind: "playbook",
-      id: "p1",
-    });
+    expect(countExitTarget("needsYou", { sessionId: null })).toBeNull();
+    expect(countExitTarget("needsYou", {})).toBeNull();
   });
 });
 

@@ -75,7 +75,7 @@ export const en = {
   "history.title": "History",
   "history.empty": "It hasn’t run yet.",
   "history.failed": "Couldn’t load its runs.",
-  "history.showAll": "Show all its runs in the desktop app",
+  "history.latest": "Its latest {n} runs.",
   loading: "Loading tool…",
   "skill.instructions": "Instructions",
   "skill.inDocument": "Its instructions are kept in a document.",
@@ -84,12 +84,10 @@ export const en = {
   "skill.silence":
     "Instructions don’t run: an agent reads them when they apply. The pod doesn’t record when they are read, so there is no history to show.",
   "skill.readAndTurnOn": "Read and turn on",
-  "skill.turnOnInApp": "Turn on in the app",
   "skill.turnOnConsequence":
     "From now on agents load these instructions when the skill applies. It runs nothing on its own.",
   "skill.notTurnedOn": "The pod didn’t turn it on.",
   "skill.turnOnTitle": "Turn on “{name}”?",
-  openInApp: "Open in app",
   "tool.usedBy": "Used by",
   "tool.unused": "No skill uses it yet.",
   "fact.space": "Space",
@@ -166,7 +164,7 @@ export const fr: Catalog<typeof en> = {
   "history.title": "Historique",
   "history.empty": "Il n’a encore jamais tourné.",
   "history.failed": "Impossible de charger ses exécutions.",
-  "history.showAll": "Voir toutes ses exécutions dans l’app de bureau",
+  "history.latest": "Ses {n} dernières exécutions.",
   loading: "Chargement de l’outil…",
   "skill.instructions": "Instructions",
   "skill.inDocument": "Ses instructions sont dans un document.",
@@ -175,12 +173,10 @@ export const fr: Catalog<typeof en> = {
   "skill.silence":
     "Des instructions ne tournent pas : un agent les lit quand elles s’appliquent. Le serveur n’enregistre pas ces lectures, il n’y a donc pas d’historique à afficher.",
   "skill.readAndTurnOn": "Lire et activer",
-  "skill.turnOnInApp": "Activer dans l’application",
   "skill.turnOnConsequence":
     "Désormais, les agents chargent ces instructions quand la compétence s’applique. Elle n’exécute rien d’elle-même.",
   "skill.notTurnedOn": "Le serveur ne l’a pas activée.",
   "skill.turnOnTitle": "Activer « {name} » ?",
-  openInApp: "Ouvrir dans l’application",
   "tool.usedBy": "Utilisé par",
   "tool.unused": "Aucune compétence ne l’utilise encore.",
   "fact.space": "Espace",

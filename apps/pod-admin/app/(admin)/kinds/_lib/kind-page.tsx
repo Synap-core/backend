@@ -14,8 +14,7 @@
  *     (PRECONDITION_FAILED), never a failed read;
  *   - its links to other kinds, the processes that work it and the spaces
  *     using it (`profiles.adminKindsOverview`, shared with `/kinds`).
- * Shaping in `kind-cards-model.ts`. Editing a kind stays the app's Data ›
- * Kinds ("Open in app").
+ * Shaping in `kind-cards-model.ts`. Editing a kind is not on this page.
  */
 
 import { ArrowLeft, ArrowRight } from "lucide-react";
@@ -28,8 +27,6 @@ import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref, SEARCH_DESTINATION } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
-import { openIn } from "../../../../lib/open-in";
-import { ExitLink } from "../../../../lib/exit-link";
 import { objectMark } from "../../../_lib/object/kind-icon";
 import { toneMarkClass } from "../../../_lib/tone";
 import { markChipStyle } from "../../components/gallery-card";
@@ -54,7 +51,6 @@ import {
   type KindOverviewLike,
   type WireFieldLike,
 } from "./kind-cards-model";
-import { kindAppTarget } from "./kinds-model";
 
 /** Records shown on the page; the rest is "Show all" in the entities list. */
 export const KIND_RECORDS_SHOWN = 8;
@@ -199,12 +195,6 @@ export function KindPage() {
           </span>
         }
         description={summary.length > 0 ? summary.join(" · ") : undefined}
-        actions={
-          <ExitLink
-            exit={openIn(kindAppTarget(profile.slug))}
-            label={t("action.openApp")}
-          />
-        }
       />
 
       <div className="flex flex-col gap-4">
