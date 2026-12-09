@@ -28621,6 +28621,14 @@ export interface ArchivedAutomationRef {
 	id: string;
 	name: string;
 }
+/** A template's suggested Home, as the picker can draw it. */
+export type DeclaredHome = {
+	kind: "view";
+	viewId: string;
+} | {
+	cellKey: string;
+	kind: "cell";
+} | null;
 export interface AdminSpaceLinkedProject {
 	id: string;
 	name: string;
@@ -68946,6 +68954,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		adminList: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				hideEmptyAutoBoards?: boolean | undefined;
 				layouts?: {
 					render: unknown;
 					type: string;
@@ -70215,6 +70224,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				archivedAt: Date | null;
 				createdAt: Date;
+				declaredHome: DeclaredHome;
 				description: string | null;
 				domain: string | null;
 				id: string;
