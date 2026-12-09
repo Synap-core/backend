@@ -419,6 +419,8 @@ export {
   CELL_BRIDGE_WRITE_OP_NAMES,
   cellBridgeUnknownWrite,
   cellBridgeWriteRefusal,
+  cellMayAct,
+  isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
   pickBridgeFields,
   pickBridgeWritePayload,

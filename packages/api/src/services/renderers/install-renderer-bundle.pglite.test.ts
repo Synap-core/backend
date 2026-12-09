@@ -839,6 +839,33 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([]);
   });
 
+  it("a block's action (act, frame contract 21) is stored from Synap and refused from any other source, nothing written", async () => {
+    const err = await installRendererBundle(layered([{ op: "act" }]), {
+      userId: "user-1",
+      source: "acme",
+      version: "1.1.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // From Synap: stored on the cell, where the host reads it
+    // (`cellMayAct`) before it lets the frame act.
+    await installRendererBundle(
+      layered([{ op: "document.room" }, { op: "act" }]),
+      { userId: "user-1", source: "synap", version: "1.1.0" }
+    );
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([{ op: "document.room" }, { op: "act" }]);
+  });
+
   it("a declared write outside the ceilings is refused as invalid, nothing written", async () => {
     const err = await installRendererBundle(
       layered([{ op: "document.room" }, { op: "drop_pod" }]),

@@ -80,6 +80,38 @@ export const CELL_BRIDGE_ACT_OP = "act" as const satisfies CellBridgeWriteOp;
 export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
   new Set<CellBridgeWriteOp>([CELL_BRIDGE_ACT_OP]);
 
+/** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
+export function isCellBridgePersonWriteOp(op: unknown): boolean {
+  return (CELL_BRIDGE_PERSON_WRITE_OPS as ReadonlySet<unknown>).has(op);
+}
+
+/**
+ * May a host let this cell's frame act (`CellFrameHostOptions.acts`)? Only
+ * when its stored row (`widget_definitions`, as `widgetDefinitions.get`
+ * answers it) declares `act` AND is still as a person installed it
+ * (`trustLevel: "installed"`): only a renderer bundle from Synap may store
+ * `act` (`parseDeclaredWrites`, the bundle install's source check), and any
+ * other write over that row demotes it (`defineCell`), so code changed by
+ * another door never acts.
+ */
+export function cellMayAct(row: unknown): boolean {
+  if (!row || typeof row !== "object") return false;
+  const { writes, trustLevel } = row as {
+    writes?: unknown;
+    trustLevel?: unknown;
+  };
+  return (
+    trustLevel === "installed" &&
+    Array.isArray(writes) &&
+    writes.some(
+      (w) =>
+        !!w &&
+        typeof w === "object" &&
+        (w as { op?: unknown }).op === CELL_BRIDGE_ACT_OP
+    )
+  );
+}
+
 /**
  * Ops that need AT LEAST ONE of these optional fields: an update that names
  * nothing to change is refused, never sent as an empty write.

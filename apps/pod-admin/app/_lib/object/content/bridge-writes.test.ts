@@ -33,6 +33,9 @@ function recording(answer: unknown | (() => never)) {
       delete: { mutate: door("entities.delete") },
     },
     relations: { create: { mutate: door("relations.create") } },
+    focusSessions: {
+      answerOutput: { mutate: door("focusSessions.answerOutput") },
+    },
   } as unknown as BridgeClient;
   return { client, calls };
 }
@@ -281,5 +284,114 @@ describe("an approved write's data: ONE shape per op, on every host", () => {
       req("update_entity", { id: A, properties: {} })
     );
     expect(result).toEqual({ status: "approved", data: { id: A } });
+  });
+});
+
+describe("act: a block's action reaches the ONE door its action names (frame contract 21)", () => {
+  const SESSION = "44444444-4444-4444-8444-444444444444";
+  const act = (payload: Record<string, unknown>) =>
+    req("act", {
+      action: "answer-ask",
+      subjectId: SESSION,
+      fingerprint: "fp-1",
+      ...payload,
+    });
+
+  it("answer-ask → focusSessions.answerOutput, as shown and only while open; applied only when the door answered", async () => {
+    const { client, calls } = recording({ ok: true, status: "answered" });
+    const result = await writeForFrame(
+      client,
+      act({ input: { slot: "budget-2", text: "Yes, 2k", door: "x" } })
+    );
+    expect(calls).toEqual([
+      [
+        "focusSessions.answerOutput",
+        {
+          sessionId: SESSION,
+          expectedLabel: "budget-2",
+          text: "Yes, 2k",
+          askFingerprint: "fp-1",
+          requireOpen: true,
+        },
+        undefined,
+      ],
+    ]);
+    expect(result).toEqual({ status: "approved", data: { result: "applied" } });
+  });
+
+  it("a typed answer rides as value; the door parses it", async () => {
+    const { client, calls } = recording({ ok: true });
+    await writeForFrame(
+      client,
+      act({
+        input: { slot: "budget-2", value: { type: "confirm", confirmed: true } },
+      })
+    );
+    expect(calls[0]![1]).toEqual({
+      sessionId: SESSION,
+      expectedLabel: "budget-2",
+      value: { type: "confirm", confirmed: true },
+      askFingerprint: "fp-1",
+      requireOpen: true,
+    });
+  });
+
+  it("an action outside the table, or an input outside its rule, reaches no door", async () => {
+    const { client, calls } = recording({ ok: true });
+    const unknown = await writeForFrame(
+      client,
+      act({ action: "approve-proposal", input: { slot: "x", text: "y" } })
+    );
+    expect(unknown).toMatchObject({
+      status: "denied",
+      data: { result: "denied" },
+    });
+    const noAnswer = await writeForFrame(client, act({ input: { slot: "x" } }));
+    expect(noAnswer).toMatchObject({
+      status: "denied",
+      data: { result: "denied" },
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("the door's refusal is the person's result: answered meanwhile or changed is stale, a member or an agent key is denied, anything else failed", async () => {
+    const refusing = (code: string, message: string) =>
+      recording(() => {
+        throw Object.assign(new Error(message), { data: { code } });
+      }).client;
+    const input = { input: { slot: "budget-2", text: "Yes" } };
+    expect(
+      await writeForFrame(
+        refusing(
+          "CONFLICT",
+          '"budget-2" is no longer an open question: it was answered, or it is no longer the person\'s.'
+        ),
+        act(input)
+      )
+    ).toEqual({
+      status: "denied",
+      data: { result: "stale" },
+      error:
+        '"budget-2" is no longer an open question: it was answered, or it is no longer the person\'s.',
+    });
+    expect(
+      await writeForFrame(
+        refusing("NOT_FOUND", "Focus session not found"),
+        act(input)
+      )
+    ).toMatchObject({ status: "denied", data: { result: "denied" } });
+    expect(
+      await writeForFrame(
+        refusing("FORBIDDEN", "Only the person can answer — an agent key cannot."),
+        act(input)
+      )
+    ).toMatchObject({ status: "denied", data: { result: "denied" } });
+    // Never thrown on: the frame reads failed, with a retry of its own.
+    expect(
+      await writeForFrame(
+        refusing("INTERNAL_SERVER_ERROR", "boom"),
+        act(input)
+      )
+    ).toMatchObject({ status: "denied", data: { result: "failed" } });
   });
 });

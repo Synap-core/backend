@@ -13,6 +13,8 @@ import {
   CELL_BRIDGE_WRITE_OP_NAMES,
   CELL_BRIDGE_WRITE_REFUSED,
   cellBridgeWriteRefusal,
+  cellMayAct,
+  isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
   pickBridgeFields,
   pickBridgeWritePayload,
@@ -315,5 +317,23 @@ describe("who may write", () => {
         identity: { typeKey: "cell:acme:board" },
       })
     ).toMatch(/not a change a view can ask for/);
+  });
+});
+
+describe("cellMayAct: a host lets a frame act only for an installed cell that declares act", () => {
+  it("installed and declaring act: yes; anything less: no", () => {
+    const writes = [{ op: "document.room" }, { op: "act" }];
+    expect(cellMayAct({ writes, trustLevel: "installed" })).toBe(true);
+    // Code changed by another door demotes the row: it never acts.
+    expect(cellMayAct({ writes, trustLevel: "generated" })).toBe(false);
+    expect(cellMayAct({ writes, trustLevel: "trusted" })).toBe(false);
+    expect(
+      cellMayAct({ writes: [{ op: "document.room" }], trustLevel: "installed" })
+    ).toBe(false);
+    for (const row of [null, undefined, "act", { trustLevel: "installed" }])
+      expect(cellMayAct(row)).toBe(false);
+    expect(isCellBridgePersonWriteOp("act")).toBe(true);
+    for (const op of ["create_entity", "document.room", "", null])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
   });
 });

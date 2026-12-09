@@ -1290,6 +1290,14 @@ export async function answerSessionSlot(p: {
   if ("refused" in chosen) return { status: chosen.refused };
   const slot = outputs[chosen.index]!;
   const label = slot.label;
+  // Only an open question (a block's action): refused here before anything
+  // is granted or posted, and again under the lock.
+  if (
+    p.requireOpenAsk &&
+    (slot.owner !== "human" || !!slot.answer || !!slot.pendingRelay)
+  ) {
+    return { status: "not_open" };
+  }
   // A decision slot stored without an ask answers its derived confirm.
   const ask = effectiveSlotAsk(slot);
   const seenAsk = askFingerprint(ask);
