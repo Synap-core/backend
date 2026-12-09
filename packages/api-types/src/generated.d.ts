@@ -68644,6 +68644,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		adminList: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				hideEmptyAutoBoards?: boolean | undefined;
 				layouts?: {
 					render: unknown;
 					type: string;
@@ -69913,6 +69914,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				archivedAt: Date | null;
 				createdAt: Date;
+				declaredHome: {
+					kind: "view";
+					viewId: string;
+				} | {
+					cellKey: string;
+					kind: "cell";
+				} | null;
 				description: string | null;
 				domain: string | null;
 				id: string;

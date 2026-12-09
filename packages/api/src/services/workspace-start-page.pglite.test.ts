@@ -456,13 +456,15 @@ describe("a project's Home is set through the surface door, in the project's spa
       `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
       [W, EDITOR]
     );
+    // A view that is not the project's Home yet (an earlier test made OTHER
+    // its Home: attaching it again is honestly `exists`).
     const res = await surfacesRouter.createCaller(ctx(EDITOR)).attach({
       anchor: { kind: "project", id: P },
-      surface: { type: "view", id: OTHER },
+      surface: { type: "view", id: BOARD },
       slot: "detail",
     });
     expect(res).toMatchObject({ status: "attached" });
-    expect(await projectHomes()).toEqual([{ to_type: "view", to_id: OTHER }]);
+    expect(await projectHomes()).toEqual([{ to_type: "view", to_id: BOARD }]);
   });
 
   it("the same editor makes a cell the project's Home: it REPLACES the view, in the project's space", async () => {
