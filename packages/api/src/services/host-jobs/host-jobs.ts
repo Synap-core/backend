@@ -75,6 +75,7 @@ import type {
   HostLog,
   HostToolState,
   HostVerify,
+  LeasedHostJob,
   LeasedJob,
 } from "@synap-core/types/host-jobs";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";

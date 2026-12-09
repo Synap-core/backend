@@ -112,10 +112,9 @@ export const hostJobs = pgTable(
      * CHECK `host_jobs_installation_required`): adding an agent installs
      * nothing the pod tracks as an installation.
      */
-    installationId: uuid("installation_id").references(
-      () => installations.id,
-      { onDelete: "cascade" }
-    ),
+    installationId: uuid("installation_id").references(() => installations.id, {
+      onDelete: "cascade",
+    }),
     /** The binding a `provider_op` job serves, when it serves one. */
     bindingId: uuid("binding_id").references(() => installationBindings.id, {
       onDelete: "set null",
