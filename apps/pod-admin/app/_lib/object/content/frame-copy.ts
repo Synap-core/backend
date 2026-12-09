@@ -17,6 +17,7 @@ export const en = {
   "refused.line": "This page can’t run here.",
   "refused.why": "Why",
   "tooLarge.mark": "Too large",
+  "tooLarge.here": "Too large to draw here",
   "tooLarge.line": "This page is {size}. The console runs pages up to {max}.",
   "left.line": "This page tried to open another address, so it was stopped.",
   // A link to another site: the console asks first (`frame-link-door`).
@@ -54,6 +55,10 @@ export const en = {
   "renderer.failed.detail.unusable":
     "The pod answered, but not in a shape this page can use.",
   "renderer.declined.line": "This renderer doesn’t draw this.",
+  // A cell opened without the record, view or document it draws (bridge
+  // reason `needs-subject`): it needs input, nothing failed. No Retry.
+  "renderer.needsInput":
+    "This cell needs something to draw: pick a record or view",
   "renderer.partly": "Showing the default: couldn’t read this kind’s choice.",
   "renderer.needsKit": "This needs parts this pod doesn’t have.",
   "renderer.refused.mark": "Not drawn",
@@ -81,6 +86,7 @@ export const fr: Catalog<typeof en> = {
   "refused.line": "Cette page ne peut pas s’exécuter ici.",
   "refused.why": "Pourquoi",
   "tooLarge.mark": "Trop volumineuse",
+  "tooLarge.here": "Trop volumineuse pour être dessinée ici",
   "tooLarge.line":
     "Cette page fait {size}. La console exécute les pages jusqu’à {max}.",
   "left.line":
@@ -120,6 +126,8 @@ export const fr: Catalog<typeof en> = {
   "renderer.failed.detail.unusable":
     "Le pod a répondu, mais sous une forme que cette page ne peut pas utiliser.",
   "renderer.declined.line": "Ce moteur d’affichage ne dessine pas cet élément.",
+  "renderer.needsInput":
+    "Cette cellule a besoin de quelque chose à afficher : choisissez une fiche ou une vue",
   "renderer.partly":
     "Affichage par défaut : le choix de ce type n’a pas pu être lu.",
   "renderer.needsKit":

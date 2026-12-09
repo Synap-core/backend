@@ -18,7 +18,10 @@
  * `applyShareWithSpace` as the approver, floor included.
  *
  * What a move carries: a playbook takes the automations linked to it
- * (`playbook_automations`) that live where it lived. Its runs and sessions are
+ * (`playbook_automations`) that live where it lived, except a `starter` (an
+ * automation whose own flow only starts it: it is checked as a runner, never
+ * carried, and its starter rows of OTHER playbooks are not a reason to stay:
+ * the flow ran those before it had any row). Its runs and sessions are
  * history and stay. Views have no link to a playbook, so a view moves on its
  * own. A move that would leave something behind unable to use what moved (a
  * flow naming the playbook, a playbook using or linking it, an automation
@@ -50,6 +53,7 @@ import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { readPlaybookProcess } from "../schemas/playbook-process.js";
 import { linkRefsOf } from "./playbooks/playbook-links.js";
+import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
 
 export const MOVABLE_TYPES = ["playbook", "automation", "view"] as const;
 export const SHAREABLE_TYPES = ["playbook", "skill"] as const;
@@ -197,7 +201,8 @@ async function playbookDependants(
       .where(
         and(
           inArray(playbookAutomations.automationId, carried),
-          ne(playbookAutomations.playbookId, playbook.id)
+          ne(playbookAutomations.playbookId, playbook.id),
+          drizzleSql`${playbookAutomations.role} is distinct from ${STARTER_AUTOMATION_ROLE}`
         )
       );
     for (const a of shared)
@@ -383,7 +388,14 @@ async function planMove(
             automations,
             eq(automations.id, playbookAutomations.automationId)
           )
-          .where(eq(playbookAutomations.playbookId, object.id))
+          .where(
+            and(
+              eq(playbookAutomations.playbookId, object.id),
+              // A `starter` only references the playbook (its own flow runs
+              // it): never carried; `playbookDependants` checks it as a runner.
+              drizzleSql`${playbookAutomations.role} is distinct from ${STARTER_AUTOMATION_ROLE}`
+            )
+          )
       : [];
   const carried = carriedRows.filter(
     (a) => a.workspaceId === object.workspaceId

@@ -154,6 +154,14 @@ describe("MCP instructions teach the session work loop", () => {
     expect(clause).toContain("`recommended`");
   });
 
+  it("hands the person ONE review link for filed proposals (`reviewSetUrl`)", () => {
+    // Founder rule bdecf868: one link with every id, never a list of single
+    // links. Every proposed write's reply carries the set (`review-set.ts`).
+    const proposed = text.split("\n").find((l) => l.includes("is success**"));
+    expect(proposed).toContain("never retry");
+    expect(proposed).toContain("`reviewSetUrl`");
+  });
+
   it("grades BEFORE completing — the order is the rule", () => {
     expect(text.indexOf("`evaluate_session`")).toBeLessThan(
       text.indexOf("`complete_session`")

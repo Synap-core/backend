@@ -7,11 +7,13 @@
  * resolution answered (`use-object-renderer`, `resolveObjectRenderer`); the
  * person's pick (`renderer-pick.ts`) is a layer over it, on this device only.
  *
- *   Which renderers can draw it (the menu): the pod's installed FRAME cells
- *   made for the subject, plus whatever the resolution picked.
- *     a view       the cells that declare its type (the rule the resolution
- *                  applies to a view's binding, and the desktop's picker)
- *     a record     the cells made for its slot (`contentKind`)
+ *   Which renderers can draw it (the menu): the pod's installed cells made
+ *   for the subject, plus whatever the resolution picked.
+ *     a view       the FRAME cells that declare its type (the rule the
+ *                  resolution applies to a view's binding, and the desktop's
+ *                  picker)
+ *     a record     the cells made for its slot (`contentKind`), an HTML
+ *                  page cell included (drawn in the page frame)
  *     a document   a text document only: the cells made for documents
  *                  (Synap's editor, `defaults.document`)
  *   and Basic, always: the page's own plain look.
@@ -71,21 +73,33 @@ export function pickKeyOf(subject: RendererSubject): string {
       return `view:${subject.viewId}`;
     case "document":
       return `document:${subject.documentId}`;
+    case "engine":
+      return `engine:${subject.objectKind}:${subject.objectId}`;
+    case "home":
+      return `home:${subject.of}:${subject.id}`;
   }
 }
 
-/** Whether `key` is one of the pod's installed cells pod admin runs (a frame). */
-export function isInstalledFrameCell(
-  status: RenderersStatus,
-  key: string
-): boolean {
-  return status.installed.some((c) => c.key === key && c.runtime === "frame");
+/**
+ * Whether `key` is one of the pod's installed cells, each of which pod admin
+ * runs: `renderers.status` lists only stored `frame` rows (a module, or a
+ * page) and `iframe` rows (`direct`: an HTML page), and `CellByKey` runs a
+ * module in the module frame and a page in the page frame. A cell only
+ * another host draws (the desktop's `entity-detail-task`) is not installed
+ * here. Which of them may draw a VIEW is the one resolution's rule (a frame
+ * cell only), applied by `candidateCellKeys` too.
+ */
+export function isInstalledCell(status: RenderersStatus, key: string): boolean {
+  return status.installed.some((c) => c.key === key);
 }
 
 /**
  * The cells that can draw `subject` here, by key, in the pod's order. What
  * the one resolution picked always counts (a binding to a cell made for
- * another slot still draws it); a cell pod admin cannot run never does.
+ * another slot still draws it); a cell pod admin cannot run never does. A
+ * record's card or page may be any installed cell made for its slot (a
+ * kind's HTML card included); a view or a text document only a frame cell,
+ * the cells the one resolution binds to them.
  */
 export function candidateCellKeys(
   status: RenderersStatus,
@@ -95,7 +109,7 @@ export function candidateCellKeys(
   const frames = status.installed.filter((c) => c.runtime === "frame");
   const keys: string[] = [];
   const add = (key: string | undefined | null) => {
-    if (key && !keys.includes(key) && isInstalledFrameCell(status, key))
+    if (key && !keys.includes(key) && isInstalledCell(status, key))
       keys.push(key);
   };
   switch (subject.kind) {
@@ -104,7 +118,8 @@ export function candidateCellKeys(
         if (c.viewTypes.includes(subject.viewType)) add(c.key);
       break;
     case "entity":
-      for (const c of frames) if (c.contentKind === subject.slot) add(c.key);
+      for (const c of status.installed)
+        if (c.contentKind === subject.slot) add(c.key);
       break;
     case "document":
       // Only text the editor reads; an html page or a file keeps its reader.
@@ -121,9 +136,10 @@ export function candidateCellKeys(
 }
 
 /**
- * What draws the object with no pick: the resolution's cell when pod admin
- * runs it, else Basic (the page's own content). Null when the object opens
- * on an attached surface: that page is another one, with its own switch.
+ * What draws the object with no pick: the resolution's cell when it is
+ * installed here (a record's HTML card too: founder dogfood, 7 Dec 2026),
+ * else Basic (the page's own content). Null when the object opens on an
+ * attached surface: that page is another one, with its own switch.
  */
 export function defaultPickOf(
   resolution: RendererResolution,
@@ -132,7 +148,7 @@ export function defaultPickOf(
   if (resolution.kind === "surface") return null;
   if (resolution.kind === "cell") {
     const key = resolution.ref.cellKey;
-    if (typeof key === "string" && isInstalledFrameCell(status, key))
+    if (typeof key === "string" && isInstalledCell(status, key))
       return { kind: "cell", cellKey: key };
   }
   return BASIC_PICK;

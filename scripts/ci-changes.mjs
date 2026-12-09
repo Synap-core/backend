@@ -245,9 +245,12 @@ const IMAGE_INPUTS = [
   /^scripts\/ci\/(image-smoke|deploy-tests)\.sh$/,
   /^\.github\/workflows\/(ci|docker-publish)\.yml$/,
   // Read by the deploy tests by path (kratos-recovery-config,
-  // kratos-registration-gate, pod-version-reported).
+  // kratos-registration-gate, pod-version-reported, pod-admin-weight,
+  // realtime-pod-admin-origin).
   /^apps\/api\/src\/(index\.ts|routers\/provision\.ts|webhooks\/kratos[^/]*\.ts)$/,
   /^apps\/pod-admin\/app\/(recovery|settings\/security)\/page\.tsx$/,
+  /^apps\/pod-admin\/(app\/api\/health\/route\.ts|proxy\.ts)$/,
+  /^packages\/realtime\/src\/realtime-origin\.ts$/,
 ];
 
 // Paths the other repos link by source (app-bases, browser and relay-app read

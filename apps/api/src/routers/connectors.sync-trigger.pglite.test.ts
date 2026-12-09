@@ -33,6 +33,7 @@ vi.mock("@synap/api", () => ({
   }),
   enqueueConnectionSync: h.enqueue,
   reconcileLiveConnections: h.reconcile,
+  refreshPokedConnectionScopes: async () => ({ status: "not_said" }),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {

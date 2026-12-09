@@ -373,6 +373,10 @@ export function registerProfileExecutors(): void {
       // approved `mcp-app` proposal to the IN-APP surface.
       const surface =
         (innerData.surface as RendererSurface | undefined) ?? "app";
+      // The project of a `scope: 'project'` binding (0487). Absent on every
+      // other proposal; the write door refuses a project scope without one.
+      const projectId =
+        (innerData.projectId as string | null | undefined) ?? null;
       if (!profileSlug || !slot || ref === undefined) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -391,6 +395,7 @@ export function registerProfileExecutors(): void {
 
       await setProfileRenderer({
         userId,
+        agentUserId: proposal.agentUserId ?? null,
         workspaceId: proposal.workspaceId,
         profileSlug,
         slot,
@@ -398,6 +403,7 @@ export function registerProfileExecutors(): void {
         scope,
         subjectId,
         surface,
+        projectId,
         // Lineage: the binding row records the proposal that minted it, the
         // same `source_proposal_id` trail `governance_rules` keeps for a rule
         // born of an approved widening.

@@ -25,6 +25,11 @@ import {
   revokeLine,
   rosterLine,
   scriptsOwnerWords,
+  takesChoice,
+  takesChoices,
+  takesInput,
+  takesLine,
+  takesSavedLine,
   validKeyTtl,
   type ComputerKeyLike,
   type ComputerKeyState,
@@ -400,5 +405,48 @@ describe("belongsToChoices — the three answers, each with what it changes", ()
     expect(seedsRevokedLine(3)).toBe(
       "3 approvals it had inherited from its agent were taken back."
     );
+  });
+});
+
+// Rules out (decision a47cab7b): "every protocol" sent as a list that a new
+// protocol would not join, an empty list offered, a one-protocol computer
+// read as taking everything, and a label map hand-written beside the
+// vocabulary's.
+describe("Takes — the work a computer takes", () => {
+  it("absent or every protocol reads all; one reads that one; none reads none", () => {
+    expect(takesChoice(undefined)).toBe("all");
+    expect(takesChoice(null)).toBe("all");
+    expect(takesChoice(["work-folder", "code"])).toBe("all");
+    expect(takesChoice(["code"])).toBe("code");
+    expect(takesChoice([])).toBe("none");
+  });
+
+  it("all work is sent as null (the default), one protocol as itself", () => {
+    expect(takesInput("all")).toBeNull();
+    expect(takesInput("work-folder")).toEqual(["work-folder"]);
+  });
+
+  it("offers all work or one protocol, in the vocabulary's words; never none", () => {
+    expect(takesChoices()).toEqual([
+      { key: "all", label: "All work" },
+      { key: "code", label: "Code work" },
+      { key: "work-folder", label: "Playbook runs over pod data" },
+    ]);
+  });
+
+  it("says what it takes and what that refuses", () => {
+    expect(takesLine({ name: "devbox", takes: null })).toBe(
+      "devbox takes all work handed to its agents."
+    );
+    expect(takesLine({ name: "devbox", takes: ["code"] })).toBe(
+      "devbox takes code work only. A hand-off of other work to its agents is refused."
+    );
+    expect(takesLine({ name: "devbox", takes: [] })).toBe(
+      "devbox takes no work: a hand-off to its agents is refused."
+    );
+    expect(takesSavedLine("devbox", ["work-folder"])).toBe(
+      "devbox now takes playbook runs over pod data only"
+    );
+    expect(takesSavedLine("devbox", null)).toBe("devbox takes all work again");
   });
 });

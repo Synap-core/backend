@@ -13,18 +13,15 @@
  */
 
 import { addToast } from "@heroui/react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { PageHeader, PageShell } from "../components/page-header";
 import { HEALTH_CATALOGS } from "./_lib/copy";
-import {
-  actionErrorText,
-  parsePodHealth,
-  type HostAction,
-} from "./_lib/health-model";
+import { parsePodHealth } from "./_lib/health-model";
 import { HealthBody, type HealthBodyState } from "./_lib/health-view";
+import { useHostActions } from "./_lib/use-host-actions";
 
 export default function PodHealthPage() {
   const t = useT(HEALTH_CATALOGS);
@@ -39,19 +36,7 @@ export default function PodHealthPage() {
     if (q.isError) redirectToLoginIfUnauthorized(q.error);
   }, [q.isError, q.error]);
 
-  const [sending, setSending] = useState<HostAction | null>(null);
-  const request = trpc.podHealth.requestAction.useMutation({
-    onSettled: () => {
-      setSending(null);
-      void utils.podHealth.get.invalidate();
-    },
-    onError: (err) =>
-      addToast({
-        title: t("error.title"),
-        description: actionErrorText(t, err.message),
-        color: "danger",
-      }),
-  });
+  const hostActions = useHostActions();
   const save = trpc.podHealth.setThresholds.useMutation({
     onSuccess: () => {
       addToast({ title: t("thresholds.saved"), color: "success" });
@@ -76,11 +61,7 @@ export default function PodHealthPage() {
       <HealthBody
         state={state}
         handlers={{
-          sendingAction: sending,
-          onHostAction: (action, service) => {
-            setSending(action);
-            request.mutate({ action, ...(service ? { service } : {}) });
-          },
+          ...hostActions,
           savingThresholds: save.isPending,
           onSaveThresholds: (patch) => save.mutate(patch),
         }}

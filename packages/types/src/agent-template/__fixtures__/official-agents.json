@@ -1,0 +1,258 @@
+{
+  "source": "synap-app@a48ca52de packages/workspace-templates/agents/*.agent.yaml: the spec of each official agent template, as published",
+  "agents": {
+    "chatgpt": {
+      "harness": "chatgpt",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "claude-code": {
+      "harness": "claude-code",
+      "worker": true,
+      "tried": true,
+      "detect": {
+        "bins": [
+          "claude"
+        ],
+        "homePaths": [
+          ".claude.json",
+          ".claude"
+        ]
+      },
+      "wake": {
+        "program": "claude",
+        "args": [
+          "-p",
+          "{prompt}",
+          "--output-format",
+          "stream-json",
+          "--verbose"
+        ],
+        "params": {
+          "prompt": {
+            "type": "text",
+            "required": true
+          },
+          "model": {
+            "type": "model"
+          }
+        },
+        "env": {
+          "strip": [
+            "ANTHROPIC_API_KEY"
+          ]
+        }
+      },
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "claude-desktop": {
+      "harness": "claude-desktop",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "codex": {
+      "harness": "codex",
+      "worker": true,
+      "tried": false,
+      "detect": {
+        "bins": [
+          "codex"
+        ],
+        "homePaths": [
+          ".codex"
+        ]
+      },
+      "wake": {
+        "program": "codex",
+        "args": [
+          "exec",
+          "{prompt}"
+        ],
+        "params": {
+          "prompt": {
+            "type": "text",
+            "required": true
+          }
+        }
+      },
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "cursor": {
+      "harness": "cursor",
+      "worker": false,
+      "tried": false,
+      "detect": {
+        "homePaths": [
+          ".cursor"
+        ]
+      },
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "discord": {
+      "harness": "discord",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "generic": {
+      "harness": "generic",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "goose": {
+      "harness": "goose",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "grok": {
+      "harness": "grok",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "hermes": {
+      "harness": "hermes",
+      "worker": true,
+      "tried": true,
+      "wake": {
+        "program": "hermes",
+        "args": [
+          "chat",
+          "-q",
+          "{prompt}"
+        ],
+        "params": {
+          "prompt": {
+            "type": "text",
+            "required": true
+          }
+        }
+      },
+      "mcp": {
+        "config": "~/.hermes/config.yaml",
+        "format": "yaml",
+        "key": "mcp_servers",
+        "entry": "url-headers"
+      },
+      "toolProfile": "entry",
+      "toolGroups": [
+        "read"
+      ],
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "opencode": {
+      "harness": "opencode",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "openwebui": {
+      "harness": "openwebui",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "proton-agent": {
+      "harness": "proton",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "raycast": {
+      "harness": "raycast",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "vscode": {
+      "harness": "vscode",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "windsurf": {
+      "harness": "windsurf",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    },
+    "zed": {
+      "harness": "zed",
+      "worker": false,
+      "tried": false,
+      "practices": {
+        "skills": [
+          "synap"
+        ]
+      }
+    }
+  }
+}

@@ -26,6 +26,10 @@ export const ENTRY_REFLEX_PROSE = [
   "2. **Capture as you go.** A decision, learning, pain (`finding`), win (`proof-point`), fact or task: `capture` it when it happens.",
   "3. **Orient once.** `orient`: pending review, open sessions, goals, actions.",
   "4. **Work in a session.** `start_session` (+ goal `trackId`: `list_tracks`, else `start_track`) or resume (`get_session`; playbook `templateId`); 2-5 `criteria`; advance `currentStage` with `update_session`; person-only: `owner:'human'` slot + `blockedReason` + `ask` (confirm/choose with 1 `recommended`/form/act/provide), then `wait_for_answer`; post progress, questions and results in its room (`post_message` to `session.channelId`); your own chat may repeat them (`Q-<id8>`); chat answer: `relay_answer`, words verbatim; PR = outcome `pr-<repo>-<n>` (`ref.url`); close open asks, `complete_session`.",
+  // No room for "hand over `reviewSetUrl`" here (+26 bytes): the HTTP door
+  // fits grounding to the FULL reflexes' budget, and this text must leave
+  // that much room (instructions-entry.test.ts). The reply field and the
+  // writes skill (`writes`, below) teach it.
   "5. **`proposed` is success**: go on, never retry.",
   // The same words `synap_load_skill`'s description and `synap_orient`'s
   // `yourTools` use (`tool-guidance.ts`): a client that drops `instructions`

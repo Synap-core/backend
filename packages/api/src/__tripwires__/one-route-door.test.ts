@@ -34,8 +34,9 @@ import { join, relative } from "path";
  * it also answers "who can see this roster" for display (give-to-agent's line,
  * the agent-users router, the answer loop), which is not a pick. For (3): a
  * staffing door that writes the roster without `gateAgentHandOff` — the
- * person's own doors (tRPC `attachAgent`, relay) do that on purpose and are
- * not routed.
+ * person's own door (tRPC `attachAgent`, relay's and pod admin's) skips the
+ * governance gate on purpose, and asks the route through
+ * `sessionHandOffRefusal` instead.
  */
 
 const ROUTE = "services/agent-dispatch/route.ts";

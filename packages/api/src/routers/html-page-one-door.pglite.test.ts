@@ -9,6 +9,8 @@
  *   - MCP `synap_create_surface {body: "html"}` → `createSurface`;
  *   - Hub REST `POST /cell-instances/html` → Hub `documents.createDocument`
  *     (`placeAs`), the cell a placement;
+ *   - tRPC `documents.create` / `documents.upload` (a person, the app's
+ *     doors) → `createHtmlPage`, their `reads` passed through;
  *   - tRPC `cellInstances.createHtmlCell` (a person) → `createHtmlCellInstance`.
  *
  * Asserted on what is STORED (the documents row and the cell row), never on
@@ -123,6 +125,8 @@ import { entityHandlers } from "./mcp/handlers/entity.js";
 import { buildHandlers } from "./mcp/handlers/build.js";
 import type { McpToolContext } from "./mcp/handlers/shared.js";
 import { cellInstancesRouter } from "./cell-instances.js";
+import { documentsRouter as appDocumentsRouter } from "./documents.js";
+import { UNDECLARED_QUERY_WARNING } from "../services/document-patch/html-page-check.js";
 import { registerCellInstancesRoutes } from "./hub-protocol/rest/cell-instances.js";
 import type { HubHono, HubVariables } from "./hub-protocol/rest/_shared.js";
 import { resolveBoardReferences } from "../services/whiteboards/place-on-board.js";
@@ -230,6 +234,15 @@ async function hubPost(body: Record<string, unknown>) {
   };
 }
 
+/** The app's tRPC document doors, as the person (OWNER). */
+function appDocuments() {
+  return appDocumentsRouter.createCaller({
+    authenticated: true,
+    userId: OWNER,
+    workspaceId: WS,
+  } as never);
+}
+
 /** One entry point: make a page; the stored document id (and cell id). */
 type Made = { documentId: string; cellId?: string };
 const ENTRY_POINTS: Record<
@@ -277,6 +290,27 @@ const ENTRY_POINTS: Record<
       documentId: res.body.sourceDocumentId as string,
       cellId: res.body.id as string,
     };
+  },
+  "tRPC documents.create": async (content, reads) => {
+    const out = await appDocuments().create({
+      title: "Pipeline page",
+      content,
+      type: "html",
+      workspaceId: WS,
+      ...(reads !== undefined ? { reads } : {}),
+    });
+    return { documentId: out.document.id };
+  },
+  "tRPC documents.upload": async (content, reads) => {
+    const out = await appDocuments().upload({
+      title: "Pipeline page",
+      content,
+      type: "html",
+      mimeType: "text/html",
+      workspaceId: WS,
+      ...(reads !== undefined ? { reads } : {}),
+    });
+    return { documentId: out.documentId };
   },
   "tRPC cellInstances.createHtmlCell": async (content, reads) => {
     const row = await cellInstancesRouter
@@ -361,6 +395,160 @@ describe("every HTML entry point writes through the ONE page door", () => {
       expect(h.gates).toEqual([]);
     });
   }
+});
+
+/**
+ * Finding 24f75df1 (founder, 8 Dec 2026): a page that declares no reads is
+ * STORED as declaring none (`reads: []`, so the frame read door refuses every
+ * read it makes), never left undeclared (no `reads`, which the read door
+ * answers for every op as the viewer: the default older pages keep). Rules
+ * out "an entry point that forgets `reads` makes a page that reads
+ * everything". Negative control: the door's old spread
+ * (`...(checked.reads ? { reads } : {})`) turns every row here red.
+ */
+describe("a page that declares no reads is stored as one that reads nothing", () => {
+  for (const [name, make] of Object.entries(ENTRY_POINTS)) {
+    it(`${name}: stored with reads: [], never undeclared`, async () => {
+      const made = await make(PAGE.replace("Pipeline", `${name} no reads`));
+      const page = await pageOf(made.documentId);
+      expect(page.type).toBe("html");
+      expect(page.metadata).toHaveProperty("reads");
+      expect(page.metadata?.reads).toEqual([]);
+    });
+  }
+
+  it("an agent's page filed with no reads: its approval stores reads: []", async () => {
+    h.verdict = "proposed";
+    const res = await hubPost({
+      workspaceId: WS,
+      html: PAGE.replace("Pipeline", "Proposed, no reads"),
+      name: "Proposed, no reads",
+    });
+    expect(res.status).toBe(202);
+    const data = h.gates.at(-1)!.data as Record<string, unknown>;
+    h.verdict = "granted";
+    const proposalId = randomUUID();
+    const result = await proposalExecRegistry
+      .resolveExact("document/create")!
+      .execute({
+        proposal: {
+          id: proposalId,
+          workspaceId: WS,
+          targetId: data.id,
+          subjectUserId: OWNER,
+          data: { data },
+        },
+        payload: null,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {},
+        deps: {
+          emitProposalReviewed: vi.fn(),
+          reportProposalOutcome: vi.fn(),
+        },
+      } as never);
+    expect(result).toMatchObject({ success: true, primaryId: data.id });
+    expect((await pageOf(data.id as string)).metadata?.reads).toEqual([]);
+  });
+
+  it("a reads key smuggled in metadata is never what is stored", async () => {
+    const made = await createHtmlPage(db, eventRepository, {
+      ownerUserId: OWNER,
+      workspaceId: WS,
+      title: "Smuggled reads",
+      content: PAGE.replace("Pipeline", "Smuggled reads"),
+      metadata: { reads: [{ op: "entities.list" }] },
+      provenance: { createdByKind: "human" },
+    });
+    expect((await pageOf(made.id)).metadata?.reads).toEqual([]);
+  });
+});
+
+/**
+ * The app's tRPC doors take `reads` only for a page, as the Hub door does:
+ * rules out "a markdown document stored with a declaration nothing enforces".
+ */
+describe("tRPC documents.create / upload: reads only on an html page", () => {
+  it("a document that is not a page, with reads: refused, nothing written", async () => {
+    const docs = await count("documents");
+    await expect(
+      appDocuments().create({
+        title: "Notes",
+        content: "# Notes",
+        type: "markdown",
+        workspaceId: WS,
+        reads: READS,
+      })
+    ).rejects.toThrow(/only a `type: "html"` document takes it/);
+    await expect(
+      appDocuments().upload({
+        title: "Notes",
+        content: "# Notes",
+        type: "markdown",
+        workspaceId: WS,
+        reads: READS,
+      })
+    ).rejects.toThrow(/only a `type: "html"` document takes it/);
+    expect(await count("documents")).toBe(docs);
+  });
+});
+
+/**
+ * The surface door says on its receipt what the document door says
+ * (`readHtmlPage`): a page that calls `window.synap.query` and declares no
+ * reads, and a page that navigates its frame. Rules out "an html surface is
+ * stored silently while the same page through `synap_create_document` warns"
+ * (backend#1709 follow-up). The whiteboard place door's receipt:
+ * `whiteboards.place.test.ts`.
+ */
+describe("the surface door's receipt carries the page's warnings", () => {
+  const QUERYING = (marker: string) =>
+    `<!doctype html><html><body><h1>${marker}</h1><script>window.synap.query("entities.get", {}); window.open("https://example.com/");</script></body></html>`;
+  const surface = async (content: string, reads?: unknown) =>
+    mcpJson(
+      await buildHandlers.synap_create_surface!(
+        mcpCtx("synap_create_surface", {
+          anchor: { kind: "workspace", id: WS },
+          body: "html",
+          title: "Querying page",
+          spec: { content, ...(reads !== undefined ? { reads } : {}) },
+        })
+      )
+    );
+
+  it("created: the same warnings as synap_create_document's receipt", async () => {
+    const doc = mcpJson(
+      await entityHandlers.synap_create_document!(
+        mcpCtx("synap_create_document", {
+          title: "Querying page",
+          content: QUERYING("as a document"),
+          type: "html",
+        })
+      )
+    );
+    const made = await surface(QUERYING("as a surface"));
+    expect(made.status).toBe("created");
+    const warnings = made.warnings as string[];
+    expect(warnings).toContain(UNDECLARED_QUERY_WARNING);
+    expect(
+      warnings.some((w) => w.startsWith("This page opens a new window"))
+    ).toBe(true);
+    expect(warnings).toEqual(doc.warnings);
+  });
+
+  it("proposed: the receipt carries them too", async () => {
+    h.verdict = "proposed";
+    const filed = await surface(QUERYING("proposed surface"));
+    expect(filed.status).toBe("proposed");
+    expect(filed.warnings).toContain(UNDECLARED_QUERY_WARNING);
+  });
+
+  it("declared reads: no undeclared-query warning; a clean page: no warnings", async () => {
+    const declared = await surface(QUERYING("declared surface"), READS);
+    expect(declared.warnings).not.toContain(UNDECLARED_QUERY_WARNING);
+    const clean = await surface(PAGE.replace("Pipeline", "Clean surface"));
+    expect(clean).not.toHaveProperty("warnings");
+  });
 });
 
 describe("the cell routes still hand back a cell the place door accepts", () => {

@@ -59,6 +59,7 @@ import {
   MAX_FILE_SIZE,
   isAllowedMimeType,
   maxBufferedUploadBytes,
+  mimeTypeNotAllowedMessage,
   parseUploadEntityFields,
   readableFileEntity,
   signFileEntityUrl,
@@ -3056,7 +3057,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     // to arbitrary mime must NOT open a stored-XSS vector (SVG/HTML served back
     // with the uploaded Content-Type). image/audio/video + a docs allowlist only.
     if (!isAllowedMimeType(mimeType)) {
-      return c.json({ error: `MIME type not allowed: ${mimeType}` }, 415);
+      return c.json({ error: mimeTypeNotAllowedMessage(mimeType) }, 415);
     }
 
     // Bind acting identity to the authenticated principal (service key may pass

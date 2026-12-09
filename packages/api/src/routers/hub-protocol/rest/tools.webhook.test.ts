@@ -22,6 +22,13 @@ const TOOL = "0bbbbbbb-0000-4000-8000-000000000002";
 const URL = `https://pod.example.test/api/webhooks/postiz/${"t".repeat(43)}`;
 
 const provision = vi.fn();
+// The caller is a pod admin: applying a definition is decided on where it
+// lands (finding 15f4851e, `assertMayApplyCapabilityDefinition`), and a
+// definition with no space lands pod-wide.
+vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
 vi.mock(
   "../../../services/webhooks/provision-inbound-webhook.js",
   async (importOriginal) => {

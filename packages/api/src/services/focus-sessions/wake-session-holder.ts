@@ -22,7 +22,8 @@
  *
  * WHAT it is told: one note in the room, written by the pod. `reason` is the
  * pod's own line (what moved); `context` is what a person or an agent wrote
- * when it paused, passed FENCED as data (`fenceUntrustedData`), never as
+ * when it paused, and `evidence` what an outside system wrote (a failed CI
+ * run's log), each passed FENCED as data (`fenceUntrustedData`), never as
  * instructions.
  *
  * AT MOST ONCE per operation: the note is posted under `idempotencyKey` (its
@@ -85,6 +86,12 @@ export interface WakeSessionHolderInput {
    * why). Passed fenced, as data; omitted when there is none.
    */
   context?: string | null;
+  /**
+   * Text an outside system wrote that the holder needs to act (a failed CI
+   * run's job, step and log tail), with where it came from. Passed fenced, as
+   * data, after `context`; omitted when there is none.
+   */
+  evidence?: { text: string; source: string } | null;
   /** One operation: the same key never wakes twice. */
   idempotencyKey: string;
   /**
@@ -172,15 +179,23 @@ async function hasRosterAgent(agentIds: readonly string[]): Promise<boolean> {
   return Boolean(row);
 }
 
-/** The note the holder is woken with: the pod's reason, then the fenced context. */
+/** The note the holder is woken with: the pod's reason, then the fenced context and evidence. */
 export function holderWakeNote(
   reason: string,
-  context?: string | null
+  context?: string | null,
+  evidence?: { text: string; source: string } | null
 ): string {
   const said = context?.trim();
-  return said
-    ? `${reason.trim()}\n\n${fenceUntrustedData(said, "what was said when the work stopped")}`
-    : reason.trim();
+  const seen = evidence?.text.trim();
+  return [
+    reason.trim(),
+    said
+      ? fenceUntrustedData(said, "what was said when the work stopped")
+      : null,
+    seen && evidence ? fenceUntrustedData(seen, evidence.source) : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 export async function wakeSessionHolder(
@@ -257,7 +272,7 @@ export async function wakeSessionHolder(
     if (!input.deliverWhenHeld) return { status: "held", why: "rate_limited" };
     const held = await postChannelMessage({
       channelId,
-      content: holderWakeNote(input.reason, input.context),
+      content: holderWakeNote(input.reason, input.context, input.evidence),
       userId: session.userId,
       role: "system",
       idempotencyKey: input.idempotencyKey,
@@ -265,7 +280,7 @@ export async function wakeSessionHolder(
     return { status: "held", why: "rate_limited", messageId: held.messageId };
   }
 
-  const content = holderWakeNote(input.reason, input.context);
+  const content = holderWakeNote(input.reason, input.context, input.evidence);
   const posted = await postChannelMessage({
     channelId,
     content,

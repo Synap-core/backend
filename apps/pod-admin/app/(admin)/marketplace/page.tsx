@@ -24,6 +24,7 @@ import {
 } from "./updates/_lib/use-package-updates";
 import { waitingUpdates } from "./updates/_lib/updates-model";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./updates/_lib/copy";
 
 const UPDATES_CATALOGS = { en, fr };
@@ -40,37 +41,49 @@ export default function MarketplacePage() {
   });
   // The updates waiting are counted from the same read the tab, the Review
   // page and Home use: the number on the tab is the number of rows waiting.
-  const updates = usePackageUpdateList();
-  const { holds } = useUpdateHolds();
+  // Updates and Sources are a pod admin's views (pod admin reads): a member
+  // gets the Catalog only, where their install is a request (Lane M).
+  const isAdmin = useConsoleRole() === "admin";
+  const updates = usePackageUpdateList({ enabled: isAdmin });
+  const { holds } = useUpdateHolds({ enabled: isAdmin });
   const t = useT(UPDATES_CATALOGS);
+  const catalog = {
+    key: "catalog",
+    label: "Catalog",
+    content: <CatalogTab />,
+  };
 
   return (
     <PageShell>
       <PageHeader title={TITLE} description={DESCRIPTION} />
       {/* `UrlTabs` and the tabs' `?focus=` receivers read the URL. */}
       <Suspense fallback={<ResourceRowSkeleton count={4} />}>
-        <UrlTabs
-          param="tab"
-          ariaLabel="Marketplace sections"
-          tabs={[
-            { key: "catalog", label: "Catalog", content: <CatalogTab /> },
-            {
-              key: "updates",
-              label: tabLabel(
-                t("tab.updates"),
-                updates.data
-                  ? waitingUpdates(updates.data.updates, holds).length
-                  : undefined
-              ),
-              content: <UpdatesTab />,
-            },
-            {
-              key: "sources",
-              label: tabLabel("Sources", sources.data?.length),
-              content: <SourcesTab />,
-            },
-          ]}
-        />
+        {isAdmin ? (
+          <UrlTabs
+            param="tab"
+            ariaLabel="Marketplace sections"
+            tabs={[
+              catalog,
+              {
+                key: "updates",
+                label: tabLabel(
+                  t("tab.updates"),
+                  updates.data
+                    ? waitingUpdates(updates.data.updates, holds).length
+                    : undefined
+                ),
+                content: <UpdatesTab />,
+              },
+              {
+                key: "sources",
+                label: tabLabel("Sources", sources.data?.length),
+                content: <SourcesTab />,
+              },
+            ]}
+          />
+        ) : (
+          catalog.content
+        )}
       </Suspense>
     </PageShell>
   );

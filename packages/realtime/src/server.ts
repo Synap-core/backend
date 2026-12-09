@@ -13,12 +13,17 @@ import { createServer } from "http";
 import { CollaborationManager } from "./collaboration-manager.js";
 import { setupYjsServer, type YjsServerInstance } from "./yjs-server.js";
 import { setupBridge } from "./bridge.js";
-import { validateRealtimeApiKey } from "./api-key-auth.js";
-import { verifyHandshakeUser } from "./session-auth.js";
 import { startDeviceSocketSweep, trackDeviceSocket } from "./device-sockets.js";
-import { startTicketSocketSweep } from "./ticket-sockets.js";
-import { canPrincipalJoinRoom, type RealtimePrincipal } from "./room-authz.js";
-import { firstDeniedHandshakeRoom, handshakeRooms } from "./presence-rooms.js";
+import {
+  startTicketSocketSweep,
+  trackPresenceTicketSocket,
+} from "./ticket-sockets.js";
+import type { RealtimePrincipal } from "./room-authz.js";
+import { handshakeRooms } from "./presence-rooms.js";
+import {
+  admitPresenceHandshake,
+  mayJoinPresenceRoom,
+} from "./presence-auth.js";
 import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
@@ -101,6 +106,8 @@ yjsServerRef = yjsServer; // Make available to bridge for /yjs/state and /yjs/re
  *     `realtime:observe` scope. The key is bcrypt-validated against
  *     `api_keys` and the resolved row's `userId` is used as the socket's
  *     principal.
+ *   • `userId` + a presence ticket (0488) — pod admin's signed-in session:
+ *     its person's own `user:` room only (presence-auth.ts).
  *
  * Both paths converge on the same downstream behavior (room joins, presence
  * tracking). The only observable difference is the principal type, exposed
@@ -112,55 +119,20 @@ yjsServerRef = yjsServer; // Make available to bridge for /yjs/state and /yjs/re
  * its owner may join, narrowed by its bound workspace and grant.
  */
 presenceNamespace.use(async (socket, next) => {
-  // Extract auth from handshake — exactly one of (userId, apiKey) must be present.
-  const auth = socket.handshake.auth as Record<string, unknown>;
-  const apiKey = typeof auth.apiKey === "string" ? auth.apiKey : null;
-  const userId = typeof auth.userId === "string" ? auth.userId : null;
+  // The one admission (presence-auth.ts): exactly one of (userId, apiKey),
+  // a presence ticket only for its person's own room, and the handshake's
+  // workspace / view rooms through the room gate.
+  const admitted = await admitPresenceHandshake(
+    socket.handshake.auth as Record<string, unknown>
+  );
+  if (!admitted.ok) return next(new Error(admitted.error));
 
-  let principal: RealtimePrincipal & { keyName?: string; scopes?: string[] };
-  let deviceId: string | undefined;
-  if (apiKey) {
-    const validated = await validateRealtimeApiKey(apiKey);
-    if (!validated) {
-      console.error(
-        "[Presence] API-key handshake rejected (invalid / expired / wrong scope)"
-      );
-      return next(new Error("Realtime auth: invalid api key"));
-    }
-    principal = {
-      kind: "service" as const,
-      userId: validated.userId,
-      ownerUserId: validated.ownerUserId,
-      workspaceId: validated.workspaceId,
-      apiKeyId: validated.apiKeyId,
-      keyName: validated.keyName,
-      scopes: validated.scopes,
-    };
-  } else if (userId) {
-    const identity = await verifyHandshakeUser(auth);
-    if (!identity.ok) {
-      console.error(`[Presence] User handshake rejected: ${identity.error}`);
-      return next(new Error(identity.error));
-    }
-    principal = { kind: "user", userId: identity.userId };
-    deviceId = identity.deviceId;
-  } else {
-    console.error(
-      "[Presence] Missing userId or apiKey in handshake, disconnecting"
-    );
-    return next(new Error("Realtime auth: missing userId or apiKey"));
-  }
-
-  // The connection handler joins the handshake's workspace and view rooms
-  // unasked; for EVERY principal they pass the same gate as a `join-room`.
-  const denied = await firstDeniedHandshakeRoom(auth, principal);
-  if (denied) {
-    console.error(`[Presence] ${principal.userId} may not join ${denied}`);
-    return next(new Error("Realtime auth: room access denied"));
-  }
-
-  socket.data.principal = principal;
-  if (deviceId) trackDeviceSocket(socket, deviceId);
+  socket.data.principal = admitted.principal;
+  if (admitted.deviceId) trackDeviceSocket(socket, admitted.deviceId);
+  // A presence ticket's socket ends with the Kratos session it recorded, and
+  // at its max age (a sign-out is not seen: the client asks a fresh ticket).
+  if (admitted.sessionTicket)
+    trackPresenceTicketSocket(socket, admitted.sessionTicket);
   return next();
 });
 
@@ -338,8 +310,9 @@ presenceNamespace.on("connection", (socket) => {
   socket.on("join-room", async (roomId: string) => {
     if (typeof roomId !== "string" || roomId.length === 0) return;
     // Every principal must be authorized for the room — otherwise any socket
-    // could join channel:<id>/workspace:<id> and read its stream.
-    if (await canPrincipalJoinRoom(roomId, principal)) {
+    // could join channel:<id>/workspace:<id> and read its stream. A presence
+    // ticket's socket joins nothing beyond its own room.
+    if (await mayJoinPresenceRoom(roomId, principal)) {
       socket.join(roomId);
     } else {
       console.error(`[Presence] join-room denied: ${userId} → ${roomId}`);

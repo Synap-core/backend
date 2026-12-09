@@ -91,8 +91,16 @@ export function DecisionBar({
   stopTwins = null,
   setupBlock = null,
   toolEdits = null,
+  quietReceipt = false,
 }: {
   proposal: ProposalReviewData;
+  /**
+   * The host draws the decision itself where the bar was (an object's own
+   * page: "Approved by you · Undo"): a decision that simply applied shows no
+   * toast. Anything else the line cannot say (applied in part, applying in
+   * the background, a failure) still has its receipt.
+   */
+  quietReceipt?: boolean;
   /**
    * The text changes made on a tool run's card, not yet sent: Approve then
    * says "Approve with your changes" and sends them with the approval, in one
@@ -132,6 +140,7 @@ export function DecisionBar({
     onRejected: () => setStep("verbs"),
     expectedRevision: renderedRevision(p),
     revertable: p.revertable,
+    quietApplied: quietReceipt,
   });
   const busy = decision.busy || ruleRunning;
   const t = proposalPageT();

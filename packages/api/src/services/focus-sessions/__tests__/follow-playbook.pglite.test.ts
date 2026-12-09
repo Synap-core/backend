@@ -182,6 +182,7 @@ async function seedPlaybook(
     stages?: unknown[];
     criteria?: unknown[];
     expectedOutputs?: unknown[];
+    params?: unknown[];
   } = {}
 ): Promise<string> {
   const id = randomUUID();
@@ -189,7 +190,7 @@ async function seedPlaybook(
     `insert into playbooks
        (id, created_by, name, goal_template, executor, stages, criteria, expected_outputs, params, version, status, created_at, updated_at)
      values ($1, $2, 'Billing launch', 'Run the billing launch', 'is-agent',
-             $3::jsonb, $4::jsonb, $5::jsonb, '[]'::jsonb, 3, 'active', now(), now())`,
+             $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, 3, 'active', now(), now())`,
     [
       id,
       USER,
@@ -216,6 +217,7 @@ async function seedPlaybook(
       JSON.stringify(
         opts.expectedOutputs ?? [{ kind: "document", label: "Launch note" }]
       ),
+      JSON.stringify(opts.params ?? []),
     ]
   );
   return id;
@@ -765,6 +767,199 @@ describe("the PROPOSED path is not a silent no-op", () => {
     expect((await runsOf(playbookId)).map((r) => r.status)).toEqual([
       "running",
     ]);
+  });
+});
+
+// Decision a93a7086 Q4 (founder, 8 Dec 2026): E3 holds on the follow path,
+// and a param's owed slot retires when its value arrives (finding 08c8dd19).
+describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
+  const AUDIENCE = {
+    name: "audience",
+    label: "Audience",
+    type: "text",
+    required: true,
+  };
+  const slotTransitionsOf = async (id: string) =>
+    (
+      await q<{ n: number }>(
+        `select count(*)::int as n from lifecycle_transition_outbox where transition->>'subjectId' like $1`,
+        [`${id}/%`]
+      )
+    ).rows[0]!.n;
+  const paramSlotsOf = async (id: string) =>
+    (
+      (await readRow(id)).expected_outputs as Array<Record<string, unknown>>
+    ).filter((o) => o.kind === "playbook_param");
+
+  it("an AGENT's follow missing a required param is REFUSED: nothing attached, no card", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      followPlaybookId: playbookId,
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.follow).toBeUndefined();
+    expect(res.followRefusal).toBe(
+      '"Billing launch" needs "audience" (text). Nothing was changed: pass it in params with followPlaybookId and follow again.'
+    );
+    const row = await readRow(sessionId);
+    expect(row.playbook_id).toBeNull();
+    expect(await paramSlotsOf(sessionId)).toEqual([]);
+    expect(await runsOf(playbookId)).toEqual([]);
+  });
+
+  it("an AGENT's follow that passes the param attaches and owes nothing", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      followPlaybookId: playbookId,
+      params: { audience: "founders" },
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.followRefusal).toBeUndefined();
+    const row = await readRow(sessionId);
+    expect(row.playbook_id).toBe(playbookId);
+    expect(row.metadata.params).toEqual({ audience: "founders" });
+    expect(await paramSlotsOf(sessionId)).toEqual([]);
+  });
+
+  it("a value the session already carries is an answer: an agent's follow attaches, no card", async () => {
+    const sessionId = await seedSession({
+      outputs: [],
+      metadata: { params: { audience: "agencies" } },
+    });
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      followPlaybookId: playbookId,
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.followRefusal).toBeUndefined();
+    expect((await readRow(sessionId)).playbook_id).toBe(playbookId);
+    expect(await paramSlotsOf(sessionId)).toEqual([]);
+  });
+
+  it("a PERSON's follow missing it still owes it to the person (unchanged)", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: playbookId,
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.followRefusal).toBeUndefined();
+    expect((await readRow(sessionId)).playbook_id).toBe(playbookId);
+    const slots = await paramSlotsOf(sessionId);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      owner: "human",
+      paramName: "audience",
+      label: "Answer: Audience",
+    });
+    expect(slots[0]!.retiredAt).toBeUndefined();
+  });
+
+  it("finding 08c8dd19: the param given on a RE-FOLLOW retires the card still asking for it", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: playbookId,
+    });
+    expect(await paramSlotsOf(sessionId)).toHaveLength(1);
+    // A slot that only appeared owes no transition.
+    expect(await slotTransitionsOf(sessionId)).toBe(0);
+
+    const again = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      followPlaybookId: playbookId,
+      params: { audience: "founders" },
+    });
+    if (again.status !== "updated") throw new Error(again.status);
+    expect(again.followRefusal).toBeUndefined();
+    const row = await readRow(sessionId);
+    expect(row.metadata.params).toEqual({ audience: "founders" });
+    const slots = await paramSlotsOf(sessionId);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      paramName: "audience",
+      retiredReason: "param_supplied",
+    });
+    expect(typeof slots[0]!.retiredAt).toBe("string");
+    // The retirement is a slot move: it owes its transition (status first).
+    expect(await slotTransitionsOf(sessionId)).toBe(1);
+  });
+
+  it("an agent's PROPOSED follow missing it is refused at approval: nothing attached, no card", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    permSpy.mockImplementation(async (args) =>
+      args.subjectType === "focus_session" && args.action === "update"
+        ? { proposalId: randomUUID(), proposalType: "update" }
+        : {}
+    );
+    // The agent asks to follow AND rename: the rename is what files the
+    // proposal; the follow rides it (E3 cannot refuse before the membrane
+    // here, so it must refuse at approval).
+    const proposed = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      title: "Billing, renamed",
+      followPlaybookId: playbookId,
+    });
+    expect(proposed.status).toBe("proposed");
+    const gate = permSpy.mock.calls.find(
+      ([a]) => a.subjectType === "focus_session" && a.action === "update"
+    )![0].data as Record<string, unknown>;
+    expect(gate).toMatchObject({ followPlaybookId: playbookId });
+    permSpy.mockImplementation(async () => ({}));
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
+       values ($1, 'pending', 'update', 'focus_session', $2, $3::jsonb, now(), now())`,
+      [proposalId, sessionId, JSON.stringify({ data: gate })]
+    );
+    const executor = proposalExecRegistry.resolveExact("focus_session/update")!;
+    await executor.execute({
+      proposal: {
+        id: proposalId,
+        targetId: sessionId,
+        workspaceId: null,
+        projectId: null,
+        subjectUserId: USER,
+        agentUserId: AGENT,
+        data: { data: gate },
+        targetType: "focus_session",
+        proposalType: "update",
+      },
+      payload: null,
+      userId: USER,
+      input: { proposalId },
+      deps: {
+        reportProposalOutcome: () => undefined,
+        emitProposalReviewed: () => undefined,
+        emitSideEffects: () => undefined,
+        notify: async () => undefined,
+      },
+    } as never);
+    const row = await readRow(sessionId);
+    // The rest of the approved patch landed; the follow did not.
+    expect(row.title).toBe("Billing, renamed");
+    expect(row.playbook_id).toBeNull();
+    expect(await paramSlotsOf(sessionId)).toEqual([]);
   });
 });
 

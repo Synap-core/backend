@@ -77,11 +77,19 @@ const NEVER_PERSIST_PATH_WORDS = [
  * `notModified` within it). A copy restored from disk was never asked again,
  * so after the pod updated its bundle every frame ran the previous code until
  * a new console build or 24 h (3 Dec 2026: the document editor kept a seed
- * loop the pod had already fixed). Every query this console reads with
- * `staleTime: Infinity` belongs here; `query-persist.test.ts` derives them
- * from the source. Compared whole and case-insensitive.
+ * loop the pod had already fixed). `renderers.hostModuleManifest` (decision
+ * a2e3315c: each module's sha, its source then read at an immutable URL) is
+ * kept off for the same reason: a manifest of a set the pod has since
+ * replaced would point every frame at modules the pod answers 404 for. The
+ * modules themselves need no copy here: the browser's HTTP cache keeps them.
+ * Every query this console reads with `staleTime: Infinity` belongs here;
+ * `query-persist.test.ts` derives them from the source. Compared whole and
+ * case-insensitive.
  */
-const NEVER_PERSIST_PATHS = ["renderers.hostModules"] as const;
+const NEVER_PERSIST_PATHS = [
+  "renderers.hostModules",
+  "renderers.hostModuleManifest",
+] as const;
 
 /**
  * The tRPC path of a query key (`[["apiKeys", "list"], { input, type }]` →

@@ -169,6 +169,57 @@ SynapWidget.onInit(async (config, context) => {
 
 All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, properties, createdAt, … }`.
 
+#### Every read op
+
+<!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
+
+Frame contract 19. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+
+- `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
+- `entities.get`: `id`
+- `views.list`: `type`, `profileSlug`, `limit`, `offset`
+- `profiles.list`: `creatableOnly`
+- `lifecycle.board`: `profileSlug`, `trackId`, `windowDays`, `firstN`, `column`, `cursor`, `limit`, `workedBy`
+- `flow.of`: `profileSlug`, `profileSlugs`, `trackId`, `windowDays`, `firstN`, `properties`
+- `lifecycle.throughput`: `profileSlug`, `trackId`, `bucket`, `count`
+- `attention.needsYou`: `profileSlug`, `profileSlugs`, `trackId`, `limit`
+- `attention.count`: `profileSlug`, `trackId`
+- `sessions.list`: `profileSlug`, `entityId`, `status`, `kind`, `limit`
+- `lifecycle.home`: no params
+- `lifecycle.moving`: `limit`
+- `documents.get`: `documentId`, `format`
+- `lens.page`: `since`
+- `sessions.get`: `id`
+- `playbook.process`: `playbookId`, `playbookIds`
+- `playbook.scorecard`: `playbookId`
+- `project.pillars`: `id`
+- `views.get`: `id`
+- `views.execute`: `id`, `limit`, `offset`
+- `profiles.get`: `identifier`, `fill`
+- `propertyDefs.list`: `profileId`
+- `lifecycle.get`: `profileSlug`
+- `graph.of`: `id`, `direction`, `type`, `limit`, `offset`
+- `automations.list`: `status`, `limit`, `offset`
+- `automations.runs`: `automationId`, `limit`
+- `playbooks.list`: `status`, `limit`, `cursor`
+- `surfaces.of`: `kind`, `id`
+- `connections.list`: no params
+- `capabilities.list`: `limit`
+- `playbooks.get`: `id`
+- `automations.get`: `id`
+- `automations.run`: `id`
+- `capabilities.get`: `id`
+- `space.health`: no params
+- `pod.forecasts`: no params
+- `kinds.map`: no params
+- `data.map`: `kind`, `limit`, `offset`
+- `engine.map`: no params
+- `data.kinds`: no params
+
+<!-- generated:frame-read-ops:end -->
+
+The relations of a thing are a read too, never a copy baked into the page: `graph.of` answers an entity's relations (`id` required; `direction` `source`, `target` or `both`, the default; `type` one relation type; `limit` at most 100).
+
 #### Intent reads (a kind's pipeline, goal, needs-you, sessions)
 
 The same reads a kind's own page makes, so a frame can be that kind's dashboard. The host stamps the lens (the active space and project); a `workspaceId` / `projectId` you pass is ignored. `trackId` narrows to one goal.
@@ -323,6 +374,98 @@ The host hands every frame these modules from its own bundle, with no network:
 
 A charting, map or 3D library is not provided. Draw with plain SVG or canvas in the cell's own source, or bundle the library at build time with `synap cell build --bundle-deps`. Never name `recharts`, `d3` or any other package in `deps`.
 
+### The tokens a frame receives
+
+The host hands every frame its own `--synap-*` values in the reader's theme (and the project's brand over them). Draw with these names; each one exists in every theme:
+
+| Role                                   | Token                                                                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Page surface (the host paints it)      | `--synap-background`                                                                                                           |
+| A card or inset on the page            | `--synap-background-surface`                                                                                                   |
+| A hover wash                           | `--synap-background-hover`                                                                                                     |
+| Text                                   | `--synap-color`                                                                                                                |
+| Secondary text, labels, axes           | `--synap-muted`                                                                                                                |
+| Hairlines, borders                     | `--synap-border-color`                                                                                                         |
+| The one accent (selection, a key mark) | `--synap-primary`                                                                                                              |
+| A filled button and its text           | `--synap-primary-button`, `--synap-primary-button-text`                                                                        |
+| Meaning                                | `--synap-success`, `--synap-warning`, `--synap-error`                                                                          |
+| Fonts                                  | `--synap-font-body`, `--synap-font-heading`, `--synap-font-mono`                                                               |
+| Radii                                  | `--synap-radius-card` (8px), `--synap-radius-control` (6px), `--synap-radius-chip` (4px)                                       |
+| Space (4px steps)                      | `--synap-space-050` (4), `--synap-space-100` (8), `--synap-space-150` (12), `--synap-space-200` (16), `--synap-space-300` (24) |
+| Type sizes                             | `--synap-text-xs`, `--synap-text-sm`, `--synap-text-base`, `--synap-text-lg`, `--synap-text-2xl`                               |
+
+The full list is the design-token layer itself (`FRAME_TOKEN_NAMES`, `@synap-core/types/cell-bridge`).
+
+### Building blocks
+
+Copy these into a page's `<style>` and markup. They use only the tokens above and look right on both themes. Plain surface, no background pattern.
+
+```html
+<style>
+  /* Card frame: one inset on the page surface */
+  .card {
+    background: var(--synap-background-surface);
+    border: 1px solid var(--synap-border-color);
+    border-radius: var(--synap-radius-card);
+    padding: var(--synap-space-200);
+  }
+  /* Section header: a title and one quiet line under it */
+  .section-head h2 {
+    font-family: var(--synap-font-heading);
+    font-size: var(--synap-text-lg);
+    margin: 0;
+  }
+  .section-head p {
+    color: var(--synap-muted);
+    font-size: var(--synap-text-sm);
+    margin: var(--synap-space-050) 0 var(--synap-space-150);
+  }
+  /* Stat tile: a label, a value, a change */
+  .stat .label {
+    color: var(--synap-muted);
+    font-size: var(--synap-text-xs);
+  }
+  .stat .value {
+    font-size: var(--synap-text-2xl);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat .delta.up {
+    color: var(--synap-success);
+  }
+  .stat .delta.down {
+    color: var(--synap-error);
+  }
+  /* The three states every read has */
+  .state {
+    color: var(--synap-muted);
+    font-size: var(--synap-text-sm);
+    padding: var(--synap-space-200);
+    text-align: center;
+  }
+  .state.failed {
+    color: var(--synap-error);
+  }
+</style>
+
+<section class="card">
+  <header class="section-head">
+    <h2>Pipeline</h2>
+    <p>Open deals this quarter</p>
+  </header>
+  <div class="stat">
+    <div class="label">Won</div>
+    <div class="value">12</div>
+    <div class="delta up">+3 this week</div>
+  </div>
+</section>
+
+<p class="state" aria-busy="true">Loading deals…</p>
+<p class="state">No open deals yet.</p>
+<p class="state failed" role="alert">Could not load deals: the read failed.</p>
+```
+
+Loading, empty and failed are three different states: show the failed one when a read throws, never the empty one.
+
 ### Minimal Cell Template
 
 ```html
@@ -336,9 +479,10 @@ A charting, map or 3D library is not provided. Draw with plain SVG or canvas in 
         margin: 0;
       }
       body {
-        font-family: -apple-system, sans-serif;
-        padding: 16px;
+        font-family: var(--synap-font-body, system-ui, sans-serif);
+        color: var(--synap-color);
         background: transparent;
+        padding: 16px;
       }
     </style>
     <!-- a page gets no host modules: inline script only, no import, no importmap -->
@@ -373,7 +517,8 @@ A charting, map or 3D library is not provided. Draw with plain SVG or canvas in 
 - **Call `SynapWidget.resize()`** after rendering to prevent clipping.
 - **Show a failed read as a failure** — `query()` and `mutate()` can fail: catch the error and render it. Never turn a failure into an empty list (`.catch(() => [])`): "0 deals" would be a lie.
 - **Check `result.status` on mutations** — `"proposed"` is governance, not an error; surface `reviewUrl`.
-- **Transparent background** — `background: transparent` on `body` inherits the host surface color.
+- **The host owns the frame, you own the content: never hard-code a background.** Leave `html` alone and keep `body` `background: transparent`; write `color: var(--synap-color)` on `body`. When your source draws with the tokens, the host paints the reader's surface, text colour and body font behind it (at zero specificity, so any rule you write still wins), in the light and the dark theme alike. A page that paints its own `body` is drawn as it asked, in one theme only.
+- **Use only token names the host declares.** A name no host declares has no value in any theme, and the define reply and `synap_inspect_surface` warn about it with the nearest real one. Never `--synap-bg`, `--synap-fg`, `--synap-foreground`, `--synap-text`, `--synap-surface-2`, `--synap-card`, `--synap-font-sans` or `--synap-primary-foreground`.
 - **No external fetch, no CDN** — the sandbox has no network for code or data; all data must go through `SynapWidget`.
 - **Import only what the host provides** — React and `@synap/kit`, in an ES-module cell (a page imports nothing). Bundle anything else into the source; never declare it in `deps`, never load it from a CDN.
 

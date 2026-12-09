@@ -61,6 +61,15 @@ const M0480 = readFileSync(
   "utf8"
 );
 
+// Draft versions (0482) add two columns every version insert names.
+const M0482 = readFileSync(
+  resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../database/migrations/0482_widget_definition_version_drafts.sql"
+  ),
+  "utf8"
+);
+
 const WS = "11111111-1111-4111-8111-111111111111";
 const MODULE = "export default function Cell() { return null; }";
 const MODULE_V2 = "export default function Cell() { return 'v2'; }";
@@ -119,6 +128,7 @@ beforeAll(async () => {
     `CREATE UNIQUE INDEX widget_def_type_key_workspace_uniq ON widget_definitions (type_key, workspace_id);`
   );
   await h.client!.exec(M0480);
+  await h.client!.exec(M0482);
 }, 60_000);
 
 beforeEach(async () => {

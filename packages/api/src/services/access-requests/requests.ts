@@ -16,7 +16,14 @@
  *    preview says it first (decision 4, accepted default 3). Without it the
  *    facade refuses (PRECONDITION_FAILED) and nothing is written;
  *  - nothing saved unseen: every read carries the preview (what Allow
- *    changes, in the editor's change keys, and whether the limit rises).
+ *    changes, in the editor's change keys, and whether the limit rises);
+ *  - one approval widens EVERY gate it crosses (founder, 7 Dec 2026: "an
+ *    approval never changes nothing", ticket 3b7d2b): the key's grant, then
+ *    its agent's limit (`users.agent_metadata.capabilities`, the governance
+ *    gate's rung 1) and, with `raiseComputer`, the limit of the computer the
+ *    agent runs on (the gate judges it too), each through the limits writer
+ *    the agent editor uses (`widenAgentLimit`). `missing` counts every gate,
+ *    so a request is "already allowed" only when nothing refuses it.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -36,7 +43,7 @@ import {
   grantsWithPermissions,
   levelMapOf,
   levelsAbove,
-  missingPermissions,
+  requestedAreaLevels,
   requestLines,
   type AccessAreaId,
   type AccessChangeLine,
@@ -49,6 +56,7 @@ import {
   changeHolderAccess,
   liveGrantsOf,
   toGrantInput,
+  widenAgentLimit,
   type AccessChangeResult,
   type AreaLevelInput,
 } from "../access-change.js";
@@ -57,7 +65,12 @@ import {
   type AccessHolderRef,
   type AccessReading,
 } from "../access-reading.js";
-import { keyHeldPermissions } from "./refusals.js";
+import {
+  accessGapOf,
+  keyAccessGap,
+  loadKeyGates,
+  type KeyAccessGap,
+} from "./refusals.js";
 
 /** How many requests one list reads. */
 export const ACCESS_REQUESTS_LIST_MAX = 50;
@@ -104,7 +117,10 @@ export interface AccessRequestView {
   readonly holder: AccessRequestHolder;
   /** What it asks, each with its area and level. */
   readonly lines: readonly RequestLine[];
-  /** What the key still lacks of it now (empty = already allowed). */
+  /**
+   * What is still refused of it now, every gate together: the key's grant,
+   * its agent's limit, its computer's limit (empty = already allowed).
+   */
   readonly missing: readonly string[];
   /** Its evidence: the refusals of these permissions on this key. */
   readonly refusals: {
@@ -157,20 +173,27 @@ async function widenedGrants(keyId: string, missing: readonly string[]) {
   );
 }
 
-/** What Allow would change, for this reading of the key. */
+/**
+ * What Allow would change, for this reading of the key. The computer's limit
+ * rises where the key's areas pass its keys (the ceiling) AND where the
+ * request names a write the computer's own limit refuses (`gap.hostLimit`).
+ */
 async function previewOf(
   keyId: string,
-  missing: readonly string[],
+  gap: KeyAccessGap,
   reading: AccessReading
 ): Promise<AccessRequestPreview | null> {
-  if (missing.length === 0) return null;
-  const next = await widenedGrants(keyId, missing);
+  if (gap.all.length === 0) return null;
+  const next = await widenedGrants(keyId, gap.key);
   if (!next) return null;
   const before = levelMapOf(reading.areas);
   const own = areaLevelsOfPermissions(next.flatMap((g) => g.permissions));
   const after = { ...before, ...levelsAbove(own, before) };
   const raise = reading.ceiling
-    ? ceilingRaiseFor(own, reading.ceiling.levels)
+    ? {
+        ...requestedAreaLevels(gap.hostLimit?.missing ?? []),
+        ...ceilingRaiseFor(own, reading.ceiling.levels),
+      }
     : {};
   const ceilingRaise =
     reading.ceiling && Object.keys(raise).length > 0
@@ -225,9 +248,7 @@ async function viewOf(
   if (!key)
     throw new TRPCError({ code: "NOT_FOUND", message: "Request not found" });
   const ended = keyEnded(key, now);
-  const held = ended ? null : await keyHeldPermissions(key.id);
-  const missing =
-    held === null ? [] : missingPermissions(row.permissions, held);
+  const gap = ended ? null : await keyAccessGap(key.id, row.permissions);
   const open = row.status === "open";
   return {
     id: row.id,
@@ -237,13 +258,12 @@ async function viewOf(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     decidedAt: iso(row.decidedAt),
-    key: { id: key.id, name: key.keyName, ended: ended || held === null },
+    key: { id: key.id, name: key.keyName, ended: ended || gap === null },
     holder: await holderOf(key.userId),
     lines: requestLines(row.permissions),
-    missing,
+    missing: gap?.all ?? [],
     refusals: await refusalsOf(row),
-    preview:
-      open && !ended ? await previewOf(key.id, missing, loaded.reading) : null,
+    preview: open && gap ? await previewOf(key.id, gap, loaded.reading) : null,
   };
 }
 
@@ -340,16 +360,53 @@ function assertOpen(row: AccessRequestRow): void {
 }
 
 export interface AllowAccessRequestResult {
-  /** applied: the key widened; already: it held it all; proposed: nothing changed yet. */
+  /** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
   readonly status: "applied" | "already" | "proposed";
   readonly change: AccessChangeResult | null;
   readonly request: AccessRequestView;
 }
 
 /**
- * Allow: widen the request's key in place. `levels` = "Allow less…" (the
- * area levels the person chose in the editor); none = exactly what is still
- * missing. `raiseComputer` = the person saw that the computer's limit rises.
+ * Widen the limits the request still crosses, for what the key now holds of
+ * it (an "Allow less…" key holds less than was asked): the agent's own limit,
+ * then its computer's when the person raised it. null = every limit allows it;
+ * a proposal id = the limits change waits for a review (nothing changed).
+ */
+async function widenRequestLimits(
+  row: AccessRequestRow,
+  actorId: string,
+  raiseComputer: boolean | undefined
+): Promise<{ proposalId: string | null } | null> {
+  const gap = await keyAccessGap(row.apiKeyId, row.permissions);
+  if (!gap) return null;
+  const heldNow = (missing: readonly string[]) =>
+    missing.filter((p) => !gap.key.includes(p));
+  const steps = [gap.limit, raiseComputer ? gap.hostLimit : null].filter(
+    (l): l is NonNullable<typeof l> => !!l
+  );
+  for (const step of steps) {
+    const add = heldNow(step.missing);
+    if (add.length === 0) continue;
+    const widened = await widenAgentLimit({
+      agentUserId: step.userId,
+      permissions: add,
+      actorId,
+      // A computer's keys bound the agents it hosts: widening its limit
+      // never re-grants them (a widening narrows nothing).
+      regrantKeys: step === gap.limit,
+    });
+    if (widened.status === "proposed")
+      return { proposalId: widened.proposalId };
+  }
+  return null;
+}
+
+/**
+ * Allow: widen the request's key in place, then every limit it crosses.
+ * `levels` = "Allow less…" (the area levels the person chose in the editor);
+ * none = exactly what is still missing. `raiseComputer` = the person saw
+ * that the computer's limit rises (its keys, and its own limit when the
+ * request names a write the computer refuses).
  */
 export async function allowAccessRequest(args: {
   id: string;
@@ -370,29 +427,44 @@ export async function allowAccessRequest(args: {
       code: "PRECONDITION_FAILED",
       message: "Its key ended: this can't be allowed.",
     });
-  let change: AccessChangeResult;
-  if (args.levels && Object.keys(args.levels).length > 0) {
+  const gap = await keyAccessGap(row.apiKeyId, row.permissions);
+  if (!gap)
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Its key ended: this can't be allowed.",
+    });
+  const levelsChange = !!args.levels && Object.keys(args.levels).length > 0;
+  if (!levelsChange && gap.all.length === 0) {
+    await decide(row.id, "allowed", args.actorId, now);
+    return {
+      status: "already",
+      change: null,
+      request: await viewOf(await requestRow(row.id), args.actorId, now),
+    };
+  }
+  // The computer's own limit refuses part of it: the same consent as its
+  // keys' limit (`raiseComputer`), asked BEFORE anything is written.
+  if ((gap.hostLimit?.missing.length ?? 0) > 0 && !args.raiseComputer)
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "This goes beyond its computer's limit. Raise the computer's limit in the same save (raiseComputer), or ask for less.",
+    });
+  let change: AccessChangeResult | null = null;
+  if (levelsChange) {
     change = await changeHolderAccess({
       ref: { kind: "key", id: row.apiKeyId },
       change: {
         kind: "areas",
-        levels: args.levels,
+        levels: args.levels!,
         raiseComputer: args.raiseComputer,
       },
       actorId: args.actorId,
       now,
       locale: args.locale,
     });
-  } else {
-    if (before.missing.length === 0) {
-      await decide(row.id, "allowed", args.actorId, now);
-      return {
-        status: "already",
-        change: null,
-        request: await viewOf(await requestRow(row.id), args.actorId, now),
-      };
-    }
-    const grants = await widenedGrants(row.apiKeyId, before.missing);
+  } else if (gap.key.length > 0) {
+    const grants = await widenedGrants(row.apiKeyId, gap.key);
     if (!grants)
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -410,10 +482,26 @@ export async function allowAccessRequest(args: {
       locale: args.locale,
     });
   }
-  if (change.status === "applied")
-    await decide(row.id, "allowed", args.actorId, now);
+  if (change?.status === "proposed")
+    return {
+      status: "proposed",
+      change,
+      request: await viewOf(await requestRow(row.id), args.actorId, now),
+    };
+  const limits = await widenRequestLimits(
+    row,
+    args.actorId,
+    args.raiseComputer
+  );
+  if (limits)
+    return {
+      status: "proposed",
+      change,
+      request: await viewOf(await requestRow(row.id), args.actorId, now),
+    };
+  await decide(row.id, "allowed", args.actorId, now);
   return {
-    status: change.status,
+    status: "applied",
     change,
     request: await viewOf(await requestRow(row.id), args.actorId, now),
   };
@@ -491,14 +579,19 @@ export async function refusedLately(args: {
         )
       ),
   ]);
-  const held = new Map<string, string[] | null>();
-  for (const id of new Set(rows.map((r) => r.apiKeyId)))
-    held.set(id, await keyHeldPermissions(id));
+  // Every gate, read ONCE per key (never per row): a refusal the key's agent
+  // limit still makes stays listed.
+  const keyIds = [...new Set(rows.map((r) => r.apiKeyId))];
+  const gatesByKey = new Map(
+    await Promise.all(
+      keyIds.map(async (id) => [id, await loadKeyGates(id)] as const)
+    )
+  );
   const out: RefusedLatelyRow[] = [];
   for (const r of rows) {
-    const h = held.get(r.apiKeyId);
-    if (h === null || h === undefined) continue;
-    const missing = missingPermissions(r.permissions, h);
+    const gates = gatesByKey.get(r.apiKeyId);
+    if (!gates) continue;
+    const missing = accessGapOf(gates, r.permissions).all;
     if (missing.length === 0) continue;
     const key = live.find((k) => k.id === r.apiKeyId)!;
     out.push({

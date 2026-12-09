@@ -12,7 +12,9 @@
  *     pod);
  *   - a signed-in session's ticket (pod admin, 0470), by its Kratos session
  *     (`liveSessionTickets`: the session has not expired and its person still
- *     holds access to the pod). Tracked as `session:<id>`.
+ *     holds access to the pod). Tracked as `session:<id>`. A presence
+ *     ticket's `/presence` socket (0488, pod admin's needs-you stream) is
+ *     tracked the same way.
  * The device sweep (`device-sockets.ts`) is the same shape for device tokens.
  *
  * A failed read disconnects nothing: an unanswered question is not "ended".
@@ -68,6 +70,31 @@ export function trackSessionTicketSocket(
   const id = `${SESSION_PREFIX}${holder.sessionId}`;
   sessionHolders.set(id, holder);
   track(socket, id);
+}
+
+/**
+ * How long a presence ticket's socket (0488) may stay open. The sweep sees a
+ * session's expiry and its person's pod access, never a sign-out (the
+ * realtime server holds no Kratos admin access): bounding the socket's age
+ * makes the client ask a fresh ticket, which a signed-out session cannot get.
+ * A tab signed out elsewhere stops hearing its needs-you stream within this.
+ */
+export const PRESENCE_TICKET_SOCKET_MAX_AGE_MS = 10 * 60_000;
+
+/**
+ * Track a socket admitted on a PRESENCE ticket (0488): held to its session
+ * like a session room ticket's, and closed by the server once it is
+ * `maxAgeMs` old (the client reconnects with a fresh ticket).
+ */
+export function trackPresenceTicketSocket(
+  socket: DeviceSocket,
+  holder: SessionTicketHolder,
+  maxAgeMs: number = PRESENCE_TICKET_SOCKET_MAX_AGE_MS
+) {
+  trackSessionTicketSocket(socket, holder);
+  const timer = setTimeout(() => socket.disconnect(true), maxAgeMs);
+  timer.unref?.();
+  socket.once("disconnect", () => clearTimeout(timer));
 }
 
 /** The tracked holders with an open ticket socket (`session:<id>` for a session). */

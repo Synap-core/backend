@@ -307,6 +307,52 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     ]);
   });
 
+  it("a bundle carries six layers and refuses a seventh (contract 16)", () => {
+    expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(6);
+    const withLayers = (total: number) => {
+      const d = layered();
+      for (const l of "abcdefghijklmnop".slice(0, total - 1)) {
+        d.hostModules[`kit:${l}`] = mod(`export const ${l.toUpperCase()} = 1;`);
+        d.kitLayerExports![l] = [l.toUpperCase()];
+      }
+      return d;
+    };
+    expect(paths(withLayers(6))).toEqual([]);
+    expect(paths(withLayers(7))).toEqual(["hostModules"]);
+  });
+
+  it.each(["playbook", "automation", "run"] as const)(
+    "defaults.%s names an entity-detail cell, and nothing else",
+    (slot) => {
+      const withDetail = () => {
+        const d = layered();
+        d.cells.push({
+          key: "engine-page",
+          name: "Engine page",
+          code: 'import { Card } from "@synap/kit";\nexport default function P() { return null; }',
+          sha256: SHA,
+          contentKind: "entity-detail",
+          kitImports: ["Card"],
+        });
+        return d;
+      };
+      const ok = withDetail();
+      ok.defaults[slot] = "engine-page";
+      expect(paths(ok)).toEqual([]);
+      const wrongKind = withDetail();
+      wrongKind.defaults[slot] = "board";
+      expect(validateRendererBundleDefinition(wrongKind)).toEqual([
+        {
+          path: `defaults.${slot}`,
+          message: `"board" does not draw the ${slot} page (a cell whose contentKind is "entity-detail").`,
+        },
+      ]);
+      const missing = withDetail();
+      missing.defaults[slot] = "nope";
+      expect(paths(missing)).toEqual([`defaults.${slot}`]);
+    }
+  );
+
   it("kitLayerExports names exactly the layers present", () => {
     const missing = layered();
     delete missing.kitLayerExports;

@@ -197,6 +197,11 @@ export async function findPendingTextMatches(
     /** Pre-tokenized terms (re-tokenized/filtered defensively). */
     queryTerms?: string[];
     limit?: number;
+    /**
+     * The asker's space lens (`ask`): only proposals filed in that space. A
+     * space-scoped answer must not count or show pending work from elsewhere.
+     */
+    workspaceId?: string;
   }
 ): Promise<PendingTextMatch[]> {
   const raw =
@@ -247,7 +252,7 @@ export async function findPendingTextMatches(
           ownAgentUserFilter(proposals.createdBy, params.userId)
         ),
         // STRICT pending — an approved op's entity is already in the graph.
-        eq(proposals.status, ProposalStatus.PENDING)
+        eq(proposals.status, ProposalStatus.PENDING),
         // NO TYPE FLOOR on the RECALL lane — deliberately unlike the dedup lane
         // (now the duplicate door's pending leg), which keeps a type floor because it must
         // compare create-ops to avoid filing a duplicate.
@@ -265,6 +270,10 @@ export async function findPendingTextMatches(
         // summary" — and every proposal carries a summary. Widening admits
         // more CANDIDATES, never more matches: a row still needs the term floor
         // against the query's terms, and the block is capped.
+        // The asker's space lens, when it has one.
+        params.workspaceId
+          ? eq(proposals.workspaceId, params.workspaceId)
+          : undefined
       )
     )
     // Newest first: a fixed scan window over the owner-floored pending queue,

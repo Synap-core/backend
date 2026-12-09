@@ -24,6 +24,18 @@ const calls = vi.hoisted(() => ({
 vi.mock("../../../services/surfaces/create.js", () => ({
   createSurface: calls.createSurface,
 }));
+// A home's cell lives in a space: the scope's own, or the project's (read
+// from the projects table, stubbed here: the DB read is the PGlite suites').
+vi.mock("../../../services/surfaces/scope-home.js", () => ({
+  scopeHomeSpace: async (
+    anchor: { kind: string; id: string },
+    given: string | null | undefined
+  ) =>
+    given ??
+    (anchor.kind === "workspace"
+      ? anchor.id
+      : "33333333-3333-4333-8333-333333333333"),
+}));
 
 vi.mock(
   "../../../services/capabilities/bind-capability-renderer.js",
@@ -34,6 +46,21 @@ vi.mock(
 );
 vi.mock("../../../services/renderers/renderer-target-checks.js", () => ({
   assertRendererTargetVisible: calls.assertRendererTargetVisible,
+  // The prober's answer for a home is stubbed: the one under test here is
+  // which subject kind the door passes (the real resolution is pinned by
+  // `renderer-targets-have-a-resolver.tripwire.test.ts` on PGlite).
+  bindingSubjectKindOf: async (target: {
+    kind: string;
+    slug?: string;
+    id?: string;
+  }) =>
+    target.kind === "profile"
+      ? target.slug
+      : target.kind === "home"
+        ? target.id === "44444444-4444-4444-8444-444444444444" // PROJECT_ID
+          ? "project"
+          : "workspace"
+        : target.kind,
   assertCellBindable: calls.assertCellBindable,
   cellRendererRefFor: async (cellKey: string) => ({
     kind: "cell",
@@ -48,6 +75,8 @@ import type { McpToolContext } from "./shared.js";
 
 const CAP = "11111111-1111-4111-8111-111111111111";
 const PLAYBOOK = "22222222-2222-4222-8222-222222222222";
+const SPACE = "33333333-3333-4333-8333-333333333333";
+const PROJECT_ID = "44444444-4444-4444-8444-444444444444";
 
 const ctx = (args: Record<string, unknown>): McpToolContext =>
   ({
@@ -152,6 +181,71 @@ describe("synap_promote_cell_to_renderer — one door, four targets", () => {
       })
     );
     expect(calls.createSurface).not.toHaveBeenCalled();
+  });
+
+  it("an automation and a run bind THAT object's page", async () => {
+    for (const [target, profileSlug] of [
+      [{ kind: "automation", id: PLAYBOOK }, "automation"],
+      [{ kind: "run", id: PLAYBOOK }, "run"],
+    ] as const) {
+      calls.setRenderer.mockClear();
+      await call({
+        target,
+        slot: "detail",
+        cellKey: "generated:x",
+        scope: "pod",
+      });
+      expect(calls.setRenderer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          profileSlug,
+          subjectId: target.id,
+          slot: "detail",
+        })
+      );
+    }
+    expect(calls.createSurface).not.toHaveBeenCalled();
+  });
+
+  it("a home is the one Home store: the cell attached in the scope's detail slot, never a binding (lane H3)", async () => {
+    for (const [target, kind] of [
+      [{ kind: "home", id: SPACE }, "workspace"],
+      [{ kind: "home", id: PROJECT_ID }, "project"],
+    ] as const) {
+      calls.createSurface.mockClear();
+      await call({
+        target,
+        slot: "detail",
+        cellKey: "generated:x",
+        scope: "pod",
+      });
+      expect(calls.createSurface).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "user-1", agentUserId: "agent-1" }),
+        expect.objectContaining({
+          anchor: { kind, id: target.id },
+          body: "cell",
+          slot: "detail",
+          spec: expect.objectContaining({
+            cellKey: "generated:x",
+            workspaceId: SPACE,
+          }),
+        }),
+        { replaceSlot: true }
+      );
+    }
+    expect(calls.setRenderer).not.toHaveBeenCalled();
+  });
+
+  it("a personal Home is refused: a Home is shared (founder, 8 Dec 2026)", async () => {
+    const out = await call({
+      target: { kind: "home", id: SPACE },
+      slot: "detail",
+      cellKey: "generated:x",
+      scope: "user",
+    });
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/A home renderer cannot be bound at scope 'user'/);
+    expect(calls.createSurface).not.toHaveBeenCalled();
+    expect(calls.setRenderer).not.toHaveBeenCalled();
   });
 
   it("a capability target reaches the capability page-set door and keeps its other pages", async () => {

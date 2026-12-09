@@ -31,16 +31,22 @@ export function startedByAgentPatch(
 /**
  * SQL boolean, never NULL: `agentUserId` started the `focus_sessions` row in
  * scope. A row with no stamp and no client key is `false` (not NULL), so a
- * `NOT (…)` over it keeps the row.
+ * `NOT (…)` over it keeps the row. `agentUserId` is an id, or a SQL text
+ * expression over the row (e.g. its last roster agent), so one scan can ask
+ * it of every row's own agent.
  */
-export function sessionStartedByAgentSql(agentUserId: string): SQL {
+export function sessionStartedByAgentSql(agentUserId: string | SQL): SQL {
   const meta = focusSessions.metadata;
+  const agentClientKey =
+    typeof agentUserId === "string"
+      ? drizzleSql`${`agent:${agentUserId}`}`
+      : drizzleSql`('agent:' || ${agentUserId})`;
   return drizzleSql`coalesce((
     ${meta} ->> ${SESSION_STARTED_BY_AGENT_KEY} = ${agentUserId}
     OR (
       ${meta} ->> ${SESSION_STARTED_BY_AGENT_KEY} IS NULL
       AND (
-        ${meta} ->> 'clientKey' = ${`agent:${agentUserId}`}
+        ${meta} ->> 'clientKey' = ${agentClientKey}
         OR EXISTS (
           SELECT 1 FROM api_keys sb_k
           WHERE sb_k.user_id = ${agentUserId}

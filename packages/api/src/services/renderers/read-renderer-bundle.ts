@@ -1,7 +1,10 @@
 /**
  * What a host reads to draw pod content through the installed renderer
  * bundle (spec c9b1e4d0 §3c): `renderers.status`, `renderers.hostModules`
- * and their Hub REST mirror `GET /api/hub/renderers/host-modules`.
+ * and their Hub REST mirror `GET /api/hub/renderers/host-modules`,
+ * `renderers.hostModuleManifest` and the sha-addressed module door
+ * `GET /api/renderers/modules/:sha256` (decision a2e3315c: one immutable URL
+ * per module, so a browser keeps each one across page loads).
  *
  * The ACTIVE bundle is the one that holds the pod's host-module set (its
  * `react` module; one set per pod, `renderer_host_modules_one_set`).
@@ -197,4 +200,83 @@ export async function readRendererHostModules(input: {
     ),
     kitExports: first.kitExports,
   };
+}
+
+/** One module of the set, by name and the sha256 its install recorded. */
+export interface RendererHostModuleManifestEntry {
+  module: string;
+  sha256: string;
+}
+
+/** The active set without any source: what a host needs to ask for each module by its sha. */
+export interface RendererHostModuleManifest {
+  setSha256: string;
+  kitExports: string[];
+  /** EVERY module of the set, kit layers included, by module name. */
+  modules: RendererHostModuleManifestEntry[];
+}
+
+/**
+ * The active set's manifest (decision a2e3315c): every module, layers
+ * included, with the sha256 install recorded (`renderer_host_modules.sha256`,
+ * recomputed by the pod at install), never a source. ONE statement, so the
+ * set's sha, its kit exports and its modules belong to one snapshot. NOT_FOUND
+ * (`reasonCode: NO_RENDERER_BUNDLE`) when none is installed.
+ */
+export async function readRendererHostModuleManifest(): Promise<RendererHostModuleManifest> {
+  const db = await getDb();
+  const rows = await db
+    .select({
+      setSha256: rendererBundles.setSha256,
+      kitExports: rendererBundles.kitExports,
+      module: rendererHostModules.module,
+      sha256: rendererHostModules.sha256,
+    })
+    .from(rendererHostModules)
+    .innerJoin(
+      rendererBundles,
+      eq(rendererBundles.slug, rendererHostModules.bundleSlug)
+    )
+    .orderBy(rendererHostModules.module);
+  const [first] = rows;
+  if (!first || !rows.some((r) => r.module === "react")) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "No renderer bundle is installed on this pod.",
+      cause: { reasonCode: NO_RENDERER_BUNDLE },
+    });
+  }
+  return {
+    setSha256: first.setSha256,
+    kitExports: first.kitExports,
+    modules: rows.map((r) => ({ module: r.module, sha256: r.sha256 })),
+  };
+}
+
+/**
+ * One module of the ACTIVE set by the sha256 its install recorded, or null
+ * when no module of that set has it (an unknown sha, or one of a set an
+ * install has since replaced: a replaced set's rows are gone, the one-set
+ * index admits one bundle's modules). A failed read throws: it is never null.
+ * Two modules with the same bytes answer either name, ordered, so the answer
+ * is stable.
+ */
+export async function readRendererHostModuleBySha256(
+  sha256: string
+): Promise<{ module: string; source: string } | null> {
+  const db = await getDb();
+  const [row] = await db
+    .select({
+      module: rendererHostModules.module,
+      source: rendererHostModules.source,
+    })
+    .from(rendererHostModules)
+    .innerJoin(
+      rendererBundles,
+      eq(rendererBundles.slug, rendererHostModules.bundleSlug)
+    )
+    .where(eq(rendererHostModules.sha256, sha256))
+    .orderBy(rendererHostModules.module)
+    .limit(1);
+  return row ?? null;
 }

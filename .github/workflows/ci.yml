@@ -191,7 +191,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
@@ -350,11 +350,15 @@ jobs:
 
       # @synap/api's `tsc --noEmit` outgrew Node's default heap on the hosted
       # runner (2026-10-23: "JavaScript heap out of memory", exit 134, on main
-      # and on PRs). ubuntu-latest has 16 GB; 6 GB for tsc leaves room.
+      # and on PRs). ubuntu-latest has 16 GB (public repo). 2026-12-07: 6 GB
+      # ran out too (PR #1667, Mark-Compact at ~6046 MB, exit 134) while main
+      # passed just under it; 8 GB leaves the rest of the runner 8 GB. Turbo
+      # passes NODE_OPTIONS through, and this value comes after the 6144 that
+      # packages/api's script puts first, so this one wins.
       - name: Typecheck
         run: pnpm typecheck
         env:
-          NODE_OPTIONS: --max-old-space-size=6144
+          NODE_OPTIONS: --max-old-space-size=8192
 
       # Fail if the generated API-types contract is stale (router changed but
       # @synap-core/api-types/generated.d.ts wasn't regenerated). The frontends
@@ -537,7 +541,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
@@ -936,7 +940,7 @@ jobs:
         if: ${{ env.RUN_WORK == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ env.RUN_WORK == 'true' }}
         with:
           node-version-file: ".node-version"
@@ -1049,7 +1053,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ env.RUN_WORK == 'true' }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ env.RUN_WORK == 'true' }}
         with:
           node-version-file: ".node-version"
@@ -1662,7 +1666,7 @@ jobs:
       # control-plane-api's own Node (its ci.yml: Node 20, pnpm 9).
       - name: "Control plane parity: Node 20"
         if: ${{ !cancelled() && env.CP_WORK == 'true' && steps.cp-affected.outputs.affected == 'true' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
 

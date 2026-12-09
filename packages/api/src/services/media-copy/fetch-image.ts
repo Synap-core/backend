@@ -33,7 +33,11 @@ import {
   type CopiedImageMime,
 } from "./image-sniff.js";
 
-/** Images up to 25 MB: a large photo fits, a video or a dump does not. */
+/**
+ * Images up to 25 MB: what `fetchExternalImage` reads and what the Library
+ * hand-off (`library-handoff.ts`) re-reads. The copies themselves store
+ * through the byte layer under THE per-type table (C4) since PR 3.
+ */
 export const MEDIA_COPY_MAX_BYTES = 25 * 1024 * 1024;
 /**
  * A decoder allocates width × height × 4 bytes whatever the file size: a tiny

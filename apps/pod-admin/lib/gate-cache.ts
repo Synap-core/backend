@@ -13,8 +13,8 @@
  * stays gated by the pod on every read; this only shapes the page shell.
  *
  * Never kept: `none` (no session), `unavailable` (the pod did not answer),
- * any error, a role asked without an active session, and a request with no
- * Kratos session cookie (nothing to key it by).
+ * any error, and a role asked without an active session. A request with no
+ * Kratos session cookie is answered `none` without asking the pod.
  *
  * The memory is one module-level Map: the proxy runs in the Node.js runtime
  * (Next 16 proxy docs, "Runtime") and `next-server` `require()`s the compiled
@@ -84,6 +84,13 @@ export async function gateAnswers(
   needRole: boolean
 ): Promise<GateAnswers> {
   const key = sessionCacheKey(incoming);
+  // No Kratos session cookie: whoami can only answer 401 (the cookie is all
+  // `podCallerHeaders` sends it), so nobody is signed in and the role is not
+  // asked. Answered here, the pod is not asked at all: Docker's health probe,
+  // a bot and a signed-out visit used to cost the backend two calls each
+  // (measured 6 Dec 2026: 120 whoami + 120 sync.getStatus an hour from the
+  // probe alone).
+  if (key === null) return { session: { state: "none" }, role: null };
   const now = Date.now();
   let known = key ? remembered.get(key) : undefined;
   if (known && known.identityUntil <= now) {

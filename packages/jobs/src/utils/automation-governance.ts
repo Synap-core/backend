@@ -45,6 +45,7 @@ import {
   verifyPermission,
   ProposalStatus,
   insertPendingProposal,
+  findExistingPendingDuplicate,
   deriveProposalProjectId,
   proposals,
   entities,
@@ -161,6 +162,12 @@ export interface AutomationGovernanceOpts {
   /** The focus session this run opened (see openRunSession) — stamped onto
    *  the created proposal so it groups under the session's reviewable card. */
   sessionId?: string;
+  /**
+   * Opens the run's session when it has none yet (decision d475fb8c R9).
+   * Called only to file a NEW pending proposal; a write that is granted,
+   * denied or deduped opens none.
+   */
+  openSession?: () => Promise<string | undefined>;
   /** Workflow attribution (D3a): the executing step run + flow node id, stamped
    *  onto the proposal so a rejected proposal traces to the exact step. */
   stepRunId?: string;
@@ -203,6 +210,7 @@ export async function checkAutomationWriteOrPropose(
     automationRunId,
     correlationId,
     sessionId,
+    openSession,
     stepRunId,
     nodeId,
     producerAgentUserId,
@@ -327,6 +335,7 @@ export async function checkAutomationWriteOrPropose(
           automationRunId,
           correlationId,
           sessionId,
+          openSession,
           stepRunId,
           nodeId,
         });
@@ -370,6 +379,7 @@ export async function checkAutomationWriteOrPropose(
       automationRunId,
       correlationId,
       sessionId,
+      openSession,
       stepRunId,
       nodeId,
     });
@@ -740,6 +750,9 @@ async function proposeAutomationWrite(opts: {
   /** The focus session this run opened — stamped onto the proposal row so it
    *  groups under the session's reviewable card. */
   sessionId?: string;
+  /** Opens the run's session when `sessionId` is absent (see
+   *  AutomationGovernanceOpts.openSession). */
+  openSession?: () => Promise<string | undefined>;
   /** Workflow attribution (D3a): the executing step run + flow node id. */
   stepRunId?: string;
   nodeId?: string;
@@ -764,7 +777,6 @@ async function proposeAutomationWrite(opts: {
     governanceReason,
     automationRunId,
     correlationId,
-    sessionId,
     stepRunId,
     nodeId,
   } = opts;
@@ -812,6 +824,51 @@ async function proposeAutomationWrite(opts: {
   // at the top level, so every existing reader of those keys is unaffected — the
   // only keys that moved are the write payload's own, which is exactly what the
   // approve side was already looking for one level down.
+  const proposalData: Record<string, unknown> = {
+    targetType: singularType,
+    targetId,
+    changeType: action,
+    data,
+    source: "automation",
+    agentUserId,
+    // autonomous: an agent acted on its own (no human in the loop for
+    // automation runs). Mirrors deriveAuthorshipMode(undefined, agentUserId).
+    authorshipMode: "autonomous",
+    // No placeholder WHY: "matched no auto-approve rule" describes the
+    // mechanism, not a cause (`automationWriteSentence` in
+    // @synap-core/types/proposals recognises it on rows written before).
+    ...(reasoning ? { reasoning } : {}),
+    ...(policyReason ? { policyReason } : {}),
+    correlationId: resolvedCorrelationId,
+    ...(automationRunId ? { automationRunId } : {}),
+  };
+
+  // Only a NEW pending proposal opens the run's session (decision d475fb8c
+  // R9). A change already pending (the same webhook event again: the run id
+  // is not in the fingerprint) is returned and opens nothing. Two runs racing
+  // past this peek both open one; the loser's insert returns the winner's row.
+  if (!opts.sessionId && opts.openSession) {
+    const pending = await findExistingPendingDuplicate(
+      {
+        workspaceId,
+        targetType: singularType,
+        targetId,
+        proposalType: action,
+        data: proposalData,
+        agentUserId,
+      },
+      db
+    );
+    if (pending) {
+      logger.info(
+        { proposalId: pending.id, agentUserId, workspaceId, deduped: true },
+        "Automation write matched an existing pending proposal (deduped)"
+      );
+      return { proposed: true, proposalId: pending.id, deduped: true };
+    }
+  }
+  const sessionId = opts.sessionId ?? (await opts.openSession?.());
+
   // OWNER FLOOR (0248) — the EFFECTIVE USER of the acting principal. An
   // automation run has no request context, so unlike every other door there is
   // no `ctx.userId` to read. This door's own RBAC ladder already answers it:
@@ -860,24 +917,7 @@ async function proposeAutomationWrite(opts: {
     targetType: singularType,
     targetId,
     proposalType: action,
-    data: {
-      targetType: singularType,
-      targetId,
-      changeType: action,
-      data,
-      source: "automation",
-      agentUserId,
-      // autonomous: an agent acted on its own (no human in the loop for
-      // automation runs). Mirrors deriveAuthorshipMode(undefined, agentUserId).
-      authorshipMode: "autonomous",
-      // No placeholder WHY: "matched no auto-approve rule" describes the
-      // mechanism, not a cause (`automationWriteSentence` in
-      // @synap-core/types/proposals recognises it on rows written before).
-      ...(reasoning ? { reasoning } : {}),
-      ...(policyReason ? { policyReason } : {}),
-      correlationId: resolvedCorrelationId,
-      ...(automationRunId ? { automationRunId } : {}),
-    },
+    data: proposalData,
     createdBy: agentUserId,
     agentUserId,
     subjectUserId,

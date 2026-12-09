@@ -24,6 +24,7 @@ import {
   type DiagnoseSection,
 } from "../home/_lib/needs-you";
 import { useConsoleRole } from "./side-nav-role";
+import { NEEDS_YOU_POLL_MS } from "./attention-live";
 
 /** `down`/`stale` follow StatusPill's palette; `review` is a decision, not a fault. */
 export type BadgeTone = "down" | "stale" | "review";
@@ -78,12 +79,13 @@ export function buildNavBadges({
 /**
  * Review's number (`signals.count`). Every reader — the nav badge, Review's
  * "showing N of M" — goes through here, so they share one cached query and
- * can never show two different numbers.
+ * can never show two different numbers. It refreshes when the pod says what
+ * it counts changed (`useAttentionLive`); the poll is the fallback.
  */
 export function useNeedsYouCount() {
   return trpc.signals.count.useQuery(undefined, {
     staleTime: 15_000,
-    refetchInterval: 60_000,
+    refetchInterval: NEEDS_YOU_POLL_MS,
   });
 }
 

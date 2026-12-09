@@ -10,8 +10,11 @@
  *     reads narrowed to the session, shaped by Review's own rows
  *     (`reviewRows`). A question on a slot is answered in place by the SAME
  *     `AskAnswer` Review's detail draws — the same doors, the same stale and
- *     refusal handling; never a second answer path. Anything else owed opens
- *     where it is decided.
+ *     refusal handling; never a second answer path. Anything else owed about
+ *     this session is acted on here too (`owed-act.ts`): an AI's question in
+ *     its conversation is replied to in place, a check handed to the reader
+ *     is graded, the work's own next move is offered; only what belongs to
+ *     ANOTHER object opens that object's page.
  *   • A criterion's grade (`CriterionGrade`) — an escalated criterion's slot
  *     is graded under the criterion in the page's rail, through that same
  *     `AskAnswer`, and Needs you then leaves it out (`gradedInRail`), so the
@@ -34,7 +37,7 @@
 import { useState } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
-import { Button, Input, addToast } from "@heroui/react";
+import { Button, Input, Textarea, addToast } from "@heroui/react";
 import { Check, X } from "lucide-react";
 import { ASK_COPY, classifyAskRefusal } from "@synap-core/types/ask";
 import Link from "next/link";
@@ -79,7 +82,6 @@ import {
 import { proposalRequester } from "@synap-core/types/proposals";
 import { objectPage } from "../content/markdown-model";
 import { kindIcon, kindLabel } from "../kind-icon";
-import { OpenInAppLink } from "../open-in-app-link";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { useBatchApproveProposals } from "../../presence/use-approve";
 import {
@@ -91,6 +93,10 @@ import { RequestRowLines } from "../../request/request-row-lines";
 import { reviewRowView } from "../../../(admin)/review/_lib/review-row-view";
 import { usePodSensitivity } from "../../presence/use-sensitivity";
 import { objectViewsT } from "./copy";
+import { owedActOf, openRoomQuestion, type OwedAct } from "./owed-act";
+import type { SessionMove, SessionMoveKey } from "../session-status";
+import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
+import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
   runSweep,
   sweepPlan,
@@ -107,8 +113,6 @@ const PROPOSALS_LIMIT = 100;
 /** Proposals listed before "Show all". */
 const PROPOSALS_SHOWN = 5;
 
-/** Where a row pod admin cannot act on is acted on (decision 94cd8636). */
-const ACT_ELSEWHERE = "Act on it in Relay or the Synap app.";
 /** Lines under a request row start where its text does: past the 28px kind tile and its gap. */
 const UNDER_TILE = "pl-10";
 
@@ -155,13 +159,28 @@ export function criterionGradeSignals(
 function useSessionSignals(sessionId: string) {
   return trpc.signals.list.useQuery(
     { lens: "needs-you", sessionId, limit: NEEDS_YOU_LIMIT },
-    { staleTime: 15_000, refetchInterval: 60_000, retry: false }
+    // Live through `useAttentionLive` in the console; the poll is the fallback.
+    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS, retry: false }
   );
+}
+
+/**
+ * The work's own next move, as the page's header offers it (`sessionMoves`):
+ * a row about the work itself (a draft to accept, work waiting for its
+ * review, work paused too long) offers the same move, through the same
+ * `useSessionMoves` door and the same confirm.
+ */
+export interface NeedsYouNextMove {
+  move: SessionMove | null;
+  pending: SessionMoveKey | null;
+  onPick: (move: SessionMove) => void;
 }
 
 export function NeedsYouSection({
   sessionId,
   gradedInRail,
+  channelId = null,
+  nextMove,
 }: {
   sessionId: string;
   /**
@@ -169,6 +188,9 @@ export function NeedsYouSection({
    * answered there, so they are not drawn here a second time.
    */
   gradedInRail?: ReadonlySet<string>;
+  /** The work's conversation, where an AI's question is replied to. */
+  channelId?: string | null;
+  nextMove?: NeedsYouNextMove;
 }) {
   const signals = useSessionSignals(sessionId);
   // Answered here: gone at once, until a read newer than the answer says
@@ -208,6 +230,11 @@ export function NeedsYouSection({
   const settle = (key: string) =>
     setAnsweredAt((prev) => new Map(prev).set(key, Date.now()));
   const shown = all ? owed : owed.slice(0, ASKS_SHOWN);
+  const signalOf = new Map(read.map((s) => [s.id, s]));
+  const actOf = (key: string): OwedAct => {
+    const s = signalOf.get(key);
+    return s ? owedActOf(s, sessionId) : { kind: "elsewhere" };
+  };
 
   return (
     <SectionCard
@@ -229,7 +256,14 @@ export function NeedsYouSection({
                 sessionDoor={false}
               />
             ) : (
-              <OwedRow row={row} sessionId={sessionId} />
+              <OwedRow
+                row={row}
+                sessionId={sessionId}
+                act={actOf(row.key)}
+                channelId={channelId}
+                nextMove={nextMove}
+                onSettled={() => settle(row.key)}
+              />
             )}
           </li>
         ))}
@@ -386,18 +420,30 @@ function CriterionVerdictButtons({
 }
 
 /**
- * Something owed that is not answered here (a criterion to grade, a run to
- * look at): what it is, what it waits on, and its door. A door back to this
- * very session would lead nowhere new: pod admin runs the pod and cannot act
- * on it (decision 94cd8636), so the row says where the work is done, Relay or
- * the Synap app, beside the door into the app (founder, 2026-11-01, decision
- * 869b2cd6: keep the panel, explain the rows it cannot act on).
+ * Something owed that `AskAnswer` does not answer: what it is, what it waits
+ * on, and the act that settles it HERE (`owedActOf`), through the door the
+ * desktop and phone apps use for the same row (founder, 7 Dec 2026: pod
+ * admin handles these cards; no row sends the reader to another app). Only a
+ * row that belongs to ANOTHER object opens that object's page.
  */
-function OwedRow({ row, sessionId }: { row: ReviewRow; sessionId: string }) {
+function OwedRow({
+  row,
+  sessionId,
+  act,
+  channelId,
+  nextMove,
+  onSettled,
+}: {
+  row: ReviewRow;
+  sessionId: string;
+  act: OwedAct;
+  channelId: string | null;
+  nextMove?: NeedsYouNextMove;
+  onSettled: () => void;
+}) {
   // The ONE request row Review draws (D4): its lines, doors and marks.
   const view = reviewRowView(row);
   const door = row.detail?.kind === "open" ? row.detail.door : null;
-  const here = door?.kind === "session" && door.id === sessionId;
   return (
     <div className="flex flex-col gap-1.5 pb-4">
       <RequestRowLines
@@ -414,25 +460,268 @@ function OwedRow({ row, sessionId }: { row: ReviewRow; sessionId: string }) {
             )
         )}
       />
-      {door &&
-        (here ? (
-          <div
-            data-acted-elsewhere=""
-            className={`flex flex-wrap items-baseline gap-x-2 gap-y-1 ${UNDER_TILE}`}
+      <div data-owed-act={act.kind} className={UNDER_TILE}>
+        {act.kind === "reply" ? (
+          <RoomReply
+            sessionId={sessionId}
+            channelId={channelId}
+            onSettled={onSettled}
+          />
+        ) : act.kind === "grade" ? (
+          <CriterionVerdict
+            sessionId={sessionId}
+            criterionKey={act.criterionKey}
+            onSettled={onSettled}
+          />
+        ) : act.kind === "terminal" ? (
+          <ActLine text={objectViewsT()("act.terminal")} />
+        ) : act.kind === "room" ? (
+          <RoomDoor channelId={channelId} />
+        ) : act.kind === "move" ? (
+          nextMove?.move ? (
+            <NextMoveButton next={nextMove} move={nextMove.move} />
+          ) : null
+        ) : door ? (
+          <ExitLink
+            exit={exitOf({ kind: "open", door })}
+            label={resolveActionLabel("open", "imperative")}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ActLine({ text }: { text: string }) {
+  return <p className="text-[12.5px] text-foreground/70">{text}</p>;
+}
+
+/** The work's next move, the header's own (`sessionMoves`). */
+function NextMoveButton({
+  next,
+  move,
+}: {
+  next: NeedsYouNextMove;
+  move: SessionMove;
+}) {
+  return (
+    <Button
+      size="sm"
+      radius="md"
+      variant="flat"
+      isLoading={next.pending === move.key}
+      isDisabled={next.pending !== null && next.pending !== move.key}
+      onPress={() => next.onPick(move)}
+    >
+      {move.label}
+    </Button>
+  );
+}
+
+/**
+ * An AI's open question in the work's conversation, replied to in place: the
+ * owner's reply posted into the room (`chat.sendMessage`, the door the phone
+ * and desktop composers post through), which the pod records as the answer
+ * to the newest open question (`recordOwnerRoomReply`) and which wakes the
+ * AI that asked. The question is read from the room's latest messages (the
+ * room panel's own read); one older than that read is still answered by the
+ * reply, so the box is offered either way.
+ */
+function RoomReply({
+  sessionId,
+  channelId,
+  onSettled,
+}: {
+  sessionId: string;
+  channelId: string | null;
+  onSettled: () => void;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const [text, setText] = useState("");
+  const [failure, setFailure] = useState<string | null>(null);
+  const messages = trpc.chat.getMessages.useQuery(
+    { threadId: channelId ?? "", limit: TRANSCRIPT_LIMIT },
+    { enabled: !!channelId, retry: false }
+  );
+  useReauthOnUnauthorized(messages.error);
+  const send = trpc.chat.sendMessage.useMutation({
+    onSuccess: () => {
+      setText("");
+      addToast({ title: t("act.reply.sent"), color: "success" });
+      void utils.chat.getMessages.invalidate();
+      refreshAfterAnswer(utils, sessionId);
+      onSettled();
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      setFailure(err.message);
+    },
+  });
+  if (!channelId) return <ActLine text={t("act.reply.noRoom")} />;
+  const question = openRoomQuestion(messages.data?.messages ?? []);
+  const reply = () => {
+    const content = text.trim();
+    if (!content) return;
+    setFailure(null);
+    send.mutate({ channelId, content });
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      {messages.error ? (
+        <ResourceRowError
+          message={t("act.reply.readFailed")}
+          onRetry={() => void messages.refetch()}
+        />
+      ) : question ? (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[12px] text-foreground/65">
+            {t("act.reply.asked")}
+          </span>
+          <p className="whitespace-pre-wrap break-words text-[13px] text-foreground/85">
+            {question.content}
+          </p>
+        </div>
+      ) : messages.isLoading ? null : (
+        <ActLine text={t("act.reply.notRead")} />
+      )}
+      <Textarea
+        size="sm"
+        minRows={2}
+        aria-label={t("act.reply.label")}
+        placeholder={t("act.reply.placeholder")}
+        value={text}
+        onValueChange={setText}
+        isDisabled={send.isPending}
+      />
+      <div>
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          isLoading={send.isPending}
+          isDisabled={text.trim().length === 0}
+          onPress={reply}
+        >
+          {t("act.reply.send")}
+        </Button>
+      </div>
+      {failure && <ErrorNote message={failure} />}
+    </div>
+  );
+}
+
+/**
+ * A check handed to the reader whose ask is not the plain Pass / Fail the
+ * rail grades: the owner's verdict through `focusSessions.grade`, the door
+ * that records it as final and discharges the escalation slot. Never the
+ * answer door: that would mark the slot done while the verdict never moved.
+ */
+function CriterionVerdict({
+  sessionId,
+  criterionKey,
+  onSettled,
+}: {
+  sessionId: string;
+  criterionKey: string;
+  onSettled: () => void;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const [note, setNote] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const grade = trpc.focusSessions.grade.useMutation({
+    onSuccess: () => {
+      refreshAfterAnswer(utils, sessionId);
+      onSettled();
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      setFailure(err.message);
+    },
+  });
+  const send = (verdict: "pass" | "fail") => {
+    setFailure(null);
+    const rationale = note?.trim();
+    grade.mutate({
+      sessionId,
+      criterionKey,
+      verdict,
+      ...(rationale ? { rationale } : {}),
+    });
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-[12px] text-foreground/65">
+        {t("act.grade.ask")}
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          radius="md"
+          variant="flat"
+          color="success"
+          startContent={<Check className="h-4 w-4" />}
+          isDisabled={grade.isPending}
+          onPress={() => send("pass")}
+        >
+          {t("act.grade.pass")}
+        </Button>
+        <Button
+          size="sm"
+          radius="md"
+          variant="flat"
+          color="danger"
+          startContent={<X className="h-4 w-4" />}
+          isDisabled={grade.isPending}
+          onPress={() => send("fail")}
+        >
+          {t("act.grade.fail")}
+        </Button>
+        {note === null && (
+          <Button
+            size="sm"
+            radius="md"
+            variant="light"
+            isDisabled={grade.isPending}
+            onPress={() => setNote("")}
           >
-            <span className="text-[12px] text-foreground/70">
-              {ACT_ELSEWHERE}
-            </span>
-            <OpenInAppLink type="session" id={sessionId} />
-          </div>
-        ) : (
-          <div className={UNDER_TILE}>
-            <ExitLink
-              exit={exitOf({ kind: "open", door })}
-              label={resolveActionLabel("open", "imperative")}
-            />
-          </div>
-        ))}
+            {t("act.grade.note")}
+          </Button>
+        )}
+      </div>
+      {note !== null && (
+        <Input
+          size="sm"
+          aria-label={t("act.grade.noteLabel")}
+          placeholder={t("act.grade.notePlaceholder")}
+          value={note}
+          onValueChange={setNote}
+          isDisabled={grade.isPending}
+          autoFocus
+        />
+      )}
+      {failure && <ErrorNote message={failure} />}
+    </div>
+  );
+}
+
+/**
+ * A capture that needs an answer to finish filing: what it is, and its
+ * conversation's own page in pod admin. Its structured answer
+ * (`capture.answerFollowUp`) is not drawn here yet.
+ */
+function RoomDoor({ channelId }: { channelId: string | null }) {
+  const t = objectViewsT();
+  const href = channelId ? objectPage("channel", channelId) : null;
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+      <ActLine text={t("act.room")} />
+      {href && (
+        <Link href={href} className={DOOR}>
+          {t("act.room.open")}
+        </Link>
+      )}
     </div>
   );
 }

@@ -19,8 +19,9 @@
  *   not offer; the second belongs to the automation-health warden). Packs
  *   already filed as v1 still READ, flagged `legacy`.
  * v2, W-B4 (supervision plan, 2026-10-26): two more actions, same schema.
- *   `withdraw_ask` — an ask a session left owed by the person after it ended;
- *   one item per ask (`slot.key`), routed to its session. `archive_automation`
+ *   `withdraw_ask` — an ask a session left owed by the person after it ended
+ *   (or, from 2026-12-08, went stale); one item per ask (`slot.key`), routed
+ *   to its session. `archive_automation`
  *   — the automation-health warden folded in: an enabled, producer-backed
  *   automation that never ran, archived (soft) instead of paused.
  * v3 (`data.schema === 3`, pod health W2, 2026-12-06): six more actions, each
@@ -60,6 +61,7 @@ export const CLEANUP_PACK_ACTIONS = [
   "merge_playbooks",
   "add_link",
   "retire_agent",
+  "move_agent",
   "widen_auto_approve",
   "propose_reaction",
 ] as const;
@@ -88,6 +90,7 @@ export const CLEANUP_ACTION_SUBJECT_KIND = {
   merge_playbooks: "playbook",
   add_link: "entity",
   retire_agent: "agent",
+  move_agent: "agent",
   widen_auto_approve: "agent",
   propose_reaction: "kind",
 } as const satisfies Record<CleanupPackAction, string>;
@@ -103,10 +106,23 @@ const LEGACY_ACTION_SUBJECT_KIND = {
   string
 >;
 
-/** Total items in one pack — what a phone can review. */
+/**
+ * Items a pack asks the person to judge one by one — what a phone can review.
+ * Every action counts against it but `withdraw_ask` (`MAX_ASKS_PER_PACK`).
+ */
 export const MAX_ITEMS_PER_PACK = 30;
 /** Per action group. The rest is counted in `truncated`, never dropped silently. */
 export const MAX_ITEMS_PER_ACTION = 15;
+/**
+ * `withdraw_ask` items in one pack, outside `MAX_ITEMS_PER_PACK`: one approval
+ * retires a backlog of moot questions (founder decision a93a7086, Q8). Asks are
+ * not judged one by one the way a merge or a retired kind is: each is a
+ * question nobody is waiting on any more, they read as ONE group ("Withdraw 80
+ * asks…") the person may still leave items out of, a withdrawn ask is kept as
+ * "Withdrawn" (never deleted), and each is checked again at approval. 100 =
+ * the most candidates one agent filing may name (`MAX_PROPOSE_CANDIDATES`).
+ */
+export const MAX_ASKS_PER_PACK = 100;
 /** "Leave out" is a remembered keep for this many days, by subject kind (FD3). */
 export const KEEP_DAYS = {
   kind: 90,
@@ -133,7 +149,7 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   Record<CleanupPackAction, boolean>
 > = {
   close_session: false,
-  // A withdrawn ask is kept as "Withdrawn"; no door owes it again.
+  // No door owes a withdrawn ask again.
   withdraw_ask: false,
   // `automation.activate` revives an archived row, but no surface offers it
   // on an archived automation yet.
@@ -147,9 +163,14 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   merge_playbooks: true,
   // `relations.delete` of exactly the relation the item created.
   add_link: true,
-  retire_agent: false,
-  widen_auto_approve: false,
-  propose_reaction: false,
+  // Undo: resume the agent (`agentUsers.setPaused`).
+  retire_agent: true,
+  // No door takes an agent off a computer again: the move is one way.
+  move_agent: false,
+  // Undo: withdraw the rule request it filed, or revoke the rule it led to.
+  widen_auto_approve: true,
+  // Undo: re-link with the reactions the link had before.
+  propose_reaction: true,
 };
 
 // ── v3: params, origin, analysis ─────────────────────────────────────────────
@@ -177,8 +198,13 @@ export interface CleanupActionParams {
   /** A link `relationType` (a relation def slug) from the subject to `targetId`. */
   add_link: { relationType: string; targetId: string; targetName: string };
   retire_agent: Record<string, never>;
+  /** The agent that runs on no computer moves onto `computerId` (the move door). */
+  move_agent: { computerId: string; computerName: string };
   widen_auto_approve: { rule: CleanupWidenRule };
-  /** A reaction declared on the pair `profileRelationId` (`profile_relations`). */
+  /**
+   * A reaction declared on the pair `profileRelationId` (`profile_relations`,
+   * whose key is the triple): `<sourceKindId>><targetKindId>><relationDefId>`.
+   */
   propose_reaction: {
     profileRelationId: string;
     reaction: RelationReactionDeclaration;
@@ -372,7 +398,7 @@ const ACTION_PHRASE: Record<
   withdraw_ask: {
     verb: "withdraw",
     noun: "ask",
-    qualify: (n) => `${n} left on ended sessions`,
+    qualify: (n) => `${n} nobody is waiting on`,
   },
   archive_automation: {
     verb: "archive",
@@ -398,6 +424,11 @@ const ACTION_PHRASE: Record<
     verb: "retire",
     noun: "agent",
     qualify: (n) => `idle ${n}`,
+  },
+  move_agent: {
+    verb: "move",
+    noun: "agent",
+    qualify: (n) => `${n} onto its computer`,
   },
   widen_auto_approve: {
     verb: "grant",
@@ -515,10 +546,30 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
   const str = (v: unknown): string => (typeof v === "string" ? v : "");
   switch (item.action) {
     case "close_session":
-    case "retire_agent":
       return idleLine(evidence, now);
+    case "retire_agent": {
+      // The measured why: a computer the person revoked, or no runner ever
+      // served it. Anything else (and every older item) is plain idleness.
+      const fact = (key: string) =>
+        evidence.facts?.find((f) => f.key === key)?.value;
+      const computer = resolveObjectNoun("machine").toLowerCase();
+      if (fact("why") === "host_revoked") {
+        const host = fact("hostName");
+        return `Its ${computer}${typeof host === "string" && host ? ` ${host}` : ""} was revoked · it cannot work`;
+      }
+      if (fact("why") === "never_served") {
+        return `Nothing has ever run it · no call in ${daysPhrase(Number(fact("daysIdle") ?? 0))}`;
+      }
+      return idleLine(evidence, now);
+    }
+    case "move_agent": {
+      const name = typeof p.computerName === "string" ? p.computerName : "";
+      return `Runs on no ${resolveObjectNoun("machine").toLowerCase()} · its calls come from ${name}`;
+    }
     case "withdraw_ask": {
-      return `Its session ended ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} ago · owed since ${shortDate(evidence.createdAt, now)}`;
+      // Its session ended, or the reaper marked it idle: either way the
+      // evidence is when it was last active.
+      return `Quiet for ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} · owed since ${shortDate(evidence.createdAt, now)}`;
     }
     case "archive_automation": {
       return `Never ran · created ${daysPhrase(wholeDaysBetween(evidence.createdAt, now))} ago`;
@@ -644,6 +695,12 @@ function paramsReadable(action: CleanupPackAction, params: unknown): boolean {
         isObj(params) &&
         isText(params.winnerId) &&
         typeof params.winnerName === "string"
+      );
+    case "move_agent":
+      return (
+        isObj(params) &&
+        isText(params.computerId) &&
+        typeof params.computerName === "string"
       );
     case "merge_playbooks":
       return (

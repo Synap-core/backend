@@ -26,6 +26,7 @@ import {
   projectLensWhere,
 } from "../../utils/project-scope.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import { inSpaceEntityWhere } from "../retrieval/space-lens.js";
 import { assertKnownProfileSlug } from "../../utils/assert-known-profile-slug.js";
 import {
   recallWindowWhere,
@@ -70,14 +71,16 @@ export async function structuredLookup(
 ): Promise<Record<string, unknown>[]> {
   const { profileSlug, userId, workspaceId, projectId, status, limit } = params;
 
-  // SAME floor doors as entities.list, but the enumerative lane INCLUDES
-  // pod-wide rows even under a workspace lens: enumeration is a
-  // user-floor VISIBILITY question (everything the caller can see, incl.
-  // pod-scoped task/person/company at workspaceId NULL — entityScope
-  // 'pod' means visible in all workspaces). A focused lens without
-  // globals returned 1 of 10 open tasks in live verification. The
-  // 2026-06-15 no-bleed decision still governs BROWSE
-  // (includePodWide=false default).
+  // SAME floor doors as entities.list, and the SAME space lens: under an
+  // explicit `workspaceId` the enumeration lists what is IN that space (its
+  // rows, plus pod-wide rows wearing a facet there or filed for it —
+  // `services/retrieval/space-lens.ts`), never the caller's other pod-wide
+  // rows. This lane used to add pod-wide globals under a lens
+  // (`includeGlobalsInLens`), which made a space-scoped ask enumerate
+  // pod-wide personal records (report fd03bd6d). A lens is now only ever the
+  // caller's explicit filter (decision 756c740f; a declared focus is a boost
+  // and never reaches here), so "list my tasks" with no space still reads
+  // every task the caller can see (`workspaceLens: undefined`).
   const floor = projectId
     ? accessScopeWhere({
         workspaceIdColumn: entities.workspaceId,
@@ -92,14 +95,13 @@ export async function structuredLookup(
         // For `entities`, a NULL workspace means owner-PRIVATE, so that leaked
         // every user's pod-wide entities. accessScopeWhere's pod-personal branch
         // gates NULL rows to their owner. `includeGlobalsInLens` reproduces the
-        // old `includeGlobals: true` (surface pod-wide globals under a lens);
+        // old `includeGlobals: true`, and is OFF now (see above);
         // `facetLens` honors role-as-lens on this READ path.
         workspaceIdColumn: entities.workspaceId,
         entityIdColumn: entities.id,
         ownerColumn: entities.userId,
         userId,
         workspaceLens: workspaceId ?? undefined,
-        includeGlobalsInLens: true,
         facetLens: true,
       });
 
@@ -150,6 +152,10 @@ export async function structuredLookup(
   ];
 
   if (projectId) conditions.push(projectLensWhere(entities.id, projectId));
+  // Both lenses compose (`synap_ask`: "orthogonal to workspaceId"): the
+  // project floor above carries no space, so the space narrows it here.
+  if (projectId && workspaceId)
+    conditions.push(inSpaceEntityWhere(userId, workspaceId));
   const inWindow = recallWindowWhere(entities.updatedAt, params.window);
   if (inWindow) conditions.push(inWindow);
 

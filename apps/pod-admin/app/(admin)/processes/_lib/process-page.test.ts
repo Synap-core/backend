@@ -15,7 +15,9 @@ import {
   blockUnavailable,
   countDoors,
   countExitTarget,
+  healthReasonAddsToChip,
   installedFromWords,
+  needEntryLabel,
   needCoverageFor,
   needRow,
   providerChoices,
@@ -229,6 +231,51 @@ describe("installedFromWords", () => {
       )
     ).toBe("Builder OS");
   });
+  it("never shows a content hash as a version: the package's name says it", () => {
+    expect(
+      say(
+        installedFromWords({
+          installedFrom: {
+            packageSlug: "builder-workspace",
+            packageVersion: "h-2e3745863e84",
+            installedAt: null,
+          },
+        })
+      )
+    ).toBe("Builder workspace");
+  });
+});
+
+describe("needEntryLabel", () => {
+  it("reads an AI tool through the tool-label door, past its prefixes", () => {
+    const label = needEntryLabel("synap_update_session");
+    expect(label.command).toBe(false);
+    expect(label.label).toBe(
+      needEntryLabel("mcp__synap__synap_update_session").label
+    );
+    expect(label.label).not.toMatch(/synap/i);
+  });
+  it("keeps a command as written, never humanized into broken words", () => {
+    expect(needEntryLabel("gh pr view --json state,mergedAt")).toEqual({
+      label: "gh pr view --json state,mergedAt",
+      command: true,
+    });
+  });
+  it("humanizes anything else", () => {
+    expect(needEntryLabel("devbox_status")).toEqual({
+      label: "Devbox status",
+      command: false,
+    });
+  });
+});
+
+describe("healthReasonAddsToChip", () => {
+  it("drops the sentence a chip already says, keeps one that explains", () => {
+    expect(healthReasonAddsToChip({ reason: "running" })).toBe(false);
+    expect(healthReasonAddsToChip({ reason: "healthy" })).toBe(false);
+    expect(healthReasonAddsToChip({ reason: "latest_failed" })).toBe(true);
+    expect(healthReasonAddsToChip({ reason: "blocked_by_policy" })).toBe(true);
+  });
 });
 
 describe("needRow", () => {
@@ -258,6 +305,7 @@ describe("needRow", () => {
       )
     ).toEqual({
       label: "Code host",
+      command: false,
       intentLabel: null,
       provider: "GitHub",
       state: "filled",

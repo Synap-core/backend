@@ -42,7 +42,12 @@ import {
 import type { NeedsYouFacts } from "../units/needs-you.js";
 import type { SessionLiveFacts } from "../run-activity/live.js";
 import { isTerminalSessionStatus } from "../focus-sessions/statuses.js";
-import { FATE_COPY, type ProposalFate } from "../proposals/fate.js";
+import {
+  FATE_COPY,
+  agesOutUnanswered,
+  isOutboundSendProposal,
+  type ProposalFate,
+} from "../proposals/fate.js";
 import { ageSpan, shortDate } from "./age.js";
 import {
   askCardSlotOf,
@@ -425,18 +430,33 @@ export function proposalFateLine(
 /**
  * The "If you ignore it" sentence: what silence DOES, where
  * {@link proposalFateLine} names where the item stands. Review later says
- * the row is out of the count and stays; `objectWork` still waiting says it
- * leaves the count after the Review later clock (`proposalClass` is the
- * display row's, the class the fate rule reads). Every other fate's line
- * already is its consequence.
+ * the row is out of the count and ends unanswered; `objectWork` still waiting
+ * says it leaves the count after the Review later clock and then ends
+ * (`proposalClass` is the display row's, the class the fate rule reads), a
+ * message to send outside says only that it ends (it never leaves the count),
+ * and a gate keeps its line (it never ends unanswered: `agesOutUnanswered`).
+ * Every other fate's line already is its consequence.
  */
 export function proposalFateConsequence(
   fate: ProposalFate,
-  opts: { proposalClass?: string | null; now?: number } = {}
+  opts: {
+    proposalClass?: string | null;
+    /** The display row's type: a message to send outside, or a gate. */
+    proposalType?: string | null;
+    now?: number;
+  } = {}
 ): string {
   if (fate.kind === "review_later") return FATE_COPY.reviewLaterIfIgnored;
-  if (fate.kind === "until_decided" && opts.proposalClass === "objectWork") {
-    return FATE_COPY.leavesCountIfIgnored;
+  if (
+    fate.kind === "until_decided" &&
+    agesOutUnanswered({
+      proposalClass: opts.proposalClass,
+      proposalType: opts.proposalType,
+    })
+  ) {
+    return isOutboundSendProposal(opts.proposalType)
+      ? FATE_COPY.endsIfIgnored
+      : FATE_COPY.leavesCountIfIgnored;
   }
   return proposalFateLine(fate, opts.now);
 }

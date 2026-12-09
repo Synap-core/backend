@@ -217,6 +217,7 @@ import {
 } from "./session-runners.js";
 import {
   deriveSessionHolder,
+  withNobodyRunning,
   holderUnavailable,
   loadHolderAgents,
   nameHolder,
@@ -3860,13 +3861,22 @@ async function packetHolder(
     return holderUnavailable();
   }
   try {
-    const verdict = deriveSessionHolder({
+    const derived = deriveSessionHolder({
       ...facts,
       externalAgent: s.externalAgent.agent,
       runners: s.runners,
       live: s.live,
       waitingOn: s.waitingOn.marks,
     });
+    // A handed session nobody runs is the person's (0497), as on every row.
+    const verdict =
+      (
+        await withNobodyRunning(
+          new Map([[row.id, derived]]),
+          new Map([[row.id, row.userId]]),
+          { now: new Date(s.now) }
+        )
+      ).get(row.id) ?? derived;
     const agents = verdict.agentUserId
       ? await loadHolderAgents([verdict.agentUserId], new Date(s.now))
       : new Map();

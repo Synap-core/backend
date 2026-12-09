@@ -277,7 +277,7 @@ describe("a new AI CANNOT", () => {
       asAgentKey(() =>
         assertAgentKeyMayReject({ agentUserId: OTHER_AGENT }, "reject")
       )
-    ).toThrow(/only reject its own/);
+    ).toThrow(/may not reject this proposal/);
   });
 
   it("read the vault: the read hook narrows secrets to nothing, the door is fenced", () => {

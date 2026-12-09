@@ -48,10 +48,13 @@ import {
   moveEntitiesDoor,
   renameWorkspaceDoor,
   setStartPageDoor,
+  setHealthIgnoreDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
 import {
   ok,
+  withNextSurface,
+  NEXT_SURFACE,
   requireScope,
   readReasoning,
   rejectMissingWriteWorkspace,
@@ -579,7 +582,7 @@ export const workspaceHandlers = {
       icon: args.icon,
       usedWorkspaceIds: args.usedWorkspaceIds,
     });
-    return ok(result);
+    return ok(withNextSurface(result, NEXT_SURFACE.createProject));
   },
   synap_get_project: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
@@ -934,14 +937,17 @@ export const workspaceHandlers = {
     }
     // The inputs take "" and blanks: a blank value counts as not given.
     const str = (v: string | undefined) => v?.trim() || undefined;
+    const viewId = str(args.viewId);
     const cellKey = str(args.cellKey);
     const url = str(args.url);
     const clear = args.clear === true;
-    const chosen = [cellKey, url, clear || undefined].filter(Boolean).length;
+    const chosen = [viewId, cellKey, url, clear || undefined].filter(
+      Boolean
+    ).length;
     if (chosen !== 1) {
       return ok({
         error:
-          "Name exactly one start page: cellKey (a cell from synap_list_cells), url (a website, with podAppClientId when it is a pod app), or clear: true (the space's own home).",
+          "Name exactly one start page: viewId (a bento, board or whiteboard), cellKey (a cell from synap_list_cells), url (a website, with podAppClientId when it is a pod app), or clear: true (no Home).",
       });
     }
     const title = str(args.title);
@@ -953,18 +959,44 @@ export const workspaceHandlers = {
     }
     const primarySurface = clear
       ? null
-      : cellKey
-        ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
-        : {
-            kind: "url" as const,
-            url: url!,
-            ...(title ? { title } : {}),
-            ...(podAppClientId ? { podApp: { clientId: podAppClientId } } : {}),
-          };
+      : viewId
+        ? { kind: "view" as const, viewId, ...(title ? { title } : {}) }
+        : cellKey
+          ? { kind: "cell" as const, cellKey, ...(title ? { title } : {}) }
+          : {
+              kind: "url" as const,
+              url: url!,
+              ...(title ? { title } : {}),
+              ...(podAppClientId
+                ? { podApp: { clientId: podAppClientId } }
+                : {}),
+            };
     return ok(
       await setStartPageDoor(opsActor(ctx), {
         workspaceId,
         primarySurface,
+        reasoning: readReasoning(args),
+      })
+    );
+  },
+  /**
+   * Record or remove a space health ignore. One door:
+   * `workspacesRouter.setHealthIgnore` (the browser's tRPC route).
+   */
+  synap_ignore_health_finding: async (ctx) => {
+    const { toolName, args, apiKeyScopes } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const { workspaceId } = args;
+    // The input takes "": an empty id is refused here.
+    if (!workspaceId) {
+      return ok({ error: "workspaceId is required" });
+    }
+    return ok(
+      await setHealthIgnoreDoor(opsActor(ctx), {
+        workspaceId,
+        key: args.key,
+        ...(args.reason !== undefined ? { reason: args.reason } : {}),
+        ...(args.clear === true ? { clear: true } : {}),
         reasoning: readReasoning(args),
       })
     );

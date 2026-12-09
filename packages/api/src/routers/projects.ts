@@ -222,6 +222,16 @@ export const projectsRouter = router({
   adminList: podAdminProcedure.query(() => readAdminProjectList()),
 
   /**
+   * The same cards, floored on the caller (decision 8ec6b558: a pod member's
+   * Projects grid): only the projects `list` shows them, and of the spaces
+   * each uses only the ones they may see (`readAdminProjectList`'s viewer
+   * branch). `adminList` stays the pod admin's whole-pod read.
+   */
+  cards: podProcedure.query(({ ctx }) =>
+    readAdminProjectList({ userId: ctx.userId })
+  ),
+
+  /**
    * Get a single project by ID
    */
   get: podProcedure

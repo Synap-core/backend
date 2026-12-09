@@ -35,8 +35,8 @@
 import {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
-  CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameSrcdoc,
+  cellFrameSandbox,
   cellModuleHostModulesRefusal,
   cellModuleNeedsKit,
   cellModuleNetworkRefusal,
@@ -50,6 +50,7 @@ import {
   type CellFrameInitContext,
   type CellFrameLens,
   type CellFrameProposed,
+  type CellFrameReview,
   type CellFrameStatus,
   type CellFrameWorkspaceScope,
   type CellFrameWriteRequest,
@@ -66,12 +67,13 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "@heroui/react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2, MousePointerClick } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { Locale } from "@synap-core/types/i18n";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
 import {
@@ -80,8 +82,16 @@ import {
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
-import { frameReadFor } from "./frame-read-door";
+import {
+  frameReadFor,
+  frameReviewKey,
+  frameSurfaceKey,
+  frameSurfaceOfKey,
+  reviewLens,
+  type FrameSurface,
+} from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { NotRun, useFullSize } from "./html-frame";
 import { useFillHeight } from "./fill-height";
@@ -97,7 +107,7 @@ import {
   moduleFrameAnchor,
   useFrameContext,
   withHostFilters,
-  type ScopeFrameAnchor,
+  type FrameAnchor,
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
@@ -114,13 +124,21 @@ export interface ModuleFrameIdentity {
   /** The document it draws, when it draws one (its context's anchor). */
   documentId?: string;
   /**
-   * The space or project it draws WHOLE (the space map on its console page):
-   * its context's anchor, read before the frame runs. A project reads with
-   * the project lens (`frameLensFor`).
+   * The space or project it draws WHOLE (the space map on its console page,
+   * a scope's Home), or the engine object its page draws (a playbook, an
+   * automation, a run): its context's anchor, read before the frame runs. A
+   * project reads with the project lens (`frameLensFor`).
    */
-  anchor?: ScopeFrameAnchor;
+  anchor?: FrameAnchor;
   /** The host's filters on what it shows (`?layer=`), over the context's. */
   filters?: Record<string, unknown>;
+  /**
+   * The host's project FILTER (frame contract 16): this space, only what is
+   * filed in this project (the space's start page, picked by project). The
+   * host stamps it on every read, never the cell's params; another project
+   * is another frame (the host keys the cell on it).
+   */
+  projectFilter?: string;
 }
 
 /**
@@ -133,6 +151,8 @@ export function createModuleFrameHost(options: {
   client: BridgeClient;
   lens: CellFrameLens;
   identity: ModuleFrameIdentity;
+  /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
+  projectFilter?: string;
   theme: () => "light" | "dark";
   /** The console's language: the frame's words follow it (`synap:init` `locale`). */
   locale?: () => Locale;
@@ -144,6 +164,17 @@ export function createModuleFrameHost(options: {
    * rides `synap:init`, and every write from the frame is answered denied.
    */
   proposed?: CellFrameProposed | null;
+  /**
+   * The cell is not approved yet (`review-mode.ts` in the leaf): no write, no
+   * link, and sample reads unless the person chose "Run with my data". The
+   * caller also runs the frame in the review sandbox (`cellFrameSandbox`).
+   */
+  review?: CellFrameReview;
+  /**
+   * The surface its reads are checked as, when it is not the cell's type
+   * (a kept version, `{kind: "cell-version"}`). Default: `{kind: "cell"}`.
+   */
+  readSurface?: FrameSurface | null;
   /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
@@ -189,12 +220,25 @@ export function createModuleFrameHost(options: {
       ...(options.proposed ? { proposed: options.proposed } : {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
-    // THE frame read door, as this cell's type in the host's lens.
+    // THE frame read door, as this cell's type in the host's lens (or the
+    // surface the caller names: a kept version, previewed).
     read: frameReadFor(
       client,
-      identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null,
-      { workspaceId: lens.workspaceId, projectId: lens.projectId ?? null }
+      options.readSurface ??
+        (identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null),
+      {
+        workspaceId: lens.workspaceId,
+        projectId: lens.projectId ?? null,
+        ...(options.projectFilter
+          ? { projectFilter: options.projectFilter }
+          : {}),
+        // The person's opt-in rides the read only when they gave it.
+        ...reviewLens(options.review),
+      }
     ),
+    // In review the leaf denies every write and every link, and reads sample
+    // data unless the person opted in (`cellFrameReviewRead`).
+    ...(options.review ? { review: options.review } : {}),
     write: async (request) => {
       let result: CellBridgeMutateResult;
       try {
@@ -307,24 +351,30 @@ export function readsToRefresh(
 
 /**
  * What the frame's status makes the host draw: the cell, the failed state,
- * or (a cell that says it does not draw this object) the page's own content.
+ * (a cell that says it does not draw this object) the page's own content, or
+ * (a cell opened without the record, view or document it draws:
+ * `needs-subject`) "needs input", never a failure with a Retry that cannot
+ * succeed. Any other reason, or none, is a failure.
  */
 export function moduleFrameStatusOf(
   status: CellFrameStatus
-): "ready" | "failed" | "not-drawn" {
+): "ready" | "failed" | "not-drawn" | "needs-input" {
   if (status.state === "ready") return "ready";
-  return status.reason === "not-drawn" ? "not-drawn" : "failed";
+  if (status.reason === "not-drawn") return "not-drawn";
+  if (status.reason === "needs-subject") return "needs-input";
+  return "failed";
 }
 
 /**
- * The cause a frame's own failure carries (`synap:error`, not `not-drawn`):
- * step `stopped`, with the frame's words for Details. Null for any other
- * status.
+ * The cause a frame's own failure carries (`synap:error`, neither
+ * `not-drawn` nor `needs-subject`): step `stopped`, with the frame's words
+ * for Details. Null for any other status.
  */
 export function moduleFrameFailure(
   status: CellFrameStatus
 ): DrawFailure | null {
-  if (status.state !== "error" || status.reason === "not-drawn") return null;
+  if (status.state !== "error" || moduleFrameStatusOf(status) !== "failed")
+    return null;
   return {
     step: "stopped",
     ...(status.message ? { message: status.message } : {}),
@@ -442,7 +492,10 @@ export function DrawFailed({
 /**
  * What a frame that is not running draws. A cell that declines this object
  * (`not-drawn`) is not a failure: the page's own content (`notDrawn`), or,
- * with none, one quiet "doesn't draw this" beside the door. A frame that
+ * with none, one quiet "doesn't draw this" beside the door. A cell opened
+ * without what it draws (`needs-input`) is not a failure either: Display's
+ * NOTHING TO SHOW state (`PreviewState` empty), no Retry, the door beside
+ * it and the page's own content under it. A frame that
  * left, or failed, says so (the failure with its step and cause), the door
  * beside it, and the page's own content under it (`failedContent`) so the
  * way out stays on the page.
@@ -457,7 +510,7 @@ export function ModuleFrameEnd({
   door,
   onRetry,
 }: {
-  end: "not-drawn" | "left" | "failed" | "room";
+  end: "not-drawn" | "needs-input" | "left" | "failed" | "room";
   failure?: DrawFailure | null;
   /** Why the live room ended (`end: "room"`). */
   roomEnd?: FrameRoomRelayEnd | null;
@@ -476,6 +529,19 @@ export function ModuleFrameEnd({
         line={t("renderer.declined.line")}
         action={door}
       />
+    );
+  }
+  if (end === "needs-input") {
+    return (
+      <div className="flex flex-col gap-3">
+        <PreviewState
+          kind="empty"
+          Icon={MousePointerClick}
+          title={t("renderer.needsInput")}
+          door={door}
+        />
+        {failedContent}
+      </div>
     );
   }
   return (
@@ -557,6 +623,12 @@ export function moduleFrameRefusal(
  * ONE number, so the frame takes the skeleton's place without a jump.
  */
 export const FRAME_INITIAL_HEIGHT = 320;
+/**
+ * An engine object's first height (a playbook's flow, a rule's conditions, a
+ * run's steps): a canvas that reads its whole frame needs room to show more
+ * than a few nodes. Full size stays one press away.
+ */
+export const ENGINE_FRAME_HEIGHT = 560;
 /** How near the viewport a frame mounts: about a screen ahead. */
 export const FRAME_NEAR_MARGIN = "600px 0px";
 
@@ -700,6 +772,7 @@ export function ModuleSandbox({
   full = false,
   bare = false,
   hidden = false,
+  review,
 }: {
   srcDoc: string;
   title: string;
@@ -715,13 +788,18 @@ export function ModuleSandbox({
   bare?: boolean;
   /** Starting: laid out but unseen, under its cover, until the cell is ready. */
   hidden?: boolean;
+  /**
+   * A cell not approved yet: the leaf's review sandbox (scripts only, no
+   * dialogs) instead of the module frame's (`cellFrameSandbox`).
+   */
+  review?: CellFrameReview | null;
 }) {
   return (
     <iframe
       ref={frameRef}
       title={title}
       srcDoc={srcDoc}
-      sandbox={CELL_MODULE_FRAME_SANDBOX}
+      sandbox={cellFrameSandbox("module", review ?? undefined)}
       allow=""
       referrerPolicy="no-referrer"
       onLoad={onLoad}
@@ -751,6 +829,7 @@ export function ModuleFrame({
   workspaceId,
   title,
   fill = false,
+  bare = false,
   refusedAction,
   subject = "cell",
   cover,
@@ -758,6 +837,9 @@ export function ModuleFrame({
   failedContent,
   room,
   proposed,
+  review,
+  readSurface,
+  initialHeight,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -769,6 +851,11 @@ export function ModuleFrame({
   title: string;
   /** Fill the height left under it (a view's page) instead of its own. */
   fill?: boolean;
+  /**
+   * Inline but with no ring of its own: the section around it is the only
+   * box (Storage's forecast, whose cards are boxes already).
+   */
+  bare?: boolean;
   refusedAction?: ReactNode;
   /** What it draws, for its words. */
   subject?: RendererWordSubject;
@@ -794,6 +881,16 @@ export function ModuleFrame({
    * for a cell that declared the `proposed` input. Its frame writes nothing.
    */
   proposed?: CellFrameProposed | null;
+  /**
+   * A cell not approved yet, run in REVIEW MODE (`review-mode.ts`): the
+   * review sandbox (no dialogs), no network grant, no write, no link, and
+   * the host's sample data unless the person chose "Run with my data".
+   */
+  review?: CellFrameReview | null;
+  /** The surface its reads are checked as (a kept version); default its type. */
+  readSurface?: FrameSurface | null;
+  /** Its height until the cell says its own (default `FRAME_INITIAL_HEIGHT`). */
+  initialHeight?: number;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -802,7 +899,7 @@ export function ModuleFrame({
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
   const [status, setStatus] = useState<
-    "starting" | "ready" | "failed" | "not-drawn"
+    "starting" | "ready" | "failed" | "not-drawn" | "needs-input"
   >("starting");
   const [failure, setFailure] = useState<DrawFailure | null>(null);
   // Restarts made by itself after a start that timed out (`afterFrameStall`).
@@ -848,7 +945,15 @@ export function ModuleFrame({
   // The proposed state rides init, which a frame reads once: another state
   // is another frame load (it rebuilds the srcdoc below); an equal one is not.
   const proposedKey = proposed ? JSON.stringify(proposed) : "";
+  // Review mode and the read surface, by value: an equal one keeps the frame.
+  // The sample read is the caller's stable function, read through a ref.
+  const reviewKey = frameReviewKey(review);
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
+  const readSurfaceKey = readSurface ? frameSurfaceKey(readSurface) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
+  // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
+  const hotkeys = useFrameHotkeys();
   const refusal = useMemo(
     () => moduleFrameRefusal(code, hostModules, JSON.parse(depsKey)),
     [code, hostModules, depsKey]
@@ -870,9 +975,13 @@ export function ModuleFrame({
               externalHosts: hostsKey ? hostsKey.split(" ") : [],
               hostModules,
               brandCss,
+              hotkeys,
+              // A cell in review reaches no host, whatever it is granted.
+              ...(reviewKey ? { review: true } : {}),
             }),
     // The theme is read through its ref: a change is posted, not rebuilt.
     [
+      hotkeys,
       code,
       hostsKey,
       hostModules,
@@ -882,12 +991,19 @@ export function ModuleFrame({
       contextWaits,
       brandCss,
       proposedKey,
+      reviewKey,
     ]
   );
 
-  const lens = frameLensFor(anchor, workspaceId, frameContext);
+  const lens = frameLensFor(
+    anchor,
+    workspaceId,
+    frameContext,
+    identity.projectFilter
+  );
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
+  const filterKey = lens.projectFilter ?? "";
   const { typeKey, viewId, entityId, profileSlug } = identity;
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
   // The page's live room, relayed to this frame run (`use-frame-room`).
@@ -907,9 +1023,14 @@ export function ModuleFrame({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
+      ...(filterKey ? { projectFilter: filterKey } : {}),
       identity: frameIdentity,
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
+        : {}),
+      ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
+      ...(readSurfaceKey
+        ? { readSurface: frameSurfaceOfKey(readSurfaceKey) }
         : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
@@ -959,6 +1080,7 @@ export function ModuleFrame({
     client,
     lensKey,
     projectKey,
+    filterKey,
     typeKey,
     viewId,
     entityId,
@@ -967,6 +1089,8 @@ export function ModuleFrame({
     run,
     frameContext,
     proposedKey,
+    reviewKey,
+    readSurfaceKey,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.
@@ -996,10 +1120,15 @@ export function ModuleFrame({
     return () => clearTimeout(timer);
   }, [live, status, run]);
 
-  // The link door and "open this", as for a stored page (`html-frame`).
-  const linkDoor = useFrameLinkDoor(frameRef, live, run);
+  // The link door and "open this", as for a stored page (`html-frame`). In
+  // review no link leaves the frame: the door does not listen.
+  const linkDoor = useFrameLinkDoor(frameRef, live && !reviewKey, run);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
   useFrameModuleDoor(frameRef, live, run);
+  // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
+  // not `on.hotkey` of the bridge host, which a cell in review or a preview
+  // might not have running).
+  useFrameHotkeyDoor(frameRef, live, run);
 
   // The reader switched theme: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).
@@ -1053,10 +1182,23 @@ export function ModuleFrame({
       />
     );
   }
-  if (left || status === "failed" || status === "not-drawn") {
+  if (
+    left ||
+    status === "failed" ||
+    status === "not-drawn" ||
+    status === "needs-input"
+  ) {
     return (
       <ModuleFrameEnd
-        end={left ? "left" : status === "failed" ? "failed" : "not-drawn"}
+        end={
+          left
+            ? "left"
+            : status === "failed"
+              ? "failed"
+              : status === "needs-input"
+                ? "needs-input"
+                : "not-drawn"
+        }
         failure={failure}
         subject={subject}
         notDrawn={notDrawn}
@@ -1108,10 +1250,11 @@ export function ModuleFrame({
               frameRef={frameRef}
               title={title}
               srcDoc={srcDoc}
-              height={fill ? fillHeight : height}
+              height={fill ? fillHeight : (height ?? initialHeight)}
               full={fullSize.isFull}
-              bare={fill}
+              bare={fill || bare}
               hidden={starting}
+              review={reviewKey ? reviewRef.current : null}
               onLoad={() => {
                 // The srcdoc's own load is the first; a later one is the
                 // frame leaving for another address.

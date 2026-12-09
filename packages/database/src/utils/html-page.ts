@@ -14,6 +14,13 @@
  *     frame-read ceiling (`parseDeclaredReads`);
  *   - the stored shape: `documents.type = "html"`, mime `text/html`, the
  *     checked reads on `metadata.reads` (what the frame read door enforces),
+ *     ALWAYS explicit: a page that declares none is stored `reads: []`, so
+ *     the frame read door refuses every read it makes (finding 24f75df1,
+ *     founder, 8 Dec 2026). Only pages written before that carry no `reads`
+ *     (null), and the read door still answers those as before; nothing here
+ *     migrates them. The reads are set once, here: no edit door writes
+ *     `metadata.reads` (a content edit keeps them, the diagnostics and block
+ *     stamps merge other keys), so an edit cannot widen or drop them;
  *     through the ONE create door (`createDocumentWithContent`: fresh key, row,
  *     v1 checkpoint, `document.create.completed`, which the after-save reactor
  *     hears to stamp the page's diagnostics and block manifest).
@@ -64,7 +71,8 @@ export type HtmlPageCheck =
 
 /**
  * The door's checks, pure: the size cap, then the declared reads. `reads`
- * absent or null = undeclared (the page reads nothing).
+ * absent or null = the page declares none (`reads: null` here; the write
+ * stores it as `[]`, so it reads nothing).
  */
 export function checkHtmlPage(input: {
   content: string;
@@ -94,13 +102,17 @@ export type CreateHtmlPageInput = Omit<
   CreateDocumentWithContentInput,
   "type" | "mimeType" | "extension" | "language" | "verbatim"
 > & {
-  /** The page's declared reads (checked here); absent/null = undeclared. */
+  /**
+   * The page's declared reads (checked here); absent/null = it declares none,
+   * stored as `[]` (it reads nothing).
+   */
   reads?: unknown;
 };
 
 /**
  * Write an HTML page: check it, then create it through the ONE create door as
- * `type: "html"`, `text/html`, its checked reads on `metadata.reads`. Throws
+ * `type: "html"`, `text/html`, its checked reads on `metadata.reads` (`[]`
+ * when it declares none: it reads nothing). Throws
  * `HtmlPageRefusal` (nothing written) when the page fails a check.
  */
 export async function createHtmlPage(
@@ -125,7 +137,9 @@ export async function createHtmlPage(
     extension: "html",
     metadata: {
       ...metadata,
-      ...(checked.reads ? { reads: checked.reads } : {}),
+      // Explicit, always: a page that declares none reads nothing (`[]`),
+      // never the undeclared default (null) older pages keep.
+      reads: checked.reads ?? [],
     },
     [HTML_PAGE_DOOR_MARK]: true,
   } as CreateDocumentWithContentInput);

@@ -29,6 +29,7 @@ export {
 } from "./services/library/light-read-queue.js";
 // The Library keep-alive pass (daily): the app registers it in its @synap/jobs slot.
 export { runLibraryKeepAlive } from "./services/library/keep-alive.js";
+export { expireLibraryRelayFiles } from "./services/libraries/add.js";
 // The morning brief pass (every 15 min): the app registers it in its @synap/jobs slot.
 export { runMorningBriefs } from "./services/morning-brief/morning-brief.js";
 export { hubProtocolRouter } from "./routers/hub-protocol/index.js";
@@ -148,6 +149,13 @@ export {
   registerAgentTemplateAnswerReactor,
   type SelfHealReport,
 } from "./services/agent-templates/self-heal.js";
+// Pod care (decision 9c39c3b4): the owner's card for a disk alert; its answer
+// runs the fix they picked through the host action door.
+export {
+  registerPodCareAnswerReactor,
+  runPodCare,
+  type PodCareReport,
+} from "./services/pod-care/index.js";
 export {
   orderWorkspacesByTemplateDependencies,
   type OrderableWorkspaceRow,
@@ -216,7 +224,13 @@ export {
   appSessionMiddleware,
   bearerCredential,
 } from "./middleware/app-session.js";
-export { refuseGuestSession } from "./access/guest-containment.js";
+export {
+  admitPodReadSession,
+  refuseGuestSession,
+} from "./access/guest-containment.js";
+// The renderer bundle's sha-addressed module door (decision a2e3315c):
+// `GET /api/renderers/modules/:sha256` reads one module of the active set.
+export { readRendererHostModuleBySha256 } from "./services/renderers/read-renderer-bundle.js";
 // "Is this person inside this pod at all?" — `/api/session` returns it so a
 // client renders "No access to this pod" instead of collecting 403s.
 export { podAccessOf, type PodAccess } from "./access/pod-access.js";
@@ -457,6 +471,12 @@ export {
 export { runEntityMediaCopy } from "./services/media-copy/copy-entity-media.js";
 export { backfillEntityMediaCopies } from "./services/media-copy/backfill-media-copy.js";
 export { backfillLibraryItemMedia } from "./services/media-copy/backfill-library-media.js";
+export {
+  backfillFalBookmarkMedia,
+  FAL_BOOKMARK_BACKFILL_RUN_CEILING,
+  FAL_BOOKMARK_BACKFILL_RUN_MAX,
+  type FalBookmarkBackfillReport,
+} from "./services/media-copy/backfill-fal-bookmark-media.js";
 export { backfillDocumentTitleHeadings } from "./services/document-title/backfill-title-heading.js";
 export { registerEntityMediaCopyReactor } from "./services/media-copy/media-copy-reactor.js";
 // An automation's `record_observation` step reaches the ONE observation writer
@@ -497,6 +517,7 @@ export {
   type ResolvedKindSyncConfig,
 } from "./services/event-sync/connection-sync.js";
 export { reconcileLiveConnections } from "./services/capabilities/capability-nango-sync.js";
+export { refreshPokedConnectionScopes } from "./services/capabilities/connection-scopes.js";
 export { scanStaleProposals } from "./services/proposals/scan-stale-proposals.js";
 // Exported for @synap/jobs' learning-loop IoC slots (governance-tighten-cron,
 // prompt-quality-cron): jobs cannot import this package statically.

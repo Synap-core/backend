@@ -63,7 +63,10 @@ import { visibleSkillsWhere } from "../skills/visibility.js";
 import { isToolRowLaunchable } from "./verb-launchable.js";
 import { declaredReadOnly } from "./capability-drift.js";
 import { verbType } from "./capability-catalog.js";
-import { toolNotRetiredWhere } from "../tools/visibility.js";
+import {
+  toolNotMethodRowWhere,
+  toolNotRetiredWhere,
+} from "../tools/visibility.js";
 import { rankByTerms, type TermMatch } from "../../utils/term-match.js";
 import type { ProposalPartReach } from "@synap-core/types/proposals";
 import {
@@ -989,7 +992,10 @@ export async function listCapabilities(
                 eq(tools.workspaceId, ctx.workspaceId)
               )
             : isNull(tools.workspaceId),
-        toolNotRetiredWhere()
+        toolNotRetiredWhere(),
+        // A way to connect of a tool (0491) is part of its anchor: never
+        // advertised as its own action.
+        toolNotMethodRowWhere()
       )
     );
 
