@@ -206,6 +206,16 @@ function collectConstants(sources: string[]): Map<string, Set<string>> {
       /\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*["']([A-Za-z_.]+)["']/g
     ))
       add(m[1]!, m[2]!);
+  // An object of string constants (`const WAIT_EVENT_TYPES = { created:
+  // "wait.created", … } as const`): each member reads as `NAME.key`.
+  for (const src of sources)
+    for (const m of src.matchAll(
+      /\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*\{([^{}]*)\}\s*(?:as\s+const)?/g
+    ))
+      for (const member of m[2]!.matchAll(
+        /\b([A-Za-z_]\w*)\s*:\s*["']([A-Za-z_.]+)["']\s*(?:,|$)/g
+      ))
+        add(`${m[1]}.${member[1]}`, member[2]!);
   // Templates of constants (`${SUBJECT}.${ACTION}.completed`), two passes so
   // a template of a template resolves too.
   for (let pass = 0; pass < 2; pass++)
@@ -239,7 +249,7 @@ function resolver(consts: Map<string, Set<string>>) {
     const v = raw.replace(/\s+as\s+const$/, "").trim();
     const literal = /^["'`]([A-Za-z_.]+)["'`]$/.exec(v);
     if (literal) return [literal[1]!];
-    if (/^[A-Z][A-Z0-9_]*$/.test(v)) {
+    if (/^[A-Z][A-Z0-9_]*(?:\.[A-Za-z_]\w*)?$/.test(v)) {
       const known = consts.get(v);
       return known ? [...known] : null;
     }
@@ -463,6 +473,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(
       result.workspaced.get("inbox_item.received.completed")?.with
     ).toBeGreaterThan(0);
+    // A member of a constants object (`WAIT_EVENT_TYPES.fired`) at an
+    // `insert(events)` (the Wait door, one literal type per insert).
+    expect(at("wait.fired")).toContain("insert(events)");
     // A governance phase is found, and then not required.
     expect(result.types.has("entity.update.requested")).toBe(true);
     expect(required.some(([t]) => t === "entity.update.requested")).toBe(false);

@@ -1090,4 +1090,78 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // ── Waits (`database/src/services/waits/waits-service.ts`, one door) ─────
+  WAIT_CREATED: {
+    type: "wait.created",
+    label: "Wait created",
+    domain: "Waits",
+    description: "A Wait was made: a subject started waiting for one thing.",
+    subject: { type: "wait", id: "the Wait" },
+    payload: P.WaitChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
+    // status move, a dev fact, an answer or a proposal).
+    waitable: false,
+  },
+  WAIT_FIRED: {
+    type: "wait.fired",
+    label: "Wait fired",
+    domain: "Waits",
+    description:
+      "What a Wait waited for came: it ended, and its effect is the door's to run.",
+    subject: { type: "wait", id: "the Wait" },
+    payload: P.WaitChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
+    // status move, a dev fact, an answer or a proposal).
+    waitable: false,
+  },
+  WAIT_LAPSED: {
+    type: "wait.lapsed",
+    label: "Wait lapsed",
+    domain: "Waits",
+    description:
+      "A Wait reached its lapse time before what it waited for came.",
+    subject: { type: "wait", id: "the Wait" },
+    payload: P.WaitChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
+    // status move, a dev fact, an answer or a proposal).
+    waitable: false,
+  },
+  WAIT_CANCELLED: {
+    type: "wait.cancelled",
+    label: "Wait cancelled",
+    domain: "Waits",
+    description: "A Wait was stopped by its owner or by the door that made it.",
+    subject: { type: "wait", id: "the Wait" },
+    payload: P.WaitChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
+    // status move, a dev fact, an answer or a proposal).
+    waitable: false,
+  },
+  WAIT_SUPERSEDED: {
+    type: "wait.superseded",
+    label: "Wait superseded",
+    domain: "Waits",
+    description:
+      "A person moved the subject first, so the Wait ended (a visible line, no notice).",
+    subject: { type: "wait", id: "the Wait" },
+    payload: P.WaitChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    // Explicit: no Wait keys on a Wait's own history yet (a Wait keys on a
+    // status move, a dev fact, an answer or a proposal).
+    waitable: false,
+  },
 } as const satisfies Record<string, EventDefinition>;

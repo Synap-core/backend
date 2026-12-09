@@ -468,6 +468,29 @@ export const ExternalWebhookReceivedPayload = z.object({
   inboundDeliveryId: id,
 });
 
+/**
+ * The history row of a Wait change (`wait.created` ... `wait.superseded`),
+ * appended by the Wait door in the same transaction as the row
+ * (`database/src/services/waits/waits-service.ts`).
+ */
+export const WaitChangedPayload = z.looseObject({
+  waitId: id,
+  /** What waits (a status subject) and the part of it, when one. */
+  subjectType: z.string(),
+  subjectId: id,
+  subjectPart: z.string().nullable(),
+  untilRef: z.string(),
+  untilTo: z.string().nullable(),
+  state: z.enum(["waiting", "fired", "lapsed", "cancelled", "superseded"]),
+  outcomeCode: z.string().nullable(),
+  /** The recorded fact that ended it, when one did. */
+  settledEventId: id.nullable(),
+  /** The door that made it (`hold`, `ask`, `link`...). */
+  origin: z.string(),
+  /** The move or run that made it. */
+  cause: z.unknown().optional(),
+});
+
 export const InboxItemReceivedPayload = z.object({
   provider: z.string(),
   account: z.string().optional(),

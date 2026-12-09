@@ -150,22 +150,15 @@ export function waitRecordOf(row: WaitRow): WaitRecord {
   };
 }
 
-/** Append one Wait change to the history, in the caller's transaction. */
-async function appendWaitEvent(
-  tx: Pick<Tx, "insert">,
-  type: string,
-  wait: WaitRecord,
-  at: Date
-): Promise<string> {
-  const id = randomUUID();
-  await tx.insert(events).values({
+/** The `events` row of a Wait change, without its type (one literal per call below). */
+function waitEventRow(wait: WaitRecord, at: Date, id: string) {
+  return {
     id,
     timestamp: at,
-    type,
     subjectType: WAIT_EVENT_SUBJECT_TYPE,
     subjectId: wait.id,
     userId: wait.userId,
-    source: "system",
+    source: "system" as const,
     workspaceId: wait.workspaceId,
     data: {
       waitId: wait.id,
@@ -180,7 +173,46 @@ async function appendWaitEvent(
       origin: wait.origin,
       ...(wait.cause ? { cause: wait.cause } : {}),
     },
-  });
+  };
+}
+
+/**
+ * Append one Wait change to the history, in the caller's transaction. ONE
+ * literal type per insert (`WAIT_EVENT_TYPES.<change>`), not a variable: the
+ * tripwire `emitted-types-catalogued` (@synap/events) reads each type from its
+ * call site and requires it in the fact catalog (`wait.created` ... `wait.superseded`).
+ */
+async function appendWaitEvent(
+  tx: Pick<Tx, "insert">,
+  change: keyof typeof WAIT_EVENT_TYPES,
+  wait: WaitRecord,
+  at: Date
+): Promise<string> {
+  const id = randomUUID();
+  const row = waitEventRow(wait, at, id);
+  switch (change) {
+    case "created":
+      await tx
+        .insert(events)
+        .values({ ...row, type: WAIT_EVENT_TYPES.created });
+      break;
+    case "fired":
+      await tx.insert(events).values({ ...row, type: WAIT_EVENT_TYPES.fired });
+      break;
+    case "lapsed":
+      await tx.insert(events).values({ ...row, type: WAIT_EVENT_TYPES.lapsed });
+      break;
+    case "cancelled":
+      await tx
+        .insert(events)
+        .values({ ...row, type: WAIT_EVENT_TYPES.cancelled });
+      break;
+    case "superseded":
+      await tx
+        .insert(events)
+        .values({ ...row, type: WAIT_EVENT_TYPES.superseded });
+      break;
+  }
   return id;
 }
 
@@ -243,12 +275,7 @@ export async function createWait(
         .returning();
       if (row) {
         const wait = waitRecordOf(row);
-        const eventId = await appendWaitEvent(
-          tx,
-          WAIT_EVENT_TYPES.created,
-          wait,
-          now
-        );
+        const eventId = await appendWaitEvent(tx, "created", wait, now);
         return { status: "created" as const, wait, eventId };
       }
       const [existing] = await tx
@@ -322,12 +349,7 @@ export async function settleWait(
       .returning();
     if (row) {
       const wait = waitRecordOf(row);
-      const eventId = await appendWaitEvent(
-        tx,
-        WAIT_EVENT_TYPES[input.to],
-        wait,
-        now
-      );
+      const eventId = await appendWaitEvent(tx, input.to, wait, now);
       return { status: "settled" as const, wait, eventId };
     }
     const [current] = await tx
