@@ -313,3 +313,7 @@ export * from "./inbound-deliveries.js";
 // Health snapshots (0476, pod health W1): one stored reading per registered
 // health metric per tick.
 export * from "./health-snapshots.js";
+
+// Waits (0499, Waits plan W1): one row per Wait; the one write door is
+// services/waits/waits-service.ts.
+export * from "./waits.js";
