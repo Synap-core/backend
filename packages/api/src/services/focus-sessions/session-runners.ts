@@ -639,6 +639,14 @@ export interface SessionRunner {
   lastSeenAt: string;
   /** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
   live: boolean;
+  /**
+   * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
+   * `X-Synap-Run-Verdict`): the exit code (text, so a signal name fits) and
+   * the verdict (`RUN_VERDICTS`). `null` = it said none; absent on a row not
+   * built by the loader.
+   */
+  exitCode?: string | null;
+  verdict?: string | null;
   /** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
   conversation: AgentConversationRef | null;
 }
@@ -693,6 +701,8 @@ export async function loadSessionRunnersFor(
       provider: sessionRunners.provider,
       firstSeenAt: sessionRunners.firstSeenAt,
       lastSeenAt: sessionRunners.lastSeenAt,
+      exitCode: sessionRunners.exitCode,
+      verdict: sessionRunners.verdict,
       rank: drizzleSql<number>`row_number() OVER (PARTITION BY ${sessionRunners.sessionId} ORDER BY ${sessionRunners.lastSeenAt} DESC)`.as(
         "runner_rank"
       ),
@@ -738,6 +748,8 @@ export async function loadSessionRunnersFor(
       firstSeenAt: asDate(r.firstSeenAt).toISOString(),
       lastSeenAt: lastSeenAt.toISOString(),
       live,
+      exitCode: r.exitCode ?? null,
+      verdict: r.verdict ?? null,
       conversation: resolveAgentConversation({
         clientKey: r.clientKey,
         conversationCwd: r.cwd,
