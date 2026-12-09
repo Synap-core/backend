@@ -1149,7 +1149,8 @@ export function requiredCapabilityKeys(
   row: Pick<InstallationRow, "capabilityKey" | "manifest">,
   os: string | null
 ): string[] {
-  const placement = (row.manifest.placement ?? {}) as {
+  // A row written before its manifest was stored (or a test's bare row) has none: no prerequisite.
+  const placement = (row.manifest?.placement ?? {}) as {
     requires?: { capabilities?: Array<{ slug?: unknown; os?: unknown }> };
   };
   const keys = new Set<string>();

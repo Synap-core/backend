@@ -74,6 +74,8 @@ const MINT_SITES: Record<string, string> = {
     "is_internal key behind a CP-signed JWT.",
   "packages/database/src/scripts/init-hub-keys.ts":
     "Operator bootstrap script, raw SQL (no HTTP door).",
+  "packages/api/src/services/installations/__fixtures__/host-runner-keys.ts":
+    "TEST SEED only (imported by pglite tests, never by runtime code): gives a computer whose switch is on the host.runner key setMachineHostsServices leaves it, so the install doors' INSTALLS_KEY_MISSING refusal does not trip unrelated tests.",
 };
 
 /** A call to a mint primitive — never its own definition. */
