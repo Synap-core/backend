@@ -17,8 +17,7 @@
  * Pure data: no import but types.
  */
 
-import type { z } from "zod";
-import type { agentSpecSchema } from "./index.js";
+import type { AgentSpec } from "./index.js";
 
 export const OFFICIAL_AGENT_TEMPLATES_SOURCE =
   "synap-app@b6cfe5d32 packages/workspace-templates/agents/*.agent.yaml";
@@ -28,8 +27,8 @@ export interface OfficialAgentTemplate {
   slug: string;
   /** `meta.name`: how a person calls it. */
   name: string;
-  /** `spec`, as published (`definition.agent`). */
-  spec: z.input<typeof agentSpecSchema>;
+  /** `spec`, as published (`definition.agent`), in the schema's read shape. */
+  spec: AgentSpec;
 }
 
 export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
