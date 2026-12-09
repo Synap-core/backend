@@ -32639,6 +32639,9 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
+declare const PILLARS_UNAVAILABLE: {
+	readonly status: "unavailable";
+};
 export interface AdminProjectRef {
 	id: string;
 	name: string;
@@ -32665,6 +32668,13 @@ export interface AdminProjectCard {
 	goalCount: number;
 	/** Spaces this project uses, oldest link first. */
 	usedWorkspaces: AdminProjectRef[];
+	/**
+	 * Where the project stands across its pillars (the spaces in
+	 * `usedWorkspaces`): the worst pillar, and how many are moving. The same
+	 * rule as `projects.get`'s `rootHealth`, over the spaces and goals this
+	 * list shows. `{ status: "unavailable" }` = the goals were not read.
+	 */
+	rootHealth: ProjectRootHealth | typeof PILLARS_UNAVAILABLE;
 }
 /** One thing the project's work produced. */
 export interface ProjectOutputItem {

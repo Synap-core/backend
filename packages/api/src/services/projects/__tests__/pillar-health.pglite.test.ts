@@ -83,6 +83,22 @@ vi.mock("../../../utils/permission-check.js", () => ({
   proposedMessageFor: (_t: string, fallback: string) => fallback,
 }));
 
+// The cards' batch read can be made to fail on its own (the last suite):
+// `admin-list.ts` imports it from here, the rest of the module is the real one.
+const cardGoals = vi.hoisted(() => ({ fail: false }));
+vi.mock("../pillar-health.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../pillar-health.js")>();
+  return {
+    ...actual,
+    readRootHealthGoals: (
+      ...args: Parameters<typeof actual.readRootHealthGoals>
+    ) =>
+      cardGoals.fail
+        ? Promise.reject(new Error("goals read failed"))
+        : actual.readRootHealthGoals(...args),
+  };
+});
+
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { SQL, is } from "drizzle-orm";
@@ -121,6 +137,7 @@ import {
   readProjectPillarFields,
   readProjectPillars,
 } from "../pillar-health.js";
+import { readAdminProjectList } from "../admin-list.js";
 
 const ME = "user-me";
 const W_SALES = randomUUID();
@@ -1448,6 +1465,107 @@ describe("addSessionServes — a session filed under a second goal (ticket 3fb0e
       await q(`update focus_sessions set status = 'cancelled' where id = $1`, [
         s,
       ]);
+    }
+  });
+});
+
+describe("the cards carry each project's root health from one grouped read", () => {
+  // Rules out "the list asks once per project" (the reason pillars were left
+  // off the cards), "a card's health follows another rule than the project
+  // page's" and "a failed goals read draws 0 of N pillars moving".
+  const card = async (id: string, viewer?: { userId: string }) =>
+    (await readAdminProjectList(viewer)).find((c) => c.id === id)!;
+
+  it("agrees with the project read, for the pod admin's list and a member's", async () => {
+    const read = await readProjectPillars(ME, P);
+    expect(read!.rootHealth.pillarsTotal).toBeGreaterThan(0);
+    expect((await card(P)).rootHealth).toEqual(read!.rootHealth);
+    expect((await card(P, { userId: ME })).rootHealth).toEqual(
+      read!.rootHealth
+    );
+  });
+
+  it("asks the pod as many queries for six projects as for two", async () => {
+    const spy = vi.spyOn(client, "query");
+    try {
+      await readAdminProjectList();
+      const admin = spy.mock.calls.length;
+      spy.mockClear();
+      await readAdminProjectList({ userId: ME });
+      const member = spy.mock.calls.length;
+      expect(admin).toBeGreaterThan(0);
+      expect(member).toBeGreaterThan(0);
+
+      const added: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const project = randomUUID();
+        const g = randomUUID();
+        added.push(project);
+        await q(
+          `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+           values ($1, $2, $3, 'Batch project', 'active', now(), now())`,
+          [project, ME, W_SALES]
+        );
+        await link("project", project, "workspace", W_SALES, "uses");
+        await link("project", project, "workspace", W_BRAND, "uses");
+        await goal(g, project, "Run it", "active", { uncertainty: "clear" });
+        await link("track", g, "workspace", W_SALES, "advances", {
+          primary: true,
+        });
+      }
+
+      spy.mockClear();
+      const cards = await readAdminProjectList();
+      expect(spy.mock.calls.length).toBe(admin);
+      spy.mockClear();
+      const mine = await readAdminProjectList({ userId: ME });
+      expect(spy.mock.calls.length).toBe(member);
+
+      for (const list of [cards, mine]) {
+        for (const id of added) {
+          // Sales has a running primary goal, Brand has none: one of two.
+          expect(list.find((c) => c.id === id)!.rootHealth).toEqual({
+            state: "no_active_goal",
+            pillarsMoving: 1,
+            pillarsTotal: 2,
+            pillarsEmpty: 1,
+          });
+        }
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a project that uses no space has no pillar, and says so", async () => {
+    const bare = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
+       values ($1, $2, $3, 'Bare project', 'active', now(), now())`,
+      [bare, ME, W_SALES]
+    );
+    expect((await card(bare)).rootHealth).toEqual({
+      state: "no_active_goal",
+      pillarsMoving: 0,
+      pillarsTotal: 0,
+      pillarsEmpty: 0,
+    });
+  });
+
+  it("a failed goals read still answers the cards, each marked unavailable", async () => {
+    cardGoals.fail = true;
+    try {
+      const cards = await readAdminProjectList();
+      expect(cards.length).toBeGreaterThan(0);
+      for (const c of cards) {
+        expect(c.rootHealth).toEqual({ status: "unavailable" });
+      }
+      // The rest of the card stands: its spaces are still listed.
+      expect(
+        cards.find((c) => c.id === P)!.usedWorkspaces.length
+      ).toBeGreaterThan(0);
+    } finally {
+      cardGoals.fail = false;
     }
   });
 });
