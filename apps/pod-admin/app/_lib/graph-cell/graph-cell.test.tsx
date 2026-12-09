@@ -125,4 +125,20 @@ describe("the pod's maps are the bundle's cells", () => {
     expect(out).toContain("Retry");
     expect(out).not.toContain("comes with a Synap plan");
   });
+
+  it("on its own page (Data, Engine) the map fills its region; elsewhere it keeps its box", () => {
+    const key = "cell:synap-renderers:data-map";
+    const onPage = renderToStaticMarkup(
+      <GraphMapView
+        map="data-map"
+        placement={bundleCellPlacement(status([{ key, runtime: "frame" }]), "data-map")}
+        onRetry={() => {}}
+        screen
+      />
+    );
+    expect(onPage).toMatch(/class="h-full min-h-0[^"]*"[^>]*data-testid="data-map-frame"/);
+    expect(onPage).not.toContain("h-[720px]");
+    const boxed = draw("kinds-map", status([{ key: "cell:synap-renderers:kinds-map", runtime: "frame" }]));
+    expect(boxed).toContain("h-[720px]");
+  });
 });

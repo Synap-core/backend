@@ -590,3 +590,87 @@ export function dataKindsAnswer(answer: unknown): DataKindsAnswer {
       links.length > DATA_KINDS_MAX_LINKS,
   };
 }
+
+// ── The selected node of a map (frame → host) ──────────────────────────────
+
+/**
+ * A map page whose host shows the selected node beside the map (pod admin's
+ * Data and Engine, decision 573c6a88): the frame tells the host which node
+ * the person selected with the bridge's `updateContext` (`synap:context-update`,
+ * "what the person is looking at now"; an MCP host reads the same call as
+ * `ui/update-model-context`), under this one key of `meta`. No new message:
+ * the host reads the key, and a host that does not read it loses nothing.
+ *
+ *   frame → host   `synap:context-update` { meta: { mapSelection: { type, id } } }
+ *                  `{ mapSelection: null }` = the person cleared it
+ *
+ * The host says it shows the selection with its filters (`MAP_HOST_SELECTS`,
+ * on `synap:init` `filters`): a map frame that sees it posts the selection
+ * on a node's click instead of opening or drilling; without it the frame
+ * keeps its own click (an older host, or a host with no panel).
+ */
+export const MAP_SELECTION_META_KEY = "mapSelection" as const;
+
+/** What a map node is: a kind of the data map, or a part of the engine. */
+export const MAP_SELECTION_TYPES = [
+  "kind",
+  "playbook",
+  "automation",
+  "tool",
+] as const;
+export type MapSelectionType = (typeof MAP_SELECTION_TYPES)[number];
+
+export interface MapSelection {
+  type: MapSelectionType;
+  /** A kind's slug, or the engine part's id as `engine.map` names it. */
+  id: string;
+}
+
+/** The host filter that says the host shows the selected node. */
+export const MAP_HOST_SELECTS = { selection: "host" } as const;
+
+/** Whether a frame's init `filters` say the host shows the selected node. */
+export function hostShowsMapSelection(filters: unknown): boolean {
+  return recordOf(filters).selection === MAP_HOST_SELECTS.selection;
+}
+
+/** The context-update meta a map frame posts for `selection`. */
+export function mapSelectionMeta(
+  selection: MapSelection | null
+): Record<string, unknown> {
+  return {
+    [MAP_SELECTION_META_KEY]: selection
+      ? { type: selection.type, id: selection.id }
+      : null,
+  };
+}
+
+/**
+ * A context-update's meta → the selection it carries: the node, `null` when
+ * the person cleared it, or `undefined` when the meta says nothing about a
+ * selection (another key, or a selection that is not one: an unknown type,
+ * an id that is not a short string). A malformed one is ignored, never read
+ * as "cleared".
+ */
+export function parseMapSelection(
+  meta: unknown
+): MapSelection | null | undefined {
+  const read = recordOf(meta);
+  if (!Object.prototype.hasOwnProperty.call(read, MAP_SELECTION_META_KEY))
+    return undefined;
+  const value = read[MAP_SELECTION_META_KEY];
+  if (value === null) return null;
+  const sel = recordOf(value);
+  const type = sel.type;
+  const id = sel.id;
+  if (
+    typeof type !== "string" ||
+    !(MAP_SELECTION_TYPES as readonly string[]).includes(type) ||
+    typeof id !== "string" ||
+    id.length === 0 ||
+    id.length > 200
+  ) {
+    return undefined;
+  }
+  return { type: type as MapSelectionType, id };
+}

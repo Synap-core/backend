@@ -170,10 +170,16 @@ export {
   ENGINE_MAP_MAX_TOOLS,
   KINDS_MAP_MAX_KINDS,
   KINDS_MAP_MAX_LINKS,
+  MAP_HOST_SELECTS,
+  MAP_SELECTION_META_KEY,
+  MAP_SELECTION_TYPES,
   dataKindsAnswer,
   dataMapAnswer,
   engineMapAnswer,
+  hostShowsMapSelection,
   kindsMapAnswer,
+  mapSelectionMeta,
+  parseMapSelection,
   type DataKindsAnswer,
   type DataKindsKind,
   type DataKindsLink,
@@ -189,6 +195,8 @@ export {
   type KindsMapKind,
   type KindsMapLink,
   type KindsMapParts,
+  type MapSelection,
+  type MapSelectionType,
 } from "./graph-maps.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {

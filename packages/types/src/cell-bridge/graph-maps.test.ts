@@ -20,10 +20,14 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  MAP_HOST_SELECTS,
   dataKindsAnswer,
   dataMapAnswer,
   engineMapAnswer,
+  hostShowsMapSelection,
   kindsMapAnswer,
+  mapSelectionMeta,
+  parseMapSelection,
 } from "./graph-maps.js";
 import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
@@ -609,5 +613,54 @@ describe("dataKindsAnswer", () => {
     expect(() =>
       dataKindsAnswer({ ...overview, relationBundles: null })
     ).toThrow(/links between kinds could not be read/);
+  });
+});
+
+/**
+ * The selected node of a map (decision 573c6a88): the frame names it in a
+ * context-update's meta and the host reads it back. Rows rule out: a
+ * malformed selection read as "cleared" (it would close the panel the
+ * person opened), an unknown type selected, another meta key read as a
+ * selection, and a host filter other than the one value read as "the host
+ * shows the selection" (the frame would stop drilling for a host with no
+ * panel).
+ */
+describe("a map's selected node", () => {
+  it("round-trips through the context-update meta", () => {
+    const sel = { type: "kind", id: "note" } as const;
+    expect(parseMapSelection(mapSelectionMeta(sel))).toEqual(sel);
+    expect(
+      parseMapSelection(mapSelectionMeta({ type: "automation", id: "a-1" }))
+    ).toEqual({ type: "automation", id: "a-1" });
+  });
+
+  it("reads null as cleared and nothing else as cleared", () => {
+    expect(parseMapSelection(mapSelectionMeta(null))).toBeNull();
+    expect(parseMapSelection({ mapSelection: { type: "kind" } })).toBe(
+      undefined
+    );
+    expect(parseMapSelection({ mapSelection: "note" })).toBe(undefined);
+    expect(
+      parseMapSelection({ mapSelection: { type: "kind", id: "" } })
+    ).toBe(undefined);
+    expect(
+      parseMapSelection({ mapSelection: { type: "kind", id: "x".repeat(201) } })
+    ).toBe(undefined);
+  });
+
+  it("ignores an unknown type and a meta that names no selection", () => {
+    expect(
+      parseMapSelection({ mapSelection: { type: "space", id: "a" } })
+    ).toBe(undefined);
+    expect(parseMapSelection({ title: "Data" })).toBe(undefined);
+    expect(parseMapSelection(null)).toBe(undefined);
+    expect(parseMapSelection([{ mapSelection: null }])).toBe(undefined);
+  });
+
+  it("is shown by the host only under its one filter value", () => {
+    expect(hostShowsMapSelection(MAP_HOST_SELECTS)).toBe(true);
+    expect(hostShowsMapSelection({ selection: "frame" })).toBe(false);
+    expect(hostShowsMapSelection({})).toBe(false);
+    expect(hostShowsMapSelection(undefined)).toBe(false);
   });
 });
