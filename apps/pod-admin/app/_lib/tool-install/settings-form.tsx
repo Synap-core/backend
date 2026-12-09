@@ -243,7 +243,6 @@ const FIELD = {
   radius: "md" as const,
   variant: "bordered" as const,
   className: "max-w-md",
-  validationBehavior: "aria" as const,
 };
 
 /** The props every control's HeroUI field shares. */
@@ -702,7 +701,6 @@ function SizeControl(props: ControlProps) {
         description={description}
         classNames={{ description: "break-words" }}
         min={floor}
-        step="any"
         endContent={
           <span className="text-[12px] text-foreground/60">{unit}</span>
         }
@@ -765,7 +763,6 @@ function DurationControl(props: ControlProps) {
           ? +(field.constraints.max / factor).toFixed(3)
           : undefined
       }
-      step="any"
       endContent={
         <span className="text-[12px] text-foreground/60">{shown}</span>
       }
