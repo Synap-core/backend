@@ -30,6 +30,21 @@ export const en = {
   "made.site.unnamed": "Site",
   "made.site.notRecorded": "Site, not recorded yet",
   "made.reads": "Reads {kinds}",
+  "mine.title": "Made by you",
+  "mine.hint": "The apps and sites you made on this pod.",
+  "mine.empty":
+    "You haven’t made an app on this pod yet. An app made from a playbook, or a site from the Website Factory, shows here.",
+  "offers.title": "Yours, not recorded yet",
+  "offers.hint":
+    "Apps you connected to your pod. If you made one, record it as yours: it then shows above, with what it reads.",
+  "offers.record": "Record it as yours",
+  "offers.recorded": "Recorded",
+  "offers.proposed": "Sent for review",
+  "offers.recordFailed": "That app wasn’t recorded",
+  "offers.failed": "Couldn’t read the apps you connected.",
+  "offers.showAll": "Show all {n}",
+  "offers.via.key": "Key app",
+  "offers.via.podApp": "Signs in with your pod",
   "using.title": "Using your pod",
 } as const;
 
@@ -54,6 +69,21 @@ export const fr: Catalog<typeof en> = {
   "made.site.unnamed": "Site",
   "made.site.notRecorded": "Site, pas encore enregistré",
   "made.reads": "Lit {kinds}",
+  "mine.title": "Faites par vous",
+  "mine.hint": "Les apps et les sites que vous avez faits sur ce pod.",
+  "mine.empty":
+    "Vous n’avez pas encore fait d’app sur ce pod. Une app faite à partir d’un playbook, ou un site de la Website Factory, apparaît ici.",
+  "offers.title": "À vous, pas encore enregistrées",
+  "offers.hint":
+    "Les apps que vous avez connectées à votre pod. Si vous en avez fait une, enregistrez-la comme la vôtre : elle apparaît alors au-dessus, avec ce qu’elle lit.",
+  "offers.record": "L’enregistrer comme la vôtre",
+  "offers.recorded": "Enregistrée",
+  "offers.proposed": "Envoyée pour validation",
+  "offers.recordFailed": "Cette app n’a pas été enregistrée",
+  "offers.failed": "Impossible de lire les apps que vous avez connectées.",
+  "offers.showAll": "Tout afficher ({n})",
+  "offers.via.key": "App à clé",
+  "offers.via.podApp": "Se connecte avec votre pod",
   "using.title": "Qui utilisent votre pod",
 };
 

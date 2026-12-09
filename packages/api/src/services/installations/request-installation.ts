@@ -56,6 +56,7 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { listMachines } from "../machine-roster.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import { deepEqual } from "../capabilities/market-source.js";
 import {
   applyInstallationRequest,
@@ -772,8 +773,17 @@ export async function addCatalogCapability(
   addition: CatalogAddition,
   approverId: string
 ): Promise<InstallableCapability | null> {
-  const { applyMarketInstall } =
+  const { applyMarketInstall, assertApproverMayInstall } =
     await import("../capabilities/marketplace-install.js");
+  // Added for the whole pod (no space): only a pod admin approves it
+  // (finding 15f4851e; the install rung admits no one else to decide it).
+  await assertApproverMayInstall({
+    userId: approverId,
+    kind: "capability",
+    slug: addition.slug,
+    version: addition.version,
+    workspaceId: null,
+  });
   await applyMarketInstall({
     kind: "capability",
     slug: addition.slug,
@@ -1016,6 +1026,19 @@ export async function requestInstallation(
     await ensureLocations(live);
     return { status: "approved", installationId: live.id, jobId };
   }
+
+  // Adding it from the catalog lands it pod-wide (`addCatalogCapability`),
+  // which only a pod admin may approve (the install rung, finding 15f4851e).
+  // The approval also runs on this person's computer, which a pod admin
+  // cannot act on, so a member's ask that needs the addition could never be
+  // approved: say so instead of filing it (after every refusal about the
+  // computer itself, which says more).
+  if (addition && !(await isPodAdmin(input.userId)))
+    return refused(
+      403,
+      "DENIED",
+      `${key} is not on the pod yet, and adding it to the pod is a pod admin's to decide. Ask to install it from the Marketplace first, then ask again for your computer.`
+    );
 
   const perm = await checkPermissionOrPropose({
     userId: input.userId,

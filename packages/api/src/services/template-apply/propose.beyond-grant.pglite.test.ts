@@ -42,6 +42,14 @@
  * (`applyPackagePostWorkspace`), the catalog resolve, delivery side effects.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
+
+// The acting person owns the pod: a template install is a pod admin's
+// (finding e5d12f7d). Under test here is the apply, not who may run it.
+const podAdmins = vi.hoisted(() => new Set<string>());
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => podAdmins.has(userId),
+}));
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -201,6 +209,7 @@ import {
 } from "./propose.js";
 
 const OWNER = randomUUID();
+podAdmins.add(OWNER);
 const AGENT = randomUUID();
 const SPACE = randomUUID();
 const SLUG = "brand-library";

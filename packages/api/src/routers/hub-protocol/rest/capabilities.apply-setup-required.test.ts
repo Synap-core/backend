@@ -17,6 +17,14 @@ import { SetupRequiredError } from "../../../services/proposals/setup-required-e
 const USER = "0aaaaaaa-0000-4000-8000-000000000001";
 
 const applyCapability = vi.fn();
+// The caller is a pod admin unless a case says otherwise: applying a
+// definition is decided on where it lands (finding 15f4851e,
+// `assertMayApplyCapabilityDefinition`), and one with no space lands pod-wide.
+const role = vi.hoisted(() => ({ podAdmin: true }));
+vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => role.podAdmin,
+}));
 vi.mock(
   "../../../services/capabilities/create-from-definition.js",
   async (importOriginal) => {
@@ -80,6 +88,16 @@ const applyReq = (body: Record<string, unknown>) =>
 describe("POST /capabilities/apply — setup-required failures", () => {
   beforeEach(() => {
     applyCapability.mockReset();
+    role.podAdmin = true;
+  });
+
+  it("a member who is not a pod admin is refused (403) a definition that lands pod-wide, and nothing is applied", async () => {
+    role.podAdmin = false;
+    const res = await applyReq({});
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toMatch(/pod admin/);
+    expect(applyCapability).not.toHaveBeenCalled();
   });
 
   it("a missing_field SetupRequiredError answers 400 with the structured body", async () => {

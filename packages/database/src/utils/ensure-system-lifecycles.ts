@@ -140,6 +140,25 @@ export function systemLifecycleKeys(propertySlug: string): string[] {
   return decl.options.map((o) => o.key);
 }
 
+/**
+ * The first option key of the core lifecycle on `propertySlug` in one
+ * category (e.g. the `done` option of `appStatus`), so a caller names a state
+ * by its meaning, never by a word typed again.
+ */
+export function systemLifecycleKeyIn(
+  propertySlug: string,
+  category: LifecycleOption["category"]
+): string {
+  const decl = SYSTEM_LIFECYCLES.find((d) => d.propertySlug === propertySlug);
+  const option = decl?.options.find((o) => o.category === category);
+  if (!option) {
+    throw new Error(
+      `No system lifecycle option "${category}" on "${propertySlug}"`
+    );
+  }
+  return option.key;
+}
+
 export interface EnsureSystemLifecyclesResult {
   declared: string[];
   optionsUpdated: string[];

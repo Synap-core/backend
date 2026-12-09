@@ -57,7 +57,9 @@ function notif(
     category: "ai",
     sourceType: "automation",
     sourceId: `auto-${id}`,
-    type: "automation.notification",
+    // A type that is still a headline item: what an automation says is a
+    // heads-up out of the headline since decision a93a7086 (Q9).
+    type: "inbox.priority_item",
     createdAt: at,
     ...over,
   };

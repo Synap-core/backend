@@ -253,11 +253,19 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
 
   // ─── Queries (cached 30s, only loaded while modal is open) ──────
 
-  const wsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
-    // Also names a proposal's workspace, so it runs for any admin search.
-    enabled: can("workspace"),
+  // Spaces: every space for a pod admin; a member's own spaces for a member
+  // (`workspaces.list`, Lane M: Spaces is a member page, its admin read is
+  // not theirs). Also names a proposal's workspace.
+  const isAdmin = role === "admin";
+  const adminWsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
+    enabled: can("workspace") && isAdmin,
     staleTime: 30_000,
   });
+  const memberWsQuery = trpc.workspaces.list.useQuery(undefined, {
+    enabled: can("workspace") && !isAdmin,
+    staleTime: 30_000,
+  });
+  const wsQuery = isAdmin ? adminWsQuery : memberWsQuery;
 
   const peopleQuery = trpc.workspaces.listPodMembers.useQuery(undefined, {
     enabled: can("person"),
@@ -333,21 +341,28 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     const cap = q ? PER_CATEGORY_WHEN_QUERIED : PER_CATEGORY_DEFAULT;
 
     // Workspaces
+    // A member's rows (`workspaces.list`) carry no member count and name
+    // their type `workspaceType`: the line says only what the row holds.
     const wsItems = (wsQuery.data ?? []) as unknown as Array<{
       id: string;
       name: string;
-      memberCount: number;
-      type: string;
+      memberCount?: number;
+      type?: string;
+      workspaceType?: string;
     }>;
     let bucket: SearchResult[] = [];
     for (const ws of wsItems) {
-      const hay = `${ws.name} ${ws.type}`.toLowerCase();
+      const type = ws.type ?? ws.workspaceType ?? "";
+      const hay = `${ws.name} ${type}`.toLowerCase();
       if (q && !hay.includes(q)) continue;
       bucket.push({
         id: ws.id,
         category: "workspace",
         primary: ws.name,
-        secondary: `${ws.memberCount} member${ws.memberCount === 1 ? "" : "s"} · ${ws.type}`,
+        secondary:
+          typeof ws.memberCount === "number"
+            ? `${ws.memberCount} member${ws.memberCount === 1 ? "" : "s"} · ${type}`
+            : type,
         href: SEARCH_DESTINATION.workspace.href(ws.id),
       });
       if (bucket.length >= cap) break;

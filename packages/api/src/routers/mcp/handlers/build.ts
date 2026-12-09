@@ -143,16 +143,18 @@ function refusalOf(
 }
 
 /**
- * `synap_promote_cell_to_renderer` for ONE playbook, aliased onto the surface
- * door: binding makes the cell the playbook's look in `slot`
- * (a new cell instance, attached, replacing the slot's earlier look); `clear`
- * takes the slot's looks off. Same governance as the surface door: an agent's
- * call is a proposal.
+ * `synap_promote_cell_to_renderer` for ONE playbook, or for the Home of ONE
+ * space or project (lane H3: the one Home store is the scope's `detail`
+ * slot), aliased onto the surface door: binding makes the cell the object's
+ * look in `slot` (a new cell instance, attached, replacing the slot's earlier
+ * look); `clear` takes the slot's looks off. Same governance as the surface
+ * door: an agent's call is a proposal.
  */
 async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
-    playbookId: string;
+    anchor: { kind: "playbook" | "workspace" | "project"; id: string };
+    target: { kind: string; id: string };
     slot: string;
     cellKey: string | null;
     props?: Record<string, unknown>;
@@ -168,8 +170,7 @@ async function promoteOntoAttachment(
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     door: toolName,
   };
-  const anchor = { kind: "playbook" as const, id: input.playbookId };
-  const target = { kind: "playbook", id: input.playbookId };
+  const { anchor, target } = input;
   const { surfaceKeyRefusal } =
     await import("../../../services/surfaces/key-binding.js");
   if (input.cellKey) {
@@ -549,11 +550,31 @@ export const buildHandlers = {
     // view is not an anchor kind (`ANCHOR_KINDS`).
     if (target.kind === "playbook") {
       return promoteOntoAttachment(ctx, {
-        playbookId: target.id,
+        anchor: { kind: "playbook", id: target.id },
+        target: { kind: "playbook", id: target.id },
         slot,
         cellKey: clear ? null : cellKey!,
         props,
         workspaceId,
+        reasoning,
+      });
+    }
+    // A space's or a project's HOME is the surface attached in its `detail`
+    // slot (lane H3, design "Home: one door"): the same alias, anchored to
+    // the scope. A personal Home does not exist (founder, 8 Dec 2026): the
+    // target has no `user` scope (`rendererTargetProblem` above refuses it).
+    if (target.kind === "home") {
+      const of = (await bindingSubjectKindOf(target, userId)) as
+        "workspace" | "project";
+      return promoteOntoAttachment(ctx, {
+        anchor: { kind: of, id: target.id },
+        target: { kind: "home", id: target.id },
+        slot,
+        cellKey: clear ? null : cellKey!,
+        props,
+        workspaceId: await (
+          await import("../../../services/surfaces/scope-home.js")
+        ).scopeHomeSpace({ kind: of, id: target.id }, workspaceId),
         reasoning,
       });
     }

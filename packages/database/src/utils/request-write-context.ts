@@ -872,9 +872,21 @@ export interface WriteSessionFiling {
   readonly projectId: string | null;
 }
 
+/**
+ * One PENDING proposal this request filed (or was handed back as the identical
+ * one already pending), and the session its row names. Read by the MCP door to
+ * hand the agent ONE review link for its pending set (`reviewSetUrl`).
+ */
+export interface FiledProposal {
+  readonly id: string;
+  readonly sessionId: string | null;
+}
+
 /** Mutable on purpose: one ledger per request, appended to by the gate. */
 export interface WriteSessionLedger {
   readonly filings: WriteSessionFiling[];
+  /** The pending proposals this request filed, in filing order, each once. */
+  readonly proposals: FiledProposal[];
 }
 
 /** Run `fn` with an empty ledger the gate fills; read it with {@link getWriteSessionFilings}. */
@@ -882,7 +894,7 @@ export function runWithWriteSessionLedger<T>(fn: () => T): {
   ledger: WriteSessionLedger;
   result: T;
 } {
-  const ledger: WriteSessionLedger = { filings: [] };
+  const ledger: WriteSessionLedger = { filings: [], proposals: [] };
   const result = runWithPatch({ writeSessions: ledger }, fn);
   return { ledger, result };
 }
@@ -906,6 +918,20 @@ export function recordWriteSessionFiling(
     return;
   }
   ledger.filings.push({ sessionId, projectId: project });
+}
+
+/**
+ * Record that this request filed the pending proposal `id` (the insert door,
+ * `insertPendingProposal`, calls it for a new row and for a dedup hit alike).
+ * A no-op outside a ledger scope (every door but MCP), and each id once.
+ */
+export function recordFiledProposal(
+  id: string,
+  sessionId: string | null | undefined
+): void {
+  const ledger = storage.getStore()?.writeSessions;
+  if (!ledger || ledger.proposals.some((p) => p.id === id)) return;
+  ledger.proposals.push({ id, sessionId: sessionId ?? null });
 }
 
 // ═══ Concern: A FILING THAT REPLACES A FAILED PROPOSAL (plan 8032a127 D3) ════

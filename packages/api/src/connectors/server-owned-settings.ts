@@ -55,6 +55,14 @@ export const SERVER_OWNED_WORKSPACE_SETTINGS_KEYS = [
   "proposalId",
   "installedPacks",
   "actionPlacements",
+  // Space health ignores (`settings.healthIgnores[<finding key | check id>] =
+  // { reason }`, read by `space-health.ts`). Written ONLY by
+  // `workspaces.setHealthIgnore` (governed: an agent proposes, the person
+  // approves) through `WorkspaceRepository.setHealthIgnore`. Clients never
+  // receive it, so a settings save without it would erase every ignore, and a
+  // save WITH it would let an editor record an ignore with no approval:
+  // stripped and carried over from the stored row.
+  "healthIgnores",
   // Identity of a SYSTEM space (`pod-admin`): read from the column by the
   // admin-role checks, so a client must never plant or clear it.
   "systemSlug",

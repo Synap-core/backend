@@ -26,9 +26,11 @@ import {
   capabilityGetAnswer,
   playbookGetAnswer,
   capabilitiesListAnswer,
+  dataKindsAnswer,
   dataMapAnswer,
   DATA_MAP_MAX_NODES,
   CELL_BRIDGE_BATCH_MAX,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
   cellBridgeReadRefusal,
@@ -50,6 +52,7 @@ import {
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
+import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
 
 type Params = Record<string, CellBridgeParamValue>;
 
@@ -153,12 +156,17 @@ export async function runFrameBatch(
   return { items };
 }
 
+/** The most step rows read per recent run (`readRecentAutomationRuns`). */
+const AUTOMATION_FRAME_STEPS_PER_RUN = 400;
+
 /**
  * The last `AUTOMATION_FRAME_RECENT_RUNS` runs of an automation the caller
  * has already been shown (its floor is the caller's), newest first, each with
  * its step statuses: ONE bounded read of runs (named columns, never the
  * payload or the snapshot) and ONE `IN (...)` read of their steps (node id
- * and status only, never a step's inputs or output). Constant limit.
+ * and status only, never a step's inputs or output). Constant limits: the
+ * runs, and their steps (`AUTOMATION_FRAME_STEPS_PER_RUN` each, a looping
+ * flow's runaway run never reads unbounded).
  */
 async function readRecentAutomationRuns(
   automationId: string
@@ -196,7 +204,8 @@ async function readRecentAutomationRuns(
         automationStepRuns.runId,
         runs.map((r) => r.id)
       )
-    );
+    )
+    .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
   return runs.map((run) => ({
     run,
     steps: steps.filter((s) => s.runId === run.id),
@@ -207,13 +216,33 @@ async function readRecentAutomationRuns(
  * Run `op` as the viewer in `ctx`, in the space `workspaceId` (null: no
  * space). A refusal or a failed read THROWS: the frame gets an error, never
  * an empty answer.
+ *
+ * `projectFilter` (frame contract 16): "this space, only what is filed in
+ * this project", already judged by the door (the caller sees the project and
+ * it is homed in or used by the space). It needs a space; an op that
+ * `CELL_BRIDGE_PROJECT_FILTER_OPS` says `filters` narrows to the INTERSECTION
+ * of the space and the project; `unaffected` ignores it; `refused` throws.
  */
 export async function runFrameReadOp(
   viewerCtx: Context,
   op: CellBridgeReadOp,
   p: Params,
-  workspaceId: string | null
+  workspaceId: string | null,
+  projectFilter?: string | null
 ): Promise<unknown> {
+  if (projectFilter) {
+    if (!workspaceId) {
+      throw badRequest(`"${op}": a project filter needs a space.`);
+    }
+    if (CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "refused") {
+      throw badRequest(`Project filter not supported for "${op}".`);
+    }
+  }
+  /** The project the op narrows to (only an op that `filters`), else none. */
+  const narrowTo =
+    projectFilter && CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "filters"
+      ? projectFilter
+      : undefined;
   // The space the procedures that read it from the context see (the console
   // sends it as a header per call): the door's lens, nothing else. A role
   // derived for another space does not follow the lens: cleared, so a
@@ -238,6 +267,12 @@ export async function runFrameReadOp(
           limit: int(p.limit, 1, 100) ?? 50,
           offset: int(p.offset, 0, 100_000) ?? 0,
           workspaceId: ws,
+          // Space x project: without `projectWithinWorkspace` the procedure
+          // replaces the space with the caller's whole floor (the project
+          // across every space). It MUST stay on with a project filter.
+          ...(narrowTo
+            ? { projectId: narrowTo, projectWithinWorkspace: true }
+            : {}),
         })
       );
     }
@@ -269,9 +304,23 @@ export async function runFrameReadOp(
     case "lifecycle.board": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
       const days = int(p.windowDays, 1, 366);
+      const boardSlug = required(op, "a profileSlug", str(p.profileSlug));
+      if (narrowTo) {
+        // A KIND's board reads the intersection of the explicit space and the
+        // project (`kindVisibilityConditions`); a ROLE's board drops the space
+        // lens under a project (`roleVisibilityConditions`: the project across
+        // spaces), so it is refused, never answered wider.
+        const resolved = await resolveProfileLifecycle(boardSlug, ws);
+        if (resolved.profileKind === "role") {
+          throw badRequest(
+            `Project filter not supported for "${op}" of a role ("${boardSlug}").`
+          );
+        }
+      }
       return lifecycleRouter.createCaller(ctx).board(
         defined({
-          profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
+          profileSlug: boardSlug,
+          projectId: narrowTo,
           trackId: str(p.trackId),
           window: days ? { days } : undefined,
           firstN: int(p.firstN, 0, 50),
@@ -713,6 +762,21 @@ export async function runFrameReadOp(
     case "engine.map": {
       const { readEngineMap } = await import("./frame-maps.js");
       return readEngineMap(ctx, workspaceId);
+    }
+    // What the pod holds BY KIND (frame contract 19): the System Map's
+    // overview, the aggregate Library's map reads, in the same lens as
+    // `data.map` (with no space, the viewer's whole floor), folded by
+    // `dataKindsAnswer`: each kind's count and the links between kinds.
+    case "data.kinds": {
+      const { graphRouter } = await import("../../routers/graph.js");
+      return dataKindsAnswer(
+        await graphRouter.createCaller(ctx).getSystemMapOverview(
+          defined({
+            workspaceId: ws,
+            allData: ws ? undefined : true,
+          })
+        )
+      );
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

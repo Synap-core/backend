@@ -50,6 +50,14 @@ export const FILE_BUFFERED_MAX_BYTES = 10 * MB;
 export const CONNECTOR_BUFFERED_MAX_BYTES = 25 * MB;
 
 /**
+ * An IMAGE the Library copy or the entity cover copy keeps may be this big
+ * (founder, 8 Dec 2026: "images 25 MB, video 500 MB"; PR 3 had cut it to the
+ * 10 MB buffered default). ONE named value, raised only by those two copy
+ * calls; a copied video keeps the per-type table's 500 MB.
+ */
+export const COPY_IMAGE_MAX_BYTES = 25 * MB;
+
+/**
  * THE per-type file ceiling (contract C4), moved here from the api's
  * `routers/file-upload.ts` (which re-exports it) so the one door for outside
  * media, the upload doors and the declaration parser read ONE table. Bytes

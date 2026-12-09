@@ -25,12 +25,20 @@ import {
   desc,
   drizzleSql,
   eq,
+  inArray,
   links,
   LIVE_PROJECT_TRACK_STATUSES,
+  or,
   projects,
   projectTracks,
   workspaces,
+  type SQL,
 } from "@synap/database";
+import {
+  ownerPrivateVisibleWhere,
+  userVisibleWhere,
+} from "../../utils/user-visible-where.js";
+import { projectMemberBranch } from "../../access/project-visibility.js";
 
 export interface AdminProjectRef {
   id: string;
@@ -66,7 +74,28 @@ const LIVE_STATUSES_SQL = drizzleSql.join(
   drizzleSql`, `
 );
 
-export async function readAdminProjectList(): Promise<AdminProjectCard[]> {
+/**
+ * The projects a person may see in a list: `projects.list`'s floor (owner,
+ * or a member of its space, for a pod-personal project its owner only), or a
+ * project they are a member of (Sites W2 member branch).
+ */
+export function visibleProjectsWhere(userId: string): SQL {
+  return or(
+    ownerPrivateVisibleWhere(projects.workspaceId, projects.userId, userId),
+    projectMemberBranch(userId, undefined)
+  )!;
+}
+
+/**
+ * The cards. With no viewer: every project (pod admin). With a `viewer`
+ * (`projects.cards`, a pod member's grid, decision 8ec6b558): only the
+ * projects they may see (`visibleProjectsWhere`), and of the spaces each
+ * uses only the ones they may see (`userVisibleWhere`). Goal counts are
+ * counts of the visible project's own goals.
+ */
+export async function readAdminProjectList(viewer?: {
+  userId: string;
+}): Promise<AdminProjectCard[]> {
   const [rows, goalRows, useRows] = await Promise.all([
     db
       .select({
@@ -87,6 +116,7 @@ export async function readAdminProjectList(): Promise<AdminProjectCard[]> {
       })
       .from(projects)
       .leftJoin(projectTracks, eq(projectTracks.id, projects.mainGoalId))
+      .where(viewer ? visibleProjectsWhere(viewer.userId) : undefined)
       .orderBy(desc(projects.createdAt)),
     db
       .select({
@@ -95,6 +125,17 @@ export async function readAdminProjectList(): Promise<AdminProjectCard[]> {
         open: drizzleSql<number>`(count(*) filter (where ${projectTracks.status} in (${LIVE_STATUSES_SQL})))::int`,
       })
       .from(projectTracks)
+      .where(
+        viewer
+          ? inArray(
+              projectTracks.projectId,
+              db
+                .select({ id: projects.id })
+                .from(projects)
+                .where(visibleProjectsWhere(viewer.userId))
+            )
+          : undefined
+      )
       .groupBy(projectTracks.projectId),
     db
       .select({
@@ -110,7 +151,8 @@ export async function readAdminProjectList(): Promise<AdminProjectCard[]> {
         and(
           eq(links.fromType, "project"),
           eq(links.toType, "workspace"),
-          eq(links.linkType, "uses")
+          eq(links.linkType, "uses"),
+          viewer ? userVisibleWhere(workspaces.id, viewer.userId) : undefined
         )
       )
       .orderBy(asc(links.createdAt), asc(links.id)),

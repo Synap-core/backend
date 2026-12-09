@@ -10,8 +10,9 @@
  *
  * Kinds covered here: `command/execute` (the materializer's
  * `commandPolicyRefusal`), `focus_session/update` (the approval's
- * `detectServerStampedWrites`) and `playbook/create` (the definition check,
- * read unmocked: a `subjectProfile` that names no profile), all in the
+ * `detectServerStampedWrites`), `playbook/create` (the definition check,
+ * read unmocked: a `subjectProfile` that names no profile), and the entity
+ * kinds (`kindForCreate`, `assertEntityTargetLive`, with their class), all in the
  * request envelope every `checkPermissionOrPropose` door stores. The recipe
  * run is the seam test `execute-capability.recipe-at-filing.test.ts`; that a
  * read which fails files as before is `can-apply.test.ts`.
@@ -47,6 +48,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import { ProposalCannotApplyError } from "./can-apply.js";
+import { ENTITY_TARGET_GONE_MESSAGE } from "./entity-target.js";
 
 const WS = randomUUID();
 
@@ -201,10 +203,105 @@ describe("the one filing check, at createPendingProposal", () => {
   it("a kind with no entry is filed as before", async () => {
     const targetId = randomUUID();
     await file({
+      targetType: "document",
+      targetId,
+      proposalType: "create",
+      data: envelope("document", "create", { title: "a note" }),
+    });
+    expect(await rowsFor(targetId)).toBe(1);
+  });
+});
+
+/**
+ * P1 (founder, 7 Dec 2026: "an approval never changes nothing"): the entity
+ * kinds are checked when FILED by the function their approval runs, and the
+ * refusal carries the failure class the approval would record.
+ */
+describe("entity changes that cannot apply are refused when filed, with their class", () => {
+  async function entity(deleted: boolean): Promise<string> {
+    const id = randomUUID();
+    await h.client!.query(
+      `insert into entities (id, title, deleted_at) values ($1, 'A record', ${deleted ? "now()" : "null"})`,
+      [id]
+    );
+    return id;
+  }
+
+  it("an update of a deleted record: target_missing, NO row", async () => {
+    const id = await entity(true);
+    const err = await file({
+      targetType: "entity",
+      targetId: id,
+      proposalType: "update",
+      data: envelope("entity", "update", { id, title: "Renamed" }),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProposalCannotApplyError);
+    expect(err).toMatchObject({
+      code: "BAD_REQUEST",
+      reasonCode: "TARGET_MISSING",
+      errorClass: "target_missing",
+      message: ENTITY_TARGET_GONE_MESSAGE,
+    });
+    expect(await rowsFor(id)).toBe(0);
+  });
+
+  it("a delete of a record that never existed: target_missing, NO row", async () => {
+    const id = randomUUID();
+    const err = await file({
+      targetType: "entity",
+      targetId: id,
+      proposalType: "delete",
+      data: envelope("entity", "delete", { id }),
+    }).catch((e: unknown) => e);
+    expect(err).toMatchObject({
+      reasonCode: "TARGET_MISSING",
+      errorClass: "target_missing",
+    });
+    expect(await rowsFor(id)).toBe(0);
+  });
+
+  it("an update of a live record is filed as before", async () => {
+    const id = await entity(false);
+    await file({
+      targetType: "entity",
+      targetId: id,
+      proposalType: "update",
+      data: envelope("entity", "update", { id, title: "Renamed" }),
+    });
+    expect(await rowsFor(id)).toBe(1);
+  });
+
+  it("a create whose kind is not available in its space: kind_missing, NO row", async () => {
+    const targetId = randomUUID();
+    const err = await file({
       targetType: "entity",
       targetId,
       proposalType: "create",
-      data: envelope("entity", "create", { title: "a note" }),
+      data: envelope("entity", "create", {
+        profileSlug: "no-such-kind",
+        title: "x",
+      }),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProposalCannotApplyError);
+    expect(err).toMatchObject({
+      reasonCode: "KIND_MISSING",
+      errorClass: "kind_missing",
+      message: expect.stringContaining("Profile not found: no-such-kind"),
+    });
+    expect(await rowsFor(targetId)).toBe(0);
+  });
+
+  it("a create whose kind resolves (a pod-wide kind) is filed as before", async () => {
+    await h.client!.query(
+      `insert into profiles (id, slug, scope, is_active, profile_kind, origin) values ($1, 'memo', 'system', true, 'kind', 'system')`,
+      [randomUUID()]
+    );
+    const targetId = randomUUID();
+    await file({
+      targetType: "entity",
+      targetId,
+      proposalType: "create",
+      data: envelope("entity", "create", { profileSlug: "memo", title: "x" }),
     });
     expect(await rowsFor(targetId)).toBe(1);
   });

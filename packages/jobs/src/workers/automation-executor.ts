@@ -135,7 +135,10 @@ import {
 } from "./steps/ledger-query.js";
 import { executePlaybookRun } from "./steps/playbook-run.js";
 import { runFilingOfFlow } from "../utils/run-filing.js";
-import { isIngestOnlyAutomation } from "../utils/ingest-only-run.js";
+import {
+  isIngestOnlyAutomation,
+  nodeNeedsRunSession,
+} from "../utils/ingest-only-run.js";
 import {
   AI_DISPATCH_GUARDRAILS,
   AUTOMATION_SKIP_REASONS,
@@ -472,10 +475,10 @@ async function executeAutomationFlow(params: {
       );
   }
 
-  // ── Open (or resume) a focus session for this run ──────────────────────────
-  // Every non-playbook-delegate automation run gets a session so all proposals
-  // it creates carry the session's id and group under one reviewable card, and
-  // the automation's data lives ON the session (openRunSession's contract).
+  // Open (or resume) the run's session only when a person or agent must work
+  // in it (decision d475fb8c R9): before the first node that
+  // `nodeNeedsRunSession`, or when a write is PROPOSED. A run that only
+  // routes, reads or writes directly opens none.
   //
   // A "playbook-delegate" automation is a single-node `playbook_run` flow
   // (e.g. a compiled schedule activator, a loop trigger) —
@@ -502,41 +505,9 @@ async function executeAutomationFlow(params: {
   // judge its writes.
   const runAgentUserId = principal.authorAgentUserId;
 
-  if (!isPlaybookDelegate && !isIngestOnly && !runSessionId) {
-    // Channel resolution — the ONE door shared with the run-narration path
-    // (`resolveRunChannel`), switching on `metadata.resultRouting`: a per-entity
-    // automation lands each run in its subject's own channel; otherwise an
-    // explicit trigger-bound channel wins (e.g. a Discord-triggered automation
-    // posts back to its source channel); otherwise THE automation's durable
-    // per-type run channel so every run's activity lands in one room.
-    const boundChannelId = await resolveRunChannel(automation, run);
-
-    const opened = await openRunSession({
-      userId: ownerId,
-      workspaceId,
-      goal: automation.name || `Automation run ${runId}`,
-      // Name + instance ("Daily client briefing — 12 Oct"): a recurring
-      // automation's run sessions are told apart by date, never by a cut name.
-      title: buildDerivedSessionTitle({
-        kind: "run",
-        name: automation.name || "Automation run",
-        at: new Date(),
-      }),
-      source: "automation",
-      automationId,
-      automationRunId: runId,
-      channelId: boundChannelId,
-      // A worker enabled on a goal files its run in that goal (R3), the
-      // same goal its playbook_run node files the playbook sessions in.
-      ...runFilingOfFlow(flow),
-      agentUserId: runAgentUserId ?? undefined,
-    });
-    runSessionId = opened.sessionId;
-    sessionOwned = !opened.reused;
-  }
-
   // Downstream propose calls and the delay-resumption re-enqueue thread THIS —
   // never the raw `automationContext` — so proposals carry the session id.
+  // `ensureRunSession` fills its session fields once the run opens one.
   const runContext: ExecutionPayload["automationContext"] = {
     ...automationContext,
     focusSessionId: runSessionId,
@@ -546,13 +517,65 @@ async function executeAutomationFlow(params: {
   // a bound refresher's `document.update` is judged as the run's agent, in
   // the run's session). Absent when the run has no session of its own. The
   // agent it is judged as is the principal's (null: the owner's rights).
-  const automationRun = runSessionId
-    ? {
-        sessionId: runSessionId,
-        agentUserId: principal.governedAgentUserId,
-        authorAgentUserId: principal.authorAgentUserId,
-      }
-    : null;
+  const automationRunOf = (sessionId: string | undefined) =>
+    sessionId
+      ? {
+          sessionId,
+          agentUserId: principal.governedAgentUserId,
+          authorAgentUserId: principal.authorAgentUserId,
+        }
+      : null;
+  let automationRun = automationRunOf(runSessionId);
+
+  // Opens the run's session at most once, the first time a node or a proposed
+  // write needs it; answers the session id (undefined for a run that never
+  // opens one: a playbook delegate or an ingest-only automation). The promise
+  // is memoized even when it rejects: a transient failure to open fails every
+  // later node that needs the session, visibly, rather than retrying.
+  let openingRunSession: Promise<string | undefined> | null = null;
+  const ensureRunSession = (): Promise<string | undefined> => {
+    if (runSessionId || isPlaybookDelegate || isIngestOnly) {
+      return Promise.resolve(runSessionId);
+    }
+    openingRunSession ??= (async () => {
+      // Channel resolution — the ONE door shared with the run-narration path
+      // (`resolveRunChannel`), switching on `metadata.resultRouting`: a
+      // per-entity automation lands each run in its subject's own channel;
+      // otherwise an explicit trigger-bound channel wins (e.g. a
+      // Discord-triggered automation posts back to its source channel);
+      // otherwise THE automation's durable per-type run channel so every run's
+      // activity lands in one room.
+      const boundChannelId = await resolveRunChannel(automation, run);
+
+      const opened = await openRunSession({
+        userId: ownerId,
+        workspaceId,
+        goal: automation.name || `Automation run ${runId}`,
+        // Name + instance ("Daily client briefing — 12 Oct"): a recurring
+        // automation's run sessions are told apart by date, never by a cut name.
+        title: buildDerivedSessionTitle({
+          kind: "run",
+          name: automation.name || "Automation run",
+          at: new Date(),
+        }),
+        source: "automation",
+        automationId,
+        automationRunId: runId,
+        channelId: boundChannelId,
+        // A worker enabled on a goal files its run in that goal (R3), the
+        // same goal its playbook_run node files the playbook sessions in.
+        ...runFilingOfFlow(flow),
+        agentUserId: runAgentUserId ?? undefined,
+      });
+      runSessionId = opened.sessionId;
+      sessionOwned = !opened.reused;
+      runContext.focusSessionId = runSessionId;
+      runContext.focusSessionOwned = sessionOwned;
+      automationRun = automationRunOf(runSessionId);
+      return runSessionId;
+    })();
+    return openingRunSession;
+  };
 
   const closeSessionIfOwned = async (): Promise<void> => {
     if (sessionOwned && runSessionId && !runSuspended) {
@@ -855,6 +878,9 @@ async function executeAutomationFlow(params: {
         continue;
       }
 
+      // The run's session, opened before the first node that needs one.
+      if (nodeNeedsRunSession(node)) await ensureRunSession();
+
       // Create step run record
       const [stepRun] = await db
         .insert(automationStepRuns)
@@ -1156,7 +1182,8 @@ async function executeAutomationFlow(params: {
                 actingUserId,
                 { nodeId: node.id, stepRunId: stepRun.id },
                 run?.subjectEntityId,
-                producerAgentUserId
+                producerAgentUserId,
+                ensureRunSession
               );
               break;
             }
@@ -1305,7 +1332,8 @@ async function executeAutomationFlow(params: {
                           actingUserId,
                           { nodeId: childNode.id, stepRunId: stepRun.id },
                           run?.subjectEntityId,
-                          producerAgentUserId
+                          producerAgentUserId,
+                          ensureRunSession
                         );
                         break;
                       case "condition": {

@@ -183,6 +183,7 @@ import { SCOPE_HOME_CATALOGS, en } from "./copy";
 import {
   homeState,
   homeViewChoices,
+  isDrawableHomeCell,
   homeWrite,
   projectLandingTab,
   projectWhiteboardHome,
@@ -240,21 +241,42 @@ beforeEach(() => {
   h.toasts = [];
 });
 
-describe("the Home draws what is bound", () => {
-  it("a bound cell runs, opened on the space", () => {
-    h.effective = page({ kind: "cell", cellKey: MAP, props: {} }, "workspace");
+/** An answer whose space or project carries `look` in its `detail` slot. */
+const attachedHome = (look: unknown) =>
+  ok({
+    "entity-detail": { kind: "cell", cellKey: "entity-detail" },
+    sources: { "entity-detail": "default" },
+    attached: { "entity-detail": look, "entity-card": null },
+  });
+
+describe("the Home draws what is attached in its detail slot (the one store)", () => {
+  it("an attached cell runs, opened on the space", () => {
+    h.effective = attachedHome({
+      surface: { type: "cell_instance", id: "ci-map" },
+      body: "cell",
+      cellKey: MAP,
+      props: {},
+    });
     html(<ScopeHome scope={space} />);
     expect(h.cellAsked).toEqual([{ typeKey: MAP }]);
   });
 
-  it("a bound view opens as the Home (its own resolution, else its door)", () => {
-    h.effective = page(
-      { kind: "view", viewId: HOME_VIEW, title: "Cockpit" },
-      "workspace"
-    );
+  it("an attached view opens as the Home (its own resolution, else its door)", () => {
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
     const out = html(<ScopeHome scope={space} />);
     expect(out).toContain(`/open/view/${HOME_VIEW}`);
     expect(out).not.toContain(en["home.pick.view.set"]);
+  });
+
+  it("a home binding left in renderer_bindings is no Home: the invitation (lane H3)", () => {
+    h.effective = page({ kind: "cell", cellKey: MAP, props: {} }, "workspace");
+    const out = html(<ScopeHome scope={space} />);
+    expect(out).toContain("Give this space a Home");
+    expect(h.cellAsked).toEqual([]);
   });
 });
 
@@ -390,6 +412,67 @@ describe("the model", () => {
         },
       })
     ).toEqual({ state: "cell", cellKey: "generated:space-cockpit" });
+  });
+
+  it("a space package's frame module made for the desktop app is said, not drawn (finding 5d0bc7be)", () => {
+    const status = {
+      bundle: BUNDLE,
+      defaults: {},
+      installed: [
+        {
+          key: "cell:builder-workspace:home",
+          runtime: "frame" as const,
+          contentKind: "widget",
+          viewTypes: [],
+        },
+      ],
+    };
+    expect(isDrawableHomeCell(status, "cell:builder-workspace:home")).toBe(
+      false
+    );
+    expect(
+      homeState({
+        state: "resolved",
+        resolution: {
+          kind: "cell",
+          ref: { kind: "cell", cellKey: "cell:builder-workspace:home" },
+          via: "attached-surface",
+          readFailed: false,
+        },
+        status,
+      })
+    ).toEqual({ state: "undrawable" });
+  });
+
+  it("draws what this host runs: the bundle's cell, a page cell, an HTML cell", () => {
+    const status = {
+      bundle: BUNDLE,
+      defaults: {},
+      installed: [
+        {
+          key: MAP,
+          runtime: "frame" as const,
+          contentKind: "widget",
+          viewTypes: [],
+        },
+        {
+          key: "cell:acme:cockpit",
+          runtime: "frame" as const,
+          contentKind: "entity-detail",
+          viewTypes: [],
+        },
+        {
+          key: "generated:space-cockpit",
+          runtime: "direct" as const,
+          contentKind: "widget",
+          viewTypes: [],
+        },
+      ],
+    };
+    expect(isDrawableHomeCell(status, MAP)).toBe(true);
+    expect(isDrawableHomeCell(status, "cell:acme:cockpit")).toBe(true);
+    expect(isDrawableHomeCell(status, "generated:space-cockpit")).toBe(true);
+    expect(isDrawableHomeCell(status, "cell:not:installed")).toBe(false);
   });
 
   it("speaks through its catalog, French included", () => {
@@ -554,5 +637,35 @@ describe("which tab a project's page opens on", () => {
   it("a map link (?layer=) opens the map; any other the Home", () => {
     expect(projectLandingTab("data")).toBe("map");
     expect(projectLandingTab(null)).toBe("home");
+  });
+});
+
+describe("a Home pod admin cannot draw (lane H3, finding 5d0bc7be)", () => {
+  const undrawable = () =>
+    ok({
+      "entity-detail": null,
+      sources: { "entity-detail": null },
+      attached: {
+        "entity-detail": {
+          surface: { type: "cell_instance", id: "ci-1" },
+          body: "cell",
+          cellKey: "cell:builder-workspace:home",
+          props: {},
+        },
+        "entity-card": null,
+      },
+    });
+
+  it("explains it, with ONE filled act: Choose another Home; never a dead block", () => {
+    h.effective = undrawable();
+    const out = html(<ScopeHome scope={space} onChooseHome={() => {}} />);
+    expect(out).toContain("This space’s Home can’t be shown here");
+    expect(out).toContain(en["home.undrawable.choose"]);
+    expect(out.match(/data-color="primary"/g) ?? []).toHaveLength(1);
+    expect(out.match(/<button/g) ?? []).toHaveLength(1);
+    // Nothing runs in its place: no frame cell is asked for, and the
+    // invitation (which would say nothing is set) is not drawn.
+    expect(h.cellAsked).toEqual([]);
+    expect(out).not.toContain(en["home.pick.view.set"]);
   });
 });

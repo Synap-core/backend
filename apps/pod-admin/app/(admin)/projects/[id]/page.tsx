@@ -68,12 +68,10 @@ function ProjectPageInner() {
     workspaceId: project?.workspaceId ?? null,
   };
   const home = useHomeState(homeScope);
-  // Change Home is offered once a Home is set; with none, the invitation is
-  // already the page's first section.
-  const homeIsSet =
-    home.state === "cell" ||
-    home.state === "surface" ||
-    home.state === "undrawable";
+  // Change Home is offered once a Home is drawn. With none, the invitation is
+  // already the page's first section; with one pod admin cannot draw, the
+  // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
+  const homeIsSet = home.state === "cell" || home.state === "surface";
 
   if (query.isLoading) return <PageFallback />;
   if (!project) {
@@ -130,7 +128,12 @@ function ProjectPageInner() {
           {
             key: "home",
             label: th("home.tab"),
-            content: <ScopeHome scope={homeScope} />,
+            content: (
+              <ScopeHome
+                scope={homeScope}
+                onChooseHome={() => setPicking(true)}
+              />
+            ),
           },
           {
             key: "map",

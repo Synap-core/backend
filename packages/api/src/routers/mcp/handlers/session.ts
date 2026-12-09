@@ -43,7 +43,10 @@ import { stageRunnerSchema } from "../../../schemas/playbook-runner.js";
 import { requestClientKey } from "../../../services/focus-sessions/resolve-work-session.js";
 import { newSessionClientKey } from "../../../services/focus-sessions/session-client-binding.js";
 import { sessionWriteEcho } from "./session-write-echo.js";
-import { judgeCompleteOutput } from "./session-complete-output-honesty.js";
+import {
+  appliedOtherChanges,
+  judgeCompleteOutput,
+} from "./session-complete-output-honesty.js";
 import { launchInputs, launchPlaybook } from "./build.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { fitReply } from "./fit-reply.js";
@@ -1752,6 +1755,24 @@ export const sessionHandlers = {
         });
       }
     }
+    // The project the session had BEFORE the write: the service drops a
+    // `projectId` equal to it (the URL lens), so only a differing one is a
+    // filing. Needed only to judge a `completeOutput` claim.
+    const priorProjectId =
+      args.completeOutput !== undefined && args.projectId !== undefined
+        ? (
+            await db
+              .select({ projectId: focusSessions.projectId })
+              .from(focusSessions)
+              .where(
+                and(
+                  eq(focusSessions.id, sessionId),
+                  eq(focusSessions.userId, userId)
+                )
+              )
+              .limit(1)
+          )[0]?.projectId
+        : undefined;
     const result = await updateFocusSession({
       sessionId,
       userId,
@@ -1902,27 +1923,21 @@ export const sessionHandlers = {
           userId,
           agentUserId,
         });
-        // `completeOutput` rides the SUCCESS response, not an error: the rest
-        // of the patch landed. Without it a refused mark is indistinguishable
-        // from a completed one — the row simply comes back unchanged and the
-        // agent reads that as done.
-        // A claim that matched nothing (or hit the human's slot) changed
-        // nothing: never `updated` with the failure buried inside.
+        // `completeOutput` rides the SUCCESS response when the claim landed or
+        // when other fields of the patch applied (`partial`, verdict visible).
+        // A claim that matched nothing (or hit the human's slot) while nothing
+        // else changed is an ERROR naming the output keys: never `updated`
+        // with the failure buried inside.
         const honesty = judgeCompleteOutput({
           completeOutput: result.completeOutput,
           expectedOutputs: result.session.expectedOutputs as
             ExpectedOutput[] | null | undefined,
-          appliedOtherChanges:
-            editsLinks ||
-            Object.entries(args).some(
-              ([k, v]) =>
-                v !== undefined &&
-                k !== "completeOutput" &&
-                k !== "expectedStatus" &&
-                k !== "expectedStage" &&
-                !NOT_A_FIELD_UPDATE.has(k) &&
-                !(k === "projectId" && v === result.session.projectId)
-            ),
+          appliedOtherChanges: appliedOtherChanges({
+            args,
+            editsLinks,
+            priorProjectId,
+            notAFieldUpdate: NOT_A_FIELD_UPDATE,
+          }),
         });
         if (honesty.kind === "error") {
           return reply({

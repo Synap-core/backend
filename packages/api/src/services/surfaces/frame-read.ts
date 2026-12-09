@@ -143,6 +143,7 @@ import {
 } from "@synap/database/schema";
 import {
   BOARD_FRAME_READS,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
@@ -206,6 +207,23 @@ export const FRAME_READ_PERSON_ONLY = "FRAME_READ_PERSON_ONLY" as const;
 export const FRAME_READ_REVIEW_SAMPLE_ONLY =
   "FRAME_READ_REVIEW_SAMPLE_ONLY" as const;
 
+/**
+ * A project filter the door will not answer (400): on a surface that is not a
+ * cell in a space, given with a project lens, or on an op that is a set of
+ * the space's records the pod cannot narrow to the project
+ * (`CELL_BRIDGE_PROJECT_FILTER_OPS`). Never the whole space dressed as the
+ * project's.
+ */
+export const FRAME_PROJECT_FILTER_UNSUPPORTED =
+  "FRAME_PROJECT_FILTER_UNSUPPORTED" as const;
+
+/**
+ * A project the caller sees, filtered into a space it is neither homed in nor
+ * used by (403). A project the caller cannot see is `FRAME_SPACE_FORBIDDEN`
+ * instead, the same answer as a project that does not exist.
+ */
+export const FRAME_PROJECT_NOT_IN_SPACE = "FRAME_PROJECT_NOT_IN_SPACE" as const;
+
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
 
@@ -260,6 +278,8 @@ export class FrameReadError extends Error {
       | typeof FRAME_READ_REVIEW_SAMPLE_ONLY
       | typeof FRAME_READ_PERSON_ONLY
       | "FRAME_READ_UNKNOWN_OP"
+      | typeof FRAME_PROJECT_FILTER_UNSUPPORTED
+      | typeof FRAME_PROJECT_NOT_IN_SPACE
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
     message: string
@@ -779,6 +799,12 @@ export async function frameRead(
     /** The host's project lens (a cell or a draft on a project). */
     projectId?: string | null;
     /**
+     * The host's project FILTER (frame contract 16): this space, only what
+     * is filed in this project. A cell with a space only; never with
+     * `projectId`.
+     */
+    projectFilter?: string | null;
+    /**
      * A review surface only (a proposal, a cell version): the viewer chose
      * "Run with my data" (only `true` counts, and only from a person). Without
      * it a review frame reads no real row.
@@ -816,6 +842,27 @@ export async function frameRead(
     agentUserId: ctx.agentUserId,
     keyWorkspaceId: ctx.keyWorkspaceId,
   });
+
+  // The project filter (frame contract 16): a cell in a space, alone, on an op
+  // the pod can narrow. Judged by shape here; the project itself below, after
+  // the space (so a refusal never tells a project exists).
+  const projectFilter = input.projectFilter ?? null;
+  if (projectFilter) {
+    if (input.surface.kind !== "cell" || !input.workspaceId) {
+      throw new FrameReadError(
+        400,
+        FRAME_PROJECT_FILTER_UNSUPPORTED,
+        "A project filter is for a cell drawn in a space."
+      );
+    }
+    if (input.projectId) {
+      throw new FrameReadError(
+        400,
+        FRAME_PROJECT_FILTER_UNSUPPORTED,
+        "A project filter and a project lens cannot be given together."
+      );
+    }
+  }
 
   let surface: LoadedSurface | null;
   let notYours = false;
@@ -883,6 +930,36 @@ export async function frameRead(
         );
       }
     }
+    // A project filter: the project must be visible to the caller (the same
+    // 403 as a project that does not exist) and homed in or used by THIS
+    // space (`listProjectSpaceIds`, narrowed to the spaces the caller reads),
+    // so a key bound to space A cannot filter space B. Then the op: one that
+    // is a set of records the pod cannot narrow is refused, never answered
+    // for the whole space.
+    if (projectFilter) {
+      const spaces = await callerProjectSpaces(principal, projectFilter);
+      if (!spaces) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You cannot read this project."
+        );
+      }
+      if (!lens || !spaces.ids.includes(lens)) {
+        throw new FrameReadError(
+          403,
+          FRAME_PROJECT_NOT_IN_SPACE,
+          "This project is neither homed in nor used by this space."
+        );
+      }
+      if (CELL_BRIDGE_PROJECT_FILTER_OPS[op] === "refused") {
+        throw new FrameReadError(
+          400,
+          FRAME_PROJECT_FILTER_UNSUPPORTED,
+          `Project filter not supported for "${op}".`
+        );
+      }
+    }
     if (input.surface.kind === "cell") {
       surface = await loadCellSurface(input.surface.typeKey, lens);
     } else {
@@ -915,9 +992,11 @@ export async function frameRead(
   await db.insert(frameReadLog).values({
     userId,
     workspaceId: surface.workspaceId,
+    // A project filter is logged in the same column (its `spacesRead` stays
+    // null: one space, narrowed, not read across the project).
     projectId:
       input.surface.kind === "cell" || input.surface.kind === "draft"
-        ? (input.projectId ?? null)
+        ? (input.projectId ?? projectFilter)
         : null,
     spacesRead: projectSpaces
       ? Math.min(projectSpaces.ids.length, CELL_BRIDGE_PROJECT_MAX_SPACES)
@@ -925,7 +1004,9 @@ export async function frameRead(
     surfaceKind: input.surface.kind,
     surfaceKey: surface.key,
     op,
-    paramsHash: frameParamsHash(params),
+    paramsHash: frameParamsHash(
+      projectFilter ? { ...params, "~projectFilter": projectFilter } : params
+    ),
     allowed,
     declared,
   });
@@ -968,5 +1049,5 @@ export async function frameRead(
       projectSpaces.names
     );
   }
-  return runFrameReadOp(ctx, op, params, surface.workspaceId);
+  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter);
 }

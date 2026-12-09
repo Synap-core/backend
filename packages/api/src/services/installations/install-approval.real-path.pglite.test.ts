@@ -185,6 +185,8 @@ const HASH_VERSION = `h-${(DEF.contentHash as string).slice(0, 12)}`;
 
 const PERSON = randomUUID();
 const STRANGER = randomUUID();
+/** The pod-admin system space: the person owns the pod (a solo pod). */
+const POD_ADMIN_WS = randomUUID();
 const MAC = randomUUID();
 const AGENT = randomUUID();
 
@@ -215,6 +217,18 @@ beforeAll(async () => {
     ]
   );
   await q(HOST_RUNNER_KEYS_SQL);
+  // The person owns the pod: adding a catalog capability is pod-wide, which
+  // only a pod admin approves (the install rung, finding 15f4851e).
+  await q(
+    `INSERT INTO workspaces (id, name, owner_id, system_slug, settings)
+     VALUES ($1, 'Pod admin', $2, 'pod-admin', '{}'::jsonb)`,
+    [POD_ADMIN_WS, PERSON]
+  );
+  await q(
+    `INSERT INTO workspace_members (id, workspace_id, user_id, role)
+     VALUES (gen_random_uuid(), $1, $2, 'owner')`,
+    [POD_ADMIN_WS, PERSON]
+  );
   await q(
     `INSERT INTO cp_catalog_cache (source, kind, slug, name, description, version, definition)
      VALUES ($1, 'capability', 'media-ffmpeg', $2, $3, $5, $4::jsonb)`,
@@ -305,6 +319,39 @@ describe("an AI asks to install media-ffmpeg on the person's Mac, and the person
     expect(row.data.reasoning).toMatch(/licence GPL-2\.0-or-later/);
     expect(row.data.reasoning).not.toContain(HASH_VERSION);
     expect(row.data.reasoning).not.toMatch(/version/);
+  });
+
+  it("a person who is not a pod admin can neither approve the catalog addition nor ask for another", async () => {
+    // Demoted for this case only: the addition is pod-wide (finding 15f4851e).
+    await q(
+      `UPDATE workspace_members SET role = 'editor' WHERE workspace_id = $1 AND user_id = $2`,
+      [POD_ADMIN_WS, PERSON]
+    );
+    try {
+      await expect(personApproves(proposalId)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect((await proposalRow(proposalId)).status).toBe("pending");
+      // Filing is refused too: no one could approve it on their computer.
+      const res = await installationHandlers["synap_request_installation"]!({
+        toolName: "synap_request_installation",
+        args: {
+          capabilityKey: "media-ffmpeg",
+          computer: "MacBook-Pro-de-Antoine.local",
+        },
+        userId: PERSON,
+        agentUserId: AGENT,
+        apiKeyScopes: ["mcp.read", "mcp.write"],
+      } as never);
+      expect(
+        JSON.parse((res.content[0] as { text: string }).text)
+      ).toMatchObject({ status: "refused", code: "DENIED" });
+    } finally {
+      await q(
+        `UPDATE workspace_members SET role = 'owner' WHERE workspace_id = $1 AND user_id = $2`,
+        [POD_ADMIN_WS, PERSON]
+      );
+    }
   });
 
   it("approving it adds the capability, records the installation and queues the Mac's install", async () => {

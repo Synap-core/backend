@@ -313,6 +313,24 @@ const STATE_RANK: Record<ConnectionState, number> = {
   revoked: 4,
 };
 
+/**
+ * What the "What it can reach" cell draws: ONE summary per row. A key app
+ * (not asking) is a holder: its chip and one-line sentence come from the ONE
+ * holder read (`AccessSummary`, `access.forHolder`). Every other row (and a
+ * key app still asking) draws its own sentence, clipped to one line with the
+ * whole sentence on hover. Two readings side by side (a chip from one read, a
+ * sentence from another) disagreed and overlapped (founder dogfood, 8 Dec 2026).
+ */
+export function reachCell(
+  row: Pick<AppRowView, "via" | "id" | "state" | "reach">
+):
+  | { kind: "holder"; holder: { kind: "app"; id: string } }
+  | { kind: "sentence"; text: string } {
+  return row.via === "key" && row.state !== "asking"
+    ? { kind: "holder", holder: { kind: "app", id: row.id } }
+    : { kind: "sentence", text: row.reach };
+}
+
 export function sortRows(rows: readonly AppRowView[]): AppRowView[] {
   return [...rows].sort(
     (a, b) =>

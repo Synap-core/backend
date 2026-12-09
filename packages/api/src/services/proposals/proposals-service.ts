@@ -376,6 +376,20 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   // move the card after it was written (review of PR #1592). `data` is
   // pinned too: a wholesale replacement of the ask could DROP a key (the
   // `definition` an update is held to) where a per-key check sees nothing.
+  // `capability.install` (finding 15f4851e): WHICH package, from which
+  // source and listing, and where its install reaches (`installReach`,
+  // stamped when it was filed) decide who may approve it (the install rung)
+  // and what approving installs. A revise may change its settings
+  // (`params`, the setup repair), never repoint it at another package or
+  // widen what it reaches.
+  "capability.install": [
+    "slug",
+    "kind",
+    "source",
+    "version",
+    "listingSha256",
+    "installReach",
+  ],
   "installation.request": [
     "data",
     "settingsAsked",
@@ -420,6 +434,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which source gets a new secret and which host project receives it. Withdraw it and file inbound_source.connect again.",
   "installation.request":
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
+  "capability.install":
+    "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
 };
 
 /**
@@ -1166,6 +1182,9 @@ export async function mergeProposalRevision(
               targetType: existing.targetType,
               targetId: existing.targetId,
               sessionId: existing.sessionId,
+              // The install rung reads it (finding 15f4851e): without it the
+              // revise bar of an install was the owner rung's.
+              proposalType: existing.proposalType,
             },
             roster: params.roster ?? false,
             userId: params.actorId,

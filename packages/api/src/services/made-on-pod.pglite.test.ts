@@ -301,3 +301,138 @@ describe("apps.madeOnPod — who sees what", () => {
     expect(siteIds(r)).toEqual([]);
   });
 });
+
+/**
+ * Made BY you and connected by you, on the founder's real shape (live pod,
+ * 8 Dec 2026): the apps he made are pod-app connections he signed in to (one
+ * of them twice), plus a key app he registered; no app record names any of
+ * them yet. A member signing in to the same app writes the same kind of row,
+ * so a connection is only ever an OFFER to record, never "made".
+ */
+describe("apps.madeOnPod — mine and the offers to record", () => {
+  const app = (
+    owner: string,
+    name: string,
+    mode: "oauth" | "specific",
+    clientId: string | null,
+    extra: { revoked?: boolean; redirect?: string } = {}
+  ) =>
+    q(
+      `insert into apps (id, owner_user_id, public_id, name, mode, oauth_client_id, redirect_uris, revoked_at) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        randomUUID(),
+        owner,
+        `app_${randomUUID()}`,
+        name,
+        mode,
+        clientId,
+        extra.redirect ? [extra.redirect] : [],
+        extra.revoked ? new Date() : null,
+      ]
+    );
+
+  beforeAll(async () => {
+    const doc = (host: string) =>
+      `https://${host}/.well-known/synap-client.json`;
+    await app(
+      OWNER,
+      "Content Studio (content-studio.example)",
+      "oauth",
+      doc("content-studio.example")
+    );
+    await app(OWNER, "Chat (chat.example)", "oauth", doc("chat.example"));
+    // Signed in twice to one host: one offer.
+    await app(OWNER, "Chat (chat.example) ", "oauth", doc("chat.example"));
+    // Already recorded: R_LIVE's address is https://portfolio.example.
+    await app(
+      OWNER,
+      "Portfolio (portfolio.example)",
+      "oauth",
+      doc("portfolio.example")
+    );
+    await app(OWNER, "Old tool", "oauth", doc("old.example"), {
+      revoked: true,
+    });
+    await app(OWNER, "intake", "specific", null, {
+      redirect: "https://intake.example/callback",
+    });
+    // The member signed in to the same Chat: theirs to record, not the owner's.
+    await app(MEMBER, "Chat (chat.example)", "oauth", doc("chat.example"));
+  });
+
+  const offers = (r: MadeOnPod) =>
+    r.claimable.status === "ok"
+      ? r.claimable.rows.map((x) => `${x.via}:${x.name}@${x.address}`).sort()
+      : null;
+
+  it("offers the owner each live connection no record of theirs names, once per host", async () => {
+    const r = await madeOnPod(OWNER);
+    expect(offers(r)).toEqual(
+      [
+        "pod-app:Content Studio@https://content-studio.example",
+        "pod-app:Chat@https://chat.example",
+        "key:intake@https://intake.example",
+      ].sort()
+    );
+    // What the click writes: a live private app at its address, no space.
+    const studio =
+      r.claimable.status === "ok"
+        ? r.claimable.rows.find((x) => x.name === "Content Studio")
+        : undefined;
+    expect(studio?.record).toEqual({
+      profileSlug: "app",
+      title: "Content Studio",
+      properties: {
+        appType: "private-app",
+        appStatus: "live",
+        address: "https://content-studio.example",
+      },
+    });
+  });
+
+  it("marks the owner's record and site as theirs, and nobody else's", async () => {
+    const mineOf = (r: MadeOnPod) =>
+      r.records.status === "ok"
+        ? r.records.rows.filter((x) => x.mine).map((x) => x.id)
+        : null;
+    expect(mineOf(await madeOnPod(OWNER))).toContain(R_LIVE);
+    expect(mineOf(await madeOnPod(MEMBER))).toEqual([]);
+    const sitesMine = (r: MadeOnPod) =>
+      r.sites.status === "ok" ? r.sites.rows.map((s) => s.mine) : null;
+    expect(sitesMine(await madeOnPod(STRANGER))).toEqual([true]);
+    expect(sitesMine(await madeOnPod(ADMIN))).toEqual([false]);
+  });
+
+  it("a member is offered only their own connections, never the owner's", async () => {
+    const r = await madeOnPod(MEMBER);
+    expect(offers(r)).toEqual(["pod-app:Chat@https://chat.example"]);
+  });
+
+  it("an agent credential is offered nothing and owns nothing", async () => {
+    const r = await madeOnPod(OWNER, AGENT);
+    expect(offers(r)).toEqual([]);
+  });
+
+  it("once the owner records an app, its offer leaves (the member's stays)", async () => {
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, status, status_category) values ($1,$2,null,'app','Chat',$3::jsonb,'live','done')`,
+      [
+        randomUUID(),
+        OWNER,
+        JSON.stringify({
+          appType: "private-app",
+          address: "https://chat.example",
+        }),
+      ]
+    );
+    expect(offers(await madeOnPod(OWNER))).toEqual(
+      [
+        "pod-app:Content Studio@https://content-studio.example",
+        "key:intake@https://intake.example",
+      ].sort()
+    );
+    expect(offers(await madeOnPod(MEMBER))).toEqual([
+      "pod-app:Chat@https://chat.example",
+    ]);
+  });
+});

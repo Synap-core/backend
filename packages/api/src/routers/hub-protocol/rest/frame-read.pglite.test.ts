@@ -23,6 +23,10 @@
  *    still not a page: 404 (rules out "any text document is a page");
  *  - a cell that declares nothing: answered, logged declared=false (the
  *    backward-compatible default, rules out "undeclared = refused");
+ *  - a page written NOW by the page door with no reads (stored `[]`): 403
+ *    (rules out "a new page that forgets its reads reads everything"), while
+ *    a page stored before with no reads is still answered, logged
+ *    declared=false (rules out "older pages broke");
  *  - a person's own unsaved draft (`{kind:"draft", draftId}`, a preview):
  *    answered with that person's access in the host's lens, logged
  *    surface_kind "draft" declared=false (rules out "a draft reads nothing"
@@ -120,7 +124,7 @@
  * fence (its classification tripwire covers the route).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -179,7 +183,20 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => undefined }),
 }));
-vi.mock("@synap/storage", () => ({ storage: {} }));
+// Only what the HTML page door writes with (a page made through
+// `createHtmlPage` below); no read of stored bytes is stubbed.
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => ({
+      url: key,
+      path: key,
+      size: Buffer.byteLength(body),
+      checksum: "sha256:test",
+    }),
+  },
+}));
 vi.mock("../../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
 }));
@@ -190,8 +207,13 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
+import { createHtmlPage, db, eventRepository } from "@synap/database";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerFrameReadRoutes } from "./frame-read.js";
+import {
+  installRendererBundle,
+  rendererSetSha256,
+} from "../../../services/renderers/install-renderer-bundle.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const A = randomUUID(); // the viewer
@@ -515,6 +537,151 @@ describe("a cell that declares nothing (the default, founder-overridable)", () =
     expect(idsOf(await res.json())).toEqual([P_A]);
     expect(await lastLog()).toMatchObject({
       surface_key: "cell:pkg:open",
+      allowed: true,
+      declared: false,
+    });
+  });
+});
+
+/**
+ * A RENDERER BUNDLE's cell declares the read ops of the bundle's
+ * `requires.bridgeOps` (`installRendererBundle`, `bundleDeclaredReads`): the
+ * bundle is installed through the REAL install, then its cell is read
+ * through the door. Negative control: an install that stores no reads
+ * (`reads = null`, the cell answers every op of the ceiling) makes the first
+ * row 200.
+ */
+describe("a renderer bundle's cell reads only the bundle's declared read ops", () => {
+  const sha = (text: string) =>
+    createHash("sha256").update(text, "utf8").digest("hex");
+  const surface = { kind: "cell", typeKey: "cell:frame-read-bundle:card" };
+
+  beforeAll(async () => {
+    // The keys the install's upserts name (the generated DDL carries none).
+    await h.client!.exec(
+      `create unique index if not exists renderer_bundle_versions_pk on renderer_bundle_versions (slug, version)`
+    );
+    const mod = (source: string) => ({ source, sha256: sha(source) });
+    const hostModules = {
+      react: mod("export default {};"),
+      reactDom: mod("export default { dom: true };"),
+      reactDomClient: mod("export const createRoot = () => null;"),
+      jsxRuntime: mod("export const jsx = () => null;"),
+      kit: mod("export const Card = () => null;"),
+      tokensCss: mod(":root{}"),
+    };
+    const code =
+      'import { Card } from "@synap/kit";\nexport default function C() { return null; }';
+    await installRendererBundle(
+      {
+        _meta: {
+          slug: "frame-read-bundle",
+          version: "1.0.0",
+          kind: "renderer-bundle",
+        },
+        bundleApi: 1,
+        reactVersion: "19.2.3",
+        setSha256: rendererSetSha256(
+          Object.fromEntries(
+            Object.entries(hostModules).map(([k, v]) => [k, v.sha256])
+          )
+        ),
+        kitExports: ["Card"],
+        hostModules,
+        cells: [
+          {
+            key: "card",
+            name: "Card",
+            code,
+            sha256: sha(code),
+            contentKind: "entity-card",
+            kitImports: ["Card"],
+          },
+        ],
+        defaults: { "entity-card": "card" },
+        requires: { bridgeOps: ["entities.list"] },
+      },
+      { userId: A, source: "synap", version: "1.0.0" }
+    );
+  });
+
+  it("an op the bundle does not declare (documents.get): 403 FRAME_READ_UNDECLARED", async () => {
+    const res = await read({
+      surface,
+      op: "documents.get",
+      params: { documentId: PAGE },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(await lastLog()).toMatchObject({
+      surface_key: "cell:frame-read-bundle:card",
+      allowed: false,
+      declared: true,
+    });
+  });
+
+  it("the op the bundle declares (entities.list): answered as the viewer", async () => {
+    const res = await read({
+      surface,
+      op: "entities.list",
+      params: { profileSlug: "deal", limit: 50 },
+    });
+    expect(res.status).toBe(200);
+    const ids = idsOf(await res.json());
+    expect(ids).toContain(D_A);
+    expect(ids).not.toContain(D_B);
+    expect(await lastLog()).toMatchObject({
+      surface_key: "cell:frame-read-bundle:card",
+      allowed: true,
+      declared: true,
+    });
+  });
+});
+
+/**
+ * Finding 24f75df1 (founder, 8 Dec 2026): a NEW page that declares no reads
+ * reads nothing, while a page stored before (no `reads` in its metadata)
+ * keeps being answered as before. The new page is written through the REAL
+ * page door (`createHtmlPage`), so this rules out "the door still stores an
+ * undeclared page" end to end. Negative control: the door's old spread
+ * (`...(checked.reads ? { reads } : {})`) makes the first row 200.
+ */
+describe("a page that declares no reads (new: reads nothing; older: answered)", () => {
+  it("a page written now by the page door with no reads: 403 FRAME_READ_UNDECLARED, nothing answered", async () => {
+    const made = await createHtmlPage(db, eventRepository, {
+      ownerUserId: A,
+      workspaceId: WA,
+      title: "New page, no reads",
+      content: "<!doctype html><p>reads?</p>",
+      provenance: { createdByKind: "ai_agent", agentUserId: A },
+    });
+    const res = await read({
+      surface: { kind: "document", id: made.id },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain(D_A);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "document",
+      surface_key: made.id,
+      allowed: false,
+    });
+  });
+
+  it("a page stored before, with no reads: still answered as the viewer, logged declared=false", async () => {
+    const res = await read({
+      surface: { kind: "document", id: C_PAGE },
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([D_C]);
+    expect(await lastLog()).toMatchObject({
+      surface_kind: "document",
+      surface_key: C_PAGE,
       allowed: true,
       declared: false,
     });

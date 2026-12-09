@@ -101,6 +101,7 @@ import type {
   RequiredLinkCheck,
 } from "@synap-core/types/proposals";
 import type { ExpectedOutput } from "@synap/playbooks";
+import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
   buildObjectActionTitle,
   resolveActionLabel,
@@ -704,6 +705,11 @@ export type PermissionResult =
        * that cannot apply, refused when filed (`can-apply.ts`).
        */
       reasonCode?: string;
+      /**
+       * A proposal that cannot apply only: its failure class
+       * (`@synap-core/types/failures`), the class its approval would record.
+       */
+      errorClass?: FailureErrorClass;
       /**
        * F2 CAP REFUSAL ONLY — the open `settings.update` cap-raise request the
        * refusal filed (or found already open) for this agent. The link is
@@ -1972,6 +1978,42 @@ async function evaluatePermission(
       });
     }
 
+    // 3c. A TEMPLATE install by someone who is not a pod admin (founder,
+    // 8 Dec 2026: "It is a request: a pod admin approves it"; finding
+    // e5d12f7d): a template reaches the whole pod whatever space it names, so
+    // it is filed as a pending proposal, after the grant and RBAC rungs above
+    // and before any rung that could auto-approve it. The person is the one
+    // asked about, also behind an agent: an agent's template install is
+    // otherwise held only by a floor a pod switch can lift (rung 2.09), and a
+    // rule could then apply it. The install rung of the review ladder lets
+    // only a pod admin decide it (`proposalInstallsPackage`). The rule is
+    // `services/capabilities/install-scope.ts`'s. A pod admin, and their
+    // agents, go on through the ladder as before.
+    const templateRule =
+      subjectType === "workspace"
+        ? await import("../services/capabilities/install-scope.js")
+        : null;
+    if (
+      templateRule &&
+      templateRule.workspaceWriteAppliesTemplate(action, data) &&
+      !(await templateRule.mayInstallTemplate(userId))
+    ) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        ...(agentUserId ? {} : { proposedByUserId: userId }),
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason: templateRule.TEMPLATE_INSTALL_REQUEST_REASON,
+      });
+    }
+
     // 4a. Beyond the key's grant, on a door that asks for it (rung 0,
     // `proposeBeyondGrant`): always a PENDING proposal — after RBAC, before
     // any rung that could auto-approve it (a governance rule, an agent's
@@ -2327,6 +2369,27 @@ async function evaluatePermission(
       });
 
       if (gov.decision === "deny") {
+        // Refused by the agent's own LIMIT (rung 1): recorded like a key's
+        // grant refusal, so it files the key's ONE request and its owner sees
+        // it, and its Allow widens the limit too (ticket 3b7d2b, runs that
+        // could not run 21c5b6 / 2d35c3). Best-effort, never awaited.
+        if (gov.missingPermission) {
+          const missingPermission = gov.missingPermission;
+          // An app's key: recorded, no request (an app's access is changed
+          // on its page), as at the grant rung.
+          const app = !!getRequestGrant()?.clientId;
+          void import("../services/access-requests/refusals.js")
+            .then(({ noteAccessRefusal }) =>
+              noteAccessRefusal({
+                // The calling key, read inside (`getRequestApiKeyId`).
+                keyId: undefined,
+                permissions: [missingPermission],
+                door: "write",
+                app,
+              })
+            )
+            .catch(() => null);
+        }
         return {
           denied: true,
           reason: gov.reason,
@@ -4977,6 +5040,7 @@ async function createProposal(args: {
       denied: true,
       reason: cannotApply.message,
       reasonCode: cannotApply.reasonCode,
+      ...(cannotApply.errorClass ? { errorClass: cannotApply.errorClass } : {}),
     };
   }
   const { proposal, pendingInput, deduped, superseded } = await db.transaction(

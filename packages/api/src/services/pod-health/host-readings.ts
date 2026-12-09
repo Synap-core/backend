@@ -36,6 +36,8 @@ export interface DiskReading {
   /** `data` (the pod's volumes) or `docker` (images, build cache). */
   label: string;
   path: string | null;
+  /** df's Filesystem column: two labels on one filesystem share it. */
+  device: string | null;
   totalBytes: number | null;
   usedBytes: number | null;
   availBytes: number | null;
@@ -64,6 +66,8 @@ export interface HostResources {
   docker: {
     sampledAt: string | null;
     buildCacheBytes: number | null;
+    /** Every image layer Docker holds; null from a sampler that does not say it. */
+    imagesBytes: number | null;
     imagesReclaimableBytes: number | null;
   } | null;
 }
@@ -136,6 +140,7 @@ function disk(v: unknown): DiskReading | null {
   return {
     label,
     path: str(o.path),
+    device: str(o.device, 200),
     totalBytes: nonNegative(o.totalBytes),
     usedBytes: nonNegative(o.usedBytes),
     availBytes: nonNegative(o.availBytes),
@@ -157,9 +162,10 @@ export function parseHostResources(raw: unknown): HostResources | null {
   // One disk per filesystem: the host lists the deploy dir (`data`) and
   // Docker's root (`docker`) even when they sit on ONE filesystem
   // (host-resources.v1 schema), and two rows of the same disk would raise two
-  // alerts for one problem. Same label, same path, or the same byte figures
-  // (the paths differ by contract, the filesystem does not) = one disk; the
-  // first listed (`data`) is kept.
+  // alerts for one problem. Same label, same path, same device (df's
+  // Filesystem column), or the same byte figures (a host older than the
+  // device field; the two df reads are moments apart, so on a busy disk they
+  // rarely match to the byte) = one disk; the first listed (`data`) is kept.
   const seen = new Set<string>();
   const dropped = new Set<string>();
   const disks = (Array.isArray(r.disks) ? r.disks : [])
@@ -169,6 +175,7 @@ export function parseHostResources(raw: unknown): HostResources | null {
       const keys = [
         `label:${x.label}`,
         ...(x.path ? [`path:${x.path}`] : []),
+        ...(x.device ? [`device:${x.device}`] : []),
         ...(x.totalBytes !== null &&
         x.usedBytes !== null &&
         x.availBytes !== null
@@ -206,6 +213,7 @@ export function parseHostResources(raw: unknown): HostResources | null {
       ? {
           sampledAt: str(d.sampledAt, 40),
           buildCacheBytes: nonNegative(d.buildCacheBytes),
+          imagesBytes: nonNegative(d.imagesBytes),
           imagesReclaimableBytes: nonNegative(d.imagesReclaimableBytes),
         }
       : null,

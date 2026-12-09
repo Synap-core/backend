@@ -23,7 +23,6 @@ import {
   effectiveRenderersInput,
   objectRendererState,
   readRenderersStatus,
-  readsBindings,
 } from "./use-object-renderer";
 import { subjectFrameAnchor } from "./rendered-object";
 import { contextRequired } from "./use-frame-context";
@@ -211,25 +210,36 @@ describe("a scope's Home: what is bound, never a default", () => {
     });
   });
 
-  it("a start page bound to a cell draws it", () => {
+  it("a cell attached in its detail slot draws it (the one Home store, lane H3)", () => {
     const state = objectRendererState({
       subject: spaceHome,
       status: ok(WITH_DEFAULTS),
-      effective: page(
-        { kind: "cell", cellKey: BUNDLE_MAP, props: {} },
-        "workspace"
-      ),
+      effective: ok({
+        "entity-detail": { kind: "cell", cellKey: "entity-detail" },
+        sources: { "entity-detail": "default" },
+        attached: {
+          "entity-detail": {
+            surface: { type: "cell_instance", id: "ci-1" },
+            body: "cell",
+            cellKey: BUNDLE_MAP,
+            props: {},
+          },
+          "entity-card": null,
+        },
+      }),
     });
     expect(state).toMatchObject({
       state: "resolved",
-      resolution: { kind: "cell", ref: { cellKey: BUNDLE_MAP } },
+      resolution: {
+        kind: "cell",
+        ref: { cellKey: BUNDLE_MAP },
+        via: "attached-surface",
+      },
     });
   });
 
-  it("a bound view opens as the Home, even on a pod with no bundle", () => {
+  it("a home binding left in renderer_bindings is no Home, even on a pod with no bundle", () => {
     const noBundle = { bundle: null, defaults: {}, installed: [] };
-    const status = readRenderersStatus(noBundle)!;
-    expect(readsBindings(status, projectHome)).toBe(true);
     const state = objectRendererState({
       subject: projectHome,
       status: ok(noBundle),
@@ -240,11 +250,7 @@ describe("a scope's Home: what is bound, never a default", () => {
     });
     expect(state).toMatchObject({
       state: "resolved",
-      resolution: {
-        kind: "surface",
-        surface: { type: "view", id: HOME_VIEW },
-        via: "binding",
-      },
+      resolution: { kind: "none", readFailed: false },
     });
   });
 

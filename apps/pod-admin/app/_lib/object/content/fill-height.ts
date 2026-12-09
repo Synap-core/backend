@@ -29,6 +29,14 @@ const FILL_BOTTOM_GAP = 96;
 export const FillBottomGapContext = createContext(FILL_BOTTOM_GAP);
 
 /**
+ * The shortest a filling frame draws. A page whose region is smaller than
+ * `FILL_MIN_HEIGHT` by design (the map above a phone's bottom sheet,
+ * decision 573c6a88) lowers it, so the frame fits its region instead of
+ * running under what sits below it.
+ */
+export const FillMinHeightContext = createContext(FILL_MIN_HEIGHT);
+
+/**
  * The height a filling frame takes: the window under where its top SITS,
  * however far its page is scrolled (`scrolled`: the scroll of every box
  * around it, the reader's body or the window), never shorter than
@@ -43,9 +51,11 @@ export function fillHeightOf(input: {
   viewport: number;
   /** The space left under the frame (`FillBottomGapContext`). */
   gap: number;
+  /** The shortest it draws (`FillMinHeightContext`); default `FILL_MIN_HEIGHT`. */
+  min?: number;
 }): number {
   return Math.max(
-    FILL_MIN_HEIGHT,
+    input.min ?? FILL_MIN_HEIGHT,
     input.viewport - (input.top + input.scrolled) - input.gap
   );
 }
@@ -89,6 +99,7 @@ export function useFillHeight(
 ): number | undefined {
   const [height, setHeight] = useState<number | undefined>(undefined);
   const gap = useContext(FillBottomGapContext);
+  const min = useContext(FillMinHeightContext);
   useEffect(() => {
     if (!fill) return;
     const measure = () => {
@@ -100,6 +111,7 @@ export function useFillHeight(
           scrolled: scrolledAround(el),
           viewport: window.innerHeight,
           gap,
+          min,
         })
       );
     };
@@ -114,6 +126,6 @@ export function useFillHeight(
       window.removeEventListener("resize", measure);
       observer?.disconnect();
     };
-  }, [fill, ref, gap]);
-  return fill ? (height ?? FILL_MIN_HEIGHT) : undefined;
+  }, [fill, ref, gap, min]);
+  return fill ? (height ?? min) : undefined;
 }

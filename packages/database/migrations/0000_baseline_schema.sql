@@ -2257,6 +2257,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "proposals_agent_dedup_uq"
   ON "proposals" ("dedup_hash")
   WHERE status = 'pending' AND agent_user_id IS NOT NULL AND dedup_hash IS NOT NULL;
 
+-- 0490: pending requests by filing time (the expiry sweep's bound).
+CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
+  ON "proposals" ("created_at")
+  WHERE "status" = 'pending';
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
@@ -5477,7 +5482,8 @@ CREATE INDEX IF NOT EXISTS "compute_leases_resource_idx"
 CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   "ticket_hash"  text        PRIMARY KEY,
   "user_id"      text        NOT NULL,
-  "document_id"  uuid        NOT NULL,
+  "kind"         text        NOT NULL DEFAULT 'room',
+  "document_id"  uuid,
   "access"       text        NOT NULL,
   "api_key_id"   uuid,
   "for_cell"     text,
@@ -5491,7 +5497,15 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   CONSTRAINT "realtime_room_tickets_holder_check"
     CHECK (
       ("api_key_id" IS NOT NULL AND "for_cell" IS NULL AND "kratos_session_id" IS NULL)
-      OR ("api_key_id" IS NULL AND "for_cell" IS NOT NULL AND "kratos_session_id" IS NOT NULL)
+      OR ("api_key_id" IS NULL AND "kratos_session_id" IS NOT NULL
+          AND ("for_cell" IS NOT NULL OR "kind" = 'presence'))
+    ),
+  CONSTRAINT "realtime_room_tickets_kind_check"
+    CHECK (
+      ("kind" = 'room' AND "document_id" IS NOT NULL)
+      OR ("kind" = 'presence' AND "document_id" IS NULL AND "api_key_id" IS NULL
+          AND "for_cell" IS NULL AND "kratos_session_id" IS NOT NULL
+          AND "access" = 'read')
     )
 );
 CREATE INDEX IF NOT EXISTS "realtime_room_tickets_expires_idx"
@@ -5875,6 +5889,90 @@ CREATE OR REPLACE TRIGGER entities_property_index_update
         OR OLD.workspace_id IS DISTINCT FROM NEW.workspace_id
         OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
   EXECUTE FUNCTION synap_entities_keep_property_index();
+
+-- 0492: the index keeps a long string to 2000 bytes and never fails on a
+-- number that overflows (synap_index_text, synap_try_numeric).
+CREATE OR REPLACE FUNCTION synap_index_text(v text) RETURNS text
+  LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  r text;
+BEGIN
+  IF v IS NULL OR octet_length(v) <= 2000 THEN
+    RETURN v;
+  END IF;
+  r := left(v, 2000);
+  IF octet_length(r) > 2000 THEN
+    r := left(r, (2000 * length(r)) / octet_length(r));
+  END IF;
+  WHILE octet_length(r) > 2000 LOOP
+    r := left(r, length(r) - 1);
+  END LOOP;
+  RETURN r;
+END $$;
+
+CREATE OR REPLACE FUNCTION synap_try_numeric(v text) RETURNS numeric
+  LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF v IS NULL OR v !~ '^\s*-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?\s*$' THEN
+    RETURN NULL;
+  END IF;
+  RETURN trim(v)::numeric;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION synap_index_entity(p_entity uuid) RETURNS void
+  LANGUAGE plpgsql AS $$
+DECLARE
+  e_profile uuid;
+  e_workspace uuid;
+  e_props jsonb;
+  e_deleted timestamptz;
+BEGIN
+  SELECT profile_id, workspace_id, properties, deleted_at
+    INTO e_profile, e_workspace, e_props, e_deleted
+    FROM entities WHERE id = p_entity FOR UPDATE;
+  DELETE FROM entity_property_index WHERE entity_id = p_entity;
+  -- A record with no kind, a deleted one or a missing one has no rows.
+  IF e_profile IS NULL OR e_deleted IS NOT NULL OR e_props IS NULL THEN
+    RETURN;
+  END IF;
+  INSERT INTO entity_property_index (
+    entity_id, property_def_id, value_text, value_num, value_bool,
+    value_ts, value_day, value_entity_id, value_jsonb)
+  SELECT p_entity, d.def_id,
+         CASE WHEN d.value_type IN ('string', 'entity_id')
+                   AND jsonb_typeof(x.v) IN ('string', 'number', 'boolean')
+              THEN synap_index_text(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'number'
+                   AND jsonb_typeof(x.v) IN ('number', 'string')
+              THEN synap_try_numeric(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'boolean' AND jsonb_typeof(x.v) = 'boolean'
+              THEN (x.v #>> '{}')::boolean END,
+         CASE WHEN d.value_type = 'date'
+              THEN synap_try_timestamptz(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'date'
+              THEN synap_try_day(x.v #>> '{}') END,
+         CASE WHEN d.value_type = 'entity_id'
+                   AND (x.v #>> '{}') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+              THEN (x.v #>> '{}')::uuid END,
+         CASE WHEN d.value_type NOT IN ('string', 'number', 'boolean', 'date', 'entity_id')
+              THEN x.v END
+    FROM synap_indexed_defs(e_profile, e_workspace) d
+    CROSS JOIN LATERAL (SELECT e_props -> d.slug AS v) x
+   WHERE x.v IS NOT NULL
+     AND jsonb_typeof(x.v) <> 'null'
+     AND (d.value_type <> 'date' OR synap_try_timestamptz(x.v #>> '{}') IS NOT NULL)
+     AND (d.value_type NOT IN ('string', 'entity_id', 'number', 'boolean')
+          OR jsonb_typeof(x.v) IN ('string', 'number', 'boolean'))
+  ON CONFLICT (entity_id, property_def_id) DO UPDATE
+     SET value_text = EXCLUDED.value_text, value_num = EXCLUDED.value_num,
+         value_bool = EXCLUDED.value_bool, value_ts = EXCLUDED.value_ts,
+         value_day = EXCLUDED.value_day,
+         value_entity_id = EXCLUDED.value_entity_id,
+         value_jsonb = EXCLUDED.value_jsonb;
+END $$;
+
 
 
 -- 0323: (profile_id, status) for the board / lifecycle.list value groups, and
@@ -6814,6 +6912,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "access_refusals_key_set_uidx"
   ON "access_refusals" ("api_key_id", "permissions_key");
 CREATE INDEX IF NOT EXISTS "access_refusals_user_seen_idx"
   ON "access_refusals" ("user_id", "last_seen_at");
+-- 0484: the session the latest refusal was made in (a run reads its own).
+ALTER TABLE "access_refusals" ADD COLUMN IF NOT EXISTS "last_session_id" uuid;
+CREATE INDEX IF NOT EXISTS "access_refusals_session_idx"
+  ON "access_refusals" ("last_session_id") WHERE "last_session_id" IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS "access_requests" (
   "id"                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -55,9 +55,13 @@ export const en = {
   // A reader who cannot write into the space: how a Home is made, no act.
   "home.readOnly":
     "{kind, select, project {Someone who can edit this project’s space can give it a Home.} other {Someone who can edit this space can give it a Home.}}",
-  // A Home that is bound but cannot be drawn here.
+  // A Home that is set but cannot be drawn here (EXPLAIN, lane H3): said,
+  // with ONE act to choose another, never a dead block.
+  "home.undrawable.title":
+    "{kind, select, project {This project’s Home can’t be shown here} other {This space’s Home can’t be shown here}}",
   "home.undrawable":
-    "Its Home is a cell this pod can’t run here. Change it, or open it in the app.",
+    "Its Home is a screen this pod can’t show here: it isn’t installed here, or it was made for another app. Choose a Home that works here.",
+  "home.undrawable.choose": "Choose another Home",
   "home.failedRead": "The Home couldn’t be read.",
   "home.open": "Open {title}",
   "home.untitled": "the page",
@@ -107,8 +111,11 @@ export const fr: Catalog<typeof en> = {
     "L’accueil apparaîtra ici une fois la demande approuvée.",
   "home.readOnly":
     "{kind, select, project {Une personne qui peut modifier l’espace de ce projet peut lui donner un accueil.} other {Une personne qui peut modifier cet espace peut lui donner un accueil.}}",
+  "home.undrawable.title":
+    "{kind, select, project {L’accueil de ce projet ne peut pas être affiché ici} other {L’accueil de cet espace ne peut pas être affiché ici}}",
   "home.undrawable":
-    "Son accueil est une cellule que ce pod ne peut pas exécuter ici. Changez-le, ou ouvrez-le dans l’app.",
+    "Son accueil est un écran que ce pod ne peut pas afficher ici : il n’y est pas installé, ou il a été conçu pour une autre application. Choisissez un accueil qui fonctionne ici.",
+  "home.undrawable.choose": "Choisir un autre accueil",
   "home.failedRead": "L’accueil n’a pas pu être lu.",
   "home.open": "Ouvrir {title}",
   "home.untitled": "la page",

@@ -60,7 +60,8 @@ export const en = {
   "reading.search": "Search",
 
   "disk.data": "The data disk",
-  "disk.docker": "The Docker disk",
+  "disk.docker": "The apps disk",
+  "disk.backups": "The backups disk",
   "disk.other": "The {label} disk",
 
   "mark.ok": "OK",
@@ -229,7 +230,8 @@ export const fr: Catalog<typeof en> = {
   "reading.search": "Recherche",
 
   "disk.data": "Le disque des données",
-  "disk.docker": "Le disque Docker",
+  "disk.docker": "Le disque des applications",
+  "disk.backups": "Le disque des sauvegardes",
   "disk.other": "Le disque {label}",
 
   "mark.ok": "OK",

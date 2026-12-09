@@ -345,6 +345,30 @@ describe("param / criterion / provide / room question on the ONE answer door", (
     expect((slot.answer as { text: string }).text).toBe("Budget: 1200");
   });
 
+  it("an answer retires a SIBLING slot asking the same param, never the answered one (decision a93a7086 Q4)", async () => {
+    const [channel, budget] = paramSlots();
+    // The goal's question and the playbook's on ONE value, worded apart.
+    const sibling = { ...channel!, label: "Answer: Which channel" };
+    const { sessionId } = await seed([channel!, sibling, budget!]);
+    const res = await answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: "Answer: Channel",
+      value: { type: "chip", chip: { label: "email", value: "email" } },
+    });
+    expect(res.status).toBe("answered");
+    const answered = await slotOf(sessionId, "Answer: Channel");
+    expect(answered.retiredAt).toBeUndefined();
+    expect((answered.answer as { text: string }).text).toBeTruthy();
+    const retired = await slotOf(sessionId, "Answer: Which channel");
+    expect(retired).toMatchObject({ retiredReason: "param_supplied" });
+    expect(typeof retired.retiredAt).toBe("string");
+    // Another param's question is untouched.
+    const other = await slotOf(sessionId, "Answer: Budget");
+    expect(other.retiredAt).toBeUndefined();
+    expect(other.owner).toBe("human");
+  });
+
   it("a value that is not the param's type is refused BEFORE anything is posted or written", async () => {
     const { sessionId, channelId } = await seed(paramSlots());
     const r = await answerSessionSlot({

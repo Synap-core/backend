@@ -4,7 +4,7 @@
  * One cell as its own page (`/display/blocks/cells/<key>`). Canvas: Preview
  * and Code. Inspector: Used in · N first (every place it is bound, each a
  * door: a kind's row opens that kind's look; design f1979d03 §2), then
- * Settings (what this cell should do, its name, its versions, where it
+ * Settings (its description, its name, its versions, where it
  * lives) and Props & reads (the permission list a reviewer sees, what it
  * may change, the props it takes; the JSON behind them under Advanced).
  *
@@ -87,6 +87,9 @@ import {
   draftChanges,
   formDirty,
   formOf,
+  headerMoveFilled,
+  nextDraftVersion,
+  parsedOr,
   versionMark,
   type CellDraftForm,
   type CellMove,
@@ -131,6 +134,9 @@ export function CellConsole({
   const utils = trpc.useUtils();
   const [view, setView] = useState<CellView>("preview");
   const [applying, setApplying] = useState(false);
+  // The preview's "Run with my data" permissions card is open: its Run is the
+  // filled button then.
+  const [askingToRun, setAskingToRun] = useState(false);
   const custom = row.origin === "custom";
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: row.key },
@@ -204,6 +210,9 @@ export function CellConsole({
         dirty,
         authority: versions.authority,
         appliesToKind: part !== null,
+        nextVersion: versions.list.isSuccess
+          ? nextDraftVersion(versions.rows)
+          : null,
       })
     : { primary: null, menu: [], waits: null };
 
@@ -338,14 +347,19 @@ export function CellConsole({
   }
 
   // While the sheet is open its own button is the filled one: the move
-  // that opened it shows pressed.
-  const pressed = moves.primary?.kind === "apply" && applying;
+  // that opened it shows pressed. So while the preview asks to run with the
+  // person's data: its Run is the filled one.
+  const filled = headerMoveFilled({
+    move: moves.primary?.kind ?? null,
+    applying,
+    askingToRun,
+  });
   const primary = moves.primary ? (
     <Button
       size="sm"
       radius="md"
-      color={pressed ? "default" : "primary"}
-      variant={pressed ? "flat" : "solid"}
+      color={filled ? "primary" : "default"}
+      variant={filled ? "solid" : "flat"}
       {...(moves.primary.kind === "apply" ? { "aria-pressed": applying } : {})}
       isLoading={versions.busy}
       onPress={() => void act(moves.primary!)}
@@ -470,6 +484,8 @@ export function CellConsole({
           definition={versions.get.data.definition as Record<string, unknown>}
           title={row.name}
           invite={invite(openInspector)}
+          asking={askingToRun}
+          onAsking={setAskingToRun}
         />
       </div>
     );
@@ -564,8 +580,8 @@ export function CellConsole({
           key: "used",
           label:
             placedCount === null
-              ? t("cells.tab.usedIn")
-              : t("cells.tab.usedInCount", { n: placedCount }),
+              ? open("cell.placed.title")
+              : open("cell.placed.count", { n: placedCount }),
           content: <CellPlacements cellKey={row.key} flat />,
         },
         {
@@ -575,7 +591,7 @@ export function CellConsole({
             <>
               {custom && (
                 <InspectorSection
-                  title={t("cells.form.instructions")}
+                  title={t("cells.form.description")}
                   defaultOpen
                 >
                   <SettingsForm
@@ -641,7 +657,7 @@ export function CellConsole({
               <div className="h-16 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
             ) : (
               <>
-                <InspectorSection title={t("cells.props.reads")} defaultOpen>
+                <InspectorSection title={open("cell.reads")} defaultOpen>
                   <div className="text-[12.5px] text-foreground">
                     {builtIn
                       ? open(
@@ -655,7 +671,7 @@ export function CellConsole({
                   </div>
                 </InspectorSection>
                 {custom && (
-                  <InspectorSection title={t("cells.props.writes")}>
+                  <InspectorSection title={open("cell.writes")}>
                     <div className="text-[12.5px] text-foreground">
                       {readWords(declaredWords(definition?.writes))}
                     </div>
@@ -705,9 +721,11 @@ export function CellConsole({
 function moveLabel(move: CellMove, t: Words): string {
   switch (move.kind) {
     case "save":
-      return t("cells.move.save");
+      return move.version === null
+        ? t("cells.move.saveAny")
+        : t("cells.move.save", { n: move.version });
     case "send":
-      return t("cells.move.send");
+      return t("cells.move.send", { n: move.version });
     case "approve-review":
       return t("cells.move.approve", { n: move.version });
     case "approve-now":
@@ -716,16 +734,6 @@ function moveLabel(move: CellMove, t: Words): string {
       return t("cells.move.openReview");
     case "apply":
       return t("cells.use.open");
-  }
-}
-
-/** The person's JSON when it parses, else what the version keeps. */
-function parsedOr(text: string, kept: unknown): unknown {
-  if (text.trim() === "") return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return kept;
   }
 }
 

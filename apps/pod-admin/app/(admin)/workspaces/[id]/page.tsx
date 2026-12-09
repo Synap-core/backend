@@ -155,12 +155,10 @@ function WorkspaceDetailInner() {
     workspaceId: id,
   };
   const home = useHomeState(homeScope);
-  // Change Home is offered once a Home is set; with none, the invitation is
-  // already the page's first section.
-  const homeIsSet =
-    home.state === "cell" ||
-    home.state === "surface" ||
-    home.state === "undrawable";
+  // Change Home is offered once a Home is drawn. With none, the invitation is
+  // already the page's first section; with one pod admin cannot draw, the
+  // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
+  const homeIsSet = home.state === "cell" || home.state === "surface";
   const status = ws ? deriveStatus(ws) : null;
   const markLabel = {
     archived: t("space.mark.archived"),
@@ -174,7 +172,11 @@ function WorkspaceDetailInner() {
     home: {
       key: "home",
       label: th("home.tab"),
-      content: body(ws && <ScopeHome scope={homeScope} />),
+      content: body(
+        ws && (
+          <ScopeHome scope={homeScope} onChooseHome={() => setPicking(true)} />
+        )
+      ),
     },
     map: {
       key: "map",

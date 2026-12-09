@@ -1048,6 +1048,12 @@ export interface RecordInboundMessageResult {
   inboundHash: string;
   /** False when this exact inbound was already recorded (duplicate delivery). */
   recorded: boolean;
+  /**
+   * The stored `messages` row id, set when `recorded` is true: a caller that
+   * holds the message's files itself (Mailgun: the email's own bytes) binds
+   * them to this row.
+   */
+  messageRowId?: string;
 }
 
 /**
@@ -1373,7 +1379,13 @@ export async function recordInboundMessage(
   // don't replay through webhook + automation-trigger reactors. Everything above
   // (channel resolve + dedup insert) already ran; only the emit is skipped.
   if (args.suppressSideEffects) {
-    return { channelId, contextObjectId, inboundHash, recorded: true };
+    return {
+      channelId,
+      contextObjectId,
+      inboundHash,
+      recorded: true,
+      messageRowId: inserted.id,
+    };
   }
 
   const entityId = contextObjectType === "entity" ? contextObjectId : undefined;
@@ -1432,7 +1444,13 @@ export async function recordInboundMessage(
     }).catch((err) => {
       logger.warn({ err, channelId }, "emitSideEffects failed (non-fatal)");
     });
-    return { channelId, contextObjectId, inboundHash, recorded: true };
+    return {
+      channelId,
+      contextObjectId,
+      inboundHash,
+      recorded: true,
+      messageRowId: inserted.id,
+    };
   }
 
   // Fire for ALL inbound messages (pre-linked or not). Automations with
@@ -1488,7 +1506,13 @@ export async function recordInboundMessage(
     logger.warn({ err, channelId }, "emitSideEffects failed (non-fatal)");
   });
 
-  return { channelId, contextObjectId, inboundHash, recorded: true };
+  return {
+    channelId,
+    contextObjectId,
+    inboundHash,
+    recorded: true,
+    messageRowId: inserted.id,
+  };
 }
 
 // ── Delivery status (provider receipts) ────────────────────────────────────────

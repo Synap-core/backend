@@ -35,6 +35,8 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
+import { StatusPill, type StatusKind } from "../../components/status-pill";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import {
   diskActions,
   type PodHealthView,
@@ -42,6 +44,78 @@ import {
 import { ActionCardView } from "../../health/_lib/health-view";
 import type { HostActionHandlers } from "../../health/_lib/use-host-actions";
 import { STORAGE_CATALOGS } from "./copy";
+
+/**
+ * The page's state line, like Backups': ONE healthy label per level through
+ * the vocabulary (`ok` = Healthy, `needs_attention`), and one sentence from
+ * the worst disk the pod-health tick marks.
+ */
+export interface StorageState {
+  kind: StatusKind;
+  /** A `resolveStatusLabel` status; null = no label (not measured). */
+  status: "ok" | "needs_attention" | null;
+  sentence:
+    | { key: "state.unknown" | "state.low" | "state.calm" }
+    | { key: "state.full" | "state.room"; days: number };
+}
+
+export function storageState(view: PodHealthView | null): StorageState {
+  const disks = (view?.readings ?? []).filter(
+    (r) => r.kind === "disk" && r.mark !== "unavailable"
+  );
+  if (!view || view.hostState !== "fresh" || disks.length === 0)
+    return {
+      kind: "unknown",
+      status: null,
+      sentence: { key: "state.unknown" },
+    };
+  const daysOf = (r: (typeof disks)[number]) =>
+    typeof r.detail.daysLeft === "number" ? r.detail.daysLeft : null;
+  const worst =
+    disks.find((r) => r.mark === "critical") ??
+    disks.find((r) => r.mark === "warning");
+  if (worst) {
+    const days = daysOf(worst);
+    return {
+      kind: worst.mark === "critical" ? "down" : "stale",
+      status: "needs_attention",
+      sentence:
+        days === null ? { key: "state.low" } : { key: "state.full", days },
+    };
+  }
+  const days = disks
+    .map(daysOf)
+    .filter((d): d is number => d !== null)
+    .sort((a, b) => a - b)[0];
+  return {
+    kind: "healthy",
+    status: "ok",
+    sentence:
+      days === undefined ? { key: "state.calm" } : { key: "state.room", days },
+  };
+}
+
+export function StorageStateLine({ state }: { state: StorageState }) {
+  const t = useT(STORAGE_CATALOGS);
+  const s = state.sentence;
+  return (
+    <section
+      aria-live="polite"
+      className="flex flex-wrap items-center gap-3"
+      data-testid="storage-state"
+    >
+      {state.status && (
+        <StatusPill
+          kind={state.kind}
+          label={resolveStatusLabel(state.status)}
+        />
+      )}
+      <p className="min-w-0 flex-1 text-[15px] font-medium text-foreground">
+        {"days" in s ? t(s.key, { days: s.days }) : t(s.key)}
+      </p>
+    </section>
+  );
+}
 
 /** The cell's key in Synap's renderer bundle (`synap-renderers.yaml`). */
 export const FORECAST_CELL = "forecast";
@@ -121,6 +195,9 @@ export function ForecastSection({
           identity={NO_FILTERS}
           workspaceId={null}
           title={t("forecast.frame")}
+          // The section is the one box: the frame wears no ring around the
+          // cell's own cards (UI review: no box in a box).
+          bare
           fallback={<ForecastAbsent plan={false} />}
           subject="cell"
         />

@@ -307,7 +307,7 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     ]);
   });
 
-  it("a bundle carries six layers and refuses a seventh (contract 15)", () => {
+  it("a bundle carries six layers and refuses a seventh (contract 16)", () => {
     expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(6);
     const withLayers = (total: number) => {
       const d = layered();

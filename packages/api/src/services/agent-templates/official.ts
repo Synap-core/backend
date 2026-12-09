@@ -15,6 +15,11 @@
  * as it is; a retired one is never installed; one template's failure never
  * blocks another, and nothing here throws.
  *
+ * ONLY THE OFFICIAL VENDOR'S. Anyone may publish an agent template, and an
+ * unsigned official source admits every definition it lists, so the source is
+ * not enough: a row whose vendor is not `OFFICIAL_VENDOR_SLUG` (or has none)
+ * is skipped and reported, and a person installs it through the marketplace.
+ *
  * Every definition passes the same signature rule every official install
  * passes (`resolveCatalogDefinition` → `assertOfficialDefinition`).
  */
@@ -22,6 +27,7 @@
 import { and, db, eq, isNull } from "@synap/database";
 import { agentTemplates, cpCatalogCache } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { resolveCatalogDefinition } from "../capabilities/marketplace-install.js";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { installAgentTemplate } from "./install.js";
@@ -33,6 +39,12 @@ export interface OfficialAgentTemplatesReport {
   /** Already on the pod: left as they are (updates are a keep/drop diff). */
   existing: string[];
   failed: Array<{ slug: string; reason: string }>;
+  /**
+   * Listed under the official source but not published by the official vendor
+   * (anyone may publish an agent template): never installed here, a person
+   * installs it through the marketplace.
+   */
+  skipped: Array<{ slug: string; reason: string }>;
 }
 
 export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemplatesReport> {
@@ -40,6 +52,7 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
     installed: [],
     existing: [],
     failed: [],
+    skipped: [],
   };
   const source = officialMarketSource();
   let listed: Array<typeof cpCatalogCache.$inferSelect>;
@@ -73,6 +86,15 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
   }
 
   for (const entry of listed) {
+    if (entry.vendor !== OFFICIAL_VENDOR_SLUG) {
+      report.skipped.push({
+        slug: entry.slug,
+        reason: entry.vendor
+          ? `published by "${entry.vendor}", not the official vendor`
+          : "no vendor recorded, not known to be the official vendor",
+      });
+      continue;
+    }
     if (have.has(entry.slug)) {
       report.existing.push(entry.slug);
       continue;

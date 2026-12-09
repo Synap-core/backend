@@ -5,103 +5,81 @@
  * `workspace/update` proposal it files (`set_primary_surface`). Both call
  * this AFTER their gate; it re-checks nothing the gate decided.
  *
- * TWO STORES, NAMED (wave eb60e1fd, founder 7 Dec 2026):
- *   1. CANONICAL: the workspace's HOME binding in `renderer_bindings`
- *      (`RENDERER_TARGETS.home`: `subject_kind` `workspace`, `subject_id` =
- *      the workspace, slot `detail`, scope `workspace`), written through the
- *      ONE renderer write door (`setProfileRenderer`), so the one resolution
- *      (`resolveObjectRenderer`, subject `home`) reads what this door set and
- *      pod admin's Home and the agent's start page are one setting.
- *   2. MIRROR: `settings.layout.primarySurface`, kept because hosts still
- *      read it (on 7 Dec 2026: the browser's `enterWorkspace`,
- *      `canonicalAppDestination`, `podAppLaunch`, `tabStore`, `dock`; the
- *      hooks' `useWorkspaceLayout` and `workspaceStore`). It is written in the
- *      same call, after the binding, so a refused binding writes neither.
- *      Retire it once those readers read the home binding.
+ * ONE HOME STORE (lane H3 of wave eb60e1fd, founder 8 Dec 2026, design
+ * document "Home: one door"): the space's Home is the surface attached to it
+ * in its `detail` slot, written through `setScopeHome`
+ * (`services/surfaces/scope-home.ts`). This door is an alias onto it:
+ *   - a view  → that view, attached as the Home;
+ *   - a cell  → a new instance of that cell, attached as the Home;
+ *   - a url, an app, or null (the space's own home) → no Home in pod admin:
+ *     the slot is cleared. A website or a desktop app is a launch target of
+ *     the desktop app, kept only in the mirror below.
+ * The home renderer binding (`renderer_bindings`) is no longer written: the
+ * resolution reads the attached Home only.
  *
- * What the binding holds, per start page:
- *   - a cell   → that cell (`cellRendererRefFor`: an iframe cell through the
- *                sandboxed host, as every renderer door binds it);
- *   - a view   → `{kind: "view", viewId}`: the Home opens on that view;
- *   - a url    → `{kind: "url", url}`; an external app → `{kind:
- *                "external-app", appId, url}`: a launch target no renderer
- *                draws (the resolution leaves it to the host: pod admin keeps
- *                the space map); the pod app's `podApp` launch hint lives only
- *                in the mirror;
- *   - a native app (a desktop app id) → nothing a `RendererRef` can name: the
- *                binding is CLEARED, and the mirror alone says it;
- *   - null (the space's own home) → the binding is cleared.
- *
- * NOT covered here: a template's or package's declared `primarySurface`
- * (`reconcile-workspace-from-definition.ts`) writes only the mirror; what a
- * space declares as its Home is the space-home design's to wire through this
- * same binding (session 860840a5).
+ * MIRROR, still written in the same call after the Home: the desktop app
+ * reads `settings.layout.primarySurface` (`enterWorkspace`,
+ * `canonicalAppDestination`, `podAppLaunch`, `tabStore`, `dock`; the hooks'
+ * `useWorkspaceLayout` and `workspaceStore`). It is retired together with
+ * those readers (split contract-first: the second pull request of lane H3).
  */
 
 import {
   getDb,
   WorkspaceRepository,
   eventRepository,
-  type RendererRef,
   type WorkspacePrimarySurface,
 } from "@synap/database";
 
-import { setProfileRenderer } from "./profiles/set-profile-renderer.js";
-import { cellRendererRefFor } from "./renderers/renderer-target-checks.js";
+import { setScopeHome, type ScopeHomeChoice } from "./surfaces/scope-home.js";
 
-/** The home binding's ref for a start page; null clears the binding. */
-export async function homeRefOfStartPage(
-  surface: WorkspacePrimarySurface | null,
-  workspaceId: string
-): Promise<RendererRef | null> {
+/** The Home a start page puts in the space's `detail` slot; null clears it. */
+export function homeChoiceOfStartPage(
+  surface: WorkspacePrimarySurface | null
+): ScopeHomeChoice {
   if (!surface) return null;
-  const title = surface.title ? { title: surface.title } : {};
   switch (surface.kind) {
+    case "view":
+      return {
+        kind: "view",
+        viewId: surface.viewId,
+        ...(surface.title ? { title: surface.title } : {}),
+      };
     case "cell":
       return {
-        ...(await cellRendererRefFor(
-          surface.cellKey,
-          surface.props as Record<string, unknown> | undefined,
-          workspaceId
-        )),
-        ...title,
-      } as RendererRef;
-    case "view":
-      return { kind: "view", viewId: surface.viewId, ...title };
-    case "url":
-      return { kind: "url", url: surface.url, external: true, ...title };
-    case "app":
-      return surface.rendererType === "external"
-        ? {
-            kind: "external-app",
-            appId: surface.appId,
-            url: surface.url,
-            ...title,
-          }
-        : null;
+        kind: "cell",
+        cellKey: surface.cellKey,
+        ...(surface.props
+          ? { props: surface.props as Record<string, unknown> }
+          : {}),
+      };
+    default:
+      // A website or a desktop app: a launch target, not a Home pod admin
+      // draws (the mirror keeps it for the desktop app).
+      return null;
   }
 }
 
 /**
- * Write a workspace's start page: its home binding (canonical), then the
+ * Write a workspace's start page: its Home (the one store), then the
  * `primarySurface` mirror. The caller has passed its gate.
  */
 export async function applyWorkspaceStartPage(input: {
   workspaceId: string;
   primarySurface: WorkspacePrimarySurface | null;
   userId: string;
+  /** The agent that acted, when one did: the Home is stamped as its act. */
+  agentUserId?: string | null;
   sourceProposalId?: string | null;
 }): Promise<void> {
   const { workspaceId, primarySurface, userId } = input;
-  await setProfileRenderer({
+  await setScopeHome({
+    anchor: { kind: "workspace", id: workspaceId },
+    choice: homeChoiceOfStartPage(primarySurface),
     userId,
     workspaceId,
-    profileSlug: "workspace",
-    subjectId: workspaceId,
-    slot: "detail",
-    ref: await homeRefOfStartPage(primarySurface, workspaceId),
-    scope: "workspace",
-    sourceProposalId: input.sourceProposalId ?? null,
+    agentUserId: input.agentUserId ?? null,
+    proposalId: input.sourceProposalId ?? null,
   });
   const db = await getDb();
   await new WorkspaceRepository(db, eventRepository).setPrimarySurface(
