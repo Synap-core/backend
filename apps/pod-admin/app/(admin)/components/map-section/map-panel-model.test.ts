@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import type {
   DataKindsAnswer,
   EngineMapAnswer,
+  EngineMapNode,
 } from "@synap-core/types/cell-bridge";
 import { navSection, sectionFor } from "../../../../lib/console-nav";
 import type { NeedsYouRow } from "../../home/_lib/needs-you";
@@ -307,7 +308,10 @@ describe("the map's answer, as the panel reads it", () => {
 });
 
 describe("an engine part's own page", () => {
-  const n = (over: Partial<ReturnType<typeof node>>) => ({ ...node("x", "tool"), ...over });
+  const n = (over: Partial<EngineMapNode>): EngineMapNode => ({
+    ...node("x", "tool"),
+    ...over,
+  });
 
   it("a tool an automation calls by name opens the Tools list, never a page that cannot find it", () => {
     for (const subtype of ["capability", "skill", "tool"]) {
