@@ -235,9 +235,6 @@
       "packages/api/src/services/playbooks/generate-examples.ts": {
         "count": 1
       },
-      "packages/api/src/services/pod-hygiene/cleanup-pack.ts": {
-        "count": 1
-      },
       "packages/api/src/services/pod-hygiene/retire-profile.ts": {
         "count": 1
       },

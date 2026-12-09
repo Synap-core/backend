@@ -42,7 +42,7 @@ const h = vi.hoisted(() => ({
   widenRefusal: null as string | null,
   linkCalls: [] as Array<Record<string, unknown>>,
   revokes: [] as Array<{ id: string; userId: string }>,
-  withdraws: [] as Array<{ id: string; userId: string }>,
+  withdraws: [] as Array<{ id: string; userId: string; reason?: string }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -175,14 +175,16 @@ vi.mock("../../../routers/governance-rules.js", () => ({
   },
 }));
 vi.mock("../../../routers/proposals.js", () => ({
-  withdrawOwnProposal: vi.fn(async (ctx: { userId: string }, id: string) => {
-    h.withdraws.push({ id, userId: ctx.userId });
-    await h.client!.query(
-      `update proposals set status = 'withdrawn' where id = $1`,
-      [id]
-    );
-    return { success: true };
-  }),
+  withdrawOwnProposal: vi.fn(
+    async (ctx: { userId: string }, id: string, end: { reason: string }) => {
+      h.withdraws.push({ id, userId: ctx.userId, reason: end.reason });
+      await h.client!.query(
+        `update proposals set status = 'withdrawn' where id = $1`,
+        [id]
+      );
+      return { success: true };
+    }
+  ),
 }));
 
 import { PGlite } from "@electric-sql/pglite";
@@ -1007,7 +1009,9 @@ describe("widen_auto_approve", () => {
 
     // Undo while it waits: the approver withdraws their request.
     await revert(out.proposalId, WIDEN_REF);
-    expect(h.withdraws).toEqual([{ id: request.id, userId: A }]);
+    expect(h.withdraws).toEqual([
+      { id: request.id, userId: A, reason: "cleanup_pack" },
+    ]);
     expect((await row(request.id)).status).toBe("withdrawn");
   });
 
