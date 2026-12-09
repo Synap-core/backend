@@ -1,10 +1,23 @@
 /**
- * Event Types — Single Source of Truth for Automation-Triggerable Events
+ * Event Types — the FACT CATALOG: every event type the pod emits or logs.
  *
  * OperationalEventTypes defines every event string that:
  *   1. emitSideEffects() can produce (via the "automation-trigger-match" pg-boss queue)
  *   2. Automation trigger configs can reference in their eventPattern field
  *   3. IS agents can query via GET /api/hub/events?types[]=...
+ *   4. the doors only LOG (`auditLog`, `logEvent`, a repository append): those
+ *      entries carry `reach: "log"` and live in `logged-event-types.ts`.
+ *
+ * Each entry says what it is about (`subject`), what it carries (`payload`, a
+ * zod schema in `@synap-core/types/fact-catalog`), who produces it
+ * (`source`), whether it is a fact or a refresh hint (`class`), where it goes
+ * today (`reach`) and whether a Wait may key on it (`waitable`) — durable
+ * events plan, lane E3 (decision 04c6d6df). TYPES ONLY: no door validates
+ * against them yet (plan step P2b, after the outbox).
+ *
+ * COMPLETE BY CONSTRUCTION: the tripwire
+ * `__tripwires__/emitted-types-catalogued.test.ts` scans every emit and log
+ * door for the type it writes and fails on one missing here.
  *
  * Pattern: {singular-domain}.{action}.{modifier}
  *   entity.create.completed   ← entity created (emitSideEffects: subjectType="entity", action="create")
@@ -14,6 +27,18 @@
  * ({plural-table}.{action}.{validated}) for schema-level documentation and
  * admin introspection. Those strings are NOT what automation triggers match.
  */
+
+import * as P from "@synap-core/types/fact-catalog";
+import {
+  factPayloadJsonSchema,
+  filterKeysOf,
+  type FactClass,
+  type FactPayloadSchema,
+  type FactReach,
+  type FactSource,
+  type FactSubject,
+} from "@synap-core/types/fact-catalog";
+import { LoggedEventTypes } from "./logged-event-types.js";
 
 // ============================================================================
 // SYSTEM EVENTS (cross-cutting operations)
@@ -39,7 +64,8 @@ export type SystemEventType =
 
 /**
  * Metadata carried by every event catalog entry.
- * Used by automation trigger pickers in the frontend.
+ * Used by automation trigger pickers in the frontend, the AI's catalog read
+ * and the reference docs.
  */
 export interface EventDefinition {
   type: string; // the dot-separated event type used in automation triggers
@@ -53,18 +79,50 @@ export interface EventDefinition {
   label: string; // human-readable name for pickers
   domain: string; // grouping in the UI picker
   description: string; // one-line description for picker tooltips
-  filterKeys?: string[]; // data keys callers may pass for trigger filtering
+  /**
+   * Data keys callers may pass for trigger filtering. Declared by hand on the
+   * entries that predate the payload schemas (some name a key the matcher
+   * handles itself, e.g. `feedMinRelevanceScore`); absent, it is DERIVED from
+   * `payload` when served (`filterKeysOf`).
+   */
+  filterKeys?: string[];
+  /** What the event is about: `subjectType`, and what `subjectId` names. */
+  subject: FactSubject;
+  /** The zod schema of its `data` (`@synap-core/types/fact-catalog`). */
+  payload: FactPayloadSchema;
+  /** Who produces it: `pod`, `connector:<provider>`, `observation:<ns>`, `satellite:<repo>`. */
+  source: FactSource;
+  /** A fact, or a projection signal (a refresh hint, never a Wait's condition). */
+  class: FactClass;
+  /** `fan-out` = reactions and automations receive it today; `log` = logged only. */
+  reach: FactReach;
+  /** A Wait may key on it. Only a `fact` that reaches the `fan-out` can be. */
+  waitable: boolean;
 }
 
 /**
- * Operational Event Types
- *
- * Events emitted by backend workers, cron jobs, and pipeline completions.
- * These are the events that automations react to, and that land in the event log.
+ * An entry as the catalog SERVES it (tRPC, the AI read, the docs): the zod
+ * payload replaced by its JSON Schema, `value` and `filterKeys` filled in.
+ */
+export interface ServedEventDefinition extends Omit<
+  EventDefinition,
+  "payload" | "value" | "filterKeys"
+> {
+  value: string;
+  filterKeys: string[];
+  /** JSON Schema of the event's `data`. */
+  payloadSchema: Record<string, unknown>;
+}
+
+/**
+ * The EMITTED half of the catalog: every entry that reaches the fan-out
+ * (`reach: "fan-out"`), plus the logged-only entries that predate the split
+ * and stay authorable (`feed.new_item`). Every type here must be authorable
+ * as a trigger: `catalog-parity.tripwire.test.ts` reads this file.
  *
  * Pattern: {domain}.{action}.{modifier}
  */
-export const OperationalEventTypes = {
+const EmittedEventTypes = {
   // ── Entity lifecycle ─────────────────────────────────────────────────────
   ENTITY_CREATED: {
     type: "entity.create.completed",
@@ -72,6 +130,12 @@ export const OperationalEventTypes = {
     domain: "Entity",
     description: "Fires after any entity is successfully created.",
     filterKeys: ["profileSlug"],
+    subject: { type: "entity", id: "the entity" },
+    payload: P.EntityCreatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   ENTITY_UPDATED: {
     type: "entity.update.completed",
@@ -87,6 +151,12 @@ export const OperationalEventTypes = {
       "previous.<fieldName>",
       "<fieldName>",
     ],
+    subject: { type: "entity", id: "the entity" },
+    payload: P.EntityUpdatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   ENTITY_TRANSITIONED: {
     type: "entity.transition.completed",
@@ -108,6 +178,15 @@ export const OperationalEventTypes = {
       "category",
       "actorKind",
     ],
+    subject: {
+      type: "entity",
+      id: "the entity (a role's move: the entity that holds the role)",
+    },
+    payload: P.EntityTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   // The status watcher noticed something about a thing that stands still,
   // ONCE per episode (raised again only after it clears and recurs). Stored
@@ -130,6 +209,12 @@ export const OperationalEventTypes = {
       "projectId",
       "trackId",
     ],
+    subject: { type: "entity", id: "the entity" },
+    payload: P.StatusSignalPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   ENTITY_DELETED: {
     type: "entity.delete.completed",
@@ -137,6 +222,12 @@ export const OperationalEventTypes = {
     domain: "Entity",
     description: "Fires after an entity is permanently deleted.",
     filterKeys: ["profileSlug"],
+    subject: { type: "entity", id: "the entity" },
+    payload: P.EntityDeletedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Focus sessions ─────────────────────────────────────────────────────────
@@ -150,6 +241,12 @@ export const OperationalEventTypes = {
     description:
       "Fires when a focus session advances to a different playbook stage.",
     filterKeys: ["toStage", "fromStage", "playbookId"],
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.StageChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   // A session's status moved — every writer goes through `setSessionStatus`
   // (@synap/database), which owes this in the same transaction (status-flow
@@ -169,6 +266,12 @@ export const OperationalEventTypes = {
       "projectId",
       "trackId",
     ],
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.WorkUnitTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   // The status watcher: a session paused past its hold's review date.
   FOCUS_SESSION_SIGNALED: {
@@ -185,6 +288,12 @@ export const OperationalEventTypes = {
       "projectId",
       "trackId",
     ],
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.StatusSignalPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Tracks (a method running inside a project, 0272) ──────────────────────
@@ -200,6 +309,12 @@ export const OperationalEventTypes = {
     description:
       "Fires when a project's track (a method it runs) moves to a different stage.",
     filterKeys: ["toStage", "fromStage", "playbookId", "projectId", "trackId"],
+    subject: { type: "track", id: "the goal (track)" },
+    payload: P.StageChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   // A goal's status moved — `TrackRepository.transitionStatus`, its one
   // compare-and-set, owes this in the same transaction (status-flow W1),
@@ -219,6 +334,12 @@ export const OperationalEventTypes = {
       "projectId",
       "trackId",
     ],
+    subject: { type: "track", id: "the goal (track)" },
+    payload: P.WorkUnitTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   // The status watcher: a goal paused past its hold's review date.
   TRACK_SIGNALED: {
@@ -234,6 +355,12 @@ export const OperationalEventTypes = {
       "projectId",
       "trackId",
     ],
+    subject: { type: "track", id: "the goal (track)" },
+    payload: P.StatusSignalPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Playbook runs ────────────────────────────────────────────────────────
@@ -258,6 +385,12 @@ export const OperationalEventTypes = {
       "projectId",
       "trackId",
     ],
+    subject: { type: "playbook_run", id: "the run" },
+    payload: P.RunTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Owed slots (a session's declared outputs and asks) ────────────────── A
@@ -280,6 +413,12 @@ export const OperationalEventTypes = {
       "projectId",
       "trackId",
     ],
+    subject: { type: "slot", id: "`<session id>/<slot key>`" },
+    payload: P.SlotTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Proposal governance ──────────────────────────────────────────────────
@@ -289,6 +428,12 @@ export const OperationalEventTypes = {
     domain: "Proposals",
     description: "A new AI proposal is pending review.",
     filterKeys: ["proposalStatus", "targetType", "changeType"],
+    subject: { type: "proposal", id: "the proposal" },
+    payload: P.ProposalCreatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   PROPOSAL_APPROVED: {
     type: "proposal.approved.completed",
@@ -296,6 +441,12 @@ export const OperationalEventTypes = {
     domain: "Proposals",
     description: "An AI proposal was approved and applied.",
     filterKeys: ["proposalStatus", "targetType"],
+    subject: { type: "proposal", id: "the proposal" },
+    payload: P.ProposalReviewedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   PROPOSAL_REJECTED: {
     type: "proposal.rejected.completed",
@@ -303,6 +454,12 @@ export const OperationalEventTypes = {
     domain: "Proposals",
     description: "An AI proposal was rejected.",
     filterKeys: ["proposalStatus", "targetType"],
+    subject: { type: "proposal", id: "the proposal" },
+    payload: P.ProposalReviewedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   // A proposal's status moved — `transitionProposal`, its one door, owes this
   // in the same transaction: every move, expiries, withdrawals, failed
@@ -323,6 +480,12 @@ export const OperationalEventTypes = {
       "proposalType",
       "targetType",
     ],
+    subject: { type: "proposal", id: "the proposal" },
+    payload: P.ProposalTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Relations ────────────────────────────────────────────────────────────
@@ -332,6 +495,12 @@ export const OperationalEventTypes = {
     domain: "Relations",
     description: "Two entities were linked.",
     filterKeys: ["relationType"],
+    subject: { type: "relation", id: "the relation" },
+    payload: P.RelationPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   RELATION_DELETED: {
     type: "relation.delete.completed",
@@ -339,6 +508,12 @@ export const OperationalEventTypes = {
     domain: "Relations",
     description: "A relation between entities was removed.",
     filterKeys: ["relationType"],
+    subject: { type: "relation", id: "the relation" },
+    payload: P.RelationPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Links (the dependency door) ──────────────────────────────────────────
@@ -352,6 +527,12 @@ export const OperationalEventTypes = {
     description:
       "A unit of work was marked as blocked by (or replacing) another.",
     filterKeys: ["linkType", "fromType", "toType"],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   LINK_DELETED: {
     type: "link.delete.completed",
@@ -359,6 +540,12 @@ export const OperationalEventTypes = {
     domain: "Links",
     description: "A blocked-by (or replaces) edge was removed.",
     filterKeys: ["linkType", "fromType", "toType"],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Documents ────────────────────────────────────────────────────────────
@@ -368,6 +555,12 @@ export const OperationalEventTypes = {
     domain: "Documents",
     description: "Fires after a document is created.",
     filterKeys: ["profileSlug"],
+    subject: { type: "document", id: "the document" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   DOCUMENT_UPDATED: {
     type: "document.update.completed",
@@ -375,6 +568,12 @@ export const OperationalEventTypes = {
     domain: "Documents",
     description: "Fires after a document is updated.",
     filterKeys: ["profileSlug"],
+    subject: { type: "document", id: "the document" },
+    payload: P.DocumentChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Quick capture ────────────────────────────────────────────────────────
@@ -384,6 +583,12 @@ export const OperationalEventTypes = {
     domain: "Capture",
     description: "A capture finished processing.",
     filterKeys: ["profileSlug"],
+    subject: { type: "capture", id: "the capture run's own id" },
+    payload: P.CaptureCompletePayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Commands ─────────────────────────────────────────────────────────────
@@ -393,6 +598,15 @@ export const OperationalEventTypes = {
     domain: "Commands",
     description: "Fires after a command finishes execution.",
     filterKeys: ["commandSlug"],
+    subject: {
+      type: "command",
+      id: "the command run (`cmd-<time>` when it has no id)",
+    },
+    payload: P.CommandExecutedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Connector sync ───────────────────────────────────────────────────────
@@ -403,6 +617,15 @@ export const OperationalEventTypes = {
     description:
       "A connection finished a sync run — once per connection per run. Data: provider, connectionId, syncStatus ('success' | 'error'), kinds (phase per kind), counts {fetched, created, merged, skipped}, proposalIds when the run filed an import for review.",
     filterKeys: ["provider", "syncStatus"],
+    subject: {
+      type: "connector_sync",
+      id: "the connection (a bulk import: its sync run)",
+    },
+    payload: P.ConnectorSyncCompletePayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Proactive intelligence ───────────────────────────────────────────────
@@ -412,6 +635,12 @@ export const OperationalEventTypes = {
     domain: "Intelligence",
     description: "The proactive AI posted a message into your channel.",
     filterKeys: ["proactiveType"],
+    subject: { type: "proactive", id: "the posted message" },
+    payload: P.ProactivePostPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
   },
 
   // ── Notifications ────────────────────────────────────────────────────────
@@ -421,6 +650,12 @@ export const OperationalEventTypes = {
     domain: "Notifications",
     description: "A notification was raised.",
     filterKeys: ["notificationType", "category"],
+    subject: { type: "notification", id: "the notification" },
+    payload: P.NotificationCreatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
   },
 
   // ── Channel messages ─────────────────────────────────────────────────────
@@ -430,15 +665,32 @@ export const OperationalEventTypes = {
     domain: "Messaging",
     description: "A new message was posted into a Synap channel.",
     filterKeys: ["channelId", "messageRole"],
+    subject: { type: "channel_message", id: "the message" },
+    payload: P.ChannelMessageCreatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Feed items ───────────────────────────────────────────────────────────
+  // `reach: "log"`: its one producer (`entity-extract-worker.ts`) appends the
+  // row through a hookless `new EventRepository(...)` and never calls
+  // `emitSideEffects`, so no automation receives it (the rule sentence dropped
+  // `feed_item` for the same reason, `types/automations/sentence.ts`). Served
+  // to no picker until a producer fans it out; `feed.entity_extract` fires.
   FEED_NEW_ITEM: {
     type: "feed.new_item.completed",
     label: "Feed new item",
     domain: "Feed",
     description: "A new item appeared in the intelligence feed.",
     filterKeys: ["feedArchetype", "feedMinRelevanceScore"],
+    subject: { type: "feed", id: "the entity made from the item" },
+    payload: P.FeedNewItemPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
   },
 
   // ── External messaging ───────────────────────────────────────────────────
@@ -448,6 +700,15 @@ export const OperationalEventTypes = {
     domain: "Messaging",
     description: "An inbound message arrived on a connected external channel.",
     filterKeys: ["provider", "channelId"],
+    subject: {
+      type: "external_message",
+      id: "the conversation's context object, else the channel",
+    },
+    payload: P.ExternalMessageReceivedPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   // REMOVED 2026-09-08 — `external_channel.created.completed` had ZERO
   // producers: no `emitSideEffects({ subjectType: "external_channel" })` exists
@@ -463,6 +724,12 @@ export const OperationalEventTypes = {
     domain: "Messaging",
     description: "A messaging account was connected.",
     filterKeys: ["provider"],
+    subject: { type: "messaging_account", id: "the messaging account" },
+    payload: P.MessagingAccountPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
   },
   MESSAGING_ACCOUNT_RECONNECTION_REQUIRED: {
     type: "messaging_account.reconnection_required.completed",
@@ -470,6 +737,12 @@ export const OperationalEventTypes = {
     domain: "Messaging",
     description: "A messaging account requires reconnection.",
     filterKeys: ["provider"],
+    subject: { type: "messaging_account", id: "the messaging account" },
+    payload: P.MessagingAccountPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   MESSAGING_ACCOUNT_DISCONNECTED: {
     type: "messaging_account.disconnected.completed",
@@ -477,6 +750,12 @@ export const OperationalEventTypes = {
     domain: "Messaging",
     description: "A messaging account was disconnected.",
     filterKeys: ["provider"],
+    subject: { type: "messaging_account", id: "the messaging account" },
+    payload: P.MessagingAccountPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Inbox items ──────────────────────────────────────────────────────────
@@ -486,6 +765,12 @@ export const OperationalEventTypes = {
     domain: "Inbox",
     description: "A new item arrived from an external integration.",
     filterKeys: ["sourceType"],
+    subject: { type: "inbox_item", id: "the inbox item" },
+    payload: P.InboxItemReceivedPayload,
+    source: "connector:n8n",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
   INBOX_ITEM_ANALYZED: {
     type: "inbox_item.analyzed.completed",
@@ -493,6 +778,12 @@ export const OperationalEventTypes = {
     domain: "Inbox",
     description: "An inbox item was analyzed by the intelligence service.",
     filterKeys: ["sourceType"],
+    subject: { type: "inbox_item", id: "the inbox item" },
+    payload: P.InboxItemAnalyzedPayload,
+    source: "satellite:intelligence-service",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── User / identity ──────────────────────────────────────────────────────
@@ -505,8 +796,672 @@ export const OperationalEventTypes = {
     domain: "Identity",
     description: "A user identity was updated.",
     filterKeys: [],
+    subject: { type: "user", id: "the person's identity (Kratos id)" },
+    payload: P.EmptyPayload,
+    source: "connector:kratos",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  // ════════════════════════════════════════════════════════════════════════
+  // Catalogued by lane E3 (fact catalog): types the emit doors already
+  // produced with no entry here. Each one reaches the fan-out today.
+  // ════════════════════════════════════════════════════════════════════════
+
+  // ── Entities and roles ───────────────────────────────────────────────────
+  ENTITY_RESTORED: {
+    type: "entity.restore.completed",
+    label: "Entity restored",
+    domain: "Entity",
+    description:
+      "Fires when a deleted entity comes back (restored from the bin, or an unmerge).",
+    subject: { type: "entity", id: "the entity" },
+    payload: P.EntityRestoredPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  // A ROLE on an entity (Kind + Facets), through `emitFacetSideEffects`.
+  ENTITY_FACET_ATTACHED: {
+    type: "entity_facet.attach.completed",
+    label: "Role attached",
+    domain: "Entity",
+    description: "A role was attached to a thing (a person became a lead…).",
+    subject: { type: "entity_facet", id: "the role (facet row)" },
+    payload: P.EntityFacetPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  ENTITY_FACET_UPDATED: {
+    type: "entity_facet.update.completed",
+    label: "Role updated",
+    domain: "Entity",
+    description: "A role's fields changed on a thing.",
+    subject: { type: "entity_facet", id: "the role (facet row)" },
+    payload: P.EntityFacetPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  ENTITY_FACET_DETACHED: {
+    type: "entity_facet.detach.completed",
+    label: "Role detached",
+    domain: "Entity",
+    description: "A role was taken off a thing.",
+    subject: { type: "entity_facet", id: "the role (facet row)" },
+    payload: P.EntityFacetPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+
+  // ── Focus sessions (`services/focus-sessions/close-event.ts`,
+  //    `lifecycle-events.ts`: one constant per verb) ─────────────────────────
+  FOCUS_SESSION_CLOSED: {
+    type: "focus_session.closed.completed",
+    label: "Session closed",
+    domain: "Focus sessions",
+    description:
+      "A work session was closed (done, not done, cancelled), through its one close door.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SessionClosedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  FOCUS_SESSION_SLOT_ANSWERED: {
+    type: "focus_session.slot_answered.completed",
+    label: "Question answered",
+    domain: "Focus sessions",
+    description:
+      "The person answered what an agent asked about one of a session's slots.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotAnsweredPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  FOCUS_SESSION_SLOT_ATTESTED: {
+    type: "focus_session.slot_attested.completed",
+    label: "Marked as done by you",
+    domain: "Focus sessions",
+    description:
+      'The person said they did a slot they owed ("I did this"): the slot is done.',
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotAttestedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  FOCUS_SESSION_RELAY_CORRECTED: {
+    type: "focus_session.relay_corrected.completed",
+    label: "Relayed answer corrected",
+    domain: "Focus sessions",
+    description:
+      'The person said "Not what I said" about an answer an agent relayed: the question is theirs again.',
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.RelayCorrectedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  FOCUS_SESSION_TRIAGE_ACCEPTED: {
+    type: "focus_session.triage_accepted.completed",
+    label: "Session accepted",
+    domain: "Focus sessions",
+    description:
+      "The person took a session an agent or automation started out of triage.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  FOCUS_SESSION_TRIAGE_DISCARDED: {
+    type: "focus_session.triage_discarded.completed",
+    label: "Session discarded",
+    domain: "Focus sessions",
+    description:
+      "The person threw away a session from triage (it is cancelled, not deleted).",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  FOCUS_SESSION_SPAWNED_PROJECT: {
+    type: "focus_session.spawned_project.completed",
+    label: "Session became a project",
+    domain: "Focus sessions",
+    description: "A session was turned into a project.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  FOCUS_SESSION_PROMOTED_PLAYBOOK: {
+    type: "focus_session.promoted_playbook.completed",
+    label: "Session became a playbook",
+    domain: "Focus sessions",
+    description: "A session was turned into a playbook.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.PlaybookPromotedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  FOCUS_SESSION_CONVERSION_REVERTED: {
+    type: "focus_session.conversion_reverted.completed",
+    label: "Conversion undone",
+    domain: "Focus sessions",
+    description:
+      "A session's conversion into a project or a playbook was undone inside its window.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  FOCUS_SESSION_CAPABILITY_GRANTED: {
+    type: "focus_session.grant_capability.completed",
+    label: "Capability granted to a session",
+    domain: "Focus sessions",
+    description: "A capability was granted to a session.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.GrantCapabilityPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+
+  // ── Tracks (goals) ───────────────────────────────────────────────────────
+  TRACK_CREATED: {
+    type: "track.create.completed",
+    label: "Goal created",
+    domain: "Tracks",
+    description: "A goal (track) was started in a project.",
+    subject: { type: "track", id: "the goal (track)" },
+    payload: P.TrackCreatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  // The receipt every track write keeps, beside `track.transition.completed`.
+  TRACK_UPDATED: {
+    type: "track.update.completed",
+    label: "Goal updated",
+    domain: "Tracks",
+    description: "A goal (track) changed: its status, its verdict or its loop.",
+    subject: { type: "track", id: "the goal (track)" },
+    payload: P.TrackUpdatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+
+  // ── Relations ────────────────────────────────────────────────────────────
+  RELATION_UPDATED: {
+    type: "relation.update.completed",
+    label: "Relation updated",
+    domain: "Relations",
+    description: "A relation between entities changed.",
+    subject: { type: "relation", id: "the relation" },
+    payload: P.RelationPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+
+  // ── Documents ────────────────────────────────────────────────────────────
+  DOCUMENT_DELETED: {
+    type: "document.delete.completed",
+    label: "Document deleted",
+    domain: "Documents",
+    description: "Fires after a document is deleted.",
+    subject: { type: "document", id: "the document" },
+    payload: P.DocumentChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+
+  // ── Messaging ────────────────────────────────────────────────────────────
+  CHANNEL_MESSAGE_UPDATED: {
+    type: "channel_message.update.completed",
+    label: "Channel message edited",
+    domain: "Messaging",
+    description: "A message in a Synap channel was edited.",
+    subject: { type: "channel_message", id: "the message" },
+    payload: P.ChannelMessageChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  CHANNEL_MESSAGE_DELETED: {
+    type: "channel_message.delete.completed",
+    label: "Channel message deleted",
+    domain: "Messaging",
+    description: "A message in a Synap channel was deleted.",
+    subject: { type: "channel_message", id: "the message" },
+    payload: P.ChannelMessageChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  EXTERNAL_MESSAGE_SENT: {
+    type: "external_message.sent.completed",
+    label: "External message sent",
+    domain: "Messaging",
+    description:
+      "A message went out on a connected external channel: sent through the pod, or seen on the provider's side.",
+    subject: {
+      type: "external_message",
+      id: "the conversation's context object (or the person), else the channel",
+    },
+    payload: P.ExternalMessageSentPayload,
+    source: "connector:*",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  // A device's push registration (`notifications/push-devices.ts`).
+  MESSAGING_ACCOUNT_UPDATED: {
+    type: "messaging_account.updated.completed",
+    label: "Messaging account updated",
+    domain: "Messaging",
+    description:
+      "A messaging account (or a device's push registration) changed.",
+    subject: { type: "messaging_account", id: "the messaging account" },
+    payload: P.MessagingAccountPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+
+  // ── Connectors and imports ───────────────────────────────────────────────
+  // A per-kind sync tick: a refresh hint, never a Wait's condition. The run's
+  // one completion fact is `connector_sync.complete.completed`.
+  CONNECTION_SYNC_PROGRESS: {
+    type: "connection_sync.progress.completed",
+    label: "Sync progress",
+    domain: "Connectors",
+    description: "A connection's sync moved on for one kind of data.",
+    subject: { type: "connection_sync", id: "the connection" },
+    payload: P.ConnectionSyncProgressPayload,
+    source: "connector:*",
+    class: "projection-signal",
+    reach: "fan-out",
+    waitable: false,
+  },
+  HYDRATION_IMPORTED: {
+    type: "hydration.imported.completed",
+    label: "Import reviewed",
+    domain: "Capture",
+    description: "An import was reviewed and its records written.",
+    subject: { type: "hydration", id: "a fresh id per import (no stored row)" },
+    payload: P.HydrationImportedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  FEED_ENTITY_EXTRACTED: {
+    type: "feed.entity_extract.completed",
+    label: "Feed read",
+    domain: "Feed",
+    description:
+      "A feed subscription was read: items received, deduplicated, classified and created.",
+    subject: { type: "feed", id: "the extraction job run" },
+    payload: P.FeedExtractPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+
+  // ── Workspaces, projects, views ──────────────────────────────────────────
+  WORKSPACE_CREATED: {
+    type: "workspace.create.completed",
+    label: "Space created",
+    domain: "Workspaces",
+    description: "A space (workspace) was created, from scratch or a template.",
+    subject: { type: "workspace", id: "the space" },
+    payload: P.WorkspaceCreatedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  WORKSPACE_UPDATED: {
+    type: "workspace.update.completed",
+    label: "Space updated",
+    domain: "Workspaces",
+    description: "A space's settings changed.",
+    subject: { type: "workspace", id: "the space" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  WORKSPACE_DELETED: {
+    type: "workspace.delete.completed",
+    label: "Space deleted",
+    domain: "Workspaces",
+    description: "A space was deleted.",
+    subject: { type: "workspace", id: "the space" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROJECT_CREATED: {
+    type: "project.create.completed",
+    label: "Project created",
+    domain: "Projects",
+    description: "A project was created.",
+    subject: { type: "project", id: "the project" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROJECT_UPDATED: {
+    type: "project.update.completed",
+    label: "Project updated",
+    domain: "Projects",
+    description: "A project changed.",
+    subject: { type: "project", id: "the project" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  PROJECT_DELETED: {
+    type: "project.delete.completed",
+    label: "Project deleted",
+    domain: "Projects",
+    description: "A project was deleted.",
+    subject: { type: "project", id: "the project" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  VIEW_CREATED: {
+    type: "view.create.completed",
+    label: "View created",
+    domain: "Views",
+    description: "A saved view was created.",
+    subject: { type: "view", id: "the view" },
+    payload: P.ViewPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  VIEW_UPDATED: {
+    type: "view.update.completed",
+    label: "View updated",
+    domain: "Views",
+    description: "A saved view changed.",
+    subject: { type: "view", id: "the view" },
+    payload: P.ViewPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  VIEW_DELETED: {
+    type: "view.delete.completed",
+    label: "View deleted",
+    domain: "Views",
+    description: "A saved view was deleted.",
+    subject: { type: "view", id: "the view" },
+    payload: P.ViewPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+
+  // ── Configuration: access roles, skills, templates, tools, keys ─────────
+  // `role` = a custom access role (RBAC, `routers/roles.ts`), not a Kind +
+  // Facets role (that one is `entity_facet`).
+  ROLE_CREATED: {
+    type: "role.create.completed",
+    label: "Access role created",
+    domain: "Access",
+    description: "A custom access role was created.",
+    subject: { type: "role", id: "the access role" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  ROLE_UPDATED: {
+    type: "role.update.completed",
+    label: "Access role updated",
+    domain: "Access",
+    description: "A custom access role changed.",
+    subject: { type: "role", id: "the access role" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  ROLE_DELETED: {
+    type: "role.delete.completed",
+    label: "Access role deleted",
+    domain: "Access",
+    description: "A custom access role was deleted.",
+    subject: { type: "role", id: "the access role" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  SKILL_CREATED: {
+    type: "skill.create.completed",
+    label: "Skill created",
+    domain: "Skills",
+    description: "A skill (an instruction or a capability) was created.",
+    subject: { type: "skill", id: "the skill" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  SKILL_UPDATED: {
+    type: "skill.update.completed",
+    label: "Skill updated",
+    domain: "Skills",
+    description: "A skill changed.",
+    subject: { type: "skill", id: "the skill" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  SKILL_DELETED: {
+    type: "skill.delete.completed",
+    label: "Skill deleted",
+    domain: "Skills",
+    description: "A skill was deleted.",
+    subject: { type: "skill", id: "the skill" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  TEMPLATE_CREATED: {
+    type: "template.create.completed",
+    label: "Template created",
+    domain: "Templates",
+    description: "An entity template was created.",
+    subject: { type: "template", id: "the template" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  TEMPLATE_UPDATED: {
+    type: "template.update.completed",
+    label: "Template updated",
+    domain: "Templates",
+    description: "An entity template changed.",
+    subject: { type: "template", id: "the template" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  TEMPLATE_DELETED: {
+    type: "template.delete.completed",
+    label: "Template deleted",
+    domain: "Templates",
+    description: "An entity template was deleted.",
+    subject: { type: "template", id: "the template" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  TOOL_CREATED: {
+    type: "tool.create.completed",
+    label: "Tool created",
+    domain: "Tools",
+    description: "A tool was created.",
+    subject: { type: "tool", id: "the tool" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  TOOL_DELETED: {
+    type: "tool.delete.completed",
+    label: "Tool deleted",
+    domain: "Tools",
+    description: "A tool was deleted.",
+    subject: { type: "tool", id: "the tool" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  API_KEY_CREATED: {
+    type: "apiKey.create.completed",
+    label: "Key created",
+    domain: "Keys",
+    description:
+      "An API key was issued (a person's, an agent's, an app's or a machine's).",
+    subject: { type: "apiKey", id: "the key" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  API_KEY_UPDATED: {
+    type: "apiKey.update.completed",
+    label: "Key updated",
+    domain: "Keys",
+    description: "An API key's grants changed.",
+    subject: { type: "apiKey", id: "the key" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  API_KEY_REVOKED: {
+    type: "apiKey.revoke.completed",
+    label: "Key revoked",
+    domain: "Keys",
+    description: "An API key was revoked.",
+    subject: { type: "apiKey", id: "the key" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+  API_KEY_ROTATED: {
+    type: "apiKey.rotate.completed",
+    label: "Key rotated",
+    domain: "Keys",
+    description: "An API key was replaced by a new one.",
+    subject: { type: "apiKey", id: "the new key" },
+    payload: P.EmptyPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
   },
 } as const satisfies Record<string, EventDefinition>;
+
+/**
+ * Operational Event Types — THE catalog: the emitted half above, then the
+ * logged half (`logged-event-types.ts`).
+ *
+ * Events emitted by backend workers, cron jobs, and pipeline completions,
+ * and the ones the doors only log. Automations react to the `fan-out` ones.
+ */
+export const OperationalEventTypes = {
+  ...EmittedEventTypes,
+  ...LoggedEventTypes,
+} as const;
+
+/**
+ * Compile-time floor: the two halves share no key. A spread silently keeps
+ * the LAST of two equal keys, so an overlap would drop an entry with no error.
+ */
+type CatalogHalvesOverlap = Extract<
+  keyof typeof EmittedEventTypes,
+  keyof typeof LoggedEventTypes
+>;
+const catalogHalvesDisjoint: [CatalogHalvesOverlap] extends [never]
+  ? true
+  : never = true;
+void catalogHalvesDisjoint;
 
 export type OperationalEventType =
   (typeof OperationalEventTypes)[keyof typeof OperationalEventTypes]["type"];
@@ -520,15 +1475,44 @@ export function getEventType<K extends keyof typeof OperationalEventTypes>(
   return OperationalEventTypes[key].type;
 }
 
-/**
- * Helper to get all picker-visible entries for frontend.
- */
-export function getEventCatalog(): EventDefinition[] {
-  // Inject `value` as an alias of `type` — the picker consumers read `value`.
-  return Object.values(OperationalEventTypes).map((e) => ({
-    ...e,
+/** One entry as served: JSON Schema for the zod payload, filter keys filled in. */
+function serve(e: EventDefinition): ServedEventDefinition {
+  const { payload, filterKeys, ...rest } = e;
+  return {
+    ...rest,
+    // Inject `value` as an alias of `type` — the picker consumers read `value`.
     value: e.type,
-  })) as EventDefinition[];
+    // Declared by hand on the older entries (some name a key the matcher
+    // handles itself); else derived from the payload schema.
+    filterKeys: filterKeys ? [...filterKeys] : filterKeysOf(payload),
+    payloadSchema: factPayloadJsonSchema(payload),
+  };
+}
+
+let servedCatalog: ServedEventDefinition[] | null = null;
+
+/**
+ * THE WHOLE fact catalog as served: every entry, logged ones included, each
+ * with its subject, payload JSON Schema, source, class, reach and waitable.
+ * For readers that describe events (the AI's catalog read, the reference
+ * docs), never for a trigger picker: a `log` entry cannot fire anything.
+ * Built once (the catalog is static).
+ */
+export function getFactCatalog(): ServedEventDefinition[] {
+  servedCatalog ??= Object.values(
+    OperationalEventTypes as Record<string, EventDefinition>
+  ).map(serve);
+  return servedCatalog.map((e) => ({ ...e }));
+}
+
+/**
+ * Helper to get all picker-visible entries for frontend: the entries that
+ * reach the fan-out (`reach: "fan-out"`), the only ones an automation can
+ * receive. A logged-only entry offered here would be a trigger that never
+ * fires (see the `external_channel` removal above).
+ */
+export function getEventCatalog(): ServedEventDefinition[] {
+  return getFactCatalog().filter((e) => e.reach === "fan-out");
 }
 
 // ============================================================================

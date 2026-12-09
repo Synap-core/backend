@@ -1,0 +1,492 @@
+/**
+ * The payload (`data`) of each catalogued event type, as the doors write it
+ * today: read from the emit sites, not designed. A key a door only sometimes
+ * sets is optional; a door that spreads more than it names is a loose object.
+ *
+ * These are DESCRIPTIONS until plan step P2b: nothing parses an emit against
+ * them yet. A type whose payload could not be read precisely uses
+ * `UnreadPayload` and carries a `TODO(E-wave …)` on its catalog entry, naming
+ * the wave that moves its door to the outbox and owes its schema.
+ */
+
+import { z } from "zod";
+
+/** An id-like string. Ids are not validated: these describe, they do not refuse. */
+const id = z.string();
+const lifecycleCategory = z.enum(["open", "active", "paused", "done", "lost"]);
+
+/** The payload of a type whose doors were not read precisely yet (see header). */
+export const UnreadPayload = z.looseObject({});
+
+/** A type whose doors send no `data` today. */
+export const EmptyPayload = z.object({});
+
+// ── Entities ────────────────────────────────────────────────────────────────
+
+export const EntityCreatedPayload = z.looseObject({
+  profileSlug: z.string().optional(),
+  title: z.string().optional(),
+  /** `capture` or `import` from the capture doors; absent elsewhere. */
+  source: z.string().optional(),
+  /** The property keys an automation step wrote. */
+  createdProperties: z.array(z.string()).optional(),
+});
+
+/**
+ * Loose on purpose: the entity door spreads each changed property under its
+ * own slug, plus `changed.<key>: true` and `previous.<key>` (the value before).
+ */
+export const EntityUpdatedPayload = z.looseObject({
+  profileSlug: z.string().optional(),
+  changedKeys: z.array(z.string()).optional(),
+  homeWorkspaceId: z.string().nullable().optional(),
+  /** `entity.merge` / `entity.unmerge`, or a revert's reason. */
+  reason: z.string().optional(),
+  loserId: id.optional(),
+  /** A role changed on the entity (the facet doors refresh their entity). */
+  facetChange: z.boolean().optional(),
+  facetAction: z.string().optional(),
+  facetId: id.optional(),
+  entityTitle: z.string().optional(),
+  /** The property keys an automation step wrote. */
+  updatedProperties: z.array(z.string()).optional(),
+  titleChanged: z.boolean().optional(),
+});
+
+export const EntityDeletedPayload = z.looseObject({
+  profileSlug: z.string().optional(),
+  permanent: z.boolean().optional(),
+  reason: z.string().optional(),
+  winnerId: id.optional(),
+});
+
+export const EntityRestoredPayload = z.looseObject({
+  profileSlug: z.string().optional(),
+  reason: z.string().optional(),
+  winnerId: id.optional(),
+});
+
+/** A role attached, updated or detached (`emitFacetSideEffects`). */
+export const EntityFacetPayload = z.looseObject({
+  entityId: id.optional(),
+  facetId: id.optional(),
+  profileSlug: z.string().optional(),
+  status: z.string().optional(),
+  changedKeys: z.array(z.string()).optional(),
+  batchId: id.optional(),
+  entityTitle: z.string().optional(),
+  contextEntityTitle: z.string().optional(),
+  reason: z.string().optional(),
+});
+
+// ── Status moves (the one transition shape, `TransitionBase`) ──────────────
+
+const transitionBase = {
+  transitionId: id,
+  subjectType: z.string(),
+  subjectId: id,
+  property: z.string(),
+  from: z.string().nullable(),
+  to: z.string(),
+  fromCategory: lifecycleCategory.nullable(),
+  category: lifecycleCategory,
+  actorKind: z.enum(["human", "agent", "system"]),
+  actorClass: z.enum(["human", "agent", "app", "system"]),
+  appId: id.nullable(),
+  userId: id,
+  agentUserId: id.nullable(),
+  sessionId: id.nullable(),
+  reason: z.string().nullable(),
+  staleExpected: z.boolean(),
+  proposalId: id.nullable(),
+  approvedBy: id.nullable().optional(),
+  workspaceId: id.nullable(),
+  occurredAt: z.string(),
+  recordedAt: z.string(),
+  backdated: z.boolean(),
+  /** The pause's reason when the move paused (`RecordedHold`). */
+  hold: z.looseObject({}).nullable(),
+  wait: z.looseObject({}).optional(),
+  cause: z.looseObject({}).optional(),
+};
+
+export const EntityTransitionPayload = z.looseObject({
+  ...transitionBase,
+  entityId: id,
+  profileSlug: z.string().nullable(),
+  role: z.string().nullable(),
+  facetId: id.nullable(),
+  /** The kind or role whose lifecycle moved (`role ?? profileSlug`). */
+  lifecycleProfile: z.string().nullable(),
+});
+
+export const WorkUnitTransitionPayload = z.looseObject({
+  ...transitionBase,
+  projectId: id.nullable(),
+  trackId: id.nullable(),
+});
+
+export const RunTransitionPayload = z.looseObject({
+  ...transitionBase,
+  playbookId: id,
+  projectId: id.nullable(),
+  trackId: id.nullable(),
+  stopReason: z.string().nullable(),
+});
+
+export const ProposalTransitionPayload = z.looseObject({
+  ...transitionBase,
+  proposalType: z.string(),
+  targetType: z.string(),
+  targetId: id,
+  section: z.object({ documentId: id, sectionIds: z.array(id) }).nullable(),
+});
+
+export const SlotTransitionPayload = z.looseObject({
+  ...transitionBase,
+  slotKey: z.string(),
+  projectId: id.nullable(),
+  trackId: id.nullable(),
+});
+
+/** The status watcher's signal (`services/status/watcher.ts` `raise`). */
+export const StatusSignalPayload = z.looseObject({
+  /** stuck | late | approaching | hold_review_due | a dev signal. */
+  signal: z.string(),
+  subjectType: z.string(),
+  subjectId: id,
+  facetId: id.nullable().optional(),
+  role: z.string().nullable().optional(),
+  lifecycleProfile: z.string().nullable().optional(),
+  profileSlug: z.string().nullable().optional(),
+  status: z.string().nullable().optional(),
+  category: z.string().nullable().optional(),
+  ownerId: id.nullable().optional(),
+  projectId: id.nullable().optional(),
+  trackId: id.nullable().optional(),
+  beganAt: z.string().optional(),
+  headline: z.string().optional(),
+  detail: z.string().optional(),
+});
+
+// ── Focus sessions and goals ────────────────────────────────────────────────
+
+export const StageChangedPayload = z.looseObject({
+  sessionId: id.optional(),
+  trackId: id.optional(),
+  projectId: id.optional(),
+  subjectId: id.nullable().optional(),
+  playbookId: id.nullable().optional(),
+  fromStage: z.string().nullable().optional(),
+  toStage: z.string().nullable().optional(),
+  workspaceId: id.nullable().optional(),
+  userId: id.optional(),
+});
+
+export const SessionClosedPayload = z.looseObject({
+  sessionId: id,
+  workspaceId: id.nullable(),
+  projectId: id.nullable(),
+  userId: id,
+  subjectId: id.nullable(),
+  playbookId: id.nullable(),
+  origin: z.string().nullable(),
+  goal: z.string().nullable(),
+  status: z.string(),
+  summary: z.string().optional(),
+  verdict: z.unknown(),
+  closedNotDone: z.unknown().optional(),
+  /** How it ended, in the people's words (`sessionClosedAs`). */
+  closedAs: z.string(),
+  /** It followed a playbook it was attached to after its start. */
+  attached: z.boolean(),
+});
+
+export const SlotAnsweredPayload = z.looseObject({
+  sessionId: id,
+  expectedLabel: z.string(),
+  kind: z.string().nullable().optional(),
+  handedBack: z.boolean(),
+  messageId: id.nullable().optional(),
+  answeredBy: id.nullable().optional(),
+  answeredAt: z.string().nullable().optional(),
+  /** The typed answer (already redacted), null for free text. */
+  value: z.unknown(),
+  askSnapshot: z.unknown(),
+  via: z.string().optional(),
+  relayedBy: id.optional(),
+  confirmedAt: z.string().optional(),
+  decisionId: id.optional(),
+  unblocksTarget: z.unknown().optional(),
+});
+
+export const SlotAttestedPayload = z.looseObject({
+  sessionId: id,
+  expectedLabel: z.string(),
+  kind: z.string().nullable().optional(),
+  blockedReason: z.string().nullable(),
+  askMode: z.string().nullable(),
+  attestedBy: id,
+  attestedAt: z.string(),
+  unblocksTarget: z.unknown().optional(),
+});
+
+export const RelayCorrectedPayload = z.looseObject({
+  sessionId: id,
+  expectedLabel: z.string().nullable().optional(),
+  questionId: id.nullable().optional(),
+  dropped: z.unknown(),
+  relayedBy: id.nullable().optional(),
+  correctedAt: z.string(),
+});
+
+export const PlaybookPromotedPayload = z.looseObject({
+  sessionId: id,
+  workspaceId: id.nullable(),
+  userId: id,
+  playbookId: id,
+  playbookName: z.string(),
+  reused: z.boolean(),
+  renamedFrom: z.string().nullable().optional(),
+  goal: z.string().nullable().optional(),
+});
+
+export const GrantCapabilityPayload = z.object({
+  capabilityKind: z.string(),
+  capabilityId: id,
+});
+
+export const TrackCreatedPayload = z.object({
+  trackId: id,
+  projectId: id,
+  playbookId: id.nullable(),
+  methodVersion: z.unknown(),
+});
+
+export const TrackUpdatedPayload = z.looseObject({
+  trackId: id,
+  projectId: id.nullable(),
+  fromStatus: z.string().optional(),
+  toStatus: z.string().optional(),
+  verdict: z.unknown().optional(),
+  /** `on` when the goal loop was switched on. */
+  loop: z.string().optional(),
+});
+
+// ── Proposals ───────────────────────────────────────────────────────────────
+
+export const ProposalCreatedPayload = z.looseObject({
+  proposalStatus: z.literal("created").optional(),
+  targetType: z.string().optional(),
+  changeType: z.string().optional(),
+  correlationId: id.optional(),
+});
+
+export const ProposalReviewedPayload = z.object({
+  proposalStatus: z.enum(["approved", "rejected"]),
+});
+
+// ── Relations and links ─────────────────────────────────────────────────────
+
+export const RelationPayload = z.looseObject({
+  relationType: z.string().optional(),
+  fromEntityId: id.optional(),
+  toEntityId: id.optional(),
+  reason: z.string().optional(),
+});
+
+export const LinkPayload = z.object({
+  linkType: z.string(),
+  fromType: z.string(),
+  fromId: id,
+  toType: z.string(),
+  toId: id,
+});
+
+// ── Documents, views, workspaces ────────────────────────────────────────────
+
+export const DocumentChangedPayload = z.looseObject({
+  id: id.optional(),
+  title: z.string().optional(),
+});
+
+export const ViewPayload = z.looseObject({
+  id: id,
+  type: z.string().optional(),
+  name: z.string().optional(),
+});
+
+export const WorkspaceCreatedPayload = z.looseObject({
+  id: id.optional(),
+  packageSlug: z.string().optional(),
+  createdBy: z.string().optional(),
+});
+
+// ── Capture, import, feeds ──────────────────────────────────────────────────
+
+export const CaptureCompletePayload = z.object({
+  workspaceId: id.optional(),
+  entityIds: z.array(id),
+  profileSlugs: z.array(z.string()),
+  entityCount: z.number(),
+  linkedCount: z.number(),
+});
+
+export const HydrationImportedPayload = z.object({
+  entitiesByProfile: z.record(z.string(), z.unknown()),
+  sourcesSummary: z.unknown(),
+  propertiesCreated: z.unknown(),
+  totalCreated: z.number(),
+  totalMatched: z.number(),
+});
+
+export const FeedExtractPayload = z.object({
+  subscriptionId: id,
+  feedId: id,
+  itemsReceived: z.number(),
+  itemsDeduped: z.number(),
+  itemsClassified: z.number(),
+  itemsCreated: z.number(),
+  itemsFiltered: z.number(),
+  durationMs: z.number(),
+});
+
+export const FeedNewItemPayload = z.object({
+  entityId: id,
+  feedId: id,
+  subscriptionId: id,
+  feedArchetype: z.string().optional(),
+  feedType: z.string().optional(),
+  relevanceScore: z.number(),
+  title: z.string(),
+  url: z.string().optional(),
+  topics: z.array(z.string()),
+});
+
+// ── Connectors and messaging ────────────────────────────────────────────────
+
+const syncCounts = z.looseObject({
+  fetched: z.number().optional(),
+  created: z.number().optional(),
+  merged: z.number().optional(),
+  skipped: z.number().optional(),
+});
+
+export const ConnectorSyncCompletePayload = z.looseObject({
+  provider: z.string(),
+  connectionId: id.optional(),
+  syncStatus: z.enum(["success", "error"]),
+  /** The phase each kind ended in. */
+  kinds: z.record(z.string(), z.string()).optional(),
+  failures: z.record(z.string(), z.unknown()).optional(),
+  counts: syncCounts.optional(),
+  proposalIds: z.array(id).optional(),
+});
+
+export const ConnectionSyncProgressPayload = z.object({
+  provider: z.string(),
+  kind: z.string(),
+  phase: z.string().optional(),
+  counts: syncCounts.optional(),
+  proposalId: id.optional(),
+  error: z.unknown().optional(),
+  failure: z.unknown().optional(),
+});
+
+export const ExternalMessageReceivedPayload = z.object({
+  entityId: id.nullable().optional(),
+  channelId: id,
+  provider: z.string(),
+  threadId: z.string().optional(),
+  messageId: id,
+  participantName: z.string().optional(),
+  isReply: z.boolean().optional(),
+  repliesToMessageId: id.optional(),
+  lastOutboundAt: z.string().optional(),
+  messagePreview: z.string().optional(),
+  /** The text, cut at 4000 characters. */
+  content: z.string().optional(),
+  attachments: z
+    .array(z.object({ type: z.string(), url: z.string().optional() }))
+    .optional(),
+});
+
+export const ExternalMessageSentPayload = z.object({
+  entityId: id.nullable().optional(),
+  channelId: id,
+  provider: z.string(),
+  messageId: id,
+  externalMessageId: z.string().nullable().optional(),
+  threadId: z.string().optional(),
+  proposalId: id.nullable().optional(),
+  /** The first message of a conversation. */
+  first: z.boolean(),
+  /** `pod`: sent through the pod; `provider`: seen on the provider's side. */
+  source: z.enum(["pod", "provider"]),
+  messagePreview: z.string().optional(),
+  content: z.string().optional(),
+});
+
+export const ChannelMessageCreatedPayload = z.object({
+  channelId: id,
+  messageRole: z.string(),
+});
+
+export const ChannelMessageChangedPayload = z.object({
+  channelId: id,
+});
+
+/** `message.received` / `message.sent` (`emitMessageEvent`). */
+export const MessageFactPayload = z.looseObject({
+  channelId: id,
+  messageId: id,
+  entityId: id.optional(),
+});
+
+export const MessagingAccountPayload = z.object({
+  provider: z.string(),
+  externalId: z.string().optional(),
+  displayName: z.string().nullable().optional(),
+  status: z.string().optional(),
+});
+
+export const InboxItemReceivedPayload = z.object({
+  provider: z.string(),
+  account: z.string().optional(),
+  externalId: z.string(),
+  type: z.string(),
+  title: z.string().optional(),
+  preview: z.string().optional(),
+  timestamp: z.string().optional(),
+  deepLink: z.string().optional(),
+  rawData: z.unknown().optional(),
+});
+
+export const InboxItemAnalyzedPayload = z.object({
+  requestId: id,
+  analysis: z.unknown(),
+});
+
+// ── Commands, notifications, intelligence ───────────────────────────────────
+
+export const CommandExecutedPayload = z.object({
+  command: z.string(),
+  workingDir: z.string().optional(),
+  exitCode: z.number().nullable().optional(),
+  reason: z.string().optional(),
+  /** The first 500 characters of the output, secrets redacted. */
+  stdoutPreview: z.string().optional(),
+  approvedExecution: z.boolean().optional(),
+});
+
+export const NotificationCreatedPayload = z.object({
+  notificationId: id,
+  notificationType: z.string(),
+  category: z.string(),
+});
+
+export const ProactivePostPayload = z.object({
+  proactiveType: z.string(),
+  workspaceId: id.nullable().optional(),
+  messageId: id.nullable().optional(),
+});
