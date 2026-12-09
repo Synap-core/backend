@@ -36,7 +36,8 @@ import {
 } from "@heroui/react";
 import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { navHref } from "../../../../../lib/console-nav";
 import { trpc } from "../../../../../lib/trpc";
 import { ResourceRowError } from "../../../components/resource-row";
 import { consoleItemHref } from "../display-tabs";
@@ -77,9 +78,15 @@ import {
 
 type Words = ReturnType<typeof kindLooksT>;
 
-/** The sheet's title, for the console's header and drawer. */
+/**
+ * The sheet's title, for the console's header and drawer: a heading that
+ * names the task and its object, with no ellipsis (the button that opens it
+ * keeps its "…").
+ */
 export function useItForTitle(entry: UseItForEntry, t: Words): string {
-  return entry.from === "cell" ? t("use.title.cell") : t("use.open.kind");
+  return entry.from === "cell"
+    ? t("use.title.cell", { name: entry.cellName })
+    : t("use.title.kind", { kind: entry.kind.name });
 }
 
 /** A read as the sheet needs it: its value, and whether it is read or failed. */
@@ -372,13 +379,17 @@ function WhereStep(p: UseItForBodyProps) {
               </p>
             ) : (
               <PlaceList>
-                {shown.map(({ row, mark, pending }) => (
+                {shown.map(({ row, mark, pending, pendingProposalId }) => (
                   <PlaceRow
                     key={row.slug}
                     name={t("use.answer.where", { kind: row.name, part })}
                     detail={nowWords(mark, t)}
                     mark={pending ? "pending" : mark}
                     onPick={() => p.onAnswer({ kindSlug: row.slug })}
+                    requestHref={navHref("review", {
+                      focus: pendingProposalId ?? undefined,
+                    })}
+                    onRetry={p.onRetryLooks}
                   />
                 ))}
               </PlaceList>
@@ -415,6 +426,7 @@ function WhereStep(p: UseItForBodyProps) {
               detail={nowWords(placeMark(kind.look, which, null), t)}
               mark={placeMark(kind.look, which, null)}
               onPick={() => p.onAnswer({ part: which })}
+              onRetry={p.onRetryLooks}
             />
           ))}
         </PlaceList>
@@ -514,42 +526,94 @@ function PlaceList({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * One place: the row itself is its door. A place that cannot be picked says
+ * why and offers the way on, never a dead row: one whose change already
+ * waits for review opens that request; one whose look could not be read
+ * offers Try again; one whose look is still being read waits. A row that
+ * cannot be picked stays reachable by keyboard (`aria-disabled`, its reason
+ * as its description), never `disabled`.
+ */
 function PlaceRow({
   name,
   detail,
   mark,
   onPick,
+  requestHref,
+  onRetry,
 }: {
   name: string;
   /** What is there now ("Now: Deal board v2, chosen by the pod"). */
   detail: string | null;
   mark: PlaceMark | "pending" | null;
   onPick: () => void;
+  /** Where the request a pending place waits on opens. */
+  requestHref?: string;
+  /** Read the looks again, for a place whose look could not be read. */
+  onRetry?: () => void;
 }) {
   const t = kindLooksT();
-  // A place whose look is unread, or already waits for review, is not
-  // picked: what it would replace cannot be said.
-  const blocked =
-    mark === "pending" || (mark !== null && mark.kind === "unknown");
+  const reasonId = useId();
+  const chip = mark !== null && <MarkChip mark={mark} t={t} />;
+  const rowClass = `flex w-full items-center justify-between gap-2 rounded-md px-1 py-2 text-left text-[12.5px] text-foreground hover:bg-foreground/[0.04] ${FOCUS_OUTLINE}`;
+  const words = (line: string | null, lineId?: string) => (
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate font-medium">{name}</span>
+      {line && (
+        <span
+          id={lineId}
+          className="truncate text-[12px] font-normal text-foreground/65"
+        >
+          {line}
+        </span>
+      )}
+    </span>
+  );
+  // Its change already waits for review: the row opens that request.
+  if (mark === "pending") {
+    return (
+      <li>
+        <Link
+          href={requestHref ?? navHref("review")}
+          data-place={name}
+          aria-describedby={reasonId}
+          className={rowClass}
+        >
+          {words(detail)}
+          <span className="flex items-center gap-2">
+            <span id={reasonId} className="sr-only">
+              {t("use.blocked.pending")}
+            </span>
+            {chip}
+          </span>
+        </Link>
+      </li>
+    );
+  }
+  // Its look is unread or could not be read: what it would replace cannot
+  // be said, so it is not picked, and it says why.
+  const unread = mark !== null && mark.kind === "unknown" ? mark : null;
+  const reason = unread
+    ? t(unread.failed ? "use.blocked.failed" : "use.blocked.reading")
+    : null;
   return (
-    <li>
+    <li className="flex items-center gap-1">
       <button
         type="button"
-        disabled={blocked}
-        onClick={onPick}
+        aria-disabled={unread ? true : undefined}
+        aria-describedby={unread ? reasonId : undefined}
+        onClick={unread ? undefined : onPick}
         data-place={name}
-        className={`flex w-full items-center justify-between gap-2 rounded-md px-1 py-2 text-left text-[12.5px] text-foreground hover:bg-foreground/[0.04] disabled:cursor-default disabled:text-foreground/65 disabled:hover:bg-transparent ${FOCUS_OUTLINE}`}
+        className={`${rowClass} min-w-0 flex-1 aria-disabled:cursor-default aria-disabled:text-foreground/65 aria-disabled:hover:bg-transparent`}
       >
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate font-medium">{name}</span>
-          {detail && (
-            <span className="truncate text-[12px] font-normal text-foreground/65">
-              {detail}
-            </span>
-          )}
-        </span>
-        {mark !== null && <MarkChip mark={mark} t={t} />}
+        {words(reason ?? detail, unread ? reasonId : undefined)}
+        {chip}
       </button>
+      {unread?.failed && onRetry && (
+        <Button size="sm" radius="md" variant="light" onPress={onRetry}>
+          {t("use.retry")}
+        </Button>
+      )}
     </li>
   );
 }
@@ -696,13 +760,13 @@ function ConfirmStep(p: UseItForBodyProps & { cellName: string }) {
   if (p.now === null) {
     chain = (
       <p className="text-[12.5px] text-foreground/65" role="status">
-        {t("use.reading", { space: spaceName })}
+        {t("use.reading", { scope, space: spaceName })}
       </p>
     );
   } else if (p.now === "failed") {
     chain = (
       <ResourceRowError
-        message={t("use.readFailed", { space: spaceName })}
+        message={t("use.readFailed", { scope, space: spaceName })}
         onRetry={p.onRetryNow}
       />
     );

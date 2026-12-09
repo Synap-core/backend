@@ -17,6 +17,7 @@ export const en = {
   "refused.line": "This page can’t run here.",
   "refused.why": "Why",
   "tooLarge.mark": "Too large",
+  "tooLarge.here": "Too large to draw here",
   "tooLarge.line": "This page is {size}. The console runs pages up to {max}.",
   "left.line": "This page tried to open another address, so it was stopped.",
   // A link to another site: the console asks first (`frame-link-door`).
@@ -85,6 +86,7 @@ export const fr: Catalog<typeof en> = {
   "refused.line": "Cette page ne peut pas s’exécuter ici.",
   "refused.why": "Pourquoi",
   "tooLarge.mark": "Trop volumineuse",
+  "tooLarge.here": "Trop volumineuse pour être dessinée ici",
   "tooLarge.line":
     "Cette page fait {size}. La console exécute les pages jusqu’à {max}.",
   "left.line":

@@ -54,7 +54,14 @@ import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import type { BridgeClient } from "./html-bridge-reads";
-import { frameReadFor, type FrameSurface } from "./frame-read-door";
+import {
+  frameReadFor,
+  frameReviewKey,
+  frameSurfaceKey,
+  frameSurfaceOfKey,
+  reviewLens,
+  type FrameSurface,
+} from "./frame-read-door";
 import { frameT } from "./frame-copy";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
@@ -69,8 +76,9 @@ import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import type { PreparedContent } from "./markdown-model";
 import { useFillHeight } from "./fill-height";
 import {
-  FIT_FRAME_INITIAL_HEIGHT,
   fitHeightFrom,
+  fitHeightStart,
+  rememberFitHeight,
   withFitHeight,
 } from "./fit-height";
 
@@ -121,15 +129,6 @@ export function NotRun({
  */
 export function frameBackdrop(themed: boolean): "bg-transparent" | "bg-white" {
   return themed ? "bg-transparent" : "bg-white";
-}
-
-/** A cell version's surface from its key (`<cellId>@<version>`), or null. */
-function cellVersionSurfaceOf(key: string): FrameSurface | null {
-  const at = key.lastIndexOf("@");
-  const version = Number(key.slice(at + 1));
-  return at > 0 && Number.isInteger(version) && version > 0
-    ? { kind: "cell-version", cellId: key.slice(0, at), version }
-    : null;
 }
 
 /** The sandboxed element itself. Presentational: no bridge, no data. */
@@ -210,9 +209,7 @@ export function createPageFrameHost(options: {
     frameWindow: options.frameWindow,
     read: frameReadFor(options.client, options.surface, {
       workspaceId: options.workspaceId,
-      ...(review?.source === "pod" && review.withMyData === true
-        ? { withMyData: true }
-        : {}),
+      ...reviewLens(review),
     }),
     ...(options.context ? { context: options.context } : {}),
     ...(review ? { review } : {}),
@@ -389,35 +386,16 @@ export function HtmlFrame({
   }, [srcDoc, waiting]);
 
   // The surface by value: a caller's new but equal object keeps the bridge.
-  const surfaceKind = surface?.kind ?? null;
-  const surfaceKey = surface
-    ? surface.kind === "cell"
-      ? surface.typeKey
-      : surface.kind === "document"
-        ? surface.id
-        : `${surface.cellId}@${surface.version}`
-    : null;
+  const surfaceKey = surface ? frameSurfaceKey(surface) : null;
   // Review mode by value; the sample read is the caller's stable function.
-  const reviewKey = review
-    ? `${review.source}:${review.source === "pod" && review.withMyData === true ? "mine" : "sample"}`
-    : "";
+  const reviewKey = frameReviewKey(review);
   const reviewRef = useRef(review);
   reviewRef.current = review;
   // The door every read of this frame goes to, as a mark on the frame.
-  const reads =
-    bridge && surfaceKind && surfaceKey
-      ? `${surfaceKind}:${surfaceKey}`
-      : "none";
+  const reads = bridge && surfaceKey ? surfaceKey : "none";
   useEffect(() => {
     if (!bridge || left || refusal) return;
-    const readAs: FrameSurface | null =
-      surfaceKind === "cell" && surfaceKey
-        ? { kind: "cell", typeKey: surfaceKey }
-        : surfaceKind === "document" && surfaceKey
-          ? { kind: "document", id: surfaceKey }
-          : surfaceKind === "cell-version" && surfaceKey
-            ? cellVersionSurfaceOf(surfaceKey)
-            : null;
+    const readAs = surfaceKey ? frameSurfaceOfKey(surfaceKey) : null;
     const host = createPageFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
@@ -432,7 +410,6 @@ export function HtmlFrame({
   }, [
     client,
     workspaceId,
-    surfaceKind,
     surfaceKey,
     bridge,
     left,
@@ -456,17 +433,21 @@ export function HtmlFrame({
   useFrameHotkeyDoor(frameRef, !left && !refusal, run);
 
   // A fitting frame takes the height its page posts (`fit-height`), only from
-  // its own frame's window.
-  const [fitHeight, setFitHeight] = useState<number | undefined>(undefined);
+  // its own frame's window. It starts at the height the last frame drawing the
+  // same thing took, so a list of the same card does not jump as each loads.
+  const fitKey = surfaceKey;
+  const [fitHeight, setFitHeight] = useState(() => fitHeightStart(fitKey));
   useEffect(() => {
     if (!fits || left || refusal) return;
     const onMessage = (event: MessageEvent) => {
       const height = fitHeightFrom(event, frameRef.current?.contentWindow);
-      if (height !== null) setFitHeight(height);
+      if (height === null) return;
+      rememberFitHeight(fitKey, height);
+      setFitHeight(height);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [fits, left, refusal, run]);
+  }, [fits, fitKey, left, refusal, run]);
 
   if (refusal) {
     const t = frameT();
@@ -485,7 +466,7 @@ export function HtmlFrame({
     return fits ? (
       <div
         aria-busy="true"
-        style={{ height: FIT_FRAME_INITIAL_HEIGHT }}
+        style={{ height: fitHeight }}
         className="w-full rounded-lg bg-content2"
       />
     ) : (
@@ -528,7 +509,7 @@ export function HtmlFrame({
         fill={filled}
         reads={reads}
         themed={themed}
-        height={fits ? (fitHeight ?? FIT_FRAME_INITIAL_HEIGHT) : undefined}
+        height={fits ? fitHeight : undefined}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
           // leaving for another address.

@@ -99,7 +99,6 @@ function inlineJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
-/** The compat block, as markup: one style, one script, no closing-tag text inside. */
 /** What a running page is about, as the widget host's context names it. */
 export interface WidgetContext {
   /** The record the page draws (its card or detail). */
@@ -108,6 +107,7 @@ export interface WidgetContext {
   workspaceId?: string | null;
 }
 
+/** The compat block, as markup: one style, one script, no closing-tag text inside. */
 export function widgetCompatBlock({
   sample,
   themed = false,
@@ -151,6 +151,19 @@ export function widgetCompatBlock({
 const LEADING_DOCTYPE = /^(\uFEFF?\s*<!doctype[^>]*>)/i;
 
 /**
+ * The page with `block` in front of it: after a leading doctype, so the page
+ * keeps its rendering mode (a block before the doctype puts it in quirks mode).
+ * The one place a host inserts markup ahead of a page (`withWidgetCompat`,
+ * `withFitHeight`).
+ */
+export function insertAfterDoctype(html: string, block: string): string {
+  const doctype = LEADING_DOCTYPE.exec(html);
+  if (!doctype) return block + html;
+  const lead = doctype[1]!;
+  return lead + block + html.slice(lead.length);
+}
+
+/**
  * The page with the compat block in front of it (after a leading doctype, so
  * the page keeps its rendering mode), or the page untouched when it does not
  * use the widget host. Hand the result to `wrapHtmlForFrame`: the policy and
@@ -165,9 +178,8 @@ export function withWidgetCompat(
   }: { sample: boolean; themed?: boolean; context?: WidgetContext | null }
 ): string {
   if (!usesWidgetHost(html)) return html;
-  const block = widgetCompatBlock({ sample, themed, context });
-  const doctype = LEADING_DOCTYPE.exec(html);
-  if (!doctype) return block + html;
-  const lead = doctype[1]!;
-  return lead + block + html.slice(lead.length);
+  return insertAfterDoctype(
+    html,
+    widgetCompatBlock({ sample, themed, context })
+  );
 }

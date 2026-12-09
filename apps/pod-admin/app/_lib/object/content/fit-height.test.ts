@@ -1,28 +1,96 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  FIT_FRAME_INITIAL_HEIGHT,
   FIT_FRAME_MAX_HEIGHT,
   FIT_HEIGHT_SCRIPT,
   fitHeightFrom,
+  fitHeightStart,
+  rememberFitHeight,
   withFitHeight,
 } from "./fit-height";
 
-/** Run the in-frame script against a fake document of `height` px. */
-function runInFrame(height: { root: number; body: number }) {
+/** A fake laid-out node: an element with its box, or a text run. */
+type Style = Partial<
+  Record<"paddingBottom" | "marginBottom" | "borderBottomWidth", string>
+>;
+interface FakeEl {
+  nodeType: 1;
+  tagName: string;
+  box: { height: number; bottom: number };
+  style: Style;
+  childNodes: FakeNode[];
+  children: FakeEl[];
+  getBoundingClientRect: () => {
+    width: number;
+    height: number;
+    bottom: number;
+  };
+}
+interface FakeText {
+  nodeType: 3;
+  nodeValue: string;
+  bottom: number;
+}
+type FakeNode = FakeEl | FakeText;
+
+function el(
+  tagName: string,
+  box: { height: number; bottom: number },
+  kids: FakeNode[] = [],
+  style: Style = {}
+): FakeEl {
+  const node: FakeEl = {
+    nodeType: 1,
+    tagName,
+    box,
+    style,
+    childNodes: kids,
+    children: kids.filter((k): k is FakeEl => k.nodeType === 1),
+    getBoundingClientRect: () => ({
+      width: node.box.height > 0 ? 300 : 0,
+      height: node.box.height,
+      bottom: node.box.bottom,
+    }),
+  };
+  return node;
+}
+const text = (nodeValue: string, bottom: number): FakeText => ({
+  nodeType: 3,
+  nodeValue,
+  bottom,
+});
+
+/**
+ * Run the in-frame script in a frame `viewport` px tall whose body is
+ * `body`. The root and the body's scroll height are the frame's own height
+ * (`html,body{height:100%}`), as a page styled that way lays out.
+ */
+function runInFrame(viewport: number, body: FakeEl) {
   const posted: unknown[] = [];
   const observers: Array<() => void> = [];
   const listeners: Record<string, () => void> = {};
   const doc = {
-    documentElement: { getBoundingClientRect: () => ({ height: height.root }) },
-    body: {
-      get scrollHeight() {
-        return height.body;
-      },
+    documentElement: {
+      getBoundingClientRect: () => ({ height: viewport }),
+    },
+    body: Object.assign(body, { scrollHeight: viewport }),
+    createRange: () => {
+      let node: FakeText | null = null;
+      return {
+        selectNode: (n: FakeText) => {
+          node = n;
+        },
+        getBoundingClientRect: () => ({ bottom: node?.bottom ?? 0 }),
+      };
     },
     addEventListener: (name: string, fn: () => void) => {
       listeners[`doc:${name}`] = fn;
     },
   };
   const win = {
+    innerHeight: viewport,
+    scrollY: 0,
+    getComputedStyle: (node: FakeEl) => node.style,
     parent: { postMessage: vi.fn((m: unknown) => posted.push(m)) },
     addEventListener: (name: string, fn: () => void) => {
       listeners[`win:${name}`] = fn;
@@ -34,31 +102,71 @@ function runInFrame(height: { root: number; body: number }) {
     }
     observe() {}
   }
-  new Function("window", "document", "ResizeObserver", FIT_HEIGHT_SCRIPT)(
-    win,
-    doc,
-    FakeObserver
-  );
-  return { posted, observers, listeners };
+  new Function(
+    "window",
+    "document",
+    "ResizeObserver",
+    "MutationObserver",
+    FIT_HEIGHT_SCRIPT
+  )(win, doc, FakeObserver, FakeObserver);
+  const heights = () => posted.map((m) => (m as { height: number }).height);
+  return { posted, heights, observers, listeners };
 }
 
-describe("the in-frame half: the page says its own height", () => {
-  it("posts the page's height as the frame protocol's synap:resize on load", () => {
-    const { posted, listeners } = runInFrame({ root: 118.4, body: 100 });
+describe("the in-frame half: the page says its content's height", () => {
+  it("posts the content's height as the frame protocol's synap:resize", () => {
+    // A 118.4 px card under the body's 8 px margin, and the margin below it.
+    const card = el("DIV", { height: 118.4, bottom: 126.4 });
+    const body = el("BODY", { height: 160, bottom: 160 }, [card], {
+      marginBottom: "8px",
+    });
+    const { posted, listeners } = runInFrame(160, body);
     listeners["win:load"]!();
-    expect(posted).toEqual([{ type: "synap:resize", height: 119 }]);
+    expect(posted).toEqual([{ type: "synap:resize", height: 135 }]);
   });
 
-  it("posts again only when the height moved, on a change of size", () => {
-    const height = { root: 120, body: 0 };
-    const { posted, observers, listeners } = runInFrame(height);
+  it("a page styled html,body{height:100%} says its card's height, never the frame's own", () => {
+    // The founder's 120 px company card in a 626 px frame: the root and the
+    // body are 626 px tall, the content 120.
+    const card = el("DIV", { height: 120, bottom: 120 });
+    const body = el("BODY", { height: 626, bottom: 626 }, [card]);
+    const { heights, listeners } = runInFrame(626, body);
+    listeners["win:load"]!();
+    expect(heights().at(-1)).toBe(120);
+  });
+
+  it("a 100vh wrapper: measures what is inside it, with its padding", () => {
+    const card = el("DIV", { height: 80, bottom: 90 });
+    const wrapper = el("MAIN", { height: 626, bottom: 626 }, [card], {
+      paddingBottom: "10px",
+    });
+    const body = el("BODY", { height: 626, bottom: 626 }, [wrapper]);
+    const { heights, listeners } = runInFrame(626, body);
+    listeners["win:load"]!();
+    expect(heights().at(-1)).toBe(100);
+  });
+
+  it("text written straight in the body counts; scripts, styles and blank text do not", () => {
+    const body = el("BODY", { height: 626, bottom: 626 }, [
+      text("\n  ", 600),
+      el("SCRIPT", { height: 500, bottom: 500 }),
+      el("STYLE", { height: 500, bottom: 500 }),
+      text("Acme Corp", 42),
+    ]);
+    const { heights, listeners } = runInFrame(626, body);
+    listeners["win:load"]!();
+    expect(heights().at(-1)).toBe(42);
+  });
+
+  it("posts again only when the content moved", () => {
+    const card = el("DIV", { height: 120, bottom: 120 });
+    const body = el("BODY", { height: 160, bottom: 160 }, [card]);
+    const { heights, observers, listeners } = runInFrame(160, body);
     listeners["win:load"]!();
     observers[0]!();
-    height.root = 300;
-    observers[0]!();
-    expect(posted.map((m) => (m as { height: number }).height)).toEqual([
-      120, 300,
-    ]);
+    card.box = { height: 300, bottom: 300 };
+    observers[1]!();
+    expect(heights()).toEqual([120, 300]);
   });
 
   it("goes in front of the page, after a leading doctype", () => {
@@ -67,6 +175,19 @@ describe("the in-frame half: the page says its own height", () => {
     expect(out.startsWith("<!DOCTYPE html><script>")).toBe(true);
     expect(out.endsWith("<html><body>card</body></html>")).toBe(true);
     expect(out.match(/<\/script/gi)).toHaveLength(1);
+  });
+});
+
+describe("the host half: a frame starts at the height the same card last took", () => {
+  it("starts at the initial height, then at the last height of that card", () => {
+    expect(fitHeightStart(null)).toBe(FIT_FRAME_INITIAL_HEIGHT);
+    expect(fitHeightStart("cell:acme-card")).toBe(FIT_FRAME_INITIAL_HEIGHT);
+    rememberFitHeight("cell:acme-card", 212);
+    expect(fitHeightStart("cell:acme-card")).toBe(212);
+    // Another card, and a frame drawing nothing named, keep the initial.
+    expect(fitHeightStart("cell:deal-card")).toBe(FIT_FRAME_INITIAL_HEIGHT);
+    rememberFitHeight(null, 90);
+    expect(fitHeightStart(null)).toBe(FIT_FRAME_INITIAL_HEIGHT);
   });
 });
 
