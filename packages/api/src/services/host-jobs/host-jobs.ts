@@ -9,7 +9,9 @@
  *               `host.runner`), FIFO by `queued_at`, one winner per row
  *               (`FOR UPDATE SKIP LOCKED`). A computer leases only the jobs of
  *               installations ON ITSELF (`installations.machine_user_id`) that
- *               belong to its own person.
+ *               belong to its own person, and its person's `agent_add` jobs
+ *               queued for it (no installation, 0498) when its runner says it
+ *               runs them (`jobKinds`).
  *   heartbeat / report / finish ← the same computer, presenting the lease id.
  *   logs      ← the owner reads the last log the runner sent; a person asks
  *               for one (`requestHostJobLogs`), the next heartbeat says so.
@@ -54,9 +56,12 @@ import {
   ne,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { db, drizzleSql } from "@synap/database";
+import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import {
+  apiKeys,
   hostJobs,
   installations,
   users,
@@ -68,11 +73,13 @@ import {
   type InstallationStatus,
 } from "@synap/database/schema";
 import type {
+  AgentAddJobSpec,
   HostJobFile,
   HostLog,
   HostToolState,
   HostVerify,
   LeasedHostJob,
+  LeasedJob,
 } from "@synap-core/types/host-jobs";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { rawSettingsVersion } from "@synap-core/types/capability-manifest";
@@ -108,31 +115,67 @@ export interface HostRunner {
   machineUserId: string;
   /** Its person: the only owner whose jobs it may lease. */
   ownerUserId: string;
+  /**
+   * The OS user the runner's key is for (the key's `instance_label` when it
+   * names a seat, 0395); null or absent: a key with no seat. An `agent_add`
+   * is leased and collected only by the runner of the seat it was queued
+   * for (`spec.seat`).
+   */
+  seat?: string | null;
 }
+
+/**
+ * A queued `agent_add` no runner took within this long fails (the person
+ * clicks again): a day, so a laptop asleep overnight still picks the click up
+ * in the morning, while a click nobody served never pins its agent's one
+ * open add (`uq_host_jobs_one_open_agent_add`) for good. GitHub's runner
+ * queue gives an unmatched job the same day. Leased and running adds keep the
+ * lease rules ({@link HOST_LEASE_TTL_SECONDS}, {@link HOST_STALL_GRACE_SECONDS}).
+ */
+export const AGENT_ADD_QUEUED_MAX_SECONDS = 24 * 60 * 60;
 
 export type HostLeaseRefusal = {
   ok: false;
   code: "NOT_FOUND" | "LEASE_LOST";
 };
 
-/** The job is this computer's: its own person's, for an installation on it. */
+/**
+ * The job is this computer's: its own person's, for an installation on it, or
+ * an `agent_add` queued for it (no installation: 0498) and for the runner's
+ * own seat (the OS user the agent will run as).
+ */
 const onThisComputer = (runner: HostRunner) =>
   and(
     eq(hostJobs.userId, runner.ownerUserId),
     eq(hostJobs.machineUserId, runner.machineUserId),
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(installations)
-        .where(
-          and(
-            eq(installations.id, hostJobs.installationId),
-            eq(installations.machineUserId, runner.machineUserId),
-            eq(installations.userId, runner.ownerUserId)
+    or(
+      and(
+        eq(hostJobs.kind, "agent_add"),
+        isNull(hostJobs.installationId),
+        sql`${hostJobs.spec} ->> 'seat' IS NOT DISTINCT FROM ${runner.seat ?? null}::text`
+      ),
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(installations)
+          .where(
+            and(
+              eq(installations.id, hostJobs.installationId),
+              eq(installations.machineUserId, runner.machineUserId),
+              eq(installations.userId, runner.ownerUserId)
+            )
           )
-        )
+      )
     )
   );
+
+/**
+ * The kinds a runner leases: the installation kinds, plus `agent_add` only
+ * when its lease names it (`jobKinds`): an older runner never gets a job it
+ * cannot run.
+ */
+const kindsThisRunnerRuns = (jobKinds: readonly string[] | undefined) =>
+  jobKinds?.includes("agent_add") ? undefined : ne(hostJobs.kind, "agent_add");
 
 const infraEvidence = (infraReason: string): HostJobEvidence => ({
   verdict: "infra",
@@ -151,6 +194,7 @@ async function settleExpired(runner: HostRunner): Promise<void> {
   const closed = {
     installationId: hostJobs.installationId,
     kind: hostJobs.kind,
+    collectedKeyId: hostJobs.collectedKeyId,
   };
   const stopped = await db
     .update(hostJobs)
@@ -218,7 +262,95 @@ async function settleExpired(runner: HostRunner): Promise<void> {
   for (const job of unstarted)
     await releaseHeldInstallation(job, "never started");
   for (const job of stalled) await releaseHeldInstallation(job, "stalled");
+  // An agent add that ended without succeeding takes back the key it
+  // collected: the computer may never have saved it.
+  await revokeCollectedAgentKeys(
+    [...stopped, ...stalled].map((j) => j.collectedKeyId),
+    "The agent's add did not finish on its computer"
+  );
+  // A click no runner took within a day ends (the person clicks again).
+  await closeOpenAgentAdds(
+    and(
+      mine,
+      eq(hostJobs.status, "queued"),
+      lt(
+        hostJobs.queuedAt,
+        sql.raw(`now() - interval '${AGENT_ADD_QUEUED_MAX_SECONDS} seconds'`)
+      )
+    )!,
+    AGENT_ADD_EXPIRED
+  );
 }
+
+/** Why a queued add ended unserved. */
+export const AGENT_ADD_EXPIRED =
+  "The computer did not pick the agent up within a day. Add it again.";
+
+/** The database, or a transaction of it (an agent delete door's). */
+type AgentAddExecutor =
+  typeof db | Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+
+/** Revoke the keys these ended agent adds collected (their ids; nulls skipped). */
+async function revokeCollectedAgentKeys(
+  keyIds: ReadonlyArray<string | null>,
+  reason: string,
+  executor: AgentAddExecutor = db
+): Promise<void> {
+  const ids = keyIds.filter((k): k is string => !!k);
+  if (ids.length === 0) return;
+  await revokeApiKeys(executor, {
+    where: and(inArray(apiKeys.id, ids), isNull(apiKeys.revokedAt)),
+    reason,
+  });
+}
+
+/**
+ * End every OPEN `agent_add` that `where` selects (queued, leased or
+ * running): failed with `why`, its lease cleared (a runner still holding it
+ * is refused `LEASE_LOST` and cleans up), and any key it collected revoked.
+ * The one closer of an add that will never finish: its computer revoked
+ * (`revokeMachine`), its agent deleted (the agent delete doors), a click no
+ * runner took within {@link AGENT_ADD_QUEUED_MAX_SECONDS}. Returns how many.
+ */
+export async function closeOpenAgentAdds(
+  where: SQL,
+  why: string,
+  executor: AgentAddExecutor = db
+): Promise<number> {
+  const ended = await executor
+    .update(hostJobs)
+    .set({
+      status: "failed",
+      error: why,
+      evidence: {
+        verdict: "failed",
+        durationMs: null,
+        steps: [],
+        log: { head: "", tail: "", totalBytes: null, truncated: false },
+      },
+      finishedAt: new Date(),
+      updatedAt: new Date(),
+      leaseId: null,
+    })
+    .where(
+      and(
+        eq(hostJobs.kind, "agent_add"),
+        inArray(hostJobs.status, ["queued", "leased", "running"]),
+        where
+      )
+    )
+    .returning({ collectedKeyId: hostJobs.collectedKeyId });
+  await revokeCollectedAgentKeys(
+    ended.map((j) => j.collectedKeyId),
+    why,
+    executor
+  );
+  return ended.length;
+}
+
+/** The open adds of these agents (for an agent delete door). */
+export const agentAddsOf = (agentUserIds: readonly string[]): SQL =>
+  inArray(sql<string>`${hostJobs.spec} ->> 'agentUserId'`, [...agentUserIds]);
 
 /** The status a lifecycle job's lease holds its installation in until its finish. */
 const HELD_BY_JOB: Partial<Record<HostJobKind, InstallationStatus>> = {
@@ -274,11 +406,11 @@ export function heldEndDetail(
  * files the one "try again" card, as a failed finish does.
  */
 async function releaseHeldInstallation(
-  job: { installationId: string; kind: HostJobKind },
+  job: { installationId: string | null; kind: HostJobKind },
   why: Exclude<HeldEnd, "no finish">
 ): Promise<void> {
   const held = HELD_BY_JOB[job.kind];
-  if (!held) return;
+  if (!held || !job.installationId) return;
   await moveInstallation(job.installationId, [held], "failed", {
     statusDetail: heldEndDetail(job.kind, why),
   });
@@ -503,20 +635,36 @@ export async function noteHostRunner(
 
 // ── Lease ───────────────────────────────────────────────────────────────────
 
+/** What a runner says on every lease: the computer, and what it runs. */
+export interface HostLeaseSeen {
+  os?: string;
+  arch?: string;
+  /** Kinds beyond the installation kinds it runs (`agent_add`). */
+  jobKinds?: readonly string[];
+}
+
 /**
  * The next job for this computer, if any. `seen` is what its runner says
- * about the computer on every lease (system, processor), recorded first.
+ * about the computer on every lease (system, processor), recorded first, and
+ * the kinds it runs.
  */
 export async function leaseHostJob(
   runner: HostRunner,
-  seen: { os?: string; arch?: string } = {}
-): Promise<LeasedHostJob | null> {
+  seen: HostLeaseSeen = {}
+): Promise<LeasedJob | null> {
   await recordComputerSystem(runner, seen);
   await settleExpired(runner);
   const head = db
     .select({ id: hostJobs.id })
     .from(hostJobs)
-    .where(and(onThisComputer(runner), leasable(), verbReady()))
+    .where(
+      and(
+        onThisComputer(runner),
+        leasable(),
+        verbReady(),
+        kindsThisRunnerRuns(seen.jobKinds)
+      )
+    )
     .orderBy(asc(hostJobs.queuedAt), asc(hostJobs.id))
     .limit(1)
     .for("update", { skipLocked: true });
@@ -539,18 +687,40 @@ export async function leaseHostJob(
     .returning();
   if (!job) return null;
 
+  // An agent add has no installation: its spec says what to add, and the key
+  // is collected once while it runs (`collectAgentAddKey`), never here.
+  if (job.kind === "agent_add") {
+    return {
+      id: job.id,
+      kind: "agent_add",
+      leaseId,
+      leaseExpiresAt: job.leaseExpiresAt!.toISOString(),
+      heartbeatIntervalSeconds: HOST_HEARTBEAT_INTERVAL_SECONDS,
+      attempt: job.attempt,
+      queuedAt: job.queuedAt.toISOString(),
+      installation: null,
+      spec: job.spec as unknown as AgentAddJobSpec,
+      parameters: job.parameters,
+    };
+  }
+  // Every other kind works on an installation (CHECK
+  // host_jobs_installation_required, 0498).
+  const installationId = job.installationId;
+  if (!installationId)
+    throw new Error(`host job ${job.id} (${job.kind}) has no installation`);
+
   if (job.kind === "install") {
     // From installed or failed it is a repair at the approved version.
     await moveInstallation(
-      job.installationId,
+      installationId,
       ["planned", "installed", "failed"],
       "installing"
     );
   } else if (job.kind === "update") {
-    await moveInstallation(job.installationId, ["installed"], "updating");
+    await moveInstallation(installationId, ["installed"], "updating");
   } else if (job.kind === "remove") {
     await moveInstallation(
-      job.installationId,
+      installationId,
       ["planned", "installing", "installed", "updating", "failed"],
       "removing"
     );
@@ -559,7 +729,7 @@ export async function leaseHostJob(
   const [inst] = await db
     .select()
     .from(installations)
-    .where(eq(installations.id, job.installationId))
+    .where(eq(installations.id, installationId))
     .limit(1);
 
   // A hosted verb's input files: signed now, for the job's owner. A file
@@ -609,7 +779,7 @@ export async function leaseHostJob(
     attempt: job.attempt,
     queuedAt: job.queuedAt.toISOString(),
     installation: {
-      id: job.installationId,
+      id: installationId,
       kind: inst?.kind ?? "service",
       capabilityKey: inst?.capabilityKey ?? "",
       capabilityVersion: inst?.capabilityVersion ?? null,
@@ -638,11 +808,21 @@ export async function leaseHostJob(
 export const HOST_LEASE_WAIT_TICK_MS = 1_000;
 
 /** Is a job leasable by this computer now? One cheap read, no write. */
-async function hasLeasableJob(runner: HostRunner): Promise<boolean> {
+async function hasLeasableJob(
+  runner: HostRunner,
+  jobKinds: readonly string[] | undefined
+): Promise<boolean> {
   const [row] = await db
     .select({ id: hostJobs.id })
     .from(hostJobs)
-    .where(and(onThisComputer(runner), leasable(), verbReady()))
+    .where(
+      and(
+        onThisComputer(runner),
+        leasable(),
+        verbReady(),
+        kindsThisRunnerRuns(jobKinds)
+      )
+    )
     .limit(1);
   return !!row;
 }
@@ -659,10 +839,10 @@ async function hasLeasableJob(runner: HostRunner): Promise<boolean> {
  */
 export async function leaseHostJobWaiting(
   runner: HostRunner,
-  seen: { os?: string; arch?: string } = {},
+  seen: HostLeaseSeen = {},
   waitSeconds = 0,
   signal?: AbortSignal
-): Promise<LeasedHostJob | null> {
+): Promise<LeasedJob | null> {
   const first = await leaseHostJob(runner, seen);
   if (first || waitSeconds <= 0) return first;
   const { waitForHostJobQueued } = await import("./host-job-signals.js");
@@ -676,7 +856,7 @@ export async function leaseHostJobWaiting(
       signal
     );
     if (signal?.aborted) return null;
-    if (!(await hasLeasableJob(runner))) continue;
+    if (!(await hasLeasableJob(runner, seen.jobKinds))) continue;
     // Another runner of the same computer may take it first: then wait on.
     const job = await leaseHostJob(runner, seen);
     if (job) return job;
@@ -889,7 +1069,11 @@ export async function reportHostJob(
     log?: HostLog;
   } & HostObserved
 ): Promise<
-  | { ok: true; installationId: string; status: InstallationStatus | null }
+  | {
+      ok: true;
+      installationId: string | null;
+      status: InstallationStatus | null;
+    }
   | HostLeaseRefusal
 > {
   const [job] = await db
@@ -903,17 +1087,15 @@ export async function reportHostJob(
     .where(holdsLease(input.jobId, input.leaseId, input.runner))
     .returning({ installationId: hostJobs.installationId });
   if (!job) return refusalFor(input.jobId, input.runner);
-  await writeObserved(job.installationId, input);
   await recordComputerSystem(input.runner, input);
-  const [row] = await db
-    .select({ status: installations.status })
-    .from(installations)
-    .where(eq(installations.id, job.installationId))
-    .limit(1);
+  // An agent add has no installation: its report is its log, nothing else.
+  if (!job.installationId)
+    return { ok: true, installationId: null, status: null };
+  await writeObserved(job.installationId, input);
   return {
     ok: true,
     installationId: job.installationId,
-    status: row?.status ?? null,
+    status: await currentStatus(job.installationId),
   };
 }
 
@@ -995,6 +1177,23 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
   // the row, and also looks on its own tick.
   const { signalHostJobFinished } = await import("./host-job-signals.js");
 
+  // An agent add moves no installation: its evidence (what the computer
+  // found: the program, its sign-in) is the whole answer.
+  if (!job.installationId) {
+    if (input.observed)
+      await recordComputerSystem(input.runner, input.observed);
+    // An add that did not succeed takes back the key it collected: the
+    // computer may never have saved it.
+    if (status !== "done")
+      await revokeCollectedAgentKeys(
+        [job.collectedKeyId],
+        "The agent's add did not finish on its computer"
+      );
+    signalHostJobFinished(job.id);
+    return { ok: true, job, installationStatus: null };
+  }
+  const installationId = job.installationId;
+
   // What the runner observed lands whatever the verdict: a failed verify is
   // what the reconciler repairs from.
   // A lifecycle finish with no tool state clears the last one (the tool was
@@ -1002,7 +1201,7 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
   const lifecycle =
     job.kind === "install" || job.kind === "update" || job.kind === "remove";
   if (input.observed || lifecycle)
-    await writeObserved(job.installationId, input.observed ?? {}, lifecycle);
+    await writeObserved(installationId, input.observed ?? {}, lifecycle);
   if (input.observed) await recordComputerSystem(input.runner, input.observed);
 
   const ok = status === "done";
@@ -1016,7 +1215,7 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
   switch (job.kind) {
     case "install":
       installationStatus = await moveInstallation(
-        job.installationId,
+        installationId,
         from("installing"),
         ok ? "installed" : "failed",
         ok
@@ -1027,7 +1226,7 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
     case "update":
       // A failed update keeps the previous version running (design §4).
       installationStatus = await moveInstallation(
-        job.installationId,
+        installationId,
         from("updating"),
         "installed",
         {
@@ -1039,7 +1238,7 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
       break;
     case "remove":
       installationStatus = await moveInstallation(
-        job.installationId,
+        installationId,
         from("removing"),
         ok ? "removed" : "failed",
         ok
@@ -1051,16 +1250,16 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
       // A check that passes on a failed installation: the tool is there and
       // works, so the record says so (with the version observed above).
       installationStatus = ok
-        ? await moveInstallation(job.installationId, ["failed"], "installed", {
+        ? await moveInstallation(installationId, ["failed"], "installed", {
             statusDetail: null,
           })
-        : await currentStatus(job.installationId);
+        : await currentStatus(installationId);
       break;
     default:
-      installationStatus = await currentStatus(job.installationId);
+      installationStatus = await currentStatus(installationId);
   }
   if (!ok && (LIFECYCLE_JOB_KINDS as readonly string[]).includes(job.kind)) {
-    await askToTryAgainIfStopped(job.installationId);
+    await askToTryAgainIfStopped(installationId);
   }
   if (job.kind === "verb") {
     // The run's files: stored as the requester's (the lease was checked by
@@ -1124,6 +1323,74 @@ export async function loadLeasedHostJob(input: {
     .limit(1);
   if (!job) return refusalFor(input.jobId, input.runner);
   return { ok: true, job };
+}
+
+/** Why an `agent_add`'s key cannot be collected now. */
+export type AgentKeyClaimRefusal =
+  | HostLeaseRefusal
+  | {
+      ok: false;
+      code: "NOT_AN_AGENT_ADD" | "NOT_STARTED" | "ALREADY_COLLECTED";
+    };
+
+/**
+ * CLAIM an `agent_add`'s key before it is minted (the device flow's rule: one
+ * collection, never two keys): only the computer holding the lease, only
+ * while the job runs (after its `phase: "running"` heartbeat, so it can never
+ * be leased again), and only once (`key_collected_at`). A refusal says why.
+ */
+export async function claimAgentAddKey(input: {
+  jobId: string;
+  leaseId: string;
+  runner: HostRunner;
+}): Promise<{ ok: true; job: HostJobRow } | AgentKeyClaimRefusal> {
+  const [claimed] = await db
+    .update(hostJobs)
+    .set({ keyCollectedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(
+      and(
+        holdsLease(input.jobId, input.leaseId, input.runner),
+        eq(hostJobs.kind, "agent_add"),
+        eq(hostJobs.status, "running"),
+        isNull(hostJobs.keyCollectedAt)
+      )
+    )
+    .returning();
+  if (claimed) return { ok: true, job: claimed };
+  const held = await loadLeasedHostJob(input);
+  if (!held.ok) return held;
+  if (held.job.kind !== "agent_add")
+    return { ok: false, code: "NOT_AN_AGENT_ADD" };
+  if (held.job.keyCollectedAt) return { ok: false, code: "ALREADY_COLLECTED" };
+  return { ok: false, code: "NOT_STARTED" };
+}
+
+/**
+ * The seat a computer's key is for: its `instance_label` when it names an
+ * instance (one computer key per OS user, 0395), else null (a key from before
+ * seats). Only that computer's own key is read.
+ */
+export async function runnerKeySeat(
+  apiKeyId: string,
+  machineUserId: string
+): Promise<string | null> {
+  const [key] = await db
+    .select({ instanceId: apiKeys.instanceId, seat: apiKeys.instanceLabel })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.id, apiKeyId), eq(apiKeys.userId, machineUserId)))
+    .limit(1);
+  return key?.instanceId ? (key.seat ?? null) : null;
+}
+
+/** Note the key an `agent_add` minted at its collection (its id, never the key). */
+export async function noteCollectedAgentKey(
+  jobId: string,
+  keyId: string
+): Promise<void> {
+  await db
+    .update(hostJobs)
+    .set({ collectedKeyId: keyId, updatedAt: sql`now()` })
+    .where(and(eq(hostJobs.id, jobId), eq(hostJobs.kind, "agent_add")));
 }
 
 async function currentStatus(

@@ -6781,6 +6781,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_lifecycle_per_installat
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_user_queued"
   ON "host_jobs" ("user_id", "queued_at" DESC);
 
+-- 0498: an agent added from pod admin (`agent_add`) is a host job with no
+-- installation; the computer collects its key once (`key_collected_at`); one
+-- open add per agent.
+ALTER TABLE "host_jobs" ALTER COLUMN "installation_id" DROP NOT NULL;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "key_collected_at" timestamptz;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "collected_key_id" uuid;
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" = 'agent_add');
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_agent_add"
+  ON "host_jobs" (("spec" ->> 'agentUserId'))
+  WHERE "kind" = 'agent_add' AND "status" IN ('queued', 'leased', 'running');
+
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"
   ON "host_jobs" ("user_id", "queued_at")

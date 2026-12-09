@@ -60,6 +60,7 @@
     "intelligenceRegistry.storeServiceSecret",
     "intelligenceRegistry.unregister",
     "library.propose",
+    "machines.addAgent",
     "n8nActions.analyzeContent",
     "n8nActions.createEntity",
     "needs.bind",

@@ -740,6 +740,10 @@ export async function noteFolderJobFinished(job: HostJobRow): Promise<void> {
     typeof folderFor?.installationId === "string"
       ? folderFor.installationId
       : job.installationId;
+  // Only an `agent_add` has no installation (CHECK
+  // host_jobs_installation_required, 0498), and this is a `verb` run: the
+  // guard only narrows the type.
+  if (!target || !job.installationId) return;
   const path = String((job.parameters as { path?: unknown }).path ?? "");
   const slot = `folder:${job.machineUserId}:${path}`;
   try {
