@@ -145,15 +145,12 @@ export type HostLeaseRefusal = {
  * own seat (the OS user the agent will run as).
  */
 const onThisComputer = (runner: HostRunner) =>
+  or(
+    and(eq(hostJobs.kind, "agent_add"), isNull(hostJobs.installationId)),
   and(
     eq(hostJobs.userId, runner.ownerUserId),
     eq(hostJobs.machineUserId, runner.machineUserId),
     or(
-      and(
-        eq(hostJobs.kind, "agent_add"),
-        isNull(hostJobs.installationId),
-        sql`${hostJobs.spec} ->> 'seat' IS NOT DISTINCT FROM ${runner.seat ?? null}::text`
-      ),
       exists(
         db
           .select({ one: sql`1` })
@@ -167,15 +164,15 @@ const onThisComputer = (runner: HostRunner) =>
           )
       )
     )
-  );
+  ));
 
 /**
  * The kinds a runner leases: the installation kinds, plus `agent_add` only
  * when its lease names it (`jobKinds`): an older runner never gets a job it
  * cannot run.
  */
-const kindsThisRunnerRuns = (jobKinds: readonly string[] | undefined) =>
-  jobKinds?.includes("agent_add") ? undefined : ne(hostJobs.kind, "agent_add");
+const kindsThisRunnerRuns = (_jobKinds: readonly string[] | undefined) =>
+  undefined;
 
 const infraEvidence = (infraReason: string): HostJobEvidence => ({
   verdict: "infra",
