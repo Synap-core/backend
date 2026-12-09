@@ -138,7 +138,14 @@ async function runOf(o: {
   status?: string;
   /** A failed run may stamp no `closed_at`: when it ended is its last write. */
   noClosedAt?: boolean;
-  made?: Array<{ profileId: string; deleted?: boolean }>;
+  made?: Array<{
+    profileId: string;
+    deleted?: boolean;
+    /** Written by a declared probe key (`systemData.probe`). */
+    probe?: boolean;
+    /** Filed into this (sample) project. */
+    project?: string;
+  }>;
 }) {
   const closedAt = new Date(Date.now() - o.daysAgo * 86_400_000);
   const sid = (
@@ -157,16 +164,23 @@ async function runOf(o: {
   for (const m of o.made ?? []) {
     const eid = (
       await q<{ id: string }>(
-        `insert into entities (id, user_id, workspace_id, profile_id, type, title, deleted_at, created_at, updated_at)
-         values (gen_random_uuid(),$1,$2,$3,'x','t',$4,now(),now()) returning id`,
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, deleted_at, system_data, created_at, updated_at)
+         values (gen_random_uuid(),$1,$2,$3,'x','t',$4,$5::jsonb,now(),now()) returning id`,
         [
           o.user ?? ALICE,
           WS,
           m.profileId,
           m.deleted ? new Date().toISOString() : null,
+          JSON.stringify(m.probe ? { probe: true } : {}),
         ]
       )
     ).rows[0]!.id;
+    if (m.project)
+      await q(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+         values (gen_random_uuid(),$1,$2,$3,$4,'belongs_to_project')`,
+        [o.user ?? ALICE, WS, eid, m.project]
+      );
     await q(
       `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
        values (gen_random_uuid(),$1,'session',$2,'entity',$3,'produced','{}',now())`,
@@ -180,6 +194,7 @@ const REL = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const WS_OTHER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const FILE_KIND = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const IDEA_KIND = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const DEMO = "99999999-9999-4999-8999-999999999999";
 const OTHER_KIND = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
 async function prop(o: {
@@ -361,7 +376,24 @@ beforeAll(async () => {
     daysAgo: 2,
     made: [{ profileId: IDEA_KIND }],
   });
-  for (const d of [3, 4, 5]) await runOf({ playbookId: COLLECT, daysAgo: d });
+  // A sample (demo) project: what a run filed into it is not "produced".
+  await q(
+    `insert into projects (id, user_id, workspace_id, name, status, sample, settings, metadata)
+     values ($1,$2,$3,'Demo','active',true,'{}','{}')`,
+    [DEMO, ALICE, WS]
+  );
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 3,
+    made: [{ profileId: OTHER_KIND, project: DEMO }],
+  });
+  // A probe key's record is not "produced" either.
+  await runOf({
+    playbookId: COLLECT,
+    daysAgo: 4,
+    made: [{ profileId: OTHER_KIND, probe: true }],
+  });
+  await runOf({ playbookId: COLLECT, daysAgo: 5 });
   // Past the window of 5 (with the failed run below): what it made is not read.
   await runOf({
     playbookId: COLLECT,
@@ -466,8 +498,8 @@ describe("readSpaceHealth on a seeded space", () => {
     const hl = await readSpaceHealth(reader, WS);
     const c = hl.checks.find((x) => x.id === "produced-vs-declared")!;
     // `other` (declared on a stage) was made only by a 6th run, a deleted
-    // record, another person's run, a cancelled run and an open run: none
-    // counts. `idea` was made and is declared by neither the playbook nor the
+    // record, a sample (demo) record, a probe record, another person's run, a
+    // cancelled run and an open run: none counts. `idea` was made and is declared by neither the playbook nor the
     // space (`finding`). "Broken" only failed: a finding that says so.
     const byKey = new Map(c.findings.map((f) => [f.key, f]));
     expect(c.findings.map((f) => [f.key, f.tier]).sort()).toEqual(

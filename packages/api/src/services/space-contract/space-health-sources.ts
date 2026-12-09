@@ -48,6 +48,7 @@ import {
   inArray,
   isNull,
   links,
+  listableEntityWhere,
   or,
   playbooks,
   profileProperties,
@@ -325,7 +326,9 @@ export function spaceHealthSources(
       // Sessions: the session read floor in this space's lens (and the key's
       // grant). Records: the entity read floor (and the grant) — a record the
       // reader cannot see is not counted, and its kind is not judged when the
-      // grant fences it (`withheldKinds`).
+      // grant fences it (`withheldKinds`) — and THE LISTING RULE
+      // (`listableEntityWhere`, no project lens here): a probe or sample
+      // (demo) record a run made is not "produced".
       const floor = (
         p: ReturnType<ReturnType<typeof scopedDb>["predicate"]>
       ) => {
@@ -373,6 +376,7 @@ export function spaceHealthSources(
               ON ${entities.id} = ${uuidFromTextSql(drizzleSql`${links.toId}`)}
              AND ${entities.deletedAt} IS NULL
              AND ${entityFloor}
+             AND ${listableEntityWhere()}
             JOIN ${profiles} ON ${profiles.id} = ${entities.profileId}
           )
           SELECT playbook_id::text AS "playbookId", NULL::text AS kind,
