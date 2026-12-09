@@ -99,7 +99,7 @@ import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerInstallationsRoutes } from "./installations.js";
 import type { HubHono, HubVariables } from "./_shared.js";
-import { HOST_RUNNER_KEYS_SQL } from "../../../services/installations/__fixtures__/host-runner-keys.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../../__tests__/host-runner-keys.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;

@@ -137,7 +137,7 @@ import { registerInstallationExecutors } from "../../routers/proposals/executors
 import { BUILTIN_VERBS } from "../capabilities/builtin-verbs.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import type { McpToolHandler } from "../../routers/mcp/handlers/shared.js";
-import { HOST_RUNNER_KEYS_SQL } from "./__fixtures__/host-runner-keys.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../__tests__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEF = JSON.parse(

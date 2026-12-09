@@ -69,7 +69,7 @@ import { writePresenceMode } from "../services/presence/mode.js";
 import { definitionDigestOf } from "../services/installations/install-consent.js";
 import { router } from "../trpc.js";
 import { installationsRouter } from "./installations.js";
-import { HOST_RUNNER_KEYS_SQL } from "../services/installations/__fixtures__/host-runner-keys.js";
+import { HOST_RUNNER_KEYS_SQL } from "../__tests__/host-runner-keys.js";
 
 /**
  * Mounted as the pod mounts it, so each call's path is `installations.<proc>`:

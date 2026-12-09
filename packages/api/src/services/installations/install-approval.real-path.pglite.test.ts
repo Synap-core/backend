@@ -171,7 +171,7 @@ import { pickComputerSpec } from "@synap-core/types/capability-manifest";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { installationHandlers } from "../../routers/mcp/handlers/installations.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { HOST_RUNNER_KEYS_SQL } from "./__fixtures__/host-runner-keys.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../__tests__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEF = JSON.parse(

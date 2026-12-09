@@ -125,7 +125,7 @@ import {
 } from "./installations.js";
 import { requestInstallation } from "./request-installation.js";
 import { askForPrerequisites } from "./self-heal-notice.js";
-import { HOST_RUNNER_KEYS_SQL } from "./__fixtures__/host-runner-keys.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../__tests__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const RECORDER = JSON.parse(

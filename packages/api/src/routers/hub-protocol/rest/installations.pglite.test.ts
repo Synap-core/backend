@@ -108,7 +108,7 @@ import {
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 import type { InstallationRow } from "@synap/database/schema";
-import { HOST_RUNNER_KEYS_SQL } from "../../../services/installations/__fixtures__/host-runner-keys.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../../__tests__/host-runner-keys.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
