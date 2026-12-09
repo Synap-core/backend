@@ -86,6 +86,7 @@ vi.mock("../../../utils/domain-event-bridge.js", () => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { templateRunHash } from "@synap-core/types/agent-template";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
@@ -1359,5 +1360,81 @@ describe("a worker's run on its runner row (0497)", () => {
         bumpRunningRunners({ running: [RUN] })
       )
     ).toBe(0);
+  });
+
+  describe("a run that ends done proves its agent's template (decision 99fec634)", () => {
+    const WAKE = { argv: ["claude", "-p"], promptVia: "arg" };
+    const triedOf = async () =>
+      (
+        await q<{ tried_hash: string | null; tried_at: string | null }>(
+          `select tried_hash, tried_at from agent_templates where slug = 'claude-code'`
+        )
+      ).rows[0]!;
+    const end = async (verdict: string) => {
+      const { sessionId } = await seed();
+      await call(report(OWNER), {
+        state: "busy",
+        headers: { "x-synap-session": sessionId },
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      await call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": verdict === "done" ? "0" : "1",
+          "x-synap-run-verdict": verdict,
+        },
+      });
+    };
+    beforeEach(async () => {
+      await q(`delete from agent_templates`);
+      await q(
+        `insert into agent_templates (slug, name, harness, aliases, wake, run, tried_hash, tried_at)
+         values ('claude-code', 'Claude Code', 'claude-code', '[]'::jsonb, $1::jsonb, null, null, null)`,
+        [JSON.stringify(WAKE)]
+      );
+      await q(
+        `update users set agent_template_slug = 'claude-code' where id = $1`,
+        [AGENT]
+      );
+    });
+
+    it("done stamps the hash of the current wake and run, and when", async () => {
+      await end("done");
+      const t = await triedOf();
+      expect(t.tried_hash).toBe(
+        await templateRunHash({ wake: WAKE as never, run: null })
+      );
+      expect(t.tried_at).not.toBeNull();
+    });
+
+    it("failed and blocked stamp nothing", async () => {
+      await end("failed");
+      await end("blocked");
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("a later done with the same hash is a no-op: the first success keeps its time", async () => {
+      await end("done");
+      const first = await triedOf();
+      await new Promise((r) => setTimeout(r, 20));
+      await end("done");
+      expect(await triedOf()).toEqual(first);
+    });
+
+    it("a run of an agent with no template stamps nothing", async () => {
+      await q(
+        `update users set agent_template_slug = null, agent_type = 'custom-bot' where id = $1`,
+        [AGENT]
+      );
+      try {
+        await end("done");
+        expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+      } finally {
+        await q(`update users set agent_type = 'claude-code' where id = $1`, [
+          AGENT,
+        ]);
+      }
+    });
   });
 });

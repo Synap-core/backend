@@ -108,6 +108,8 @@ import {
   type LiveRunnerState,
 } from "@synap-core/types/units";
 
+import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
+
 const logger = createLogger({ module: "session-runners" });
 
 /** The most often a runner row is written (per session × client key). */
@@ -420,6 +422,13 @@ export async function reportRunnerState(
     }
     const ended = report.state === "ended";
     const endSaid = !!(run?.exitCode || run?.verdict);
+    // A run that ended `done` proves its template's wake and run on this pod.
+    if (ended && run?.verdict === "done") {
+      await stampTemplateTriedOnRunEnd({
+        agentUserId: opts.agentUserId,
+        verdict: run.verdict,
+      });
+    }
     // The debounce: a runner repeats its state on EVERY call; the same word
     // from the same process inside the window costs no query. An end that
     // names its exit or verdict is never skipped.
