@@ -2,7 +2,13 @@
  * A session update (`focus_session/update`), read as what it changes on the
  * session: the step it moves to, the outputs it marks done or withdraws, the
  * outputs it adds or changes, the criteria it adds, rewrites or drops, the
- * goal it files the session into. Pure.
+ * goal it files the session into, the agent it hands the session to or takes
+ * off it. Pure.
+ *
+ * HAND-OFFS read here too (decision on session 3cdc1b55, 9 Dec 2026): an
+ * agent handing a session to another agent (`focus_session/assign_agent`)
+ * or taking one off (`focus_session/remove_agent`) is a change of who works
+ * the session, read as one roster line, not a door of its own.
  *
  * WHY. It is the most common proposal an agent files (48 of 191 pending in the
  * founder's pod, 29 Nov 2026), and the page drew its payload: "Criteria" and
@@ -54,7 +60,19 @@ export const SESSION_UPDATE_KEYS: ReadonlySet<string> = new Set([
   "trackName",
   "trackStage",
   "trackProjectName",
+  // The roster line: who it is handed to or taken off, by name.
+  "addAgentId",
+  "removeAgentId",
+  "agentName",
 ]);
+
+/** Who the request puts on the session or takes off it. */
+export interface SessionRosterChange {
+  change: "added" | "removed";
+  agentId: string;
+  /** The agent's name as the request carries it; null = not named. */
+  agentName: string | null;
+}
 
 export interface SessionOutputRow {
   key: string;
@@ -98,6 +116,8 @@ export interface SessionUpdateView {
   goal: string | null;
   /** 0–100, when the patch sets it. */
   progress: number | null;
+  /** The agent it hands the session to, or takes off it. */
+  roster: SessionRosterChange | null;
 }
 
 type Obj = Record<string, unknown>;
@@ -210,6 +230,16 @@ export function sessionUpdateView(
     typeof payload.progress === "number" && Number.isFinite(payload.progress)
       ? Math.max(0, Math.min(100, Math.round(payload.progress)))
       : null;
+  const removed = str(payload.removeAgentId);
+  const added = removed ? null : str(payload.addAgentId);
+  const roster: SessionRosterChange | null =
+    removed || added
+      ? {
+          change: removed ? "removed" : "added",
+          agentId: (removed ?? added)!,
+          agentName: str(payload.agentName),
+        }
+      : null;
   const view: SessionUpdateView = {
     stage: stageKey ? stageLabel(stageKey, names.stage) : null,
     stageKey,
@@ -226,6 +256,7 @@ export function sessionUpdateView(
     criteriaUnchanged,
     goal: str(payload.trackName),
     progress,
+    roster,
   };
   const says =
     view.stage ||
@@ -237,6 +268,7 @@ export function sessionUpdateView(
     // said as "N unchanged", never handed back as a raw array.
     view.criteriaUnchanged ||
     view.goal ||
-    view.progress !== null;
+    view.progress !== null ||
+    view.roster;
   return says ? view : null;
 }

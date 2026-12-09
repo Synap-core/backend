@@ -170,8 +170,9 @@ import {
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
-  gateAgentRemoval,
   handedOffAgentIds,
+  removeSessionAgent,
+  sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { archivedAnswerHistory } from "./answer-history.js";
@@ -287,8 +288,9 @@ export interface UpdateFocusSessionParams {
    * Take ONE agent off the session roster, through the ONE detach door
    * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
    * and an agent removing ITSELF (a worker refusing a session), apply at once;
-   * an agent removing ANOTHER agent is governed like a hand-off
-   * (`gateAgentRemoval`). Decided before the rest of the patch, as its own act.
+   * an agent removing ANOTHER agent asks its own door
+   * (`focus_session/remove_agent`, `gateAgentRemoval`). Decided before the
+   * rest of the patch, as its own act.
    */
   removeAgentId?: string;
   expectedOutputs?: ExpectedOutput[];
@@ -3258,6 +3260,18 @@ export async function updateFocusSession(
   // from this patch (the proposal carries it; approval attaches it) and,
   // when nothing else was asked for, the proposal IS the answer.
   let handOff: AgentHandOffDecision | undefined;
+  if (params.addAgentId !== undefined && !agentUserId) {
+    // A PERSON's own add asks no governance, but THE route's refusal for the
+    // session, as the person's tRPC door does (`sessionHandOffRefusal`): an
+    // agent that does not take the session's work is refused by name, never
+    // put on to read as "agent not running".
+    const refused = await sessionHandOffRefusal({
+      ownerId: userId,
+      sessionId,
+      agentId: params.addAgentId.trim(),
+    });
+    if (refused) return { status: "denied", reason: refused.line };
+  }
   if (params.addAgentId !== undefined) {
     const [handedTo] = handedOffAgentIds(agentUserId, [params.addAgentId]);
     if (handedTo && agentUserId) {
@@ -3292,36 +3306,23 @@ export async function updateFocusSession(
   // ROSTER REMOVAL — one agent off the roster (`removeAgentId`), decided and
   // applied here as its own act, so it never rides the update membrane: a
   // person, or an agent removing ITSELF (a worker refusing the session),
-  // applies at once; an agent removing ANOTHER agent asks the hand-off's
-  // governance (`gateAgentRemoval`: propose unless a rule says auto). When
-  // nothing else was asked for, its outcome IS the answer.
+  // applies at once; an agent removing ANOTHER agent asks its own door
+  // (`focus_session/remove_agent`: propose unless a rule for it says auto).
+  // One path with the Hub PATCH door (`removeSessionAgent`). When nothing
+  // else was asked for, its outcome IS the answer.
   let removal: AgentHandOffDecision | undefined;
   if (params.removeAgentId !== undefined) {
-    const removing = params.removeAgentId.trim();
+    const removed = await removeSessionAgent({
+      userId,
+      agentUserId,
+      session: existing,
+      agentId: params.removeAgentId,
+    });
     params = { ...params, removeAgentId: undefined };
-    let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
-    if (agentUserId && removing !== agentUserId) {
-      removal = await gateAgentRemoval({
-        userId,
-        agentUserId,
-        workspaceId: existing.workspaceId,
-        sessionId,
-        goal: existing.goal,
-        title: existing.title,
-        agentId: removing,
-      });
-      if (removal.status === "denied") {
-        return { status: "denied", reason: removal.reason };
-      }
-    }
-    if (!removal || removal.status === "granted") {
-      const { detachSessionAgent } = await import("./attach-session-agent.js");
-      const detached = await detachSessionAgent({
-        sessionId,
-        agentId: removing,
-        userId,
-      });
-      if (detached.status === "detached") roster = detached.agentIds;
+    removal = removed.removal;
+    const roster = removed.agentIds;
+    if (removal?.status === "denied") {
+      return { status: "denied", reason: removal.reason };
     }
     if (!patchAsksForMore(params, criteriaChange)) {
       if (removal?.status === "proposed") {

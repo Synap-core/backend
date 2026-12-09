@@ -61,6 +61,24 @@ export const MCP_KEY_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
  * is not a value of its own.
  */
 export const AGENT_ACCEPTS = WORK_PROTOCOLS;
+
+/**
+ * How the POD reads an `accepts` it already holds (a stored `agent_templates`
+ * row, a catalog definition being installed): "playbook", the earlier name of
+ * `work-folder` (decision 89041626), is read as `work-folder`, deduped, so a
+ * row stored before the rename neither fails every later update of its
+ * template nor reads as not taking work-folder runs. The ONE place the old
+ * name is mapped: {@link parseAgentTemplateSpec} and the pod's loaders of
+ * installed templates call it. The catalog's own validation
+ * ({@link agentSpecSchema}) stays strict: a new definition writes
+ * `work-folder`. Anything that is not a list is returned as it is.
+ */
+export function readAgentAccepts<T>(raw: T): T {
+  if (!Array.isArray(raw)) return raw;
+  return [
+    ...new Set(raw.map((v) => (v === "playbook" ? "work-folder" : v))),
+  ] as T;
+}
 /** What a run of its wake prints. */
 export const AGENT_RUN_OUTPUTS = ["stream-json", "text"] as const;
 /**
@@ -468,7 +486,8 @@ export type AgentTemplateParse =
  * push publishes at once while pods update later, so the first field a newer
  * catalog adds must not make an older pod refuse every official template;
  * the catalog's own validation stays strict (`agentSpecSchema`), and a key
- * inside a known block (`wake`, `run`…) is still refused. Refuses, with one
+ * inside a known block (`wake`, `run`…) is still refused; `accepts` is read
+ * through {@link readAgentAccepts} ("playbook" is `work-folder`). Refuses, with one
  * sentence (the first problem, its field named), anything the pod would have
  * to guess about; returns the stored shape otherwise.
  */
@@ -479,7 +498,7 @@ export function parseAgentTemplateSpec(raw: unknown): AgentTemplateParse {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const kept: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(raw)) {
-      if (known.has(k)) kept[k] = v;
+      if (known.has(k)) kept[k] = k === "accepts" ? readAgentAccepts(v) : v;
       else ignoredKeys.push(k);
     }
     input = kept;

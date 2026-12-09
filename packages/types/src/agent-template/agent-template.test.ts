@@ -14,6 +14,7 @@ import {
   AGENT_TEMPLATE_SLUG,
   agentSpecSchema,
   parseAgentTemplateSpec,
+  readAgentAccepts,
   templateRunHash,
 } from "./index.js";
 import { OFFICIAL_AGENT_TEMPLATES } from "./official-agents.js";
@@ -131,12 +132,6 @@ describe("each mutation is refused, its field named", () => {
       /^accepts\.1: accepts is one of code, work-folder(?!,)/,
     ],
     [
-      // One name for a playbook run over pod data: `work-folder`.
-      "accepts playbook (a second name for work-folder)",
-      { ...FULL, accepts: ["playbook"] },
-      /^accepts\.0: accepts is one of code, work-folder(?!,)/,
-    ],
-    [
       "a wake placeholder not in params",
       {
         ...FULL,
@@ -246,6 +241,30 @@ describe("each mutation is refused, its field named", () => {
     for (const [, raw] of cases)
       expect(agentSpecSchema.safeParse(raw).success).toBe(false);
     expect(agentSpecSchema.safeParse(FULL).success).toBe(true);
+  });
+});
+
+describe('"playbook", the earlier name of work-folder (decision 89041626)', () => {
+  it("the catalog's schema refuses it: a new definition writes work-folder", () => {
+    expect(
+      agentSpecSchema.safeParse({ ...FULL, accepts: ["playbook"] }).success
+    ).toBe(false);
+  });
+
+  it("the pod reads a stored or installed one as work-folder, deduped, so updates of the template keep passing", () => {
+    const r = parseAgentTemplateSpec({
+      ...FULL,
+      accepts: ["playbook", "work-folder", "code"],
+    });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.spec.accepts).toEqual(["work-folder", "code"]);
+    expect(readAgentAccepts(["playbook"])).toEqual(["work-folder"]);
+    // Not a list: returned as it is (absent stays absent).
+    expect(readAgentAccepts(null)).toBeNull();
+    // Any other word is still refused.
+    expect(refusal({ ...FULL, accepts: ["playbooks"] })).toMatch(
+      /^accepts\.0: accepts is one of code, work-folder(?!,)/
+    );
   });
 });
 

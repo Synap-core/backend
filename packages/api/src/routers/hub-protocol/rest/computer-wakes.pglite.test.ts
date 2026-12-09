@@ -10,9 +10,11 @@
  * It says what the computer takes and leaves out each session the agent may
  * not be handed there (decision a47cab7b).
  *
- * The roster, the handed read and the work fit are their own doors (tested
- * where they live; the fit in `agent-hand-off.pglite.test.ts`): stubbed here,
- * with what the route passes them recorded.
+ * The roster (with what each agent may be handed), the handed read and the
+ * sessions' work protocols are their own doors (tested where they live; the fit in
+ * `agent-hand-off.pglite.test.ts`, the poll's real cost in
+ * `computer-wakes.cost.pglite.test.ts`): stubbed here, with what the route
+ * passes them recorded.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -26,10 +28,12 @@ const h = vi.hoisted(() => ({
   roster: { agents: [] as unknown[], computers: [] as unknown[] },
   rosterCalls: [] as Array<{ userId: string; stampedFirst: boolean }>,
   handed: new Map<string, unknown>(),
-  /** What each agent may be handed (absent: every protocol). */
-  allowed: new Map<string, string[]>(),
   /** Each session's work protocol (absent: no such row). */
   protocols: new Map<string, string>(),
+  /** What the route asked the work fit for besides the sessions' protocols. */
+  fitCalls: 0,
+  /** What the route handed the roster besides the person. */
+  rosterOpts: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -43,7 +47,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: h.db, getDb: async () => h.db };
 });
 vi.mock("../../../services/agent-dispatch/agents-for-handoff.js", () => ({
-  readAgentsForHandoff: async (userId: string) => {
+  readAgentsForHandoff: async (userId: string, opts: unknown) => {
+    h.rosterOpts.push(opts);
     const r = await h.client!.query<{ n: number }>(
       `select count(*)::int as n from api_keys where user_id = 'machine-1' and worker_served_at is not null`
     );
@@ -61,10 +66,10 @@ vi.mock("../../../services/discover/start-here.js", () => ({
 }));
 
 vi.mock("../../../services/agent-dispatch/work-fit.js", () => ({
-  readAllowedWork: async (ids: string[]) =>
-    new Map(
-      ids.map((id) => [id, h.allowed.get(id) ?? ["code", "work-folder"]])
-    ),
+  readAllowedWork: async () => {
+    h.fitCalls += 1;
+    return new Map();
+  },
   readSessionWorkProtocols: async (ids: string[]) =>
     new Map(
       ids.flatMap((id) =>
@@ -113,8 +118,14 @@ const get = (app: HubHono) =>
     headers: { "x-synap-runner": "synap-waker/0.9.9" },
   });
 
-const agentRow = (id: string, machine: string, state: string) => ({
+const agentRow = (
+  id: string,
+  machine: string,
+  state: string,
+  allowedWork: string[] = ["code", "work-folder"]
+) => ({
   agentUserId: id,
+  allowedWork,
   name: id,
   agentType: "claude-code",
   computer: { agentUserId: machine, name: "devbox", belongsTo: "person" },
@@ -155,9 +166,10 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(() => {
+  h.rosterOpts = [];
+  h.fitCalls = 0;
   h.rosterCalls = [];
   h.handed = new Map();
-  h.allowed = new Map();
   h.protocols = new Map();
 });
 
@@ -304,8 +316,9 @@ describe("GET /computers/me/wakes", () => {
     const S7 = "00000000-0000-4000-8000-0000000000a7";
     h.roster = {
       agents: [
-        agentRow("folder-agent", MACHINE, "can_wake"),
-        agentRow("code-only-work", MACHINE, "can_wake"),
+        // What each may be handed here: the roster's (`allowedWork`).
+        agentRow("folder-agent", MACHINE, "can_wake", ["work-folder"]),
+        agentRow("code-only-work", MACHINE, "can_wake", ["work-folder"]),
       ],
       computers: [],
     };
@@ -322,8 +335,6 @@ describe("GET /computers/me/wakes", () => {
       countIsLowerBound: false,
       items: [{ id: S7, goal: "code", startedAt: null }],
     });
-    h.allowed.set("folder-agent", ["work-folder"]);
-    h.allowed.set("code-only-work", ["work-folder"]);
     h.protocols.set(S5, "code");
     h.protocols.set(S6, "work-folder");
     h.protocols.set(S7, "code");
@@ -340,6 +351,10 @@ describe("GET /computers/me/wakes", () => {
       expect(
         body.agents.map((a) => [a.agentUserId, a.sessions.map((x) => x.id)])
       ).toEqual([["folder-agent", [S6]]]);
+      // What each may be handed is the roster's: never read a second time;
+      // the templates the poll read once are handed to the roster.
+      expect(h.fitCalls).toBe(0);
+      expect(h.rosterOpts).toEqual([{ installedTemplates: expect.any(Array) }]);
     } finally {
       await q(
         `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,

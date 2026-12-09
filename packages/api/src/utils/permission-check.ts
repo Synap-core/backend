@@ -3655,15 +3655,20 @@ export function buildProposalSummary(
   }
   // focus_session HAND-OFF — an agent putting another agent on the roster
   // (`services/focus-sessions/agent-hand-off.ts`). Names who gets the work.
-  if (subjectType === "focus_session" && action === "assign_agent") {
+  // Its other half, `remove_agent` (`gateAgentRemoval`), names who is taken
+  // off; an `assign_agent` filed before that door existed carries
+  // `removeAgentId` and reads the same.
+  if (
+    subjectType === "focus_session" &&
+    (action === "assign_agent" || action === "remove_agent")
+  ) {
     const name = sessionLabelOf(data);
     const agent =
       typeof data.agentName === "string" && data.agentName.trim()
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
-    // The other half of the roster (`gateAgentRemoval`): taking one agent off.
-    if (typeof data.removeAgentId === "string") {
+    if (action === "remove_agent" || typeof data.removeAgentId === "string") {
       return name
         ? `Take ${agent} off ${noun} "${name}"`
         : `Take ${agent} off a ${noun}`;

@@ -32,6 +32,8 @@ import { randomUUID } from "node:crypto";
 const h = vi.hoisted(() => ({
   /** The session room `ensureSessionChannel` answers (null: none). */
   channel: null as string | null,
+  /** The playbook the start's facts bind (`bindOnFacts`); null: none. */
+  bindTo: null as string | null,
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -91,6 +93,18 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, emitHubRealtimeEvent: () => undefined };
 });
+// BIND ON FACTS, stubbed to its effect: the session follows `h.bindTo`.
+vi.mock("../bind-on-facts.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  bindOnFacts: async (input: { sessionId: string }) => {
+    if (!h.bindTo) return { decision: "none" };
+    await h.client!.query(
+      `update focus_sessions set playbook_id = $2 where id = $1`,
+      [input.sessionId, h.bindTo]
+    );
+    return { decision: "bind", line: "Bound on the facts." };
+  },
+}));
 vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   guidanceForBlockedSlots: vi.fn(async () => undefined),
@@ -151,11 +165,12 @@ async function seedSession(agentIds: string[] = [AGENT]): Promise<string> {
 /** The ladder's default: the hand-off door proposes, every other door applies. */
 function ladderDefault() {
   permSpy.mockImplementation(async (args: PermArgs) =>
-    args.action === "assign_agent" && args.agentUserId
+    (args.action === "assign_agent" || args.action === "remove_agent") &&
+    args.agentUserId
       ? {
           granted: false,
           proposalId: randomUUID(),
-          proposalType: "assign_agent",
+          proposalType: args.action,
           summary: "Hand session to an agent",
           reviewPath: "/open/x",
           reviewUrl: "https://pod.test/open/x",
@@ -168,15 +183,18 @@ const handOffCalls = () =>
   permSpy.mock.calls
     .map((c) => c[0])
     .filter((a) => a.action === "assign_agent");
+const removalCalls = () =>
+  permSpy.mock.calls
+    .map((c) => c[0])
+    .filter((a) => a.action === "remove_agent");
 
 async function approveHandOff(
   sessionId: string,
   data: Record<string, unknown>,
-  agentUserId: string | null = null
+  agentUserId: string | null = null,
+  door: "assign_agent" | "remove_agent" = "assign_agent"
 ) {
-  const executor = proposalExecRegistry.resolveExact(
-    "focus_session/assign_agent"
-  )!;
+  const executor = proposalExecRegistry.resolveExact(`focus_session/${door}`)!;
   expect(executor).toBeTruthy();
   return executor.execute({
     proposal: {
@@ -188,7 +206,7 @@ async function approveHandOff(
       agentUserId,
       data: { data },
       targetType: "focus_session",
-      proposalType: "assign_agent",
+      proposalType: door,
     },
     payload: null,
     userId: USER,
@@ -561,6 +579,8 @@ const MAC_WORKER = "99999999-9999-4999-8999-999999999999";
 const FOLDER_AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 /** USER's agent whose template accepts code only, on MAC (work-folder only). */
 const CODE_ON_MAC = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+/** USER's agent whose template row was stored with the old name, "playbook". */
+const LEGACY_FOLDER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
 async function seedPlaybookSession(agentIds: string[] = [AGENT]) {
   const id = await seedSession(agentIds);
@@ -587,17 +607,24 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
     await h.client!.query(
       `insert into agent_templates (id, slug, name, harness, aliases, worker, accepts) values
         ($1, 'folder-only', 'Folder only', 'folder-only', '[]'::jsonb, false, '["work-folder"]'::jsonb),
-        ($2, 'code-only', 'Code only', 'code-only', '[]'::jsonb, false, '["code"]'::jsonb)`,
-      [randomUUID(), randomUUID()]
+        ($2, 'code-only', 'Code only', 'code-only', '[]'::jsonb, false, '["code"]'::jsonb),
+        ($3, 'legacy-folder', 'Legacy folder', 'legacy-folder', '[]'::jsonb, false, '["playbook"]'::jsonb)`,
+      [randomUUID(), randomUUID(), randomUUID()]
     );
     await h.client!.query(
       `insert into users (id, email, name, user_type, created_by_user_id, host_user_id, agent_template_slug) values
         ($1, 'mw@x.test', 'Claude Code on Mac', 'agent', $4, $5, null),
         ($2, 'fa@x.test', 'Folder agent', 'agent', $4, null, 'folder-only'),
-        ($3, 'cm@x.test', 'Code agent on Mac', 'agent', $4, $5, 'code-only')`,
-      [MAC_WORKER, FOLDER_AGENT, CODE_ON_MAC, USER, MAC]
+        ($3, 'cm@x.test', 'Code agent on Mac', 'agent', $4, $5, 'code-only'),
+        ($6, 'lf@x.test', 'Legacy folder agent', 'agent', $4, null, 'legacy-folder')`,
+      [MAC_WORKER, FOLDER_AGENT, CODE_ON_MAC, USER, MAC, LEGACY_FOLDER]
     );
-    for (const agentId of [MAC_WORKER, FOLDER_AGENT, CODE_ON_MAC]) {
+    for (const agentId of [
+      MAC_WORKER,
+      FOLDER_AGENT,
+      CODE_ON_MAC,
+      LEGACY_FOLDER,
+    ]) {
       await h.client!.query(
         `insert into api_keys (id, user_id, key_type, linked_user_id, is_active) values ($1, $2, 'hub_inbound', $3, true)`,
         [randomUUID(), agentId, USER]
@@ -683,6 +710,83 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
     }
   });
 
+  it("start: the fit is judged AFTER the bind — a session the facts bind to a playbook fits a work-folder-only agent", async () => {
+    h.bindTo = randomUUID();
+    try {
+      const res = await createFocusSession({
+        userId: USER,
+        goal: `Bound on facts ${randomUUID()}`,
+        agentUserId: AGENT,
+        agentIds: [AGENT, FOLDER_AGENT],
+        matchTemplate: false,
+        forceCreate: true,
+        bindOnFacts: true,
+      });
+      if (res.status !== "created") throw new Error(`got ${res.status}`);
+      expect(res.binding).toBe("Bound on the facts.");
+      expect(res.handOffs).toEqual([
+        expect.objectContaining({ status: "proposed", agentId: FOLDER_AGENT }),
+      ]);
+    } finally {
+      h.bindTo = null;
+    }
+  });
+
+  it("CONTROL — start: unbound, the same session is code work, refused for that agent", async () => {
+    const res = await createFocusSession({
+      userId: USER,
+      goal: `Not bound ${randomUUID()}`,
+      agentUserId: AGENT,
+      agentIds: [AGENT, FOLDER_AGENT],
+      matchTemplate: false,
+      forceCreate: true,
+      bindOnFacts: true,
+    });
+    if (res.status !== "created") throw new Error(`got ${res.status}`);
+    expect(res.handOffs).toEqual([
+      expect.objectContaining({ status: "denied", agentId: FOLDER_AGENT }),
+    ]);
+  });
+
+  it("a PERSON's own add of an agent that does not take the work is refused in the same words, nothing written", async () => {
+    const sessionId = await seedSession([]);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: FOLDER_AGENT,
+    });
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toBe(
+      "Folder agent does not take code work: it takes playbook runs over pod data only. Hand it to an agent that takes it (synap_list_agents)."
+    );
+    expect(await roster(sessionId)).toEqual([]);
+    expect(permSpy).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL — a PERSON's own add of an agent that takes the work applies, never asked", async () => {
+    const sessionId = await seedPlaybookSession([]);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: FOLDER_AGENT,
+    });
+    expect(res.status).toBe("updated");
+    expect(handOffCalls()).toHaveLength(0);
+    expect(await roster(sessionId)).toEqual([FOLDER_AGENT]);
+  });
+
+  it('a template row stored with "playbook" (the old name) takes work-folder runs', async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: LEGACY_FOLDER,
+    });
+    expect(res.status).toBe("proposed");
+    expect(handOffCalls()).toHaveLength(1);
+  });
+
   it("CONTROL — a computer with no takes takes every protocol", async () => {
     await setMacTakes(null);
     try {
@@ -717,7 +821,7 @@ describe("update_session removeAgentId — one agent off the roster", () => {
     expect(await roster(sessionId)).toEqual([AGENT]);
   });
 
-  it("an agent removing ANOTHER agent is PROPOSED like a hand-off; approval takes it off", async () => {
+  it("an agent removing ANOTHER agent is PROPOSED on its own door; approval takes it off", async () => {
     const sessionId = await seedSession([AGENT, WORKER]);
     const res = await updateFocusSession({
       sessionId,
@@ -727,18 +831,52 @@ describe("update_session removeAgentId — one agent off the roster", () => {
     });
     expect(res.status).toBe("proposed");
     expect(await roster(sessionId)).toEqual([AGENT, WORKER]);
-    const [gate] = handOffCalls();
+    expect(handOffCalls()).toHaveLength(0);
+    const [gate] = removalCalls();
     expect(gate).toMatchObject({
       subjectType: "focus_session",
-      action: "assign_agent",
+      action: "remove_agent",
       agentUserId: AGENT,
       sessionId,
       data: { id: sessionId, removeAgentId: WORKER, agentName: "Worker" },
     });
     expect(gate!.data!.addAgentId).toBeUndefined();
-    await expect(approveHandOff(sessionId, gate!.data!)).resolves.toMatchObject(
-      { success: true, agentIds: [AGENT] }
+    await expect(
+      approveHandOff(sessionId, gate!.data!, AGENT, "remove_agent")
+    ).resolves.toMatchObject({ success: true, agentIds: [AGENT] });
+    expect(await roster(sessionId)).toEqual([AGENT]);
+  });
+
+  it("SECURITY: an `auto` rule for hand-offs never lets an agent take another agent off", async () => {
+    // What the ladder answers when a person's rule says auto for
+    // `focus_session.assign_agent` ("Always allow hand-offs") and nothing
+    // for removals (security review of #1761).
+    permSpy.mockImplementation(async (args: PermArgs) =>
+      args.action === "remove_agent" && args.agentUserId
+        ? {
+            granted: false,
+            proposalId: randomUUID(),
+            proposalType: "remove_agent",
+            summary: "Take Worker off",
+          }
+        : { granted: true }
     );
+    const sessionId = await seedSession([AGENT, WORKER]);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      removeAgentId: WORKER,
+    });
+    expect(res.status).toBe("proposed");
+    expect(await roster(sessionId)).toEqual([AGENT, WORKER]);
+  });
+
+  it("a removal filed under the hand-off door before it had its own still approves", async () => {
+    const sessionId = await seedSession([AGENT, WORKER]);
+    await expect(
+      approveHandOff(sessionId, { id: sessionId, removeAgentId: WORKER })
+    ).resolves.toMatchObject({ success: true, agentIds: [AGENT] });
     expect(await roster(sessionId)).toEqual([AGENT]);
   });
 

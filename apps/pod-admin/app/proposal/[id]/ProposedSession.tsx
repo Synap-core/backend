@@ -30,6 +30,7 @@ import {
 import {
   nounParams,
   resolveNoun,
+  resolveObjectNoun,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import type { SessionUpdateView as View } from "@synap-core/types/proposals/readings";
@@ -351,6 +352,29 @@ export function SessionLayer({ layer }: { layer: SessionLayerView }) {
             {t("session.progressValue", { n: layer.progress })}
           </ins>
         </Line>
+      )}
+      {layer.roster && (
+        <div data-session-roster={layer.roster.change}>
+          <Line
+            label={t(
+              layer.roster.change === "added"
+                ? "session.handTo"
+                : "session.takeOff"
+            )}
+          >
+            {layer.roster.change === "added" ? (
+              <ins className={`text-[13px] ${INS_CLASS}`}>
+                <MarkWords mark="add" />
+                {layer.roster.agentName ?? resolveObjectNoun("agent")}
+              </ins>
+            ) : (
+              <del className={`text-[13px] ${DEL_CLASS}`}>
+                <MarkWords mark="remove" />
+                {layer.roster.agentName ?? resolveObjectNoun("agent")}
+              </del>
+            )}
+          </Line>
+        </div>
       )}
       {criteria.length > 0 && (
         <Group label={t("session.criteria")}>

@@ -289,13 +289,15 @@ export async function gateAgentHandOff(p: {
 }
 
 /**
- * An agent taking ANOTHER agent off a session (`removeAgentId`): the same
- * governed write as handing it on (`focus_session/assign_agent`, propose
- * unless a rule says auto), so neither half of the roster moves without the
- * person's say. The proposal carries `removeAgentId`; approving it detaches
- * that agent (`detachSessionAgent`). An agent removing ITSELF (a worker
- * refusing a session) and a person never reach this gate. No route question:
- * taking work away from an agent needs no fit.
+ * An agent taking ANOTHER agent off a session (`removeAgentId`): its own
+ * governed write, `focus_session/remove_agent` (propose unless a rule for THAT
+ * door says auto), so neither half of the roster moves without the person's
+ * say, and a rule granted for hand-offs never also lets an agent take any
+ * other agent off any of the person's sessions (security review of #1761).
+ * The proposal carries `removeAgentId`; approving it detaches that agent
+ * (`detachSessionAgent`). An agent removing ITSELF (a worker refusing a
+ * session) and a person never reach this gate. No route question: taking
+ * work away from an agent needs no fit.
  */
 export async function gateAgentRemoval(p: {
   userId: string;
@@ -317,7 +319,7 @@ export async function gateAgentRemoval(p: {
     agentUserId: p.agentUserId,
     workspaceId: p.workspaceId ?? undefined,
     subjectType: "focus_session",
-    action: "assign_agent",
+    action: "remove_agent",
     source: "intelligence",
     ...(p.reasoning ? { reasoning: p.reasoning } : {}),
     sessionId: p.sessionId,
@@ -345,6 +347,55 @@ export async function gateAgentRemoval(p: {
     };
   }
   return { status: "granted", agentId: p.agentId };
+}
+
+/**
+ * ONE agent off a session's roster (`removeAgentId`): the one path the MCP
+ * door (`updateFocusSession`) and Hub `PATCH /focus-sessions/:id` both call.
+ * A person, or an agent removing ITSELF (a worker refusing the session),
+ * detaches at once; an agent removing ANOTHER agent asks `gateAgentRemoval`
+ * and detaches only when granted. Answers the decision (absent when nothing
+ * was asked) and the roster as it now stands.
+ */
+export async function removeSessionAgent(p: {
+  userId: string;
+  agentUserId: string | null | undefined;
+  session: {
+    id: string;
+    workspaceId?: string | null;
+    goal?: string | null;
+    title?: string | null;
+    agentIds?: string[] | null;
+  };
+  agentId: string;
+  reasoning?: string;
+}): Promise<{ removal?: AgentHandOffDecision; agentIds: string[] }> {
+  const removing = p.agentId.trim();
+  const agentIds = Array.isArray(p.session.agentIds) ? p.session.agentIds : [];
+  let removal: AgentHandOffDecision | undefined;
+  if (p.agentUserId && removing !== p.agentUserId) {
+    removal = await gateAgentRemoval({
+      userId: p.userId,
+      agentUserId: p.agentUserId,
+      workspaceId: p.session.workspaceId,
+      sessionId: p.session.id,
+      goal: p.session.goal,
+      title: p.session.title,
+      agentId: removing,
+      ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+    });
+    if (removal.status !== "granted") return { removal, agentIds };
+  }
+  const { detachSessionAgent } = await import("./attach-session-agent.js");
+  const detached = await detachSessionAgent({
+    sessionId: p.session.id,
+    agentId: removing,
+    userId: p.userId,
+  });
+  return {
+    ...(removal ? { removal } : {}),
+    agentIds: detached.status === "detached" ? detached.agentIds : agentIds,
+  };
 }
 
 /**

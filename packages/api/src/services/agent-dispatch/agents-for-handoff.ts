@@ -69,7 +69,10 @@ import { machineName } from "../machine-roster.js";
 import { actorComputer } from "../actor-computer.js";
 import { loadAgentDispatchSummaries } from "./agent-binding.js";
 import { deriveAgentWake, resolveAgentTemplate } from "./agent-wake.js";
-import { loadInstalledAgentTemplates } from "../agent-templates/installed.js";
+import {
+  loadInstalledAgentTemplates,
+  type InstalledAgentTemplate,
+} from "../agent-templates/installed.js";
 import { listAgentDuties } from "../agent-duties.js";
 import { readAllowedWork } from "./work-fit.js";
 import type { AgentDuty } from "@synap-core/types/agents";
@@ -196,6 +199,8 @@ export async function readAgentsForHandoff(
     /** The agent that would do the handing (the MCP key's agent). */
     callerAgentUserId?: string | null;
     now?: Date;
+    /** The installed templates, when the caller already read them (one read per request). */
+    installedTemplates?: readonly InstalledAgentTemplate[];
   } = {}
 ): Promise<HandoffRoster> {
   const now = opts.now ?? new Date();
@@ -259,6 +264,11 @@ export async function readAgentsForHandoff(
     machineRows.map((m) => [m.id, wakesAgentsOf(m.agentMetadata)] as const)
   );
 
+  // The installed templates, read ONCE: the wake rule and the work fit below
+  // both read them.
+  const installedRead = opts.installedTemplates
+    ? Promise.resolve(opts.installedTemplates)
+    : loadInstalledAgentTemplates();
   const [
     presence,
     dispatch,
@@ -284,14 +294,21 @@ export async function readAgentsForHandoff(
           door: "chat",
         })
       : null,
-    loadInstalledAgentTemplates(),
+    installedRead,
     loadWakerSeenAt(machineIds),
     // The duty catalog names each agent's duty; a failed read never costs
     // the roster (the slug still shows).
     agentRows.some((r) => kindOf.get(r.id)?.role)
       ? listAgentDuties().catch((): AgentDuty[] => [])
       : Promise.resolve<AgentDuty[]>([]),
-    readAllowedWork(agentIds),
+    // What each may be handed, from the templates above and the computers
+    // already read (every agent's host is among `machineRows`): no second read.
+    installedRead.then((installed) =>
+      readAllowedWork(agentIds, {
+        installed,
+        hostMeta: new Map(machineRows.map((m) => [m.id, m.agentMetadata])),
+      })
+    ),
   ]);
   const dutyOf = (role: string | null | undefined) => {
     if (!role) return null;
