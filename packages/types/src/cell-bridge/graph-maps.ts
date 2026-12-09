@@ -1356,6 +1356,30 @@ export function mergeEngineMaps(
     perType.set(n.type, count + 1);
     kept.push(n);
   }
+  // A process one space says a person starts may be started by an
+  // automation of another space: once merged, an automation wins.
+  const startedByAutomation = new Set(
+    [...edges.values()]
+      .filter((e) => e.relation === "runs")
+      .map((e) => e.target)
+  );
+  for (const [i, n] of kept.entries())
+    if (n.type === "playbook" && startedByAutomation.has(n.id))
+      kept[i] = { ...n, startedBy: "automation" };
+  for (const [id, e] of edges)
+    if (
+      e.source === ENGINE_MAP_PERSON_EVENT &&
+      startedByAutomation.has(e.target)
+    )
+      edges.delete(id);
+  const personUsed = [...edges.values()].some(
+    (e) => e.source === ENGINE_MAP_PERSON_EVENT
+  );
+  const merged = personUsed
+    ? kept
+    : kept.filter((n) => n.id !== ENGINE_MAP_PERSON_EVENT);
+  kept.length = 0;
+  kept.push(...merged);
   const ids = new Set(kept.map((n) => n.id));
   const edgeRows = [...edges.values()].filter(
     (e) => ids.has(e.source) && ids.has(e.target)

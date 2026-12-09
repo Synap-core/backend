@@ -1124,6 +1124,64 @@ describe("a map across a project's spaces", () => {
     expect(merged.cut).toBe(false);
   });
 
+  it("engine: a process one space says a person starts is an automation's once another space shows it", () => {
+    const pb = {
+      ...NODE_REST,
+      id: "pb",
+      type: "playbook" as const,
+      name: "Qualify",
+      status: null,
+      subtype: null,
+      workspaceId: null,
+    };
+    const person = {
+      ...NODE_REST,
+      id: ENGINE_MAP_PERSON_EVENT,
+      type: "event" as const,
+      name: "",
+      status: null,
+      subtype: "manual",
+      workspaceId: null,
+    };
+    const a = {
+      ...NODE_REST,
+      id: "a",
+      type: "automation" as const,
+      name: "On lead",
+      status: null,
+      subtype: null,
+      workspaceId: "w2",
+    };
+    const merged = mergeEngineMaps([
+      {
+        nodes: [person, { ...pb, startedBy: "person" as const }],
+        edges: [
+          {
+            id: `starts:${ENGINE_MAP_PERSON_EVENT}:pb`,
+            source: ENGINE_MAP_PERSON_EVENT,
+            target: "pb",
+            relation: "starts",
+          },
+        ],
+        cut: false,
+      },
+      {
+        nodes: [a, { ...pb, startedBy: "automation" as const }],
+        edges: [
+          { id: "runs:a:pb", source: "a", target: "pb", relation: "runs" },
+        ],
+        cut: false,
+      },
+    ]);
+    expect(merged.nodes.find((n) => n.id === "pb")?.startedBy).toBe(
+      "automation"
+    );
+    expect(merged.nodes.some((n) => n.id === ENGINE_MAP_PERSON_EVENT)).toBe(
+      false
+    );
+    expect(merged.edges.map((e) => e.id)).toEqual(["runs:a:pb"]);
+  });
+
   it("engine: holds the one-space caps, cut, with no edge to a dropped part", () => {
     const many = (ws: string, n: number) =>
       Array.from({ length: n }, (_, i) => ({
