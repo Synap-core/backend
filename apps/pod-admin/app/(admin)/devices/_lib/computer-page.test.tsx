@@ -151,7 +151,7 @@ describe("/devices/[id] — the Wakes agents card", () => {
     expect(win.page).toContain(
       "The waker installs as a service on macOS and Linux only. On Windows, keep it running"
     );
-    expect(win.page).not.toContain("waker install");
+    expect(win.page).not.toContain("synap waker install");
   });
 
   it("a waker that ran but is not running now: says so and hands over status", () => {
