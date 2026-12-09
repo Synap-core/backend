@@ -2444,192 +2444,56 @@ export interface UnitStateView {
 	glyph: UnitGlyph;
 	rail: UnitRail;
 }
-declare const AGENT_HARNESSES: readonly [
-	{
-		readonly cliTarget: "claude-code";
-		readonly doors: readonly [
-			"account",
-			"pod"
-		];
-		readonly label: "Claude Code";
-		readonly launch: {
-			readonly modelFlag: "--model";
-			readonly program: "claude";
-		};
-		readonly reopen: {
-			readonly command: (id: string) => string;
-			readonly idPattern: RegExp;
-		};
-		readonly slug: "claude-code";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "claude-desktop";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Claude Desktop";
-		readonly slug: "claude-desktop";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "cursor";
-		readonly doors: readonly [
-			"account",
-			"pod"
-		];
-		readonly label: "Cursor";
-		readonly slug: "cursor";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "raycast";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Raycast";
-		readonly slug: "raycast";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "codex";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Codex";
-		readonly launch: {
-			readonly modelFlag: "--model";
-			readonly program: "codex";
-		};
-		readonly slug: "codex";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "openwebui";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Open WebUI";
-		readonly slug: "openwebui";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: null;
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Discord";
-		readonly slug: "discord";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: null;
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Proton";
-		readonly slug: "proton";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "generic";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Generic";
-		readonly slug: "generic";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "chatgpt";
-		readonly doors: readonly [
-			"account",
-			"pod"
-		];
-		readonly label: "ChatGPT";
-		readonly slug: "chatgpt";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "opencode";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "OpenCode";
-		readonly slug: "opencode";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "windsurf";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Windsurf";
-		readonly slug: "windsurf";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "goose";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Goose";
-		readonly slug: "goose";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "zed";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Zed";
-		readonly slug: "zed";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "vscode";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "VS Code";
-		readonly slug: "vscode";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "grok";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Grok";
-		readonly slug: "grok";
-		readonly surface: true;
-	}
-];
-/** Harnesses whose conversation id we can turn into a reopen door (the registry's `reopen`). */
-export type AgentConversationHarness = Extract<(typeof AGENT_HARNESSES)[number], {
-	reopen: unknown;
-}>["slug"];
+declare const agentWakeSchema: z.ZodObject<{
+	args: z.ZodArray<z.ZodString>;
+	env: z.ZodOptional<z.ZodObject<{
+		strip: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	}, z.core.$strict>>;
+	params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			model: "model";
+			path: "path";
+			text: "text";
+		}>;
+	}, z.core.$strict>>>;
+	program: z.ZodString;
+}, z.core.$strict>;
+export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
+declare const agentRunSchema: z.ZodObject<{
+	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	output: z.ZodEnum<{
+		"stream-json": "stream-json";
+		text: "text";
+	}>;
+	resumeArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	sessionArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	verdict: z.ZodEnum<{
+		"exit-code": "exit-code";
+		"worker-result-line": "worker-result-line";
+	}>;
+}, z.core.$strict>;
+export type AgentTemplateRun = z.infer<typeof agentRunSchema>;
 export interface AgentConversationRef {
-	harness: AgentConversationHarness;
+	/** The harness slug whose reopen template built the command. */
+	harness: string;
 	/** The harness's own conversation id (Claude Code: the session UUID). */
 	conversationId: string;
 	/** Where it ran, when its client said so. Display only. */
 	cwd: string | null;
 	/**
 	 * The shell command that reopens it, on the computer it ran on. Built only
-	 * from a validated id, so it is safe to show and copy as-is.
+	 * from a validated id and template data, each word quoted when it is not
+	 * plain, so it is safe to show and copy as-is.
 	 */
 	resumeCommand: string;
 }
-/** Harnesses a person can start with a command (the registry's `launch`). */
-export type AgentLaunchHarness = Extract<(typeof AGENT_HARNESSES)[number], {
-	launch: unknown;
-}>["slug"];
 export interface AgentLaunchRef {
-	harness: AgentLaunchHarness;
+	/** The harness slug whose launch template built the command. */
+	harness: string;
 	/**
 	 * The shell command that opens a new conversation, on the agent's computer.
-	 * Rendered by the pod from the registry's template and validated values
+	 * Rendered by the pod from the template's launch data and validated values
 	 * only, so it is safe to show and copy as-is.
 	 */
 	command: string;
@@ -2722,36 +2586,6 @@ export interface SessionPostRef {
 	/** For `slot`: the slot's declared label. */
 	label?: string;
 }
-declare const agentWakeSchema: z.ZodObject<{
-	args: z.ZodArray<z.ZodString>;
-	env: z.ZodOptional<z.ZodObject<{
-		strip: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	}, z.core.$strict>>;
-	params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{
-		required: z.ZodOptional<z.ZodBoolean>;
-		type: z.ZodEnum<{
-			model: "model";
-			path: "path";
-			text: "text";
-		}>;
-	}, z.core.$strict>>>;
-	program: z.ZodString;
-}, z.core.$strict>;
-export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
-declare const agentRunSchema: z.ZodObject<{
-	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	output: z.ZodEnum<{
-		"stream-json": "stream-json";
-		text: "text";
-	}>;
-	resumeArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	sessionArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	verdict: z.ZodEnum<{
-		"exit-code": "exit-code";
-		"worker-result-line": "worker-result-line";
-	}>;
-}, z.core.$strict>;
-export type AgentTemplateRun = z.infer<typeof agentRunSchema>;
 declare const AGENT_WAKE_STATES: readonly [
 	"awake",
 	"can_wake",
@@ -2794,13 +2628,13 @@ export interface AgentTemplateRef {
 	/**
 	 * How a computer starts it on handed work, as the INSTALLED template holds
 	 * it (`agent_templates.wake`): the pod is the one source a runner reads.
-	 * `null` = the installed template carries none, or the template is built in
-	 * (the pod holds no wake block for it).
+	 * Built in (`version: null`): the official template's, as the catalog
+	 * publishes it (the harness floor). `null` = the template carries none.
 	 */
 	wake: AgentTemplateWake | null;
 	/**
-	 * How a run of that wake is read (`agent_templates.run`), as installed;
-	 * `null` = the installed template declares none, or it is built in.
+	 * How a run of that wake is read (`agent_templates.run`), as installed, or
+	 * the official template's when built in; `null` = it declares none.
 	 */
 	run: AgentTemplateRun | null;
 }
@@ -29667,7 +29501,8 @@ export interface HandoffAgent {
 	nobodyRuns: boolean | null;
 	/**
 	 * The command that opens this agent on its `computer`, rendered by the pod
-	 * from its harness's launch template (`resolveAgentLaunch`); `null` when
+	 * from its harness's launch template, the installed template's over the
+	 * floor's (`resolveAgentLaunch`); `null` when
 	 * its harness has none. Never a command an agent wrote.
 	 */
 	open: AgentLaunchRef | null;

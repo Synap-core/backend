@@ -97,6 +97,7 @@ import {
   type RunnerState,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { loadInstalledAgentTemplates } from "../agent-templates/installed.js";
 import {
   parseModelProvider,
   resolveAgentConversation,
@@ -715,6 +716,10 @@ export async function loadSessionRunnersFor(
     .from(ranked)
     .where(lte(ranked.rank, limit))
     .orderBy(ranked.sessionId, desc(ranked.lastSeenAt));
+  // The reopen door is the installed template's, else the floor's: read only
+  // when there is a runner to draw one for (most sessions have none).
+  const templates =
+    rows.length > 0 ? await loadInstalledAgentTemplates(database) : [];
   const bySession = new Map<string, SessionRunner[]>();
   for (const r of rows) {
     const lastSeenAt = asDate(r.lastSeenAt);
@@ -750,10 +755,10 @@ export async function loadSessionRunnersFor(
       live,
       exitCode: r.exitCode ?? null,
       verdict: r.verdict ?? null,
-      conversation: resolveAgentConversation({
-        clientKey: r.clientKey,
-        conversationCwd: r.cwd,
-      }),
+      conversation: resolveAgentConversation(
+        { clientKey: r.clientKey, conversationCwd: r.cwd },
+        templates
+      ),
     });
     bySession.set(r.sessionId, list);
   }

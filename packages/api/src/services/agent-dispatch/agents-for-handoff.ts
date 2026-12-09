@@ -155,7 +155,8 @@ export interface HandoffAgent {
   nobodyRuns: boolean | null;
   /**
    * The command that opens this agent on its `computer`, rendered by the pod
-   * from its harness's launch template (`resolveAgentLaunch`); `null` when
+   * from its harness's launch template, the installed template's over the
+   * floor's (`resolveAgentLaunch`); `null` when
    * its harness has none. Never a command an agent wrote.
    */
   open: AgentLaunchRef | null;
@@ -421,7 +422,10 @@ export async function readAgentsForHandoff(
       lastSeenAt,
       servedAt,
       nobodyRuns,
-      open: resolveAgentLaunch({ agentType: kindOf.get(r.id)?.agentType }),
+      open: resolveAgentLaunch({
+        agentType: kindOf.get(r.id)?.agentType,
+        templates: installedTemplates,
+      }),
       template,
       wake,
       allowedWork: allowedWork.get(r.id) ?? [],

@@ -9,9 +9,11 @@
  *   - no client (a Control Plane that predates W5) → `claude-web`, unchanged;
  *   - claude.ai (`claude-ai`) → `claude-web`: it IS claude.ai's agent, so it
  *     keeps its history, rules and scorecard;
- *   - a registry client whose `doors` include `account` (`chatgpt`, `cursor`,
+ *   - a harness whose `doors` include `account` (`chatgpt`, `cursor`,
  *     `claude-code`; a longer CP slug such as `claude-code-cp` maps to its
- *     registry slug) → that agentType, "ChatGPT via Synap account";
+ *     slug) → that agentType, "ChatGPT via Synap account". Its doors and
+ *     label are its installed template's, else the harness floor's
+ *     (`resolveHarnessFacts`);
  *   - anything else, a pod-only client included → `generic`, the registry's
  *     named fallback, "Other AI clients via Synap account" (the key still
  *     carries the client's own name). The name is the client's own claim.
@@ -28,8 +30,8 @@
 
 import {
   AGENT_HARNESSES,
-  resolveHarness,
-  type HarnessDoor,
+  resolveHarnessFacts,
+  type HarnessTemplate,
 } from "@synap-core/types/agents";
 
 /** The agentType every Synap account key had before W5, and claude.ai's since. */
@@ -71,28 +73,46 @@ const LEGACY_MINT: SynapAccountMint = {
   agentDescription: "Claude (claude.ai web) — external MCP agent",
 };
 
-/** The registry slugs a client can reach through the Synap account. */
-const ACCOUNT_DOOR_SLUGS: readonly string[] = AGENT_HARNESSES.filter((h) =>
-  (h.doors as readonly HarnessDoor[]).includes("account")
-).map((h) => h.slug);
+/**
+ * The harness slugs a client can reach through the Synap account: of the
+ * floor's and the installed templates' harnesses, those whose doors (the
+ * template's, else the floor's) include `account`.
+ */
+function accountDoorSlugs(templates: readonly HarnessTemplate[]): string[] {
+  const slugs = new Set([
+    ...AGENT_HARNESSES.map((h) => h.slug),
+    ...templates.map((t) => t.harness),
+  ]);
+  return [...slugs].filter((slug) =>
+    resolveHarnessFacts(slug, templates)?.doors.includes("account")
+  );
+}
 
 /**
- * The registry slug a CP harness names, among the clients whose `doors`
+ * The harness slug a CP harness names, among the clients whose `doors`
  * include `account`: itself, else the longest such slug it starts with
  * (`claude-code-cp` → `claude-code`), else null. A pod-only client (`grok`,
  * `raycast`…) is never minted from the connector: it gets `generic`.
  */
-export function registrySlugForHarness(harness: string): string | null {
-  if (ACCOUNT_DOOR_SLUGS.includes(harness)) return harness;
-  const prefixed = ACCOUNT_DOOR_SLUGS.filter((slug) =>
-    harness.startsWith(`${slug}-`)
-  ).sort((a, b) => b.length - a.length);
+export function registrySlugForHarness(
+  harness: string,
+  templates: readonly HarnessTemplate[] = []
+): string | null {
+  const account = accountDoorSlugs(templates);
+  if (account.includes(harness)) return harness;
+  const prefixed = account
+    .filter((slug) => harness.startsWith(`${slug}-`))
+    .sort((a, b) => b.length - a.length);
   return prefixed[0] ?? null;
 }
 
-/** The agent and key `/mcp/redeem` mints for the client the Control Plane named. */
+/**
+ * The agent and key `/mcp/redeem` mints for the client the Control Plane
+ * named; `templates` = the pod's installed agent templates.
+ */
 export function resolveSynapAccountMint(
-  client: SynapAccountClient | null | undefined
+  client: SynapAccountClient | null | undefined,
+  templates: readonly HarnessTemplate[] = []
 ): SynapAccountMint {
   // No client named at all: a Control Plane before W5, whose only client was
   // claude.ai. A client named in any other way is never silently claude-web.
@@ -108,9 +128,9 @@ export function resolveSynapAccountMint(
       ? client.name.trim().slice(0, 80)
       : null;
   const slug = HARNESS_RE.test(harness)
-    ? registrySlugForHarness(harness)
+    ? registrySlugForHarness(harness, templates)
     : null;
-  const known = slug ? resolveHarness(slug) : null;
+  const known = slug ? resolveHarnessFacts(slug, templates) : null;
   if (known) {
     return {
       agentType: known.slug,

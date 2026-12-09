@@ -543,3 +543,6 @@ export async function templateRunHash(spec: {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
+
+// The official templates as the catalog publishes them: the harness floor's source.
+export * from "./official-agents.js";
