@@ -190,6 +190,14 @@ describe("the host half: a frame starts at the height the same card last took", 
     rememberFitHeight(null, 90);
     expect(fitHeightStart(null)).toBe(FIT_FRAME_INITIAL_HEIGHT);
   });
+
+  it("starts a page at the page's initial height, a remembered one at its last", () => {
+    expect(fitHeightStart("page:acme", FIT_PAGE.initial)).toBe(
+      FIT_PAGE.initial
+    );
+    rememberFitHeight("page:acme", 900);
+    expect(fitHeightStart("page:acme", FIT_PAGE.initial)).toBe(900);
+  });
 });
 
 describe("the host half: a height only from its own frame, capped", () => {

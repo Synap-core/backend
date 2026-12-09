@@ -126,9 +126,15 @@ export function withFitHeight(html: string): string {
  */
 const lastFitHeight = new Map<string, number>();
 
-/** The height a fitting frame drawing `key` starts at: its last, or the initial. */
-export function fitHeightStart(key: string | null): number {
-  return (key ? lastFitHeight.get(key) : undefined) ?? FIT_FRAME_INITIAL_HEIGHT;
+/**
+ * The height a fitting frame drawing `key` starts at: its last, or `initial`
+ * (a card's by default; a page's, `FIT_PAGE`, when the frame fits a page).
+ */
+export function fitHeightStart(
+  key: string | null,
+  initial: number = FIT_FRAME_INITIAL_HEIGHT
+): number {
+  return (key ? lastFitHeight.get(key) : undefined) ?? initial;
 }
 
 /** Keep the height a fitting frame drawing `key` took, for the next one. */
