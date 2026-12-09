@@ -35,6 +35,10 @@
  *                         blocking no open PR. A pending message to send
  *                         outside the pod is a commitment: it never lands
  *                         here unless its person set it aside (fee32117).
+ *                         Also every ask on ENDED work that is not Stopped,
+ *                         commitments included (decision a93a7086): still
+ *                         owed, never the headline, unless it blocks an
+ *                         open PR (live work: it stays in the headline).
  *   `changes_to_review` — a pending proposal nothing waits on: bookkeeping,
  *                         batch-approved, its own count (E6).
  *
@@ -419,6 +423,13 @@ export function classifyOwedAsk(
   const blocksPr = session.blocksOpenPr === true;
   if (live === "stopped") {
     if (endsWithSession(slot) && !blocksPr) return "stopped";
+    // An ask on ENDED work is never the headline (decision a93a7086,
+    // founder 8 Dec 2026, replacing M4's "stays in the headline"): still
+    // owed, never retired here, drawn in Review later. A commitment too: a
+    // 41-day-old secret `provide` on a closed session sat in the headline.
+    // Unless it blocks an OPEN PR (lead, 8 Dec 2026): an open PR is live
+    // work, so the ask goes on to the age clause, where it never ages.
+    if (sessionEnded(session.status) && !blocksPr) return "review_later";
   } else if (live === "working") {
     return "working";
   }

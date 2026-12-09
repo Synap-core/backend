@@ -2,12 +2,12 @@
 
 /**
  * The reads behind a scope's sidebar, run together, folded into `spaceNav`
- * (plan c3968cb8 S2). Every read is one the console already uses on its
- * own pages: the space (`workspaces.adminGet`), the kinds it holds
- * (`entities.adminListProfiles`), the processes usable in it
- * (`playbooks.listAllPage`), its views (`views.adminList`, lean), its chats
- * (`chat.listChannels`, group rooms); for a project `projects.get`
- * (with the spaces it uses), its goals (`tracks.list`) and its chats.
+ * (plan c3968cb8 S2; decision 573c6a88). Every read is one the console
+ * already uses on its own pages: the space (`workspaces.adminGet`, its
+ * name) and its chats (`chat.listChannels`, group rooms); for a project
+ * `projects.get` (with the spaces it uses) and its goals (`tracks.list`).
+ * The kinds, processes and views left the sidebar for Data, Engine and
+ * Display, and so did their reads.
  *
  * States: `loading` until every read has answered; `failed` (Retry)
  * or `notFound` (no Retry: the link is stale) when it did not; else
@@ -48,16 +48,8 @@ export function useScopeNav(scope: SpaceNavScope): ScopeNavState {
   const project = { enabled: !isSpace, ...STALE };
 
   const ws = trpc.workspaces.adminGet.useQuery({ id: scope.id }, space);
-  const held = trpc.entities.adminListProfiles.useQuery(
-    { workspaceId: scope.id },
-    space
-  );
-  const playbooks = trpc.playbooks.listAllPage.useQuery(
-    { workspaceId: scope.id, limit: 100 },
-    space
-  );
-  const views = trpc.views.adminList.useQuery(
-    { workspaceId: scope.id, limit: 50 },
+  const chats = trpc.chat.listChannels.useQuery(
+    { workspaceId: scope.id, channelType: "group", limit: 50 },
     space
   );
   const proj = trpc.projects.get.useQuery({ id: scope.id }, project);
@@ -65,18 +57,12 @@ export function useScopeNav(scope: SpaceNavScope): ScopeNavState {
     { projectId: scope.id, limit: 50 },
     project
   );
-  const chats = trpc.chat.listChannels.useQuery(
-    isSpace
-      ? { workspaceId: scope.id, channelType: "group", limit: 50 }
-      : { projectId: scope.id, channelType: "group", limit: 50 },
-    STALE
-  );
 
   const all: {
     isLoading: boolean;
     isError: boolean;
     refetch: () => unknown;
-  }[] = isSpace ? [ws, held, playbooks, views, chats] : [proj, goals, chats];
+  }[] = isSpace ? [ws, chats] : [proj, goals];
   const retry = () => {
     for (const q of all) if (q.isError) void q.refetch();
   };
@@ -91,20 +77,11 @@ export function useScopeNav(scope: SpaceNavScope): ScopeNavState {
   }
 
   if (isSpace) {
-    // `settings` is the stored jsonb, read field by field in `scope-shape`.
     const data = ws.data!; // head === ws, answered above
-    const workspace = { name: data.name, settings: data.settings };
-    const shape = workspaceShape(scope, {
-      workspace: { data: workspace, failed: false },
-      held: read(held),
-      playbooks: read(playbooks),
-      views: read(views),
-      chats: read(chats),
-    });
     return {
       status: "ready",
-      name: workspace.name,
-      nav: spaceNav(shape, locale),
+      name: data.name,
+      nav: spaceNav(workspaceShape(scope, { chats: read(chats) }), locale),
       retry,
     };
   }
@@ -112,7 +89,6 @@ export function useScopeNav(scope: SpaceNavScope): ScopeNavState {
   const shape = projectShape(scope, {
     project: { data: p, failed: false },
     goals: read(goals),
-    chats: read(chats),
   });
   return {
     status: "ready",

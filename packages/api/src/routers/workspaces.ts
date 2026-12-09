@@ -720,8 +720,8 @@ const coreProcedures = {
         };
       }
 
-      // The workspace's home binding (canonical, the one resolution reads it)
-      // and its `primarySurface` mirror (`workspace-start-page.ts`).
+      // The workspace's Home (the surface in its `detail` slot, the one Home
+      // store) and its `primarySurface` mirror (`workspace-start-page.ts`).
       await applyWorkspaceStartPage({
         workspaceId: input.workspaceId,
         primarySurface: input.primarySurface,
@@ -1704,7 +1704,10 @@ export const workspaceCatalogRouter = router({
    * catalog slug, not a hand-built definition. Resolves the FRESHEST package
    * cache-first and applies it through the ONE template apply
    * (`installTemplateFromCatalog`): same lookup, plan, layers and stamp as
-   * every other door; the tier gate runs first.
+   * every other door; the tier gate runs first. A pod admin's door: a
+   * template reaches the whole pod, so anyone else is refused here and asks
+   * through `ensureTemplate` (`install: true`) or the Marketplace, which file
+   * the request a pod admin approves (`applyTemplateForTrpc`).
    */
   installFromCatalog: credentialProcedure
     .input(
@@ -1725,10 +1728,12 @@ export const workspaceCatalogRouter = router({
    * (a domain twin, one space per domain) / `not_in_catalog` (only after a
    * complete catalog sync) / `unknown`. See `services/ensure-template.ts`.
    *
-   * The install is governed by the ONE gate: an agent or app key gets a
-   * reviewable proposal (approved through the `workspace/create` executor,
-   * which replays the catalog definition), a person installs directly through
-   * `installFromCatalog`. The definition is ALWAYS the catalog's.
+   * The install is governed by the ONE gate: an agent or app key, and a
+   * person who is not a pod admin (a template reaches the whole pod, finding
+   * e5d12f7d), get a reviewable proposal (approved through the
+   * `workspace/create` executor, which replays the catalog definition); a pod
+   * admin installs directly through `installFromCatalog`. The definition is
+   * ALWAYS the catalog's.
    *
    * The answer is floored: a space the person or the key's grant can't see is
    * never named, and a holder hidden that way is never installed over.

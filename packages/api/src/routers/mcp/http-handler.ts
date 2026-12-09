@@ -74,6 +74,7 @@ import {
   runWithCallingKey,
   runWithGrant,
   runWithClientKey,
+  runWithRunReport,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -721,14 +722,23 @@ mcpHttpApp.post("/", async (c) => {
                 c.req.header(MODEL_HEADER) ?? metaString(MODEL_META_KEY),
                 c.req.header(MODEL_PROVIDER_HEADER) ??
                   metaString(MODEL_PROVIDER_META_KEY),
-                () => {
-                  // 0384: what the runner says it is doing, recorded off the request path.
-                  void reportRunnerState();
-                  // W1: the key's grant bounds every write gate and scoped read below.
-                  return runWithGrant(grant, () =>
-                    transport.handleRequest(c.req.raw, { parsedBody })
-                  );
-                }
+                () =>
+                  // 0497: what a worker's run says about itself (its session,
+                  // its live runs, its end), parsed once.
+                  runWithRunReport(
+                    (name) => c.req.header(name),
+                    () => {
+                      // 0384: what the runner says it is doing, recorded off the request path.
+                      void reportRunnerState({
+                        personId: effectiveUserId,
+                        agentUserId: agentUserId ?? null,
+                      });
+                      // W1: the key's grant bounds every write gate and scoped read below.
+                      return runWithGrant(grant, () =>
+                        transport.handleRequest(c.req.raw, { parsedBody })
+                      );
+                    }
+                  )
               ),
             c.req.header(CONVERSATION_CWD_HEADER) ??
               metaString(CONVERSATION_CWD_META_KEY),

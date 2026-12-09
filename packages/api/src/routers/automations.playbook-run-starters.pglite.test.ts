@@ -13,6 +13,15 @@
  *   - an update that leaves the flow out touches nothing;
  *   - delete removes the automation's starter rows (no FK on the soft link),
  *     never another role's.
+ *   - a by-name node is stamped with its id at save, then filed like an id;
+ *   - every flow save heals by the TABLE: a stray starter row (a lost race,
+ *     an overwrite that skipped the door) the new flow does not name goes;
+ *   - a retry on a stable id whose name another automation holds (the insert
+ *     door answers with that survivor) files nothing on the survivor.
+ *
+ * NOT COVERED: two concurrent saves (the update runs its flow write and the
+ * sync in one transaction, so the automation row's lock orders them; no test
+ * here races two connections).
  *
  * Real: the automations router doors (`create`, `update`, `delete`), the flow
  * validator's playbook lookup through the access registry, `insertAutomation`,
@@ -53,7 +62,11 @@ vi.mock("../middleware/audit-log.js", async () => {
 
 import type { Context } from "../types/context.js";
 import { allSchemaTables, pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
-import { automationsRouter } from "./automations.js";
+import {
+  automationsRouter,
+  materializeAutomationForPrincipal,
+} from "./automations.js";
+import * as database from "@synap/database";
 
 const PERSON = randomUUID();
 
@@ -107,6 +120,10 @@ beforeEach(async () => {
   // The DDL helper emits no index; the door's ON CONFLICT needs this one.
   await h.client!.exec(
     `create unique index "idx_playbook_automations_unique" on "playbook_automations" ("playbook_id", "automation_id");`
+  );
+  // 0230's name index: a taken name makes the insert return the survivor.
+  await h.client!.exec(
+    `create unique index "automations_workspace_name_active_uq" on "automations" (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(name)) where status <> 'archived';`
   );
   await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
     PERSON,
@@ -176,5 +193,65 @@ describe("the automation write door keeps its starter rows", () => {
     await caller().delete({ id });
 
     expect(await joinRows(id)).toEqual({ [P3]: "activator" });
+  });
+  it("a by-name node is stamped with its id at save and gets its row", async () => {
+    const out = await caller().create({
+      name: "By name",
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: {
+        nodes: [
+          { id: "n", type: "playbook_run", data: { playbookName: "Relancer" } },
+        ],
+        edges: [],
+      },
+    });
+    expect(await joinRows((out as { id: string }).id)).toEqual({
+      [P2]: "starter",
+    });
+  });
+
+  it("every save heals by the table: a stray starter row the flow does not name goes", async () => {
+    const id = await create(runs(P1));
+    // A row left by a write that skipped this door (a lost race, an
+    // overwrite): the flow never named P4.
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'starter')`,
+      [P4, id]
+    );
+    await caller().update({ id, flowDefinition: runs(P1, P3) });
+    expect(await joinRows(id)).toEqual({ [P1]: "starter", [P3]: "starter" });
+
+    // A flow that starts no playbook any more takes every starter row away.
+    await caller().update({ id, flowDefinition: runs() });
+    expect(await joinRows(id)).toEqual({});
+  });
+
+  it("a retry on a stable id whose name is taken writes no row on the OTHER automation", async () => {
+    const other = await create(runs());
+    const { rows } = await q<{ name: string }>(
+      `select name from automations where id = $1`,
+      [other]
+    );
+    const mine = randomUUID();
+    const got = await materializeAutomationForPrincipal({
+      database: (await database.getDb()) as never,
+      createdBy: PERSON,
+      personApproved: true,
+      approvedBy: PERSON,
+      stableId: mine,
+      definition: {
+        name: rows[0]!.name,
+        triggerType: "manual",
+        triggerConfig: {},
+        flowDefinition: runs(P1),
+        source: "user",
+      },
+    });
+    // The insert door answers with the survivor of the taken name...
+    expect(got).toBe(other);
+    // ...and this flow's playbook is not filed on it, nor on the id never written.
+    expect(await joinRows(other)).toEqual({});
+    expect(await joinRows(mine)).toEqual({});
   });
 });

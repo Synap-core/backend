@@ -334,15 +334,33 @@ export async function updateExpectedOutputsLocked(
    * whose derived status moved: asked, handed back, answered, done, retired).
    * Absent: the system's.
    */
-  mover: { actor?: WorkUnitActor; reason?: string | null } = {}
+  mover: {
+    actor?: WorkUnitActor;
+    reason?: string | null;
+    /** Read under the same lock as the slots: false aborts the write. */
+    guard?: (row: {
+      status: (typeof focusSessions.$inferSelect)["status"];
+    }) => boolean;
+    /** The session's metadata to write with the slots, from the locked row's;
+     *  `undefined` leaves it as it is. */
+    metadata?: (
+      current: unknown,
+      slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
+    ) => Record<string, unknown> | undefined;
+  } = {}
 ): Promise<boolean> {
   return await db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ expectedOutputs: focusSessions.expectedOutputs })
+      .select({
+        expectedOutputs: focusSessions.expectedOutputs,
+        status: focusSessions.status,
+        metadata: focusSessions.metadata,
+      })
       .from(focusSessions)
       .where(eq(focusSessions.id, sessionId))
       .for("update");
     if (!locked) return false;
+    if (mover.guard && !mover.guard({ status: locked.status })) return false;
     const current: ExpectedOutput[] = Array.isArray(locked.expectedOutputs)
       ? (locked.expectedOutputs as ExpectedOutput[])
       : [];
@@ -355,9 +373,17 @@ export async function updateExpectedOutputsLocked(
     // (`slot-keys.ts`), so each door that writes through this lock (a criterion
     // escalation, a block, a delegation, a return) keeps slot identity.
     const next = carrySlotKeys(current, mutated);
+    const metadata = mover.metadata?.(locked.metadata, {
+      before: current,
+      after: next,
+    });
     await tx
       .update(focusSessions)
-      .set({ expectedOutputs: next, updatedAt: new Date() })
+      .set({
+        expectedOutputs: next,
+        ...(metadata ? { metadata } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(focusSessions.id, sessionId));
     // Each slot whose derived status moved owes its transition, in this
     // same transaction (`oweSlotTransitions`).

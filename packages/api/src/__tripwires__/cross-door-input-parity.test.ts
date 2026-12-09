@@ -786,6 +786,7 @@ const ASK_PERSON_WITHHELD = [
   "completeOutput",
   "retireOutput",
   "addAgentId",
+  "removeAgentId",
   "subjectEntityId",
   "targets",
   "projectId",

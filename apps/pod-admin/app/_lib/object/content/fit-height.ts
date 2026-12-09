@@ -1,5 +1,7 @@
 import { parseCellFrameMessage } from "@synap-core/types/cell-bridge";
 
+import { insertAfterDoctype } from "./widget-compat";
+
 /**
  * A frame that FITS: it takes its page's own height, capped. A record's card
  * (the `entity-card` slot, `CellByKey`) is a small thing: drawn in the page
@@ -45,36 +47,93 @@ export const FIT_CARD: FitSize = {
 export const FIT_PAGE: FitSize = { initial: 420, max: 6000 };
 
 /**
- * The in-frame half: measures the page (its root's box, or what its body
- * overflows to) on every change of size and posts it when it moved.
+ * The in-frame half: measures the page's CONTENT and posts it when it moved,
+ * on every change of size or content.
+ *
+ * Content, not the viewport: a page styled `html,body{height:100%}` or with
+ * a `100vh` wrapper has a root and body exactly as tall as the frame, so their
+ * boxes would report the frame's own height back (a card stuck at whatever the
+ * frame started at). It measures where the body's content ends: the bottom of
+ * each child box and text run, and, for a child exactly as tall as the
+ * viewport (sized by it), where ITS content ends (a few levels down), plus the
+ * body's own padding and margin.
  */
 export const FIT_HEIGHT_SCRIPT = `(function(){
   "use strict";
-  var doc = document, last = 0;
+  var doc = document, last = 0, DEPTH = 3;
+  function px(v) { var n = parseFloat(v); return isFinite(n) ? n : 0; }
+  function contentBottom(el, depth) {
+    var vh = window.innerHeight || 0, bottom = 0, nodes = el.childNodes;
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i], b = 0;
+      if (node.nodeType === 3) {
+        if (!/\\S/.test(node.nodeValue || "")) continue;
+        var range = doc.createRange();
+        range.selectNode(node);
+        b = range.getBoundingClientRect().bottom;
+      } else if (node.nodeType === 1) {
+        if (node.tagName === "SCRIPT" || node.tagName === "STYLE") continue;
+        var r = node.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        var cs = window.getComputedStyle(node);
+        b = depth < DEPTH && vh > 0 && Math.abs(r.height - vh) <= 1 && node.childNodes.length > 0
+          ? contentBottom(node, depth + 1) + px(cs.paddingBottom) + px(cs.borderBottomWidth)
+          : r.bottom + px(cs.marginBottom);
+      }
+      if (b > bottom) bottom = b;
+    }
+    return bottom;
+  }
   function measure() {
-    var root = doc.documentElement, body = doc.body;
-    var h = Math.max(root ? root.getBoundingClientRect().height : 0, body ? body.scrollHeight : 0);
-    h = Math.ceil(h);
+    var body = doc.body;
+    if (!body) return;
+    var style = window.getComputedStyle(body);
+    var h = Math.ceil(contentBottom(body, 0) + (window.scrollY || 0) + px(style.paddingBottom) + px(style.marginBottom));
     if (h > 0 && Math.abs(h - last) > 1) {
       last = h;
       window.parent.postMessage({ type: "synap:resize", height: h }, "*");
     }
   }
-  if (typeof ResizeObserver === "function") {
-    var seen = new ResizeObserver(measure);
-    seen.observe(doc.documentElement);
-    doc.addEventListener("DOMContentLoaded", function () { if (doc.body) seen.observe(doc.body); measure(); });
+  function watch() {
+    if (!doc.body) return;
+    if (typeof ResizeObserver === "function") {
+      var sized = new ResizeObserver(measure);
+      sized.observe(doc.body);
+      for (var i = 0; i < doc.body.children.length; i++) sized.observe(doc.body.children[i]);
+    }
+    if (typeof MutationObserver === "function") {
+      new MutationObserver(measure).observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    }
+    measure();
   }
+  if (doc.body) watch(); else doc.addEventListener("DOMContentLoaded", watch);
+  // An image or font inside loads later: a load anywhere in the page, captured.
+  doc.addEventListener("load", measure, true);
   window.addEventListener("load", measure);
+  window.addEventListener("resize", measure);
 })();`;
 
 /** The page with the measuring script in front of it (after a leading doctype). */
 export function withFitHeight(html: string): string {
-  const block = `<script>${FIT_HEIGHT_SCRIPT}</script>`;
-  const doctype = /^(\uFEFF?\s*<!doctype[^>]*>)/i.exec(html);
-  if (!doctype) return block + html;
-  const lead = doctype[1]!;
-  return lead + block + html.slice(lead.length);
+  return insertAfterDoctype(html, `<script>${FIT_HEIGHT_SCRIPT}</script>`);
+}
+
+/**
+ * The last height each fitting frame took, by what it draws (`cell:<key>`):
+ * the next frame drawing the same card starts at it, so a list of records
+ * does not jump from the initial height to the card's own as each one loads.
+ * Per tab, forgotten on reload.
+ */
+const lastFitHeight = new Map<string, number>();
+
+/** The height a fitting frame drawing `key` starts at: its last, or the initial. */
+export function fitHeightStart(key: string | null): number {
+  return (key ? lastFitHeight.get(key) : undefined) ?? FIT_FRAME_INITIAL_HEIGHT;
+}
+
+/** Keep the height a fitting frame drawing `key` took, for the next one. */
+export function rememberFitHeight(key: string | null, height: number): void {
+  if (key) lastFitHeight.set(key, height);
 }
 
 /**

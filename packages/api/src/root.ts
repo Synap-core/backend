@@ -75,6 +75,7 @@ import { notifCenterRouter } from "./routers/notif-center.js";
 import { connectionPrefsRouter } from "./routers/connection-prefs.js";
 import { proactiveRouter } from "./routers/proactive.js";
 import { podHealthRouter } from "./routers/pod-health.js";
+import { backupsRouter } from "./routers/backups.js";
 import { syncManagementRouter } from "./routers/sync-management.js";
 import { trustedIssuersRouter } from "./routers/trusted-issuers.js";
 import { applicationConnectionsRouter } from "./routers/application-connections.js";
@@ -229,6 +230,7 @@ export const coreRouter = router({
   proactive: proactiveRouter,
   // Pod admin › Pod health: resource readings, alert thresholds, host actions.
   podHealth: podHealthRouter,
+  backups: backupsRouter,
   sync: syncManagementRouter,
   trustedIssuers: trustedIssuersRouter,
   applicationConnections: applicationConnectionsRouter,

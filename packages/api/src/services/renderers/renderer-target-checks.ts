@@ -40,7 +40,6 @@ import {
 } from "../profiles/renderer-slots.js";
 import {
   RENDERER_TARGETS,
-  bindingLensFor,
   bindingProjectFor,
   bindingSubjectKindFor,
   perObjectTargetOfSubjectKind,
@@ -264,8 +263,8 @@ export async function assertRendererBindingTarget(input: {
     userId
   );
   if (visible.subjectKind !== profileSlug) {
-    // A home's row is stored under the kind its id opens as: a project's
-    // Home is never a `workspace` row, or the reverse.
+    // A Home is named by the kind its id opens as: a project's Home is
+    // never a `workspace` one, or the reverse.
     throw new TRPCError({
       code: "NOT_FOUND",
       message: `No ${profileSlug} '${subjectId}' that you can see.`,
@@ -291,7 +290,8 @@ export async function bindingSubjectKindOf(
 
 /** What is bound on a target's slot now, or null when nothing is. */
 export interface BoundRenderer {
-  ref: RendererRef;
+  /** A stored ref; a Home may also be a document (`scope_home`). */
+  ref: RendererRef | { kind: "document"; documentId: string };
   /** Which layer answered (the store's own source vocabulary). */
   source: string;
 }
@@ -312,7 +312,8 @@ export interface RendererReadQuery {
 /**
  * The ONE reader per store — the same resolution the desktop's read doors run
  * (`profiles.getEffectiveRenderers` for `renderer_bindings`,
- * `capabilities.getEffectiveRenderer` for `capability_pages`). Keyed by
+ * `capabilities.getEffectiveRenderer` for `capability_pages`, the scope's
+ * attached look for `scope_home`, as that door answers it). Keyed by
  * {@link RendererStore} so a new store cannot exist without a reader:
  * `renderer-targets-have-a-resolver.tripwire.test.ts` writes through each
  * target's door and reads back through this.
@@ -332,14 +333,14 @@ export const RENDERER_STORE_READERS: Record<
     try {
       subjectKind = await bindingSubjectKindOf(target, userId);
     } catch (err) {
-      // A home the caller cannot see has nothing bound that they may read.
+      // An object the caller cannot see has nothing bound that they may read.
       if (err instanceof TRPCError && err.code === "NOT_FOUND") return null;
       throw err;
     }
     const subjectId = target.kind === "profile" ? null : target.id;
-    // A project's Home resolves in that project (`bindingProjectFor`); any
-    // project only when the caller can read it. Loaded only when there is a
-    // project to check: the access floor's import graph stays off this path.
+    // The project context, only when the caller can read the project.
+    // Loaded only when there is a project to check: the access floor's
+    // import graph stays off this path.
     const projectCandidate = bindingProjectFor(
       subjectKind,
       subjectId,
@@ -359,8 +360,7 @@ export const RENDERER_STORE_READERS: Record<
       db
     ).getEffectiveRendererWithSource(
       subjectKind,
-      // A space's Home resolves in that space (`bindingLensFor`).
-      bindingLensFor(subjectKind, subjectId, workspaceId),
+      workspaceId,
       SLOT_TO_CONTENT_KIND[slot],
       { userId, subjectId, projectId: readableProject }
     );
@@ -368,6 +368,53 @@ export const RENDERER_STORE_READERS: Record<
     return hit.source === "default"
       ? null
       : { ref: hit.ref, source: hit.source };
+  },
+  // A Home: the surface attached in the scope's `detail` slot (lane H3,
+  // `services/surfaces/scope-home.ts`), read on the reader's floor
+  // (`readAnchorLooks`). Loaded lazily, as the doors load the surfaces
+  // service only when an object is named.
+  scope_home: async ({ target, slot, userId }) => {
+    if (target.kind === "profile" || slot !== "detail") return null;
+    let of: string;
+    try {
+      of = await bindingSubjectKindOf(target, userId);
+    } catch (err) {
+      // A scope the caller cannot see has no Home they may read.
+      if (err instanceof TRPCError && err.code === "NOT_FOUND") return null;
+      throw err;
+    }
+    if (of !== "workspace" && of !== "project") return null;
+    const [{ readAnchorLooks }, { AccessContext }] = await Promise.all([
+      import("../surfaces/attach.js"),
+      import("../../access/context.js"),
+    ]);
+    const look = (
+      await readAnchorLooks(AccessContext.operator({ userId }), {
+        kind: of,
+        id: target.id,
+      })
+    )?.["entity-detail"];
+    if (!look) return null;
+    if (look.body === "cell") {
+      return look.cellKey
+        ? {
+            ref: {
+              kind: "cell",
+              cellKey: look.cellKey,
+              props: look.props ?? {},
+            },
+            source: "attached",
+          }
+        : null;
+    }
+    if (!look.surface) return null;
+    return {
+      ref:
+        look.surface.type === "view"
+          ? { kind: "view", viewId: look.surface.id }
+          : { kind: "document", documentId: look.surface.id },
+      source: "attached",
+    };
   },
   capability_pages: async ({ target, slot, workspaceId }) => {
     if (target.kind === "profile") return null;

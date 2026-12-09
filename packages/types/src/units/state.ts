@@ -560,6 +560,8 @@ const WAIT_KIND_STATE_INPUT = {
   send: { owedFromYou: 1 },
   access: { owedFromYou: 1 },
   decide: { owedFromYou: 1 },
+  // Nobody runs the agent the work was handed to: the person starts it.
+  agent_not_running: { owedFromYou: 1 },
   approval: { pendingDecisions: 1 },
   try_it: { pendingDecisions: 1 },
   their_reply: { waitKind: "their_reply" },

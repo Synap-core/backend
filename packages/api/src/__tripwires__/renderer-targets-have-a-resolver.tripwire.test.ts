@@ -127,24 +127,38 @@ const WRITE: Record<
   renderer_bindings: async (target, slot, cellKey) => {
     // A per-object target must be an object the writer can open (the write
     // door checks it, `assertRendererBindingTarget`): the writer's own
-    // pod-wide playbook, automation or run, personal view, or own space.
+    // pod-wide playbook, automation or run, or personal view.
     if (target.kind !== "profile") {
       await OBJECT[target.kind as PerObjectBindingTargetKind](target.id);
     }
     await setProfileRenderer({
       userId: USER,
-      // A Home has no personal rung (founder, 8 Dec 2026): it is written for
-      // the space itself, whose owner the writer is (`OBJECT.home`).
-      workspaceId: target.kind === "home" ? target.id : null,
+      workspaceId: null,
       // What the door passes (`synap_promote_cell_to_renderer`): the row's
-      // subject kind, a home's being the kind its id opens as.
+      // subject kind.
       profileSlug: await bindingSubjectKindOf(target, USER),
       subjectId: target.kind === "profile" ? null : target.id,
       slot,
       ref: { kind: "cell", cellKey, props: {} },
-      // A personal binding: no role floor to stand up, same store and reader
-      // (a Home: the space's own scope, above).
-      scope: target.kind === "home" ? "workspace" : "user",
+      // A personal binding: no role floor to stand up, same store and reader.
+      scope: "user",
+    });
+  },
+  // A Home (lane H3): the write door's home alias puts the cell in the
+  // scope's `detail` slot. It has no personal rung (founder, 8 Dec 2026): it
+  // is written for the space itself, whose owner the writer is (`OBJECT.home`).
+  scope_home: async (target, slot, cellKey) => {
+    const id = (target as { id: string }).id;
+    await OBJECT.home(id);
+    await setProfileRenderer({
+      userId: USER,
+      workspaceId: id,
+      // The kind its id opens as: a space here.
+      profileSlug: await bindingSubjectKindOf(target, USER),
+      subjectId: id,
+      slot,
+      ref: { kind: "cell", cellKey, props: {} },
+      scope: "workspace",
     });
   },
   capability_pages: async (target, slot, cellKey) => {
@@ -202,7 +216,7 @@ beforeAll(async () => {
 });
 
 describe("renderer targets have a resolver", () => {
-  it("the derivation is not vacuous: seven targets, both stores", () => {
+  it("the derivation is not vacuous: seven targets, three stores", () => {
     expect([...RENDERER_TARGET_KINDS].sort()).toEqual(
       expect.arrayContaining([
         "automation",
@@ -220,6 +234,7 @@ describe("renderer targets have a resolver", () => {
     expect([...stores].sort()).toEqual([
       "capability_pages",
       "renderer_bindings",
+      "scope_home",
     ]);
   });
 
@@ -271,16 +286,20 @@ describe("renderer targets have a resolver", () => {
         userId: USER,
         workspaceId: null,
       });
-      if (target.kind === "home") {
-        // RETIRED as a store (lane H3, design "Home: one door"): the home
-        // target's door is an alias onto the ONE Home store, the cell attached
-        // in the scope's `detail` slot. So its binding reader answers nothing,
-        // and the Home is read where the one resolution reads it.
-        expect(bound).toBeNull();
-        expect(await detailCellOf("workspace", target.id)).toBe(cellKey);
-        return;
-      }
       expect(bound?.ref).toMatchObject({ kind: "cell", cellKey });
+      if (target.kind === "home") {
+        // The ONE Home store (lane H3): the cell attached in the scope's
+        // `detail` slot, never a binding row.
+        expect(await detailCellOf("workspace", target.id)).toBe(cellKey);
+        expect(
+          (
+            await q(
+              `select count(*)::int as n from renderer_bindings where subject_id = $1`,
+              [target.id]
+            )
+          ).rows[0]
+        ).toEqual({ n: 0 });
+      }
     }
   );
 
@@ -334,12 +353,12 @@ describe("renderer targets have a resolver", () => {
     await expect(
       setProfileRenderer({
         userId: USER,
-        workspaceId: null,
+        workspaceId: space,
         profileSlug: "workspace",
         subjectId: project,
         slot: "detail",
         ref: { kind: "cell", cellKey: "generated:project-home", props: {} },
-        scope: "user",
+        scope: "workspace",
       })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });

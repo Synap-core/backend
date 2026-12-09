@@ -13,6 +13,7 @@ import {
 } from "../utils/automation-governance.js";
 import type { PlaybookRunWorkerSpec } from "@synap/database";
 import type { WorkerSkipReason } from "@synap-core/types/workers";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 
 /**
  * Discriminated result mirror of `@synap/api`'s `ExecuteCapabilityResult`. jobs
@@ -117,12 +118,7 @@ export async function resolveNeedVerbViaPod(
  * imported — circular dep); the boot wiring `(input) => runPlaybook(input)`
  * type-checks against both.
  */
-export interface PlaybookRunnerChainContext {
-  automationRunId: string;
-  automationId: string;
-  chainDepth: number;
-  rootRunId: string;
-  chainAutomationIds: string[];
+export type PlaybookRunnerChainContext = Required<AutomationChainCause> & {
   /**
    * The `events` row that fired this run (`automation_runs.trigger_event_id`,
    * 0256). Absent for cron / manual / webhook runs. Provenance only — no guard
@@ -135,7 +131,7 @@ export interface PlaybookRunnerChainContext {
    * failure can flip THAT step (`automation-parent-settle.ts`).
    */
   stepRunId?: string;
-}
+};
 
 export interface PlaybookRunnerInput {
   playbookId?: string;

@@ -82,7 +82,14 @@ import {
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
-import { frameReadFor, type FrameSurface } from "./frame-read-door";
+import {
+  frameReadFor,
+  frameReviewKey,
+  frameSurfaceKey,
+  frameSurfaceOfKey,
+  reviewLens,
+  type FrameSurface,
+} from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
@@ -226,10 +233,7 @@ export function createModuleFrameHost(options: {
           ? { projectFilter: options.projectFilter }
           : {}),
         // The person's opt-in rides the read only when they gave it.
-        ...(options.review?.source === "pod" &&
-        options.review.withMyData === true
-          ? { withMyData: true }
-          : {}),
+        ...reviewLens(options.review),
       }
     ),
     // In review the leaf denies every write and every link, and reads sample
@@ -619,6 +623,12 @@ export function moduleFrameRefusal(
  * ONE number, so the frame takes the skeleton's place without a jump.
  */
 export const FRAME_INITIAL_HEIGHT = 320;
+/**
+ * An engine object's first height (a playbook's flow, a rule's conditions, a
+ * run's steps): a canvas that reads its whole frame needs room to show more
+ * than a few nodes. Full size stays one press away.
+ */
+export const ENGINE_FRAME_HEIGHT = 560;
 /** How near the viewport a frame mounts: about a screen ahead. */
 export const FRAME_NEAR_MARGIN = "600px 0px";
 
@@ -819,6 +829,7 @@ export function ModuleFrame({
   workspaceId,
   title,
   fill = false,
+  bare = false,
   refusedAction,
   subject = "cell",
   cover,
@@ -828,6 +839,7 @@ export function ModuleFrame({
   proposed,
   review,
   readSurface,
+  initialHeight,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -839,6 +851,11 @@ export function ModuleFrame({
   title: string;
   /** Fill the height left under it (a view's page) instead of its own. */
   fill?: boolean;
+  /**
+   * Inline but with no ring of its own: the section around it is the only
+   * box (Storage's forecast, whose cards are boxes already).
+   */
+  bare?: boolean;
   refusedAction?: ReactNode;
   /** What it draws, for its words. */
   subject?: RendererWordSubject;
@@ -872,6 +889,8 @@ export function ModuleFrame({
   review?: CellFrameReview | null;
   /** The surface its reads are checked as (a kept version); default its type. */
   readSurface?: FrameSurface | null;
+  /** Its height until the cell says its own (default `FRAME_INITIAL_HEIGHT`). */
+  initialHeight?: number;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -928,12 +947,10 @@ export function ModuleFrame({
   const proposedKey = proposed ? JSON.stringify(proposed) : "";
   // Review mode and the read surface, by value: an equal one keeps the frame.
   // The sample read is the caller's stable function, read through a ref.
-  const reviewKey = review
-    ? `${review.source}:${review.source === "pod" && review.withMyData === true ? "mine" : "sample"}`
-    : "";
+  const reviewKey = frameReviewKey(review);
   const reviewRef = useRef(review);
   reviewRef.current = review;
-  const readSurfaceKey = readSurface ? JSON.stringify(readSurface) : "";
+  const readSurfaceKey = readSurface ? frameSurfaceKey(readSurface) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
@@ -1013,7 +1030,7 @@ export function ModuleFrame({
         : {}),
       ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
       ...(readSurfaceKey
-        ? { readSurface: JSON.parse(readSurfaceKey) as FrameSurface }
+        ? { readSurface: frameSurfaceOfKey(readSurfaceKey) }
         : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
@@ -1233,9 +1250,9 @@ export function ModuleFrame({
               frameRef={frameRef}
               title={title}
               srcDoc={srcDoc}
-              height={fill ? fillHeight : height}
+              height={fill ? fillHeight : (height ?? initialHeight)}
               full={fullSize.isFull}
-              bare={fill}
+              bare={fill || bare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}
               onLoad={() => {

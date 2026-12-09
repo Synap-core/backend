@@ -27,6 +27,7 @@ import {
   CELL_FRAME_NO_READS,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
+  type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
 import type { BridgeClient } from "./html-bridge-reads";
 
@@ -56,6 +57,67 @@ export type FrameSurface =
   | { kind: "cell"; typeKey: string }
   | { kind: "document"; id: string }
   | { kind: "cell-version"; cellId: string; version: number };
+
+/**
+ * A surface by value, as ONE string (`cell:<typeKey>`, `document:<id>`,
+ * `cell-version:<cellId>@<version>`): what a frame keys its bridge on (a
+ * caller's new but equal object keeps it) and marks itself with. Both frames
+ * (page and module) key on it; {@link frameSurfaceOfKey} reads it back.
+ */
+export function frameSurfaceKey(surface: FrameSurface): string {
+  switch (surface.kind) {
+    case "cell":
+      return `cell:${surface.typeKey}`;
+    case "document":
+      return `document:${surface.id}`;
+    case "cell-version":
+      return `cell-version:${surface.cellId}@${surface.version}`;
+  }
+}
+
+/** The surface a {@link frameSurfaceKey} names, or null for any other string. */
+export function frameSurfaceOfKey(key: string): FrameSurface | null {
+  const colon = key.indexOf(":");
+  const kind = key.slice(0, colon);
+  const rest = key.slice(colon + 1);
+  if (colon <= 0 || rest === "") return null;
+  if (kind === "cell") return { kind: "cell", typeKey: rest };
+  if (kind === "document") return { kind: "document", id: rest };
+  if (kind !== "cell-version") return null;
+  const at = rest.lastIndexOf("@");
+  const version = Number(rest.slice(at + 1));
+  return at > 0 && Number.isInteger(version) && version > 0
+    ? { kind: "cell-version", cellId: rest.slice(0, at), version }
+    : null;
+}
+
+/**
+ * Did the person choose "Run with my data" for a frame in review? Only a
+ * candidate of this pod, and only `withMyData === true` (`review-mode.ts`).
+ */
+export function reviewRunsOnMyData(
+  review: CellFrameReview | null | undefined
+): boolean {
+  return review?.source === "pod" && review.withMyData === true;
+}
+
+/**
+ * A review by value: "" out of review, else its source and whether it runs
+ * on the person's data. A frame keys its bridge and its link door on it.
+ */
+export function frameReviewKey(
+  review: CellFrameReview | null | undefined
+): string {
+  if (!review) return "";
+  return `${review.source}:${reviewRunsOnMyData(review) ? "mine" : "sample"}`;
+}
+
+/** The lens field a review carries to the door: the opt-in, only when given. */
+export function reviewLens(
+  review: CellFrameReview | null | undefined
+): Pick<FrameReadLens, "withMyData"> {
+  return reviewRunsOnMyData(review) ? { withMyData: true } : {};
+}
 
 export type FrameRead = (
   op: CellBridgeReadOp,

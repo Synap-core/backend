@@ -17,7 +17,16 @@
  * through the device flow, so the page hands over the one line to run there.
  */
 
-import { Button, Radio, RadioGroup, addToast } from "@heroui/react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  Radio,
+  RadioGroup,
+  addToast,
+} from "@heroui/react";
 import { ArrowRight, Bot, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -29,6 +38,7 @@ import {
 } from "@synap-core/types/computers";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { trpc } from "../../../../lib/trpc";
 import {
   formatDate,
@@ -52,8 +62,12 @@ import {
   useSetMachineBelongsTo,
   useSetMachineHostsServices,
   useSetMachineRunsScripts,
+  useSetMachineTakes,
   useSetMachineWakesAgents,
 } from "../../../_lib/presence/use-sensitive-actions";
+import { runningByAgent, type LiveRun } from "../../../_lib/object/agent-runs";
+import { RunMark } from "../../../_lib/object/views/session-run";
+import { objectPage } from "../../../_lib/object/content/markdown-model";
 import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
 import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
@@ -85,6 +99,11 @@ import {
   revokeLine,
   scriptsOwnerWords,
   seedsRevokedLine,
+  takesChoice,
+  takesChoices,
+  takesInput,
+  takesLine,
+  takesSavedLine,
   wakerWords,
   type ComputerLike,
 } from "./computer-model";
@@ -171,6 +190,27 @@ export function ComputerObject({
       addToast({
         title: "Couldn't change this",
         description: readableError(err.message) ?? "Try again.",
+        color: "danger",
+      });
+    },
+  });
+  // "Takes" (decision a47cab7b): a sensitive action, like Wakes agents.
+  const takes = useSetMachineTakes({
+    onSuccess: async (out) => {
+      addToast({
+        title:
+          out.status === "proposed"
+            ? tc("takes.proposed")
+            : takesSavedLine(computer?.name ?? "", out.takes),
+        color: "default",
+      });
+      await utils.machines.invalidate();
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      addToast({
+        title: tc("takes.failed"),
+        description: readableError(err.message) ?? tc("takes.failedHint"),
         color: "danger",
       });
     },
@@ -543,6 +583,52 @@ export function ComputerObject({
                     </div>
                   </SectionCard>
                 )}
+                {/* Which work its agents are handed (decision a47cab7b):
+                    the current choice and one door to change it. */}
+                {!revoked && (
+                  <SectionCard title={tc("takes.title")}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
+                        {takesLine(c)}
+                      </p>
+                      <Dropdown>
+                        <DropdownTrigger>
+                          <Button
+                            size="sm"
+                            radius="md"
+                            variant="flat"
+                            isLoading={takes.isPending}
+                          >
+                            {tc("takes.change")}
+                          </Button>
+                        </DropdownTrigger>
+                        <DropdownMenu
+                          aria-label={tc("takes.title")}
+                          selectionMode="single"
+                          selectedKeys={new Set([takesChoice(c.takes)])}
+                          items={takesChoices()}
+                          onAction={(key) => {
+                            const choice = takesChoices().find(
+                              (x) => x.key === String(key)
+                            );
+                            if (!choice || choice.key === takesChoice(c.takes))
+                              return;
+                            takes.mutate({
+                              machineId: c.id,
+                              takes: takesInput(choice.key),
+                            });
+                          }}
+                        >
+                          {(choice) => (
+                            <DropdownItem key={choice.key}>
+                              {choice.label}
+                            </DropdownItem>
+                          )}
+                        </DropdownMenu>
+                      </Dropdown>
+                    </div>
+                  </SectionCard>
+                )}
                 {/* 0388: set at approval, changed only here. A row from
                     before it (no `belongsTo`) shows the choices with none
                     selected: never a guessed answer, never a hidden door. */}
@@ -705,6 +791,7 @@ function AgentRows({
   // What each agent's writes really follow (the stricter of it and this
   // computer), as a mark on its row; nothing while it is unread.
   const writes = useAgentsOnComputer(computer);
+  const running = useRunningOnComputer(computer);
   const modeMark = (agentId: string): string | null => {
     const read = writes.byId.get(agentId);
     if (!read)
@@ -725,23 +812,82 @@ function AgentRows({
     limit === undefined ? computer.agents : computer.agents.slice(0, limit);
   return (
     <div className="-mx-2 divide-y divide-foreground/[0.05]">
-      {shown.map((a) => (
-        <ResourceRow
-          key={a.id}
-          Icon={Bot}
-          primary={a.name}
-          secondary={[
-            serviceOf(a),
-            seenLine(a.lastSeenAt, (d) => formatRelative(d)),
-            modeMark(a.id),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          status={keyStatus(a.key)}
-          onSelect={agentHref ? () => router.push(agentHref(a.id)) : undefined}
-        />
-      ))}
+      {shown.map((a) => {
+        const run = running.byAgent.get(a.id);
+        return (
+          <ResourceRow
+            key={a.id}
+            Icon={Bot}
+            primary={a.name}
+            secondary={[
+              serviceOf(a),
+              seenLine(a.lastSeenAt, (d) => formatRelative(d)),
+              modeMark(a.id),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            status={keyStatus(a.key)}
+            onSelect={
+              agentHref ? () => router.push(agentHref(a.id)) : undefined
+            }
+            actions={run ? <RunningMark run={run} /> : undefined}
+          />
+        );
+      })}
+      {running.failed && (
+        <p className="px-3 py-2 text-[12px] text-status-down" role="status">
+          {t("obj.runningFailed")}
+        </p>
+      )}
     </div>
+  );
+}
+
+/**
+ * What each agent on this computer runs now, by agent id: the sessions worked
+ * on it (`focusSessions.list` narrowed to this computer, open ones, with each
+ * row's `holder`), read through `runningByAgent`. A pending read marks
+ * nothing yet; a failed one says so under the rows, never "nothing runs".
+ */
+function useRunningOnComputer(computer: ComputerLike): {
+  byAgent: Map<string, LiveRun>;
+  failed: boolean;
+} {
+  const read = trpc.focusSessions.list.useQuery(
+    {
+      machine: computer.name,
+      status: [...OPEN_SESSION_STATUSES] as [
+        (typeof OPEN_SESSION_STATUSES)[number],
+        ...(typeof OPEN_SESSION_STATUSES)[number][],
+      ],
+      kind: "all",
+      order: "open_first",
+      nextMove: true,
+      limit: 50,
+    },
+    { enabled: computer.agents.length > 0, staleTime: 15_000, retry: false }
+  );
+  return { byAgent: runningByAgent(read.data ?? []), failed: read.isError };
+}
+
+/** "● Working · <session>": the agent's live run, a door to its session. */
+function RunningMark({ run }: { run: LiveRun }) {
+  const href = objectPage("session", run.sessionId);
+  const body = (
+    <span className="inline-flex max-w-[16rem] items-center gap-1.5 text-[12px]">
+      <RunMark tone={run.tone} label={run.label} />
+      <span className="truncate text-foreground/75">{run.title}</span>
+    </span>
+  );
+  return href ? (
+    <Link
+      href={href}
+      className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {body}
+    </Link>
+  ) : (
+    body
   );
 }
 

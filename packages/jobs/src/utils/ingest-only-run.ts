@@ -75,12 +75,8 @@ function nodeOnlyStores(node: { type?: string; data?: unknown }): boolean {
   return typeof node.type === "string" && INGEST_ONLY_NODE_TYPES.has(node.type);
 }
 
-/**
- * `output` types whose write needs nobody when it applies directly. The run
- * opens its session only if governance PROPOSES the write (a person must
- * review it): the step hands the gate the run's session opener
- * (`checkAutomationWriteOrPropose`'s `openSession`).
- */
+/** `output` types that open the run's session only when their write is
+ *  PROPOSED (`checkAutomationWriteOrPropose`'s `openSession`). */
 const SESSION_ON_PROPOSAL_OUTPUT_TYPES: ReadonlySet<string> = new Set([
   "entity_create",
   "entity_update",

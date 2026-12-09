@@ -56,6 +56,16 @@
  * keeps what the row has, and a change is written at once, past the throttle.
  * READ: `null` = its client names none (unknown, never "anthropic").
  *
+ * A WORKER'S RUN is recorded from start to end (0497): the run's MCP config
+ * names its session (`X-Synap-Session`), so its first call creates its row
+ * even when it only reads and posts ({@link reportRunnerState}, after checking
+ * the session is the key's person's); the worker's poll names every live run
+ * (`X-Synap-Running`) and keeps their rows live ({@link bumpRunningRunners});
+ * the settle call says `ended` with the exit code and the verdict
+ * (`X-Synap-Run-Exit` / `X-Synap-Run-Verdict`), recorded even when the row
+ * left the live window long before. Parsed once in `request-write-context.ts`
+ * (`parseRunReport`).
+ *
  * A runner row carries the session's `clientKey` + `cwd` shape, so the ONE
  * resume derivation (`resolveAgentConversation`, @synap-core/types/agents)
  * reads it as it reads a session's metadata — never a second resume rule.
@@ -75,6 +85,8 @@ import {
   getRequestProcess,
   getRequestRunnerState,
   getRequestReportedModel,
+  getRequestRunReport,
+  getRequestApiKeyId,
   and,
   inArray,
   isNull,
@@ -139,6 +151,31 @@ export function parseRunnerClientKey(
 }
 
 /**
+ * THIS request's runner: the client key it is recorded under, and its parts.
+ * A client that named its conversation is that conversation. A worker's run
+ * that never got one (it died before its harness printed its id, 0497) is
+ * still a runner when it names its session (`X-Synap-Session`) and its
+ * process: its row is keyed on the KEY (`key:<apiKeyId>`) with no
+ * conversation (harness and conversation `''`, which no resume reads), so its
+ * end is recorded too. `null` = neither.
+ */
+function requestRunner(): {
+  clientKey: string;
+  parsed: ParsedRunnerKey;
+} | null {
+  const clientKey = getRequestClientKey();
+  const parsed = parseRunnerClientKey(clientKey);
+  if (clientKey && parsed) return { clientKey, parsed };
+  const apiKeyId = getRequestApiKeyId()?.toLowerCase();
+  if (!apiKeyId || !getRequestProcess() || !getRequestRunReport()?.sessionId)
+    return null;
+  return {
+    clientKey: `key:${apiKeyId}`,
+    parsed: { apiKeyId, harness: "", conversationId: "" },
+  };
+}
+
+/**
  * Record that THIS request's client conversation holds `sessionId`'s wait.
  * Reads the client key and cwd the key-auth door entered for the request; a
  * request with no named conversation stamps nothing. Returns whether a row was
@@ -158,19 +195,24 @@ export async function stampSessionRunner(p: {
    * Absent: nothing is revived.
    */
   waitOpenedAt?: Date;
+  /** Claim the run handed to the agent (default true): an ended run does not. */
+  claim?: boolean;
 }): Promise<boolean> {
-  const clientKey = getRequestClientKey();
-  const parsed = parseRunnerClientKey(clientKey);
-  if (!clientKey || !parsed) return false;
+  const runner = requestRunner();
+  if (!runner) return false;
+  const { clientKey, parsed } = runner;
   const cwd = getRequestConversationCwd() ?? null;
   const proc = getRequestProcess();
   const report = getRequestRunnerState();
   const ran = getRequestReportedModel();
+  const run = getRequestRunReport();
   const agentUserId = p.agentUserId ?? null;
   // The report is newer than the row's: it may move the state (0384).
   const fresher = drizzleSql`(excluded.state IS NOT NULL AND (${sessionRunners.stateReportedAt} IS NULL OR excluded.state_reported_at > ${sessionRunners.stateReportedAt}))`;
   // It names another model or provider than the row's (0389): written at once.
   const switched = drizzleSql`((excluded.model IS NOT NULL AND excluded.model IS DISTINCT FROM ${sessionRunners.model}) OR (excluded.provider IS NOT NULL AND excluded.provider IS DISTINCT FROM ${sessionRunners.provider}))`;
+  // It says how the run ended, and the row does not hold that yet (0497).
+  const endSaid = drizzleSql`((excluded.exit_code IS NOT NULL AND excluded.exit_code IS DISTINCT FROM ${sessionRunners.exitCode}) OR (excluded.verdict IS NOT NULL AND excluded.verdict IS DISTINCT FROM ${sessionRunners.verdict}))`;
   // The runner said `ended`, and this wait was opened after it said so: it
   // is back. Without a state of its own the row reads unknown, never `ended`.
   const opened = p.waitOpenedAt ?? null;
@@ -203,6 +245,9 @@ export async function stampSessionRunner(p: {
         stateReportedAt: report?.reportedAt ?? null,
         model: ran?.model ?? null,
         provider: ran?.provider ?? null,
+        exitCode: run?.exitCode ?? null,
+        verdict: run?.verdict ?? null,
+        launchedBy: run?.launchedBy ?? null,
       })
       .onConflictDoUpdate({
         target: [
@@ -217,14 +262,18 @@ export async function stampSessionRunner(p: {
           machineUserId: drizzleSql`coalesce(excluded.machine_user_id, ${sessionRunners.machineUserId})`,
           model: drizzleSql`coalesce(excluded.model, ${sessionRunners.model})`,
           provider: drizzleSql`coalesce(excluded.provider, ${sessionRunners.provider})`,
+          launchedBy: drizzleSql`coalesce(excluded.launched_by, ${sessionRunners.launchedBy})`,
+          // A runner that came back is no longer ended: its old end is history.
+          exitCode: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.exit_code, ${sessionRunners.exitCode}) END`,
+          verdict: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.verdict, ${sessionRunners.verdict}) END`,
           state: drizzleSql`CASE WHEN ${fresher} THEN excluded.state WHEN ${revived} THEN NULL ELSE ${sessionRunners.state} END`,
           stateSince: drizzleSql`CASE WHEN ${fresher} AND excluded.state IS DISTINCT FROM ${sessionRunners.state} THEN excluded.state_since WHEN ${revived} THEN now() ELSE ${sessionRunners.stateSince} END`,
           stateReportedAt: drizzleSql`CASE WHEN ${fresher} THEN excluded.state_reported_at WHEN ${revived} THEN now() ELSE ${sessionRunners.stateReportedAt} END`,
         },
         // THE throttle: at most one write a minute per row — unless the
-        // runner says something new, came back, or names another model or
-        // provider, which is written at once.
-        setWhere: drizzleSql`${sessionRunners.lastSeenAt} < now() - make_interval(secs => ${RUNNER_STAMP_INTERVAL_SECONDS}) OR (${fresher} AND excluded.state IS DISTINCT FROM ${sessionRunners.state}) OR ${revived} OR ${switched}`,
+        // runner says something new, came back, names another model or
+        // provider, or says how it ended, which is written at once.
+        setWhere: drizzleSql`${sessionRunners.lastSeenAt} < now() - make_interval(secs => ${RUNNER_STAMP_INTERVAL_SECONDS}) OR (${fresher} AND excluded.state IS DISTINCT FROM ${sessionRunners.state}) OR ${revived} OR ${switched} OR ${endSaid}`,
       })
       .returning({ sessionId: sessionRunners.sessionId });
     // The row may have moved (a revived `ended`): the next report is news.
@@ -233,7 +282,7 @@ export async function stampSessionRunner(p: {
     }
     // An agent waiting on the session's answers is working it: its claim on
     // the run handed to it.
-    if (agentUserId) {
+    if (agentUserId && p.claim !== false) {
       await claimRunAsAgent(db, p.sessionId, agentUserId).catch(
         (err: unknown) =>
           logger.warn(
@@ -277,15 +326,22 @@ export async function stampWritingRunner(p: {
   /** The person whose data is in scope (the gate's `userId`). */
   ownerId: string;
   agentUserId?: string | null;
+  /**
+   * The state the request reports, when the stamp is a run NAMING its
+   * session (0497, {@link reportRunnerState}): a new state is read at once,
+   * past this process's minute, and an `ended` run claims nothing.
+   */
+  state?: RunnerState;
   database?: typeof db;
   nowMs?: number;
 }): Promise<boolean> {
+  let key: string | undefined;
   try {
     if (!p.sessionId) return false;
     const proc = getRequestProcess();
-    const clientKey = getRequestClientKey();
-    if (!proc || !clientKey || !parseRunnerClientKey(clientKey)) return false;
-    const key = `${p.sessionId}\u0000${clientKey}\u0000${proc.key}`;
+    const runner = requestRunner();
+    if (!proc || !runner) return false;
+    key = `${p.sessionId}\u0000${runner.clientKey}\u0000${proc.key}${p.state ? `\u0000${p.state}` : ""}`;
     const nowMs = p.nowMs ?? Date.now();
     const last = lastWriteStamp.get(key);
     if (
@@ -304,16 +360,25 @@ export async function stampWritingRunner(p: {
         )
       )
       .limit(1);
-    if (!owned) return false;
+    if (!owned) {
+      logger.info(
+        { sessionId: p.sessionId, personId: p.ownerId },
+        "the session is not the key's person's: no runner recorded"
+      );
+      return false;
+    }
     return await stampSessionRunner({
       sessionId: p.sessionId,
       ownerId: p.ownerId,
       agentUserId: p.agentUserId ?? null,
+      // An ended run claims nothing: it is no longer working the session.
+      claim: p.state !== "ended",
     });
   } catch (err) {
-    // Called with `void` by the gate: it must never reject. A failed stamp
-    // is not remembered, so the next write tries again.
-    lastWriteStamp.clear();
+    // Called with `void` by the gate: it must never reject. The failed stamp
+    // is not remembered, so the next write tries again; every OTHER
+    // throttle stands.
+    if (key !== undefined) lastWriteStamp.delete(key);
     logger.warn(
       { err, sessionId: p.sessionId },
       "writing runner stamp failed (non-fatal)"
@@ -346,23 +411,67 @@ export function resetWritingRunnerStamps(): void {
  * LIVE rows — every session whose wait it holds — when the state differs and
  * the report is newer. Both key-auth doors call it on every request, off the
  * request path; a request that names no state, or no conversation, costs no
- * query. The wait's own stamp creates the row: a runner that never waited has
- * no row to update. Returns how many rows moved. Never throws.
+ * query. Returns how many rows moved. Never throws.
+ *
+ * A worker's run (0497) adds three things, each its own write:
+ *   - it NAMES its session (`X-Synap-Session`): the row is created or
+ *     refreshed through {@link stampSessionRunner}, so a run that only reads
+ *     and posts has one — when the session is the key's person's
+ *     (`personId`); another person's session is refused, logged, never
+ *     thrown;
+ *   - `ended` is recorded on the process's rows even past the live window: a
+ *     run that went quiet for minutes still records its end, with the exit
+ *     code and the verdict when it says them;
+ *   - a worker's poll naming its live runs (`X-Synap-Running`) keeps their
+ *     rows live ({@link bumpRunningRunners}).
  */
 export async function reportRunnerState(
-  opts: { database?: typeof db; nowMs?: number } = {}
+  opts: {
+    /** The person the calling key acts for (the door's data floor). */
+    personId?: string | null;
+    /** The agent acting through the key, when an agent key calls. */
+    agentUserId?: string | null;
+    database?: typeof db;
+    nowMs?: number;
+  } = {}
 ): Promise<number> {
+  let debounceKey: string | undefined;
   try {
-    const report = getRequestRunnerState();
-    const clientKey = getRequestClientKey();
-    if (!report || !clientKey || !parseRunnerClientKey(clientKey)) return 0;
-    const processKey = getRequestProcess()?.key ?? "";
-    // The debounce: a runner repeats its state on EVERY call; the same word
-    // from the same process inside the window costs no query.
-    const debounceKey = `${clientKey}\u0000${processKey}`;
+    const run = getRequestRunReport();
     const nowMs = opts.nowMs ?? Date.now();
+    if (run?.running) {
+      await bumpRunningRunners({
+        running: run.running,
+        database: opts.database,
+        nowMs,
+      });
+    }
+    const report = getRequestRunnerState();
+    const runner = requestRunner();
+    if (!report || !runner) return 0;
+    const { clientKey } = runner;
+    const processKey = getRequestProcess()?.key ?? "";
+    if (run?.sessionId && processKey && opts.personId) {
+      // The run's own row, created when it has none yet: a run that died
+      // before its first call is recorded by its end report.
+      await stampWritingRunner({
+        sessionId: run.sessionId,
+        ownerId: opts.personId,
+        agentUserId: opts.agentUserId ?? null,
+        state: report.state,
+        database: opts.database,
+        nowMs,
+      });
+    }
+    const ended = report.state === "ended";
+    const endSaid = !!(run?.exitCode || run?.verdict);
+    // The debounce: a runner repeats its state on EVERY call; the same word
+    // from the same process inside the window costs no query. An end that
+    // names its exit or verdict is never skipped.
+    debounceKey = `${clientKey}\u0000${processKey}`;
     const last = lastReported.get(debounceKey);
     if (
+      !endSaid &&
       last &&
       last.state === report.state &&
       nowMs - last.at < RUNNER_REPORT_DEBOUNCE_MS
@@ -374,15 +483,25 @@ export async function reportRunnerState(
       .update(sessionRunners)
       .set({
         state: report.state,
-        stateSince: report.reportedAt,
+        stateSince: drizzleSql`CASE WHEN ${sessionRunners.state} IS DISTINCT FROM ${report.state}::text THEN ${report.reportedAt.toISOString()}::timestamptz ELSE ${sessionRunners.stateSince} END`,
         stateReportedAt: report.reportedAt,
+        ...(ended && run?.exitCode ? { exitCode: run.exitCode } : {}),
+        ...(ended && run?.verdict ? { verdict: run.verdict } : {}),
+        // Which program launched it, when this call says (0497).
+        ...(run?.launchedBy ? { launchedBy: run.launchedBy } : {}),
       })
       .where(
         and(
           eq(sessionRunners.clientKey, clientKey),
           eq(sessionRunners.processKey, processKey),
-          drizzleSql`${sessionRunners.lastSeenAt} > now() - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS})`,
-          drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
+          // A live row moves; an END is recorded however long the run was
+          // quiet (0497): its row left the window, its end is still news.
+          ended
+            ? undefined
+            : drizzleSql`${sessionRunners.lastSeenAt} > now() - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS})`,
+          ended && endSaid
+            ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text)`
+            : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
           or(
             isNull(sessionRunners.stateReportedAt),
             lt(sessionRunners.stateReportedAt, report.reportedAt)
@@ -392,13 +511,64 @@ export async function reportRunnerState(
       .returning({ sessionId: sessionRunners.sessionId });
     return moved.length;
   } catch (err) {
-    // Called with `void` by the doors: it must never reject. A failed write
-    // must not be debounced: the next call tries again.
-    lastReported.clear();
+    // Called with `void` by the doors: it must never reject. The failed write
+    // must not be debounced: the next call tries again. Only ITS key is
+    // forgotten; every other process's debounce and write throttle stand.
+    if (debounceKey !== undefined) lastReported.delete(debounceKey);
     logger.warn({ err }, "runner state report failed (non-fatal)");
     return 0;
   }
 }
+
+/**
+ * The HEARTBEAT (0497): a worker's poll names each live run's process
+ * (`X-Synap-Running`); their rows ON THE CALLING KEY move `last_seen_at` to
+ * now, at most once a minute per row (in SQL), never an ended one. A key can
+ * only keep its own runs live. Returns how many rows moved. Never throws.
+ */
+export async function bumpRunningRunners(p: {
+  running: readonly string[];
+  database?: typeof db;
+  nowMs?: number;
+}): Promise<number> {
+  try {
+    const apiKeyId = getRequestApiKeyId();
+    if (!apiKeyId || p.running.length === 0) return 0;
+    const nowMs = p.nowMs ?? Date.now();
+    const key = `${apiKeyId}\u0000${[...p.running].sort().join(",")}`;
+    const last = lastHeartbeat.get(key);
+    if (
+      last !== undefined &&
+      nowMs - last < RUNNER_STAMP_INTERVAL_SECONDS * 1000
+    )
+      return 0;
+    lastHeartbeat.set(key, nowMs);
+    if (lastHeartbeat.size > WRITE_STAMP_MAX) {
+      const oldest = lastHeartbeat.keys().next().value;
+      if (oldest !== undefined) lastHeartbeat.delete(oldest);
+    }
+    const moved = await (p.database ?? db)
+      .update(sessionRunners)
+      .set({ lastSeenAt: drizzleSql`now()` })
+      .where(
+        and(
+          eq(sessionRunners.apiKeyId, apiKeyId),
+          inArray(sessionRunners.processKey, [...p.running]),
+          drizzleSql`${sessionRunners.state} IS DISTINCT FROM 'ended'`,
+          drizzleSql`${sessionRunners.lastSeenAt} < now() - make_interval(secs => ${RUNNER_STAMP_INTERVAL_SECONDS})`
+        )
+      )
+      .returning({ sessionId: sessionRunners.sessionId });
+    return moved.length;
+  } catch (err) {
+    lastHeartbeat.clear();
+    logger.warn({ err }, "runner heartbeat failed (non-fatal)");
+    return 0;
+  }
+}
+
+/** key + its live processes → when this pod process last bumped them. */
+const lastHeartbeat = new Map<string, number>();
 
 /**
  * How long one process's repeated report of the SAME state is skipped
@@ -424,6 +594,8 @@ function rememberReport(key: string, state: RunnerState, at: number): void {
 /** Test seam: forget every debounced report. */
 export function resetRunnerReportDebounce(): void {
   lastReported.clear();
+  lastHeartbeat.clear();
+  lastWriteStamp.clear();
 }
 
 /** One other live copy of the same conversation (0373). */
@@ -467,6 +639,14 @@ export interface SessionRunner {
   lastSeenAt: string;
   /** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
   live: boolean;
+  /**
+   * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
+   * `X-Synap-Run-Verdict`): the exit code (text, so a signal name fits) and
+   * the verdict (`RUN_VERDICTS`). `null` = it said none; absent on a row not
+   * built by the loader.
+   */
+  exitCode?: string | null;
+  verdict?: string | null;
   /** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
   conversation: AgentConversationRef | null;
 }
@@ -521,6 +701,8 @@ export async function loadSessionRunnersFor(
       provider: sessionRunners.provider,
       firstSeenAt: sessionRunners.firstSeenAt,
       lastSeenAt: sessionRunners.lastSeenAt,
+      exitCode: sessionRunners.exitCode,
+      verdict: sessionRunners.verdict,
       rank: drizzleSql<number>`row_number() OVER (PARTITION BY ${sessionRunners.sessionId} ORDER BY ${sessionRunners.lastSeenAt} DESC)`.as(
         "runner_rank"
       ),
@@ -566,6 +748,8 @@ export async function loadSessionRunnersFor(
       firstSeenAt: asDate(r.firstSeenAt).toISOString(),
       lastSeenAt: lastSeenAt.toISOString(),
       live,
+      exitCode: r.exitCode ?? null,
+      verdict: r.verdict ?? null,
       conversation: resolveAgentConversation({
         clientKey: r.clientKey,
         conversationCwd: r.cwd,

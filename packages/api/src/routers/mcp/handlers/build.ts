@@ -561,13 +561,9 @@ export const buildHandlers = {
     }
     // A space's or a project's HOME is the surface attached in its `detail`
     // slot (lane H3, design "Home: one door"): the same alias, anchored to
-    // the scope. A personal Home does not exist (founder, 8 Dec 2026).
+    // the scope. A personal Home does not exist (founder, 8 Dec 2026): the
+    // target has no `user` scope (`rendererTargetProblem` above refuses it).
     if (target.kind === "home") {
-      if (scope === "user") {
-        return toolError(
-          `Tool '${toolName}': a Home is shared by everyone who opens the space or project; there is no personal Home. Leave scope out.`
-        );
-      }
       const of = (await bindingSubjectKindOf(target, userId)) as
         "workspace" | "project";
       return promoteOntoAttachment(ctx, {

@@ -1,7 +1,9 @@
 /**
- * An explicit workspace lens must constrain BOTH recall halves. The keyword half
- * filters `workspaceId = ws OR pod-wide`; the pgvector half has no workspace
- * column, so it must apply the same condition through the entity's own.
+ * An explicit workspace lens must constrain BOTH recall halves to what is IN
+ * the space (`space-lens.ts`). The pgvector half has no workspace column, so it
+ * applies the space lens through the entity's own row. It used to admit every
+ * pod-wide row (`workspaceId = ws OR workspaceId IS NULL`), so a space-scoped
+ * ask cited the caller's pod-wide personal records (report fd03bd6d).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -68,7 +70,12 @@ vi.mock("../../utils/intelligence-routing.js", () => ({
 vi.mock("../../utils/workspace-membership.js", () => ({
   resolveFacetVisibilityScope: async () => undefined,
 }));
-vi.mock("../../utils/project-scope.js", () => ({ accessScopeWhere: vi.fn() }));
+vi.mock("../../utils/project-scope.js", () => ({
+  accessScopeWhere: (args: unknown) => ({
+    op: "accessScopeWhere",
+    args: [args],
+  }),
+}));
 
 const { hybridRecall } = await import("./hybrid-recall.js");
 
@@ -92,7 +99,7 @@ beforeEach(() => {
 });
 
 describe("hybridRecall — workspace lens on the vector half", () => {
-  it("restricts to the workspace's entities plus pod-scoped ones", async () => {
+  it("restricts to what is IN the space, never every pod-wide row", async () => {
     await run("ws-1");
     const nodes = flat(vectorWheres[0]);
     const lens = nodes.find(
@@ -100,11 +107,16 @@ describe("hybridRecall — workspace lens on the vector half", () => {
     );
     expect(lens).toBeDefined();
     const [cond] = subWheres;
-    expect(cond.op).toBe("or");
-    expect(cond.args).toEqual([
-      { op: "eq", args: ["entities.workspaceId", "ws-1"] },
-      { op: "isNull", args: ["entities.workspaceId"] },
-    ]);
+    expect(cond.op).toBe("accessScopeWhere");
+    expect(cond.args[0]).toMatchObject({
+      userId: "u",
+      workspaceLens: "ws-1",
+      facetLens: true,
+    });
+    expect(
+      (cond.args[0] as Record<string, unknown>).includeGlobalsInLens
+    ).toBeUndefined();
+    expect(flat(cond).some((n) => n.op === "isNull")).toBe(false);
   });
 
   it("adds no workspace condition without a lens", async () => {

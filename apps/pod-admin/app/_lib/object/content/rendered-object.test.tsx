@@ -65,7 +65,7 @@ import {
   type FallbackContext,
 } from "./rendered-object";
 import { forgetHostModules } from "./use-host-modules";
-import { FIT_FRAME_INITIAL_HEIGHT } from "./fit-height";
+import { FIT_FRAME_INITIAL_HEIGHT, rememberFitHeight } from "./fit-height";
 import { installHostModulesForTest } from "./host-modules-fixture";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
@@ -470,6 +470,12 @@ SynapWidget.onInit(async function (init) {
     expect(srcdoc(detail!)).not.toContain('type: "synap:resize"');
   });
 
+  it("the next card of the same cell starts at the height the last one took: a list does not jump", () => {
+    rememberFitHeight(`cell:${HTML_CARD}`, 212);
+    const [card] = iframes(drawRecord(company));
+    expect(card).toContain(' style="height:212px"');
+  });
+
   it("a page too large to run, or a cell with no source, keeps the record's own content", () => {
     reads.cell = {
       data: {
@@ -493,6 +499,31 @@ SynapWidget.onInit(async function (init) {
     const tooLarge = drawRecord(company);
     expect(iframes(tooLarge)).toHaveLength(0);
     expect(tooLarge).toContain("<p>IDENTITY-CARD</p>");
+  });
+
+  it("where an editor checks the look, a page too large to run says so above the record's own card", () => {
+    reads.cell = {
+      data: {
+        typeKey: HTML_CARD,
+        rendererType: "iframe",
+        rendererSource: `<!DOCTYPE html><p>${"x".repeat(2_100_000)}</p>`,
+        workspaceId: null,
+      },
+    };
+    const checked = html(
+      <RenderedObject
+        subject={company}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        sayTooLarge
+      />
+    );
+    expect(iframes(checked)).toHaveLength(0);
+    expect(checked).toContain("Too large to draw here");
+    expect(checked).toContain("<p>IDENTITY-CARD</p>");
+    // A reader's record page keeps the card alone.
+    expect(drawRecord(company)).not.toContain("Too large to draw here");
   });
 
   it("a module card on the same record still runs in the module frame, unchanged", () => {

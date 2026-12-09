@@ -23,8 +23,9 @@
  * space with none gets one INFERRED at read time — never stored.
  *
  * MADE (founder decision D4, 8 Dec 2026): a kind a space declares it makes
- * (`intent.produces`, or an output kind of one of its own playbooks:
- * `playbookOutputKinds`) that has NO lifecycle has no pipeline — a collector
+ * (`intent.produces`, or an output kind of one of THE space's playbooks,
+ * the space contract's set `spacePlaybooksWhere`: `playbookOutputKinds`)
+ * that has NO lifecycle has no pipeline — a collector
  * (an evening, a venue) is made, not moved. It is listed under `made`: how
  * many were created in the space in the last `MADE_WINDOW_DAYS` days and the
  * newest creation (`countMadeBySpaceAndKind`, ONE grouped read for the page).
@@ -44,9 +45,9 @@ import {
   inArray,
   isNull,
   isNotNull,
+  or,
   drizzleSql,
   gte,
-  ne,
   declaredLifecycleProfilesStatement,
   getRequestGrant,
   readStoredIntent,
@@ -62,6 +63,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import type { SQL } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import { createLogger } from "@synap-core/core";
 import {
   isTerminalLifecycleCategory,
@@ -69,6 +71,7 @@ import {
   type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
 import {
+  OBJECT_KINDS,
   resolveObjectNoun,
   resolveObjectNounPlural,
   resolveStatusLabel,
@@ -100,6 +103,7 @@ import {
   type StatusGroup,
 } from "./status-groups.js";
 import { asksYouSessionIds } from "../signals/needs-you-owed.js";
+import { spacePlaybooksWhere } from "../space-contract/space-contract-sources.js";
 import {
   readWaitingOnFor,
   sessionWaitingOnQuestion,
@@ -222,7 +226,7 @@ export interface SpaceIntent {
   produces: ProducedKind[];
   /**
    * The kinds it declares it makes that have no lifecycle (`intent.produces`,
-   * then its own playbooks' output kinds), in that order. Absent = none.
+   * then its playbooks' output kinds), in that order. Absent = none.
    */
   made?: MadeKind[];
 }
@@ -623,38 +627,48 @@ async function inferProduces(
 }
 
 /**
- * Per space, the output kinds its OWN playbooks declare (homed in it, not
- * archived), through THE union rule of `playbooks.list`
- * (`playbookOutputKinds`), first seen first. A pod-wide playbook says nothing
- * about one space. Only the output slots are read (`expected_outputs`, and of
- * each stage its `expectedOutputs`), never a whole playbook. Throws on failure:
- * an unread declaration must not read as "declares nothing".
+ * Per space, the output kinds of THE space's playbooks — the set the space
+ * contract and its health checks read (`spacePlaybooksWhere`: active,
+ * session-scoped, usable in the space — homed there or shared with it — under
+ * the reader's floor and its key's grant) — through THE union rule of
+ * `playbooks.list` (`playbookOutputKinds`), oldest playbook first, first seen
+ * first. ONE statement for the page: one branch per listed space, joined by
+ * UNION ALL (the predicate is per space: a shared playbook is usable only
+ * where it is shared). Only the output slots are read (`expected_outputs`,
+ * and of each stage its `expectedOutputs`), never a whole playbook. Throws on
+ * failure: an unread declaration must not read as "declares nothing".
  */
 async function playbookOutputKindsBySpace(
+  ctx: HomesCtx,
   workspaceIds: string[]
 ): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
-  if (workspaceIds.at(0) === undefined) return out;
-  const rows = await db
-    .select({
-      workspaceId: drizzleSql<string>`${playbooks.workspaceId}::text`,
-      expectedOutputs: playbooks.expectedOutputs,
-      stages: drizzleSql<unknown>`coalesce((
-        select jsonb_agg(jsonb_build_object('expectedOutputs', st.s -> 'expectedOutputs') order by st.n)
-          from jsonb_array_elements(
-            case when jsonb_typeof(${playbooks.stages}) = 'array'
-                 then ${playbooks.stages} else '[]'::jsonb end
-          ) with ordinality as st(s, n)
-      ), '[]'::jsonb)`,
-    })
-    .from(playbooks)
-    .where(
-      and(
-        inArray(playbooks.workspaceId, workspaceIds),
-        ne(playbooks.status, "archived")
-      )
-    )
-    .orderBy(playbooks.createdAt, playbooks.id);
+  const access = AccessContext.from(ctx);
+  const branch = (workspaceId: string) =>
+    db
+      .select({
+        workspaceId: drizzleSql<string>`${workspaceId}::text`,
+        id: playbooks.id,
+        createdAt: playbooks.createdAt,
+        expectedOutputs: playbooks.expectedOutputs,
+        stages: drizzleSql<unknown>`coalesce((
+          select jsonb_agg(jsonb_build_object('expectedOutputs', st.s -> 'expectedOutputs') order by st.n)
+            from jsonb_array_elements(
+              case when jsonb_typeof(${playbooks.stages}) = 'array'
+                   then ${playbooks.stages} else '[]'::jsonb end
+            ) with ordinality as st(s, n)
+        ), '[]'::jsonb)`,
+      })
+      .from(playbooks)
+      .where(spacePlaybooksWhere(access.withLens(workspaceId), workspaceId));
+  const [first, second, ...rest] = workspaceIds.map(branch);
+  if (!first) return out;
+  const rows = second ? await unionAll(first, second, ...rest) : await first;
+  rows.sort(
+    (a, b) =>
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+      a.id.localeCompare(b.id)
+  );
   for (const r of rows) {
     const kinds = playbookOutputKinds({
       expectedOutputs: r.expectedOutputs,
@@ -668,14 +682,34 @@ async function playbookOutputKindsBySpace(
 }
 
 /**
+ * Whether a declared output kind names RECORDS (entities) at all. A playbook
+ * slot's kind may be an artifact word (`document`, `view`, `automation`…):
+ * those objects live in their own stores, so counting entities of that slug
+ * would report a false 0. THE object-identity registry (`OBJECT_KINDS`) says
+ * which family each known kind belongs to; a slug it does not know (a space's
+ * own kind, `soiree`) is a profile slug, i.e. records.
+ */
+function isMadeRecordKind(slug: string): boolean {
+  const def = Object.hasOwn(OBJECT_KINDS, slug)
+    ? OBJECT_KINDS[slug]
+    : undefined;
+  return def === undefined || def.category === "entity";
+}
+
+/**
  * MADE (D4): for the candidate (space, slug) pairs of the page, ONE grouped
  * read — the records of each slug created IN each space since `since` (a
  * constant bound) and the newest creation, under the inference's visibility
  * (`kindVisibilityConditions`, narrowed to the project when there is one).
- * Only a KIND that declares NO lifecycle (`declaredLifecycleProfilesStatement`,
- * the inference's own rule) comes back — a slug with a lifecycle, a role, an
- * artifact word (`document`) or a slug the pod does not know returns no row —
- * with a row even when none was made (the left join). A failed read THROWS.
+ * A record's space is its own (`workspace_id`), or — a SHARED kind
+ * (`entityScope: pod`) is never stamped with a space — the space it was filed
+ * for (`home_workspace_id`, set only when `workspace_id` is NULL).
+ * Only an active KIND that declares NO lifecycle
+ * (`declaredLifecycleProfilesStatement`, the inference's own rule) comes back —
+ * a slug with a lifecycle, a role, an inactive profile or a slug the pod does
+ * not know returns no row — with a row even when none was made (the left
+ * join). An artifact word is dropped before (`isMadeRecordKind`). A failed
+ * read THROWS.
  */
 async function countMadeBySpaceAndKind(params: {
   slugs: string[];
@@ -702,10 +736,13 @@ async function countMadeBySpaceAndKind(params: {
     projectId: params.projectId,
     podScopeKind: false,
   });
+  // The space a record was made in: its own, else the one a shared row was
+  // filed for.
+  const madeSpace = drizzleSql`coalesce(${entities.workspaceId}, ${entities.homeWorkspaceId})`;
   const rows = await db
     .select({
       slug: profiles.slug,
-      workspaceId: drizzleSql<string | null>`${entities.workspaceId}::text`,
+      workspaceId: drizzleSql<string | null>`${madeSpace}::text`,
       count: drizzleSql<number>`cast(count(${entities.id}) as integer)`,
       latestAt: drizzleSql<unknown>`max(${entities.createdAt})`,
     })
@@ -714,7 +751,13 @@ async function countMadeBySpaceAndKind(params: {
       entities,
       and(
         eq(entities.profileId, profiles.id),
-        inArray(entities.workspaceId, params.workspaceIds),
+        or(
+          inArray(entities.workspaceId, params.workspaceIds),
+          and(
+            isNull(entities.workspaceId),
+            inArray(entities.homeWorkspaceId, params.workspaceIds)
+          )
+        ),
         isNull(entities.deletedAt),
         gte(entities.createdAt, params.since),
         ...conditions
@@ -724,10 +767,11 @@ async function countMadeBySpaceAndKind(params: {
       and(
         inArray(profiles.slug, params.slugs),
         eq(profiles.profileKind, "kind"),
+        eq(profiles.isActive, true),
         drizzleSql`${profiles.id} not in (${declaredLifecycleProfilesStatement()})`
       )
     )
-    .groupBy(profiles.slug, entities.workspaceId);
+    .groupBy(profiles.slug, madeSpace);
   for (const r of rows) {
     out.kinds.add(r.slug);
     if (!r.workspaceId) continue;
@@ -1047,7 +1091,10 @@ export async function readHome(
       ctx.userId,
       spaces.filter((s) => !stored.get(s.id)).map((s) => s.id)
     ),
-    playbookOutputKindsBySpace(spaces.map((s) => s.id)),
+    playbookOutputKindsBySpace(
+      ctx,
+      spaces.map((s) => s.id)
+    ),
   ]);
   const intents = spaces.map((s) => {
     const own = stored.get(s.id);
@@ -1059,7 +1106,7 @@ export async function readHome(
         ...(own?.produces ?? []),
         ...(playbookKinds.get(s.id) ?? []),
       ]),
-    ];
+    ].filter(isMadeRecordKind);
     const makes = grant
       ? declared.filter((slug) => grant.readsKindIn(s.id, slug, "kind"))
       : declared;

@@ -66,6 +66,7 @@ import { fileHandlers } from "./handlers/files.js";
 import { devApprovalHandlers } from "./handlers/dev-approval.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
+import { withReviewSet, writeReviewSet } from "./review-set.js";
 import {
   takeProposalUpdates,
   type ProposalUpdate,
@@ -345,13 +346,28 @@ export async function executeMCPToolViaHubProtocol(
         await takeProposalUpdates(agentUserId, userId, sessionId)
       )
     : attributed;
+  // ONE LINK FOR THE PENDING SET: a write that filed a proposal also hands
+  // the agent `reviewSetUrl` — this agent's proposals still pending in the
+  // same session, this one included (`review-set.ts`). Every proposed write
+  // passes here, so no handler builds it.
+  const withSet =
+    !digested.isError && ledger.proposals.length > 0
+      ? withReviewSet(
+          digested,
+          await writeReviewSet({
+            agentUserId,
+            filed: ledger.proposals,
+            filings: ledger.filings,
+          })
+        )
+      : digested;
   // MCP Apps: a UI-tagged tool also returns its payload as `structuredContent`
   // for the host's iframe. LAST, so it is read back from the final text block
   // — `link`, `attribution` and `proposalUpdates` included — and the two
   // copies never diverge.
   // THE reply cap, applied last on the text the agent reads (and so on what
   // the structured copy is built from): one door for every tool.
-  return withUiStructuredContent(toolName, capReply(toolName, digested));
+  return withUiStructuredContent(toolName, capReply(toolName, withSet));
 }
 
 /**

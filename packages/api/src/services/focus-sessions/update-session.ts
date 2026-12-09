@@ -170,6 +170,7 @@ import {
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
+  gateAgentRemoval,
   handedOffAgentIds,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
@@ -282,6 +283,14 @@ export interface UpdateFocusSessionParams {
    * `attachSessionAgent` — never by assigning `set.agentIds` here.
    */
   addAgentId?: string;
+  /**
+   * Take ONE agent off the session roster, through the ONE detach door
+   * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
+   * and an agent removing ITSELF (a worker refusing a session), apply at once;
+   * an agent removing ANOTHER agent is governed like a hand-off
+   * (`gateAgentRemoval`). Decided before the rest of the patch, as its own act.
+   */
+  removeAgentId?: string;
   expectedOutputs?: ExpectedOutput[];
   /**
    * Re-point the entity this session is ABOUT (the subject-spine anchor), or
@@ -346,11 +355,8 @@ export interface UpdateFocusSessionParams {
   followPlaybookId?: string | null;
   /**
    * Answers to the FOLLOWED playbook's declared params — only meaningful with
-   * `followPlaybookId`. Validated against the declaration, stored on
-   * `metadata.params` (merged over what the session already carried). An
-   * unanswered required one is an owed slot on a person's follow and a
-   * refusal on an agent's (E3, decision a93a7086 Q4); a value given retires
-   * the slot still asking for it. See `FollowPlaybookParams.params`.
+   * `followPlaybookId`, stored on `metadata.params`. See
+   * `FollowPlaybookParams.params` (E3, decision a93a7086 Q4).
    */
   params?: Record<string, unknown>;
   /**
@@ -525,6 +531,13 @@ export type UpdateFocusSessionResult =
        * patch landed); `granted` ⇒ it was attached with the rest.
        */
       handOff?: AgentHandOffDecision;
+      /**
+       * An agent's `removeAgentId` naming ANOTHER agent, decided by its own
+       * gate (`gateAgentRemoval`). Present only when the patch carried one:
+       * `proposed` ⇒ the agent stays on until a person approves; `granted` ⇒
+       * it was taken off.
+       */
+      removal?: AgentHandOffDecision;
       /**
        * An agent's filing (project, space, track) is its OWN proposal
        * (`session-filing-gate.ts`). Present only when the patch carried one:
@@ -3276,6 +3289,59 @@ export async function updateFocusSession(
     }
   }
 
+  // ROSTER REMOVAL — one agent off the roster (`removeAgentId`), decided and
+  // applied here as its own act, so it never rides the update membrane: a
+  // person, or an agent removing ITSELF (a worker refusing the session),
+  // applies at once; an agent removing ANOTHER agent asks the hand-off's
+  // governance (`gateAgentRemoval`: propose unless a rule says auto). When
+  // nothing else was asked for, its outcome IS the answer.
+  let removal: AgentHandOffDecision | undefined;
+  if (params.removeAgentId !== undefined) {
+    const removing = params.removeAgentId.trim();
+    params = { ...params, removeAgentId: undefined };
+    let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
+    if (agentUserId && removing !== agentUserId) {
+      removal = await gateAgentRemoval({
+        userId,
+        agentUserId,
+        workspaceId: existing.workspaceId,
+        sessionId,
+        goal: existing.goal,
+        title: existing.title,
+        agentId: removing,
+      });
+      if (removal.status === "denied") {
+        return { status: "denied", reason: removal.reason };
+      }
+    }
+    if (!removal || removal.status === "granted") {
+      const { detachSessionAgent } = await import("./attach-session-agent.js");
+      const detached = await detachSessionAgent({
+        sessionId,
+        agentId: removing,
+        userId,
+      });
+      if (detached.status === "detached") roster = detached.agentIds;
+    }
+    if (!patchAsksForMore(params, criteriaChange)) {
+      if (removal?.status === "proposed") {
+        return {
+          status: "proposed",
+          proposalId: removal.proposalId,
+          proposalType: removal.proposalType,
+          summary: removal.summary,
+          reviewPath: removal.reviewPath,
+          reviewUrl: removal.reviewUrl,
+        };
+      }
+      return {
+        status: "updated",
+        session: { ...existing, agentIds: roster },
+        ...(removal ? { removal } : {}),
+      };
+    }
+  }
+
   // FILING — an agent's project / space / track filing is its OWN forced
   // proposal (`session-filing-gate.ts`), decided before the update membrane
   // like the hand-off above, so a rename or progress tick sent with it is not
@@ -4152,6 +4218,7 @@ export async function updateFocusSession(
     ...(sentBack ? { sentBack } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(handOff ? { handOff } : {}),
+    ...(removal ? { removal } : {}),
     ...(filing ? { filing } : {}),
     ...(subSessionsFiled && subSessionsFiled.length > 0
       ? { subSessionsFiled }
