@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { catalogProblems, createT } from "@synap-core/types/i18n";
 import { SPACE_MAP_CATALOGS } from "../../../../_lib/space-map/copy";
+
 import {
   SPACE_TABS,
   spacePageWidth,
@@ -20,6 +21,8 @@ import {
   spaceTabHref,
   spaceTabShown,
 } from "./space-tabs";
+
+const { en, fr } = SPACE_MAP_CATALOGS;
 
 const source = (path: string) =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
@@ -167,10 +170,39 @@ describe("the space page says every word through its catalog", () => {
       "space.tab.apiKeys",
       "space.tab.connections",
       "space.tab.governance",
-      "space.back",
       "space.tabs.label",
     ]) {
       expect(page).toContain(`t("${key}")`);
     }
+  });
+
+  it("the page draws no back button of its own: the sidebar's Your pod is the way back", () => {
+    const page = source("../page.tsx");
+    for (const gone of [
+      "space.back",
+      "ArrowLeft",
+      "router.push",
+      "useRouter",
+    ]) {
+      expect(page).not.toContain(gone);
+    }
+    // The catalogs lost the key with the button.
+    expect(en).not.toHaveProperty("space.back");
+    expect(fr).not.toHaveProperty("space.back");
+  });
+
+  it("the header mark is the shared one, read from settings.identity", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain("<IdentityMark");
+    expect(page).toContain("settingsIdentity(ws.settings)");
+    expect(page).not.toContain("colorForWorkspace");
+    expect(page).not.toContain("workspaceInitial");
+  });
+
+  it("the project filter is the page's ?project=, offered on the Home tab only", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain("PROJECT_PARAM");
+    expect(page).toContain("filterApplies(spaceTabShown(tab), home.state)");
+    expect(page).toContain("projectFilter={projectFilter}");
   });
 });

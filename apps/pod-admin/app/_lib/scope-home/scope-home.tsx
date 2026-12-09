@@ -84,8 +84,22 @@ export function ScopeHome({
   scope,
   canPickView = true,
   onChooseHome,
+  projectFilter = null,
+  holdForFilter = false,
+  onShowAll,
 }: {
   scope: HomeScope;
+  /**
+   * A space's project filter (frame contract 16): a cell Home reads this
+   * space, only what is filed in this project. Another project is another
+   * frame (the cell is keyed on it). It applies to a cell only: a view or a
+   * page ignores it.
+   */
+  projectFilter?: string | null;
+  /** The filter is being validated: draw the skeleton, not the unfiltered cell. */
+  holdForFilter?: boolean;
+  /** "Show all": clear the filter. Offered when the pod cannot narrow the cell. */
+  onShowAll?: () => void;
   /**
    * Opens the Home picker: the ONE act of a Home pod admin cannot draw
    * ("Choose another Home"). Omitted, that state explains with no act.
@@ -100,6 +114,8 @@ export function ScopeHome({
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const home = useHomeState(scope);
+  // Which filter the pod refused (one per filter: another project is a new try).
+  const [refusedFor, setRefusedFor] = useState<string | null>(null);
   switch (home.state) {
     case "loading":
       return <RendererSkeleton fill subject="cell" />;
@@ -109,12 +125,46 @@ export function ScopeHome({
         <ResourceRowError message={t("home.failedRead")} onRetry={home.retry} />
       );
     case "cell":
+      if (holdForFilter) return <RendererSkeleton fill subject="cell" />;
+      if (projectFilter && refusedFor === projectFilter) {
+        // The pod will not narrow this cell: say so, never a blank.
+        return (
+          <section
+            role="status"
+            aria-label={t("home.filter.refused.title")}
+            className="flex flex-col items-start gap-3 rounded-lg bg-content2 px-4 py-4"
+          >
+            <div className="flex flex-col gap-1">
+              <h2 className="text-small font-medium text-foreground">
+                {t("home.filter.refused.title")}
+              </h2>
+              <p className="max-w-prose text-small text-foreground/70">
+                {t("home.filter.refused.body")}
+              </p>
+            </div>
+            {onShowAll && (
+              <Button size="sm" variant="flat" onPress={onShowAll}>
+                {t("home.filter.showAll")}
+              </Button>
+            )}
+          </section>
+        );
+      }
       return (
         <CellByKey
-          // A new Home is a new frame, never the old one fed another cell.
-          key={home.cellKey}
+          // A new Home is a new frame, never the old one fed another cell;
+          // another project is another frame too.
+          key={`${home.cellKey}|${projectFilter ?? ""}`}
           cellKey={home.cellKey}
-          identity={{ anchor: { kind: scope.of, id: scope.id } }}
+          identity={{
+            anchor: { kind: scope.of, id: scope.id },
+            ...(projectFilter
+              ? {
+                  projectFilter,
+                  onProjectFilterRefused: () => setRefusedFor(projectFilter),
+                }
+              : {}),
+          }}
           workspaceId={scope.workspaceId}
           title={scope.name}
           fill

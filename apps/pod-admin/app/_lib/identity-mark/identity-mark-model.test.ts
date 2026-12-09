@@ -8,7 +8,11 @@ import { describe, expect, it } from "vitest";
 import { Briefcase } from "lucide-react";
 import { resolveProjectColorSlot } from "@synap-core/types/projects";
 import { glyphIcon } from "../object/kind-icon";
-import { identityColor, identityMarkFace } from "./identity-mark-model";
+import {
+  identityColor,
+  identityMarkFace,
+  settingsIdentity,
+} from "./identity-mark-model";
 
 describe("identityMarkFace", () => {
   it("draws the stored slot and emoji", () => {
@@ -59,5 +63,36 @@ describe("glyphIcon", () => {
     expect(glyphIcon("no-such-glyph")).toBe(null);
     // Not carried by this bundle: the mark draws the initials, never a cube.
     expect(glyphIcon("briefcase")).not.toBe(Briefcase);
+  });
+});
+
+describe("settingsIdentity (the space header's mark reads settings.identity)", () => {
+  it("reads the stored slot and icon", () => {
+    expect(
+      settingsIdentity({ identity: { colorSlot: 5, icon: "glyph:briefcase" } })
+    ).toEqual({ colorSlot: 5, icon: "glyph:briefcase" });
+  });
+
+  it("none stored, or a malformed value, is none chosen", () => {
+    const none = { colorSlot: null, icon: null };
+    expect(settingsIdentity({})).toEqual(none);
+    expect(settingsIdentity(null)).toEqual(none);
+    expect(settingsIdentity({ identity: "x" })).toEqual(none);
+    expect(settingsIdentity({ identity: { colorSlot: 99, icon: 3 } })).toEqual(
+      none
+    );
+    expect(settingsIdentity({ identity: { colorSlot: 1.5 } })).toEqual(none);
+  });
+
+  it("feeds the mark: a stored glyph is drawn, not the initials", () => {
+    const face = identityMarkFace({
+      id: "s-1",
+      name: "Brand",
+      ...settingsIdentity({
+        identity: { colorSlot: 5, icon: "glyph:briefcase" },
+      }),
+    });
+    expect(face.kind).toBe("glyph");
+    expect(face.color).toBe("var(--synap-identity-5)");
   });
 });
