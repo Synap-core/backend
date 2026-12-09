@@ -48,10 +48,7 @@ export async function entityIdsInSpace(
     .select({ id: entities.id })
     .from(entities)
     .where(
-      and(
-        inArray(entities.id, unique),
-        inSpaceEntityWhere(userId, workspaceId)
-      )
+      and(inArray(entities.id, unique), inSpaceEntityWhere(userId, workspaceId))
     );
   return new Set(rows.map((r) => r.id));
 }
