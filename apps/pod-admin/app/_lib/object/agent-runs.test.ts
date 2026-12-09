@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   handOffCandidates,
+  handOverInput,
   liveRunsOf,
   notRunningActs,
   runningByAgent,
@@ -203,6 +204,7 @@ describe("a session nobody runs: who else, and which act leads", () => {
     live: false,
     computer: { agentUserId: PC, name: "devbox" },
     wake: { state: "can_wake", why: null },
+    allowedWork: ["code", "work-folder"],
     ...over,
   });
 
@@ -218,10 +220,31 @@ describe("a session nobody runs: who else, and which act leads", () => {
       roster({ agentUserId: "idle" }),
       roster({ agentUserId: "live", live: true }),
     ];
-    expect(handOffCandidates(list, A).map((a) => a.agentUserId)).toEqual([
-      "live",
-      "idle",
-    ]);
+    expect(
+      handOffCandidates(list, A, "code").map((a) => a.agentUserId)
+    ).toEqual(["live", "idle"]);
+  });
+
+  it("never one that does not take the session's work (the pod would refuse it wrong_work)", () => {
+    const list = [
+      roster({ agentUserId: "folder", allowedWork: ["work-folder"] }),
+      roster({ agentUserId: "none", allowedWork: [] }),
+      roster({ agentUserId: "code", allowedWork: ["code"] }),
+    ];
+    expect(
+      handOffCandidates(list, A, "code").map((a) => a.agentUserId)
+    ).toEqual(["code"]);
+    expect(
+      handOffCandidates(list, A, "work-folder").map((a) => a.agentUserId)
+    ).toEqual(["folder"]);
+  });
+
+  it("handing over is one act: the new agent on, the one nobody runs off", () => {
+    expect(handOverInput("s1", B, A)).toEqual({
+      id: "s1",
+      agentId: B,
+      removeAgentId: A,
+    });
   });
 
   it("its wake fix leads when the pod knows why and where", () => {

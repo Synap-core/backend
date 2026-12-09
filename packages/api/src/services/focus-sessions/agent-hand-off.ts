@@ -11,8 +11,10 @@
  * (rung 2.8) is the override.
  *
  * Who never reaches this door:
- *  - a PERSON staffing their own session (no `agentUserId`): applied directly,
- *    exactly as before — relay "Give to agent" is this path;
+ *  - a PERSON staffing their own session (no `agentUserId`): applied directly
+ *    — relay "Give to agent" and pod admin's "Hand to another agent" are
+ *    this path (tRPC `attachAgent`) — after THE route's refusal below
+ *    (`sessionHandOffRefusal`);
  *  - an agent adding ITSELF: joining work is not handing it to anyone.
  *
  * ONE gate, every door: `updateFocusSession` (MCP `synap_update_session`
@@ -94,6 +96,33 @@ export async function handOffRefusal(p: {
   const misfit = await workMisfit({ agentId: p.agentId, session: p.session });
   if (!misfit) return null;
   return `${resolveRouteRefusalLine({ reason: "wrong_work", who, ...misfit })} Hand it to an agent that takes it (synap_list_agents).`;
+}
+
+/**
+ * {@link handOffRefusal} for a SESSION, from ids: the agent's name and the
+ * session's work shape are read here, so the work must fit (`wrong_work`)
+ * as on every other door. A person's own door (tRPC `attachAgent`) asks it
+ * before the append: one rule, not a second check.
+ */
+export async function sessionHandOffRefusal(p: {
+  ownerId: string;
+  sessionId: string;
+  agentId: string;
+}): Promise<string | null> {
+  const [[agent], session] = await Promise.all([
+    db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, p.agentId))
+      .limit(1),
+    readSessionWorkShape(p.sessionId),
+  ]);
+  return handOffRefusal({
+    ownerId: p.ownerId,
+    agentId: p.agentId,
+    agentName: agent?.name,
+    session,
+  });
 }
 
 /** The agents in `agentIds` that are NOT the acting agent (a hand-off), deduped. */

@@ -13,9 +13,11 @@
  *   • nobody runs it (`agent_not_running`): the mark, why when the pod knows
  *     (its wake refusal), and for the owner ONE filled act: its wake fix
  *     (its computer's page) when that is why, else "Hand to another agent"
- *     (`focusSessions.attachAgent`, the roster's append door) over the agents
- *     that can take the person's work (`agentUsers.roster`, read only in
- *     this state);
+ *     over the agents that take the person's work AND this session's
+ *     (`agentUsers.roster` `allowedWork` ∋ `sessionWorkProtocol`, read only
+ *     in this state): `focusSessions.attachAgent` with `removeAgentId`, one
+ *     act that puts the new agent on and takes the one nobody runs off,
+ *     after the pod's own refusal (`wrong_work` included);
  *   • nothing to tell: OMITTED. A failed holder read says so, with a retry.
  */
 
@@ -35,6 +37,7 @@ import {
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
 import type { UnitTone } from "@synap-core/types/units";
+import type { WorkProtocol } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { computerHref } from "../../../../lib/console-nav";
 import {
@@ -49,6 +52,7 @@ import { toneFillClass, toneTextClass } from "../../tone";
 import { objectPage } from "../content/markdown-model";
 import {
   handOffCandidates,
+  handOverInput,
   notRunningActs,
   sessionRunView,
   type HolderSectionLike,
@@ -63,11 +67,14 @@ const DOOR =
 
 export function SessionRunSection({
   sessionId,
+  work,
   holder,
   owner,
   onRetry,
 }: {
   sessionId: string;
+  /** Its work protocol (`sessionWorkProtocol`): who else may take it. */
+  work: WorkProtocol;
   holder: HolderSectionLike | null | undefined;
   /** The owner acts; a member reads (decision C). */
   owner: boolean;
@@ -142,7 +149,11 @@ export function SessionRunSection({
               <Where agent={view.agent} computer={view.computer} />
             </p>
             {owner ? (
-              <NotRunningActs sessionId={sessionId} agent={view.agent} />
+              <NotRunningActs
+                sessionId={sessionId}
+                work={work}
+                agent={view.agent}
+              />
             ) : (
               <p className="text-[12.5px] text-foreground/65">
                 {t("run.nobody")}
@@ -222,9 +233,11 @@ function Where({
  */
 function NotRunningActs({
   sessionId,
+  work,
   agent,
 }: {
   sessionId: string;
+  work: WorkProtocol;
   agent: RunAgent;
 }) {
   const t = objectViewsT();
@@ -253,7 +266,7 @@ function NotRunningActs({
     );
   }
   const own = roster.data.agents.find((a) => a.agentUserId === agent.id);
-  const candidates = handOffCandidates(roster.data.agents, agent.id);
+  const candidates = handOffCandidates(roster.data.agents, agent.id, work);
   const why = own?.wake.state === "cant_wake" ? own.wake.why : null;
   const fixHref =
     why && own?.computer?.agentUserId
@@ -297,20 +310,17 @@ function NotRunningActs({
           onAction={(key) => {
             const to = candidates.find((a) => a.agentUserId === String(key));
             if (!to) return;
-            attach.mutate(
-              { id: sessionId, agentId: to.agentUserId },
-              {
-                onSuccess: async () => {
-                  addToast({
-                    title: t("run.handedTo", {
-                      agent: to.name ?? resolveObjectNoun("agent"),
-                    }),
-                    color: "default",
-                  });
-                  await utils.focusSessions.get.invalidate({ id: sessionId });
-                },
-              }
-            );
+            attach.mutate(handOverInput(sessionId, to.agentUserId, agent.id), {
+              onSuccess: async () => {
+                addToast({
+                  title: t("run.handedTo", {
+                    agent: to.name ?? resolveObjectNoun("agent"),
+                  }),
+                  color: "default",
+                });
+                await utils.focusSessions.get.invalidate({ id: sessionId });
+              },
+            });
           }}
         >
           {(a) => (

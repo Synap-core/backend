@@ -29643,6 +29643,13 @@ export interface HandoffAgent {
 	 * wake lease and its "Wakes agents" switch is on (`computer-waker.ts`).
 	 */
 	wake: AgentWake;
+	/**
+	 * The work it may be handed (`readAllowedWork`: its template's `accepts` ∩
+	 * its computer's `takes`, decision a47cab7b): a session hand-off fits when
+	 * the session's protocol (`sessionWorkProtocol`) is in it, else the
+	 * hand-off is refused `wrong_work`.
+	 */
+	allowedWork: WorkProtocol[];
 	/** direct = lands on the roster now; asks_you = the person approves first. */
 	handOff: HandOffPreview;
 	/** Why it asks or is blocked (the resolver's or the route's words). */
@@ -46897,11 +46904,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentId: string;
 				id: string;
+				removeAgentId?: string | undefined;
 			};
 			meta: object;
 			output: {
 				added: boolean;
 				agentIds: string[];
+				removed: boolean;
 			};
 		}>;
 		attachInput: import("@trpc/server").TRPCMutationProcedure<{

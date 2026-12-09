@@ -87,6 +87,7 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { sessionWorkProtocol } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { openIn, publisherExit } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
@@ -537,6 +538,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
 
         <SessionRunSection
           sessionId={id}
+          work={sessionWorkProtocol(session)}
           holder={session.continuation.holder}
           owner={owner}
           onRetry={() => void query.refetch()}

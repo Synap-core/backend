@@ -92,10 +92,12 @@ const holder = (over: Record<string, unknown>) => ({
 const render = (props: {
   holder: Parameters<typeof SessionRunSection>[0]["holder"];
   owner?: boolean;
+  work?: "code" | "work-folder";
 }) =>
   renderToStaticMarkup(
     <SessionRunSection
       sessionId={SESSION}
+      work={props.work ?? "code"}
       holder={props.holder}
       owner={props.owner ?? true}
       onRetry={() => undefined}
@@ -154,6 +156,7 @@ describe("SessionRunSection", () => {
           live: false,
           computer: { agentUserId: PC, name: "devbox" },
           wake: { state: "cant_wake", why: "computer_offline", how: null },
+          allowedWork: ["code", "work-folder"],
         },
         {
           agentUserId: B,
@@ -163,6 +166,7 @@ describe("SessionRunSection", () => {
           live: true,
           computer: { agentUserId: PC, name: "devbox" },
           wake: { state: "awake", why: null, how: null },
+          allowedWork: ["code", "work-folder"],
         },
       ],
       computers: [],
@@ -191,6 +195,7 @@ describe("SessionRunSection", () => {
           live: true,
           computer: null,
           wake: { state: "awake", why: null, how: null },
+          allowedWork: ["code", "work-folder"],
         },
       ],
       computers: [],
@@ -201,6 +206,31 @@ describe("SessionRunSection", () => {
     expect(text(html)).not.toContain("Open its computer");
     expect(filled(html)).toBe(1);
     expect(text(html)).toContain("Hand to another agent");
+  });
+
+  it("no agent takes this session's work: no hand-off is offered, never one the pod refuses", () => {
+    h.answers.set("agentUsers.roster", {
+      agents: [
+        {
+          agentUserId: B,
+          name: "Codex",
+          canTakeYourWork: true,
+          paused: false,
+          live: true,
+          computer: null,
+          wake: { state: "awake", why: null, how: null },
+          allowedWork: ["code"],
+        },
+      ],
+      computers: [],
+    });
+    const html = render({
+      holder: holder({ waitKind: "agent_not_running", runner: null }),
+      work: "work-folder",
+    });
+    expect(text(html)).toContain("Agent not running");
+    expect(text(html)).not.toContain("Hand to another agent");
+    expect(html).not.toContain("<button");
   });
 
   it("a member reads the state and is offered nothing", () => {

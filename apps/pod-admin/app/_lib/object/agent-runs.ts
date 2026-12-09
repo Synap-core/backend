@@ -12,7 +12,8 @@
  *     nothing (OMIT). A failed holder read is `failed`, never "nothing".
  *   • An agent's live runs (`liveRunsOf`) and a computer's running agents
  *     (`runningByAgent`), from the same holder on each list row.
- *   • Who else could take a session nobody runs (`handOffCandidates`) and
+ *   • Who else could take a session nobody runs, and takes its work
+ *     (`handOffCandidates`), and
  *     which act leads (`notRunningActs`): its wake fix when the pod knows
  *     why it cannot wake, else another agent.
  *
@@ -228,26 +229,44 @@ export interface RosterAgentLike {
   live: boolean;
   computer: { agentUserId: string | null; name: string } | null;
   wake: { state: string; why: string | null };
+  /** The work it may be handed (template accepts ∩ computer takes). */
+  allowedWork: readonly string[];
 }
 
 /**
  * Who else could pick a session up: an agent that takes the person's work
- * (`canTakeYourWork`, THE route's answer), is not paused and can be got
- * working (not `cant_wake`). Running ones first; never the agent nobody runs.
+ * (`canTakeYourWork`, THE route's answer), takes THIS session's work
+ * (`allowedWork` holds its protocol, `sessionWorkProtocol`: else the pod
+ * refuses it `wrong_work`), is not paused and can be got working (not
+ * `cant_wake`). Running ones first; never the agent nobody runs.
  */
 export function handOffCandidates(
   agents: readonly RosterAgentLike[],
-  currentAgentId: string
+  currentAgentId: string,
+  work: string
 ): RosterAgentLike[] {
   return agents
     .filter(
       (a) =>
         a.agentUserId !== currentAgentId &&
         a.canTakeYourWork &&
+        a.allowedWork.includes(work) &&
         !a.paused &&
         a.wake.state !== "cant_wake"
     )
     .sort((a, b) => Number(b.live) - Number(a.live));
+}
+
+/**
+ * Handing a session nobody runs to another agent, as ONE act on
+ * `focusSessions.attachAgent`: the new agent on, the one nobody runs off.
+ */
+export function handOverInput(
+  sessionId: string,
+  toAgentId: string,
+  fromAgentId: string
+): { id: string; agentId: string; removeAgentId: string } {
+  return { id: sessionId, agentId: toAgentId, removeAgentId: fromAgentId };
 }
 
 export type NotRunningAct = "fix_wake" | "hand_off";
