@@ -88,10 +88,15 @@ describe("migration 0498 — agent_add host jobs", () => {
         )
       ).rejects.toThrow(/host_jobs_installation_required/);
     }
+    const inst = await pg.query<{ id: string }>(
+      `INSERT INTO installations (user_id, kind, capability_key, machine_user_id)
+       VALUES ('u', 'tool', 'k', 'm') RETURNING id`
+    );
     await expect(
       pg.query(
-        `INSERT INTO host_jobs (kind, user_id, machine_user_id, spec)
-         VALUES ('agent_remove', 'u', 'm', '{}'::jsonb)`
+        `INSERT INTO host_jobs (kind, installation_id, user_id, machine_user_id, spec)
+         VALUES ('agent_remove', $1, 'u', 'm', '{}'::jsonb)`,
+        [inst.rows[0]!.id]
       )
     ).rejects.toThrow(/host_jobs_kind_check/);
     await pg.close();

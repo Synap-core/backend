@@ -135,6 +135,11 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The template's practices land ON CONFLICT of this partial unique (0390),
+  // which the plain DDL above does not make.
+  await h.client!.exec(
+    `create unique index agent_configs_user_preset_unique on agent_configs (user_id, preset_key) where preset_key is not null`
+  );
   h.admins.add(ADMIN);
   for (const id of [HUMAN, STRANGER, ADMIN])
     await q(
