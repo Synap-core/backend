@@ -100,7 +100,11 @@ const recordInboundMessageMock = vi.fn((..._args: unknown[]) =>
     contextObjectId: null,
     inboundHash: "hash-1",
     recorded: true,
+    messageRowId: "msg-row-1",
   })
+);
+const holdMailgunAttachmentsMock = vi.fn((..._args: unknown[]) =>
+  Promise.resolve({ held: 1, failed: 0 })
 );
 
 function chainable(result: unknown) {
@@ -189,6 +193,12 @@ vi.mock("../services/messaging-account-service.js", () => ({
 vi.mock("../services/connectors/inbound-recorder.js", () => ({
   recordInboundMessage: (...args: unknown[]) =>
     recordInboundMessageMock(...args),
+}));
+// The holder reaches the one door for outside media (a heavy graph): stubbed,
+// its own rows are services/mailgun/hold-mailgun-attachments.test.ts.
+vi.mock("../services/mailgun/hold-mailgun-attachments.js", () => ({
+  holdMailgunAttachments: (...args: unknown[]) =>
+    holdMailgunAttachmentsMock(...args),
 }));
 const recordAcceptedRelationMock = vi.fn();
 vi.mock("../services/connectors/linkedin-reach-sync.js", () => ({
@@ -710,6 +720,7 @@ async function postMailgun(
 describe("mailgun inbound webhook", () => {
   beforeEach(() => {
     recordInboundMessageMock.mockClear();
+    holdMailgunAttachmentsMock.mockClear();
     vaultSecret = MG_SIGNING_KEY;
     identityResolution = { match: null, entity: null };
     toolRow = {
@@ -842,6 +853,63 @@ describe("mailgun inbound webhook", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ received: true, ignored: true });
     expect(recordInboundMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("holds the email's own file parts through the door, bound to the channel and the stored message", async () => {
+    const form = mailgunForm();
+    form.set("attachment-count", "2");
+    form.set(
+      "attachment-2",
+      new File(["second"], "b.txt", { type: "text/plain" })
+    );
+    form.set(
+      "attachment-1",
+      new File(["first"], "a.txt", { type: "text/plain" })
+    );
+    const res = await postMailgun(MG_TOKEN, form);
+    expect(res.status).toBe(200);
+    expect(holdMailgunAttachmentsMock).toHaveBeenCalledTimes(1);
+    const arg = holdMailgunAttachmentsMock.mock.calls[0][0] as {
+      channelId: string;
+      messageId: string;
+      userId: string;
+      collected: { files: Array<{ name: string }>; overCap: number };
+    };
+    expect(arg.channelId).toBe("chan-1");
+    expect(arg.messageId).toBe("msg-row-1");
+    expect(arg.userId).toBe(OWNER_ID);
+    expect(arg.collected.files.map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("a message with no attachments holds nothing (as before)", async () => {
+    const res = await postMailgun(MG_TOKEN, mailgunForm());
+    expect(res.status).toBe(200);
+    expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
+  });
+
+  it("a duplicate delivery (not recorded) holds nothing twice", async () => {
+    recordInboundMessageMock.mockResolvedValueOnce({
+      channelId: "chan-1",
+      contextObjectId: null,
+      inboundHash: "hash-1",
+      recorded: false,
+    } as never);
+    const form = mailgunForm();
+    form.set("attachment-1", new File(["x"], "a.txt", { type: "text/plain" }));
+    const res = await postMailgun(MG_TOKEN, form);
+    expect(res.status).toBe(200);
+    expect(holdMailgunAttachmentsMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a body past the 1 MB webhook cap (files ride it) and refuses one past the Mailgun bound", async () => {
+    const ok = await postMailgun(MG_TOKEN, mailgunForm(), {
+      "content-length": String(20 * 1024 * 1024),
+    });
+    expect(ok.status).toBe(200);
+    const tooBig = await postMailgun(MG_TOKEN, mailgunForm(), {
+      "content-length": String(41 * 1024 * 1024),
+    });
+    expect(tooBig.status).toBe(413);
   });
 
   it("rejects a request missing the Mailgun signature fields", async () => {
