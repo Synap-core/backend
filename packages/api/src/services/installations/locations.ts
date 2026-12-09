@@ -740,6 +740,8 @@ export async function noteFolderJobFinished(job: HostJobRow): Promise<void> {
     typeof folderFor?.installationId === "string"
       ? folderFor.installationId
       : job.installationId;
+  // A verb run always works on an installation (CHECK, 0498).
+  if (!target || !job.installationId) return;
   const path = String((job.parameters as { path?: unknown }).path ?? "");
   const slot = `folder:${job.machineUserId}:${path}`;
   try {

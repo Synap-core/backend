@@ -9,6 +9,7 @@
  *   POST /host-jobs/:id/heartbeat  HeartbeatBody  → HeartbeatAnswer
  *   POST /host-jobs/:id/report     ReportBody     → ReportAnswer
  *   POST /host-jobs/:id/uploads    UploadBody     → presigned PUT (a hosted verb's output)
+ *   POST /host-jobs/:id/agent-key  AgentKeyBody   → AgentKeyAnswer (an `agent_add`'s key, once)
  *   POST /host-jobs/:id/finish     FinishBody     → FinishAnswer
  *   GET  /host-jobs/:id/logs                      → LogsAnswer (the owner)
  *
@@ -33,7 +34,12 @@
 
 import { z } from "zod";
 
-/** What a host job does. Mirrors `host_jobs.kind` (0409). */
+/**
+ * What a host job does. Mirrors `host_jobs.kind` (0409, 0498). `agent_add`
+ * (0498) adds an agent from a template to the computer: it has no
+ * installation, and a runner leases one only when its lease names it in
+ * `jobKinds` (an older runner never gets a job it cannot run).
+ */
 export const HOST_JOB_WIRE_KINDS = [
   "install",
   "remove",
@@ -41,7 +47,9 @@ export const HOST_JOB_WIRE_KINDS = [
   "verify",
   "provider_op",
   "verb",
+  "agent_add",
 ] as const;
+export type HostJobWireKind = (typeof HOST_JOB_WIRE_KINDS)[number];
 
 /** Each log end, in UTF-8 bytes, as the box runner's. */
 export const HOST_LOG_CAP = 64 * 1024;
@@ -107,6 +115,14 @@ export const HostJobLeaseBodySchema = z
       .min(0)
       .max(HOST_LEASE_WAIT_MAX_SECONDS)
       .optional(),
+    /**
+     * The kinds this runner can run beyond the installation kinds (install,
+     * remove, update, verify, provider_op, verb), e.g. `["agent_add"]`.
+     * Absent: the installation kinds only, so an older runner never leases a
+     * job it cannot run. A kind this pod does not know is ignored (a newer
+     * runner on an older pod still leases).
+     */
+    jobKinds: z.array(z.string().min(1).max(32)).max(20).optional(),
   })
   .passthrough();
 
@@ -323,10 +339,14 @@ export type HostJobReportBody = z.input<typeof HostJobReportBodySchema>;
 export type HostJobFinishBody = z.input<typeof HostJobFinishBodySchema>;
 export type HostLog = z.output<typeof HostLogSchema>;
 
-/** A leased job, as the lease route answers it. */
+/**
+ * A leased job of an installation, as the lease route answers it. A job with
+ * no installation (`agent_add`) is a {@link LeasedAgentAddJob}: the lease
+ * answers {@link LeasedJob}, told apart by `kind`.
+ */
 export interface LeasedHostJob {
   id: string;
-  kind: (typeof HOST_JOB_WIRE_KINDS)[number];
+  kind: Exclude<HostJobWireKind, "agent_add">;
   leaseId: string;
   leaseExpiresAt: string;
   heartbeatIntervalSeconds: number;
@@ -414,15 +434,17 @@ export interface HostJobHeartbeatAnswer {
 }
 
 export interface HostJobReportAnswer {
-  installationId: string;
-  /** The installation's stored status after the report. */
-  status: string;
+  /** null for a job with no installation (`agent_add`). */
+  installationId: string | null;
+  /** The installation's stored status after the report (null: none). */
+  status: string | null;
 }
 
 export interface HostJobFinishAnswer {
   id: string;
   status: "done" | "failed" | "stopped";
-  installationStatus: string;
+  /** null for a job with no installation (`agent_add`). */
+  installationStatus: string | null;
   /** A hosted verb's files as the pod stored them. */
   files?: HostJobStoredFile[];
 }
@@ -448,4 +470,80 @@ export interface HostJobLogsAnswer {
   log: HostLog | null;
   logReceivedAt: string | null;
   logsRequestedAt: string | null;
+}
+
+// ── agent_add (0498): add an agent from a template to this computer ────────
+
+/**
+ * An `agent_add` job's `spec`, as queued by the person's click in pod admin
+ * (`machines.addAgent`; the click IS the approval). It carries NO secret: the
+ * agent's key is minted only when the computer collects it, once, through
+ * `POST /host-jobs/:id/agent-key` (claim before mint, the device flow's
+ * rule), and never lands in the spec, the parameters, the evidence or a log.
+ */
+export interface AgentAddJobSpec {
+  op: "agent_add";
+  /** The agent template (`GET /api/hub/agent-templates/:slug` reads it). */
+  templateSlug: string;
+  /** Its program (the template's harness), e.g. `claude-code`. */
+  agentType: string;
+  /** The agent the click made, on this computer (one per computer, seat, program, duty). */
+  agentUserId: string;
+  /** Its duty's slug, null for the program's plain agent. */
+  role: string | null;
+  /** The OS user on the computer it runs as (the computer key's seat), null when none. */
+  seat: string | null;
+}
+
+/** A leased `agent_add` job: no installation, its spec says what to add. */
+export interface LeasedAgentAddJob {
+  id: string;
+  kind: "agent_add";
+  leaseId: string;
+  leaseExpiresAt: string;
+  heartbeatIntervalSeconds: number;
+  attempt: number;
+  queuedAt: string;
+  installation: null;
+  spec: AgentAddJobSpec;
+  parameters: Record<string, unknown>;
+}
+
+/** What `POST /host-jobs/lease` answers in `job`. */
+export type LeasedJob = LeasedHostJob | LeasedAgentAddJob;
+
+/** `POST /host-jobs/:id/agent-key`: the lease the runner holds. */
+export const HostJobAgentKeyBodySchema = z.object({ leaseId: LeaseId });
+export type HostJobAgentKeyBody = z.input<typeof HostJobAgentKeyBodySchema>;
+
+/**
+ * The agent's key, answered ONCE per job (a second call is 409
+ * `ALREADY_COLLECTED`), only while the job runs (after a `phase: "running"`
+ * heartbeat). The runner writes it into the agent's MCP config and never logs
+ * it.
+ */
+export interface HostJobAgentKeyAnswer {
+  agentUserId: string;
+  agentType: string;
+  templateSlug: string;
+  role: string | null;
+  seat: string | null;
+  /** "Claude Code on devbox". */
+  displayName: string;
+  apiKey: string;
+  keyId: string;
+  expiresAt: string | null;
+}
+
+/**
+ * What an `agent_add` finish sends in `output` (stored as is on the job's
+ * evidence, read by pod admin): whether the template's program was found on
+ * the computer (`detect`) and whether it is signed in (`login`, the template's
+ * `requires.login` check; absent when the template declares none).
+ */
+export interface AgentAddJobOutput {
+  detect: { found: boolean; version?: string | null; path?: string | null };
+  login?: { ok: boolean; exitCode?: number | null; excerpt?: string };
+  /** Where the runner wrote the agent's MCP config: a path, never its content. */
+  mcpConfigPath?: string;
 }

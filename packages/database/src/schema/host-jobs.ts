@@ -36,7 +36,10 @@ import { installations } from "./installations.js";
 import { installationBindings } from "./installation-bindings.js";
 import { skills } from "./skills.js";
 
-/** What a host job does (plan 64072312 U4). */
+/**
+ * What a host job does (plan 64072312 U4). `agent_add` (0498) adds an agent
+ * from a template to the computer: the one kind with no installation.
+ */
 export const HOST_JOB_KINDS = [
   "install",
   "remove",
@@ -44,6 +47,7 @@ export const HOST_JOB_KINDS = [
   "verify",
   "provider_op",
   "verb",
+  "agent_add",
 ] as const;
 export type HostJobKind = (typeof HOST_JOB_KINDS)[number];
 
@@ -103,9 +107,15 @@ export const hostJobs = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     kind: text("kind", { enum: HOST_JOB_KINDS }).notNull(),
-    installationId: uuid("installation_id")
-      .notNull()
-      .references(() => installations.id, { onDelete: "cascade" }),
+    /**
+     * The installation the job works on. Null only for `agent_add` (0498,
+     * CHECK `host_jobs_installation_required`): adding an agent installs
+     * nothing the pod tracks as an installation.
+     */
+    installationId: uuid("installation_id").references(
+      () => installations.id,
+      { onDelete: "cascade" }
+    ),
     /** The binding a `provider_op` job serves, when it serves one. */
     bindingId: uuid("binding_id").references(() => installationBindings.id, {
       onDelete: "set null",
@@ -162,6 +172,15 @@ export const hostJobs = pgTable(
       withTimezone: true,
     }),
     evidence: jsonb("evidence").$type<HostJobEvidence>(),
+    /**
+     * When the computer collected the agent's key (`agent_add`, 0498): the
+     * one-time claim, set before the key is minted, so a job hands out at
+     * most one key. Null for every other kind.
+     */
+    keyCollectedAt: timestamp("key_collected_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
     error: text("error"),
     queuedAt: timestamp("queued_at", { mode: "date", withTimezone: true })
       .notNull()
