@@ -6770,6 +6770,7 @@ CREATE INDEX IF NOT EXISTS "idx_host_jobs_user_queued"
 -- open add per agent.
 ALTER TABLE "host_jobs" ALTER COLUMN "installation_id" DROP NOT NULL;
 ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "key_collected_at" timestamptz;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "collected_key_id" uuid;
 ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
 ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
   CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add'));

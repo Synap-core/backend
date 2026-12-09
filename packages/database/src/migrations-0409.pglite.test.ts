@@ -83,7 +83,7 @@ const STUBS = `
 const TABLES: Array<{ table: PgTable; columns: number }> = [
   { table: installations, columns: 32 },
   { table: installationBindings, columns: 22 },
-  { table: hostJobs, columns: 32 },
+  { table: hostJobs, columns: 33 },
 ];
 
 async function fresh(): Promise<PGlite> {

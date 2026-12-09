@@ -27,7 +27,18 @@
 
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
-import { and, db, eq, inArray, isNull, drizzleSql } from "@synap/database";
+import {
+  and,
+  asc,
+  db,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  or,
+  drizzleSql,
+} from "@synap/database";
 import {
   HOST_RUNNER_SCOPE,
   agentTemplates,
@@ -62,7 +73,12 @@ import {
 } from "./machine-connect.js";
 import { loadManageableMachine } from "./machine-roster.js";
 import {
+  AGENT_ADD_EXPIRED,
+  AGENT_ADD_QUEUED_MAX_SECONDS,
+  agentAddsOf,
   claimAgentAddKey,
+  closeOpenAgentAdds,
+  noteCollectedAgentKey,
   type AgentKeyClaimRefusal,
   type HostRunner,
 } from "./host-jobs/host-jobs.js";
@@ -78,6 +94,8 @@ export interface AgentAddQueued {
   jobId: string;
   agentUserId: string;
   agentType: string;
+  /** The template the queued add installs (the one waiting, when it already was). */
+  templateSlug: string;
   /** true: an add for this agent was already waiting; it is that one. */
   alreadyQueued: boolean;
 }
@@ -104,7 +122,8 @@ async function hostRunnerSeat(machine: {
       and(
         eq(apiKeys.userId, machine.id),
         eq(apiKeys.isActive, true),
-        isNull(apiKeys.revokedAt)
+        isNull(apiKeys.revokedAt),
+        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date()))
       )
     );
   const hosting = keys.filter((k) =>
@@ -126,9 +145,115 @@ async function hostRunnerSeat(machine: {
 }
 
 /**
+ * The person's agent of this program on this computer, seat and duty: the
+ * identity the one key door resolves (`findOrCreateServiceAgentUser`, oldest
+ * first), read without creating anything. Null: none.
+ */
+async function agentOnComputer(q: {
+  personId: string;
+  agentType: string;
+  machineId: string;
+  seat: string | null;
+  role: string | null;
+}): Promise<{ id: string; templateSlug: string | null } | null> {
+  const [row] = await db
+    .select({ id: users.id, templateSlug: users.agentTemplateSlug })
+    .from(users)
+    .where(
+      and(
+        eq(users.userType, "agent"),
+        eq(users.agentType, q.agentType),
+        eq(users.createdByUserId, q.personId),
+        eq(users.isPersonalAgent, false),
+        eq(users.hostUserId, q.machineId),
+        q.seat ? eq(users.hostSeat, q.seat) : isNull(users.hostSeat),
+        q.role ? eq(users.agentRole, q.role) : isNull(users.agentRole)
+      )
+    )
+    .orderBy(asc(users.createdAt))
+    .limit(1);
+  return row ?? null;
+}
+
+/** The person's agent of this program and duty on NO computer, if any. */
+async function computerlessAgent(q: {
+  personId: string;
+  agentType: string;
+  role: string | null;
+}): Promise<string | null> {
+  const [row] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.userType, "agent"),
+        eq(users.agentType, q.agentType),
+        eq(users.createdByUserId, q.personId),
+        eq(users.isPersonalAgent, false),
+        isNull(users.hostUserId),
+        q.role ? eq(users.agentRole, q.role) : isNull(users.agentRole)
+      )
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** Does this agent hold a working key now (active, not revoked, not expired)? */
+async function hasLiveKey(agentUserId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: apiKeys.id })
+    .from(apiKeys)
+    .where(
+      and(
+        eq(apiKeys.userId, agentUserId),
+        eq(apiKeys.keyType, "hub_inbound"),
+        eq(apiKeys.isActive, true),
+        isNull(apiKeys.revokedAt),
+        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date()))
+      )
+    )
+    .limit(1);
+  return !!row;
+}
+
+/** The open add of this agent, with the template it installs. */
+async function openAddOf(
+  agentUserId: string
+): Promise<{ id: string; templateSlug: string } | null> {
+  const [row] = await db
+    .select({
+      id: hostJobs.id,
+      templateSlug: drizzleSql<string>`${hostJobs.spec} ->> 'templateSlug'`,
+    })
+    .from(hostJobs)
+    .where(
+      and(
+        eq(hostJobs.kind, "agent_add"),
+        inArray(hostJobs.status, [...OPEN_JOB]),
+        agentAddsOf([agentUserId])
+      )
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+const otherTemplate = (shown: string, slug: string) =>
+  new TRPCError({
+    code: "CONFLICT",
+    message: `${shown} already follows the ${slug} template. Remove it first to add it from another template.`,
+  });
+
+/**
  * The click: make the agent on the computer and queue its `agent_add` job.
  * The caller has already checked that a signed-in person acts, with proof of
  * presence; `personId` is that person, and only their own computer is found.
+ *
+ * Lead decision (session ed32d30f): this door ADDS an agent, nothing else. An
+ * agent already working on this computer (a live key) is refused, as is
+ * another template for the same program; a new key for an existing agent is
+ * a future explicit action, never a side effect of a click. The person's
+ * agent of this program on NO computer is not pulled in silently: the click
+ * is refused with the move door named.
  */
 export async function addAgentToComputer(args: {
   personId: string;
@@ -166,47 +291,76 @@ export async function addAgentToComputer(args: {
     roleLabel: duty?.label ?? null,
     hostName: machine.name,
   });
+  const identity = {
+    personId: args.personId,
+    agentType,
+    machineId: machine.id,
+    seat,
+    role,
+  };
+
+  const existing = await agentOnComputer(identity);
+  if (existing) {
+    if (existing.templateSlug && existing.templateSlug !== template.slug)
+      throw otherTemplate(shown, existing.templateSlug);
+    // A click nobody served within a day ends before it is looked at.
+    await closeOpenAgentAdds(
+      and(
+        agentAddsOf([existing.id]),
+        eq(hostJobs.status, "queued"),
+        lt(
+          hostJobs.queuedAt,
+          new Date(Date.now() - AGENT_ADD_QUEUED_MAX_SECONDS * 1000)
+        )
+      )!,
+      AGENT_ADD_EXPIRED
+    );
+    const waiting = await openAddOf(existing.id);
+    if (waiting) {
+      if (waiting.templateSlug !== template.slug)
+        throw otherTemplate(shown, waiting.templateSlug);
+      return {
+        status: "queued",
+        jobId: waiting.id,
+        agentUserId: existing.id,
+        agentType,
+        templateSlug: waiting.templateSlug,
+        alreadyQueued: true,
+      };
+    }
+    if (await hasLiveKey(existing.id))
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `${shown} is already on this computer.`,
+      });
+  } else if (await computerlessAgent(identity)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `You already have ${resolveServiceName(agentType)} on no computer. Move it onto ${machine.name ?? "this computer"} from its page (Move to a computer) instead of adding a second one.`,
+    });
+  }
 
   // The SAME identity the key door resolves at collect (same metadata), so
-  // the agent made here is the one its key is minted for.
-  const { agentUserId } = await findOrCreateServiceAgentUser({
-    creatorId: args.personId,
-    agentType,
-    label: resolveServiceName(agentType),
-    metadata: {
-      description: `${shown} — added from pod admin`,
-      capabilities: aiDefaultCapabilities(),
-    },
-    createdVia: "ui",
-    hostUserId: machine.id,
-    hostSeat: seat,
-    agentRole: role,
-    logger,
-  });
-
-  const open = async () => {
-    const [row] = await db
-      .select({ id: hostJobs.id })
-      .from(hostJobs)
-      .where(
-        and(
-          eq(hostJobs.kind, "agent_add"),
-          inArray(hostJobs.status, [...OPEN_JOB]),
-          drizzleSql`${hostJobs.spec} ->> 'agentUserId' = ${agentUserId}`
-        )
-      )
-      .limit(1);
-    return row?.id ?? null;
-  };
-  const waiting = await open();
-  if (waiting)
-    return {
-      status: "queued",
-      jobId: waiting,
-      agentUserId,
-      agentType,
-      alreadyQueued: true,
-    };
+  // the agent made here is the one its key is minted for. No computer-less
+  // agent exists (refused above), so nothing is adopted here.
+  const agentUserId =
+    existing?.id ??
+    (
+      await findOrCreateServiceAgentUser({
+        creatorId: args.personId,
+        agentType,
+        label: resolveServiceName(agentType),
+        metadata: {
+          description: `${shown} — added from pod admin`,
+          capabilities: aiDefaultCapabilities(),
+        },
+        createdVia: "ui",
+        hostUserId: machine.id,
+        hostSeat: seat,
+        agentRole: role,
+        logger,
+      })
+    ).agentUserId;
 
   // Posture FIRST, before any key exists (the device door's rule): the mode
   // the person chose, else ask-first for an agent nobody configured yet.
@@ -243,13 +397,14 @@ export async function addAgentToComputer(args: {
   } catch (err) {
     // Two clicks at once: the one-open-add index let one through; the other
     // answers it.
-    const raced = await open();
+    const raced = await openAddOf(agentUserId);
     if (!raced) throw err;
     return {
       status: "queued",
-      jobId: raced,
+      jobId: raced.id,
       agentUserId,
       agentType,
+      templateSlug: raced.templateSlug,
       alreadyQueued: true,
     };
   }
@@ -275,6 +430,7 @@ export async function addAgentToComputer(args: {
     jobId,
     agentUserId,
     agentType,
+    templateSlug: template.slug,
     alreadyQueued: false,
   };
 }
@@ -284,12 +440,36 @@ export type AgentKeyCollectRefusal =
   AgentKeyClaimRefusal | { ok: false; code: "AGENT_CHANGED" };
 
 /**
+ * A duty's display name for the collect's answer: read, none, or a read that
+ * FAILED (the name then shows the duty's slug, and the failure is logged:
+ * an unreadable catalog never blocks a key the person already approved).
+ */
+async function dutyLabelOf(
+  role: string | null
+): Promise<
+  { state: "none" } | { state: "read"; label: string } | { state: "failed" }
+> {
+  if (!role) return { state: "none" };
+  try {
+    const duty = await resolveAgentDutyForTrpc({ role });
+    return duty ? { state: "read", label: duty.label } : { state: "none" };
+  } catch (err) {
+    logger.warn({ err, role }, "agent_add: the duty's name could not be read");
+    return { state: "failed" };
+  }
+}
+
+/**
  * The collect: the computer holding the running `agent_add` job takes the
- * agent's key, ONCE. Claimed first (`claimAgentAddKey`), then minted by the
- * ONE key door as the device flow mints an added agent's: live at once, its
- * grant clipped to the computer's, the agent's earlier keys replaced. A mint
- * that fails after the claim burns the job (the person clicks again), as a
- * failed device collection burns its request.
+ * agent's key, ONCE. Claimed first (`claimAgentAddKey`); then the agent the
+ * click made must still be there, as it was (this person's, on this
+ * computer, seat and duty), or nothing is minted (`AGENT_CHANGED`: a removed
+ * agent never comes back through the find-or-create door). Then minted by
+ * the ONE key door as the device flow mints an added agent's: live at once,
+ * its grant clipped to the computer's, the agent's earlier keys replaced; its
+ * id is noted on the job, so an add that then fails or stalls revokes it. A
+ * mint that fails after the claim burns the job (the person clicks again),
+ * as a failed device collection burns its request.
  */
 export async function collectAgentAddKey(input: {
   jobId: string;
@@ -302,25 +482,31 @@ export async function collectAgentAddKey(input: {
   if (!claim.ok) return claim;
   const job = claim.job;
   const spec = job.spec as unknown as AgentAddJobSpec;
+  const agent = await agentOnComputer({
+    personId: job.userId,
+    agentType: spec.agentType,
+    machineId: job.machineUserId,
+    seat: spec.seat,
+    role: spec.role,
+  });
+  if (!agent || agent.id !== spec.agentUserId)
+    return { ok: false, code: "AGENT_CHANGED" };
   const [computer] = await db
     .select({ name: users.name })
     .from(users)
     .where(eq(users.id, job.machineUserId))
     .limit(1);
-  const duty = spec.role
-    ? await resolveAgentDutyForTrpc({ role: spec.role }).catch(() => null)
-    : null;
+  const duty = await dutyLabelOf(spec.role);
   const shown = agentInComputerName({
     agentType: spec.agentType,
     role: spec.role,
-    roleLabel: duty?.label ?? null,
+    roleLabel: duty.state === "read" ? duty.label : null,
     hostName: computer?.name ?? null,
   });
   const firstKeyToolSurface = await loadTemplateToolSurface(
     spec.agentType,
     spec.templateSlug
   );
-  let changed = false;
   const provisioned = await provisionSurfaceAgentKey({
     agentType: spec.agentType,
     createdByUserId: job.userId,
@@ -336,24 +522,18 @@ export async function collectAgentAddKey(input: {
     keyName: `${shown} Hub Key`,
     keyDescription: `Hub Protocol key for ${shown}`,
     ...(firstKeyToolSurface ? { firstKeyToolSurface } : {}),
-    // The click made this agent; anything else (it was moved or removed
-    // since) mints nothing.
+    // Checked above; a change in between mints nothing (the route answers it).
     onAgentUserResolved: async (agentUserId) => {
-      if (agentUserId !== spec.agentUserId) {
-        changed = true;
+      if (agentUserId !== spec.agentUserId)
         throw new Error("agent_add: the agent changed since the click");
-      }
     },
-  }).catch((err: unknown) => {
-    if (changed) return null;
-    throw err;
   });
-  if (!provisioned) return { ok: false, code: "AGENT_CHANGED" };
   if (
     provisioned.alreadyValid ||
     provisioned.registration.outcome !== "CONNECTED_VERIFIED"
   )
     throw new Error("agent_add: the agent's key failed verification");
+  await noteCollectedAgentKey(job.id, provisioned.keyId);
   void auditLog({
     subjectType: "apiKey",
     action: "create",
