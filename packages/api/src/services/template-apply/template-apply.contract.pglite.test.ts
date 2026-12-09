@@ -32,6 +32,14 @@
  * Assertions read the stored rows (reachability), never a door's reply alone.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
+
+// The acting person owns the pod: a template install is a pod admin's
+// (finding e5d12f7d). Under test here is the apply, not who may run it.
+const podAdmins = vi.hoisted(() => new Set<string>());
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => podAdmins.has(userId),
+}));
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -319,6 +327,7 @@ import { workspaceCatalogRouter } from "../../routers/workspaces.js";
 import { stripComments } from "../../../../../scripts/strip-comments.mjs";
 
 const OWNER = randomUUID();
+podAdmins.add(OWNER);
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
