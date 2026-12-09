@@ -254,7 +254,11 @@ function wakeFacts(wake: AgentWakeView): Fact[] {
           )}
           {wake.fixHref && (
             <Link href={wake.fixHref} className={FACT_LINK}>
-              Open its computer
+              {wake.fixKind === "marketplace"
+                ? objectViewsT()("run.door.marketplace")
+                : wake.fixKind === "computers"
+                  ? objectViewsT()("run.door.computers")
+                  : objectViewsT()("run.door.computer")}
             </Link>
           )}
         </span>

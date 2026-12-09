@@ -86,7 +86,10 @@ import {
   resolveProvenanceLabel,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import {
+  OPEN_SESSION_STATUSES,
+  resolveSessionTitle,
+} from "@synap-core/types/focus-sessions";
 import { sessionWorkProtocol } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { openIn, publisherExit } from "../../../../lib/open-in";
@@ -141,7 +144,8 @@ import {
   type SessionStarter,
 } from "../session-status";
 import { objectViewsT } from "./copy";
-import { SessionRunSection } from "./session-run";
+import { SessionRunSection, runLineRefetchMs } from "./session-run";
+import { sessionRunView } from "../agent-runs";
 import { useSessionMoves } from "../use-session-moves";
 import {
   CriterionGrade,
@@ -192,7 +196,15 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const router = useRouter();
   const t = objectViewsT();
   const utils = trpc.useUtils();
-  const query = trpc.focusSessions.get.useQuery({ id }, { retry: false });
+  const query = trpc.focusSessions.get.useQuery(
+    { id },
+    {
+      retry: false,
+      // The run line moves on its own while a run is live or starting.
+      refetchInterval: (q) =>
+        q.state.data ? runLineRefetchMs(runViewOf(q.state.data)) : false,
+    }
+  );
   const report = trpc.focusSessions.document.useQuery(
     { sessionId: id },
     { enabled: Boolean(query.data), retry: false }
@@ -275,6 +287,8 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
 
   const title = resolveSessionTitle(session) || "Untitled session";
   const owner = session.viewerRole === "owner";
+  const run = runViewOf(session);
+  const runIsTheNextMove = owner && run.kind === "not_running";
   const mark = sessionStatusMark(session);
   const { primary, more } = sessionMoves(session);
   const starter = sessionStarter(session);
@@ -359,7 +373,9 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           size="sm"
           radius="md"
           color="primary"
-          variant="solid"
+          // One filled button: when nobody runs it, getting it run is the
+          // next move (Who runs it), so the status move steps back.
+          variant={runIsTheNextMove ? "flat" : "solid"}
           isLoading={moves.pending === primary.key}
           isDisabled={moves.pending !== null && moves.pending !== primary.key}
           onPress={() => pick(primary)}
@@ -539,7 +555,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
         <SessionRunSection
           sessionId={id}
           work={sessionWorkProtocol(session)}
-          holder={session.continuation.holder}
+          view={run}
           owner={owner}
           onRetry={() => void query.refetch()}
         />
@@ -1402,5 +1418,16 @@ function CriteriaSection({
         }}
       />
     </SectionCard>
+  );
+}
+
+/** Who runs it, read once from the session's holder (`sessionRunView`). */
+function runViewOf(session: {
+  status: string;
+  continuation: { holder: Parameters<typeof sessionRunView>[0] };
+}) {
+  return sessionRunView(
+    session.continuation.holder,
+    (OPEN_SESSION_STATUSES as readonly string[]).includes(session.status)
   );
 }

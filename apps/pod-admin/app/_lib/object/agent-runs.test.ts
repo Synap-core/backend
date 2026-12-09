@@ -10,7 +10,10 @@
 import { describe, expect, it } from "vitest";
 import {
   handOffCandidates,
+  handOffRefusalWords,
   handOverInput,
+  noTakerDoor,
+  wakeFixDoor,
   liveRunsOf,
   notRunningActs,
   runningByAgent,
@@ -85,7 +88,7 @@ describe("sessionRunView", () => {
     expect(view).toMatchObject({
       kind: "ended",
       endedAt: "2026-12-09T10:00:00.000Z",
-      verdict: "Failed",
+      verdict: "failed",
       exitCode: "1",
     });
   });
@@ -129,13 +132,36 @@ describe("sessionRunView", () => {
     });
   });
 
-  it("no agent, or an agent with no runner ever: nothing to tell", () => {
+  it("no agent, or a closed session's agent with no runner: nothing to tell", () => {
     expect(sessionRunView(ok(holder({ agent: null })))).toEqual({
       kind: "none",
     });
     expect(
-      sessionRunView(ok(holder({ waitKind: "agent_stopped", runner: null })))
+      sessionRunView(
+        ok(holder({ waitKind: "agent_stopped", runner: null })),
+        false
+      )
     ).toEqual({ kind: "none" });
+    // Handed back to the person: not starting, nothing to tell here.
+    expect(
+      sessionRunView(ok(holder({ waitKind: "answer", runner: null })))
+    ).toEqual({ kind: "none" });
+  });
+
+  it("handed, no run of it yet: starting, with its agent (never a vanished line)", () => {
+    expect(
+      sessionRunView(ok(holder({ waitKind: "agent_stopped", runner: null })))
+    ).toMatchObject({
+      kind: "starting",
+      agent: { id: A, name: "Claude" },
+      computer: { id: PC, name: "devbox" },
+    });
+  });
+
+  it("working by the live rule with no runner row: live, never starting", () => {
+    expect(
+      sessionRunView(ok(holder({ waitKind: "agent_work", runner: null })))
+    ).toMatchObject({ kind: "live", label: "Agent at work" });
   });
 
   it("an agent with no name is named by its display name", () => {
@@ -247,17 +273,24 @@ describe("a session nobody runs: who else, and which act leads", () => {
     });
   });
 
-  it("its wake fix leads when the pod knows why and where", () => {
+  it("another agent that takes it leads; the wake fix is the other act", () => {
     expect(
       notRunningActs({
         wake: { state: "cant_wake", why: "computer_offline" },
         fixHref: "/computers/x",
         candidates: 2,
       })
-    ).toEqual({ primary: "fix_wake", secondary: "hand_off" });
+    ).toEqual({ primary: "hand_off", secondary: "fix_wake" });
+    expect(
+      notRunningActs({
+        wake: { state: "cant_wake", why: "computer_offline" },
+        fixHref: "/computers/x",
+        candidates: 0,
+      })
+    ).toEqual({ primary: "fix_wake", secondary: null });
   });
 
-  it("otherwise another agent leads; with none, no act at all", () => {
+  it("with no fix page, another agent leads; with none, no act at all", () => {
     expect(
       notRunningActs({
         wake: { state: "can_wake", why: null },
@@ -272,5 +305,107 @@ describe("a session nobody runs: who else, and which act leads", () => {
         candidates: 0,
       })
     ).toEqual({ primary: null, secondary: null });
+  });
+});
+
+describe("wakeFixDoor — THE page each wake refusal's fix names", () => {
+  const at = {
+    agentHref: "/open/agent/a",
+    computerHref: (id: string) => `/devices/${id}`,
+    computerId: "c1",
+    marketplaceHref: "/marketplace",
+    computersHref: "/devices",
+  };
+  it.each([
+    ["paused", { kind: "agent", href: "/open/agent/a" }],
+    ["no_template", { kind: "marketplace", href: "/marketplace" }],
+    ["no_computer", { kind: "computers", href: "/devices" }],
+    ["no_waker", { kind: "computer", href: "/devices/c1#wakes-agents" }],
+    [
+      "computer_offline",
+      { kind: "computer", href: "/devices/c1#wakes-agents" },
+    ],
+    ["wakes_off", { kind: "computer", href: "/devices/c1#wakes-agents" }],
+    ["binding_broken", null],
+    ["no_template_wake", null],
+    [null, null],
+  ])("%s → %j", (why, door) => {
+    expect(wakeFixDoor(why, at)).toEqual(door);
+  });
+
+  it("a computer reason with no computer, and a self page, have no door", () => {
+    expect(wakeFixDoor("wakes_off", { ...at, computerId: null })).toBeNull();
+    expect(wakeFixDoor("paused", { ...at, agentHref: null })).toBeNull();
+  });
+});
+
+describe("noTakerDoor — where to go when no agent takes the work", () => {
+  const r = (over: Partial<RosterAgentLike>): RosterAgentLike => ({
+    agentUserId: B,
+    name: "Codex",
+    canTakeYourWork: true,
+    paused: false,
+    live: false,
+    computer: { agentUserId: PC, name: "devbox" },
+    wake: { state: "can_wake", why: null },
+    allowedWork: ["code"],
+    ...over,
+  });
+  it("its own agent's computer first, then any agent's that refuses the work", () => {
+    expect(
+      noTakerDoor(
+        [
+          r({}),
+          r({ agentUserId: A, computer: { agentUserId: "c2", name: "mac" } }),
+        ],
+        A,
+        "work-folder"
+      )
+    ).toEqual({ kind: "takes", computerId: "c2", computerName: "mac" });
+    expect(noTakerDoor([r({})], A, "work-folder")).toEqual({
+      kind: "takes",
+      computerId: PC,
+      computerName: "devbox",
+    });
+  });
+  it("no computer to change: the Agents page", () => {
+    expect(noTakerDoor([r({ computer: null })], A, "work-folder")).toEqual({
+      kind: "agents",
+    });
+    expect(noTakerDoor([], A, "code")).toEqual({ kind: "agents" });
+  });
+});
+
+describe("handOffRefusalWords — the pod's typed reason, in the person's words", () => {
+  it("wrong_work names the work and what the agent takes, in en and fr", () => {
+    expect(
+      handOffRefusalWords("wrong_work", {
+        who: "Codex",
+        work: "work-folder",
+        takes: ["code"],
+      })
+    ).toBe(
+      "Codex does not take playbook runs over pod data: it takes code work only."
+    );
+    expect(
+      handOffRefusalWords("paused", {
+        who: "Codex",
+        work: "code",
+        takes: [],
+        locale: "fr",
+      })
+    ).toMatch(/^Codex est en pause/);
+  });
+  it("no typed reason: null, never the pod's raw sentence", () => {
+    expect(
+      handOffRefusalWords(undefined, { who: "x", work: "code", takes: [] })
+    ).toBeNull();
+    expect(
+      handOffRefusalWords("synap_list_agents", {
+        who: "x",
+        work: "code",
+        takes: [],
+      })
+    ).toBeNull();
   });
 });
