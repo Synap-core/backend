@@ -169,7 +169,7 @@ export function blockActions(
       // stored without one answers its derived confirm).
       fingerprint: askFingerprint(
         effectiveSlotAsk(
-          r.stored as Parameters<typeof effectiveSlotAsk>[0]
+          r.stored as unknown as Parameters<typeof effectiveSlotAsk>[0]
         ) as Ask | null
       ),
     },
