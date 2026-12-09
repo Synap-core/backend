@@ -33,8 +33,10 @@ import {
   engineUnmapped,
   kindDetail,
   mapAnswerOf,
+  mapReadInput,
   panelRest,
   panelStateOf,
+  scopedCards,
   selectionFits,
 } from "./map-panel-model";
 
@@ -388,5 +390,81 @@ describe("an engine part's own page", () => {
     expect(enginePartHref(node("p1", "playbook"), "admin")).toBe(
       "/processes/p1"
     );
+  });
+});
+
+describe("a section inside a scope", () => {
+  const WS = { kind: "workspace", id: "w-1" } as const;
+  const PR = { kind: "project", id: "p-1" } as const;
+
+  it("counts from the map's own answer, never the pod's", () => {
+    expect(
+      scopedCards({ section: "data", answer: DATA }, WS).map((c) => [
+        c.key,
+        c.count,
+      ])
+    ).toEqual([
+      ["kinds", 4],
+      ["records", 60],
+    ]);
+    expect(
+      scopedCards({ section: "engine", answer: ENGINE }, WS).map((c) => [
+        c.key,
+        c.count,
+      ])
+    ).toEqual([
+      ["processes", 2],
+      ["automations", 2],
+      ["tools", 2],
+    ]);
+  });
+
+  it("is a door only to a list that filters to the scope", () => {
+    const data = scopedCards({ section: "data", answer: DATA }, WS);
+    expect(data.find((c) => c.key === "records")?.href).toBe(
+      "/entities?space=w-1&scope=workspace%3Aw-1"
+    );
+    expect(data.find((c) => c.key === "kinds")?.href).toBeNull();
+    const engine = scopedCards({ section: "engine", answer: ENGINE }, WS);
+    expect(engine.find((c) => c.key === "processes")?.href).toBe(
+      "/processes?space=w-1&scope=workspace%3Aw-1"
+    );
+    expect(engine.find((c) => c.key === "automations")?.href).toBeNull();
+    // A project: no list filters to a project yet.
+    expect(
+      scopedCards({ section: "data", answer: DATA }, PR).every(
+        (c) => c.href === null
+      )
+    ).toBe(true);
+  });
+});
+
+describe("the scope reaches the map's read", () => {
+  const KEY = "cell:synap-renderers:data-map";
+
+  it("a space reads in its lens, a project with its project lens, the pod in neither", () => {
+    expect(mapReadInput("data", KEY, { kind: "workspace", id: "w-1" })).toEqual(
+      {
+        surface: { kind: "cell", typeKey: KEY },
+        op: "data.kinds",
+        params: {},
+        workspaceId: "w-1",
+      }
+    );
+    expect(mapReadInput("engine", KEY, { kind: "project", id: "p-1" })).toEqual(
+      {
+        surface: { kind: "cell", typeKey: KEY },
+        op: "engine.map",
+        params: {},
+        workspaceId: null,
+        projectId: "p-1",
+      }
+    );
+    expect(mapReadInput("data", KEY, { kind: "pod" })).toEqual({
+      surface: { kind: "cell", typeKey: KEY },
+      op: "data.kinds",
+      params: {},
+      workspaceId: null,
+    });
   });
 });

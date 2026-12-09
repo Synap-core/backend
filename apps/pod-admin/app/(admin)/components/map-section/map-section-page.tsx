@@ -16,11 +16,18 @@
  * map draws (`data.kinds` / `engine.map`, through the frame read door, as
  * the map's cell) for the node's links: one floor for both.
  *
+ * Inside a space or a project (`?scope=workspace:<id>` / `project:<id>`,
+ * the parameter its sidebar rows carry, `scope-nav/scope.ts`), the map and
+ * the panel read in that scope: the space's lens, or the project's (one map
+ * of its spaces, `CELL_BRIDGE_PROJECT_MERGED_OPS`), and the panel says the
+ * scope with a door back to the whole pod.
+ *
  * Pod admin draws no map here (decision c91d26dc): the panel is chrome,
  * lists and doors; the drawing is the bundle's.
  */
 
 import { Button } from "@heroui/react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MapSelection } from "@synap-core/types/cell-bridge";
 
@@ -41,12 +48,14 @@ import { PageHeader, PageShell } from "../page-header";
 import { useSectionDashboard } from "../section-hub";
 import { en as hubEn, fr as hubFr } from "../section-hub-copy";
 import { en, fr } from "./copy";
-import { PanelRest, PanelSelected } from "./map-panel";
+import { PanelRest, PanelSelected, ScopedRest } from "./map-panel";
+import { scopeOf } from "../scope-nav/scope";
 import {
-  MAP_OP,
   mapAnswerOf,
+  mapReadInput,
   panelStateOf,
   type MapRead,
+  type MapScope,
   type MapSectionId,
 } from "./map-panel-model";
 
@@ -110,8 +119,35 @@ function useWindowHeight(): number {
   return h;
 }
 
+/** The scope this page reads in, from its address. */
+function useMapScope(): MapScope {
+  const pathname = usePathname() ?? "";
+  const search = useSearchParams();
+  const scope = scopeOf(pathname, search);
+  return scope ? { kind: scope.kind, id: scope.id } : { kind: "pod" };
+}
+
+/** The scope's name, from the reads its sidebar already made (cached). */
+function useScopeName(scope: MapScope): string | null {
+  const STALE = { retry: false, staleTime: 30_000 } as const;
+  const id = scope.kind === "pod" ? "" : scope.id;
+  const ws = trpc.workspaces.adminGet.useQuery(
+    { id },
+    { ...STALE, enabled: scope.kind === "workspace" }
+  );
+  const proj = trpc.projects.get.useQuery(
+    { id },
+    { ...STALE, enabled: scope.kind === "project" }
+  );
+  if (scope.kind === "workspace") return ws.data?.name ?? null;
+  if (scope.kind === "project") return proj.data?.project.name ?? null;
+  return null;
+}
+
 export function MapSectionPage({ id }: { id: MapSectionId }) {
   const t = useT(CATALOGS);
+  const scope = useMapScope();
+  const scopeName = useScopeName(scope);
   const th = useT(HUB_CATALOGS);
   const dash = useSectionDashboard(id);
   const wide = useMediaQuery(LG_UP);
@@ -158,18 +194,19 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [selection, close]);
 
+  // Another scope is another map: no node of the last one stays selected.
+  const scopeKey = scope.kind === "pod" ? "pod" : `${scope.kind}:${scope.id}`;
+  useEffect(() => {
+    setSelection(null);
+  }, [scopeKey]);
+
   const map = MAP_OF[id];
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const placement = bundleCellPlacement(status, map);
   const cellKey = placement.state === "cell" ? placement.cellKey : null;
   // The op the map draws, read as the map's own cell in the same lens.
   const answer = trpc.surfaces.frameRead.useQuery(
-    {
-      surface: { kind: "cell", typeKey: cellKey ?? "" },
-      op: MAP_OP[id],
-      params: {},
-      workspaceId: null,
-    },
+    mapReadInput(id, cellKey ?? "", scope),
     { enabled: cellKey !== null, staleTime: 30_000, retry: false }
   );
   const mapRead: MapRead = useMemo(() => {
@@ -223,6 +260,7 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
                 placement={placement}
                 onRetry={() => void status.refetch()}
                 screen
+                scope={scope}
               />
             </FrameSelectionProvider>
           </FillMinHeightContext.Provider>
@@ -256,7 +294,17 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
             </Button>
           </div>
         )}
-        {panel.mode === "rest" ? (
+        {panel.mode === "rest" && scope.kind !== "pod" ? (
+          <ScopedRest
+            section={id}
+            scope={scope}
+            name={scopeName}
+            dash={dash}
+            answer={mapRead.state === "ready" ? mapRead.value : null}
+            unmapped={panel.unmapped}
+            onRetryMap={() => void answer.refetch()}
+          />
+        ) : panel.mode === "rest" ? (
           <PanelRest
             section={id}
             dash={dash}
@@ -270,7 +318,7 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
             onSelect={selectFromPanel}
             onClose={close}
             onRetry={() => void answer.refetch()}
-            workspaceId={null}
+            scope={scope}
           />
         )}
       </aside>
