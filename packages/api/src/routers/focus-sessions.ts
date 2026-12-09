@@ -3638,7 +3638,6 @@ export const focusSessionsRouter = router({
         expectedGranteeId: input.expectedGranteeId,
         secretUses: input.secretUses,
         confirmRelayed: input.confirmRelayed,
-        ...(input.requireOpen ? { requireOpenAsk: true } : {}),
       });
       if (result.status === "answered") return { ok: true as const, ...result };
       throw new TRPCError(

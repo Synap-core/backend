@@ -153,8 +153,6 @@ async function actForFrame(
                 >[0]["value"],
               }
             : {}),
-          askFingerprint: payload.fingerprint,
-          requireOpen: true,
         });
       } catch (err) {
         return blockActionAnswer(blockActionErrorResult(err), {
