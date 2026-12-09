@@ -87,11 +87,11 @@ import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/de
 import { applyOutputMutations } from "../../../services/focus-sessions/update-session.js";
 import { owedAsks } from "../../../services/discover/loose-ends.js";
 import { ASK_SETTLED_SESSION_STATUSES } from "../../../services/pod-hygiene/cleanup-pack.js";
+import { loadRunCounts } from "../../../services/proposals/automation-health.js";
 
 /** The slot transition's reason when an approved cleanup pack withdraws an ask. */
 export const CLEANUP_PACK_WITHDRAW_REASON =
-  "Withdrawn by an approved cleanup pack: nobody was waiting on it any more.";
-import { loadRunCounts } from "../../../services/proposals/automation-health.js";
+  "Withdrawn in a cleanup you approved: nobody was waiting on it.";
 
 type ItemOutcome = StoredItemOutcome & {
   ref: string;
@@ -313,19 +313,13 @@ async function applyPackItem(
     case "withdraw_ask": {
       const key = item.item?.slot?.key;
       if (!key) throw new Error("This ask has no key");
-      const [session] = await db
-        .select({ status: focusSessions.status })
-        .from(focusSessions)
-        .where(eq(focusSessions.id, targetId));
-      if (!session) throw new Error("Session no longer exists");
-      // Ended, or still stale: a stale session a write reopened since the
-      // pack was filed reads `active` again and keeps its asks.
-      if (!ASK_SETTLED_SESSION_STATUSES.includes(session.status)) {
-        throw new Error("Its session is running again");
-      }
-      // Under the row lock: withdrawn only while the person still owes it.
-      // The slot is kept, stamped "Withdrawn" (never deleted), and its
+      // Under the row lock: withdrawn only while the session is ended or
+      // still stale (a write that reopened it since the pack was filed reads
+      // `active` and keeps its asks) and the person still owes it. Its
       // transition names the person who approved and why.
+      const read: {
+        status?: (typeof focusSessions.$inferSelect)["status"];
+      } = {};
       const withdrawn = await updateExpectedOutputsLocked(
         targetId,
         (current) => {
@@ -342,8 +336,16 @@ async function applyPackItem(
         {
           actor: workUnitActorOf(ctx.approverUserId, null),
           reason: CLEANUP_PACK_WITHDRAW_REASON,
+          guard: (row) => {
+            read.status = row.status;
+            return ASK_SETTLED_SESSION_STATUSES.includes(row.status);
+          },
         }
       );
+      if (!read.status) throw new Error("Session no longer exists");
+      if (!ASK_SETTLED_SESSION_STATUSES.includes(read.status)) {
+        throw new Error("Its session is running again");
+      }
       if (!withdrawn) throw new Error("No longer owed");
       return;
     }

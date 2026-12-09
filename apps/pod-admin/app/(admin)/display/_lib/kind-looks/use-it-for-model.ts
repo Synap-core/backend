@@ -154,6 +154,8 @@ export interface KindChoice {
   mark: PlaceMark;
   /** A change of this kind's look already waits for review. */
   pending: boolean;
+  /** That request, when the pod named it: the row opens it. */
+  pendingProposalId: string | null;
   /** The cell reads this kind: it is listed first. */
   reads: boolean;
 }
@@ -185,10 +187,12 @@ export function kindChoices(input: {
       !row.slug.includes(needle)
     )
       continue;
+    const state = input.states.get(row.slug);
     out.push({
       row,
       mark,
-      pending: input.states.get(row.slug)?.kind === "proposed",
+      pending: state?.kind === "proposed",
+      pendingProposalId: state?.kind === "proposed" ? state.proposalId : null,
       reads: input.readSlugs.includes(row.slug),
     });
   }

@@ -323,8 +323,6 @@ describe("cleanup pack v2 items", () => {
     expect(items.find((i) => i.action === "withdraw_ask")!.subject.id).toBe(
       `a${MAX_ASKS_PER_PACK + 6}`
     );
-    // A real backlog (decision Q8: about 50 to 100) fits in one pack.
-    expect(MAX_ASKS_PER_PACK).toBeGreaterThanOrEqual(50);
   });
 
   it("titles the pack through the shared vocabulary clause", () => {

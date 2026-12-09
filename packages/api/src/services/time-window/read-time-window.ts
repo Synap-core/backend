@@ -367,6 +367,18 @@ const fullColumns = (full: boolean): SQL =>
     : sql``;
 
 /**
+ * How far around the window the range scan reaches for an ALL-DAY value,
+ * which the index stores at its day's UTC midnight. Its day, read in a zone
+ * from UTC-12 to UTC+14, runs from (midnight - 14 h) to (midnight + 36 h):
+ * it overlaps `[from, to)` only if midnight > from - 36 h and
+ * midnight < to + 14 h. The scan before the window must reach 36 h (finding
+ * 0ed0393e: at 1 day, an evening window west of UTC, e.g. 22:00 in UTC-10,
+ * dropped the day's value); after it, a day covers the 14 h.
+ */
+const DAY_SCAN_BEFORE = sql.raw(`interval '36 hours'`);
+const DAY_SCAN_AFTER = sql.raw(`interval '1 day'`);
+
+/**
  * The kinds half: ONE range scan of `entity_property_index` on
  * `(property_def_id, value_ts)` (its plan test: `timeWindowKindSql`). The
  * scan is a day wider on each side, so an all-day value (stored at its UTC
@@ -398,8 +410,8 @@ function timeWindowKindQuery(
       FROM entity_property_index
       JOIN entities ON entities.id = entity_property_index.entity_id
      WHERE entity_property_index.property_def_id IN (${uuidList(defIds)})
-       AND entity_property_index.value_ts >= ${ts(args.from)} - interval '1 day'
-       AND entity_property_index.value_ts < ${ts(args.to)} + interval '1 day'
+       AND entity_property_index.value_ts >= ${ts(args.from)} - ${DAY_SCAN_BEFORE}
+       AND entity_property_index.value_ts < ${ts(args.to)} + ${DAY_SCAN_AFTER}
        AND ${inWindow(sql`entity_property_index.value_ts`, sql`entity_property_index.value_day`, args)}
        AND EXISTS (
          SELECT 1 FROM (VALUES ${pairs}) AS t(profile_id, def_id, ws)
@@ -460,7 +472,7 @@ function timeWindowSpanQuery(
         ON e.entity_id = s.entity_id AND e.property_def_id = t.end_def
      WHERE s.property_def_id IN (${uuidList([...new Set(args.pairs.map((p) => p.start.defId))])})
        AND s.value_ts >= ${ts(args.from)} - ${sql.raw(`interval '${TIME_WINDOW_MAX_SPAN_DAYS + 1} days'`)}
-       AND s.value_ts < ${ts(args.to)} + interval '1 day'
+       AND s.value_ts < ${ts(args.to)} + ${DAY_SCAN_AFTER}
        AND (t.ws IS NULL OR t.ws = entities.workspace_id)
        AND ${beginsBefore(s.at, s.day, args)}
        AND ${endsAfter(e.at, e.day, args)}

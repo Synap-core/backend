@@ -194,7 +194,7 @@ describe("/open/cell/<key>", () => {
       },
     };
     const out = draw();
-    expect(out).toContain("Where it is placed");
+    expect(out).toContain("Used in");
     expect(out).toContain(`href="/open/view/${VIEW_ID}"`);
     expect(out).toContain("Sales board");
     // A kind's row opens THAT kind's Look page (design f1979d03 §2).
@@ -208,7 +208,7 @@ describe("/open/cell/<key>", () => {
     };
     reads.usage = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
-    expect(out).toContain("Couldn’t read where it is placed.");
-    expect(out).not.toContain("Not placed anywhere yet.");
+    expect(out).toContain("Couldn’t read where it is used.");
+    expect(out).not.toContain("Not used anywhere yet.");
   });
 });

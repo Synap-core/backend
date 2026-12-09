@@ -40,6 +40,7 @@ import {
   CLEANUP_PACK_ACTIONS,
   CLEANUP_PACK_SCHEMA,
   KEEP_DAYS,
+  MAX_ASKS_PER_PACK,
   SUPERSEDE_AFTER_DAYS,
   cleanupItemQualifier,
   readPackItems,
@@ -80,7 +81,7 @@ import {
 const logger = createLogger({ module: "pod-hygiene-propose-pack" });
 
 /** Most candidates one call may name (the pack itself holds MAX_ITEMS_PER_PACK). */
-export const MAX_PROPOSE_CANDIDATES = 100;
+export const MAX_PROPOSE_CANDIDATES = MAX_ASKS_PER_PACK;
 
 const ANALYSIS_REASONING =
   'Found by an agent\'s analysis. Every item was measured again by the pod when it was filed, and is checked again when you approve. Nothing is applied until you do. Leaving an item out keeps it: it will not be proposed again for a while; "Keep it as it is" keeps it for good.';

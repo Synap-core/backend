@@ -52,7 +52,7 @@ import { foldPullRequestState, type DevLoopEventRowLike } from "./pr-state.js";
  * The hold ref (`until.moves`, in its stored spelling) a just-recorded fact may
  * resume: a PR's merge or close, a snapshot whose main is green, a devbox
  * job's end. `null` when no hold can wait on this fact. A cheap pre-filter for
- * the observation door; {@link holdDevRefMet} still decides.
+ * the observation door; {@link holdSettled} still decides.
  */
 export function holdDevFactOf(type: string, data: unknown): string | null {
   const d = record(data);
@@ -106,7 +106,7 @@ export function holdWaitsOnPrChecks(
  * or closed, the first).
  */
 export function holdReadsChecks(to: string | null | undefined): boolean {
-  return to === "checks_failed" || to === "checks_green" || to === "settles";
+  return holdWaitsOnPrChecks(to) || to === "settles";
 }
 
 /**
@@ -231,13 +231,6 @@ export type HoldDevEventRef = Exclude<HoldDevRef, { kind: "ai" }>;
 export interface HoldEnded {
   ref: HoldDevEventRef;
   settled: HoldDevSettled;
-}
-
-/** Is the dev fact a hold waits on in? {@link holdSettled}, said yes or no. */
-export function holdDevRefMet(
-  ...args: Parameters<typeof holdSettled>
-): boolean {
-  return holdSettled(...args) !== null;
 }
 
 /**

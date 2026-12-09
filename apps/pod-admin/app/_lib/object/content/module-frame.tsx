@@ -82,7 +82,14 @@ import {
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
-import { frameReadFor, type FrameSurface } from "./frame-read-door";
+import {
+  frameReadFor,
+  frameReviewKey,
+  frameSurfaceKey,
+  frameSurfaceOfKey,
+  reviewLens,
+  type FrameSurface,
+} from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
@@ -226,10 +233,7 @@ export function createModuleFrameHost(options: {
           ? { projectFilter: options.projectFilter }
           : {}),
         // The person's opt-in rides the read only when they gave it.
-        ...(options.review?.source === "pod" &&
-        options.review.withMyData === true
-          ? { withMyData: true }
-          : {}),
+        ...reviewLens(options.review),
       }
     ),
     // In review the leaf denies every write and every link, and reads sample
@@ -937,12 +941,10 @@ export function ModuleFrame({
   const proposedKey = proposed ? JSON.stringify(proposed) : "";
   // Review mode and the read surface, by value: an equal one keeps the frame.
   // The sample read is the caller's stable function, read through a ref.
-  const reviewKey = review
-    ? `${review.source}:${review.source === "pod" && review.withMyData === true ? "mine" : "sample"}`
-    : "";
+  const reviewKey = frameReviewKey(review);
   const reviewRef = useRef(review);
   reviewRef.current = review;
-  const readSurfaceKey = readSurface ? JSON.stringify(readSurface) : "";
+  const readSurfaceKey = readSurface ? frameSurfaceKey(readSurface) : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
@@ -1022,7 +1024,7 @@ export function ModuleFrame({
         : {}),
       ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
       ...(readSurfaceKey
-        ? { readSurface: JSON.parse(readSurfaceKey) as FrameSurface }
+        ? { readSurface: frameSurfaceOfKey(readSurfaceKey) }
         : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,

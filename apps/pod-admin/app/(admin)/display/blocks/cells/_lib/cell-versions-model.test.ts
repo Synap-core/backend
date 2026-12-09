@@ -15,7 +15,10 @@ import {
   draftChanges,
   formDirty,
   formOf,
+  headerMoveFilled,
   mayRevise,
+  nextDraftVersion,
+  parsedOr,
   versionMark,
   type CellAuthority,
   type CellVersionRow,
@@ -134,13 +137,18 @@ describe("cellAuthority: who may keep a draft, who may approve", () => {
 const movesOf = (
   selected: CellVersionRow | null,
   authority: CellAuthority,
-  extra: { dirty?: boolean; appliesToKind?: boolean } = {}
+  extra: {
+    dirty?: boolean;
+    appliesToKind?: boolean;
+    nextVersion?: number | null;
+  } = {}
 ) =>
   cellMoves({
     selected,
     authority,
     dirty: extra.dirty ?? false,
     appliesToKind: extra.appliesToKind ?? false,
+    nextVersion: extra.nextVersion === undefined ? 4 : extra.nextVersion,
   });
 
 /** Every move anywhere on the page (the primary and the ⋯ menu). */
@@ -148,12 +156,24 @@ const allMoves = (m: ReturnType<typeof cellMoves>) =>
   [m.primary, ...m.menu].filter(Boolean).map((x) => x!.kind);
 
 describe("cellMoves: the ONE next move for the selected version", () => {
-  it("unsaved changes: Save draft, and nothing else until they are kept", () => {
+  it("unsaved changes: Save draft vN (the number it will get), and nothing else until they are kept", () => {
     expect(movesOf(row(3, "draft"), EDITOR, { dirty: true })).toEqual({
-      primary: { kind: "save" },
+      primary: { kind: "save", version: 4 },
       menu: [],
       waits: null,
     });
+    // The versions unread: the number is not guessed.
+    expect(
+      movesOf(row(3, "draft"), EDITOR, { dirty: true, nextVersion: null })
+        .primary
+    ).toEqual({ kind: "save", version: null });
+  });
+
+  it("a saved draft gets one past the newest kept version; the first is v1", () => {
+    expect(nextDraftVersion([])).toBe(1);
+    expect(
+      nextDraftVersion([row(2, "live"), row(5, "in_review"), row(3, "draft")])
+    ).toBe(6);
   });
 
   it("a draft: Send for review; an editor reads who approves", () => {
@@ -265,6 +285,32 @@ describe("the version the page opens on, and its mark", () => {
     expect(mayRevise(row(2, "live"), EDITOR)).toBe(true);
     expect(mayRevise(row(3, "draft"), EDITOR)).toBe(false);
     expect(mayRevise(row(2, "live"), VIEWER)).toBe(false);
+  });
+});
+
+describe("one filled button: the header's move steps back while a step it opened has its own", () => {
+  it("filled by default; flat while the sheet it opened or the permissions card is open", () => {
+    expect(
+      headerMoveFilled({ move: "send", applying: false, askingToRun: false })
+    ).toBe(true);
+    expect(
+      headerMoveFilled({ move: "apply", applying: true, askingToRun: false })
+    ).toBe(false);
+    // "Run with my data…" opened its card: its Run is the filled button.
+    expect(
+      headerMoveFilled({ move: "send", applying: false, askingToRun: true })
+    ).toBe(false);
+    expect(
+      headerMoveFilled({ move: "apply", applying: false, askingToRun: true })
+    ).toBe(false);
+  });
+});
+
+describe("the person's JSON over what the version keeps", () => {
+  it("parsed when it parses, null when empty, the kept value when broken", () => {
+    expect(parsedOr('{"a":1}', "kept")).toEqual({ a: 1 });
+    expect(parsedOr("  ", "kept")).toBeNull();
+    expect(parsedOr("{nope", "kept")).toBe("kept");
   });
 });
 

@@ -2651,24 +2651,26 @@ export async function applyTrackParams(
   if (!updated) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
   }
-  await retireTrackParamSlots(track.id, Object.keys(set), userId);
+  await retireTrackParamSlots(track.id, set, userId);
   return { status: "updated", track: updated };
 }
 
 /**
  * A goal param answered on the goal retires the owed slot its open sessions
  * still ask it with (`param_supplied`, decision a93a7086 Q4, finding
- * 08c8dd19): the value lives on the goal now, so the card is moot. Through
- * the locked slot write (`updateExpectedOutputsLocked`), which owes each
- * slot's transition. Matched by param name, the only source a slot carries:
- * a followed playbook's param slot with the SAME name on that session retires
- * too, and the value is not copied into the session's own `metadata.params`.
+ * 08c8dd19), and the value lands in that session's own run params
+ * (`metadata.params`, the only bag its run reads) in the same locked write.
+ * Matched by param name, the only source a slot carries, so a followed
+ * playbook's param slot with the same name is answered by the goal's value.
+ * One session's failed write is logged and the others go on: the goal's
+ * params are already written.
  */
 async function retireTrackParamSlots(
   trackId: string,
-  names: string[],
+  values: Record<string, unknown>,
   userId: string
 ): Promise<void> {
+  const names = Object.keys(values);
   if (names.length === 0) return;
   const db = await getDb();
   const open = await db
@@ -2681,21 +2683,53 @@ async function retireTrackParamSlots(
       )
     );
   if (open.length === 0) return;
-  const [{ retireSuppliedParamSlots }, { updateExpectedOutputsLocked }] =
-    await Promise.all([
-      import("../focus-sessions/param-slots.js"),
-      import("../focus-sessions/delegate-output.js"),
-    ]);
+  const [
+    { retireSuppliedParamSlots },
+    { updateExpectedOutputsLocked },
+    { withRunParam },
+  ] = await Promise.all([
+    import("../focus-sessions/param-slots.js"),
+    import("../focus-sessions/delegate-output.js"),
+    import("../focus-sessions/answer-slot.js"),
+  ]);
   const now = new Date();
   for (const { id } of open) {
-    await updateExpectedOutputsLocked(
-      id,
-      (current) => retireSuppliedParamSlots(current, names, now),
-      {
-        actor: workUnitActorOf(userId),
-        reason: "The value it asked for was given on the goal.",
-      }
-    );
+    let retired: string[] = [];
+    try {
+      await updateExpectedOutputsLocked(
+        id,
+        (current) => {
+          const next = retireSuppliedParamSlots(current, names, now);
+          retired = next
+            ? names.filter((name) =>
+                next.some(
+                  (o, i) =>
+                    o.paramName === name &&
+                    o.retiredAt &&
+                    !current[i]?.retiredAt
+                )
+              )
+            : [];
+          return next;
+        },
+        {
+          actor: workUnitActorOf(userId),
+          reason: "The value it asked for was given on the goal.",
+          metadata: (current) => {
+            let bag: Record<string, unknown> | undefined;
+            for (const name of retired) {
+              bag = withRunParam(bag ?? current, name, values[name]);
+            }
+            return bag;
+          },
+        }
+      );
+    } catch (err) {
+      logger.warn(
+        { err, trackId, sessionId: id, sessions: open.length },
+        "a goal param's value did not reach one of its open sessions (partial)"
+      );
+    }
   }
 }
 

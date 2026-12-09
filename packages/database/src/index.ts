@@ -697,8 +697,19 @@ export {
   replicaStoragePrefix,
   peerMayWriteWorkspace,
   planReceivedFile,
+  screenForPeer,
   type ReceivedFilePlan,
+  type PeerScopeRefusal,
 } from "./utils/sync-replica-scope.js";
+export {
+  readRowSpaces,
+  screenSyncEventsForPeer,
+  screenSupplementaryRowsForPeer,
+  isRowId,
+  SYNC_ROW_KINDS,
+  type SyncRowKind,
+  type RowSpaces,
+} from "./utils/sync-row-spaces.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,

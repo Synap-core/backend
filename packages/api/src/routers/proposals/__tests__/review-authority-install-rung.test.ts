@@ -110,15 +110,26 @@ describe("the install rung: a member's install request never approves itself", (
   });
 
   it.each(["owner", "admin"])(
-    "a space %s decides an install into their space",
+    "a space %s decides an install that stays in their space",
     (role) => {
-      const proposal = { workspaceId: "ws-1", data: { sourceId: "someone" } };
-      expect(decide(INSTALL, proposal, facts({ memberRole: role }))).toBe(true);
+      for (const data of [
+        { sourceId: "someone", kind: "automation" },
+        { sourceId: "someone", kind: "view" },
+        { sourceId: "someone", kind: "cell" },
+        { sourceId: "someone", kind: "capability", installReach: "space" },
+        { sourceId: "someone", kind: "skill", installReach: "space" },
+      ]) {
+        const proposal = { workspaceId: "ws-1", data };
+        expect(
+          decide(INSTALL, proposal, facts({ memberRole: role })),
+          data.kind
+        ).toBe(true);
+      }
     }
   );
 
   it("an agent never approves an install, even as a space owner", () => {
-    const proposal = { workspaceId: "ws-1", data: {} };
+    const proposal = { workspaceId: "ws-1", data: { kind: "automation" } };
     expect(
       decide(
         INSTALL,
@@ -133,5 +144,103 @@ describe("the install rung: a member's install request never approves itself", (
     expect(proposalInstallsPackage(ENTITY)).toBe(false);
     expect(reviewAuthorityRequirement("any_editor", INSTALL)).toBe("admin");
     expect(reviewAuthorityRequirement("any_editor", ENTITY)).toBe("editor");
+  });
+});
+
+/**
+ * EFFECTIVE SCOPE (finding 15f4851e): the rung decides on where the install
+ * LANDS, never on the space the proposal names. Any member may create a
+ * space and own it; a pod-wide install filed in it is still a pod admin's.
+ */
+describe("the install rung decides on the install's effective scope", () => {
+  const OWNER = facts({ memberRole: "owner" });
+  const POD_ADMIN = facts({ viewerIsPodAdmin: true });
+
+  it.each([
+    { kind: "renderer-bundle" },
+    { kind: "agent" },
+    { kind: "template" },
+    { kind: "capability" },
+    { kind: "capability", installReach: "pod" },
+    { kind: "skill" },
+    { kind: "skill", installReach: "pod" },
+    { kind: "something-new", installReach: "space" },
+    {},
+  ])(
+    "a pod-wide install ($kind, reach $installReach) filed in a space: its owner is refused, a pod admin decides",
+    (data) => {
+      const proposal = {
+        workspaceId: "ws-1",
+        data: { sourceId: VIEWER, ...data },
+      };
+      expect(decide(INSTALL, proposal, OWNER)).toBe(false);
+      expect(decide(INSTALL, proposal, OWNER, "reject")).toBe(false);
+      expect(decide(INSTALL, proposal, POD_ADMIN)).toBe(true);
+    }
+  );
+
+  it("the owner of the asking agent never approves its pod-wide install, even in their space", () => {
+    const proposal = {
+      workspaceId: "ws-1",
+      data: { kind: "agent" },
+      agentUserId: AGENT,
+    };
+    expect(
+      decide(
+        INSTALL,
+        proposal,
+        facts({ memberRole: "owner", agentCreatedByUserId: VIEWER })
+      )
+    ).toBe(false);
+  });
+
+  it("a proposal about a marketplace target with no type gets the install rung (the stricter verdict)", () => {
+    const untyped = {
+      targetType: "capability",
+      proposalType: null,
+      targetId: "market:agent:x",
+    };
+    expect(proposalInstallsPackage(untyped)).toBe(true);
+    // The author, pod-wide: the owner rung would admit them.
+    expect(
+      computeCanReviewApprovalFromFacts({
+        proposal: {
+          ...untyped,
+          workspaceId: null,
+          data: { sourceId: VIEWER, kind: "agent" },
+        },
+        userId: VIEWER,
+        purpose: "reject",
+        facts: facts({}),
+      }).allowed
+    ).toBe(false);
+    // A capability that is not a marketplace target stays with the ladder.
+    expect(
+      proposalInstallsPackage({
+        targetType: "capability",
+        proposalType: null,
+        targetId: "cap-1",
+      })
+    ).toBe(false);
+  });
+
+  it("an installation request that adds a catalog capability is a pod admin's", () => {
+    const request = { targetType: "installation", proposalType: "request" };
+    const withCatalog = {
+      workspaceId: null,
+      data: { data: { catalog: { slug: "x", name: "X" } } },
+      agentUserId: AGENT,
+    };
+    const owner = facts({ agentCreatedByUserId: VIEWER });
+    expect(
+      proposalInstallsPackage({ ...request, data: withCatalog.data })
+    ).toBe(true);
+    expect(decide(request, withCatalog, owner)).toBe(false);
+    expect(
+      decide(request, withCatalog, facts({ viewerIsPodAdmin: true }))
+    ).toBe(true);
+    // Without a catalog addition the person still approves their agent's ask.
+    const plain = { ...withCatalog, data: { data: { capabilityKey: "x" } } };
+    expect(decide(request, plain, owner)).toBe(true);
   });
 });

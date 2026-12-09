@@ -245,15 +245,6 @@ const isWordList = (v: unknown): v is string[] =>
 
 const quoteList = (xs: readonly string[]) => xs.map((x) => `"${x}"`).join(", ");
 
-/** The method keys a tool offers: its declared `methods[].key`s, or the ONE implicit key. */
-function toolMethodKeys(t: CapabilityAuthToolSource): string[] {
-  if (t.methods === undefined) return [IMPLICIT_AUTH_METHOD_KEY];
-  if (!Array.isArray(t.methods)) return [];
-  return t.methods
-    .map((m) => (isRecord(m) ? m.key : undefined))
-    .filter((k): k is string => typeof k === "string");
-}
-
 /**
  * The tools that serve a verb, by name: its `providerSpec.tool` (a declarative
  * verb), else the declared tools its `requires` lists (a code verb).
@@ -432,7 +423,7 @@ function verbMethodsProblems(
   );
   const toolNames = new Set(tools.map((t) => t.name as string));
   const keysOf = new Map(
-    tools.map((t) => [t.name as string, toolMethodKeys(t)])
+    tools.map((t) => [t.name as string, toolAuthMethods(t).map((m) => m.key)])
   );
   const accepted = new Map<string, Set<string>>();
   const served = new Set<string>();

@@ -42,6 +42,8 @@ const h = vi.hoisted(() => ({
   closeCalls: [] as Array<{ sessionId: string; userId: string }>,
   /** Runs before the stubbed close; a throw here is a door failure. */
   beforeClose: null as null | ((sessionId: string) => Promise<void>),
+  /** Runs before the slot write takes its row lock (a write racing it). */
+  beforeLock: null as null | ((sessionId: string) => Promise<void>),
   pauseCalls: [] as Array<{ id: string; userId: string }>,
   archiveCalls: [] as Array<{ id: string; userId: string }>,
   podAdmin: { value: true },
@@ -133,6 +135,21 @@ vi.mock(
     discardProposalSourceBlob: vi.fn(async () => undefined),
   })
 );
+vi.mock("../../focus-sessions/delegate-output.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../focus-sessions/delegate-output.js")
+    >();
+  return {
+    ...actual,
+    updateExpectedOutputsLocked: async (
+      ...args: Parameters<typeof actual.updateExpectedOutputsLocked>
+    ) => {
+      if (h.beforeLock) await h.beforeLock(args[0]);
+      return actual.updateExpectedOutputsLocked(...args);
+    },
+  };
+});
 vi.mock("../../focus-sessions/complete-session.js", () => ({
   completeFocusSession: vi.fn(
     async (p: { sessionId: string; userId: string }) => {
@@ -418,6 +435,7 @@ beforeEach(async () => {
   }
   h.closeCalls.length = 0;
   h.beforeClose = null;
+  h.beforeLock = null;
   h.pauseCalls.length = 0;
   h.archiveCalls.length = 0;
   h.podAdmin.value = true;
@@ -986,7 +1004,7 @@ describe("cleanup pack v2 (filer + executor)", () => {
     const ref = stableItemRef("withdraw_ask", stale, "logo");
     expect(refsOf(packA)).toEqual([ref]);
     expect(packA.data.summary).toBe(
-      "Tidy your pod: Withdraw 1 ask left on ended or idle sessions"
+      "Tidy your pod: Withdraw 1 ask nobody is waiting on"
     );
 
     await approve(packA.id, A);
@@ -1026,6 +1044,28 @@ describe("cleanup pack v2 (filer + executor)", () => {
       `update focus_sessions set status = 'active', updated_at = now() where id = $1`,
       [stale]
     );
+
+    const result = await approve(packA.id, A);
+
+    expect(result.refusals).toEqual([
+      "Pick a logo · Brand refresh (job): Its session is running again",
+    ]);
+    const logo = (await askSlots(stale)).find((sl) => sl.key === "logo")!;
+    expect(logo.retiredAt).toBeUndefined();
+  });
+
+  it("Q8: a stale session reopened between the approval's check and its withdrawal keeps its ask", async () => {
+    const stale = await sessionIn("stale", "2026-09-01T00:00:00Z", [ASK]);
+    await fileCleanupPacks(NOW);
+    const packA = await latest(A);
+    // A write revives it while the approval is between its status read and
+    // the slot write.
+    h.beforeLock = async (sessionId) => {
+      await q(
+        `update focus_sessions set status = 'active', updated_at = now() where id = $1`,
+        [sessionId]
+      );
+    };
 
     const result = await approve(packA.id, A);
 
