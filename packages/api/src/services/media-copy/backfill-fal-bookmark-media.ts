@@ -13,7 +13,8 @@
  *
  * OPERATOR-TRIGGERED ONLY (founder, 9 Dec 2026: a data-affecting decision
  * holds its effect until it is answered): nothing runs it on boot. The
- * operator command is `apps/api/src/scripts/backfill-fal-bookmarks.ts`.
+ * operator command is `src/scripts/backfill-fal-bookmarks-cli.ts` (a provision
+ * entry: `./synap exec backend node dist/scripts/backfill-fal-bookmarks.js`).
  *
  *   - DRY RUN (default): changes nothing. Counts the space's fal image
  *     bookmarks by what earlier runs did, and PROBES each unprocessed one
