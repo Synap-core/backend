@@ -57,6 +57,17 @@ deliveryId? }`, so an automation can trigger on it
   Delivered rows are kept 14 days. Not covered: a run that fails after it
   started is not re-run (its earlier steps may have written), and an
   automation that was paused when the delivery came is not replayed.
+- **n8n inbox is stored before it is answered too** (0500, durable-events
+  plan 0cd0e3bc decision E7). Each valid item is a row of
+  `inbound_deliveries` with `source = 'n8n'` and no subscription (n8n
+  authenticates with its own secret, and an inbound source is a credential
+  only a person mints). Its delivery id is `provider:account:externalId`,
+  unique per person, so a resent item is stored and fired once. The row fans
+  out `inbox_item.received` (`n8nInboxItemSideEffect`), retried by the same
+  sweeper. The door answers 500 when an item could not be stored, 400 when an
+  item was invalid (the valid ones are stored), else 200.
+- **Kratos `identity.updated`** answers 500 when the sync fails, so Kratos
+  retries (`apps/api/src/webhooks/kratos-identity-sync.ts`).
 - **Token-path providers** (`:token`): the token selects the provider's config on
   its tool (`metadata.<provider>.webhook`); an unknown token is a 404. Cal.com
   and Fireflies dedup on their own ids, and a backfill poller recovers events a

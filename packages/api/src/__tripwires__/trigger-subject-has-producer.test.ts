@@ -62,10 +62,12 @@ const REPO = path.resolve(__dirname, "../../../..");
  *
  * ⚠️ A `packages/`-only scan has produced a false "no producer" verdict THREE
  * times in one day. `inbox_item`'s producers are both in `apps/`
- * (`apps/api/src/webhooks/n8n.ts:89`, `.../intelligence.ts:72`) and `user`'s
+ * (`apps/api/src/webhooks/intelligence.ts:72`, and the n8n inbox door's, now
+ * fanned out from its stored row by `packages/events/src/inbound-delivery.ts`
+ * `n8nInboxItemSideEffect`, 0500) and `user`'s
  * only producer is `apps/api/src/webhooks/kratos.ts:67`. `inbox_item` was
  * reported as the "second unproducible trigger" on the strength of such a scan;
- * it is not, and `n8n.ts` passes a workspace, so it genuinely reaches the
+ * it is not, and the n8n item passes a workspace, so it genuinely reaches the
  * matcher. Do not narrow this walk back to one root, and do not "fix"
  * `inbox_item` out of `TRIGGER_SUBJECT_CATEGORIES` on a `packages/`-only grep.
  */
@@ -418,7 +420,7 @@ describe("every offered rule subject can actually fire", () => {
   it("the grammar cannot author `inbox_item.analyzed`, which has no workspace", () => {
     // The asymmetry the subject-level pass cannot see, pinned from BOTH ends.
     // `apps/api/src/webhooks/intelligence.ts:72` emits `inbox_item.analyzed`
-    // with no workspace, so it never reaches the matcher; `n8n.ts:89` emits
+    // with no workspace, so it never reaches the matcher; the n8n item emits
     // `inbox_item.received` WITH one, so the subject stays.
     expect(emitted.has("inbox_item.received")).toBe(true);
     expect(emitted.has("inbox_item.analyzed")).toBe(false);

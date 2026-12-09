@@ -6340,6 +6340,23 @@ CREATE TABLE IF NOT EXISTS "observation_keys" (
   "claimed_at" timestamptz NOT NULL DEFAULT now()
 );
 
+-- 0500: a row names its inbound source OR its door (`source`, e.g. 'n8n')
+-- (mirrors 0500_inbound_deliveries_source.sql).
+ALTER TABLE "inbound_deliveries" ALTER COLUMN "subscription_id" DROP NOT NULL;
+ALTER TABLE "inbound_deliveries" ADD COLUMN IF NOT EXISTS "source" text;
+
+DO $$
+BEGIN
+  ALTER TABLE "inbound_deliveries"
+    ADD CONSTRAINT "inbound_deliveries_origin_ck"
+    CHECK (("subscription_id" IS NULL) <> ("source" IS NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "inbound_deliveries_source_delivery_uq"
+  ON "inbound_deliveries" ("source", "user_id", "delivery_id")
+  WHERE "subscription_id" IS NULL AND "delivery_id" IS NOT NULL;
+
 -- 0358b: document passages — a document body as recall-sized units, each with
 -- its own vector, and the per-document state the revision sweep reads (mirrors
 -- 0358b_document_passages.sql). Read only through the owning entity.
