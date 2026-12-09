@@ -37,6 +37,7 @@ import {
 } from "@synap/database/schema";
 import { makeVaultReference, vaultSecretIdOf } from "@synap-core/types/vault";
 import { isSourceAccountHint } from "./source-account-hint.js";
+import { credentialKind } from "./credential-kind.js";
 
 import { requirePodAdmin, isPodAdmin } from "../../utils/workspace-role.js";
 import { resolveBroker } from "../../connectors/index.js";
@@ -90,23 +91,8 @@ export interface CapabilityCredentialView {
   persisted: boolean;
 }
 
-/**
- * kind heuristic — determined WITHOUT decrypting the value (a list must stay
- * cheap and must never touch plaintext). A Nango credential is the one that
- * delegates its secret to a provider connection: it carries a
- * `provider_integration_id` FK or an `account_hint` (the 1-of-N account
- * selector). A source carries a source account hint and no provider
- * integration (a `provider_integration_id` always wins: that row is Nango).
- * Everything else is a direct vault key.
- */
-export function credentialKind(row: {
-  providerIntegrationId: string | null;
-  accountHint: string | null;
-}): "nango" | "vault" | "source" {
-  if (row.providerIntegrationId != null) return "nango";
-  if (row.accountHint == null) return "vault";
-  return isSourceAccountHint(row.accountHint) ? "source" : "nango";
-}
+/** The registry row's kind, without decrypting it (a leaf module: `credential-kind.ts`). */
+export { credentialKind };
 
 /** The credential doors never write a source hint: only `addSourceConnection` does. */
 function refuseSourceHint(hint: string | null | undefined): void {

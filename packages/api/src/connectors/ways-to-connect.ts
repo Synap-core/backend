@@ -24,7 +24,7 @@
  */
 
 import type { tools } from "@synap/database/schema";
-import { credentialKind } from "../services/capabilities/capability-connections.js";
+import { credentialKind } from "../services/capabilities/credential-kind.js";
 
 type ToolRow = typeof tools.$inferSelect;
 
