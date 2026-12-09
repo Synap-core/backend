@@ -1,7 +1,7 @@
 /**
  * The agent template leaf: every OFFICIAL template the catalog publishes
- * parses (fixture: the `spec` of each `synap-app` `agents/*.agent.yaml`,
- * copied with its commit in `__fixtures__/official-agents.json`), the fields
+ * parses (the `spec` of each `synap-app` `agents/*.agent.yaml`, copied with
+ * its commit in `official-agents.ts`), the fields
  * a computer needs are kept in the stored shape, and each way a template can
  * be wrong is refused with its field named.
  *
@@ -9,9 +9,6 @@
  * catalog's own parity check is round 2), and what a computer does with
  * these fields.
  */
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   AGENT_TEMPLATE_SLUG,
@@ -19,13 +16,11 @@ import {
   parseAgentTemplateSpec,
   templateRunHash,
 } from "./index.js";
+import { OFFICIAL_AGENT_TEMPLATES } from "./official-agents.js";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const OFFICIAL = (
-  JSON.parse(
-    readFileSync(resolve(HERE, "__fixtures__/official-agents.json"), "utf8")
-  ) as { agents: Record<string, Record<string, unknown>> }
-).agents;
+const OFFICIAL: Record<string, Record<string, unknown>> = Object.fromEntries(
+  OFFICIAL_AGENT_TEMPLATES.map((t) => [t.slug, t.spec])
+);
 
 const CLAUDE = OFFICIAL["claude-code"]!;
 /** Claude Code with every field the computer reads, as round 2 will publish it. */

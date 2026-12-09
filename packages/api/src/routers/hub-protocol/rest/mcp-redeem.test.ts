@@ -101,6 +101,10 @@ vi.mock("@synap/database", async (importOriginal) =>
 );
 
 const provisionSpy = vi.fn();
+// The pod's installed agent templates: none, so the harness floor decides.
+vi.mock("../../../services/agent-templates/installed.js", () => ({
+  loadInstalledAgentTemplates: async () => [],
+}));
 vi.mock("../../../services/agent-identity-service.js", () => ({
   provisionSurfaceAgentKey: (opts: unknown) => provisionSpy(opts),
 }));

@@ -19,7 +19,9 @@
  *  - an agent's apply of `wake` is proposed and writes nothing; of a field
  *    that is not a person's it goes to the gate as any write does;
  *  - a malformed update is refused at the write;
- *  - approving the agent's proposal replays the door as the approver.
+ *  - approving the agent's proposal replays the door as the approver;
+ *  - a change of wake or run clears the run mark (tried_hash, tried_at), and
+ *    the old wake brought back is still not tried; any other update keeps it.
  */
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +110,8 @@ import { listPackageUpdateReceipts } from "../package-updates/receipts.js";
 import { installAgentTemplate } from "./install.js";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
+import { loadServedAgentTemplates } from "./installed.js";
+import { templateRunHash } from "@synap-core/types/agent-template";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerPackageUpdateExecutors } from "../../routers/proposals/executors/package-update.js";
 
@@ -702,5 +706,74 @@ describe("an agent's apply", () => {
       forcePropose: false,
     });
     expect((await row(HERMES_ID)).tried).toBe(false);
+  });
+});
+
+/**
+ * Tried is per pod, per template, per run mark (decision 99fec634): a run
+ * mark (`tried_hash`) names the wake and run it proved. Rows a looser rule
+ * would get wrong: an update that changes the wake and is then reverted
+ * (a mark only compared, never cleared, reads tried again for a wake that
+ * changed twice and never ran since); an update that leaves wake and run
+ * alone (a rule that clears on any update loses a mark it should keep).
+ */
+describe("a run-mark update: tried until the wake or run changes", () => {
+  const markHermes = async () => {
+    // As a non-official template stands: never tried by the catalog's word,
+    // proved here by a run of its current wake.
+    await q(
+      `update agent_templates set tried = false, tried_hash = $1, tried_at = now() where id = $2`,
+      [await templateRunHash({ wake: WAKE_HERMES, run: null }), HERMES_ID]
+    );
+  };
+  const mark = async () =>
+    (
+      await q<{ tried_hash: string | null; tried_at: unknown }>(
+        `select tried_hash, tried_at from agent_templates where id = $1`,
+        [HERMES_ID]
+      )
+    ).rows[0]!;
+  const servedTried = async () =>
+    (await loadServedAgentTemplates("hermes"))[0]!.tried;
+
+  it("a wake change clears the mark; the old wake back is still not tried", async () => {
+    await markHermes();
+    expect(await servedTried()).toBe(true);
+
+    h.catalogs.hermes = catalog("h-2", hermes({ wake: WAKE_HERMES_V2 }));
+    expect(
+      (
+        await applyPackageUpdate(person(), {
+          slug: "hermes",
+          expectedVersion: "h-2",
+        })
+      ).status
+    ).toBe("applied");
+    expect(await mark()).toEqual({ tried_hash: null, tried_at: null });
+    expect(await servedTried()).toBe(false);
+
+    h.catalogs.hermes = catalog("h-3", hermes({ wake: WAKE_HERMES }));
+    expect(
+      (
+        await applyPackageUpdate(person(), {
+          slug: "hermes",
+          expectedVersion: "h-3",
+        })
+      ).status
+    ).toBe("applied");
+    expect((await row(HERMES_ID)).wake).toEqual(WAKE_HERMES);
+    expect(await servedTried()).toBe(false);
+  });
+
+  it("an update that leaves wake and run alone keeps the mark", async () => {
+    await markHermes();
+    const before = await mark();
+    h.catalogs.hermes = catalog("h-2", hermes({ timeoutSeconds: 3600 }));
+    const report = await reconcileStandaloneConfigsToTemplates({
+      packageSlugs: ["hermes"],
+    });
+    expect(report.updated.map((u) => u.id)).toEqual([HERMES_ID]);
+    expect(await mark()).toEqual(before);
+    expect(await servedTried()).toBe(true);
   });
 });
