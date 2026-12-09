@@ -15,7 +15,6 @@ const h = vi.hoisted(() => ({
   perm: vi.fn(),
   apply: vi.fn(),
   emit: vi.fn(),
-  expire: vi.fn(async () => [] as string[]),
   actioned: vi.fn(),
   current: "negotiating" as string | null,
   mayWrite: vi.fn(async () => true),
@@ -64,7 +63,6 @@ vi.mock("@synap/database", async (importOriginal) => ({
       : null;
   },
   applyStatusMove: h.apply,
-  expireProposalsStaleAfterMove: h.expire,
 }));
 vi.mock("@synap/events", () => ({ dispatchLifecycleTransition: h.emit }));
 // Merging successive moves reads pending proposals: proven on PGlite
@@ -112,7 +110,6 @@ beforeEach(() => {
   h.perm.mockReset();
   h.apply.mockReset();
   h.emit.mockReset();
-  h.expire.mockClear();
   h.actioned.mockReset();
   h.current = "negotiating";
   own.close.mockReset();
@@ -285,27 +282,51 @@ describe("moveStatus door", () => {
     expect(h.apply.mock.calls[0][1]).toMatchObject({ strict: false });
   });
 
-  it("a person's move expires the agent proposals it made stale; an agent's does not (F16)", async () => {
+  // F16, every actor: the door no longer expires stale proposals itself (it
+  // did for a person's move only). It delivers the move, and the one
+  // transition reactor (`retire-satisfied-reactor.ts`, its own test) retires
+  // them for every writer's move; a failure there never fails this one.
+  it("a moved write is delivered, whoever moved it: the retire reactor runs there (F16)", async () => {
     h.perm.mockResolvedValue({ granted: true });
-    h.expire.mockResolvedValueOnce(["p-stale"]);
     h.apply.mockResolvedValue({
       status: "moved",
       transition: { transitionId: "t1", actorKind: "human", to: "lost" },
     });
-    await moveStatus({
+    const r = await moveStatus({
       entityId: "e1",
       to: "lost",
       actor: { kind: "human", userId: "u1" },
     });
-    expect(h.expire).toHaveBeenCalledTimes(1);
-    expect(h.actioned).toHaveBeenCalledWith(["p-stale"]);
+    expect(r.status).toBe("moved");
+    expect(h.emit).toHaveBeenCalledWith("t1");
+    expect(h.actioned).not.toHaveBeenCalled();
 
     h.apply.mockResolvedValue({
       status: "moved",
       transition: { transitionId: "t2", actorKind: "agent", to: "lost" },
     });
     await moveStatus({ entityId: "e1", to: "lost", actor: AGENT });
-    expect(h.expire).toHaveBeenCalledTimes(1);
+    expect(h.emit).toHaveBeenLastCalledWith("t2");
+  });
+
+  it("a move already pending is folded: the reply names the open proposal (D2)", async () => {
+    h.perm.mockResolvedValue({
+      granted: false,
+      proposalId: "p-open",
+      proposalType: "entity.transition",
+      summary: "Move",
+      reasoning: "",
+      reviewPath: "/open/p-open",
+      reviewUrl: "https://pod/open/p-open",
+      deduped: true,
+    });
+    const r = await moveStatus({ entityId: "e1", to: "lost", actor: AGENT });
+    expect(r).toMatchObject({
+      status: "proposed",
+      proposalId: "p-open",
+      deduped: true,
+    });
+    expect(h.apply).not.toHaveBeenCalled();
   });
 
   it("an approval replay with no agent is strict compare-and-set", async () => {

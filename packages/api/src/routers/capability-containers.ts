@@ -28,6 +28,7 @@ import {
   playbooks,
   automations,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
 } from "@synap/database/schema";
 import type { CapabilityRow } from "@synap/database/schema";
 import { requireUserId } from "../utils/user-scoped.js";
@@ -508,15 +509,7 @@ export const capabilityContainersRouter = router({
           linkType: "member_of",
           metadata: {},
         })
-        .onConflictDoNothing({
-          target: [
-            links.fromType,
-            links.fromId,
-            links.toType,
-            links.toId,
-            links.linkType,
-          ],
-        });
+        .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT);
       return {
         ok: true as const,
         status: "created" as const,

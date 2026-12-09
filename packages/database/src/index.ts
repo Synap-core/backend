@@ -104,8 +104,10 @@ export * from "./utils/resolve-or-create-agent-proposal-session.js";
 export * from "./utils/agent-proposal-session-memo.js";
 export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
-export { expirePendingCreatesOfLandedRecord } from "./utils/expire-pending-creates.js";
-export { expirePendingHandOffsOfAttachedAgent } from "./utils/expire-pending-hand-offs.js";
+export {
+  retireProposalsSatisfiedBy,
+  type SatisfyingFact,
+} from "./utils/retire-satisfied-proposals.js";
 export * from "./utils/facet-visibility.js";
 export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
@@ -538,7 +540,6 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
-export { expireProposalsStaleAfterMove } from "./services/lifecycle/stale-proposals.js";
 export {
   SessionStageConflictError,
   sessionStageIs,

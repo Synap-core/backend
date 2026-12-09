@@ -125,6 +125,9 @@ describe("a selection belongs to its own section's map", () => {
     expect(selectionFits("engine", { type: "kind", id: "note" })).toBe(false);
     expect(selectionFits("engine", { type: "tool", id: "t1" })).toBe(true);
     expect(selectionFits("engine", null)).toBe(false);
+    // A thing of the whole graph belongs to neither section.
+    expect(selectionFits("engine", { type: "entity", id: "e1" })).toBe(false);
+    expect(selectionFits("data", { type: "entity", id: "e1" })).toBe(false);
   });
 
   it("another section's selection leaves the panel at rest", () => {

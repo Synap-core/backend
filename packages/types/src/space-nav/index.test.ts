@@ -40,7 +40,7 @@ describe("spaceNav: a space", () => {
     expect(nav.settings?.target).toEqual({ kind: "settings" });
   });
 
-  it("lets the person hide its chats; draws them as doors, a room with no title dropped", () => {
+  it("draws its chats as doors, always (no group can be hidden), a room with no title dropped", () => {
     const nav = spaceNav({
       scope: ws,
       chats: [
@@ -56,7 +56,6 @@ describe("spaceNav: a space", () => {
           { key: "chat:c1", target: { kind: "chat", id: "c1" }, label: "Team" },
         ],
         cap: SPACE_NAV_CAP,
-        hideable: true,
       },
     ]);
   });
@@ -90,7 +89,6 @@ describe("spaceNav: a project", () => {
     ]);
     expect(nav.before[1].rows.map((r) => r.label)).toEqual(["Brand", "Sales"]);
     expect(nav.before[0].rows[0].target).toEqual({ kind: "goal", id: "g1" });
-    expect(nav.before.every((g) => !g.hideable)).toBe(true);
     expect(nav.settings).toBeNull();
   });
 

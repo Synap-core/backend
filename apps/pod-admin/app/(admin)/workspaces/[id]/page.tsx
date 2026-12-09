@@ -7,10 +7,12 @@
  * one resolution answers for its `home` subject (a cell, a page or a bento
  * bound as its start page), else an INVITATION to make one (decision
  * 544dfb81: nothing is drawn by default). "Change Home" in the header opens
- * the same choices. Then Overview · Members · API Keys · Connections ·
- * Governance. The Map tab left (decision 573c6a88): the space's Data and
- * Engine, from its sidebar, are its maps now, and an old map link
- * (`?layer=`, `?tab=map`) lands there (`mapLinkDestination`).
+ * the same choices. The space map sits under it on the Home (the
+ * `space-map` cell of the pod's renderer bundle, `SpaceMap`, as the Map tab
+ * drew it before #1755; founder, 9 Dec 2026: "I really wanted to back the
+ * map view"); `?layer=` focuses one layer, and an old `?tab=map` link lands
+ * on the Home (`spaceTabShown`). Then Overview · Members · API Keys ·
+ * Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
  * the default (`SPACE_TABS`). The Home reads at the project page's width,
  * the other tabs at the console's (`spacePageWidth`).
@@ -21,7 +23,7 @@
  */
 
 import { ArrowLeft } from "lucide-react";
-import { Suspense, useEffect, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
@@ -37,7 +39,7 @@ import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { mapLinkDestination } from "../../components/scope-nav/scope";
+import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import {
@@ -140,15 +142,7 @@ function WorkspaceDetailInner() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
-  // An old map link: the Map tab left, its section is the space's map now.
-  const mapLink = mapLinkDestination(
-    { kind: "workspace", id },
-    parseMapLayer(searchParams.get("layer")),
-    searchParams.get("tab")
-  );
-  useEffect(() => {
-    if (mapLink) router.replace(mapLink);
-  }, [mapLink, router]);
+  const layer = parseMapLayer(searchParams.get("layer"));
   const width = spacePageWidth(searchParams.get("tab"));
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
@@ -186,7 +180,29 @@ function WorkspaceDetailInner() {
       key: "home",
       label: th("home.tab"),
       content: body(
-        ws && <ScopeHome scope={homeScope} control={homeControl} />
+        ws && (
+          <div className="flex flex-col gap-6">
+            <ScopeHome scope={homeScope} control={homeControl} />
+            <section
+              aria-labelledby="scope-home-map"
+              className="flex flex-col gap-2"
+            >
+              <h2
+                id="scope-home-map"
+                className="text-small font-medium text-foreground"
+              >
+                {t("map.tab")}
+              </h2>
+              <SpaceMap
+                anchor={{ kind: "workspace", id: ws.id }}
+                workspaceId={ws.id}
+                name={ws.name}
+                layer={layer}
+                door={<DesktopExit workspaceId={ws.id} />}
+              />
+            </section>
+          </div>
+        )
       ),
     },
     overview: {

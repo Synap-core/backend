@@ -168,6 +168,7 @@ import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   runAcrossProjectSpaces,
   readProjectDataKinds,
+  readProjectGraphSkeleton,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -1051,18 +1052,29 @@ export async function frameRead(
         : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
-  // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data is what is
-  // filed in the project, read once; Engine one map of its spaces.
+  // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data and the whole
+  // graph are what is filed in the project, read once; Engine one map of
+  // its spaces.
   if (
     projectSpaces &&
     input.projectId &&
     CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
   ) {
-    return op === "data.kinds"
-      ? readProjectDataKinds(ctx, input.projectId)
-      : runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
-          runFrameReadOp(ctx, op, params, ws)
-        );
+    if (op === "data.kinds") return readProjectDataKinds(ctx, input.projectId);
+    if (op === "graph.skeleton") {
+      // A key bound to a space or granted some reads the project's spaces it
+      // reads, never the person's whole floor narrowed to the project.
+      const limited = Boolean(principal.key) || principal.grant != null;
+      return readProjectGraphSkeleton(
+        ctx,
+        input.projectId,
+        params,
+        limited ? projectSpaces.ids : undefined
+      );
+    }
+    return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
+      runFrameReadOp(ctx, op, params, ws)
+    );
   }
   if (projectSpaces && input.projectId) {
     return runAcrossProjectSpaces(

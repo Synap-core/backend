@@ -81,6 +81,10 @@ import {
   pendingAgentConnectProposals,
 } from "../services/agent-connect.js";
 import { links, tools } from "@synap/database/schema";
+import {
+  agentAddsOf,
+  closeOpenAgentAdds,
+} from "../services/host-jobs/host-jobs.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { setAgentJob } from "../services/agent-job.js";
@@ -1611,6 +1615,12 @@ export const agentUsersRouter = router({
       await db.transaction(async (tx) => {
         // Before the delete nulls their actor (`pauseAutomationsOfAgents`).
         await pauseAutomationsOfAgents(tx, [input.agentUserId]);
+        // An add of this agent waiting for its computer never runs now.
+        await closeOpenAgentAdds(
+          agentAddsOf([input.agentUserId]),
+          "The agent was removed.",
+          tx
+        );
         await tx.delete(users).where(eq(users.id, input.agentUserId));
       });
 
@@ -1689,6 +1699,11 @@ export const agentUsersRouter = router({
       await db.transaction(async (tx) => {
         // Before the delete nulls their actor (`pauseAutomationsOfAgents`).
         await pauseAutomationsOfAgents(tx, ownedIds);
+        await closeOpenAgentAdds(
+          agentAddsOf(ownedIds),
+          "The agent was removed.",
+          tx
+        );
         await tx.delete(users).where(inArray(users.id, ownedIds));
       });
 

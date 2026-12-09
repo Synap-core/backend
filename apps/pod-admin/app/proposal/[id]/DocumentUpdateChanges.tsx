@@ -72,6 +72,7 @@ export function DocumentUpdateChanges({
   regions,
   fallback,
   fill = false,
+  pageOnly = false,
 }: {
   /** The request's own data (`p.request.data ?? p.data`): the op lives here. */
   payload: unknown;
@@ -91,6 +92,13 @@ export function DocumentUpdateChanges({
    * fills the window there, as the live page does.
    */
   fill?: boolean;
+  /**
+   * The document's own page while the change waits (D1 v2, founder 7 Dec
+   * 2026): an HTML page is drawn as the page the request would make, with
+   * its one note and no Before / After / Lines tabs; comparing versions
+   * lives in the document's History.
+   */
+  pageOnly?: boolean;
 }) {
   const t = proposalPageT();
   const candidate = htmlReplaceCandidate(payload);
@@ -158,6 +166,7 @@ export function DocumentUpdateChanges({
         documentId={id}
         beforeLive={beforeIsLive({ status, envelope })}
         fill={fill}
+        pageOnly={pageOnly}
       />
     );
   }
@@ -240,6 +249,7 @@ export function HtmlPagesPanel({
   documentId = null,
   beforeLive = false,
   fill = false,
+  pageOnly = false,
   defaultReading = "after",
 }: {
   pages: HtmlPages;
@@ -250,11 +260,16 @@ export function HtmlPagesPanel({
   beforeLive?: boolean;
   /** The frame fills the window (the page's own `/open` page). */
   fill?: boolean;
+  /**
+   * Only the page the reading opens on, with no tabs (its one note stays).
+   */
+  pageOnly?: boolean;
   defaultReading?: HtmlReading;
 }) {
   const t = proposalPageT();
   const hostNote = useContext(PreviewNoteContext);
-  const readings = htmlReadings(pages);
+  // Page only: the one reading it opens on, never a second through tabs.
+  const readings = pageOnly ? [defaultReading] : htmlReadings(pages);
   const [picked, setPicked] = useState<HtmlReading>(defaultReading);
   const reading = readings.includes(picked) ? picked : "after";
   const fullSize = useFullSize();
@@ -319,7 +334,7 @@ export function HtmlPagesPanel({
           </Button>
         )}
       </div>
-      {before === null && (
+      {before === null && !pageOnly && (
         <p className="text-[12.5px] text-foreground/65">{t("html.noBefore")}</p>
       )}
       {htmlUnchanged(pages) && (

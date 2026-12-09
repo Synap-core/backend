@@ -31,12 +31,18 @@ import { proposalsT } from "./copy.js";
  *   superseded      — a newer filing replaced it (`insertPendingProposal`'s
  *                     supersede, `endReplacedProposal`, a fresher cleanup pack)
  *   author          — its author took it back (`proposals.withdraw`)
- *   record_landed   — the record it would create exists (`expirePendingCreatesOfLandedRecord`)
+ *   record_landed   — the record it would create exists (`retireProposalsSatisfiedBy`,
+ *                     fact `record_landed`)
  *   session_ended   — its job ended (session close, stage gates of an ended run)
  *   goal_ended      — its goal ended (`goal-end.ts`)
  *   lapsed          — its moment passed (the class-lifetime sweep)
- *   lifecycle_move  — a person's move made it stale (`expireProposalsStaleAfterMove`)
+ *   lifecycle_move  — a later move of the thing, by ANY actor (a person, an
+ *                     agent, an automation, a hold resume, a reaction), made it
+ *                     moot: its effect is there or passed, or its from-status
+ *                     no longer holds (`retireProposalsSatisfiedBy`, fact
+ *                     `status_move`, from the one transition reactor)
  *   agent_attached  — the agent it hands work to is already on the job
+ *                     (`retireProposalsSatisfiedBy`, fact `agent_attached`)
  *   cleanup_pack    — a cleanup pack the person approved expired it
  *   sent_outside    — the person sent the message from the provider itself
  *   request_changed — the requester no longer asks for it (a scope request

@@ -573,7 +573,7 @@ describe("opened on an HTML page: the page's own frame, Before / After", () => {
     };
   });
 
-  it("a pending update draws in the page frame, full size, with Before / After", () => {
+  it("a pending update draws the proposed page itself, full size, with no Before / After tabs", () => {
     const p = pageReplace(ids.OLD);
     state.proposals[ids.OLD] = p;
     const html = render(changes([p], { open: true }));
@@ -582,11 +582,11 @@ describe("opened on an HTML page: the page's own frame, Before / After", () => {
     expect(iframes(html)).toHaveLength(1);
     expect(html).toMatch(/data-frame-fill=""[^>]*>\s*<iframe\b/);
     expect(iframes(html)[0]).toContain("h-full w-full");
-    // The toggle on it: Before and After, opening on After (the change).
+    // The proposed page and nothing to switch it: comparing versions is the
+    // document's History (D1 v2, founder 7 Dec 2026).
     const panel = html.slice(html.indexOf("data-html-update"));
-    expect(panel).toContain('aria-label="Read this change as"');
-    expect(text(panel)).toContain("Before");
-    expect(text(panel)).toContain("After");
+    expect(panel).not.toContain('aria-label="Read this change as"');
+    expect(text(panel)).not.toContain("Before");
     expect(html).toContain('data-html-side="after"');
     expect(panel).toContain("NEW-HEADLINE");
     expect(panel).not.toContain("OLD-HEADLINE");

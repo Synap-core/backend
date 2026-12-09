@@ -78,8 +78,13 @@ const draw = (map: GraphMapId, s: Parameters<typeof bundleCellPlacement>[0]) =>
   );
 
 describe("the pod's maps are the bundle's cells", () => {
-  it("names the three map cells", () => {
-    expect(GRAPH_MAPS).toEqual(["data-map", "engine-map", "kinds-map"]);
+  it("names the map cells", () => {
+    expect(GRAPH_MAPS).toEqual([
+      "data-map",
+      "engine-map",
+      "kinds-map",
+      "entity-graph",
+    ]);
   });
 
   it("with the cell: reads that cell's code, never draws the map itself", () => {
@@ -99,6 +104,7 @@ describe("the pod's maps are the bundle's cells", () => {
       "data-map": "the things this pod holds",
       "engine-map": "processes, automations and tools",
       "kinds-map": "the kinds this pod holds",
+      "entity-graph": "every entity you can read",
     };
     for (const map of GRAPH_MAPS) {
       for (const s of [

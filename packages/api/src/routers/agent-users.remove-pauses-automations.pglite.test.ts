@@ -40,7 +40,12 @@ vi.mock("../middleware/audit-log.js", async () => {
 });
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
 
-import { users, workspaceMembers, automations } from "@synap/database/schema";
+import {
+  users,
+  workspaceMembers,
+  automations,
+  hostJobs,
+} from "@synap/database/schema";
 import { AUTOMATION_AGENT_REMOVED } from "@synap/database";
 import { pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
 import { agentUsersRouter } from "./agent-users.js";
@@ -76,7 +81,9 @@ const row = async (id: string) =>
   ).rows[0]!;
 
 beforeAll(async () => {
-  await h.client!.exec(pgliteSchemaDdl([users, workspaceMembers, automations]));
+  await h.client!.exec(
+    pgliteSchemaDdl([users, workspaceMembers, automations, hostJobs])
+  );
   // 0442's foreign key: deleting the agent nulls the actor.
   await h.client!.exec(
     `alter table automations add foreign key (agent_user_id) references users(id) on delete set null;`
@@ -113,5 +120,45 @@ describe("removing an agent pauses the automations it wrote", () => {
       status: "active",
       agent_user_id: OTHER_AGENT,
     });
+  });
+
+  it("an add of the agent still waiting for its computer ends (0498)", async () => {
+    const add = async (agentUserId: string) =>
+      (
+        await q<{ id: string }>(
+          `insert into host_jobs (id, kind, user_id, machine_user_id, spec, status, attempt, queued_at)
+           values ($1, 'agent_add', $2, 'computer-1', $3::jsonb, 'queued', 0, now()) returning id`,
+          [
+            randomUUID(),
+            PERSON,
+            JSON.stringify({ op: "agent_add", agentUserId }),
+          ]
+        )
+      ).rows[0]!.id;
+    const agent = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, $1 || '@x.test', 'agent', $2)`,
+      [agent, PERSON]
+    );
+    const its = await add(agent);
+    const another = await add(OTHER_AGENT);
+    await agentUsersRouter
+      .createCaller({
+        authenticated: true,
+        userId: PERSON,
+      } as unknown as Context)
+      .remove({ workspaceId: WS, agentUserId: agent });
+    const status = async (id: string) =>
+      (
+        await q<{ status: string; error: string | null }>(
+          `select status, error from host_jobs where id = $1`,
+          [id]
+        )
+      ).rows[0]!;
+    expect(await status(its)).toEqual({
+      status: "failed",
+      error: "The agent was removed.",
+    });
+    expect((await status(another)).status).toBe("queued");
   });
 });

@@ -2,10 +2,10 @@
  * The space page's tabs, in order. The FIRST is the default (`UrlTabs`
  * encodes it by omitting `?tab=`): the space's Home (wave eb60e1fd lane H:
  * what is bound, else the invitation to make one), so `/workspaces/<id>` and
- * a pod admin's `/open/workspace/<id>` open on it. The Map tab left (decision
- * 573c6a88: its job is the space's Data and Engine, from its sidebar; an
- * old map link lands there, `mapLinkDestination`), and every other tab the
- * page had stays reachable.
+ * a pod admin's `/open/workspace/<id>` open on it. The space map is drawn on
+ * the Home (founder, 9 Dec 2026), so there is no Map tab: an old `?tab=map`
+ * link is a tab no one has and shows the Home (`spaceTabShown`). Every
+ * other tab the page had stays reachable.
  */
 export const SPACE_TABS = [
   "home",

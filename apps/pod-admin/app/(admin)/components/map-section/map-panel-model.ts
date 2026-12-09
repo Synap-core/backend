@@ -61,9 +61,12 @@ export function selectionFits(
   selection: MapSelection | null
 ): selection is MapSelection {
   if (!selection) return false;
+  // A thing of the whole graph (`entity`) is the Entities page's, never a section's.
   return section === "data"
     ? selection.type === "kind"
-    : selection.type !== "kind";
+    : selection.type === "playbook" ||
+        selection.type === "automation" ||
+        selection.type === "tool";
 }
 
 /** A kind's name, as the map says it (the vocabulary's plural, else its slug in words). */

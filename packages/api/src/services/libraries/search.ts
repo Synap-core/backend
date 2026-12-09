@@ -8,8 +8,11 @@
  *   - POD storage: the items are the entities `part_of` the library, of its
  *     item kind. Typed FILTERS are the entity list's own grammar
  *     (`parseEntityListFiltersInput` → `entityListFiltersWhere`, the view
- *     compiler), checked against the item kind's declared fields: a wrong
- *     field is refused WITH the fields it could have named. A QUERY is
+ *     compiler), checked against the item kind's EFFECTIVE fields in the
+ *     library's own space (pod-wide defs plus that space's overlays, the
+ *     resolution `get_entity` reads as `effectiveProperties`; the caller's
+ *     lens adds its overlays too): a wrong field is refused WITH the fields
+ *     it could have named. A QUERY is
  *     answered by two legs over the filtered items, fused by RRF: the pod's
  *     own text + meaning recall (`hybridRecall`: Typesense and the entity
  *     vectors, constrained to the item ids at query time) and the ONE lexical
@@ -220,10 +223,41 @@ interface KindSchema {
   profileIds: string[];
   /** Declared field slug → its value types. */
   fields: Map<string, Set<string>>;
+  /**
+   * Declared field slug → the lens it was found in (a space id, `null` =
+   * pod-wide only): a filter on it is compiled in that lens, where the
+   * compiler sees its def.
+   */
+  lensOf: Map<string, string | null>;
 }
 
-/** The item kind's KIND profile rows and declared fields. */
-async function kindSchema(itemKind: string): Promise<KindSchema | null> {
+/**
+ * The lenses a library's fields are resolved in: the library's OWN space
+ * first (its items' schema, as `get_entity` resolves `effectiveProperties`
+ * for an entity of that space), then the caller's lens (a space the caller is
+ * a member of: the MCP adapter drops any other). Neither = pod-wide only.
+ */
+function libraryFieldLenses(
+  libraryWorkspaceId: string | null,
+  callerWorkspaceId: string | null | undefined
+): (string | null)[] {
+  const out: (string | null)[] = [];
+  for (const w of [libraryWorkspaceId, callerWorkspaceId ?? null]) {
+    if (w && !out.includes(w)) out.push(w);
+  }
+  return out.length > 0 ? out : [null];
+}
+
+/**
+ * The item kind's KIND profile rows and effective fields, merged over the
+ * lenses: pod-wide defs plus each lens's workspace overlays (Synap report
+ * 6a08a7e3: overlays were ignored, so a field added for one space only was
+ * refused as unknown).
+ */
+async function kindSchema(
+  itemKind: string,
+  lenses: readonly (string | null)[]
+): Promise<KindSchema | null> {
   const database = await getDb();
   let rows: Awaited<ReturnType<typeof assertKnownProfileSlug>>;
   try {
@@ -237,14 +271,18 @@ async function kindSchema(itemKind: string): Promise<KindSchema | null> {
     .map((p) => p.id);
   const resolver = new ProfileResolutionService(database);
   const fields = new Map<string, Set<string>>();
-  for (const id of profileIds) {
-    for (const prop of await resolver.getEffectiveProperties(id, null)) {
-      const types = fields.get(prop.slug) ?? new Set<string>();
-      types.add(prop.valueType);
-      fields.set(prop.slug, types);
+  const lensOf = new Map<string, string | null>();
+  for (const lens of lenses) {
+    for (const id of profileIds) {
+      for (const prop of await resolver.getEffectiveProperties(id, lens)) {
+        const types = fields.get(prop.slug) ?? new Set<string>();
+        types.add(prop.valueType);
+        fields.set(prop.slug, types);
+        if (!lensOf.has(prop.slug)) lensOf.set(prop.slug, lens);
+      }
     }
   }
-  return { profileIds, fields };
+  return { profileIds, fields, lensOf };
 }
 
 /** The fields a filter on this kind may name, the library's own first. */
@@ -285,13 +323,16 @@ async function searchPodLibrary(
   lib: LibraryRow,
   input: {
     userId: string;
+    /** The caller's lens (a space it is a member of), or none. */
+    workspaceId: string | null;
     query: string | null;
     filters: ViewFilter[] | undefined;
     limit: number;
   },
   hybrid: Hybrid
 ): Promise<PodSearch | { error: string; validFields?: string[] }> {
-  const schema = lib.itemKind ? await kindSchema(lib.itemKind) : null;
+  const lenses = libraryFieldLenses(lib.workspaceId, input.workspaceId);
+  const schema = lib.itemKind ? await kindSchema(lib.itemKind, lenses) : null;
   if (lib.itemKind && !schema) {
     return {
       error: `"${lib.title}" holds ${lib.itemKind} items, but no kind ${lib.itemKind} exists on this pod. Fix itemKind on its library role (synap_list_profiles lists the kinds).`,
@@ -325,13 +366,30 @@ async function searchPodLibrary(
         };
       }
     }
+    // Each clause is compiled in the lens its field was found in (a core
+    // field, or a pod-wide one, in the library's own): one lens may not see
+    // an overlay of the other.
+    const byLens = new Map<string | null, ViewFilter[]>();
+    for (const f of input.filters) {
+      const [slug] = filteredPropertySlugs([f]);
+      const lens =
+        slug !== undefined && schema?.lensOf.has(slug)
+          ? schema.lensOf.get(slug)!
+          : (lenses[0] ?? null);
+      byLens.set(lens, [...(byLens.get(lens) ?? []), f]);
+    }
     try {
-      filterWhere = await entityListFiltersWhere({
-        filters: input.filters,
-        profileSlug: lib.itemKind ?? undefined,
-        kindProfileIds: schema?.profileIds,
-        workspaceId: null,
-      });
+      const parts: SQL[] = [];
+      for (const [lens, group] of byLens) {
+        const where = await entityListFiltersWhere({
+          filters: group,
+          profileSlug: lib.itemKind ?? undefined,
+          kindProfileIds: schema?.profileIds,
+          workspaceId: lens,
+        });
+        if (where) parts.push(where);
+      }
+      filterWhere = parts.length > 0 ? (and(...parts) ?? null) : null;
     } catch (err) {
       return {
         error: err instanceof Error ? err.message : "Invalid filter",
@@ -1078,7 +1136,13 @@ export async function searchLibrary(
     }
     const r = await searchPodLibrary(
       lib,
-      { userId: input.userId, query, filters: parsed.filters, limit },
+      {
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        query,
+        filters: parsed.filters,
+        limit,
+      },
       hybrid
     );
     if ("error" in r) {

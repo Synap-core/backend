@@ -60,7 +60,7 @@ import {
   pickUnderlyingKind,
   promoteMultiKindRoleCreate,
   isProfileKindTwinError,
-  expirePendingCreatesOfLandedRecord,
+  retireProposalsSatisfiedBy,
 } from "@synap/database";
 import { reconcileKindWithPlacement } from "./kind-placement.js";
 import {
@@ -2037,8 +2037,9 @@ export const createProcs = {
       // this record's minted id (the proposal being approved right now) is never
       // matched. Best-effort: the entity already landed.
       try {
-        const expired = await expirePendingCreatesOfLandedRecord(
+        const expired = await retireProposalsSatisfiedBy(
           {
+            kind: "record_landed",
             record: gateRecord,
             entityId: createdEntity.id,
             ownerUserId: ctx.userId,

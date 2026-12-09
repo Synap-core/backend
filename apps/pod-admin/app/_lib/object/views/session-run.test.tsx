@@ -1,12 +1,14 @@
 /**
- * Being done now, RENDERED (react-dom/server): the session page's run line
- * and the agent page's live runs, against a tRPC stub.
+ * Who runs it, RENDERED (react-dom/server): the session page's run line and
+ * the agent page's live runs, against a tRPC stub.
  *
- * Rules out: the live run without its agent and computer as doors; an ended
- * run's verdict and exit code at rest (they sit one rung down); a session
- * nobody runs with no act, with two filled acts, or with an act to a member;
- * a failed read drawn as "nothing"; an agent page listing another agent's
- * run or every run at once.
+ * Rules out: the live run without its agent and computer as doors; a handed
+ * session that vanishes while its agent starts; an ended run whose verdict is
+ * a sentence (the verdict is the mark; the exit code sits one rung down, and
+ * no "ended" with no time); a session nobody runs with no act, two filled
+ * acts, an act to a member, a dead end when no agent takes the work, or a
+ * hand-off offered to an agent the pod would refuse; a failed read drawn as
+ * "nothing"; an agent page listing another agent's run or every run at once.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -51,12 +53,14 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace() {}, push() {} }),
 }));
 
-import { SessionRunSection } from "./session-run";
+import { SessionRunSection, runLineRefetchMs } from "./session-run";
 import { AgentLiveRuns } from "./agent-live-runs";
+import { sessionRunView } from "../agent-runs";
 
 const SESSION = "5e551011-0000-4000-8000-000000000001";
 const A = "a0000000-0000-4000-8000-00000000000a";
 const B = "a0000000-0000-4000-8000-00000000000b";
+const C = "a0000000-0000-4000-8000-00000000000c";
 const PC = "c0000000-0000-4000-8000-000000000001";
 
 const text = (html: string) =>
@@ -89,8 +93,11 @@ const holder = (over: Record<string, unknown>) => ({
   },
 });
 
+const notRunning = () =>
+  holder({ waitKind: "agent_not_running", runner: null });
+
 const render = (props: {
-  holder: Parameters<typeof SessionRunSection>[0]["holder"];
+  holder: Parameters<typeof sessionRunView>[0];
   owner?: boolean;
   work?: "code" | "work-folder";
 }) =>
@@ -98,30 +105,57 @@ const render = (props: {
     <SessionRunSection
       sessionId={SESSION}
       work={props.work ?? "code"}
-      holder={props.holder}
+      view={sessionRunView(props.holder)}
       owner={props.owner ?? true}
       onRetry={() => undefined}
     />
   );
 
-/** Filled buttons: HeroUI's solid primary. */
+/** Filled acts: HeroUI's solid primary, a button or a link. */
 const filled = (html: string) =>
-  (html.match(/<button[^>]*bg-primary[^>]*>/g) ?? []).length;
+  (html.match(/<(button|a)[^>]*bg-primary[^>]*>/g) ?? []).length;
+
+const rosterAgent = (over: Record<string, unknown>) => ({
+  agentUserId: B,
+  name: "Codex",
+  canTakeYourWork: true,
+  paused: false,
+  live: true,
+  computer: { agentUserId: PC, name: "devbox" },
+  wake: { state: "awake", why: null, how: null },
+  allowedWork: ["code", "work-folder"],
+  ...over,
+});
+
+const roster = (...agents: Array<Record<string, unknown>>) =>
+  h.answers.set("agentUsers.roster", { agents, computers: [] });
 
 describe("SessionRunSection", () => {
-  it("live: one line, its word, the agent and the computer each a door", () => {
+  it("live: one line, its word, the agent and the computer each a door; the page reads it again", () => {
     const html = render({ holder: holder({}) });
     const page = text(html);
-    expect(page).toContain("Being done now");
+    expect(page).toContain("Who runs it");
     expect(page).toContain("Working");
     expect(page).toContain("Claude on devbox");
     expect(html).toContain(`href="/open/agent/${A}"`);
     expect(html).toContain(`/${PC}"`);
     expect(page).toMatch(/since /);
     expect(filled(html)).toBe(0);
+    expect(runLineRefetchMs(sessionRunView(holder({})))).toBe(30_000);
   });
 
-  it("ended: one quiet line; verdict and exit code one rung down", () => {
+  it("handed, no run yet: the agent and Starting…, never a vanished section; read again until it settles", () => {
+    const h0 = holder({ waitKind: "agent_stopped", runner: null });
+    const page = text(render({ holder: h0 }));
+    expect(page).toContain("Who runs it");
+    expect(page).toContain("Starting…");
+    expect(page).toContain("Claude on devbox");
+    expect(runLineRefetchMs(sessionRunView(h0))).toBe(30_000);
+    // A closed session is not starting anything.
+    expect(sessionRunView(h0, false)).toEqual({ kind: "none" });
+  });
+
+  it("ended: the verdict is the mark; who and the exit code one rung down", () => {
     const html = render({
       holder: holder({
         waitKind: "agent_stopped",
@@ -137,116 +171,125 @@ describe("SessionRunSection", () => {
     });
     expect(html).toMatch(/^<details/);
     expect(html).not.toMatch(/<details[^>]*open/);
-    const summary = html.slice(0, html.indexOf("</summary>"));
-    expect(text(summary)).toContain("Its last run ended");
-    expect(text(summary)).not.toContain("SIGTERM");
-    const page = text(html);
-    expect(page).toContain("Verdict: Failed");
-    expect(page).toContain("Exit code: SIGTERM");
+    const summary = text(html.slice(0, html.indexOf("</summary>")));
+    expect(summary).toContain("Last run");
+    expect(summary).toContain("Failed");
+    expect(summary).not.toContain("SIGTERM");
+    expect(text(html)).toContain("Exit code: SIGTERM");
+    expect(
+      runLineRefetchMs(
+        sessionRunView(holder({ runner: null, waitKind: "answer" }))
+      )
+    ).toBe(false);
   });
 
-  it("nobody runs it, wake fixable: ONE filled act, its computer; the hand-off beside it", () => {
-    h.answers.set("agentUsers.roster", {
-      agents: [
-        {
-          agentUserId: A,
-          name: "Claude",
-          canTakeYourWork: true,
-          paused: false,
-          live: false,
-          computer: { agentUserId: PC, name: "devbox" },
-          wake: { state: "cant_wake", why: "computer_offline", how: null },
-          allowedWork: ["code", "work-folder"],
-        },
-        {
-          agentUserId: B,
-          name: "Codex",
-          canTakeYourWork: true,
-          paused: false,
-          live: true,
-          computer: { agentUserId: PC, name: "devbox" },
-          wake: { state: "awake", why: null, how: null },
-          allowedWork: ["code", "work-folder"],
-        },
-      ],
-      computers: [],
-    });
+  it("ended with no time and no verdict: no 'ended' sentence with a hole in it", () => {
     const html = render({
-      holder: holder({ waitKind: "agent_not_running", runner: null }),
+      holder: holder({
+        waitKind: "agent_stopped",
+        runner: {
+          live: false,
+          state: "ended",
+          stateSince: null,
+          lastSeenAt: null,
+        },
+      }),
     });
+    const summary = text(html.slice(0, html.indexOf("</summary>")));
+    expect(summary).toContain("Last run");
+    expect(summary).toContain("Ended");
+    expect(html).not.toContain("<time");
+    expect(text(html)).toContain("It didn’t say how it ended.");
+  });
+
+  it("nobody runs it, one agent takes it: 'Hand to Codex' is the one filled act; the wake fix beside it, the reason a mark", () => {
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        live: false,
+        wake: { state: "cant_wake", why: "computer_offline", how: null },
+      }),
+      rosterAgent({})
+    );
+    const html = render({ holder: notRunning() });
     const page = text(html);
     expect(page).toContain("Agent not running");
+    expect(page).toContain("Hand to Codex");
+    expect(page).toContain("Computer offline");
+    expect(page).toContain(
+      "Its computer is offline. Turn it on, or start Synap on it."
+    );
     expect(page).toContain("Open its computer");
-    expect(page).toContain("Hand to another agent");
+    expect(html).toContain(`/${PC}#wakes-agents"`);
+    expect(filled(html)).toBe(1);
+    const filledAt = html.search(/<(button|a)[^>]*bg-primary/);
     expect(
-      filled(html) + (html.match(/<a[^>]*bg-primary[^>]*>/g) ?? []).length
-    ).toBe(1);
+      text(html.slice(filledAt, html.indexOf("</button>", filledAt)))
+    ).toContain("Hand to Codex");
     expect(h.mutations).toContain("focusSessions.attachAgent");
   });
 
-  it("nobody runs it, no fix known: the hand-off is the one filled act", () => {
-    h.answers.set("agentUsers.roster", {
-      agents: [
-        {
-          agentUserId: B,
-          name: "Codex",
-          canTakeYourWork: true,
-          paused: false,
-          live: true,
-          computer: null,
-          wake: { state: "awake", why: null, how: null },
-          allowedWork: ["code", "work-folder"],
-        },
-      ],
-      computers: [],
-    });
-    const html = render({
-      holder: holder({ waitKind: "agent_not_running", runner: null }),
-    });
-    expect(text(html)).not.toContain("Open its computer");
-    expect(filled(html)).toBe(1);
+  it("nobody runs it, several agents take it: one menu door", () => {
+    roster(rosterAgent({}), rosterAgent({ agentUserId: C, name: "Gemini" }));
+    const html = render({ holder: notRunning() });
     expect(text(html)).toContain("Hand to another agent");
+    expect(filled(html)).toBe(1);
   });
 
-  it("no agent takes this session's work: no hand-off is offered, never one the pod refuses", () => {
-    h.answers.set("agentUsers.roster", {
-      agents: [
-        {
-          agentUserId: B,
-          name: "Codex",
-          canTakeYourWork: true,
-          paused: false,
-          live: true,
-          computer: null,
-          wake: { state: "awake", why: null, how: null },
-          allowedWork: ["code"],
-        },
-      ],
-      computers: [],
-    });
-    const html = render({
-      holder: holder({ waitKind: "agent_not_running", runner: null }),
-      work: "work-folder",
-    });
-    expect(text(html)).toContain("Agent not running");
-    expect(text(html)).not.toContain("Hand to another agent");
-    expect(html).not.toContain("<button");
+  it("nobody runs it, none takes it but the wake fix has a page: the fix is the one filled act", () => {
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        live: false,
+        wake: { state: "cant_wake", why: "paused", how: null },
+      })
+    );
+    const html = render({ holder: notRunning() });
+    expect(text(html)).toContain("Resume it");
+    expect(html).toContain(`href="/open/agent/${A}"`);
+    expect(filled(html)).toBe(1);
+    expect(text(html)).not.toContain("Hand to");
+  });
+
+  it("no agent takes this work and nothing here wakes it: EXPLAIN, with the computer whose Takes refuses it", () => {
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        live: false,
+        wake: { state: "can_wake", why: null, how: "runner" },
+        allowedWork: ["code"],
+      }),
+      rosterAgent({ allowedWork: ["code"] })
+    );
+    const html = render({ holder: notRunning(), work: "work-folder" });
+    const page = text(html);
+    expect(page).toContain("No other agent takes playbook runs over pod data.");
+    expect(page).toContain("See what devbox takes");
+    expect(html).toContain(`/${PC}#takes"`);
+    expect(page).not.toContain("Hand to");
+    expect(filled(html)).toBe(1);
+  });
+
+  it("no agent takes it and no computer explains why: the Agents page", () => {
+    roster(rosterAgent({ allowedWork: ["code"], computer: null }));
+    const html = render({ holder: notRunning(), work: "work-folder" });
+    expect(text(html)).toContain("Open Agents");
+    expect(filled(html)).toBe(1);
   });
 
   it("a member reads the state and is offered nothing", () => {
-    const html = render({
-      holder: holder({ waitKind: "agent_not_running", runner: null }),
-      owner: false,
-    });
+    const html = render({ holder: notRunning(), owner: false });
     expect(text(html)).toContain("Agent not running");
     expect(html).not.toContain("<button");
+    expect(filled(html)).toBe(0);
   });
 
   it("a failed roster read says so, never an empty act list", () => {
     h.failing.add("agentUsers.roster");
-    const html = render({
-      holder: holder({ waitKind: "agent_not_running", runner: null }),
-    });
+    const html = render({ holder: notRunning() });
     expect(text(html)).toContain("Who else could take it couldn’t be read.");
     h.failing.delete("agentUsers.roster");
   });
