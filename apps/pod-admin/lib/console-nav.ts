@@ -93,6 +93,15 @@ export interface NavItem {
    * (`navHref`) and its page stay.
    */
   within?: string;
+  /**
+   * Its list reads `?space=<id>` as a filter (Display's shared Space chip
+   * on Pages, Looks and Building blocks; the Entities and Processes lists):
+   * a space's own sidebar opens it filtered to that space
+   * (`scope-nav/scope.ts`). A page without it (Views and boards keeps its
+   * own Space chip, unread from the address) opens unfiltered there, the
+   * space's sidebar kept.
+   */
+  spaceFilter?: true;
 }
 
 export const NAV_PAGES = [
@@ -155,6 +164,7 @@ export const NAV_PAGES = [
     // Read-only for a member: the processes they may see (Lane M audit,
     // route-policy MEMBER_CONSOLE_PATHS); `/processes/<id>` stays admin.
     audience: "member",
+    spaceFilter: true,
   },
   {
     // The one list of every automation (a process lists its own), listed
@@ -251,6 +261,7 @@ export const NAV_PAGES = [
     label: "Pages",
     icon: "LayoutDashboard",
     audience: "admin",
+    spaceFilter: true,
   },
   {
     id: "displayLooks",
@@ -258,6 +269,7 @@ export const NAV_PAGES = [
     label: "Looks",
     icon: "LayoutDashboard",
     audience: "admin",
+    spaceFilter: true,
   },
   {
     id: "displayBlocks",
@@ -265,6 +277,7 @@ export const NAV_PAGES = [
     label: "Building blocks",
     icon: "LayoutDashboard",
     audience: "admin",
+    spaceFilter: true,
   },
   {
     id: "entities",
@@ -273,6 +286,7 @@ export const NAV_PAGES = [
     icon: "Database",
     kind: "entity",
     audience: "admin",
+    spaceFilter: true,
   },
   {
     // Who can do what (Access P4, design 8a6437cb §4A): every holder ×
