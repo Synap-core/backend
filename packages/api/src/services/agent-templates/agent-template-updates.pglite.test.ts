@@ -111,7 +111,10 @@ import { installAgentTemplate } from "./install.js";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { loadServedAgentTemplates } from "./installed.js";
-import { templateRunHash } from "@synap-core/types/agent-template";
+import {
+  templateRunHash,
+  type AgentTemplateWake,
+} from "@synap-core/types/agent-template";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerPackageUpdateExecutors } from "../../routers/proposals/executors/package-update.js";
 
@@ -723,7 +726,13 @@ describe("a run-mark update: tried until the wake or run changes", () => {
     // proved here by a run of its current wake.
     await q(
       `update agent_templates set tried = false, tried_hash = $1, tried_at = now() where id = $2`,
-      [await templateRunHash({ wake: WAKE_HERMES, run: null }), HERMES_ID]
+      [
+        await templateRunHash({
+          wake: WAKE_HERMES as AgentTemplateWake,
+          run: null,
+        }),
+        HERMES_ID,
+      ]
     );
   };
   const mark = async () =>

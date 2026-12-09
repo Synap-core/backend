@@ -106,6 +106,9 @@ describe("resolveAgentTemplate — the one template seam", () => {
         wake: CLAUDE_WAKE,
         run: CLAUDE_RUN,
         accepts: ["code"],
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-0123456789ab",
       },
       {
@@ -118,6 +121,9 @@ describe("resolveAgentTemplate — the one template seam", () => {
         wake: HERMES_WAKE,
         run: null,
         accepts: null,
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-ba9876543210",
       },
     ];
@@ -156,6 +162,9 @@ describe("resolveAgentTemplate — the one template seam", () => {
         wake: CLAUDE_WAKE,
         run: CLAUDE_RUN,
         accepts: ["code"],
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-0123456789ab",
       },
     ];

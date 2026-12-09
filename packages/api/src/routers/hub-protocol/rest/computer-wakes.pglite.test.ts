@@ -141,6 +141,11 @@ beforeAll(async () => {
       provider text, exit_code text, verdict text, launched_by text,
       first_seen_at timestamptz NOT NULL DEFAULT now(),
       last_seen_at timestamptz NOT NULL DEFAULT now());
+    -- The runners' reopen door reads the installed agent templates.
+    CREATE TABLE agent_templates (slug text PRIMARY KEY, name text NOT NULL,
+      harness text NOT NULL, aliases jsonb NOT NULL DEFAULT '[]', worker boolean,
+      wake jsonb, run jsonb, launch jsonb, reopen jsonb, doors jsonb,
+      metadata jsonb NOT NULL DEFAULT '{}');
   `);
   await q(
     `INSERT INTO users VALUES ($1, 'person', NULL, NULL, NULL), ($2, 'devbox', 'machine', $1, '{"wakesAgents": true}'), ($3, 'laptop', 'machine', $1, NULL), ('agent-x', 'Claude', 'claude-code', $1, NULL)`,
