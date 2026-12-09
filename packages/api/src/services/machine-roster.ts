@@ -169,6 +169,31 @@ function pickKey(rows: KeyRow[], now: number): KeyRow | null {
   );
 }
 
+/**
+ * Whether a computer's newest key reads "revoked" (`machineKeyState`, the
+ * roster's one rule). A computer with a live, expired or no key at all is
+ * not: only a revoked one is measured, never a missing key.
+ */
+export async function isMachineRevoked(
+  machineUserId: string,
+  now: number = Date.now()
+): Promise<boolean> {
+  const keys = await db
+    .select({
+      id: apiKeys.id,
+      userId: apiKeys.userId,
+      isActive: apiKeys.isActive,
+      expiresAt: apiKeys.expiresAt,
+      revokedAt: apiKeys.revokedAt,
+      lastUsedAt: apiKeys.lastUsedAt,
+      workerServedAt: apiKeys.workerServedAt,
+      createdAt: apiKeys.createdAt,
+    })
+    .from(apiKeys)
+    .where(eq(apiKeys.userId, machineUserId));
+  return machineKeyState(pickKey(keys, now), now) === "revoked";
+}
+
 function newest(dates: Array<Date | null>): Date | null {
   let best: Date | null = null;
   for (const d of dates) if (d && (!best || d > best)) best = d;
