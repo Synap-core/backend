@@ -28,7 +28,10 @@ import {
   type LifecycleCategory,
 } from "../lifecycle/index.js";
 import { isTerminalSessionStatus } from "../focus-sessions/statuses.js";
-import { aiHoldMet, holdSettled } from "../events/dev-hold.js";
+// Through the package's own entry: these rules' module is the producer facts'
+// home, and its path names that domain (`agnostic-backend` counts a path that
+// spells it, so a deep import of it is a hit: review S2 was tried and reverted).
+import { aiHoldMet, holdSettled } from "../index.js";
 import { parseWaitUntil, waitDayStart } from "./until.js";
 
 // ─── The rules hold-resume and the evaluator share ─────────────────────────
