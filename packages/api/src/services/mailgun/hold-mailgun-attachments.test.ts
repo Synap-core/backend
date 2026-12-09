@@ -195,8 +195,8 @@ describe("holdMailgunAttachments", () => {
   it("files past the cap are a visible too_many entry", async () => {
     const out = await run([file("a.pdf", "application/pdf")], 2);
     expect(out).toEqual({ held: 1, failed: 2 });
-    expect(
-      patched().filter((e) => e.heldFailure === "too_many")
-    ).toHaveLength(2);
+    expect(patched().filter((e) => e.heldFailure === "too_many")).toHaveLength(
+      2
+    );
   });
 });
