@@ -124,9 +124,12 @@ export async function readKindsMap(
 /**
  * `engine.map`: the playbooks and automations the viewer reads (the floor
  * of `playbooks.listAllPage` and `automations.list`, read lean: a list
- * door's whole rows, goals and schedules are not needed), together, each up
- * to `ENGINE_MAP_MAX_PER_TYPE`; an automation's tools are the steps its flow
- * calls (`engineMapAnswer`); then, bounded by the
+ * door's whole rows and goals are not needed), together, each up to
+ * `ENGINE_MAP_MAX_PER_TYPE`; an automation's trigger, steps and run counts
+ * and a process's stages and schedule are projected to the keys the map and
+ * its panel read (frame contract 21: never a filter's whole object, a step's
+ * parameters or a stage's goal); an automation's tools are the steps its
+ * flow calls (`engineMapAnswer`); then, bounded by the
  * playbooks read, their `playbook_automations` rows and their `grants`
  * edges (through the `links` visibility rule), together; then the granted
  * tools and capabilities the viewer reads, together.
@@ -141,9 +144,12 @@ export async function readEngineMap(
   // The playbooks and automations the viewer reads, with the floor and the
   // narrow-only space filter of `playbooks.listAllPage` and
   // `automations.list` (pod-wide rows stay in a space), projected to what
-  // the map draws: no stage, trigger setting or flow payload is read but an
-  // automation's steps that name a playbook or a tool, each projected to
-  // its type and the keys naming what it calls. One past the cap, so the
+  // the map and its panel read: an automation's steps, each to its type,
+  // its label, the keys naming what it calls and the kind an output writes;
+  // its trigger to its event pattern, the filters a person reads, its
+  // schedule and its webhook source; a process's stages to their name and
+  // whether a person does them, its schedule to its cron. No flow payload,
+  // filter object, stage goal or secret is read. One past the cap, so the
   // fold can say the map was cut.
   const flowSteps = drizzleSql<unknown>`(
     select coalesce(jsonb_agg(jsonb_build_object(
@@ -155,15 +161,72 @@ export async function readEngineMap(
         'skillName', step->'data'->>'skillName',
         'toolId', step->'data'->>'toolId',
         'toolName', step->'data'->>'toolName',
-        'label', step->'data'->>'label'
+        'label', step->'data'->>'label',
+        'outputType', step->'data'->>'outputType',
+        'config', jsonb_build_object(
+          'profileSlug', step->'data'->'config'->>'profileSlug',
+          'profile', step->'data'->'config'->>'profile'
+        )
       )
-    )), '[]'::jsonb)
+    ) order by ord), '[]'::jsonb)
     from jsonb_array_elements(
       case when jsonb_typeof(${automations.flowDefinition}->'nodes') = 'array'
         then ${automations.flowDefinition}->'nodes' else '[]'::jsonb end
-    ) as step
-    where step->>'type' in ('playbook_run', 'capability', 'skill', 'tool')
+    ) with ordinality as t(step, ord)
+    where jsonb_typeof(step) = 'object' and step->>'type' <> 'trigger'
   )`;
+  // The filters a person reads (`engineMapTriggerOf`): a literal or `$eq`.
+  const filterKey = (
+    key: "profileSlug" | "lifecycleProfile" | "to" | "toStatus" | "status"
+  ) =>
+    drizzleSql`${automations.triggerConfig}->'filters'->${drizzleSql.raw(`'${key}'`)}`;
+  const triggerConfig = drizzleSql<unknown>`jsonb_build_object(
+    'eventPattern', ${automations.triggerConfig}->>'eventPattern',
+    'expression', ${automations.triggerConfig}->>'expression',
+    'provider', ${automations.triggerConfig}->>'provider',
+    'profileSlug', ${automations.triggerConfig}->>'profileSlug',
+    'webhookSource', jsonb_build_object(
+      'name', ${automations.triggerConfig}->'webhookSource'->>'name'
+    ),
+    'filters', jsonb_build_object(
+      'profileSlug', ${filterKey("profileSlug")},
+      'lifecycleProfile', ${filterKey("lifecycleProfile")},
+      'to', ${filterKey("to")},
+      'toStatus', ${filterKey("toStatus")},
+      'status', ${filterKey("status")}
+    )
+  )`;
+  // A stage waits on a person when it has a gate, an end ask, or an output
+  // a person owns; nothing else of a stage is read.
+  const stageSet = (key: "gate" | "endAsk") =>
+    drizzleSql.raw(
+      `(stage->'${key}') is not null and stage->'${key}' not in ('null'::jsonb, 'false'::jsonb)`
+    );
+  const stageRows = drizzleSql<unknown>`(
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'name', stage->>'name',
+      'person', (${stageSet("gate")}) or (${stageSet("endAsk")})
+        or exists (
+          select 1 from jsonb_array_elements(
+            case when jsonb_typeof(stage->'expectedOutputs') = 'array'
+              then stage->'expectedOutputs' else '[]'::jsonb end
+          ) as output
+          where output->>'owner' = 'human'
+        )
+    ) order by ord), '[]'::jsonb)
+    from jsonb_array_elements(
+      case when jsonb_typeof(${playbooks.stages}) = 'array'
+        then ${playbooks.stages} else '[]'::jsonb end
+    ) with ordinality as s(stage, ord)
+    where jsonb_typeof(stage) = 'object'
+  )`;
+  const schedule = drizzleSql<unknown>`case
+    when jsonb_typeof(${playbooks.schedule}) = 'object'
+      then jsonb_build_object(
+        'cron', ${playbooks.schedule}->>'cron',
+        'enabled', ${playbooks.schedule}->'enabled'
+      )
+    else null end`;
   const [playbookRows, automationRows] = await Promise.all([
     db
       .select({
@@ -171,6 +234,8 @@ export async function readEngineMap(
         name: playbooks.name,
         status: playbooks.status,
         workspaceId: playbooks.workspaceId,
+        stages: stageRows,
+        schedule,
       })
       .from(playbooks)
       .where(
@@ -193,6 +258,11 @@ export async function readEngineMap(
         status: automations.status,
         workspaceId: automations.workspaceId,
         steps: flowSteps,
+        triggerType: automations.triggerType,
+        triggerConfig,
+        runCount: automations.runCount,
+        failureCount: automations.failureCount,
+        lastRunAt: automations.lastRunAt,
       })
       .from(automations)
       .where(

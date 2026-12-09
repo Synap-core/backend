@@ -270,25 +270,147 @@ export function dataMapAnswer(answer: unknown): DataMapAnswer {
 
 // ── engine.map ──────────────────────────────────────────────────────────────
 
-export type EngineMapNodeType = "playbook" | "automation" | "tool";
+/**
+ * What the engine map draws, left to right (founder, 9 Dec 2026, decision
+ * 5e8b28d8; the Reaction model, decision document 1a016724): an `event` (what
+ * wakes it: something happens, the clock, an outside service, a person), the
+ * `automation` that reacts, the `playbook` (a process) it starts, the `tool`
+ * a step or a process uses.
+ */
+export type EngineMapNodeType = "event" | "playbook" | "automation" | "tool";
+
+/**
+ * Each engine family's colour, the SAME in the map's frame and in pod
+ * admin's panel: a hue offset from the host's primary token, drawn as
+ * `oklch(from var(--synap-primary) 0.74 0.12 calc(h + <offset>))` (the
+ * validated preview, decision 5e8b28d8: automations olive, processes blue,
+ * tools pink; events green). Never a colour of its own: the token carries it.
+ */
+export const ENGINE_MAP_FAMILY_HUE: Readonly<
+  Record<EngineMapNodeType, number>
+> = { event: 110, automation: 40, playbook: 180, tool: 270 };
+
+/** A family's colour as CSS (`ENGINE_MAP_FAMILY_HUE`), or a hue offset's. */
+export function engineMapFamilyColor(
+  family: EngineMapNodeType | number
+): string {
+  const offset =
+    typeof family === "number" ? family : ENGINE_MAP_FAMILY_HUE[family];
+  return `oklch(from var(--synap-primary) 0.74 0.12 calc(h + ${offset}))`;
+}
+
+/** The most steps an automation of an `engine.map` answer carries. */
+export const ENGINE_MAP_MAX_STEPS = 12;
+/** The most stages a process of an `engine.map` answer carries. */
+export const ENGINE_MAP_MAX_STAGES = 12;
+/** The most kinds an automation's `writes` names. */
+export const ENGINE_MAP_MAX_WRITES = 8;
+
+/** How an automation (or a process) is started. */
+export type EngineMapTriggerType = "event" | "schedule" | "webhook" | "manual";
+
+/**
+ * When a schedule runs, in words a person reads: a daily schedule by its part
+ * of the day (`morning` 05:00-11:59, `afternoon` 12:00-17:59, `evening`
+ * 18:00-22:59, `night` the rest), else how often.
+ */
+export const ENGINE_MAP_EVERY = [
+  "morning",
+  "afternoon",
+  "evening",
+  "night",
+  "hourly",
+  "weekly",
+  "monthly",
+  "other",
+] as const;
+export type EngineMapEvery = (typeof ENGINE_MAP_EVERY)[number];
+
+/**
+ * What starts an automation or a process (frame contract 21): the When
+ * column's source. Lean: the event's pattern and the two filters a person
+ * reads (the kind, the status it enters), the schedule, the webhook source;
+ * never a filter's whole object or a payload.
+ */
+export interface EngineMapTrigger {
+  type: EngineMapTriggerType;
+  /** The event pattern (`entity.create.completed`, `dev.pr_merged`), an event only. */
+  event: string | null;
+  /** The kind the event is about (`filters.profileSlug` / `lifecycleProfile`), an event only. */
+  kind: string | null;
+  /** The status it waits for (`filters.to` / `toStatus` / `status`), an event only. */
+  status: string | null;
+  /** The cron expression, a schedule only (an event node: null, its `every` groups them). */
+  schedule: string | null;
+  /** When a schedule runs (`engineMapEveryOf`), a schedule only. */
+  every: EngineMapEvery | null;
+  /** The webhook source's name, or the connector's provider. */
+  source: string | null;
+}
+
+/** One step of an automation's own flow, read top to bottom. */
+export interface EngineMapStep {
+  /** The flow step's type (`command`, `capability`, `output`...). */
+  type: string;
+  label: string | null;
+  /** The tool node it calls (`step:<type>:<ref>`) when the answer holds it. */
+  tool: string | null;
+}
+
+/** One stage of a process, with who does it. */
+export interface EngineMapStage {
+  label: string;
+  /** `person`: it waits on a person (a gate, an ask, an output a person owns); else an agent. */
+  who: "person" | "agent";
+}
+
+/** An automation's runs, as its row counts them. */
+export interface EngineMapRuns {
+  total: number;
+  failed: number;
+  /** ISO time of the last run, null when it never ran. */
+  lastAt: string | null;
+}
 
 export interface EngineMapNode {
   /**
    * A row's id; a tool an automation's flow calls by name (a `capability`,
    * `skill` or `tool` step) is `step:<step type>:<its verb, skill or tool>`,
-   * one node however many automations call it.
+   * one node however many automations call it; an event is `when:<key>`
+   * (`engineMapEventId`), one node however many automations react to it.
    */
   id: string;
   type: EngineMapNodeType;
+  /** A row's name; an event's is empty: its words are `engineMapWhenWords`'. */
   name: string;
   status: string | null;
   /**
    * A tool's kind: a tool row's (`mcp`, `api`...), `capability` for a granted
    * capability, or the flow step's type (`capability`, `skill`, `tool`) for a
-   * tool an automation calls; null for the others.
+   * tool an automation calls; an event's trigger type; null for the others.
    */
   subtype: string | null;
   workspaceId: string | null;
+  /** An automation's trigger, a process's own schedule, an event's (grouped) trigger; else null. */
+  trigger: EngineMapTrigger | null;
+  /** An automation's first condition (its If), by its label; else null. */
+  condition: string | null;
+  /** An automation's steps (capped at `ENGINE_MAP_MAX_STEPS`); else empty. */
+  steps: EngineMapStep[];
+  /** A process's stages (capped at `ENGINE_MAP_MAX_STAGES`); else empty. */
+  stages: EngineMapStage[];
+  /** The kinds an automation's steps create or update; else empty. */
+  writes: string[];
+  /** An automation's runs; else null. */
+  runs: EngineMapRuns | null;
+  /** `error`: an automation in error; `warning`: a tool whose check needs a look; else null. */
+  health: "error" | "warning" | null;
+  /**
+   * What starts a process: an automation, its own schedule, or a person (no
+   * automation starts it); null for the others, or when a cut answer cannot
+   * say (an automation left out might start it).
+   */
+  startedBy: "automation" | "schedule" | "person" | null;
 }
 
 export interface EngineMapEdge {
@@ -297,9 +419,11 @@ export interface EngineMapEdge {
   target: string;
   /**
    * `runs`: an automation starts the playbook; `grants`: the playbook may use
-   * the tool; `uses`: an automation's flow calls the tool (a step).
+   * the tool; `uses`: an automation's flow calls the tool (a step);
+   * `reacts_to`: an event wakes the automation; `starts`: an event (the
+   * clock, a person) starts the process.
    */
-  relation: "runs" | "grants" | "uses";
+  relation: "runs" | "grants" | "uses" | "reacts_to" | "starts";
 }
 
 /** The flow step types that call a tool by name, and the data key(s) naming it. */
@@ -308,6 +432,17 @@ const TOOL_STEP_KEYS: Record<string, readonly string[]> = {
   skill: ["skillName", "skillId"],
   tool: ["toolName", "toolId"],
 };
+
+/** The `output` step types that write a thing of a kind. */
+const WRITE_OUTPUT_TYPES = new Set([
+  "entity_create",
+  "entity_update",
+  "facet_attach",
+  "facet_update",
+]);
+
+/** The step types read as an automation's If. */
+const CONDITION_STEP_TYPES = new Set(["condition", "guard", "switch"]);
 
 /** A flow step that calls a tool: its node id and the name a person reads; null for any other step. */
 function toolStepOf(
@@ -330,6 +465,158 @@ function toolStepOf(
   return null;
 }
 
+/**
+ * When a cron expression runs, in a person's words (`EngineMapEvery`). A
+ * daily schedule (one hour, every day) by its part of the day; else how
+ * often; `other` for what it cannot read.
+ */
+export function engineMapEveryOf(expression: unknown): EngineMapEvery {
+  if (typeof expression !== "string") return "other";
+  const f = expression.trim().split(/\s+/);
+  if (f.length < 5) return "other";
+  const [min, hour, dom, mon, dow] = f as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  const one = (v: string) => /^\d+$/.test(v);
+  if (hour === "*" || hour.startsWith("*/"))
+    return one(min) || min === "*" ? "hourly" : "other";
+  if (mon !== "*") return "other";
+  if (dom !== "*") return dow === "*" ? "monthly" : "other";
+  if (dow !== "*") return "weekly";
+  if (!one(hour)) return "other";
+  const h = Number(hour);
+  if (h >= 5 && h < 12) return "morning";
+  if (h >= 12 && h < 18) return "afternoon";
+  if (h >= 18 && h < 23) return "evening";
+  return "night";
+}
+
+/** A filter's literal, or its `$eq`'s: a string a person reads; else null. */
+function filterText(v: unknown, max = 100): string | null {
+  const direct = textOrNull(v, max);
+  if (direct) return direct;
+  return textOrNull(recordOf(v).$eq, max);
+}
+
+/**
+ * An automation's trigger, from its `triggerType` and the projected keys of
+ * its `triggerConfig`; null when it has no trigger type the map knows.
+ */
+export function engineMapTriggerOf(
+  triggerType: unknown,
+  triggerConfig: unknown
+): EngineMapTrigger | null {
+  const config = recordOf(triggerConfig);
+  const filters = recordOf(config.filters);
+  const base: EngineMapTrigger = {
+    type: "manual",
+    event: null,
+    kind: null,
+    status: null,
+    schedule: null,
+    every: null,
+    source: null,
+  };
+  switch (triggerType) {
+    case "event":
+      return {
+        ...base,
+        type: "event",
+        event: textOrNull(config.eventPattern, 120),
+        kind:
+          filterText(filters.profileSlug) ??
+          filterText(filters.lifecycleProfile) ??
+          textOrNull(config.profileSlug, 100),
+        status:
+          filterText(filters.to) ??
+          filterText(filters.toStatus) ??
+          filterText(filters.status),
+        source: textOrNull(config.provider, 100),
+      };
+    case "cron": {
+      const schedule = textOrNull(config.expression, 120);
+      return {
+        ...base,
+        type: "schedule",
+        schedule,
+        every: engineMapEveryOf(schedule),
+      };
+    }
+    case "webhook":
+      return {
+        ...base,
+        type: "webhook",
+        source:
+          textOrNull(recordOf(config.webhookSource).name, 100) ??
+          textOrNull(config.provider, 100),
+      };
+    case "manual":
+      return base;
+    default:
+      return null;
+  }
+}
+
+/** The event node an automation's or a process's trigger hangs off (`when:<key>`). */
+export function engineMapEventId(trigger: EngineMapTrigger): string {
+  switch (trigger.type) {
+    case "event":
+      return `when:event:${trigger.event ?? "*"}:${trigger.kind ?? "*"}:${trigger.status ?? "*"}`;
+    case "schedule":
+      return `when:schedule:${trigger.every ?? "other"}`;
+    case "webhook":
+      return `when:webhook:${trigger.source ?? "*"}`;
+    case "manual":
+      return ENGINE_MAP_PERSON_EVENT;
+  }
+}
+
+/** The one event "A person starts it": hand-started automations and processes hang off it. */
+export const ENGINE_MAP_PERSON_EVENT = "when:person";
+
+/** An event node's own trigger: what its automations share (a schedule's expression is theirs, not its). */
+function eventTriggerOf(trigger: EngineMapTrigger): EngineMapTrigger {
+  return trigger.type === "schedule" ? { ...trigger, schedule: null } : trigger;
+}
+
+/** A process's stage, from a stage row (projected or whole): its name and who does it. */
+function stageOf(raw: Record<string, unknown>): EngineMapStage | null {
+  const label = textOrNull(raw.name, 200) ?? textOrNull(raw.label, 200);
+  if (!label) return null;
+  const present = (v: unknown) => v !== undefined && v !== null && v !== false;
+  const outputs = Array.isArray(raw.expectedOutputs) ? raw.expectedOutputs : [];
+  const person =
+    raw.person === true ||
+    present(raw.gate) ||
+    present(raw.endAsk) ||
+    outputs.some((o) => recordOf(o).owner === "human");
+  return { label, who: person ? "person" : "agent" };
+}
+
+function isoOrNull(v: unknown): string | null {
+  if (v instanceof Date)
+    return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  if (typeof v === "string" && v.length > 0 && !Number.isNaN(Date.parse(v)))
+    return new Date(v).toISOString();
+  return null;
+}
+
+/** The fields every node carries, empty. */
+const BLANK = {
+  trigger: null,
+  condition: null,
+  steps: [] as EngineMapStep[],
+  stages: [] as EngineMapStage[],
+  writes: [] as string[],
+  runs: null,
+  health: null,
+  startedBy: null,
+} satisfies Partial<EngineMapNode>;
+
 export interface EngineMapAnswer {
   nodes: EngineMapNode[];
   edges: EngineMapEdge[];
@@ -338,9 +625,9 @@ export interface EngineMapAnswer {
 }
 
 export interface EngineMapParts {
-  /** `playbooks.listAllPage`'s answer, as the viewer reads it. */
+  /** `playbooks.listAllPage`'s answer, as the viewer reads it (rows may carry `stages`, `schedule`). */
   playbooks: unknown;
-  /** `automations.list`'s answer, as the viewer reads it. */
+  /** `automations.list`'s answer, as the viewer reads it (rows may carry `triggerType`, `triggerConfig`, run counts). */
   automations: unknown;
   /** `playbook_automations` rows of the playbooks read. */
   joins: unknown;
@@ -353,11 +640,16 @@ export interface EngineMapParts {
 }
 
 /**
- * The `engine.map` answer: the playbooks, automations and tools the viewer
+ * The `engine.map` answer: what wakes each automation (its event, one node
+ * per distinct trigger), the playbooks, automations and tools the viewer
  * reads, an automation linked to each playbook it runs (its flow's
  * `playbook_run` steps, the playbook's own flow automation, or a
- * `playbook_automations` row), and each playbook to the tools and
- * capabilities it is granted.
+ * `playbook_automations` row), each automation to the tools its steps call,
+ * each playbook to the tools and capabilities it is granted, and a process no
+ * automation starts to its schedule or to "A person starts it" (only when no
+ * automation was left out: a cut answer cannot say nothing starts it). Each
+ * automation carries what the panel reads top to bottom (When, If, Steps,
+ * Writes, Runs), each process its stages and who does each.
  */
 export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
   const playbookRows = listOf(
@@ -389,24 +681,115 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
   const automations = automationRows
     .filter((a) => typeof a.id === "string")
     .slice(0, ENGINE_MAP_MAX_PER_TYPE);
+  const automationsCut = automationRows.length > ENGINE_MAP_MAX_PER_TYPE;
+  const stepsOf = (a: Record<string, unknown>) => {
+    const flowNodes = recordOf(a.flowDefinition).nodes;
+    return Array.isArray(flowNodes) ? flowNodes.map(recordOf) : [];
+  };
+
+  // Each automation's and each scheduled process's trigger, and the events they hang off.
+  const triggers = new Map<string, EngineMapTrigger | null>();
+  for (const a of automations)
+    triggers.set(
+      String(a.id),
+      engineMapTriggerOf(a.triggerType, a.triggerConfig)
+    );
+  const scheduleOf = (p: Record<string, unknown>): EngineMapTrigger | null => {
+    const s = recordOf(p.schedule);
+    const cron = textOrNull(s.cron, 120);
+    if (!cron || s.enabled === false) return null;
+    return {
+      type: "schedule",
+      event: null,
+      kind: null,
+      status: null,
+      schedule: cron,
+      every: engineMapEveryOf(cron),
+      source: null,
+    };
+  };
+
+  const events = new Map<string, EngineMapTrigger>();
+  const eventFor = (t: EngineMapTrigger) => {
+    const id = engineMapEventId(t);
+    if (!events.has(id)) events.set(id, eventTriggerOf(t));
+    return id;
+  };
+  for (const t of triggers.values()) if (t) eventFor(t);
   for (const p of playbooks) {
+    const s = scheduleOf(p);
+    if (s) eventFor(s);
+  }
+
+  for (const p of playbooks) {
+    const rawStages = Array.isArray(p.stages) ? p.stages.map(recordOf) : [];
     add({
+      ...BLANK,
       id: String(p.id),
       type: "playbook",
       name: textOrNull(p.name, 200) ?? "",
       status: textOrNull(p.status, 32),
       subtype: null,
       workspaceId: textOrNull(p.workspaceId, 64),
+      trigger: scheduleOf(p),
+      stages: rawStages
+        .map(stageOf)
+        .filter((s): s is EngineMapStage => s !== null)
+        .slice(0, ENGINE_MAP_MAX_STAGES),
     });
   }
   for (const a of automations) {
+    const id = String(a.id);
+    const steps = stepsOf(a);
+    const writes = new Set<string>();
+    for (const s of steps) {
+      if (s.type !== "output") continue;
+      const data = recordOf(s.data);
+      const config = recordOf(data.config);
+      const out =
+        textOrNull(data.outputType, 40) ?? textOrNull(s.outputType, 40);
+      if (!out || !WRITE_OUTPUT_TYPES.has(out)) continue;
+      const kind =
+        textOrNull(config.profileSlug, 100) ??
+        textOrNull(config.profile, 100) ??
+        textOrNull(data.profileSlug, 100);
+      if (kind) writes.add(kind);
+    }
+    const condition = steps.find((s) =>
+      CONDITION_STEP_TYPES.has(String(s.type))
+    );
+    const runCount = countOrNull(a.runCount);
     add({
-      id: String(a.id),
+      ...BLANK,
+      id,
       type: "automation",
       name: textOrNull(a.name, 200) ?? "",
       status: textOrNull(a.status, 32),
       subtype: null,
       workspaceId: textOrNull(a.workspaceId, 64),
+      trigger: triggers.get(id) ?? null,
+      condition: condition
+        ? textOrNull(recordOf(condition.data).label, 200)
+        : null,
+      // Tools are resolved once the tool nodes are known (below).
+      steps: steps
+        .filter((s) => typeof s.type === "string" && s.type !== "trigger")
+        .slice(0, ENGINE_MAP_MAX_STEPS)
+        .map((s) => ({
+          type: String(s.type).slice(0, 40),
+          label: textOrNull(recordOf(s.data).label, 200),
+          tool: toolStepOf(s)?.id ?? null,
+        })),
+      writes: [...writes].slice(0, ENGINE_MAP_MAX_WRITES),
+      runs:
+        runCount === null
+          ? null
+          : {
+              total: runCount,
+              failed: countOrNull(a.failureCount) ?? 0,
+              lastAt: isoOrNull(a.lastRunAt),
+            },
+      health: a.status === "error" ? "error" : null,
     });
   }
   const tools = [
@@ -435,10 +818,6 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     string,
     { id: string; name: string; subtype: string }
   >();
-  const stepsOf = (a: Record<string, unknown>) => {
-    const flowNodes = recordOf(a.flowDefinition).nodes;
-    return Array.isArray(flowNodes) ? flowNodes.map(recordOf) : [];
-  };
   for (const a of automations) {
     for (const step of stepsOf(a)) {
       const t = toolStepOf(step);
@@ -453,8 +832,19 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     }))
   );
   for (const t of tools.slice(0, ENGINE_MAP_MAX_TOOLS)) {
-    add({ ...t, type: "tool" });
+    add({
+      ...BLANK,
+      ...t,
+      type: "tool",
+      health: t.status === "error" ? "warning" : null,
+    });
   }
+  // A step names its tool only when the answer holds that tool.
+  for (const n of nodes)
+    if (n.type === "automation")
+      n.steps = n.steps.map((s) =>
+        s.tool && !ids.has(s.tool) ? { ...s, tool: null } : s
+      );
 
   const edges: EngineMapEdge[] = [];
   const seen = new Set<string>();
@@ -491,16 +881,203 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     if (g.linkType !== "grants" || g.fromType !== "playbook") continue;
     edge(g.fromId, g.toId, "grants");
   }
+
+  // What starts each process: an automation, its schedule, else a person
+  // (said only when no automation was left out).
+  const startedByAutomation = new Set(
+    edges.filter((e) => e.relation === "runs").map((e) => e.target)
+  );
+  for (const n of nodes) {
+    if (n.type !== "playbook") continue;
+    n.startedBy = startedByAutomation.has(n.id)
+      ? "automation"
+      : n.trigger
+        ? "schedule"
+        : automationsCut
+          ? null
+          : "person";
+  }
+  const needsPerson = nodes.some(
+    (n) =>
+      n.startedBy === "person" ||
+      (n.type === "automation" && n.trigger?.type === "manual")
+  );
+  if (needsPerson && !events.has(ENGINE_MAP_PERSON_EVENT))
+    events.set(ENGINE_MAP_PERSON_EVENT, {
+      type: "manual",
+      event: null,
+      kind: null,
+      status: null,
+      schedule: null,
+      every: null,
+      source: null,
+    });
+  // The events, before the machinery in the answer's order (the When column).
+  const eventNodes: EngineMapNode[] = [...events.entries()]
+    .slice(0, ENGINE_MAP_MAX_PER_TYPE)
+    .map(([id, trigger]) => ({
+      ...BLANK,
+      id,
+      type: "event",
+      name: "",
+      status: null,
+      subtype: trigger.type,
+      workspaceId: null,
+      trigger,
+    }));
+  for (const e of eventNodes) ids.add(e.id);
+  nodes.unshift(...eventNodes);
+  for (const n of nodes) {
+    if (n.type === "automation" && n.trigger)
+      edge(engineMapEventId(n.trigger), n.id, "reacts_to");
+    if (n.type === "playbook" && n.startedBy === "schedule" && n.trigger)
+      edge(engineMapEventId(n.trigger), n.id, "starts");
+    if (n.type === "playbook" && n.startedBy === "person")
+      edge(ENGINE_MAP_PERSON_EVENT, n.id, "starts");
+  }
+
   return {
     nodes,
     edges: edges.slice(0, ENGINE_MAP_MAX_EDGES),
     cut:
       playbookRows.length > ENGINE_MAP_MAX_PER_TYPE ||
-      automationRows.length > ENGINE_MAP_MAX_PER_TYPE ||
+      automationsCut ||
       tools.length > ENGINE_MAP_MAX_TOOLS ||
+      events.size > ENGINE_MAP_MAX_PER_TYPE ||
       edges.length > ENGINE_MAP_MAX_EDGES ||
       recordOf(parts.playbooks).nextCursor != null,
   };
+}
+
+// ── Engine's words for an event (frame contract 21) ─────────────────────────
+
+/**
+ * An event's words, the SAME in the map's frame and in pod admin's panel:
+ * its name ("A Pensée is created", "Each morning", "A person starts it") and
+ * one line under it (where it comes from). `kindName` words a kind slug in
+ * the reader's language (the host's vocabulary); the rest is here, en and fr.
+ */
+export function engineMapWhenWords(
+  trigger: EngineMapTrigger,
+  locale: "en" | "fr",
+  kindName: (slug: string) => string = (s) => s
+): { name: string; sub: string } {
+  const fr = locale === "fr";
+  const kind = trigger.kind ? kindName(trigger.kind) : null;
+  switch (trigger.type) {
+    case "manual":
+      return fr
+        ? { name: "Une personne le lance", sub: "À la main" }
+        : { name: "A person starts it", sub: "By hand" };
+    case "schedule": {
+      const every = trigger.every ?? "other";
+      const en: Record<EngineMapEvery, string> = {
+        morning: "Each morning",
+        afternoon: "Each afternoon",
+        evening: "Each evening",
+        night: "Each night",
+        hourly: "Every hour",
+        weekly: "Each week",
+        monthly: "Each month",
+        other: "On a schedule",
+      };
+      const frw: Record<EngineMapEvery, string> = {
+        morning: "Chaque matin",
+        afternoon: "Chaque après-midi",
+        evening: "Chaque soir",
+        night: "Chaque nuit",
+        hourly: "Toutes les heures",
+        weekly: "Chaque semaine",
+        monthly: "Chaque mois",
+        other: "Selon un horaire",
+      };
+      return {
+        name: (fr ? frw : en)[every],
+        sub: fr ? "Horloge" : "Clock",
+      };
+    }
+    case "webhook": {
+      const src = trigger.source;
+      return fr
+        ? {
+            name: src ? `${src} appelle` : "Un service appelle",
+            sub: "Webhook",
+          }
+        : {
+            name: src ? `${src} calls in` : "An outside service calls in",
+            sub: "Webhook",
+          };
+    }
+    case "event":
+      break;
+  }
+  const ev = trigger.event ?? "";
+  // A status slug in words: `in_review` → "In review".
+  const said = (s: string) => {
+    const w = s.replace(/[_-]+/g, " ").trim();
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  };
+  const status = trigger.status;
+  if (ev === "dev.pr_merged")
+    return fr
+      ? { name: "Une pull request est fusionnée", sub: "GitHub" }
+      : { name: "A pull request is merged", sub: "GitHub" };
+  if (ev.startsWith("dev.pr") || ev.startsWith("github."))
+    return fr
+      ? { name: "Une pull request change", sub: "GitHub" }
+      : { name: "A pull request changes", sub: "GitHub" };
+  if (
+    ev.startsWith("entity.transition") ||
+    (status && ev.startsWith("entity."))
+  )
+    return fr
+      ? {
+          name: `${status ? `Passage à ${said(status)}` : "Changement de statut"}${kind ? ` : ${kind}` : ""}`,
+          sub: "Un statut change",
+        }
+      : {
+          name: `${kind ? `A ${kind}` : "A thing"} enters ${status ? said(status) : "another status"}`,
+          sub: "A status moves",
+        };
+  if (ev.startsWith("entity.create") || ev === "entity.created")
+    return fr
+      ? {
+          name: kind ? `Création : ${kind}` : "Une chose est créée",
+          sub: "Une chose apparaît",
+        }
+      : {
+          name: `${kind ? `A ${kind}` : "A thing"} is created`,
+          sub: "A record appears",
+        };
+  if (ev.startsWith("entity.update"))
+    return fr
+      ? {
+          name: kind ? `Modification : ${kind}` : "Une chose change",
+          sub: "Une chose change",
+        }
+      : {
+          name: `${kind ? `A ${kind}` : "A thing"} changes`,
+          sub: "A record changes",
+        };
+  if (ev.startsWith("relation.") || ev.startsWith("link."))
+    return fr
+      ? { name: "Deux choses sont liées", sub: "Un lien change" }
+      : { name: "Two things are linked", sub: "A link changes" };
+  if (ev.includes("message"))
+    return fr
+      ? { name: "Un message arrive", sub: trigger.source ?? "Messages" }
+      : { name: "A message arrives", sub: trigger.source ?? "Messages" };
+  if (ev.startsWith("focus_session"))
+    return fr
+      ? { name: "Une session avance", sub: "Sessions" }
+      : { name: "A session moves", sub: "Sessions" };
+  if (ev.startsWith("proposal."))
+    return fr
+      ? { name: "Une proposition est décidée", sub: "Propositions" }
+      : { name: "A proposal is decided", sub: "Proposals" };
+  return fr
+    ? { name: ev || "Un évènement", sub: "Évènement" }
+    : { name: ev || "An event", sub: "Event" };
 }
 
 // ── data.kinds ──────────────────────────────────────────────────────────────
@@ -612,11 +1189,13 @@ export function dataKindsAnswer(answer: unknown): DataKindsAnswer {
 export const MAP_SELECTION_META_KEY = "mapSelection" as const;
 
 /**
- * What a map node is: a kind of the data map, a part of the engine, or a
+ * What a map node is: a kind of the data map, a part of the engine (an
+ * event from frame contract 21: `when:<key>`, `engineMapEventId`), or a
  * thing of the whole graph (`graph.skeleton`, its entity id).
  */
 export const MAP_SELECTION_TYPES = [
   "kind",
+  "event",
   "playbook",
   "automation",
   "tool",
