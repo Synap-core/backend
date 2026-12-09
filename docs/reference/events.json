@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 166,
+  "eventCount": 167,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -910,7 +910,7 @@
       "class": "fact",
       "reach": "fan-out",
       "waitable": true,
-      "filterKeys": ["proposalStatus", "targetType"],
+      "filterKeys": ["proposalStatus"],
       "payloadSchema": {
         "type": "object",
         "properties": {
@@ -933,7 +933,7 @@
       "class": "fact",
       "reach": "fan-out",
       "waitable": true,
-      "filterKeys": ["proposalStatus", "targetType"],
+      "filterKeys": ["proposalStatus"],
       "payloadSchema": {
         "type": "object",
         "properties": {
@@ -1183,7 +1183,7 @@
       "class": "fact",
       "reach": "fan-out",
       "waitable": true,
-      "filterKeys": ["profileSlug"],
+      "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
     },
     {
@@ -1245,7 +1245,7 @@
       "class": "fact",
       "reach": "fan-out",
       "waitable": true,
-      "filterKeys": ["commandSlug"],
+      "filterKeys": ["command"],
       "payloadSchema": {
         "type": "object",
         "properties": {
@@ -1530,7 +1530,7 @@
       "class": "fact",
       "reach": "fan-out",
       "waitable": true,
-      "filterKeys": ["sourceType"],
+      "filterKeys": ["provider", "type"],
       "payloadSchema": {
         "type": "object",
         "properties": {
@@ -1558,7 +1558,7 @@
       "class": "fact",
       "reach": "fan-out",
       "waitable": true,
-      "filterKeys": ["sourceType"],
+      "filterKeys": ["requestId"],
       "payloadSchema": {
         "type": "object",
         "properties": { "requestId": { "type": "string" }, "analysis": {} },
@@ -2150,6 +2150,33 @@
         "type": "object",
         "properties": { "channelId": { "type": "string" } },
         "required": ["channelId"]
+      }
+    },
+    {
+      "key": "EXTERNAL_WEBHOOK_RECEIVED",
+      "type": "external_webhook.received.completed",
+      "label": "Webhook received",
+      "domain": "Messaging",
+      "description": "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.",
+      "subject": {
+        "type": "external_webhook",
+        "id": "the source subscription"
+      },
+      "source": "connector:*",
+      "class": "fact",
+      "reach": "fan-out",
+      "waitable": true,
+      "filterKeys": ["event"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subscriptionId": { "type": "string" },
+          "payload": {},
+          "event": { "type": "string" },
+          "deliveryId": { "type": "string" },
+          "inboundDeliveryId": { "type": "string" }
+        },
+        "required": ["subscriptionId", "payload", "inboundDeliveryId"]
       }
     },
     {

@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 166 event types its doors emit or log. 85 reach reactions and automations, so a trigger can name them; the others are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 167 event types its doors emit or log. 86 reach reactions and automations, so a trigger can name them; the others are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -65,8 +65,8 @@ The pod's fact catalog: the 166 event types its doors emit or log. 85 reach reac
 | Event type                           | Name                         | Description                                                                             | Subject                  | Reach   | Waitable | Filter keys                                                                         |
 | ------------------------------------ | ---------------------------- | --------------------------------------------------------------------------------------- | ------------------------ | ------- | -------- | ----------------------------------------------------------------------------------- |
 | `proposal.created.completed`         | Proposal created             | A new AI proposal is pending review.                                                    | `proposal`: the proposal | fan-out | yes      | `proposalStatus`, `targetType`, `changeType`                                        |
-| `proposal.approved.completed`        | Proposal approved            | An AI proposal was approved and applied.                                                | `proposal`: the proposal | fan-out | yes      | `proposalStatus`, `targetType`                                                      |
-| `proposal.rejected.completed`        | Proposal rejected            | An AI proposal was rejected.                                                            | `proposal`: the proposal | fan-out | yes      | `proposalStatus`, `targetType`                                                      |
+| `proposal.approved.completed`        | Proposal approved            | An AI proposal was approved and applied.                                                | `proposal`: the proposal | fan-out | yes      | `proposalStatus`                                                                    |
+| `proposal.rejected.completed`        | Proposal rejected            | An AI proposal was rejected.                                                            | `proposal`: the proposal | fan-out | yes      | `proposalStatus`                                                                    |
 | `proposal.transition.completed`      | Proposal status changed      | Fires when a proposal's status moves (approved, rejected, expired, withdrawn, failed…). | `proposal`: the proposal | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `proposalType`, `targetType` |
 | `proposal.delete.completed`          | Proposal reverted            | A proposal was reverted: what it created was deleted.                                   | `proposal`: the proposal | log     | no       |                                                                                     |
 | `proposal.restore.completed`         | Proposal reverted (restored) | A proposal was reverted: what it deleted was restored.                                  | `proposal`: the proposal | log     | no       |                                                                                     |
@@ -92,7 +92,7 @@ The pod's fact catalog: the 166 event types its doors emit or log. 85 reach reac
 
 | Event type                  | Name             | Description                        | Subject                  | Reach   | Waitable | Filter keys   |
 | --------------------------- | ---------------- | ---------------------------------- | ------------------------ | ------- | -------- | ------------- |
-| `document.create.completed` | Document created | Fires after a document is created. | `document`: the document | fan-out | yes      | `profileSlug` |
+| `document.create.completed` | Document created | Fires after a document is created. | `document`: the document | fan-out | yes      |               |
 | `document.update.completed` | Document updated | Fires after a document is updated. | `document`: the document | fan-out | yes      | `profileSlug` |
 | `document.delete.completed` | Document deleted | Fires after a document is deleted. | `document`: the document | fan-out | yes      | `id`, `title` |
 
@@ -105,9 +105,9 @@ The pod's fact catalog: the 166 event types its doors emit or log. 85 reach reac
 
 ### Commands
 
-| Event type                  | Name             | Description                               | Subject                                                     | Reach   | Waitable | Filter keys   |
-| --------------------------- | ---------------- | ----------------------------------------- | ----------------------------------------------------------- | ------- | -------- | ------------- |
-| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (`cmd-<time>` when it has no id) | fan-out | yes      | `commandSlug` |
+| Event type                  | Name             | Description                               | Subject                                                     | Reach   | Waitable | Filter keys |
+| --------------------------- | ---------------- | ----------------------------------------- | ----------------------------------------------------------- | ------- | -------- | ----------- |
+| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (`cmd-<time>` when it has no id) | fan-out | yes      | `command`   |
 
 ### Connectors
 
@@ -141,6 +141,7 @@ The pod's fact catalog: the 166 event types its doors emit or log. 85 reach reac
 | `messaging_account.disconnected.completed`          | Messaging account disconnected       | A messaging account was disconnected.                                                                     | `messaging_account`: the messaging account                                              | fan-out | yes      | `provider`                                                                                                                                      |
 | `channel_message.update.completed`                  | Channel message edited               | A message in a Synap channel was edited.                                                                  | `channel_message`: the message                                                          | fan-out | no       | `channelId`                                                                                                                                     |
 | `channel_message.delete.completed`                  | Channel message deleted              | A message in a Synap channel was deleted.                                                                 | `channel_message`: the message                                                          | fan-out | no       | `channelId`                                                                                                                                     |
+| `external_webhook.received.completed`               | Webhook received                     | An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.   | `external_webhook`: the source subscription                                             | fan-out | yes      | `event`                                                                                                                                         |
 | `external_message.sent.completed`                   | External message sent                | A message went out on a connected external channel: sent through the pod, or seen on the provider's side. | `external_message`: the conversation's context object (or the person), else the channel | fan-out | yes      | `channelId`, `content`, `entityId`, `externalMessageId`, `first`, `messageId`, `messagePreview`, `proposalId`, `provider`, `source`, `threadId` |
 | `messaging_account.updated.completed`               | Messaging account updated            | A messaging account (or a device's push registration) changed.                                            | `messaging_account`: the messaging account                                              | fan-out | no       | `displayName`, `externalId`, `provider`, `status`                                                                                               |
 | `file.sent`                                         | File sent                            | A file was sent through a capability.                                                                     | `file`: the file                                                                        | log     | no       |                                                                                                                                                 |
@@ -157,10 +158,10 @@ The pod's fact catalog: the 166 event types its doors emit or log. 85 reach reac
 
 ### Inbox
 
-| Event type                      | Name                | Description                                             | Subject                      | Reach   | Waitable | Filter keys  |
-| ------------------------------- | ------------------- | ------------------------------------------------------- | ---------------------------- | ------- | -------- | ------------ |
-| `inbox_item.received.completed` | Inbox item received | A new item arrived from an external integration.        | `inbox_item`: the inbox item | fan-out | yes      | `sourceType` |
-| `inbox_item.analyzed.completed` | Inbox item analyzed | An inbox item was analyzed by the intelligence service. | `inbox_item`: the inbox item | fan-out | yes      | `sourceType` |
+| Event type                      | Name                | Description                                             | Subject                      | Reach   | Waitable | Filter keys        |
+| ------------------------------- | ------------------- | ------------------------------------------------------- | ---------------------------- | ------- | -------- | ------------------ |
+| `inbox_item.received.completed` | Inbox item received | A new item arrived from an external integration.        | `inbox_item`: the inbox item | fan-out | yes      | `provider`, `type` |
+| `inbox_item.analyzed.completed` | Inbox item analyzed | An inbox item was analyzed by the intelligence service. | `inbox_item`: the inbox item | fan-out | yes      | `requestId`        |
 
 ### Identity
 

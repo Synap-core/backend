@@ -223,6 +223,7 @@ async function events() {
     source: e.source,
     class: e.class,
     reach: e.reach,
+    reachesMatcher: e.reachesMatcher,
     waitable: e.waitable,
     filterKeys: e.filterKeys,
     payloadSchema: e.payloadSchema,
@@ -263,7 +264,7 @@ async function events() {
     "",
     "# Events",
     "",
-    `The pod's fact catalog: the ${catalog.length} event types its doors emit or log. ${catalog.filter((e) => e.reach === "fan-out").length} reach reactions and automations, so a trigger can name them; the others are logged only. Each type's payload schema is in \`events.json\`.`,
+    `The pod's fact catalog: the ${catalog.length} event types its doors emit or log. ${catalog.filter((e) => e.reach === "fan-out").length} reach reactions and webhooks, ${catalog.filter((e) => e.reachesMatcher).length} of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in \`events.json\`.`,
     "",
     "## Catalog",
     "",
@@ -277,7 +278,7 @@ async function events() {
     );
     for (const e of catalog.filter((x) => x.domain === d))
       md.push(
-        `| \`${e.type}\` | ${cell(e.label)} | ${cell(e.description)} | \`${e.subject.type}\`: ${cell(e.subject.id)} | ${e.reach} | ${e.waitable ? "yes" : "no"} | ${e.filterKeys.map((k) => `\`${cell(k)}\``).join(", ")} |`
+        `| \`${e.type}\` | ${cell(e.label)} | ${cell(e.description)} | \`${e.subject.type}\`: ${cell(e.subject.id)} | ${e.reach === "fan-out" && !e.reachesMatcher ? "fan-out, no trigger" : e.reach} | ${e.waitable ? "yes" : "no"} | ${e.filterKeys.map((k) => `\`${cell(k)}\``).join(", ")} |`
       );
     md.push("");
   }

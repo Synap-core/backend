@@ -1600,12 +1600,12 @@ import { isGeneratedEventType } from "./generator.js";
 export function isValidEventType(eventType: string): boolean {
   // Only the types that reach the fan-out: a logged-only type is a fact the
   // pod records, never one a hub insight may emit (`hub-transform.ts`).
-  const operationalTypes = Object.values(OperationalEventTypes)
+  const operationalTypes: string[] = Object.values(OperationalEventTypes)
     .filter((e) => e.reach === "fan-out")
     .map((e) => e.type);
   if (
     Object.values(SystemEventTypes).includes(eventType as SystemEventType) ||
-    operationalTypes.includes(eventType as OperationalEventType)
+    operationalTypes.includes(eventType)
   ) {
     return true;
   }
