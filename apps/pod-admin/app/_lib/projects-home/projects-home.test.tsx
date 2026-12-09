@@ -17,6 +17,7 @@ import { catalogProblems } from "@synap-core/types/i18n";
 
 import type { ConsoleRole } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
+import { en as barEn } from "../command-bar/copy";
 import { en, fr } from "./copy";
 import { PROJECT_COUNT_WINDOW } from "./projects-home-model";
 
@@ -27,6 +28,14 @@ interface Read {
 const pod = vi.hoisted(() => ({
   reads: {} as Record<string, { data?: unknown; isError?: boolean }>,
   calls: [] as Array<{ path: string; input: unknown; options: unknown }>,
+  /** What the transcription door and the browser allow (`useVoiceDoor`). */
+  voiceShown: false,
+}));
+
+// The door's own read (`GET /api/media/transcribe`) needs a browser and a
+// pod; its rule (`micShown`) is `attach-voice-model.test.ts`'s.
+vi.mock("../command-bar/voice-door", () => ({
+  useVoiceDoor: () => ({ shown: pod.voiceShown }),
 }));
 
 vi.mock("../../../lib/trpc", () => {
@@ -243,6 +252,7 @@ const callsTo = (path: string) => pod.calls.filter((c) => c.path === path);
 beforeEach(() => {
   pod.reads = atRest();
   pod.calls = [];
+  pod.voiceShown = false;
 });
 
 describe("the catalogs", () => {
@@ -276,6 +286,25 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain("Show all 2 projects");
     // Each card opens its project's own page.
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
+  });
+
+  it("the pill carries the way to attach a file, and no microphone while the pod cannot write a recording down", async () => {
+    const html = await drawHome();
+    expect(html).toContain(`aria-label="${barEn["attach.add"]}"`);
+    expect(html).not.toContain(barEn["voice.start"]);
+    expect(html).not.toContain("data-voice-control");
+  });
+
+  it("the microphone is drawn once the pod can write a recording down, and send stays the one filled control", async () => {
+    pod.voiceShown = true;
+    const html = await drawHome();
+    expect(html).toContain(`aria-label="${barEn["voice.start"]}"`);
+    expect(html).toContain('data-voice-control="start"');
+    // At rest nothing is attached and nothing is listening.
+    expect(html).not.toContain("data-attachment");
+    expect(html).not.toContain("data-voice-mark");
+    // HeroUI's filled button is the one whose colour fills it.
+    expect(html.match(/<button[^>]*\bbg-primary\b/g)).toHaveLength(1);
   });
 
   it("every card of the row has the same fixed width, whatever its name and its needs-you mark", async () => {

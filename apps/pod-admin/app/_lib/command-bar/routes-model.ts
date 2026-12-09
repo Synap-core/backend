@@ -21,6 +21,7 @@ import {
 } from "@synap-core/types/ask";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 
+import { uploadRefusal, type SentFile, type Words } from "./attach-model";
 import type { CommandBarCopyKey } from "./copy";
 
 /** Words shorter than this start nothing (the find door's own floor). */
@@ -254,6 +255,13 @@ export type RouteOutcome =
         | { text: string };
       /** The pod's own words about a failure: a detail, never the headline. */
       detail?: string;
+      /** A detail in our own words (why a file did not go). */
+      detailWords?: Words;
+      /**
+       * The route's own act happened (the note is kept) although the tone is
+       * `fail`: only its file did not follow. The input lets go of the words.
+       */
+      kept?: true;
       door?: {
         key: CommandBarCopyKey;
         to: { object: "session" | "entity" | "proposal"; id: string };
@@ -313,15 +321,31 @@ export interface KeepAnswerLike {
   created: ReadonlyArray<{ entityId: string; linked?: boolean }>;
   proposalIds?: readonly string[];
   proposalId?: string | null;
+  /** What happened to the file sent with the note (`keepRaw` + `file`). */
+  sourceFile?: {
+    status: string;
+    proposalId?: string;
+    reason?: string;
+  };
 }
 
-export function keepOutcome(answer: KeepAnswerLike): RouteOutcome {
+/**
+ * `attached`: the note was sent with a file. The door keeps the note first
+ * and says apart what happened to the file: a kept note whose file did not
+ * follow is never said as "kept, with its file".
+ */
+export function keepOutcome(
+  answer: KeepAnswerLike,
+  attached = false
+): RouteOutcome {
   if (answer.status === "proposed") {
     const proposalId = answer.proposalIds?.[0] ?? answer.proposalId ?? null;
     return {
       kind: "said",
       tone: "wait",
-      message: { key: "route.keep.proposed" },
+      message: {
+        key: attached ? "route.keep.proposedFile" : "route.keep.proposed",
+      },
       ...(proposalId
         ? {
             door: {
@@ -337,14 +361,79 @@ export function keepOutcome(answer: KeepAnswerLike): RouteOutcome {
   if (!note) {
     return { kind: "said", tone: "fail", message: { key: "route.keep.none" } };
   }
+  const noteDoor = {
+    key: "route.door.note",
+    to: { object: "entity", id: note.entityId },
+  } as const;
+  if (attached) {
+    const file = answer.sourceFile;
+    if (file?.status === "stored") {
+      return {
+        kind: "said",
+        tone: "ok",
+        message: { key: "route.keepFile.done" },
+        door: noteDoor,
+      };
+    }
+    if (file?.status === "proposed") {
+      return {
+        kind: "said",
+        tone: "wait",
+        message: { key: "route.keepFile.proposed" },
+        door: file.proposalId
+          ? {
+              key: "route.door.request",
+              to: { object: "proposal", id: file.proposalId },
+            }
+          : noteDoor,
+      };
+    }
+    // Denied, failed, or the door said nothing about the file: not stored.
+    return {
+      kind: "said",
+      tone: "fail",
+      kept: true,
+      message: {
+        key:
+          file?.status === "denied"
+            ? "route.keepFile.denied"
+            : "route.keepFile.failed",
+      },
+      ...(file?.reason ? { detail: file.reason } : {}),
+      door: noteDoor,
+    };
+  }
   return {
     kind: "said",
     tone: "ok",
     message: { key: note.linked ? "route.keep.already" : "route.keep.done" },
-    door: {
-      key: "route.door.note",
-      to: { object: "entity", id: note.entityId },
+    door: noteDoor,
+  };
+}
+
+/**
+ * What a session started WITH a file says: the session exists either way.
+ * `no-space`: it is in no space, so the upload door has nowhere to keep the
+ * file. A file that went lands on the session like any other start.
+ */
+export function sessionFileOutcome(
+  sessionId: string,
+  sent: SentFile | "no-space"
+): RouteOutcome {
+  const to = { object: "session", id: sessionId } as const;
+  if (sent !== "no-space" && sent.ok) return { kind: "go", to };
+  return {
+    kind: "said",
+    tone: "fail",
+    kept: true,
+    message: {
+      key:
+        sent === "no-space"
+          ? "route.session.fileNoSpace"
+          : "route.session.fileFailed",
     },
+    ...(sent === "no-space" ? {} : { detailWords: uploadRefusal(sent.status) }),
+    door: { key: "route.door.session", to },
   };
 }
 

@@ -13,6 +13,10 @@
  *   session  `focusSessions.create`  a session on the words, no process
  *   note     `capture.execute`       ONE `note` entity with the text: no AI
  *                                    classifies it, nothing starts
+ *
+ * A file attached to the input rides on the last two only (`attach-model.ts`):
+ * the note's door keeps it with the note; a session's file goes through the
+ * upload door once the session exists, into the session's space and room.
  */
 
 import { Button, Input, Select, SelectItem, Switch } from "@heroui/react";
@@ -27,8 +31,14 @@ import {
   type NavAudience,
 } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
-import { trpc } from "../../../lib/trpc";
+import { POD_URL, trpc } from "../../../lib/trpc";
 import { openPath } from "../../open/open-shell";
+import {
+  attachmentMime,
+  base64OfDataUrl,
+  sessionFileLanding,
+  uploadSessionFile,
+} from "./attach-model";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import {
   alreadyFiled,
@@ -38,6 +48,7 @@ import {
   noteTitle,
   ROUTE_MIN_CHARS,
   runOutcome,
+  sessionFileOutcome,
   type IntentRow,
   type KeepAnswerLike,
   type ProcessInput,
@@ -58,18 +69,34 @@ export function routeHref(to: { object: string; id: string }): string {
   return openPath(to.object, to.id);
 }
 
+/** The file's bytes as base64, as the note's door takes them. */
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => resolve(base64OfDataUrl(String(reader.result ?? "")));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function useIntentRoutes({
   active,
   query,
+  attachment = null,
   onGo,
   onKept,
+  onFileSent,
 }: {
   active: boolean;
   query: string;
+  /** The file attached to the input, if any: it rides on the route taken. */
+  attachment?: File | null;
   /** Land on the page of what was started. */
   onGo: (href: string) => void;
   /** The words were saved: the input can let go of them. */
   onKept: (saved: string) => void;
+  /** The route the file rode on was taken: the input lets go of the file. */
+  onFileSent?: () => void;
 }) {
   const typed = query.trim();
   const [settled, setSettled] = useState("");
@@ -85,18 +112,24 @@ export function useIntentRoutes({
   const match = trpc.playbooks.match.useQuery(
     { intentText: settled, limit: 3 },
     {
-      enabled: active && settled.length >= ROUTE_MIN_CHARS,
+      // A file has no door to a process run: with one, no process is looked
+      // for (`intentRows` draws none).
+      enabled: active && !attachment && settled.length >= ROUTE_MIN_CHARS,
       staleTime: 30_000,
       retry: 0,
     }
   );
-  const answered = settled === typed && !match.isFetching;
+  const answered = !!attachment || (settled === typed && !match.isFetching);
   const process =
-    answered && match.data ? leadingProcess(match.data.playbooks) : null;
+    !attachment && answered && match.data
+      ? leadingProcess(match.data.playbooks)
+      : null;
 
   const run = trpc.playbooks.run.useMutation();
   const session = trpc.focusSessions.create.useMutation();
   const keep = trpc.capture.execute.useMutation();
+  /** The file is being read or sent (neither mutation is pending then). */
+  const [sending, setSending] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [asking, setAsking] = useState<{
     process: ProcessMatchLike;
@@ -110,11 +143,20 @@ export function useIntentRoutes({
   // Other words, or the input closed: what was said about the last ones no
   // longer stands. Only the input a kept note emptied keeps its confirmation.
   useEffect(() => {
-    if (justKept.current && !typed) justKept.current = false;
-    else setSaid(null);
+    // The mark stands for ONE change of the words: always spent here.
+    const kept = justKept.current;
+    justKept.current = false;
+    if (!(kept && !typed)) setSaid(null);
     setAsking(null);
     setFiled(new Set());
   }, [typed, active]);
+
+  /** The route's own act happened: the input lets go of words and file. */
+  function letGo(saved: string, file: File | null) {
+    justKept.current = true;
+    onKept(saved);
+    if (file) onFileSent?.();
+  }
 
   function land(outcome: RouteOutcome) {
     if (outcome.kind === "go") onGo(routeHref(outcome.to));
@@ -156,52 +198,113 @@ export function useIntentRoutes({
         runProcess(row.process);
       }
     } else if (row.kind === "session") {
+      const saved = typed;
+      const file = attachment;
       session.mutate(
         { goal: typed },
         {
-          onSuccess: (s) =>
-            land({ kind: "go", to: { object: "session", id: s.id } }),
+          onSuccess: (s) => {
+            const to = { object: "session", id: s.id } as const;
+            if (!file) return land({ kind: "go", to });
+            // The session exists: its file follows, into its space and room.
+            const landing = sessionFileLanding(s);
+            if (!landing.ok) {
+              letGo(saved, file);
+              return land(sessionFileOutcome(s.id, "no-space"));
+            }
+            setSending(true);
+            void uploadSessionFile({
+              podUrl: POD_URL,
+              file,
+              fileName: file.name,
+              workspaceId: landing.workspaceId,
+              channelId: landing.channelId,
+            }).then((sent) => {
+              setSending(false);
+              const outcome = sessionFileOutcome(s.id, sent);
+              // Staying on the page with the session started: the words and
+              // the file are let go, or Enter would start it a second time.
+              if (outcome.kind === "said") letGo(saved, file);
+              else onFileSent?.();
+              land(outcome);
+            });
+          },
           onError: (err) => land(failedOutcome(err, "route.session.failed")),
         }
       );
     } else {
       const saved = typed;
-      keep.mutate(
-        {
-          entities: [
-            {
-              tempId: "note",
-              profileSlug: NOTE_KIND,
-              title: noteTitle(typed, typed),
-              content: typed,
-            },
-          ],
-          relations: [],
-        },
-        {
-          onSuccess: (answer) => {
-            const outcome = keepOutcome(answer as KeepAnswerLike);
-            if (outcome.kind === "said" && outcome.tone !== "fail") {
-              justKept.current = true;
-              onKept(saved);
-            }
-            if (outcome.kind === "said" && outcome.tone === "wait") {
-              setFiled((f) => new Set(f).add(row.key));
-            }
-            land(outcome);
+      const file = attachment;
+      const send = (raw?: string) =>
+        keep.mutate(
+          {
+            entities: [
+              {
+                tempId: "note",
+                profileSlug: NOTE_KIND,
+                // A file kept with no words is named after the file.
+                title: noteTitle(typed, file?.name ?? typed),
+                ...(typed ? { content: typed } : {}),
+              },
+            ],
+            relations: [],
+            ...(file && raw !== undefined
+              ? {
+                  keepRaw: true,
+                  file: {
+                    content: raw,
+                    mimeType: attachmentMime(file),
+                    filename: file.name,
+                  },
+                }
+              : {}),
           },
-          onError: (err) => land(failedOutcome(err, "route.keep.failed")),
-        }
-      );
+          {
+            onSuccess: (answer) => {
+              const outcome = keepOutcome(answer as KeepAnswerLike, !!file);
+              if (
+                outcome.kind === "said" &&
+                (outcome.tone !== "fail" || outcome.kept)
+              ) {
+                letGo(saved, file);
+              }
+              if (outcome.kind === "said" && outcome.tone === "wait") {
+                setFiled((f) => new Set(f).add(row.key));
+              }
+              land(outcome);
+            },
+            onError: (err) => land(failedOutcome(err, "route.keep.failed")),
+          }
+        );
+      if (!file) send();
+      else {
+        setSending(true);
+        readBase64(file).then(
+          (raw) => {
+            setSending(false);
+            send(raw);
+          },
+          () => {
+            setSending(false);
+            // Nothing was sent: the note is not kept without its file.
+            land({
+              kind: "said",
+              tone: "fail",
+              message: { key: "attach.unreadable", vars: { name: file.name } },
+            });
+          }
+        );
+      }
     }
   }
 
-  const pending = run.isPending || session.isPending || keep.isPending;
+  const pending =
+    run.isPending || session.isPending || keep.isPending || sending;
 
   return {
     process,
     /** The match door failed: said on the session row, never "no process". */
-    matchFailed: answered && match.isError,
+    matchFailed: !attachment && answered && match.isError,
     /** The process row may still arrive for the words typed. */
     settling: typed.length >= ROUTE_MIN_CHARS && !answered,
     pending,
@@ -233,6 +336,7 @@ export function RouteRowView({
   id,
   row,
   typed,
+  attachedName,
   active,
   matchFailed,
   onSelect,
@@ -241,6 +345,8 @@ export function RouteRowView({
   id: string;
   row: RouteRow;
   typed: string;
+  /** The attached file's name: the two routes say they carry it. */
+  attachedName?: string;
   active: boolean;
   matchFailed: boolean;
   onSelect: () => void;
@@ -271,8 +377,15 @@ export function RouteRowView({
     secondary = matchFailed ? t("session.matchFailed") : t("session.line");
   } else {
     Icon = NotebookPen;
-    primary = t("note.row", { text: typed });
+    // A file with no words: the note is named after the file.
+    primary =
+      typed || !attachedName
+        ? t("note.row", { text: typed })
+        : t("note.rowFile", { name: attachedName });
     secondary = t("note.line");
+  }
+  if (attachedName && row.kind !== "process") {
+    secondary = t("attach.with", { line: secondary, name: attachedName });
   }
   return (
     <div
@@ -341,6 +454,11 @@ export function RouteSaid({
       {"text" in said.message
         ? said.message.text
         : say(said.message.key, said.message.vars)}
+      {said.detailWords ? (
+        <span className="block text-[11.5px] text-foreground/65">
+          {say(said.detailWords.key, said.detailWords.vars)}
+        </span>
+      ) : null}
       {said.detail ? (
         <span className="block text-[11.5px] text-foreground/65">
           {said.detail}
