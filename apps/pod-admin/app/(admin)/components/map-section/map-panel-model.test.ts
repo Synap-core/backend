@@ -139,6 +139,8 @@ const ENGINE: EngineMapAnswer = {
       ],
       writes: ["note"],
     }),
+    // Runs its own steps too: steps-only counts it, never the automation that starts a process.
+    node("a3", "automation", "Tidy up"),
     node("p1", "playbook", "Qualify a lead", {
       startedBy: "automation",
       stages: [
@@ -338,9 +340,9 @@ describe("the panel's cards at rest (round 2, option A)", () => {
       { scope: POD, pages: ALL, member: false }
     );
     expect(cards.map((c) => [c.key, c.count, c.errors])).toEqual([
-      ["automations", 2, 1],
+      ["automations", 3, 1],
       ["processes", 1, 0],
-      ["stepsOnly", 1, 0],
+      ["stepsOnly", 2, 0],
       ["byPerson", 1, 0],
     ]);
   });

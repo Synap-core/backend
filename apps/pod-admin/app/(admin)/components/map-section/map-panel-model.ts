@@ -40,6 +40,7 @@ import {
 import {
   navHref,
   objectHrefFor,
+  type NavId,
   type NavItem,
 } from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
@@ -301,7 +302,7 @@ export interface RestCard {
 }
 
 /** The console page each card opens. */
-const CARD_PAGE: Record<RestCardKey, NavItem["id"]> = {
+const CARD_PAGE: Record<RestCardKey, NavId> = {
   kinds: "kinds",
   records: "entities",
   notDrawn: "kinds",
@@ -313,7 +314,10 @@ const CARD_PAGE: Record<RestCardKey, NavItem["id"]> = {
 };
 
 /** The pages whose list takes a space (`?space=`): a card is a door there inside a space. */
-const SPACE_LISTS: ReadonlySet<string> = new Set(["entities", "processes"]);
+const SPACE_LISTS: ReadonlySet<NavId> = new Set<NavId>([
+  "entities",
+  "processes",
+]);
 
 /**
  * The panel's four cards, counted from the SAME answer the map draws (the
