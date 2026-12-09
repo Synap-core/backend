@@ -126,10 +126,6 @@ import {
   readWebhookSourceDeclaration,
   WebhookSourceDeclarationError,
 } from "./webhook-source-declaration.js";
-import {
-  mergeWorkspacePrimarySurface,
-  resolveWorkspacePrimarySurface,
-} from "./workspace-primary-surface.js";
 import { readLegacyBlock } from "@synap-core/types/blocks";
 
 const logger = createLogger({ module: "reconcile-workspace-from-definition" });
@@ -357,8 +353,9 @@ export interface ReconcileReport {
    * kept, overlay items appended, deduped by a stable per-kind key. `added` =
    * the dedup keys of overlay items appended to the workspace's sidebar.
    *
-   * `primarySurfaceChanged` follows the replacement contract: absent preserves
-   * the live value, null clears to workspace home, and a descriptor replaces it.
+   * `primarySurfaceChanged` is always false: `settings.layout.primarySurface`
+   * is no longer written by a reconcile (a space's Home is its attached
+   * surface). The field stays so readers of the report keep compiling.
    */
   layout: { sidebarItemsAdded: string[]; primarySurfaceChanged: boolean };
   /**
@@ -1459,101 +1456,24 @@ export async function reconcileWorkspaceFromDefinition(
     }
   }
 
-  // ── 6. Layout — primary replacement + additive sidebar union ───────────────
-  // `primarySurface` has intentional three-state semantics:
-  //   absent     → preserve the live value
-  //   null       → explicitly return to workspace home
-  //   descriptor → replace the live value
+  // ── 6. Layout — additive sidebar union ─────────────────────────────────────
+  // `primarySurface` is NOT written here any more (lane H3 follow-up, founder
+  // 9 Dec 2026): a space's Home is its attached surface (`setScopeHome`), and
+  // a template that DECLARES a start page is read from the package by the
+  // picker (`services/workspace-declared-home.ts`), never copied into
+  // `settings.layout`. `report.layout.primarySurfaceChanged` stays in the
+  // report shape (readers), always false.
   //
   // Sidebar items remain additive: base first, overlay appended and deduped by
-  // a stable per-kind key. Both changes are persisted in ONE merge so a sidebar
-  // reconcile cannot accidentally restore the pre-reconcile primary surface.
+  // a stable per-kind key.
   {
     const authoredLayout = definition.layoutConfig as
       WorkspaceLayoutDefinition | undefined;
     const overlaySidebar = authoredLayout?.sidebarItems ?? [];
     const liveSettings = (ws.settings as WorkspaceSettings | null) ?? {};
     const liveLayout = liveSettings.layout ?? {};
-    const authoredPrimary = authoredLayout?.primarySurface;
-    const primaryNeedsViewResolution =
-      authoredPrimary?.kind === "view" && !("viewId" in authoredPrimary);
-    let primaryCandidates: Array<{
-      id: string;
-      name: string;
-      slug?: string;
-    }> = [];
-    if (authoredPrimary && primaryNeedsViewResolution) {
-      const wsViews = await dbConn.query.views.findMany({
-        where: eq(views.workspaceId, workspaceId),
-      });
-      primaryCandidates = wsViews.map((view) => {
-        const config = (view.config as Record<string, unknown> | null) ?? {};
-        return {
-          id: view.id,
-          name: view.name,
-          ...(typeof config.slug === "string" ? { slug: config.slug } : {}),
-        };
-      });
-
-      // A dry run does not insert the newly reported views/home. Represent
-      // those would-be rows with deterministic preview IDs so resolution still
-      // validates the authored reference without writing.
-      if (dryRun) {
-        for (const view of normalizedViews) {
-          if (
-            report.views.added.includes(view.name) &&
-            !primaryCandidates.some(
-              (candidate) =>
-                candidate.name === view.name && candidate.slug === view.slug
-            )
-          ) {
-            primaryCandidates.push({
-              id: `dry-run:view:${view.slug ?? view.name}`,
-              name: view.name,
-              ...(view.slug ? { slug: view.slug } : {}),
-            });
-          }
-        }
-        if (
-          report.home.created &&
-          !primaryCandidates.some(
-            (candidate) =>
-              candidate.name === (definition.bentoViewName ?? "Home")
-          )
-        ) {
-          primaryCandidates.push({
-            id: `dry-run:view:${definition.bentoViewName ?? "Home"}`,
-            name: definition.bentoViewName ?? "Home",
-          });
-        }
-      }
-    }
-    const incomingLayout: WorkspaceLayoutConfig | undefined = (() => {
-      if (!authoredLayout) return undefined;
-      const { primarySurface: _primarySurface, ...layoutWithoutPrimary } =
-        authoredLayout;
-      return {
-        ...layoutWithoutPrimary,
-        ...(Object.prototype.hasOwnProperty.call(
-          authoredLayout,
-          "primarySurface"
-        )
-          ? {
-              primarySurface: resolveWorkspacePrimarySurface(
-                authoredPrimary ?? null,
-                primaryCandidates
-              ),
-            }
-          : {}),
-      };
-    })();
-    const primarySurfaceMerge = mergeWorkspacePrimarySurface(
-      liveLayout,
-      incomingLayout
-    );
-    let nextLayout = primarySurfaceMerge.layout;
-    let shouldPersistLayout = primarySurfaceMerge.changed;
-    report.layout.primarySurfaceChanged = primarySurfaceMerge.changed;
+    let nextLayout: WorkspaceLayoutConfig = liveLayout;
+    let shouldPersistLayout = false;
 
     if (overlaySidebar.length > 0) {
       const baseItems = liveLayout.sidebarItems ?? [];

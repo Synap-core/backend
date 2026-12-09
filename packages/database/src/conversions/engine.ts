@@ -3757,6 +3757,114 @@ async function applyFoldAnchorsIntoAttachments(
       );
       return counts;
     }
+    case "scope-home-link": {
+      // A space's start page that is a WEBSITE or an APP, into its ONE Home
+      // store as a LINK DOCUMENT (founder, 9 Dec 2026; the pair of
+      // `scope-home`, which counted these and left them). Only a space with
+      // NO live Home attached (an attachment in its `detail` slot whose target
+      // still exists: the same existence check as `scope-home`) is touched, so
+      // a Home someone chose is never replaced, and a second run finds the
+      // Home it wrote and does nothing. The mirror is read, never changed.
+      //   url             -> the address is the url;
+      //   app, external   -> the app's url, with appId and rendererType;
+      //   app, native     -> `synap://app/<appId>`, with appId and rendererType.
+      // A pointer with no usable address (a url with none, an app with no id,
+      // an external app with no url) is not moved and is COUNTED.
+      const LIVE_HOME_TARGET = `(
+          (l.to_type = 'view' AND EXISTS (SELECT 1 FROM views v WHERE v.id::text = l.to_id))
+          OR (l.to_type = 'document' AND EXISTS (SELECT 1 FROM documents d WHERE d.id::text = l.to_id AND d.deleted_at IS NULL))
+          OR (l.to_type = 'cell_instance' AND EXISTS (SELECT 1 FROM cell_instances c WHERE c.id::text = l.to_id)))`;
+      const MIRROR = "w.settings->'layout'->'primarySurface'";
+      // The shape of a movable website / app pointer, on the mirror `r`.
+      const movable = (r: string) => `(
+          (${r}->>'kind' = 'url' AND coalesce(${r}->>'url', '') <> '')
+          OR (${r}->>'kind' = 'app' AND coalesce(${r}->>'appId', '') <> ''
+              AND ((${r}->>'rendererType' = 'external' AND coalesce(${r}->>'url', '') <> '')
+                   OR coalesce(${r}->>'rendererType', 'native') <> 'external')))`;
+      await runStatement(
+        tx,
+        `
+        CREATE TEMP TABLE _home_link_pick ON COMMIT DROP AS
+        WITH has_home AS (
+          SELECT DISTINCT l.from_id AS anchor_id
+          FROM links l
+          WHERE l.link_type = 'attaches' AND l.from_type = 'workspace'
+            AND l.metadata->>'slot' = 'detail' AND ${LIVE_HOME_TARGET}
+        )
+        SELECT w.id AS workspace_id, w.id::text AS anchor_id, w.owner_id AS user_id,
+               ${MIRROR} AS r, gen_random_uuid() AS doc_id,
+               CASE WHEN ${MIRROR}->>'kind' = 'app'
+                         AND coalesce(${MIRROR}->>'rendererType', 'native') <> 'external'
+                    THEN 'synap://app/' || (${MIRROR}->>'appId')
+                    ELSE ${MIRROR}->>'url' END AS link_url
+        FROM workspaces w
+        WHERE jsonb_typeof(${MIRROR}) = 'object' AND ${movable(MIRROR)}
+          AND NOT EXISTS (SELECT 1 FROM has_home h WHERE h.anchor_id = w.id::text)
+      `
+      );
+      // What is not moved, counted before anything is written.
+      const kept = await runStatement<{ n: number }>(
+        tx,
+        `
+        SELECT count(*)::int AS n FROM workspaces w
+        WHERE jsonb_typeof(${MIRROR}) = 'object'
+          AND ${MIRROR}->>'kind' IN ('url', 'app')
+          AND NOT ${movable(MIRROR)}
+      `
+      );
+      const rows = await runStatement<{ edges: number }>(
+        tx,
+        `
+        WITH s AS MATERIALIZED (SELECT * FROM _home_link_pick),
+        docs AS (
+          INSERT INTO documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
+          SELECT s.doc_id, s.user_id, s.workspace_id,
+                 coalesce(nullif(btrim(s.r->>'title'), ''), nullif(s.r->>'appId', ''), s.link_url),
+                 'markdown', s.link_url, NULL, 0, NULL,
+                 jsonb_strip_nulls(jsonb_build_object(
+                   'external', true, 'homeLink', true,
+                   'homeAnchor', jsonb_build_object('kind', 'workspace', 'id', s.anchor_id),
+                   'podAppClientId', nullif(s.r->'podApp'->>'clientId', ''),
+                   'appId', nullif(s.r->>'appId', ''),
+                   'rendererType', CASE WHEN s.r->>'kind' = 'app'
+                     THEN CASE WHEN s.r->>'rendererType' = 'external' THEN 'external' ELSE 'native' END END))
+          FROM s
+          RETURNING id
+        ),
+        edges AS (
+          INSERT INTO links (workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+          SELECT s.workspace_id, 'workspace', s.anchor_id, 'document', s.doc_id::text, 'attaches',
+                 jsonb_build_object(
+                   'position', (SELECT count(*)::int FROM links lp
+                                WHERE lp.from_type = 'workspace' AND lp.from_id = s.anchor_id
+                                  AND lp.link_type = 'attaches'),
+                   'slot', 'detail', 'migratedFrom', '${op.source}', 'homeFrom', 'start-page'),
+                 s.user_id
+          FROM s JOIN docs d ON d.id = s.doc_id
+          ON CONFLICT DO NOTHING
+          RETURNING id
+        )
+        SELECT count(*)::int AS edges FROM edges
+      `
+      );
+      // ONE event per moved space, naming the mirror it read.
+      await runStatement(
+        tx,
+        `
+        INSERT INTO events (type, subject_id, subject_type, data, user_id, source)
+        SELECT 'home.migrated', s.anchor_id, 'workspace',
+               jsonb_build_object(
+                 'opKey', '${op.opKey}',
+                 'kept', jsonb_build_object('type', 'document', 'id', s.doc_id::text, 'from', 'start-page'),
+                 'mirror', jsonb_build_object('source', 'start-page', 'ref', s.r)),
+               'system', 'conversion'
+        FROM _home_link_pick s
+      `
+      );
+      await runStatement(tx, `DROP TABLE IF EXISTS _home_link_pick`);
+      tally(rows[0]?.edges ?? 0, 0, kept[0]?.n ?? 0);
+      return counts;
+    }
     case "cell-relation": {
       const rows = await runStatement<{ edges: number }>(
         tx,

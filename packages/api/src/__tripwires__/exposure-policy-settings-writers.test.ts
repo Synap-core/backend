@@ -76,7 +76,7 @@ const WRITER = /\.(?:update|insert)\(\s*(?:schema\.)?workspaces\s*\)/g;
 const CLASSIFIED: Record<string, { sites: number; why: string }> = {
   "packages/database/src/repositories/workspace-repository.ts": {
     sites: 7,
-    why: "THE door: create/update/mergeSettings strip the key (update carries the stored value over); setExposurePolicy is the one writer; setPrimarySurface is a jsonb_set on layout; setHealthIgnore is a jsonb_set on the fixed `healthIgnores` key; replaceSpaceBrief is `settings || {onboarding, onboardingSeed}` (fixed code-literal keys, never the policy).",
+    why: "THE door: create/update/mergeSettings strip the key (update carries the stored value over); setExposurePolicy is the one writer; dropPrimarySurfaceMirror is a jsonb_set that removes the layout `primarySurface` key; setHealthIgnore is a jsonb_set on the fixed `healthIgnores` key; replaceSpaceBrief is `settings || {onboarding, onboardingSeed}` (fixed code-literal keys, never the policy).",
   },
   // Key-targeted SQL: `settings || '{<fixed key>: …}'` or jsonb_set on a
   // fixed path — the key written is a code literal, never the policy.

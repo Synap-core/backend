@@ -29245,6 +29245,20 @@ export interface SurfaceRow {
 	viewType?: string;
 	/** For a cell body: the cell's key. */
 	cellKey?: string;
+	/**
+	 * For a LINK-DOCUMENT row (`body: "app"` on an `attaches` row, e.g. a
+	 * space's Home that is a website or an app): where it points. A website is
+	 * a row with `url` and no `appId`; an app has `appId` (and, when external,
+	 * its `url`). A native app that has no address carries the deep link
+	 * `synap://app/<appId>` in `url`.
+	 */
+	url?: string;
+	/** Link document: the pod app this website is (its Client ID Metadata Document URL). A launch hint only. */
+	podAppClientId?: string;
+	/** Link document: the desktop app's id. */
+	appId?: string;
+	/** Link document: how an app is drawn, `external` (its `url`) or `native`. */
+	rendererType?: "external" | "native";
 	/** For a renders row: the renderer slot (list, detail, card, dashboard). */
 	slot?: string;
 	/**

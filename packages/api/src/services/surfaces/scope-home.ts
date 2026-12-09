@@ -36,15 +36,29 @@ import { cellInstances, projects } from "@synap/database/schema";
 import type { SurfaceRef } from "@synap-core/types/surfaces";
 
 import { replaceSlot } from "./attach.js";
+import {
+  findHomeLinkDocument,
+  homeLinkTitle,
+  homeLinkUrl,
+  newHomeLinkDocumentId,
+  writeHomeLinkDocument,
+  type HomeLinkChoice,
+} from "./home-link.js";
+
+export type { HomeLinkChoice } from "./home-link.js";
 
 /** What has a Home. */
 export type ScopeHomeAnchor = { kind: "workspace" | "project"; id: string };
 
-/** What a Home is: a view, a document, a cell, or nothing (the invitation). */
+/**
+ * What a Home is: a view, a document, a cell, a link (a website or an app,
+ * stored as a LINK DOCUMENT: `home-link.ts`), or nothing (the invitation).
+ */
 export type ScopeHomeChoice =
   | { kind: "view"; viewId: string; title?: string }
   | { kind: "document"; documentId: string; title?: string }
   | { kind: "cell"; cellKey: string; props?: Record<string, unknown> }
+  | HomeLinkChoice
   | null;
 
 export interface SetScopeHomeInput {
@@ -118,6 +132,37 @@ export async function setScopeHome(
       },
       workspaceId,
       userId,
+      attribution,
+    });
+    return { surface, removed: out.removed };
+  }
+  if (choice?.kind === "link") {
+    // A website or an app: a link document, made (or found again by scope +
+    // address) and attached as THE Home. It lives in the scope's space, or is
+    // the person's own when a project has none.
+    const url = homeLinkUrl(choice);
+    const reuseId = await findHomeLinkDocument(anchor, url);
+    const surface: SurfaceRef = {
+      type: "document",
+      id: reuseId ?? newHomeLinkDocumentId(),
+    };
+    const out = await replaceSlot({
+      anchor,
+      slot: "detail",
+      surface,
+      makeSurface: (tx) =>
+        writeHomeLinkDocument(tx, {
+          id: surface.id,
+          reuse: reuseId !== null,
+          anchor,
+          choice,
+          userId,
+          workspaceId,
+          agentUserId: attribution.agentUserId,
+        }),
+      workspaceId,
+      userId,
+      label: homeLinkTitle(choice),
       attribution,
     });
     return { surface, removed: out.removed };

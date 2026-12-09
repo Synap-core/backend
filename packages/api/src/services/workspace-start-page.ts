@@ -11,17 +11,21 @@
  * (`services/surfaces/scope-home.ts`). This door is an alias onto it:
  *   - a view  → that view, attached as the Home;
  *   - a cell  → a new instance of that cell, attached as the Home;
- *   - a url, an app, or null (the space's own home) → no Home in pod admin:
- *     the slot is cleared. A website or a desktop app is a launch target of
- *     the desktop app, kept only in the mirror below.
+ *   - a url or an app → a LINK DOCUMENT attached as the Home
+ *     (`services/surfaces/home-link.ts`): a website is a row with its address,
+ *     an app one with its `appId` (and its address when external; a native
+ *     app is stored under `synap://app/<appId>`). The desktop app reads the
+ *     `home` row of `surfaces.forObject({kind: "workspace", id})`;
+ *   - null (the space's own home) → the slot is cleared.
  * The home renderer binding (`renderer_bindings`) is no longer written: the
  * resolution reads the attached Home only.
  *
- * MIRROR, still written in the same call after the Home: the desktop app
- * reads `settings.layout.primarySurface` (`enterWorkspace`,
- * `canonicalAppDestination`, `podAppLaunch`, `tabStore`, `dock`; the hooks'
- * `useWorkspaceLayout` and `workspaceStore`). It is retired together with
- * those readers (split contract-first: the second pull request of lane H3).
+ * NO MIRROR any more: `settings.layout.primarySurface` is not written (a
+ * tripwire pins it, `__tripwires__/primary-surface-mirror-not-written.test.ts`).
+ * A value an older version left there is DROPPED by this door, so a later run
+ * of the conversion `h3.surfaces.scope-home-link` can never bring a start page
+ * the person replaced back. A template still DECLARES a start page; the picker
+ * reads it from the package (`workspace-declared-home.ts`).
  */
 
 import {
@@ -33,7 +37,10 @@ import {
 
 import { setScopeHome, type ScopeHomeChoice } from "./surfaces/scope-home.js";
 
-/** The Home a start page puts in the space's `detail` slot; null clears it. */
+/**
+ * The Home a start page puts in the space's `detail` slot; null clears it.
+ * An app's `props` are not kept: no reader of the Home takes them.
+ */
 export function homeChoiceOfStartPage(
   surface: WorkspacePrimarySurface | null
 ): ScopeHomeChoice {
@@ -53,16 +60,34 @@ export function homeChoiceOfStartPage(
           ? { props: surface.props as Record<string, unknown> }
           : {}),
       };
-    default:
-      // A website or a desktop app: a launch target, not a Home pod admin
-      // draws (the mirror keeps it for the desktop app).
-      return null;
+    case "url":
+      return {
+        kind: "link",
+        url: surface.url,
+        ...(surface.title ? { title: surface.title } : {}),
+        ...(surface.podApp?.clientId
+          ? { podAppClientId: surface.podApp.clientId }
+          : {}),
+      };
+    case "app":
+      return {
+        kind: "link",
+        // A native app has no address: its deep link is stored instead.
+        url: surface.rendererType === "external" ? surface.url : "",
+        appId: surface.appId,
+        rendererType: surface.rendererType,
+        ...(surface.title ? { title: surface.title } : {}),
+      };
+    default: {
+      const unhandled: never = surface;
+      return unhandled;
+    }
   }
 }
 
 /**
- * Write a workspace's start page: its Home (the one store), then the
- * `primarySurface` mirror. The caller has passed its gate.
+ * Write a workspace's start page: its Home (the one store). The caller has
+ * passed its gate.
  */
 export async function applyWorkspaceStartPage(input: {
   workspaceId: string;
@@ -82,9 +107,8 @@ export async function applyWorkspaceStartPage(input: {
     proposalId: input.sourceProposalId ?? null,
   });
   const db = await getDb();
-  await new WorkspaceRepository(db, eventRepository).setPrimarySurface(
+  await new WorkspaceRepository(db, eventRepository).dropPrimarySurfaceMirror(
     workspaceId,
-    primarySurface,
     userId
   );
 }
