@@ -50,6 +50,11 @@
       "import": "./dist/trpc-refusal.js",
       "default": "./dist/trpc-refusal.js"
     },
+    "./session-marks": {
+      "types": "./dist/account-recovery/session-marks.d.ts",
+      "import": "./dist/session-marks.js",
+      "default": "./dist/session-marks.js"
+    },
     "./services/DeliveryService": {
       "types": "./dist/services/DeliveryService.d.ts",
       "import": "./dist/services/DeliveryService.js",

@@ -28,10 +28,12 @@ import { useState } from "react";
 import {
   backupGrid,
   backupOverview,
+  backupTimeGrid,
   type BackupGrid,
   type BackupStatusLike,
-  type OverviewRow,
+  type HappenedRow,
 } from "./backup-model";
+import type { DestinationLike } from "./destination-name";
 
 const relative = (d: Date | string) => formatRelative(d);
 
@@ -43,7 +45,7 @@ const ROW_ICONS: Record<string, LucideIcon> = {
   drill: RotateCcw,
 };
 
-function OverviewRows({ rows }: { rows: OverviewRow[] }) {
+function OverviewRows({ rows }: { rows: HappenedRow[] }) {
   return (
     <div className="-mx-2 divide-y divide-foreground/[0.05]">
       {rows.map((r) => (
@@ -53,14 +55,16 @@ function OverviewRows({ rows }: { rows: OverviewRow[] }) {
           wrap
           primary={r.title}
           secondary={r.line}
-          status={{ kind: r.mark.kind, label: r.mark.label }}
+          status={
+            r.mark ? { kind: r.mark.kind, label: r.mark.label } : undefined
+          }
         />
       ))}
     </div>
   );
 }
 
-/** Destination first (the default), or the scope × destination grid. */
+/** Destination first (the default), or the grid (by destination, or over time). */
 export type BackupsLayout = "destinations" | "grid";
 
 function BackupGridTable({ grid }: { grid: BackupGrid }) {
@@ -114,29 +118,41 @@ function BackupGridTable({ grid }: { grid: BackupGrid }) {
 
 export function BackupOverviewView({
   data,
+  place,
   now,
   initialLayout = "destinations",
 }: {
   data: BackupStatusLike;
+  /** The off-host destination, named the way Settings names it. */
+  place?: DestinationLike;
   now?: number;
   initialLayout?: BackupsLayout;
 }) {
   const [view, setView] = useState<BackupsLayout>(initialLayout);
-  const o = backupOverview(data, {
+  const fmt = {
     relative,
-    time: (d) => formatTimeOfDay(d),
+    time: (d: Date) => formatTimeOfDay(d),
     bytes: humanizeBytes,
     now,
-  });
-  const grid = backupGrid(o);
+  };
+  const o = backupOverview(data, fmt, place);
+  // The openable grid the founder asked for (7 Dec 2026), on every pod: by
+  // destination from two destinations; with one, that destination's copies
+  // over time (a one-column destination grid would only repeat the list).
+  const byDestination = backupGrid(o);
+  const grid =
+    byDestination && byDestination.columns.length >= 2
+      ? byDestination
+      : backupTimeGrid(data, o, fmt);
   const toggle = grid ? (
     <Button
       size="sm"
       variant="flat"
       radius="md"
+      aria-pressed={view === "grid"}
       onPress={() => setView((v) => (v === "grid" ? "destinations" : "grid"))}
     >
-      {view === "grid" ? "Show by destination" : "Show as a grid"}
+      Show as a grid
     </Button>
   ) : null;
   return (
@@ -153,7 +169,7 @@ export function BackupOverviewView({
       </section>
 
       {data.status === "never" ? (
-        <SectionCard title="What is copied">
+        <SectionCard title="Where copies go">
           <ResourceRowEmpty message="This pod has never recorded a backup. Backups are run by the machine hosting the pod: on your own server, run synap backup init there." />
         </SectionCard>
       ) : (
@@ -175,8 +191,12 @@ export function BackupOverviewView({
           )}
           {view === "grid" && grid ? (
             <SectionCard
-              title="Copies"
-              hint="Each square: the last copy of that part on that destination."
+              title="Where copies go"
+              hint={
+                grid.axis === "time"
+                  ? `Each column: one copy to ${o.destination?.title ?? "this destination"}, newest first.`
+                  : "Each cell: the last copy of that part at that destination."
+              }
               actions={toggle}
             >
               <BackupGridTable grid={grid} />
