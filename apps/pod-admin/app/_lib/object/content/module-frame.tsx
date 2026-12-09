@@ -829,6 +829,7 @@ export function ModuleFrame({
   workspaceId,
   title,
   fill = false,
+  bare = false,
   refusedAction,
   subject = "cell",
   cover,
@@ -850,6 +851,11 @@ export function ModuleFrame({
   title: string;
   /** Fill the height left under it (a view's page) instead of its own. */
   fill?: boolean;
+  /**
+   * Inline but with no ring of its own: the section around it is the only
+   * box (Storage's forecast, whose cards are boxes already).
+   */
+  bare?: boolean;
   refusedAction?: ReactNode;
   /** What it draws, for its words. */
   subject?: RendererWordSubject;
@@ -1246,7 +1252,7 @@ export function ModuleFrame({
               srcDoc={srcDoc}
               height={fill ? fillHeight : (height ?? initialHeight)}
               full={fullSize.isFull}
-              bare={fill}
+              bare={fill || bare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}
               onLoad={() => {

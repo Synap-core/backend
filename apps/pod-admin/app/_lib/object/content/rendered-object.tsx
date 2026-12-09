@@ -181,6 +181,7 @@ export function ModuleCell({
   workspaceId,
   title,
   fill = false,
+  bare = false,
   door,
   subject = "cell",
   cover,
@@ -198,6 +199,11 @@ export function ModuleCell({
   workspaceId?: string | null;
   title: string;
   fill?: boolean;
+  /**
+   * Inline but with no ring of its own: the section around it is the only
+   * box (Storage's forecast, whose cards are boxes already).
+   */
+  bare?: boolean;
   /** The host's door beside a cell that does not run (its page, the app). */
   door?: ReactNode;
   subject?: RendererWordSubject;
@@ -249,6 +255,7 @@ export function ModuleCell({
           }
           title={title}
           fill={fill}
+          bare={bare}
           refusedAction={door}
           subject={subject}
           cover={cover}
@@ -282,6 +289,7 @@ export function CellByKey({
   workspaceId,
   title,
   fill,
+  bare,
   fallback,
   footer,
   subject = "cell",
@@ -298,6 +306,11 @@ export function CellByKey({
   workspaceId: string | null;
   title: string;
   fill?: boolean;
+  /**
+   * Inline but with no ring of its own: the section around it is the only
+   * box (Storage's forecast, whose cards are boxes already).
+   */
+  bare?: boolean;
   fallback: ReactNode;
   /** Under the cell when it runs (the object's own door). */
   footer?: ReactNode;
@@ -413,6 +426,7 @@ export function CellByKey({
         workspaceId={workspaceId}
         title={title}
         fill={fill}
+        bare={bare}
         subject={subject}
         cover={cover}
         notDrawn={fallback}
