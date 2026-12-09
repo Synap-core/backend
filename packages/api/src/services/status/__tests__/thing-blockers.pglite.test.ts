@@ -6,6 +6,9 @@
  *     a session about the thing; an agent's slot ONLY when it declares
  *     `blocks`; a slot naming another thing in `blocks.entityId` blocks THAT
  *     thing, not its session's subject;
+ *   - a slot on a WORKER session (no subject, a `targets` link to the thing)
+ *     blocks the thing it targets — the link is read for THAT session, not
+ *     matched against the link's own id;
  *   - an agent's blocker on a closed session, a draft's ask-less slot, a
  *     delivered slot and another person's session block nothing;
  *   - statusOf returns the same `blocker`, and a hold never blocks;
@@ -71,6 +74,7 @@ import { readStatusOf } from "../status-read.js";
 import { listNeedsYouOwed } from "../../signals/needs-you-owed.js";
 import { signalFromOwedSlot } from "../../signals/needs-you-union.js";
 import { resolveScope } from "../../../utils/scope-filter.js";
+import { WORKER_TARGET_LINK_ROLE } from "@synap/database";
 
 const ME = "user-me";
 const OTHER = "user-other";
@@ -83,6 +87,7 @@ const CY = randomUUID(); // an agent's slot that declares nothing
 const DEE = randomUUID(); // named by a slot on Ada's session
 const EVE = randomUUID(); // only dead or foreign blockers
 const FAY = randomUUID(); // paused under a hold, nothing else
+const GIL = randomUUID(); // targeted by a worker session that declares a blocker
 
 let client: PGlite;
 const q = (sql: string, params: unknown[] = []) => client.query(sql, params);
@@ -162,6 +167,17 @@ beforeAll(async () => {
   ] as const)
     await thing(id, title, "researching");
   await thing(FAY, "Fay", "on_hold");
+  await thing(GIL, "Gil", "researching");
+  // A worker session: no subject, it TARGETS Gil, and its agent declares a
+  // blocker naming no thing — it blocks what the session is on (Gil).
+  const worker = await session(null, [
+    agentSlot("Chase Gil", { blocks: {}, blockerKey: "needs_intro" }),
+  ]);
+  await q(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
+     values (gen_random_uuid(), 'session', $1, 'entity', $2, 'targets', $3::jsonb, now())`,
+    [worker, GIL, JSON.stringify({ role: WORKER_TARGET_LINK_ROLE })]
+  );
 
   S_ADA = await session(ADA, [
     humanAsk("Send the invite?", {
@@ -253,6 +269,17 @@ describe("readThingBlockers — one batched read", () => {
     });
     expect(out.get(CY)?.blocked).toBe(false);
     expect(out.get(EVE)?.blocked).toBe(false);
+  });
+
+  it("a worker session's blocker holds up the thing it TARGETS (its own targets link, correlated to the session)", async () => {
+    // Before: `${focusSessions.id}` printed bare in the select field read
+    // `bl.from_id = "id"` = the link's own id, so a worker's blocker was dropped.
+    const out = await readThingBlockers({ userId: ME }, [ask(GIL)]);
+    expect(out.get(GIL)).toMatchObject({
+      blocked: true,
+      ball: "agent",
+      why: { blockerKey: "needs_intro" },
+    });
   });
 });
 

@@ -183,12 +183,21 @@ export async function listSessionsNobodyRuns(q: {
   // `addAgentId` and the hand-off approval) writes in the same transaction,
   // so a late hand of an old session counts from then, not from the
   // session's start — else the session's start.
+  //
+  // The subqueries name the session's columns QUALIFIED (`outer`), never
+  // `${focusSessions.id}`: in this single-table select drizzle prints a column
+  // unqualified (`"id"`), which inside a subquery resolves to the INNER table
+  // (`pr.id`; `cm.channel_id = "channel_id"` is always true), so every
+  // session read its agents' latest entry in ANY room and no run (live pod,
+  // 9 Dec 2026: 1,377 memberships matched where 0 were the session's).
+  const outer = (column: { name: string }) =>
+    drizzleSql`${focusSessions}.${drizzleSql.identifier(column.name)}`;
   const handedAt = drizzleSql<Date | string | null>`greatest(
     (SELECT (pr.holder ->> 'assignedAt')::timestamptz FROM playbook_runs pr
-      WHERE pr.session_id = ${focusSessions.id}
+      WHERE pr.session_id = ${outer(focusSessions.id)}
       ORDER BY pr.started_at DESC NULLS LAST LIMIT 1),
     (SELECT max(cm.created_at) FROM channel_members cm
-      WHERE cm.channel_id = ${focusSessions.channelId}
+      WHERE cm.channel_id = ${outer(focusSessions.channelId)}
         AND cm.member_id = ANY(${handedAgents})),
     coalesce(${focusSessions.startedAt}, ${focusSessions.createdAt}))`;
 
