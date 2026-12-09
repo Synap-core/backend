@@ -94,6 +94,12 @@ describe("capture's refusal sits before its gate and its writes (wiring)", () =>
     const guard = execute.search(/\bassertNoUnfiledAskDefinition\s*\(/);
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(execute.indexOf("checkPermissionOrPropose("));
+    // It reads both bodies: `content` and the inline `properties.content`.
+    const end = execute.indexOf('"body"', guard);
+    expect(end).toBeGreaterThan(guard);
+    const call = execute.slice(guard, end);
+    expect(call).toMatch(/e\.content\b/);
+    expect(call).toMatch(/e\.properties\b[^]*?\.content\b/);
   });
 
   it("capture.thought resolves (and so refuses) the body before any entity write", () => {

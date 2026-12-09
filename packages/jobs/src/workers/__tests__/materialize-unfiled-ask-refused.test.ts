@@ -6,8 +6,8 @@
  * the materializer refuses it ONCE: no throw (a throw makes pg-boss retry it
  * into the dead-letter queue), no entity row, nothing announced as written.
  *
- * Cannot see: the playbook step path (`steps/output.ts`, which turns the same
- * refusal into a non-retryable policy block).
+ * The playbook step path (`steps/output.ts`, which turns the same refusal into
+ * a non-retryable policy block) is `entity-create-body.test.ts` case (g).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EntityRepository, EventRepository } from "@synap/database";
