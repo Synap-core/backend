@@ -30,10 +30,10 @@
  * refusal's meaning. Pure: no React, no Intl, no I/O.
  */
 import {
+  askCardSlotOf,
   askFingerprint,
   askRefusalIsStale,
   effectiveSlotAsk,
-  type Ask,
   type EmbedAskRead,
 } from "../ask/index.js";
 import {
@@ -165,13 +165,10 @@ export function blockActions(
       confirm: spec.confirm,
       destructive: spec.destructive,
       canAct: r.canAnswer && viewer.readOnly !== true,
-      // The ask the door compares (`effectiveSlotAsk`: a decision slot
-      // stored without one answers its derived confirm).
-      fingerprint: askFingerprint(
-        effectiveSlotAsk(
-          r.stored as unknown as Parameters<typeof effectiveSlotAsk>[0]
-        ) as Ask | null
-      ),
+      // The ask the door compares, read off the card's own slot
+      // (`askCardSlotOf`, what the card draws) through `effectiveSlotAsk`:
+      // a decision slot stored without one answers its derived confirm.
+      fingerprint: askFingerprint(effectiveSlotAsk(askCardSlotOf(r.source))),
     },
   ];
 }
