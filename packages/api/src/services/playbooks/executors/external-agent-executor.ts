@@ -65,7 +65,10 @@ import {
 } from "@synap/database";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { externalAgentCallFailedReason } from "@synap-core/types/agents";
+import {
+  externalAgentCallFailedReason,
+  repoParams,
+} from "@synap-core/types/agents";
 import {
   AgentBindingError,
   resolveAgentBinding,
@@ -281,14 +284,10 @@ function repoInputs(
   sessionId: string
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  const repos = Array.isArray(params.repos)
-    ? params.repos.filter((r): r is string => typeof r === "string")
-    : asOptionalString(params.repo)
-      ? [asOptionalString(params.repo)!]
-      : [];
+  // The keys a worker also reads to call this run code (`repoParams`).
+  const { repos, branch } = repoParams(params);
   if (repos.length) out.repos = repos;
-  const named = asOptionalString(params.branch);
-  if (named) out.branch = named;
+  if (branch) out.branch = branch;
   else out.workBranch = defaultRunBranch(sessionId);
   return out;
 }

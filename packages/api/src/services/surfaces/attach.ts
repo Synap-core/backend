@@ -1104,6 +1104,11 @@ export async function attachmentsInSlot(
   }));
 }
 
+/** The advisory lock key of an object's slot writes (`replaceSlot`). */
+export function replaceSlotLockKey(anchor: SurfaceAnchor): string {
+  return `surfaces:slot:${anchor.kind}:${anchor.id}`;
+}
+
 /**
  * Put `surface` in the object's `slot`, in ONE transaction: its edge is
  * written first, then every other attachment in that slot (of `toType`, when
@@ -1111,6 +1116,12 @@ export async function attachmentsInSlot(
  * relates to is deleted (it was only this object's look). A failure leaves the
  * object with its earlier look. With no `surface`, the slot is cleared. The
  * store write only: callers floored the object and passed a gate.
+ *
+ * One write per object at a time (`replaceSlotLockKey`): the slot is read
+ * under READ COMMITTED, so two concurrent writes would each miss the other's
+ * new edge and leave the object with two looks in one slot (two Homes). The
+ * transaction-scoped advisory lock makes the second wait for the first's
+ * commit, then read its edge and take it off.
  */
 export async function replaceSlot(input: {
   anchor: SurfaceAnchor;
@@ -1133,6 +1144,9 @@ export async function replaceSlot(input: {
 }> {
   const attribution = input.attribution ?? {};
   const out = await db.transaction(async (tx) => {
+    await tx.execute(
+      drizzleSql`select pg_advisory_xact_lock(hashtext(${replaceSlotLockKey(input.anchor)}))`
+    );
     const events: LinkEvent[] = [];
     let linkId: string | null = null;
     let inserted = false;

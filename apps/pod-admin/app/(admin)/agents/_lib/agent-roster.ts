@@ -27,6 +27,7 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { computerHref, navHref } from "../../../../lib/console-nav";
+import { WAKER_INSTALL_COMMAND } from "../../devices/_lib/computer-model";
 import type { StatusKind } from "../../components/status-pill";
 import { AGENT_MARK_STATUS } from "../../components/status-tone";
 
@@ -346,9 +347,9 @@ export function agentWakeSource(read: {
   };
 }
 
-/** The reasons whose fix is to run the Synap worker for it on a computer. */
+/** The reasons whose fix is to install the waker on a computer. */
 const WORKER_FIX = new Set(["no_computer", "no_waker"]);
-/** The reasons whose fix is on its computer's page. */
+/** The reasons whose fix is on its computer's page (the waker one adds the page where the command is also shown). */
 const COMPUTER_FIX = new Set(["computer_offline", "wakes_off"]);
 
 /**
@@ -373,11 +374,15 @@ export function agentWakeView(
     cantWake,
     why: why ? resolveAgentWakeRefusalLabel(why) : null,
     fix: why ? resolveAgentWakeRefusalFix(why) : null,
-    command:
-      why && WORKER_FIX.has(why) && row.name
-        ? `synap worker --agent ${row.name}`
-        : null,
-    fixHref: why && COMPUTER_FIX.has(why) ? hostComputerHref(row) : null,
+    command: why && WORKER_FIX.has(why) ? WAKER_INSTALL_COMMAND : null,
+    fixHref:
+      why && COMPUTER_FIX.has(why)
+        ? hostComputerHref(row)
+        : why === "no_waker"
+          ? hostComputerHref(row)
+          : why === "no_computer"
+            ? navHref("computers")
+            : null,
   };
 }
 

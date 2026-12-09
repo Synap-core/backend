@@ -21,7 +21,7 @@
  */
 import { Button } from "@heroui/react";
 import { Box, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CellFrameReview } from "@synap-core/types/cell-bridge";
 import { useT } from "../../../../../../lib/i18n/locale-provider";
 import { HtmlFrame } from "../../../../../_lib/object/content/html-frame";
@@ -57,6 +57,8 @@ export function CellVersionPreview({
   definition,
   title,
   invite,
+  asking,
+  onAsking,
 }: {
   cellId: string;
   cellKey: string;
@@ -68,11 +70,19 @@ export function CellVersionPreview({
   title: string;
   /** Nothing to show (a cell made for a subject): the action that gives it one. */
   invite?: { label: string; onPress: () => void } | null;
+  /**
+   * The permissions card is open (the page's: its header's move turns flat
+   * while the card's Run is the filled button).
+   */
+  asking: boolean;
+  onAsking: (asking: boolean) => void;
 }) {
   const t = useT(CATALOGS);
   const shell = useT(DISPLAY);
   const [mine, setMine] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const setAsking = onAsking;
+  // Another version, or leaving the preview, closes the card.
+  useEffect(() => () => onAsking(false), [version, onAsking]);
   const def = { ...definition, workspaceId };
   const subject = cellSubjectOf(definition.contentKind);
   if (subject) {

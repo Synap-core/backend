@@ -5,51 +5,85 @@
  * case names what it rules out.
  */
 import { describe, expect, it } from "vitest";
-import { SETTING_TYPES } from "@synap-core/types/capability-manifest";
+import {
+  SETTING_TYPES,
+  type SettingsDeclaration,
+} from "@synap-core/types/capability-manifest";
 import { DECL, row } from "./test-fixtures";
+import { settingsToFormSpec } from "@synap-core/types/capability-manifest";
 import {
   afterAnswer,
   choicesNote,
   consentFor,
-  fieldControl,
   folderAccessOf,
+  folderHolding,
+  formRows,
+  freeSpaceFor,
   initialDraft,
   installationMarkToken,
   installationNotes,
   problemsByField,
   sameSetting,
   settingsToSend,
+  sizeCeiling,
   type InstallConsent,
+  type LocationTarget,
 } from "./model";
 
-const field = (key: string) => DECL.fields.find((f) => f.key === key)!;
+const rowsByKey = () =>
+  Object.fromEntries(
+    formRows(DECL).map((r) =>
+      r.kind === "field"
+        ? [r.field.key, r.field.type]
+        : [r.setting.key, "objectList"]
+    )
+  );
+const formField = (key: string) => {
+  const r = formRows(DECL).find(
+    (x) => x.kind === "field" && x.field.key === key
+  );
+  if (r?.kind !== "field") throw new Error(`no form field ${key}`);
+  return r.field;
+};
 
-describe("fieldControl — every setting type is drawn", () => {
+describe("formRows — every setting is a field of the ONE form vocabulary", () => {
   // Derived from the contract's own list: a new type fails here first.
-  it("covers each SETTING_TYPES member with at least one control", () => {
+  it("the fixture covers each SETTING_TYPES member", () => {
     const covered = new Set(DECL.fields.map((f) => f.type));
     expect([...covered].sort()).toEqual([...SETTING_TYPES].sort());
-    for (const f of DECL.fields) expect(fieldControl(f)).toBeTruthy();
   });
 
-  it("maps each shape to its control", () => {
+  // Rules out: pod admin mapping a setting to a control itself (a second
+  // vocabulary). The drawn field IS the shared mapping's, field for field.
+  it("draws exactly the fields settingsToFormSpec makes, in declaration order", () => {
+    const drawn = formRows(DECL).flatMap((r) =>
+      r.kind === "field" ? [r.field] : []
+    );
+    expect(drawn).toEqual(settingsToFormSpec(DECL).spec.fields);
     expect(
-      Object.fromEntries(DECL.fields.map((f) => [f.key, fieldControl(f)]))
-    ).toEqual({
-      apps: "typedChoiceList",
-      storage: "folder",
-      mode: "choice",
+      formRows(DECL).map((r) =>
+        r.kind === "field" ? r.field.key : r.setting.key
+      )
+    ).toEqual(DECL.fields.map((f) => f.key));
+  });
+
+  it("maps each shape to its form type; a list of objects stays an object list", () => {
+    expect(rowsByKey()).toEqual({
+      apps: "tags",
+      storage: "text",
+      mode: "enum",
       spoolLimitMb: "number",
       label: "text",
-      paused: "switch",
-      screen: "typedChoice",
-      kinds: "choiceList",
+      paused: "boolean",
+      screen: "enum",
+      kinds: "tags",
       rules: "objectList",
       keepFree: "size",
       buffer: "duration",
-      front: "choice",
-      storeOn: "computerFolder",
+      front: "app",
+      storeOn: "computer-folder",
     });
+    expect(settingsToFormSpec(DECL).unmapped).toEqual(["rules"]);
   });
 
   // Rules out: a size typed in bytes, a duration in seconds, a location sent
@@ -79,9 +113,155 @@ describe("fieldControl — every setting type is drawn", () => {
   // Rules out: a choicesFrom field drawn as an empty dropdown on the first
   // install (the computer lists choices only once the tool is installed).
   it("a choicesFrom field is typed, with a note that differs first and later", () => {
-    expect(choicesNote(field("screen"), true)).toBe("later");
-    expect(choicesNote(field("screen"), false)).toBe("notYet");
-    expect(choicesNote(field("mode"), true)).toBeNull();
+    expect(choicesNote(formField("screen"), true)).toBe("later");
+    expect(choicesNote(formField("screen"), false)).toBe("notYet");
+    expect(choicesNote(formField("mode"), true)).toBeNull();
+  });
+});
+
+const TARGETS: LocationTarget[] = [
+  {
+    id: "pc-1",
+    name: "Studio Mac",
+    os: "darwin",
+    online: true,
+    runnerSeenAt: "2026-12-08T10:00:00.000Z",
+    folders: [
+      {
+        computerId: "pc-1",
+        path: "/Users/me/Movies",
+        ready: true,
+        freeBytes: 120e9,
+        totalBytes: 500e9,
+        checkedAt: "2026-12-08T09:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "pc-2",
+    name: "Library box",
+    os: "linux",
+    online: false,
+    runnerSeenAt: null,
+    folders: [
+      {
+        computerId: "pc-2",
+        path: "/data",
+        ready: true,
+        freeBytes: 40e9,
+        totalBytes: 2000e9,
+        checkedAt: "2026-12-07T09:00:00.000Z",
+      },
+      {
+        computerId: "pc-2",
+        path: "/data/screen",
+        ready: true,
+        freeBytes: 30e9,
+        totalBytes: 2000e9,
+        checkedAt: "2026-12-06T09:00:00.000Z",
+      },
+    ],
+  },
+];
+
+describe("free space where a size applies", () => {
+  const rows = formRows(DECL);
+  const start = initialDraft(DECL, null);
+
+  // Rules out: a sub-folder read as unknown, or matched by a mere prefix
+  // (`/data-old` is not inside `/data`).
+  it("a folder's free space is its nearest reported parent's", () => {
+    expect(folderHolding(TARGETS[1], "/data/screen/clips")?.path).toBe(
+      "/data/screen"
+    );
+    expect(folderHolding(TARGETS[1], "/data/other")?.path).toBe("/data");
+    expect(folderHolding(TARGETS[1], "/data-old")).toBeNull();
+    expect(folderHolding(TARGETS[1], "")).toBeNull();
+  });
+
+  it("the location the form names decides; else the computer it installs on", () => {
+    const named = {
+      ...start,
+      storeOn: { computerId: "pc-2", path: "/data/screen/x" },
+    };
+    expect(freeSpaceFor(rows, named, TARGETS, "pc-1")).toEqual({
+      state: "known",
+      freeBytes: 30e9,
+      path: "/data/screen",
+      computerName: "Library box",
+      checkedAt: "2026-12-06T09:00:00.000Z",
+    });
+    // A form with no location: the computer it installs on.
+    const noLocation = formRows({
+      version: 2,
+      fields: DECL.fields.filter((f) => f.type !== "location"),
+    });
+    expect(freeSpaceFor(noLocation, start, TARGETS, "pc-1")).toEqual({
+      state: "known",
+      freeBytes: 120e9,
+      path: "/Users/me/Movies",
+      computerName: "Studio Mac",
+      checkedAt: "2026-12-08T09:00:00.000Z",
+    });
+  });
+
+  // Rules out: a blank location answered with the install computer's disk
+  // (the data goes to the location, which may be another computer).
+  it("a form whose location is still blank: unknown, never the install computer's disk", () => {
+    expect(freeSpaceFor(rows, start, TARGETS, "pc-1")).toEqual({
+      state: "unknown",
+    });
+    const computerOnly = {
+      ...start,
+      storeOn: { computerId: "pc-1", path: "" },
+    };
+    expect(freeSpaceFor(rows, computerOnly, TARGETS, "pc-1")).toEqual({
+      state: "unknown",
+    });
+  });
+
+  // Rules out: a macOS folder typed in another case read as unknown (the
+  // disk ignores case), and Linux folded the same way (it does not).
+  it("on macOS a folder matches whatever its case; on Linux it does not", () => {
+    expect(folderHolding(TARGETS[0], "/users/ME/movies/clips")?.path).toBe(
+      "/Users/me/Movies"
+    );
+    expect(folderHolding(TARGETS[1], "/DATA/screen")).toBeNull();
+  });
+
+  // Rules out: "not read" folded into "no free space" or "no computer" (an
+  // EMPTY answer and a FAILED read are different facts).
+  it("computers not read is unread; read with no folder check is unknown", () => {
+    expect(freeSpaceFor(rows, start, null, "pc-1")).toEqual({
+      state: "unread",
+    });
+    expect(freeSpaceFor(rows, start, [], "pc-1")).toEqual({
+      state: "unknown",
+    });
+    expect(
+      freeSpaceFor(rows, start, [{ ...TARGETS[0], folders: [] }], "pc-1")
+    ).toEqual({ state: "unknown" });
+  });
+
+  // Rules out: a slider whose end ignores the disk (a keep-free larger than
+  // the free space stops the tool at once) or ignores the declared max.
+  it("the slider's end is the declared max capped by the free space, in the unit", () => {
+    const keepFree = formField("keepFree");
+    const known = {
+      state: "known" as const,
+      freeBytes: 30e9,
+      path: "/data",
+      computerName: "x",
+      checkedAt: "2026-12-07T09:00:00.000Z",
+    };
+    expect(sizeCeiling(keepFree, known)).toBe(30);
+    expect(sizeCeiling(keepFree, { state: "unknown" })).toBeNull();
+    const capped = {
+      ...keepFree,
+      constraints: { ...keepFree.constraints, max: 10e9 },
+    };
+    expect(sizeCeiling(capped, known)).toBe(10);
+    expect(sizeCeiling(capped, { state: "unread" })).toBe(10);
   });
 });
 
@@ -94,7 +274,7 @@ describe("the draft and what is sent", () => {
       spoolLimitMb: "5000",
       paused: false,
       screen: "main",
-      apps: "",
+      apps: [],
       kinds: [],
       rules: [],
     });
@@ -107,7 +287,7 @@ describe("the draft and what is sent", () => {
       rules: [{ app: "Mail", keep: true }],
     });
     expect(d.storage).toBe("~/Rec");
-    expect(d.apps).toBe("Safari\nMail");
+    expect(d.apps).toEqual(["Safari", "Mail"]);
     expect(d.rules).toEqual([{ app: "Mail", keep: true }]);
   });
 
@@ -118,7 +298,7 @@ describe("the draft and what is sent", () => {
     const d = {
       ...start,
       storage: "~/Rec",
-      apps: "Safari\n\n Mail ",
+      apps: ["Safari", "", " Mail "],
       kinds: ["video"],
       rules: [{ app: "Mail", keep: false }],
     };
@@ -178,6 +358,35 @@ describe("the draft and what is sent", () => {
       ],
     };
     expect(settingsToSend(DECL, back, start, kept)).toEqual({});
+  });
+
+  // Rules out: a kept row missing a sub-field drawn blank (or a switch
+  // off) where a new row starts at the sub-field's default.
+  it("a kept row's missing sub-field starts at its default, booleans included", () => {
+    const decl: SettingsDeclaration = {
+      version: 2,
+      fields: [
+        {
+          key: "rules",
+          label: "Rules",
+          type: "list",
+          items: {
+            type: "object",
+            fields: [
+              { key: "app", label: "App", type: "text", default: "Mail" },
+              { key: "keep", label: "Keep", type: "boolean", default: true },
+            ],
+          },
+        },
+      ],
+    };
+    const d = initialDraft(decl, {
+      rules: [{}, { app: "Notes", keep: false }],
+    });
+    expect(d.rules).toEqual([
+      { app: "Mail", keep: true },
+      { app: "Notes", keep: false },
+    ]);
   });
 
   it("values compare whatever the key order", () => {

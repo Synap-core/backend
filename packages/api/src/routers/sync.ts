@@ -44,6 +44,9 @@ import {
   openSyncPeerToken,
   planReceivedFile,
   peerMayWriteWorkspace,
+  screenSyncEventsForPeer,
+  screenSupplementaryRowsForPeer,
+  type SyncRowKind,
 } from "@synap/database";
 import {
   intelligenceServices,
@@ -270,8 +273,22 @@ app.post("/receive", async (c) => {
     "Received sync batch"
   );
 
-  // 3. Materialize events with conflict resolution
-  const result = await materializeBatch(incomingEvents, {
+  // 3. Screen against the peer's spaces BEFORE anything is written (finding
+  //    eb7f77eb): an event that touches a space the peer was not granted is
+  //    neither materialized nor stored, and comes back in `refused`.
+  const { admitted, refused } = await screenSyncEventsForPeer(
+    incomingEvents,
+    auth.workspaceIds
+  );
+  if (refused.length > 0) {
+    logger.warn(
+      { peerId: auth.peerId, refused },
+      "Refused sync events outside the peer's spaces"
+    );
+  }
+
+  // 4. Materialize events with conflict resolution
+  const result = await materializeBatch(admitted, {
     syncPeerId: auth.peerId,
     checkConflicts: true,
   });
@@ -280,6 +297,7 @@ app.post("/receive", async (c) => {
     {
       peerId: auth.peerId,
       received: incomingEvents.length,
+      refused: refused.length,
       materialized: result.materialized,
       conflicts: result.conflicts,
       storedInEvents: result.stored,
@@ -287,7 +305,7 @@ app.post("/receive", async (c) => {
     "Sync batch processed"
   );
 
-  // 4. Split-brain detection: check peer generation headers
+  // 5. Split-brain detection: check peer generation headers
   const peerGen = parseInt(c.req.header("x-sync-generation") ?? "0", 10);
   const peerRole = c.req.header("x-sync-role") ?? "unknown";
 
@@ -301,7 +319,8 @@ app.post("/receive", async (c) => {
 
   return c.json({
     received: true,
-    processed: incomingEvents.length,
+    processed: admitted.length,
+    refused,
     generation: localState.generation,
     role: localState.role,
     splitBrain: splitBrainResult.splitBrain || localState.splitBrainDetected,
@@ -433,9 +452,10 @@ const supplementaryInputSchema = z.object({
 });
 
 /** Supported supplementary tables and their upsert logic */
-const SUPPLEMENTARY_TABLES: Record<
-  string,
-  (rows: Record<string, unknown>[]) => Promise<number>
+/** Keyed by the receive screen's row kinds (sync-row-spaces.ts), so a new
+ *  table cannot be added without saying where its rows' spaces come from. */
+const SUPPLEMENTARY_TABLES: Partial<
+  Record<SyncRowKind, (rows: Record<string, unknown>[]) => Promise<number>>
 > = {
   /**
    * workspaces — no FK dependencies on other synced tables.
@@ -1423,7 +1443,12 @@ app.post("/receive-supplementary", async (c) => {
   }
 
   // 3. Look up the upsert handler for this table
-  const handler = SUPPLEMENTARY_TABLES[table];
+  const handler = Object.prototype.hasOwnProperty.call(
+    SUPPLEMENTARY_TABLES,
+    table
+  )
+    ? SUPPLEMENTARY_TABLES[table as SyncRowKind]
+    : undefined;
   if (!handler) {
     return c.json({ error: `Unsupported supplementary table: ${table}` }, 400);
   }
@@ -1439,14 +1464,30 @@ app.post("/receive-supplementary", async (c) => {
     "Received supplementary sync batch"
   );
 
-  // 4. Upsert rows
-  const processed = await handler(rows);
+  // 4. Screen against the peer's spaces BEFORE any upsert (finding eb7f77eb):
+  //    a row in a space the peer was not granted, or one that would overwrite
+  //    such a row, is not written and comes back in `refused`.
+  const { admitted, refused } = await screenSupplementaryRowsForPeer(
+    table as SyncRowKind,
+    rows,
+    auth.workspaceIds
+  );
+  if (refused.length > 0) {
+    logger.warn(
+      { peerId: auth.peerId, table, refused },
+      "Refused supplementary rows outside the peer's spaces"
+    );
+  }
+
+  // 5. Upsert rows
+  const processed = admitted.length > 0 ? await handler(admitted) : 0;
 
   logger.info(
     {
       peerId: auth.peerId,
       table,
       received: rows.length,
+      refused: refused.length,
       processed,
     },
     "Supplementary sync batch processed"
@@ -1455,6 +1496,7 @@ app.post("/receive-supplementary", async (c) => {
   return c.json({
     received: true,
     processed,
+    refused,
   });
 });
 

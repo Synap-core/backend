@@ -5,8 +5,9 @@
  * page `/agents/:id` (`agentHref`), which a row on Agents opens and where
  * `/open/agent/:id` sends a pod admin, and the `/open/agent/:id` receiver card
  * a member lands on from a link (it was a drawer until 2026-10-30; the drawer
- * drew these same sections). Where it stands, its scorecard, how its writes
- * land, and what the viewer may do to it.
+ * drew these same sections). Where it stands, what it is doing now (Being
+ * done now, `agent-live-runs.tsx`), its scorecard, how its writes land, and
+ * what the viewer may do to it.
  *
  *   • Facts — the roster row (`agentUsers.list`, floored to the viewer: an
  *     agent in a space the viewer cannot see is not on it).
@@ -68,6 +69,7 @@ import { agentTrustDoor } from "./agent-trust-door";
 import { AgentApprovals } from "./agent-approvals";
 import { AgentJob } from "./agent-job";
 import { AgentMove } from "./agent-move";
+import { AgentLiveRuns } from "./agent-live-runs";
 import { AccessPanel } from "../../access/access-panel";
 import { SynapAiAccess } from "../../access/synap-ai-access";
 import { objectViewsT } from "./copy";
@@ -992,6 +994,8 @@ export function AgentObject({
     ),
     children: (
       <div className="flex flex-col gap-5">
+        {/* What it is doing now, before what it is (Object template). */}
+        <AgentLiveRuns agentId={row.id} />
         <AgentScorecard
           agentId={row.id}
           readable={view.ownedByViewer || viewerIsPodAdmin}

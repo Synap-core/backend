@@ -33,10 +33,8 @@ import type { CleanupItemFact } from "@synap-core/types/pod-hygiene";
 import type { Context } from "../../../context.js";
 import { readPlaybookProcess } from "../../../schemas/playbook-process.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
-import {
-  LINK_ROLE,
-  STARTER_ROLE,
-} from "../../playbooks/playbook-automation-links.js";
+import { LINK_ROLE } from "../../playbooks/playbook-automation-links.js";
+import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
 import { linkRefsOf } from "../../playbooks/playbook-links.js";
 import { registerCleanupAction } from "./registry.js";
 
@@ -136,7 +134,7 @@ async function liveDependent(loser: {
         drizzleSql`not exists (select 1 from ${playbookAutomations}
           where ${playbookAutomations.automationId} = ${automations.id}
             and ${playbookAutomations.playbookId} = ${loser.id}
-            and ${playbookAutomations.role} is distinct from ${STARTER_ROLE})`,
+            and ${playbookAutomations.role} is distinct from ${STARTER_AUTOMATION_ROLE})`,
         drizzleSql`exists (
           select 1 from jsonb_array_elements(coalesce(${automations.flowDefinition} -> 'nodes', '[]'::jsonb)) n
           where n ->> 'type' = 'playbook_run'

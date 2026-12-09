@@ -26,6 +26,7 @@ import { CELL_BRIDGE_PROJECT_MAX_SPACES } from "@synap-core/types/cell-bridge";
 import {
   FRAME_BATCH_CONCURRENCY,
   runAcrossProjectSpaces,
+  runEngineAcrossProjectSpaces,
   runFrameBatch,
 } from "./frame-read-ops.js";
 
@@ -199,5 +200,62 @@ describe("runFrameBatch", () => {
     expect(most).toBe(FRAME_BATCH_CONCURRENCY);
     expect(answer.items.map((i) => i.key)).toEqual(keys);
     expect((await runFrameBatch([], async () => 1)).items).toEqual([]);
+  });
+});
+
+/**
+ * A project's Engine map (decision 573c6a88): `engine.map` on a project is
+ * ONE map of its spaces. Rows rule out: one space's map shown as the
+ * project's, a failed space hidden in a partial map, and spaces past the
+ * cap dropped without the map saying it was cut. (Data's map of a project
+ * is one read of what is filed in it: driven through the door in
+ * `routers/hub-protocol/rest/frame-read.project.pglite.test.ts`.)
+ */
+describe("runEngineAcrossProjectSpaces", () => {
+  const part = (id: string, ws: string) => ({
+    nodes: [
+      {
+        id,
+        type: "automation" as const,
+        name: id,
+        status: null,
+        subtype: null,
+        workspaceId: ws,
+      },
+    ],
+    edges: [],
+    cut: false,
+  });
+
+  it("merges every space's map into one of the same shape", async () => {
+    const merged = await runEngineAcrossProjectSpaces(
+      ["w1", "w2"],
+      async (ws) => part(`${ws}-a`, ws)
+    );
+    expect(merged.nodes.map((n) => n.id)).toEqual(["w1-a", "w2-a"]);
+    expect(merged.cut).toBe(false);
+  });
+
+  it("fails the read when a space fails: never a partial project drawn whole", async () => {
+    await expect(
+      runEngineAcrossProjectSpaces(["w1", "w2"], async (ws) => {
+        if (ws === "w2") throw new Error("the read timed out");
+        return part("a", ws);
+      })
+    ).rejects.toThrow("the read timed out");
+  });
+
+  it("past the cap, the spaces left out make the map cut", async () => {
+    const spaces = Array.from(
+      { length: CELL_BRIDGE_PROJECT_MAX_SPACES + 1 },
+      (_, i) => `w${i}`
+    );
+    const asked: string[] = [];
+    const merged = await runEngineAcrossProjectSpaces(spaces, async (ws) => {
+      asked.push(ws);
+      return part(`${ws}-a`, ws);
+    });
+    expect(asked).toHaveLength(CELL_BRIDGE_PROJECT_MAX_SPACES);
+    expect(merged.cut).toBe(true);
   });
 });

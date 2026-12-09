@@ -99,6 +99,15 @@ export async function assertBindingProjectVisible(
   userId: string,
   projectId: string
 ): Promise<{ workspaceId: string | null }> {
+  const project = await visibleProjectOrThrow(userId, projectId);
+  return { workspaceId: project.workspaceId };
+}
+
+/** The project `userId` can see, or NOT_FOUND. */
+async function visibleProjectOrThrow(
+  userId: string,
+  projectId: string
+): Promise<ReadableProject> {
   const project = await loadReadableProject(
     AccessContext.operator({ userId }),
     projectId
@@ -109,7 +118,7 @@ export async function assertBindingProjectVisible(
       message: `No project '${projectId}' that you can see.`,
     });
   }
-  return { workspaceId: project.workspaceId };
+  return project;
 }
 
 /**
@@ -127,16 +136,7 @@ export async function assertMayBindProjectRenderer(
       message: "projectId is required for a project-scoped renderer",
     });
   }
-  const project = await loadReadableProject(
-    AccessContext.operator({ userId }),
-    projectId
-  );
-  if (!project) {
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: `No project '${projectId}' that you can see.`,
-    });
-  }
+  const project = await visibleProjectOrThrow(userId, projectId);
   try {
     await assertWorkspaceWrite(await getDb(), userId, {
       workspaceId: project.workspaceId,

@@ -382,6 +382,17 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await q(`insert into users (id, email) values ($1, 'o@x.test')`, [OWNER]);
+  // The approver owns the pod: a template install is a pod admin's to
+  // approve (finding e5d12f7d).
+  const podAdminSpace = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug) values ($1, 'Pod admin', $2, 'pod-admin')`,
+    [podAdminSpace, OWNER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), podAdminSpace, OWNER]
+  );
   await q(
     `insert into users (id, email, user_type) values ($1, 'a@x.test', 'agent')`,
     [AGENT]

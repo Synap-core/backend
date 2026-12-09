@@ -63,6 +63,20 @@ import { useLookStates, useLookWrite } from "./use-look-write";
 
 export type LookView = "preview" | "real";
 
+/**
+ * The look page's summary: what draws this kind now ("Card: Company card ·
+ * Detail: Synap default"), never the Looks list's hint again. None while the
+ * look is unread or could not be read (the canvas says which).
+ */
+export function lookSummary(
+  look: KindLookRow["look"],
+  t: ReturnType<typeof kindLooksT>
+): string | undefined {
+  return look && look !== "failed"
+    ? t("row.parts", { card: look.card.name, detail: look.detail.name })
+    : undefined;
+}
+
 export function LookConsole({
   row,
   back,
@@ -183,7 +197,7 @@ export function LookConsole({
         color={mark.color}
         title={row.name}
         badge={lookBadge(row, state, t)}
-        summary={t("section.hint")}
+        summary={lookSummary(look, t)}
         primary={primary}
         menu={menu}
         sheet={
@@ -464,6 +478,8 @@ export function LookCanvas({
               }}
               workspaceId={latest.workspaceId ?? null}
               title={latest.title?.trim() || t("real.untitled")}
+              // An editor checks the look here: a page too large to run says so.
+              sayTooLarge
               fallback={
                 <div className="h-28">
                   <IdentityMark

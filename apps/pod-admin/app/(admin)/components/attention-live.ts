@@ -26,7 +26,9 @@
  *
  * A socket that cannot connect is not an error on any page: the reads keep
  * their own state and the poll carries them. A refused handshake (no ticket,
- * the pod said no) is tried again later, 15 s doubling to 5 min.
+ * the pod said no) is tried again later: a full-jitter pause under a ceiling
+ * of 15 s doubling to 60 s, back to the first ceiling once a connection held
+ * a minute (`attentionRetryDelay`).
  *
  * The pod closes the socket itself at its max age (10 min,
  * `PRESENCE_TICKET_SOCKET_MAX_AGE_MS` in `packages/realtime`), or when its
@@ -54,9 +56,35 @@ export const ATTENTION_EVENTS = [
 /** A socket closed by the pod after this long reconnects at once; sooner, on the back-off. */
 export const ATTENTION_STABLE_MS = 60_000;
 
-/** The pause before asking again after a refused handshake: 15 s doubling, at most 5 min. */
-export function attentionRetryDelay(attempt: number): number {
-  return Math.min(NEEDS_YOU_POLL_MS, 15_000 * 2 ** Math.max(0, attempt));
+/** The first retry's ceiling after a refused handshake; it doubles per attempt. */
+export const ATTENTION_RETRY_BASE_MS = 15_000;
+/** The highest a retry's ceiling goes (review of backend#1682: about a minute). */
+export const ATTENTION_RETRY_CAP_MS = 60_000;
+/** The shortest pause, so a jitter draw near zero is never a tight loop. */
+export const ATTENTION_RETRY_MIN_MS = 1_000;
+
+/** The ceiling of attempt `attempt`'s pause: 15 s doubling, at most 60 s. */
+export function attentionRetryCeiling(attempt: number): number {
+  return Math.min(
+    ATTENTION_RETRY_CAP_MS,
+    ATTENTION_RETRY_BASE_MS * 2 ** Math.max(0, attempt)
+  );
+}
+
+/**
+ * The pause before asking again: FULL jitter, a uniform draw under the
+ * attempt's ceiling (never under 1 s), so the tabs of a pod that refused them
+ * all at once (a restart, a struggling backend) come back spread over the
+ * window, never in lockstep. `random` is `Math.random` outside tests.
+ */
+export function attentionRetryDelay(
+  attempt: number,
+  random: () => number = Math.random
+): number {
+  return Math.max(
+    ATTENTION_RETRY_MIN_MS,
+    Math.floor(random() * attentionRetryCeiling(attempt))
+  );
 }
 
 /**
@@ -166,9 +194,12 @@ export function startAttentionLive(options: {
   windowMs?: number;
   setTimer?: SetTimer;
   clearTimer?: ClearTimer;
+  /** The jitter draw (tests); `Math.random` otherwise. */
+  random?: () => number;
 }): () => void {
   const setTimer = options.setTimer ?? defaultSetTimer;
   const clearTimer = options.clearTimer ?? defaultClearTimer;
+  const random = options.random ?? Math.random;
   const refresher = throttledRefresh(
     () => invalidateAttention(options.caches),
     {
@@ -231,13 +262,13 @@ export function startAttentionLive(options: {
         reconnectLater(s, 0);
         return;
       }
-      reconnectLater(s, attentionRetryDelay(attempt));
+      reconnectLater(s, attentionRetryDelay(attempt, random));
       attempt += 1;
     });
     s.on("connect_error", () => {
       // Still active: a transport failure socket.io retries by itself.
       if (gone || s.active || retry !== null) return;
-      reconnectLater(s, attentionRetryDelay(attempt));
+      reconnectLater(s, attentionRetryDelay(attempt, random));
       attempt += 1;
     });
   };

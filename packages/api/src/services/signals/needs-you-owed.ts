@@ -18,8 +18,11 @@
  * without importing a router.
  */
 import {
+  countNeedsYouOwed,
   listOwedSlots,
   type ListOwedSlotsParams,
+  type NeedsYouOwedCounts,
+  type OwedSlot,
 } from "../focus-sessions/owed-outputs.js";
 import { resolveScope } from "../../utils/scope-filter.js";
 import { isNeedsYou } from "@synap-core/types/needs-you/rule";
@@ -33,6 +36,36 @@ export function listNeedsYouOwed(
   >
 ) {
   return listOwedSlots({ ...scope, needsYouLens: true });
+}
+
+/**
+ * THE needs-you owed read for a surface that shows a NUMBER beside a page:
+ * the count in SQL over every owed ask (`countNeedsYouOwed`), then the page
+ * with the headline's asks first (`leadSlotKeys`), at ONE clock and ONE
+ * open-PR read (decision a93a7086). The signals union (`signals.count`,
+ * `needsYou`, the MCP and Hub needs-you doors) and orient's `owedByPerson`
+ * read it, so their numbers are one number. `slots` is still a page
+ * (`limit`); `counts` is never capped. A failed read THROWS.
+ */
+export async function readNeedsYouOwed(
+  scope: Omit<
+    ListOwedSlotsParams,
+    "excludeDrafts" | "onlyDrafts" | "needsYouLens" | "leadSlotKeys"
+  >
+): Promise<{ slots: OwedSlot[]; counts: NeedsYouOwedCounts }> {
+  const now = scope.now ?? new Date();
+  const counts = await countNeedsYouOwed({ ...scope, now });
+  const slots = await listOwedSlots({
+    ...scope,
+    now,
+    needsYouLens: true,
+    leadSlotKeys: counts.headline,
+    // The count read the PR fact over every owing session: the page's
+    // sessions are among them, so it is never read twice.
+    openPrRead: async (ids) =>
+      new Set(ids.filter((id) => counts.openPrSessionIds.has(id))),
+  });
+  return { slots, counts };
 }
 
 /**

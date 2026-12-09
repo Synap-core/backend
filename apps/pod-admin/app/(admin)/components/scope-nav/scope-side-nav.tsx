@@ -10,15 +10,19 @@
  *   ‹ Your pod         back to the console (its nav comes back)
  *   <name>
  *   Home
- *   Leads              a kind, its plural noun
- *     Find leads       a process that works it
- *   Processes ›  Views ›  Goals ›  Spaces ›  Chats ›   (doors, empty ones omitted)
+ *   Goals ›  Spaces ›  (a project; empty ones omitted)
+ *   Display  Data  Engine   the pod's sections, filtered to the scope
+ *   Chats ›  ×         (a space; the person may hide them, "Show chats"
+ *                       at the foot brings them back)
  *   Settings           (a space)
+ *
+ * (decision 573c6a88, 9 Dec 2026: the kinds live on Data's map, the
+ * processes under Engine, the views under Display.)
  *
  * Widths: ≥ md a 224px column; < md the same rows in a left drawer (a
  * sheet) opened from the top bar's menu button, with 44px rows. States:
- * loading (row skeletons), not found (no Retry), failed (Retry), an empty
- * space INVITES to add a kind, a part that failed says so with Retry.
+ * loading (row skeletons), not found (no Retry), failed (Retry), a part
+ * that failed says so with Retry.
  */
 import {
   Button,
@@ -29,67 +33,109 @@ import {
 } from "@heroui/react";
 import type {
   SpaceNav,
+  SpaceNavGroup,
   SpaceNavGroupKey,
   SpaceNavRow,
   SpaceNavScope,
+  SpaceNavSection,
   SpaceNavTarget,
 } from "@synap-core/types/space-nav";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import {
-  Boxes,
   Building2,
   ChevronLeft,
-  FileText,
+  Cog,
+  Database,
   House,
   LayoutDashboard,
   MessagesSquare,
   PanelRight,
   PanelRightDashed,
-  Plus,
   Settings,
   Target,
-  Workflow,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useState, type ReactNode } from "react";
-import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { useEffect, useState, type ReactNode } from "react";
+import { useT } from "../../../../lib/i18n/locale-provider";
 import { useBeside } from "../../../_lib/beside/beside-host";
 import { CATALOGS as BESIDE_CATALOGS } from "../../../_lib/beside/copy";
 import { SCOPE_NAV_CATALOGS } from "./copy";
+import {
+  readGroupHidden,
+  writeGroupHidden,
+  type GroupStorage,
+} from "./hidden-groups";
 import { activeRowKey, scopeHref } from "./scope";
 import { useScopeNav, type ScopeNavState } from "./use-scope-nav";
 
-const ICONS: Record<SpaceNavTarget["kind"], LucideIcon> = {
-  home: House,
-  settings: Settings,
-  "add-kind": Plus,
-  kind: Boxes,
-  "all-kinds": Boxes,
-  process: Workflow,
-  "all-processes": Workflow,
-  view: LayoutDashboard,
-  document: FileText,
-  goal: Target,
-  chat: MessagesSquare,
-  space: Building2,
+/** The sections' icons are the pod sidebar's own (`console-nav` NAV_GROUPS). */
+const SECTION_ICONS: Record<SpaceNavSection, LucideIcon> = {
+  display: LayoutDashboard,
+  data: Database,
+  engine: Cog,
 };
 
+function iconOf(target: SpaceNavTarget): LucideIcon {
+  switch (target.kind) {
+    case "home":
+      return House;
+    case "settings":
+      return Settings;
+    case "section":
+      return SECTION_ICONS[target.section];
+    case "goal":
+      return Target;
+    case "chat":
+      return MessagesSquare;
+    case "space":
+      return Building2;
+  }
+}
+
 const GROUP_WORD: Record<
-  Exclude<SpaceNavGroupKey, "kinds">,
-  | "scope.group.processes"
-  | "scope.group.views"
-  | "scope.group.goals"
-  | "scope.group.spaces"
-  | "scope.group.chats"
+  SpaceNavGroupKey,
+  "scope.group.goals" | "scope.group.spaces" | "scope.group.chats"
 > = {
-  processes: "scope.group.processes",
-  views: "scope.group.views",
   goals: "scope.group.goals",
   spaces: "scope.group.spaces",
   chats: "scope.group.chats",
 };
+
+function browserStorage(): GroupStorage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The groups the person hid (a space's chats), read after mount so the
+ * server render and the first client render agree.
+ */
+function useHiddenGroups(): {
+  hidden: ReadonlySet<SpaceNavGroupKey>;
+  setHidden: (group: SpaceNavGroupKey, hide: boolean) => void;
+} {
+  const [hidden, setSet] = useState<ReadonlySet<SpaceNavGroupKey>>(new Set());
+  useEffect(() => {
+    if (readGroupHidden(browserStorage(), "chats")) setSet(new Set(["chats"]));
+  }, []);
+  return {
+    hidden,
+    setHidden: (group, hide) => {
+      writeGroupHidden(browserStorage(), group, hide);
+      setSet((prev) => {
+        const next = new Set(prev);
+        if (hide) next.add(group);
+        else next.delete(group);
+        return next;
+      });
+    },
+  };
+}
 
 type Size = "column" | "sheet";
 
@@ -290,7 +336,7 @@ function ReadyNav({
   onNavigate?: () => void;
 }) {
   const t = useT(SCOPE_NAV_CATALOGS);
-  const locale = useConsoleLocale();
+  const { hidden, setHidden } = useHiddenGroups();
   const word = (row: SpaceNavRow): string => {
     if (row.label) return row.label;
     switch (row.target.kind) {
@@ -298,31 +344,53 @@ function ReadyNav({
         return t("scope.row.home");
       case "settings":
         return t("scope.row.settings");
-      case "add-kind":
-        return t("scope.row.addKind");
-      case "document":
-        return resolveObjectNoun("document", locale);
+      case "section":
+        return t(`scope.row.${row.target.section}`);
       default:
         return "";
     }
   };
-  const row = (r: SpaceNavRow, child = false) => (
+  const row = (r: SpaceNavRow) => (
     <NavRow
       key={r.key}
       href={scopeHref(nav.scope, r.target)}
       label={word(r)}
-      Icon={child ? null : ICONS[r.target.kind]}
+      Icon={iconOf(r.target)}
       active={active === r.key}
       size={size}
-      child={child}
       onNavigate={onNavigate}
     />
   );
+  const group = (g: SpaceNavGroup) =>
+    hidden.has(g.key) ? null : (
+      <NavGroup
+        key={g.key}
+        title={t(GROUP_WORD[g.key])}
+        rows={g.rows}
+        cap={g.cap}
+        activeKey={active}
+        renderRow={(r) => <li key={r.key}>{row(r)}</li>}
+        size={size}
+        onHide={
+          g.hideable
+            ? {
+                label: t("scope.hide", { group: t(GROUP_WORD[g.key]) }),
+                hide: () => setHidden(g.key, true),
+              }
+            : undefined
+        }
+      />
+    );
+  const hiddenGroups = nav.after.filter((g) => hidden.has(g.key));
 
   return (
     <>
+      {/* `shrink-0`: a truncating line in the scrolling column would shrink
+          under the rows below once the nav is taller than the window, and
+          the Home row would cover the space's name. */}
       <p
-        className="truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
+        className="shrink-0 truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
+        data-scope-title=""
         style={{ fontFamily: "var(--synap-font-heading)" }}
         title={name}
       >
@@ -332,41 +400,16 @@ function ReadyNav({
         <li>{row(nav.home)}</li>
       </ul>
 
-      {nav.groups.map((group) => (
-        <NavGroup
-          key={group.key}
-          title={group.key === "kinds" ? null : t(GROUP_WORD[group.key])}
-          rows={group.rows}
-          cap={group.cap}
-          allHref={group.all ? scopeHref(nav.scope, group.all) : null}
-          activeKey={active}
-          renderRow={(r) => (
-            <li key={r.key}>
-              {row(r)}
-              {r.children && r.children.length > 0 && (
-                <ul className="mb-1 ml-[18px] mt-px flex flex-col gap-px border-l border-foreground/[0.08] pl-2">
-                  {r.children.map((c) => (
-                    <li key={c.key}>{row(c, true)}</li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          )}
-          size={size}
-          onNavigate={onNavigate}
-        />
-      ))}
+      {nav.before.map(group)}
 
-      {nav.invite && (
-        <div className="mt-3 flex flex-col gap-1">
-          <p className="px-2.5 text-[12px] text-foreground/65">
-            {t("scope.addKind.hint")}
-          </p>
-          <ul className="flex flex-col gap-px">
-            <li>{row(nav.invite)}</li>
-          </ul>
-        </div>
-      )}
+      <div className="h-2" aria-hidden />
+      <ul className="flex flex-col gap-px">
+        {nav.sections.map((r) => (
+          <li key={r.key}>{row(r)}</li>
+        ))}
+      </ul>
+
+      {nav.after.map(group)}
 
       {nav.unavailable.length > 0 && (
         <div className="mt-3 flex flex-col items-start gap-2 px-2.5">
@@ -378,6 +421,22 @@ function ReadyNav({
       )}
 
       <div className="mt-auto flex flex-col gap-px pt-3">
+        {/* The way back to a group the person hid: one quiet row each. */}
+        {hiddenGroups.map((g) => (
+          <button
+            key={g.key}
+            type="button"
+            onClick={() => setHidden(g.key, false)}
+            className={[
+              "flex w-full items-center rounded-lg text-left text-foreground/65",
+              CHILD_ROW[size],
+              FOCUS,
+              "hover:bg-content2/50 hover:text-foreground",
+            ].join(" ")}
+          >
+            {t("scope.show", { group: t(GROUP_WORD[g.key]) })}
+          </button>
+        ))}
         {nav.settings && (
           <ul className="flex flex-col gap-px">
             <li>{row(nav.settings)}</li>
@@ -393,57 +452,54 @@ function NavGroup({
   title,
   rows,
   cap,
-  allHref,
   activeKey,
   renderRow,
   size,
-  onNavigate,
+  onHide,
 }: {
-  title: string | null;
+  title: string;
   rows: SpaceNavRow[];
   cap: number;
-  allHref: string | null;
   activeKey: string | null;
   renderRow: (r: SpaceNavRow) => ReactNode;
   size: Size;
-  onNavigate?: () => void;
+  /** The group can be hidden: its heading carries the close. */
+  onHide?: { label: string; hide: () => void };
 }) {
   const t = useT(SCOPE_NAV_CATALOGS);
-  // The row you are on is never hidden behind "Show all".
-  const activeHidden = rows
-    .slice(cap)
-    .some(
-      (r) => r.key === activeKey || r.children?.some((c) => c.key === activeKey)
-    );
+  // The row you are on is never hidden behind "Show more".
+  const activeHidden = rows.slice(cap).some((r) => r.key === activeKey);
   const [open, setOpen] = useState(activeHidden);
   const shown = open ? rows : rows.slice(0, cap);
   const hidden = rows.length - cap;
   return (
     <div>
-      {title ? (
+      <div className="flex items-center justify-between pr-1">
         <p className={HEADING}>{title}</p>
-      ) : (
-        <div className="h-2" aria-hidden />
-      )}
-      <ul className="flex flex-col gap-px">
-        {shown.map(renderRow)}
-        {hidden > 0 && allHref && !open && (
-          <li>
-            <Link
-              href={allHref}
-              onClick={onNavigate}
+        {onHide && (
+          <Tooltip
+            content={onHide.label}
+            placement="right"
+            delay={300}
+            closeDelay={0}
+          >
+            <button
+              type="button"
+              onClick={onHide.hide}
+              aria-label={onHide.label}
               className={[
-                "flex items-center rounded-lg text-foreground/65",
-                CHILD_ROW[size],
+                "mt-2 flex h-6 w-6 items-center justify-center rounded-md text-foreground/50 hover:bg-content2/50 hover:text-foreground",
                 FOCUS,
-                "hover:bg-content2/50 hover:text-foreground",
               ].join(" ")}
             >
-              {t("scope.showAll")}
-            </Link>
-          </li>
+              <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            </button>
+          </Tooltip>
         )}
-        {hidden > 0 && !allHref && (
+      </div>
+      <ul className="flex flex-col gap-px">
+        {shown.map(renderRow)}
+        {hidden > 0 && (
           <li>
             <button
               type="button"
@@ -471,15 +527,13 @@ function NavRow({
   Icon,
   active,
   size,
-  child,
   onNavigate,
 }: {
   href: string;
   label: string;
-  Icon: LucideIcon | null;
+  Icon: LucideIcon;
   active: boolean;
   size: Size;
-  child: boolean;
   onNavigate?: () => void;
 }) {
   return (
@@ -490,14 +544,12 @@ function NavRow({
       title={label}
       className={[
         "flex items-center rounded-lg tracking-tight transition-colors",
-        child ? CHILD_ROW[size] : ROW[size],
+        ROW[size],
         FOCUS,
         ROW_STATE(active),
       ].join(" ")}
     >
-      {Icon && (
-        <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-      )}
+      <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
       <span className="truncate">{label}</span>
     </Link>
   );

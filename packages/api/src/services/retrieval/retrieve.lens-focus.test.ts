@@ -53,6 +53,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("../../utils/project-scope.js", () => ({
+  // The space lens (`space-lens.ts`) builds on it; its SQL is pinned in
+  // retrieve.space-lens.pglite.test.ts.
+  accessScopeWhere: vi.fn(),
   projectLensWhere: vi.fn(),
   BELONGS_TO_PROJECT: "belongs_to_project",
 }));

@@ -40,6 +40,7 @@ import {
   runWithActingAgent,
   runWithCallingKey,
   runWithClientKey,
+  runWithRunReport,
   runWithDelegatedTurnAgent,
   runWithGrant,
   runWithTurnChannel,
@@ -779,11 +780,23 @@ export const hubAuthMiddleware = async (
               runWithReportedModel(
                 c.req.header(MODEL_HEADER),
                 c.req.header(MODEL_PROVIDER_HEADER),
-                () => {
-                  // 0384: what the runner says it is doing, recorded off the request path.
-                  void reportRunnerState();
-                  return runWithGrant(keyIdentity.grant, () => next());
-                }
+                () =>
+                  // 0497: what a worker's run says about itself (its session,
+                  // its live runs, its end), parsed once.
+                  runWithRunReport(
+                    (name) => c.req.header(name),
+                    () => {
+                      // 0384: what the runner says it is doing, recorded off the request path.
+                      void reportRunnerState({
+                        // The door's data floor: the person the key acts for.
+                        personId:
+                          (c.get("userId") as string | undefined) ?? null,
+                        agentUserId:
+                          (c.get("agentUserId") as string | undefined) ?? null,
+                      });
+                      return runWithGrant(keyIdentity.grant, () => next());
+                    }
+                  )
               ),
             c.req.header(CONVERSATION_CWD_HEADER),
             c.req.header(PROCESS_HEADER),

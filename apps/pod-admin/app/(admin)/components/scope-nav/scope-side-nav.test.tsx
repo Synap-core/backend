@@ -6,12 +6,12 @@
  *
  * Not covered: the reads themselves (`use-scope-nav.ts`, mocked here; the
  * seam from their answers is `scope-shape.test.ts`), the phone drawer's
- * opening (HeroUI's Drawer draws nothing on the server), and the click.
+ * opening (HeroUI's Drawer draws nothing on the server), and the clicks
+ * (hiding the chats: `hidden-groups.test.ts` holds the choice).
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { spaceNav } from "@synap-core/types/space-nav";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 
 const at = vi.hoisted(() => ({ path: "/home", search: "" }));
 vi.mock("next/navigation", () => ({
@@ -50,7 +50,7 @@ const draw = (s: ScopeNavState) =>
 
 describe("the shell's side nav", () => {
   it("is the space's own on its page, and the pod's again once you leave", () => {
-    state.current = ready({ scope, intent: { produces: ["lead"] } });
+    state.current = ready({ scope, chats: [] });
     at.path = `/workspaces/${WS}`;
     at.search = "";
     const inside = renderToStaticMarkup(<ShellSideNav />);
@@ -78,26 +78,19 @@ describe("the shell's side nav", () => {
 });
 
 describe("the scope's sidebar, by state", () => {
-  it("ready: back to the pod, the name, Home, the kinds with their processes, the doors, Settings", () => {
+  it("ready, a space: back to the pod, the name, Home, Display, Data, Engine, its chats, Settings", () => {
     at.path = `/workspaces/${WS}`;
     at.search = "";
     const html = draw(
-      ready({
-        scope,
-        intent: { produces: ["lead"] },
-        processes: [{ id: "p1", name: "Find leads", subjectKind: "lead" }],
-        views: [{ id: "v1", name: "Pipeline" }],
-        chats: [{ id: "c1", title: "Sales team" }],
-      })
+      ready({ scope, chats: [{ id: "c1", title: "Sales team" }] })
     );
     const order = [
       en["scope.back"],
       "Sales",
       en["scope.row.home"],
-      resolveObjectNounPlural("lead", "en"),
-      "Find leads",
-      en["scope.group.views"],
-      "Pipeline",
+      en["scope.row.display"],
+      en["scope.row.data"],
+      en["scope.row.engine"],
       en["scope.group.chats"],
       "Sales team",
       en["scope.row.settings"],
@@ -108,33 +101,36 @@ describe("the scope's sidebar, by state", () => {
     ).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).toContain('href="/home"');
-    expect(html).toContain('href="/open/view/v1"');
-    expect(html).toContain(`href="/processes/p1?scope=workspace%3A${WS}"`);
+    expect(html).toContain(`href="/data?scope=workspace%3A${WS}"`);
+    expect(html).toContain(`href="/engine?scope=workspace%3A${WS}"`);
+    expect(html).toContain('href="/open/channel/c1"');
+    // The chats can be closed from their heading.
+    expect(html).toContain(
+      `aria-label="${en["scope.hide"].replace("{group}", en["scope.group.chats"])}"`
+    );
     // Where you are: Home, marked once.
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html).not.toContain(en["scope.partial"]);
   });
 
-  it("an empty space invites to add a kind", () => {
-    const html = draw(
-      ready({
-        scope,
-        intent: { produces: [] },
-        heldKinds: [],
-        sidebarItems: [],
-      })
+  it("marks the section a console page inside the space belongs to", () => {
+    at.path = "/processes";
+    at.search = `space=${WS}&scope=workspace:${WS}`;
+    const html = draw(ready({ scope, chats: [] }));
+    expect(html).toMatch(
+      new RegExp(
+        `aria-current="page"[^>]*href="/engine\\?scope=workspace%3A${WS}"|href="/engine\\?scope=workspace%3A${WS}"[^>]*aria-current="page"`
+      )
     );
-    expect(html).toContain(en["scope.addKind.hint"]);
-    expect(html).toContain(`>${en["scope.row.addKind"]}<`);
+    at.path = `/workspaces/${WS}`;
+    at.search = "";
   });
 
   it("a part that failed says so, with Retry, and the rest still draws", () => {
-    const html = draw(
-      ready({ scope, intent: { produces: ["lead"] }, views: null })
-    );
+    const html = draw(ready({ scope, chats: null }));
     expect(html).toContain(en["scope.partial"]);
     expect(html).toContain(`>${en["scope.retry"]}<`);
-    expect(html).toContain(`>${resolveObjectNounPlural("lead", "en")}<`);
+    expect(html).toContain(`>${en["scope.row.data"]}<`);
   });
 
   it("loading, failed and not found keep the way back, and only failed offers Retry", () => {
@@ -160,20 +156,18 @@ describe("the scope's sidebar, by state", () => {
     expect(draw({ status: "notFound" })).not.toContain(en["scope.retry"]);
   });
 
-  it("caps a long group, with Show all where a page lists them", () => {
+  it("caps a long group, with Show more in place", () => {
     const html = draw(
       ready({
         scope,
-        heldKinds: Array.from({ length: 11 }, (_, i) => ({
-          profileSlug: `k${i}`,
-          count: 20 - i,
+        chats: Array.from({ length: 11 }, (_, i) => ({
+          id: `c${i}`,
+          title: `Room ${i}`,
         })),
       })
     );
-    expect(html).toContain(`>${en["scope.showAll"]}<`);
-    expect(html).toContain(
-      `href="/entities?space=${WS}&amp;scope=workspace%3A${WS}"`
-    );
-    expect(html).not.toContain(`>${resolveObjectNounPlural("k10", "en")}<`);
+    expect(html).toContain(">Room 7<");
+    expect(html).not.toContain(">Room 8<");
+    expect(html).toContain(">Show 3 more<");
   });
 });

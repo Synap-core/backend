@@ -13,6 +13,8 @@ import {
 export const en = {
   "switch.aria": "Drawn by {name}. Choose how this is drawn",
   "switch.menu": "Draw this with",
+  "menu.aria": "More: drawn by {name}",
+  "menu.aria.notDefault": "More: drawn by {name}, not your default",
   "switch.default": "Default",
   "switch.basic": "Basic",
   // What Basic is, for each subject: the page's own plain look.
@@ -36,6 +38,9 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "switch.aria": "Affiché avec {name}. Choisir comment l’afficher",
   "switch.menu": "Afficher avec",
+  "menu.aria": "Plus : affiché avec {name}",
+  "menu.aria.notDefault":
+    "Plus : affiché avec {name}, pas votre affichage par défaut",
   "switch.default": "Par défaut",
   "switch.basic": "Basique",
   "switch.basic.desc":

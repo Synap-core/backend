@@ -358,6 +358,49 @@ describe("machines.setWakesAgents", () => {
   });
 });
 
+describe("machines.setTakes", () => {
+  const meta = async () =>
+    (
+      await q<{ agent_metadata: Record<string, unknown> | null }>(
+        `select agent_metadata from users where id = $1`,
+        [computerId]
+      )
+    )[0]?.agent_metadata ?? {};
+
+  it("records what the computer takes and shows it; null takes every protocol again", async () => {
+    expect((await caller(HUMAN).list())[0]).toMatchObject({ takes: null });
+    await expect(
+      caller(HUMAN).setTakes({ machineId: computerId, takes: ["work-folder"] })
+    ).resolves.toMatchObject({ status: "updated", takes: ["work-folder"] });
+    expect((await meta()).takes).toEqual(["work-folder"]);
+    expect((await caller(HUMAN).list())[0]).toMatchObject({
+      takes: ["work-folder"],
+    });
+    await caller(HUMAN).setTakes({ machineId: computerId, takes: null });
+    expect("takes" in (await meta())).toBe(false);
+    expect((await caller(HUMAN).list())[0]).toMatchObject({ takes: null });
+  });
+
+  it("refuses an empty list and an unknown protocol; a stranger and a key are refused", async () => {
+    await expect(
+      caller(HUMAN).setTakes({ machineId: computerId, takes: [] })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      caller(HUMAN).setTakes({
+        machineId: computerId,
+        takes: ["playbook" as "code"],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      caller(STRANGER).setTakes({ machineId: computerId, takes: ["code"] })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      caller(HUMAN, false).setTakes({ machineId: computerId, takes: ["code"] })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect("takes" in (await meta())).toBe(false);
+  });
+});
+
 describe("machines.setHostsServices", () => {
   const liveScopes = async () =>
     (

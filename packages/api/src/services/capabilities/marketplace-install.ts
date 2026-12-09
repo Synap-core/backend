@@ -173,7 +173,10 @@ import {
   capabilityElementOf,
   skillElementOf,
 } from "./package-element.js";
-import { installAgentTemplate } from "../agent-templates/install.js";
+import {
+  installAgentTemplate,
+  isOfficialAgentTemplate,
+} from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 
@@ -1012,6 +1015,12 @@ async function assertNoTakeover(
         if (!ownRefs.has(ref)) toolRefs.push(ref);
       } else if (name) {
         toolNames.push(name);
+      }
+      // Several ways to connect: the install adopts a row already holding a
+      // method's credential, so each method's ref is a claim like a tool's.
+      for (const m of bagsOf(t.methods)) {
+        const methodRef = textOf(m.credentialRef);
+        if (methodRef && !ownRefs.has(methodRef)) toolRefs.push(methodRef);
       }
     }
     if (toolRefs.length > 0) {
@@ -2204,6 +2213,9 @@ export async function applyMarketInstall(
           entry?.name ||
           input.slug,
         definition: resolved,
+        // Only Synap's own (official source AND vendor) keeps the catalog's
+        // `tried`; any other installs not tried (`install.ts`).
+        official: source.official && isOfficialAgentTemplate(entry),
       });
       if (res.status === "refused") {
         throw new TRPCError({
