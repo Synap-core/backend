@@ -133,6 +133,10 @@ import type { RunToolProfile } from "@synap/intelligence-client";
 import { aiWaitOf } from "../../utils/ai-failure.js";
 import { JUDGE_RETRY_AFTER_MS } from "../playbooks/stage-gate.js";
 import { applyRunCapture } from "./apply-run-capture.js";
+import {
+  refusedRunWords,
+  runRefusedPermissions,
+} from "./run-access-refusals.js";
 import { judgeTurnEffect, type TurnEffect } from "./turn-effect.js";
 import { addTurnToCost, ledgerCost, type RunCost } from "./run-cost.js";
 import { postChannelMessage } from "../messaging/post-message.js";
@@ -199,7 +203,11 @@ export type RunTurnFailureReason = (typeof RUN_TURN_FAILURE_REASONS)[number];
  * `could_not_continue` (a stopped run it could neither continue nor ask about).
  */
 export type RunFailureReason =
-  RunTurnFailureReason | "could_not_continue" | "no_effect";
+  | RunTurnFailureReason
+  | "could_not_continue"
+  | "no_effect"
+  /** A gate refused what the run needed (`run-access-refusals.ts`). */
+  | "access_refused";
 
 /** Bounds of the first call's inventory (`firstCall.sections|tools|guidance`). */
 export const FIRST_CALL_SECTIONS_MAX = 24;
@@ -913,6 +921,8 @@ export function failureWords(
       return "This run stopped before it was finished, and it could neither go on by itself nor ask you to keep it going.";
     case "no_effect":
       return NO_EFFECT_FACTS;
+    case "access_refused":
+      return refusedRunWords([]);
   }
 }
 
@@ -934,8 +944,13 @@ async function endFailedRun(p: {
   turnRef: string;
   /** The failed turn's report says a model answered ({@link failureWords}). */
   modelAnswered?: boolean;
+  /** `access_refused`: the permissions a gate refused the run. */
+  refused?: readonly string[];
 }): Promise<CompleteRunStatus> {
-  const why = failureWords(p.reason, p.modelAnswered);
+  const why =
+    p.reason === "access_refused" && p.refused?.length
+      ? refusedRunWords(p.refused)
+      : failureWords(p.reason, p.modelAnswered);
   const ended = await applyRunCapture({
     run: p.run,
     status: "failed",
@@ -1887,6 +1902,28 @@ async function settleOnEffect(p: {
   stops: number;
   turnRef: string;
 }): Promise<CompleteRunStatus> {
+  // Nobody watches it, and a gate refused what it needed: it could not do
+  // its work, whatever its turn wrote. It ends `failed` saying what was
+  // refused; the refusal already filed the key's access request, the owner's
+  // one item, whose Allow widens the key and its agent's limit (21c5b6,
+  // 2d35c3). A read that failed keeps the verdict below.
+  if (p.unattended) {
+    const refused = await runRefusedPermissions(p.run).catch((err) => {
+      logger.warn(
+        { err, runId: p.run.id },
+        "run-turn-end: the run's refusals could not be read; its turn's verdict stands"
+      );
+      return [];
+    });
+    if (refused.length > 0)
+      return endFailedRun({
+        run: p.run,
+        session: p.session,
+        reason: "access_refused",
+        turnRef: p.turnRef,
+        refused,
+      });
+  }
   if (p.effect === "no_effect") return settleNoEffect(p);
   const updated = await applyRunCapture({ run: p.run, status: "completed" });
   if (!updated) return "no-running-run";

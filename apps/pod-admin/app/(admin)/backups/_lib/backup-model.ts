@@ -6,7 +6,9 @@
  * with its `sync_state`) and `system.getBackupStatus`.
  */
 
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import type { StatusKind } from "../../components/status-pill";
+import { destinationName, type DestinationLike } from "./destination-name";
 
 /**
  * Consecutive failures after which the sync workers stop retrying a peer
@@ -70,7 +72,7 @@ export function peerVerdict(
     return {
       kind: "down",
       label: "Off",
-      sentence: "Switched off — nothing syncs with this peer.",
+      sentence: "Switched off: nothing syncs with this peer.",
     };
   }
   if (peerHasError(peer)) {
@@ -82,7 +84,7 @@ export function peerVerdict(
       sentence: peerGaveUp(peer)
         ? `Stopped retrying after ${tries}. Retry once the cause is fixed.`
         : n > 0
-          ? `Failing — ${tries} in a row, still retrying.`
+          ? `Failing: ${tries} in a row, still retrying.`
           : "The last attempt failed; it will retry.",
     };
   }
@@ -99,7 +101,7 @@ export function peerVerdict(
   return {
     kind: "healthy",
     label: "Caught up",
-    sentence: `Caught up — last synced ${relative(state.lastSyncAt)}.`,
+    sentence: `Caught up: last synced ${relative(state.lastSyncAt)}.`,
   };
 }
 
@@ -141,6 +143,13 @@ export function syncSummary(peers: readonly SyncPeerLike[]): Verdict {
 
 export type BackupState = "ok" | "stale" | "never" | "error";
 
+/**
+ * The one "fine" word of every level of the page (header, scopes,
+ * destination, restore test): the vocabulary's `ok` (finding ddf30ca7: four
+ * words, Healthy / Copied / Up to date / Restores, said the same thing).
+ */
+const FINE = resolveStatusLabel("ok");
+
 /** `system.getBackupStatus` — "ok" healthy, "stale" stale, "error" down. */
 export function backupVerdict(
   status: BackupState,
@@ -152,7 +161,7 @@ export function backupVerdict(
     case "ok":
       return {
         kind: "healthy",
-        label: "Healthy",
+        label: FINE,
         sentence: `Backed up ${last ?? "recently"}.`,
       };
     case "stale":
@@ -217,6 +226,11 @@ export interface OverviewRow {
   mark: Verdict;
 }
 
+/** A row of what happened: a good copy carries no mark (its title says it). */
+export interface HappenedRow extends Omit<OverviewRow, "mark"> {
+  mark: Verdict | null;
+}
+
 export interface BackupOverview {
   header: Verdict;
   /** Copies stay on this server: the page says how to send one off it. */
@@ -224,7 +238,7 @@ export interface BackupOverview {
   scopes: OverviewRow[];
   destination: OverviewRow | null;
   drill: OverviewRow | null;
-  happened: OverviewRow[];
+  happened: HappenedRow[];
 }
 
 export interface OverviewFormat {
@@ -235,7 +249,7 @@ export interface OverviewFormat {
   now?: number;
 }
 
-const COPIED: Verdict = { kind: "healthy", label: "Copied", sentence: "" };
+const COPIED: Verdict = { kind: "healthy", label: FINE, sentence: "" };
 const LOCAL: Verdict = {
   kind: "stale",
   label: "This server only",
@@ -243,13 +257,25 @@ const LOCAL: Verdict = {
 };
 const NOT_COPIED: Verdict = { kind: "down", label: "Not copied", sentence: "" };
 
-function cadenceWords(minutes: number | null | undefined): string | null {
+/**
+ * How often, as a person says it. The ledger's cadence is a measured gap
+ * (an hourly loop plus the run's own minutes reads 67): an exact hour or day
+ * is said as is, anything else "about", to the nearest hour from 45 minutes
+ * up (live 7 Dec 2026: "Copied every 67 minutes").
+ */
+export function cadenceWords(
+  minutes: number | null | undefined
+): string | null {
   if (!minutes || minutes <= 0) return null;
   if (minutes % 1440 === 0)
     return minutes === 1440 ? "every day" : `every ${minutes / 1440} days`;
   if (minutes % 60 === 0)
     return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
-  return `every ${minutes} minutes`;
+  if (minutes >= 45) {
+    const hours = Math.round(minutes / 60);
+    return hours === 1 ? "about every hour" : `about every ${hours} hours`;
+  }
+  return `about every ${minutes} minutes`;
 }
 
 /**
@@ -263,7 +289,13 @@ function cadenceWords(minutes: number | null | undefined): string | null {
  */
 export function backupOverview(
   data: BackupStatusLike,
-  f: OverviewFormat
+  f: OverviewFormat,
+  /**
+   * The off-host destination (`backups.getPlan` → `base.destinations`):
+   * named by `destinationName`, the one name Settings uses too. `undefined`
+   * when the plan is not read: "Off this machine", never a guessed name.
+   */
+  place?: DestinationLike
 ): BackupOverview {
   const header = backupVerdict(data.status, data.lastBackupAt, f.relative);
   const never = data.status === "never";
@@ -314,7 +346,7 @@ export function backupOverview(
     ? null
     : {
         key: "destination",
-        title: offsite ? "Off this machine, encrypted" : "This server’s disk",
+        title: destinationName(offsite ? place : null),
         line: [
           data.lastBackupAt
             ? `Last copy ${f.relative(data.lastBackupAt)}`
@@ -330,7 +362,7 @@ export function backupOverview(
             : data.status === "stale"
               ? { kind: "stale", label: "Stale", sentence: "" }
               : offsite
-                ? { kind: "healthy", label: "Up to date", sentence: "" }
+                ? { kind: "healthy", label: FINE, sentence: "" }
                 : LOCAL,
       };
 
@@ -361,11 +393,11 @@ export function backupOverview(
             .join(" · "),
           mark:
             data.lastDrill.status === "ok"
-              ? { kind: "healthy", label: "Restores", sentence: "" }
+              ? { kind: "healthy", label: FINE, sentence: "" }
               : { kind: "down", label: "Did not restore", sentence: "" },
         };
 
-  const happened: OverviewRow[] = (data.recent ?? []).map((r, i) => {
+  const happened: HappenedRow[] = (data.recent ?? []).map((r, i) => {
     const when = r.at ? f.relative(r.at) : "";
     const size = r.sizeBytes != null ? f.bytes(r.sizeBytes) : null;
     if (r.kind === "drill") {
@@ -400,7 +432,8 @@ export function backupOverview(
       key: `run-${i}`,
       title: r.offsite ? "Copied off this machine" : "Kept on this server",
       line: [when, size].filter(Boolean).join(" · "),
-      mark: r.offsite ? COPIED : LOCAL,
+      // Its title says it was copied: a "fine" pill on every row is noise.
+      mark: r.offsite ? null : LOCAL,
     };
   });
 
@@ -415,7 +448,12 @@ export interface BackupGridCell {
 }
 
 export interface BackupGrid {
-  /** One column per destination (today one: off this machine, or this server). */
+  /**
+   * What a column is: a destination (two or more), or one copy to the one
+   * destination, newest first (the grid over time).
+   */
+  axis: "destination" | "time";
+  /** One column per destination, or per copy over time. */
   columns: Array<{ key: string; title: string }>;
   /** One row per scope, then the restore test; one cell per column. */
   rows: Array<{ key: string; title: string; cells: BackupGridCell[] }>;
@@ -430,6 +468,7 @@ export function backupGrid(o: BackupOverview): BackupGrid | null {
   if (!o.destination) return null;
   const last = o.destination.line.split(" · ")[0] ?? "";
   return {
+    axis: "destination",
     columns: [{ key: o.destination.key, title: o.destination.title }],
     rows: [
       ...o.scopes.map((s) => ({
@@ -454,5 +493,60 @@ export function backupGrid(o: BackupOverview): BackupGrid | null {
           ]
         : []),
     ],
+  };
+}
+
+/** How many copies the grid over time shows (the ledger's `recent`). */
+export const TIME_GRID_COPIES = 5;
+
+/**
+ * The grid over time (founder, 7 Dec 2026: "destination first, with a
+ * possible openable grid view like B"; coordinator, 9 Dec): with ONE
+ * destination, a destination grid is a single column and says nothing the
+ * list does not. So the grid of one destination is its copies over time: one
+ * column per backup run, newest first, one row per scope, each cell what that
+ * run copied of that part. Read from the same ledger rows as Happened, never
+ * a second source.
+ */
+export function backupTimeGrid(
+  data: BackupStatusLike,
+  o: BackupOverview,
+  f: OverviewFormat
+): BackupGrid | null {
+  if (!o.destination || o.scopes.length === 0) return null;
+  const runs = (data.recent ?? [])
+    .filter((r) => r.kind === "backup")
+    .slice(0, TIME_GRID_COPIES);
+  if (runs.length === 0) return null;
+  const cell = (
+    r: NonNullable<BackupStatusLike["recent"]>[number],
+    scope: string
+  ): BackupGridCell => {
+    if (r.status === "suspect")
+      return {
+        mark: { kind: "down", label: "Kept aside", sentence: "" },
+        line: "",
+      };
+    if (r.status !== "ok")
+      return {
+        mark: { kind: "down", label: "Failed", sentence: "" },
+        line: "",
+      };
+    if (r.offsite) return { mark: COPIED, line: "" };
+    return scope === "database"
+      ? { mark: LOCAL, line: "" }
+      : { mark: NOT_COPIED, line: "No copy" };
+  };
+  return {
+    axis: "time",
+    columns: runs.map((r, i) => ({
+      key: `copy-${i}`,
+      title: r.at ? f.relative(r.at) : `#${i + 1}`,
+    })),
+    rows: o.scopes.map((sc) => ({
+      key: sc.key,
+      title: sc.title,
+      cells: runs.map((r) => cell(r, sc.key)),
+    })),
   };
 }

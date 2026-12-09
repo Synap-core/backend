@@ -36,6 +36,18 @@
  *    caller, a Synap app's device session (ROOM_TICKET_NOT_A_SESSION) are
  *    refused; nothing minted;
  *  - the budget: the 61st ask in a minute is TOO_MANY_REQUESTS.
+ *
+ * `realtime.presenceTicket` (0488, decision 9e1e17fb), with migration 0488's
+ * kind and holder checks applied:
+ *  - a session's presence ticket: `synap_pt_`, its person, 60 s; the row is a
+ *    presence row of THIS Kratos session (id, expiry), no document, cell or
+ *    key, read only; `claimPresenceTicket` (the `/presence` gate's) admits it
+ *    once and answers that session; it never claims as a room ticket;
+ *  - the CALLER: an acting agent (PRESENCE_TICKET_AGENT), a key, a Hub
+ *    caller, a session with no id, a device session
+ *    (PRESENCE_TICKET_NOT_A_SESSION) are refused, nothing minted;
+ *  - its own budget: the 61st ask in a minute is TOO_MANY_REQUESTS, and it
+ *    does not spend the room ticket's.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -73,6 +85,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
   ROOM_TICKET_TTL_MS,
+  claimPresenceTicket,
   claimRoomTicket,
 } from "@synap/database/realtime-room-tickets";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
@@ -83,11 +96,16 @@ const M0470 = readFileSync(
   resolve(HERE, "../../../database/migrations/0470_session_room_tickets.sql"),
   "utf8"
 );
+const M0488 = readFileSync(
+  resolve(HERE, "../../../database/migrations/0488_presence_tickets.sql"),
+  "utf8"
+);
 
 const EDITOR = randomUUID(); // owner of the space
 const READER = randomUUID(); // viewer of the space
 const STRANGER = randomUUID(); // a pod member, not of this space
 const BUSY = randomUUID(); // a pod member who spends the budget
+const BUSY_PRESENCE = randomUUID(); // spends the presence budget
 const WS = randomUUID();
 const WS_OTHER = randomUUID();
 const DOC_A = randomUUID();
@@ -159,6 +177,9 @@ beforeAll(async () => {
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   // The real migration: its holder check refuses a row with no holder or two.
   await h.client!.exec(M0470);
+  // 0488: a presence ticket's row (no document, no cell) and the holder
+  // check that admits it.
+  await h.client!.exec(M0488);
 
   await q(
     `insert into users (id, email, user_type) values ($1,$2,'human'),($3,$4,'human'),($5,$6,'human'),($7,$8,'human')`,
@@ -173,6 +194,10 @@ beforeAll(async () => {
       `${BUSY}@x.test`,
     ]
   );
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    BUSY_PRESENCE,
+    `${BUSY_PRESENCE}@x.test`,
+  ]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Docs',$2,'{}'::jsonb),($3,'Elsewhere',$4,'{}'::jsonb)`,
     [WS, EDITOR, WS_OTHER, STRANGER]
@@ -429,5 +454,106 @@ describe("realtime.roomTicket: a session's ticket to ONE document's room", () =>
       expect(await refusal(caller.roomTicket(ask))).toBe("ROOM_TICKET_AGENT");
     }
     expect(await refusal(caller.roomTicket(ask))).toBe("TOO_MANY_REQUESTS");
+  });
+});
+
+describe("realtime.presenceTicket: a session's ticket to its OWN /presence room", () => {
+  it("is a presence row of this Kratos session: no document, cell or key, read only", async () => {
+    const before = await ticketCount();
+    const kratosSessionId = randomUUID();
+    const expiresAt = new Date(Date.now() + 86_400_000);
+    const out = await session(EDITOR, {
+      session: {
+        id: kratosSessionId,
+        active: true,
+        expires_at: expiresAt.toISOString(),
+        identity: { id: EDITOR, traits: { email: "e@x.test" } },
+      },
+    }).presenceTicket();
+    expect(out.userId).toBe(EDITOR);
+    expect(out.ticket.startsWith("synap_pt_")).toBe(true);
+    const ttl = new Date(out.expiresAt).getTime() - Date.now();
+    expect(ttl).toBeGreaterThan(ROOM_TICKET_TTL_MS - 5_000);
+    expect(ttl).toBeLessThanOrEqual(ROOM_TICKET_TTL_MS);
+    expect(await ticketCount()).toBe(before + 1);
+    const { rows } = await q(
+      `select kind, document_id, access, api_key_id, for_cell, user_id
+         from realtime_room_tickets where kratos_session_id = $1`,
+      [kratosSessionId]
+    );
+    expect(rows).toEqual([
+      {
+        kind: "presence",
+        document_id: null,
+        access: "read",
+        api_key_id: null,
+        for_cell: null,
+        user_id: EDITOR,
+      },
+    ]);
+    const db = h.db as never;
+    // Never a room ticket, whatever document is named.
+    await expect(claimRoomTicket(db, out.ticket, DOC_A)).resolves.toBeNull();
+    // The /presence gate's claim: once, bound to the session that asked.
+    await expect(claimPresenceTicket(db, out.ticket)).resolves.toEqual({
+      userId: EDITOR,
+      kratosSessionId,
+      sessionExpiresAt: expiresAt,
+    });
+    await expect(claimPresenceTicket(db, out.ticket)).resolves.toBeNull();
+  });
+
+  it("presenceTicket refuses an agent, a key, a Hub caller and a device session", async () => {
+    const before = await ticketCount();
+    expect(
+      await refusal(
+        session(EDITOR, { agentUserId: randomUUID() }).presenceTicket()
+      )
+    ).toBe("PRESENCE_TICKET_AGENT");
+    expect(
+      await refusal(session(EDITOR, { keyType: "user_pat" }).presenceTicket())
+    ).toBe("PRESENCE_TICKET_NOT_A_SESSION");
+    expect(
+      await refusal(session(EDITOR, { isHubProtocol: true }).presenceTicket())
+    ).toBe("PRESENCE_TICKET_NOT_A_SESSION");
+    // A Kratos session with no id: its socket could not be bound.
+    expect(
+      await refusal(
+        session(EDITOR, {
+          session: {
+            active: true,
+            identity: { id: EDITOR, traits: { email: "e@x.test" } },
+          },
+        }).presenceTicket()
+      )
+    ).toBe("PRESENCE_TICKET_NOT_A_SESSION");
+    expect(
+      await refusal(
+        session(EDITOR, {
+          sessionKind: "person_device",
+          session: {
+            id: randomUUID(),
+            active: true,
+            identity: { id: EDITOR, traits: { email: "e@x.test" } },
+            device: { id: randomUUID(), clientId: "synap", authTime: null },
+          },
+        }).presenceTicket()
+      )
+    ).toBe("PRESENCE_TICKET_NOT_A_SESSION");
+    expect(await ticketCount()).toBe(before);
+  });
+
+  it("has its own budget: the 61st ask in a minute is refused, the room ticket's untouched", async () => {
+    const caller = session(BUSY_PRESENCE, { agentUserId: randomUUID() });
+    for (let i = 0; i < 60; i++) {
+      expect(await refusal(caller.presenceTicket())).toBe(
+        "PRESENCE_TICKET_AGENT"
+      );
+    }
+    expect(await refusal(caller.presenceTicket())).toBe("TOO_MANY_REQUESTS");
+    // The room ticket door still counts this person from zero.
+    expect(
+      await refusal(caller.roomTicket({ documentId: DOC_A, forCell: CELL }))
+    ).toBe("ROOM_TICKET_AGENT");
   });
 });

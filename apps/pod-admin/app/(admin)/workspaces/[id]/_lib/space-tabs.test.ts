@@ -1,9 +1,11 @@
 /**
- * The space page opens on its map (plan d6587451, wave 3): the first tab is
- * the default `UrlTabs` lands on, and every tab the page had before stays
- * reachable after it. The page builds its tabs in this order, reads at the
- * project page's width on its map, tells a missing space from a failed read,
- * and says every word through its catalog.
+ * The space page opens on its Home (wave eb60e1fd lane H: what is bound, else
+ * the invitation to make one): the first tab is the default `UrlTabs` lands
+ * on. Its Map tab left (decision 573c6a88: the space's Data and Engine are
+ * its maps, and an old map link lands there); every other tab stays. The
+ * page builds its tabs in this order, reads at the project page's width on
+ * its Home, tells a missing space from a failed read, and says every word
+ * through its catalog.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -22,42 +24,52 @@ const source = (path: string) =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 describe("the space page's tabs", () => {
-  it("open on the map, and keep every tab it had", () => {
-    expect(SPACE_TABS[0]).toBe("map");
+  it("open on the Home, keep every tab but the Map", () => {
+    expect(SPACE_TABS[0]).toBe("home");
     expect([...SPACE_TABS].sort()).toEqual([
       "api-keys",
       "connections",
       "governance",
-      "map",
+      "home",
       "members",
       "overview",
     ]);
   });
 
-  it("are the order the page draws, the map placed by the space-map cell", () => {
+  it("are the order the page draws; an old map link goes to the space's section", () => {
     const page = readFileSync(
       fileURLToPath(new URL("../page.tsx", import.meta.url)),
       "utf8"
     );
     expect(page).toContain("tabs={SPACE_TABS.map((key) => tabsByKey[key])}");
+    expect(page).not.toContain("<SpaceMap");
+    expect(page).toMatch(/mapLinkDestination\(\s*\{ kind: "workspace", id \}/);
+    expect(page).toContain("router.replace(mapLink)");
+    // The Home is mounted on the page's scope, with the picker as its door
+    // (an undrawable Home's "Choose another Home"; lane H3).
     expect(page).toMatch(
-      /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
+      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
     );
+  });
+
+  it("never prints the space's raw id under its title (finding d63cb782)", () => {
+    const page = source("../page.tsx");
+    expect(page).not.toMatch(/font-mono[^>]*>\s*\{ws\.id\}/);
   });
 });
 
 describe("the space page's width follows the tab shown", () => {
-  it("the map (no ?tab=, ?tab=map, or a tab no one has) reads wide", () => {
-    expect(spaceTabShown(null)).toBe("map");
-    expect(spaceTabShown("nope")).toBe("map");
+  it("the Home (no ?tab=, or a tab no one has, the old map's too) reads wide", () => {
+    expect(spaceTabShown(null)).toBe("home");
+    expect(spaceTabShown("nope")).toBe("home");
+    expect(spaceTabShown("map")).toBe("home");
     expect(spacePageWidth(null)).toBe("wide");
     expect(spacePageWidth("")).toBe("wide");
-    expect(spacePageWidth("map")).toBe("wide");
     expect(spacePageWidth("nope")).toBe("wide");
   });
 
   it("every other tab keeps the console's column", () => {
-    for (const tab of SPACE_TABS.filter((key) => key !== "map")) {
+    for (const tab of SPACE_TABS.filter((key) => key !== "home")) {
       expect(spaceTabShown(tab)).toBe(tab);
       expect(spacePageWidth(tab)).toBe("console");
     }
@@ -73,7 +85,7 @@ describe("the space page's width follows the tab shown", () => {
 describe("a link to one tab of a space", () => {
   it("names the tab, the first one by omitting ?tab=", () => {
     expect(spaceTabHref("w1", "members")).toBe("/workspaces/w1?tab=members");
-    expect(spaceTabHref("w1", "map")).toBe("/workspaces/w1");
+    expect(spaceTabHref("w1", "home")).toBe("/workspaces/w1");
   });
 
   it("“Members, keys & governance” on the Spaces page opens Members, not the map", () => {

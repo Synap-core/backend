@@ -22,11 +22,20 @@
  * The intent is the template's (`settings.intent`, projected on install); a
  * space with none gets one INFERRED at read time — never stored.
  *
+ * MADE (founder decision D4, 8 Dec 2026): a kind a space declares it makes
+ * (`intent.produces`, or an output kind of one of THE space's playbooks,
+ * the space contract's set `spacePlaybooksWhere`: `playbookOutputKinds`)
+ * that has NO lifecycle has no pipeline — a collector
+ * (an evening, a venue) is made, not moved. It is listed under `made`: how
+ * many were created in the space in the last `MADE_WINDOW_DAYS` days and the
+ * newest creation (`countMadeBySpaceAndKind`, ONE grouped read for the page).
+ * A kind with a lifecycle is read as a pipeline only, as before.
+ *
  * Failures: a needs-you or being-worked sub-read that fails is `null`, never
  * 0 (and the headline skips the reason it could not read). A produced slug the
  * pod does not know, or one that declares no lifecycle, is a fact — that kind
- * is left out, the way `lifecycle.list` leaves out an undeclared one. Any
- * other failure throws.
+ * has no pipeline, the way `lifecycle.list` leaves out an undeclared one (one
+ * with no lifecycle is listed under `made`). Any other failure throws.
  */
 import { TRPCError } from "@trpc/server";
 import {
@@ -36,7 +45,9 @@ import {
   inArray,
   isNull,
   isNotNull,
+  or,
   drizzleSql,
+  gte,
   declaredLifecycleProfilesStatement,
   getRequestGrant,
   readStoredIntent,
@@ -45,12 +56,14 @@ import { permits } from "@synap/governance-policy/grants";
 import {
   entities,
   entityFacets,
+  playbooks,
   profiles,
   projects,
   userPreferences,
   workspaces,
 } from "@synap/database/schema";
 import type { SQL } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import { createLogger } from "@synap-core/core";
 import {
   isTerminalLifecycleCategory,
@@ -58,12 +71,14 @@ import {
   type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
 import {
+  OBJECT_KINDS,
   resolveObjectNoun,
   resolveObjectNounPlural,
   resolveStatusLabel,
   sentenceCasePlural,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -88,6 +103,7 @@ import {
   type StatusGroup,
 } from "./status-groups.js";
 import { asksYouSessionIds } from "../signals/needs-you-owed.js";
+import { spacePlaybooksWhere } from "../space-contract/space-contract-sources.js";
 import {
   readWaitingOnFor,
   sessionWaitingOnQuestion,
@@ -143,6 +159,8 @@ const logger = createLogger({ module: "lifecycle-homes" });
 
 /** The home's "done" window: things that entered a done option this week. */
 export const HOME_WINDOW_DAYS = 7;
+/** The "made" window: records of a kind with no lifecycle created in it (D4). */
+export const MADE_WINDOW_DAYS = 14;
 /** Items per column the headline pick looks at (the longest in column first). */
 const HEADLINE_CANDIDATES = 3;
 /** Worked things per column the needs-you / being-worked headline looks at. */
@@ -181,13 +199,36 @@ export interface ProducedKind {
   as?: "helper";
 }
 
+/**
+ * A kind the space makes that has NO lifecycle (D4): no pipeline, only what
+ * was made in the window — "made in the last 14 days: N".
+ */
+export interface MadeKind {
+  profileSlug: string;
+  label: string;
+  plural: string;
+  /** Records of this kind created in this space within `windowDays`. */
+  count: number;
+  windowDays: number;
+  /** The newest creation inside the window (ISO); null = none in it. */
+  latestAt: string | null;
+  /** `helper`: worked here to serve an output, not one (`settings.intent.helpers`); absent = an output. */
+  as?: "helper";
+}
+
 export interface SpaceIntent {
   workspaceId: string;
   name: string;
   label: string;
   source: "template" | "inferred";
+  /** `library` = no PIPELINE kind (`produces` is empty); `made` may still list kinds. */
   kind: "producing" | "library";
   produces: ProducedKind[];
+  /**
+   * The kinds it declares it makes that have no lifecycle (`intent.produces`,
+   * then its playbooks' output kinds), in that order. Absent = none.
+   */
+  made?: MadeKind[];
 }
 
 /**
@@ -585,6 +626,173 @@ async function inferProduces(
   return out;
 }
 
+/**
+ * Per space, the output kinds of THE space's playbooks — the set the space
+ * contract and its health checks read (`spacePlaybooksWhere`: active,
+ * session-scoped, usable in the space — homed there or shared with it — under
+ * the reader's floor and its key's grant) — through THE union rule of
+ * `playbooks.list` (`playbookOutputKinds`), oldest playbook first, first seen
+ * first. ONE statement for the page: one branch per listed space, joined by
+ * UNION ALL (the predicate is per space: a shared playbook is usable only
+ * where it is shared). Only the output slots are read (`expected_outputs`,
+ * and of each stage its `expectedOutputs`), never a whole playbook. Throws on
+ * failure: an unread declaration must not read as "declares nothing".
+ */
+async function playbookOutputKindsBySpace(
+  ctx: HomesCtx,
+  workspaceIds: string[]
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const access = AccessContext.from(ctx);
+  const branch = (workspaceId: string) =>
+    db
+      .select({
+        workspaceId: drizzleSql<string>`${workspaceId}::text`,
+        id: playbooks.id,
+        createdAt: playbooks.createdAt,
+        expectedOutputs: playbooks.expectedOutputs,
+        stages: drizzleSql<unknown>`coalesce((
+          select jsonb_agg(jsonb_build_object('expectedOutputs', st.s -> 'expectedOutputs') order by st.n)
+            from jsonb_array_elements(
+              case when jsonb_typeof(${playbooks.stages}) = 'array'
+                   then ${playbooks.stages} else '[]'::jsonb end
+            ) with ordinality as st(s, n)
+        ), '[]'::jsonb)`,
+      })
+      .from(playbooks)
+      .where(spacePlaybooksWhere(access.withLens(workspaceId), workspaceId));
+  const [first, second, ...rest] = workspaceIds.map(branch);
+  if (!first) return out;
+  const rows = second ? await unionAll(first, second, ...rest) : await first;
+  rows.sort(
+    (a, b) =>
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() ||
+      a.id.localeCompare(b.id)
+  );
+  for (const r of rows) {
+    const kinds = playbookOutputKinds({
+      expectedOutputs: r.expectedOutputs,
+      stages: r.stages,
+    });
+    if (kinds.length === 0) continue;
+    const prev = out.get(r.workspaceId) ?? [];
+    out.set(r.workspaceId, [...new Set([...prev, ...kinds])]);
+  }
+  return out;
+}
+
+/**
+ * Whether a declared output kind names RECORDS (entities) at all. A playbook
+ * slot's kind may be an artifact word (`document`, `view`, `automation`…):
+ * those objects live in their own stores, so counting entities of that slug
+ * would report a false 0. THE object-identity registry (`OBJECT_KINDS`) says
+ * which family each known kind belongs to; a slug it does not know (a space's
+ * own kind, `soiree`) is a profile slug, i.e. records.
+ */
+function isMadeRecordKind(slug: string): boolean {
+  const def = Object.hasOwn(OBJECT_KINDS, slug)
+    ? OBJECT_KINDS[slug]
+    : undefined;
+  return def === undefined || def.category === "entity";
+}
+
+/**
+ * MADE (D4): for the candidate (space, slug) pairs of the page, ONE grouped
+ * read — the records of each slug created IN each space since `since` (a
+ * constant bound) and the newest creation, under the inference's visibility
+ * (`kindVisibilityConditions`, narrowed to the project when there is one).
+ * A record's space is its own (`workspace_id`), or — a SHARED kind
+ * (`entityScope: pod`) is never stamped with a space — the space it was filed
+ * for (`home_workspace_id`, set only when `workspace_id` is NULL).
+ * Only an active KIND that declares NO lifecycle
+ * (`declaredLifecycleProfilesStatement`, the inference's own rule) comes back —
+ * a slug with a lifecycle, a role, an inactive profile or a slug the pod does
+ * not know returns no row — with a row even when none was made (the left
+ * join). An artifact word is dropped before (`isMadeRecordKind`). A failed
+ * read THROWS.
+ */
+async function countMadeBySpaceAndKind(params: {
+  slugs: string[];
+  workspaceIds: string[];
+  userId: string;
+  projectId?: string;
+  since: Date;
+}): Promise<{
+  /** The slugs that are kinds with no lifecycle. */
+  kinds: Set<string>;
+  /** `${workspaceId}|${slug}` → count + newest creation (ISO). */
+  made: Map<string, { count: number; latestAt: string | null }>;
+}> {
+  const out = {
+    kinds: new Set<string>(),
+    made: new Map<string, { count: number; latestAt: string | null }>(),
+  };
+  if (params.slugs.length === 0 || params.workspaceIds.at(0) === undefined)
+    return out;
+  const conditions = kindVisibilityConditions({
+    userId: params.userId,
+    lensWorkspaceId: undefined,
+    explicitWorkspace: false,
+    projectId: params.projectId,
+    podScopeKind: false,
+  });
+  // The space a record was made in: its own, else the one a shared row was
+  // filed for.
+  const madeSpace = drizzleSql`coalesce(${entities.workspaceId}, ${entities.homeWorkspaceId})`;
+  const rows = await db
+    .select({
+      slug: profiles.slug,
+      workspaceId: drizzleSql<string | null>`${madeSpace}::text`,
+      count: drizzleSql<number>`cast(count(${entities.id}) as integer)`,
+      latestAt: drizzleSql<unknown>`max(${entities.createdAt})`,
+    })
+    .from(profiles)
+    .leftJoin(
+      entities,
+      and(
+        eq(entities.profileId, profiles.id),
+        or(
+          inArray(entities.workspaceId, params.workspaceIds),
+          and(
+            isNull(entities.workspaceId),
+            inArray(entities.homeWorkspaceId, params.workspaceIds)
+          )
+        ),
+        isNull(entities.deletedAt),
+        gte(entities.createdAt, params.since),
+        ...conditions
+      )
+    )
+    .where(
+      and(
+        inArray(profiles.slug, params.slugs),
+        eq(profiles.profileKind, "kind"),
+        eq(profiles.isActive, true),
+        drizzleSql`${profiles.id} not in (${declaredLifecycleProfilesStatement()})`
+      )
+    )
+    .groupBy(profiles.slug, madeSpace);
+  for (const r of rows) {
+    out.kinds.add(r.slug);
+    if (!r.workspaceId) continue;
+    const key = `${r.workspaceId}|${r.slug}`;
+    const prev = out.made.get(key);
+    const latest =
+      r.latestAt == null
+        ? null
+        : new Date(r.latestAt as string | Date).toISOString();
+    // Two profile rows of one slug (a space overlay) add up, newest wins.
+    out.made.set(key, {
+      count: (prev?.count ?? 0) + Number(r.count),
+      latestAt:
+        prev?.latestAt && (!latest || prev.latestAt > latest)
+          ? prev.latestAt
+          : latest,
+    });
+  }
+  return out;
+}
+
 /** label + plural per slug: the profile's own words (a role row wins). */
 async function profileWords(
   slugs: string[]
@@ -878,12 +1086,30 @@ export async function readHome(
     ? allSpaces.filter((s) => inProject.has(s.id))
     : allSpaces;
   const stored = new Map(spaces.map((s) => [s.id, storedIntentOf(s.settings)]));
-  const inferred = await inferProduces(
-    ctx.userId,
-    spaces.filter((s) => !stored.get(s.id)).map((s) => s.id)
-  );
+  const [inferred, playbookKinds] = await Promise.all([
+    inferProduces(
+      ctx.userId,
+      spaces.filter((s) => !stored.get(s.id)).map((s) => s.id)
+    ),
+    playbookOutputKindsBySpace(
+      ctx,
+      spaces.map((s) => s.id)
+    ),
+  ]);
   const intents = spaces.map((s) => {
     const own = stored.get(s.id);
+    // What the space DECLARES it makes (D4): its stored intent, then its own
+    // playbooks' output kinds. The made read keeps the kinds with no
+    // lifecycle; one with a lifecycle stays a pipeline (or nothing) as before.
+    const declared = [
+      ...new Set([
+        ...(own?.produces ?? []),
+        ...(playbookKinds.get(s.id) ?? []),
+      ]),
+    ].filter(isMadeRecordKind);
+    const makes = grant
+      ? declared.filter((slug) => grant.readsKindIn(s.id, slug, "kind"))
+      : declared;
     const intent = own
       ? {
           space: s,
@@ -891,6 +1117,7 @@ export async function readHome(
           source: "template" as const,
           produces: own.produces,
           helpers: own.helpers,
+          makes,
         }
       : {
           space: s,
@@ -898,6 +1125,7 @@ export async function readHome(
           source: "inferred" as const,
           produces: inferred.get(s.id) ?? [],
           helpers: [] as string[],
+          makes,
         };
     // A key bounded by a grant: only the slugs it may read here, as a kind or
     // a role (the exact one is checked once the lens says which it is).
@@ -942,8 +1170,10 @@ export async function readHome(
         "homeLastSeenAt",
       ]
     : [];
-  const [words, open, needs, lastSeen] = await Promise.all([
-    profileWords([...new Set(intents.flatMap((i) => i.produces))]),
+  const [words, open, needs, lastSeen, madeRead] = await Promise.all([
+    profileWords([
+      ...new Set(intents.flatMap((i) => [...i.produces, ...i.makes])),
+    ]),
     withheld.includes("beingWorked")
       ? null
       : settle("open work", openWorkAndAsks),
@@ -962,6 +1192,17 @@ export async function readHome(
     // Not settled: a failed read must not read as "never seen" (the brief
     // would count today as if this were a first visit).
     withheld.includes("homeLastSeenAt") ? null : readHomeLastSeen(ctx),
+    // ONE grouped read for every (space, made kind) on the page. Not settled,
+    // like the pipeline counts: a failed count must not read as "none made".
+    countMadeBySpaceAndKind({
+      slugs: [...new Set(intents.flatMap((i) => i.makes))],
+      workspaceIds: intents
+        .filter((i) => i.makes.length > 0)
+        .map((i) => i.space.id),
+      userId: ctx.userId,
+      projectId: input.projectId,
+      since: new Date(Date.now() - MADE_WINDOW_DAYS * 86_400_000),
+    }),
   ]);
   const total = needs?.total ?? null;
   const truncated = needs?.truncated ?? null;
@@ -1004,6 +1245,23 @@ export async function readHome(
         ...p,
         ...(i.helpers.includes(p.profileSlug) ? { as: "helper" as const } : {}),
       }));
+    const piped = new Set(produced.map((p) => p.profileSlug));
+    const made = i.makes
+      .filter((slug) => madeRead.kinds.has(slug) && !piped.has(slug))
+      .map((slug): MadeKind => {
+        // No entry = the read ran and found none made here in the window.
+        const m = madeRead.made.get(`${i.space.id}|${slug}`);
+        const w = words.get(slug);
+        return {
+          profileSlug: slug,
+          label: w?.label ?? resolveObjectNoun(slug),
+          plural: w?.plural ?? resolveObjectNounPlural(slug),
+          count: m?.count ?? 0,
+          windowDays: MADE_WINDOW_DAYS,
+          latestAt: m?.latestAt ?? null,
+          ...(i.helpers.includes(slug) ? { as: "helper" as const } : {}),
+        };
+      });
     return {
       workspaceId: i.space.id,
       name: i.space.name,
@@ -1011,12 +1269,15 @@ export async function readHome(
       source: i.source,
       kind: produced.length > 0 ? "producing" : "library",
       produces: produced,
+      ...(made.length > 0 ? { made } : {}),
     };
   });
 
   // A key bounded by a grant sees only the spaces where it reads a produced
-  // kind: a space it reads nothing of is not listed (`otherSpaces`).
-  const out = grant ? listed.filter((s) => s.produces.length > 0) : listed;
+  // or made kind: a space it reads nothing of is not listed (`otherSpaces`).
+  const out = grant
+    ? listed.filter((s) => s.produces.length > 0 || s.made !== undefined)
+    : listed;
   const shown = new Set(out.map((s) => s.workspaceId));
 
   const liveOf = (s: SpaceIntent) => s.produces.reduce((n, p) => n + p.live, 0);

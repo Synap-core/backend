@@ -71,10 +71,7 @@ import {
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
-import {
-  checkPodFilesAtAsk,
-  resolvePodFilesAtRun,
-} from "../services/capabilities/file-parameters.js";
+import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
@@ -84,7 +81,6 @@ import { emitSideEffects } from "@synap/events";
 import { randomUUID } from "crypto";
 import { parseSkillMd } from "../skills/skill-md-parser.js";
 import { parseSkillToml } from "../skills/skill-toml-parser.js";
-import { runSkill } from "../services/skills/run-skill.js";
 import { checkSkillCode } from "@synap-core/types/skill-code";
 import {
   SKILL_SLUG_PATTERN,
@@ -417,6 +413,7 @@ export async function insertSkillGoverned(
     (values.scope ?? "pod") === "pod" &&
     !(await holdsSkillAuthority(values.userId, {
       workspaceId: values.workspaceId,
+      scope: "pod",
     }))
   ) {
     return { status: "denied", reason: POD_SKILL_PUBLISH_MESSAGE };
@@ -1386,6 +1383,7 @@ export const skillsRouter = router({
         isDefinitionApplier(ctx) ||
         (await holdsSkillAuthority(userId, {
           workspaceId: input.workspaceId,
+          scope: "pod",
         }));
       if (input.scope === "pod" && !mayPublishPod) {
         throw new TRPCError({
@@ -1755,7 +1753,10 @@ export const skillsRouter = router({
       if (
         input.scope === "pod" &&
         existingSkill.scope !== "pod" &&
-        !(await holdsSkillAuthority(userId, existingSkill))
+        !(await holdsSkillAuthority(userId, {
+          workspaceId: existingSkill.workspaceId,
+          scope: "pod",
+        }))
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -2141,8 +2142,11 @@ export const skillsRouter = router({
   /**
    * Execute a skill by ID
    *
-   * Runs through the one skill door (`runSkill`): the pod's sandbox unless
-   * SKILL_RUNTIME=is. Updates execution metadata (count + lastTestedAt) on success.
+   * Runs through THE post-gate runner (`runResolvedSkill`), the one the
+   * capability door and an approved proposal use: its kind routing, the pod
+   * files resolved at run, the declared outside media held as pod files, the
+   * write-back and the proven mark. Updates execution metadata (count +
+   * lastTestedAt) on success.
    */
   execute: protectedProcedure
     .input(
@@ -2299,54 +2303,60 @@ export const skillsRouter = router({
       }
       // decision === "run" → fall through to execute.
 
-      // The ONE skill door (R2): the pod runs it unless SKILL_RUNTIME=is. The
-      // person's own run carries no agent and no verb act: an in-skill write is
-      // the person's, gated as theirs.
-      // POD FILES: read again, a fresh signed URL in place of each id, one
-      // `file.sent` event per file — the same resolution the capability runner
-      // does (`runResolvedSkill`).
-      const filesResolved = await resolvePodFilesAtRun(skill, input.input, {
-        userId,
-        workspaceId: skill.workspaceId ?? null,
-      });
-      if (!filesResolved.ok) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: filesResolved.message,
-        });
-      }
-      const runParameters = filesResolved.parameters ?? {};
-
-      let result: {
-        success: boolean;
-        result?: unknown;
-        error?: string;
-        executionTimeMs: number;
-      };
+      // THE post-gate runner (`runResolvedSkill`), the one the capability door
+      // and an approved proposal use, so nothing a run owes is skipped on this
+      // path: the kind routing (a builtin or declarative verb by its tier, a
+      // code skill through the one skill door, R2), the pod files read again
+      // with a fresh signed URL each and one `file.sent` event per file, the
+      // outside media the verb declares held as pod files (`heldMedia`), the
+      // write-back and the proven mark. The person's own run carries no agent:
+      // an in-skill write is the person's, gated as theirs.
+      const { runResolvedSkill } =
+        await import("../services/capabilities/execute-capability.js");
+      const startedAt = Date.now();
+      let outcome: Awaited<ReturnType<typeof runResolvedSkill>>;
       try {
-        const envelope = await runSkill({
-          skillId: input.id,
+        outcome = await runResolvedSkill(skill, input.input, {
           userId,
-          parameters: runParameters,
           workspaceId: skill.workspaceId ?? null,
-          // `:bytes` files: their handles resolve in this run's bridges only.
-          ...(filesResolved.podFiles
-            ? { podFiles: filesResolved.podFiles }
-            : {}),
         });
-        result = {
-          ...envelope,
-          executionTimeMs: envelope.executionTimeMs ?? 0,
-        };
       } catch (err) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `Skill execution failed: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
+      if (outcome.kind === "not_found") {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.message });
+      }
+      if (outcome.kind === "deny") {
+        throw new TRPCError({ code: "FORBIDDEN", message: outcome.reason });
+      }
+      const executionTimeMs = Date.now() - startedAt;
+      const result: {
+        success: boolean;
+        result?: unknown;
+        error?: string;
+        executionTimeMs: number;
+        errorClass?: string;
+        providerRef?: string;
+        held?: unknown;
+      } =
+        outcome.kind === "run"
+          ? { success: true, result: outcome.result, executionTimeMs }
+          : {
+              success: false,
+              error: outcome.message,
+              executionTimeMs,
+              ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
+              ...(outcome.providerRef
+                ? { providerRef: outcome.providerRef }
+                : {}),
+              ...(outcome.held ? { held: outcome.held } : {}),
+            };
 
       // Update execution metadata on success. A box script is only queued
-      // here (`runSkill`): it has not run yet.
+      // here (by the one skill door): it has not run yet.
       if (result.success && !isQueuedBoxRunResult(result.result)) {
         const currentMeta =
           (skill.metadata as Record<string, unknown> | null) ?? {};

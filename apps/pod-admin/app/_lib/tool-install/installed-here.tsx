@@ -416,7 +416,7 @@ export function FinishCard({
 }
 
 /** Change settings: the install's form, prefilled; an update that sends only what changed. */
-function EditSettings({
+export function EditSettings({
   row,
   computer,
   onClose,
@@ -529,10 +529,17 @@ function EditSettings({
         <ToolSettingsForm
           declaration={decl}
           draft={draft}
-          onChange={(key, value) => setEdited({ ...draft, [key]: value })}
+          onChange={(key, value) => {
+            setEdited({ ...draft, [key]: value });
+            // The pod's refusal of this field is answered by editing it: it
+            // stops showing (the next save asks the pod again).
+            setProblems((prev) => prev.filter((p) => p.key !== key));
+          }}
           problems={problems}
           firstInstall={false}
           consent={placement.data?.consent ?? null}
+          targets={placement.data?.locationTargets ?? null}
+          computerId={computer.id}
           isDisabled={request.isPending}
         />
       )}

@@ -58,6 +58,13 @@ receipt is a governed success, not an error** — you MUST surface its
 `inline-patterns.md`), never claim completion, and only enrich again when the
 receipt identifies a real missing fact.
 
+**When you have filed proposals, give the person the `reviewSetUrl` (one link,
+approve all), never a list of single links.** Every write that comes back
+`proposed` carries `reviewSetUrl` once two or more of your proposals are
+pending in the same session: one pod admin page holding all of them (this one
+included, at most 50; `reviewSetPartial` says when more are pending). With one
+pending proposal there is no set: hand over its `reviewUrl`.
+
 For several entities, creation-time roles/facets, or relations that need one
 review, send the whole graph through the capture door (`synap_capture` with
 `entities[]` + `relations[]`) instead of sequencing independent creates. It is

@@ -60,6 +60,11 @@ vi.mock("../../../../signals/access-requests.js", async (orig) => ({
   listPendingKeyRequests: async () => ({ rows: [], truncated: false }),
 }));
 vi.mock("../../../../signals/permission-sessions.js", () => ({
+  // 0497: the population read the router calls (terminal waits + nobody runs).
+  listSessionsWaitingOnYouToRun: async () => ({
+    sessions: [],
+    truncated: false,
+  }),
   listSessionsWaitingForPermission: async () => ({
     sessions: [],
     truncated: false,

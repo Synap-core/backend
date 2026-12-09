@@ -27,6 +27,7 @@ export type NavIconName =
   | "Activity"
   | "Workflow"
   | "Building2"
+  | "FolderKanban"
   | "Shapes"
   | "Database"
   | "ChartPie"
@@ -80,9 +81,10 @@ export interface NavItem {
    */
   kind?: string;
   /**
-   * Who sees it: members get Home, Requests, History, Settings, Tools and
-   * Rules; the rest is admin. A `member` item's page must be a member console
-   * path (route-policy), pinned by the console-nav tripwire.
+   * Who sees it: a `member` page opens for any signed-in pod user, its reads
+   * floored on them (route-policy `MEMBER_CONSOLE_PATHS` says how, page by
+   * page); the rest is admin. A `member` item's page must be a member
+   * console path, pinned by the console-nav tripwire.
    */
   audience: NavAudience;
   /**
@@ -150,7 +152,9 @@ export const NAV_PAGES = [
       { source: "/templates" },
       { source: "/templates/:id", destination: "/processes/:id" },
     ],
-    audience: "admin",
+    // Read-only for a member: the processes they may see (Lane M audit,
+    // route-policy MEMBER_CONSOLE_PATHS); `/processes/<id>` stays admin.
+    audience: "member",
   },
   {
     // The one list of every automation (a process lists its own), listed
@@ -173,7 +177,9 @@ export const NAV_PAGES = [
         query: { key: "process", value: "(?<process>.+)" },
       },
     ],
-    audience: "admin",
+    // Read-only for a member: the automations they may see (Lane M audit);
+    // `/automations/<id>` stays admin.
+    audience: "member",
   },
   {
     // Rules: the guidelines (always / never) pushed into every piece of
@@ -195,7 +201,21 @@ export const NAV_PAGES = [
     label: "Spaces",
     icon: "Building2",
     kind: "workspace",
-    audience: "admin",
+    // A member's grid of the spaces they may see (`workspaces.overview`,
+    // Lane M audit); `/workspaces/<id>` stays admin.
+    audience: "member",
+  },
+  {
+    // Every project as a grid card (decision 8ec6b558); a card opens the
+    // project's own page, `/projects/[id]`, which lights this item up.
+    id: "projects",
+    href: "/projects",
+    label: "Projects",
+    icon: "FolderKanban",
+    kind: "project",
+    // A member's grid of the projects they may see (`projects.cards`, Lane
+    // M audit); their card opens `/open/project/<id>`.
+    audience: "member",
   },
   {
     id: "kinds",
@@ -356,7 +376,9 @@ export const NAV_PAGES = [
     icon: "Users",
     // `/people` (an old address of this page) is the People and agents
     // section's page now: it lists Members first.
-    audience: "admin",
+    // Read-only for a member: the people of their own spaces (Lane M
+    // audit); the admin sections and acts are not drawn for them.
+    audience: "member",
   },
   {
     id: "sources",
@@ -405,7 +427,9 @@ export const NAV_PAGES = [
     href: "/marketplace",
     label: "Marketplace",
     icon: "Store",
-    audience: "admin",
+    // The Catalog for a member, where an install is a request (Lane M
+    // audit); Updates and Sources stay admin views.
+    audience: "member",
   },
   {
     // The pod's machine: memory, disks, database connections against
@@ -436,7 +460,10 @@ export const NAV_PAGES = [
     // Where the pod's disk is heading (the bundle's forecast cell) and what
     // frees room on it (ui-design 2b7e9075). Health's disk readings door here.
     id: "storage",
-    href: "/storage",
+    // Not `/storage`: a pod's edge answers `/storage` itself (the MinIO
+    // console's old path, closed with a 404 at the edge: issue 91670ff7), so
+    // a console page there is never reached (7 Dec 2026).
+    href: "/disk",
     label: "Storage",
     icon: "ChartPie",
     audience: "admin",
@@ -506,6 +533,25 @@ export function navHref(
     .join("&");
   const href = navItem(id).href;
   return query ? `${href}?${query}` : href;
+}
+
+/**
+ * Where a row of a member list opens its object (Lane M): an admin gets the
+ * console's own page (`adminHref`: `/workspaces/<id>`, `/processes/<id>`…,
+ * pod admin pages), a member the signed-in `/open/<kind>/<id>` host, which
+ * re-checks the object against them (a space opens on its map, a project on
+ * its Home, a playbook and an automation on their pages). One door, so a
+ * member list never links a member to a page that bounces them.
+ */
+export function objectHrefFor(
+  role: NavAudience,
+  adminHref: string,
+  kind: "workspace" | "project" | "playbook" | "automation",
+  id: string
+): string {
+  return role === "admin"
+    ? adminHref
+    : `/open/${kind}/${encodeURIComponent(id)}`;
 }
 
 /**
@@ -638,8 +684,6 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    // Projects joins this group with its grid (plan Lane D): today a project
-    // has a page, the pod no list of them.
     id: "work",
     label: "Your work",
     sections: [
@@ -650,6 +694,15 @@ export const NAV_GROUPS = [
         icon: "Building2",
         href: "/workspaces",
         landing: "spaces",
+        pages: [],
+      },
+      {
+        id: "projects",
+        label: "Projects",
+        kind: "project",
+        icon: "FolderKanban",
+        href: "/projects",
+        landing: "projects",
         pages: [],
       },
     ],

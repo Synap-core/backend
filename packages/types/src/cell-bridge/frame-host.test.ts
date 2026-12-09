@@ -82,6 +82,7 @@ function setup(overrides: Partial<CellFrameHostOptions> = {}) {
     openPanel: vi.fn(),
     openSurface: vi.fn(),
     contextUpdate: vi.fn(),
+    hotkey: vi.fn(),
   };
   const host = createCellFrameHost({
     frameWindow: () => current,
@@ -877,5 +878,42 @@ describe("review mode: a cell not approved yet (review-mode.ts)", () => {
     });
     expect(write).toHaveBeenCalledTimes(1);
     expect(on.navigate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the hotkey door (frame-hotkeys.ts): the command bar's chord", () => {
+  it("hands ⌘K / Ctrl+K from this frame to on.hotkey, and answers nothing", async () => {
+    const { on, posted, windowPosted, read, send } = setup();
+    await send({ type: "synap:hotkey", key: "k", mod: true });
+    expect(on.hotkey).toHaveBeenCalledTimes(1);
+    expect(on.hotkey).toHaveBeenCalledWith({ key: "k", mod: true });
+    expect(posted).toEqual([]);
+    expect(windowPosted).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("forwards no other key: it is not a key relay", async () => {
+    const { on, send } = setup();
+    await send({ type: "synap:hotkey", key: "p", mod: true });
+    await send({ type: "synap:hotkey", key: "k", mod: false });
+    await send({ type: "synap:hotkey", key: "k" });
+    await send({ type: "synap:hotkey", key: "Enter", mod: true });
+    expect(on.hotkey).not.toHaveBeenCalled();
+  });
+
+  it("ignores the chord from another window or a real origin", async () => {
+    const { on, send } = setup();
+    const msg = { type: "synap:hotkey", key: "k", mod: true };
+    await send(msg, fakeFrame().frame);
+    await send(msg, undefined, "https://evil.example");
+    expect(on.hotkey).not.toHaveBeenCalled();
+  });
+
+  it("still opens the bar from a cell in review: the chord carries nothing out", async () => {
+    const { on, send } = setup({
+      review: { source: "outside", sample: SAMPLE },
+    });
+    await send({ type: "synap:hotkey", key: "k", mod: true });
+    expect(on.hotkey).toHaveBeenCalledTimes(1);
   });
 });

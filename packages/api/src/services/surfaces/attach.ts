@@ -72,7 +72,10 @@ import { createLogger } from "@synap-core/core";
 import { RENDERER_SLOTS } from "../profiles/renderer-slots.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import type { AccessContext } from "../../access/context.js";
-import { checkLinkEndpointsVisible } from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
+import {
+  checkLinkEndpointVisible,
+  checkLinkEndpointsVisible,
+} from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
 import { recordLinkMutation } from "../links/dependency-links.js";
@@ -564,6 +567,22 @@ async function gate(
   };
 }
 
+/**
+ * Whether an attachment is the HOME of a space or a project: its `detail`
+ * slot (lane H3, design "Home: one door"). That slot holds ONE look, so a
+ * write there always replaces the one it had (`replaceSlot`): a scope never
+ * carries two concurrent Homes.
+ */
+export function isScopeHomeSlot(
+  anchor: SurfaceAnchor,
+  slot: string | null | undefined
+): boolean {
+  return (
+    (anchor.kind === "workspace" || anchor.kind === "project") &&
+    slot === "detail"
+  );
+}
+
 /** What the gate and the approval read: the edge and its metadata. */
 function attachData(
   title: string,
@@ -620,14 +639,35 @@ export async function attachSurface(
     attachData(title, name, input.anchor, input.surface, input)
   );
   if (!g.go) return g.result;
-  const written = await insertAttachment({
-    anchor: input.anchor,
-    surface: input.surface,
-    workspaceId: valid.workspaceId,
-    createdBy: actor.userId,
-    meta: input,
-    attribution: { agentUserId: actor.agentUserId, proposalId: g.receiptId },
-  });
+  const written = isScopeHomeSlot(input.anchor, input.slot)
+    ? await replaceSlot({
+        anchor: input.anchor,
+        slot: "detail",
+        surface: input.surface,
+        workspaceId: valid.workspaceId,
+        userId: actor.userId,
+        label: input.label ?? null,
+        attribution: {
+          agentUserId: actor.agentUserId,
+          proposalId: g.receiptId,
+        },
+      }).then((r) => ({
+        // Honest: a new edge, or an existing one that moved into the Home
+        // slot, changed the Home; an edge already there changed nothing.
+        inserted: r.inserted || r.moved,
+        linkId: r.linkId!,
+      }))
+    : await insertAttachment({
+        anchor: input.anchor,
+        surface: input.surface,
+        workspaceId: valid.workspaceId,
+        createdBy: actor.userId,
+        meta: input,
+        attribution: {
+          agentUserId: actor.agentUserId,
+          proposalId: g.receiptId,
+        },
+      });
   if (written.inserted) {
     await stampAutoApprovedCreate({
       receiptId: g.receiptId,
@@ -733,6 +773,18 @@ export async function applyApprovedSurfaceLink(input: {
   };
   const problem = attachmentMetaProblem(meta);
   if (problem) return { ok: false, why: problem };
+  if (isScopeHomeSlot(anchor, meta.slot)) {
+    await replaceSlot({
+      anchor,
+      slot: "detail",
+      surface,
+      workspaceId: valid.workspaceId,
+      userId: input.ownerUserId,
+      label: meta.label ?? null,
+      attribution,
+    });
+    return { ok: true, rows: 1 };
+  }
   const written = await insertAttachment({
     anchor,
     surface,
@@ -1004,6 +1056,37 @@ export async function readEntityLooks(
   };
 }
 
+/**
+ * ONE non-entity anchor's own look (a playbook, a workspace's or a project's
+ * Home): the first surface attached to it in its `detail` slot, read under
+ * the READER's floors. What `profiles.getEffectiveRenderers` answers as
+ * `attached` when the caller names a playbook, a workspace or a project, and
+ * what the one resolution reads first for an engine object or a home
+ * (`resolveObjectRenderer`). An anchor has no card slot.
+ *
+ * Null when the anchor is not one the reader can see (the links endpoint
+ * floor, the same one an attachment write passes): the answer then carries
+ * no looks.
+ */
+export async function readAnchorLooks(
+  access: AccessContext,
+  anchor: SurfaceAnchor
+): Promise<AttachedLooks | null> {
+  if (!isLikelyUUID(anchor.id) || !access.userId) return null;
+  const refusal = await checkLinkEndpointVisible(
+    anchor.kind,
+    anchor.id,
+    access.userId,
+    null
+  );
+  if (refusal) return null;
+  const rows = await readAttachedSurfaces(access, anchor);
+  return {
+    "entity-detail": await lookOfRow(rows.find((r) => r.slot === "detail")),
+    "entity-card": null,
+  };
+}
+
 /** The surfaces an object carries in `slot` (a slot holds one look). */
 export async function attachmentsInSlot(
   anchor: SurfaceAnchor,
@@ -1021,6 +1104,11 @@ export async function attachmentsInSlot(
   }));
 }
 
+/** The advisory lock key of an object's slot writes (`replaceSlot`). */
+export function replaceSlotLockKey(anchor: SurfaceAnchor): string {
+  return `surfaces:slot:${anchor.kind}:${anchor.id}`;
+}
+
 /**
  * Put `surface` in the object's `slot`, in ONE transaction: its edge is
  * written first, then every other attachment in that slot (of `toType`, when
@@ -1028,6 +1116,12 @@ export async function attachmentsInSlot(
  * relates to is deleted (it was only this object's look). A failure leaves the
  * object with its earlier look. With no `surface`, the slot is cleared. The
  * store write only: callers floored the object and passed a gate.
+ *
+ * One write per object at a time (`replaceSlotLockKey`): the slot is read
+ * under READ COMMITTED, so two concurrent writes would each miss the other's
+ * new edge and leave the object with two looks in one slot (two Homes). The
+ * transaction-scoped advisory lock makes the second wait for the first's
+ * commit, then read its edge and take it off.
  */
 export async function replaceSlot(input: {
   anchor: SurfaceAnchor;
@@ -1040,11 +1134,23 @@ export async function replaceSlot(input: {
   label?: string | null;
   toType?: SurfaceRef["type"];
   attribution?: { agentUserId?: string | null; proposalId?: string | null };
-}): Promise<{ linkId: string | null; removed: number }> {
+}): Promise<{
+  linkId: string | null;
+  removed: number;
+  /** A new edge was written. */
+  inserted: boolean;
+  /** The surface was already attached in ANOTHER slot: its edge moved here. */
+  moved: boolean;
+}> {
   const attribution = input.attribution ?? {};
   const out = await db.transaction(async (tx) => {
+    await tx.execute(
+      drizzleSql`select pg_advisory_xact_lock(hashtext(${replaceSlotLockKey(input.anchor)}))`
+    );
     const events: LinkEvent[] = [];
     let linkId: string | null = null;
+    let inserted = false;
+    let moved = false;
     if (input.surface) {
       await input.makeSurface?.(tx);
       const written = await writeAttachment(tx, {
@@ -1057,6 +1163,26 @@ export async function replaceSlot(input: {
       });
       events.push(...written.events);
       linkId = written.linkId;
+      inserted = written.inserted;
+      if (!written.inserted) {
+        // The surface already hangs on this object (one edge per pair):
+        // a board pinned there, say. It must BECOME the slot's look, or the
+        // slot is emptied below while the door reports success. Its edge
+        // moves into the slot; nothing is duplicated.
+        const moveRows = await tx
+          .update(links)
+          .set({
+            metadata: drizzleSql`(${links.metadata} - 'slot') || jsonb_build_object('slot', ${input.slot}::text)`,
+          })
+          .where(
+            and(
+              eq(links.id, written.linkId),
+              drizzleSql`coalesce(${links.metadata}->>'slot', '') <> ${input.slot}`
+            )
+          )
+          .returning({ id: links.id });
+        moved = moveRows.length > 0;
+      }
     }
     const previous = (
       await tx
@@ -1103,10 +1229,15 @@ export async function replaceSlot(input: {
           and not exists (select 1 from relations r
             where r.source_cell_id = c.id or r.target_cell_id = c.id)`);
     }
-    return { linkId, removed, events };
+    return { linkId, removed, events, inserted, moved };
   });
   emit(out.events);
-  return { linkId: out.linkId, removed: out.removed };
+  return {
+    linkId: out.linkId,
+    removed: out.removed,
+    inserted: out.inserted,
+    moved: out.moved,
+  };
 }
 
 /**

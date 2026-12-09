@@ -31,6 +31,7 @@ import {
   resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
+  type CellFrameReview,
   type SurfaceContext,
   frameTokensCss,
   wrapHtmlForFrame,
@@ -53,9 +54,17 @@ import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import type { BridgeClient } from "./html-bridge-reads";
-import { frameReadFor, type FrameSurface } from "./frame-read-door";
+import {
+  frameReadFor,
+  frameReviewKey,
+  frameSurfaceKey,
+  frameSurfaceOfKey,
+  reviewLens,
+  type FrameSurface,
+} from "./frame-read-door";
 import { frameT } from "./frame-copy";
 import { useFrameLinkDoor } from "./frame-link-door";
+import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { withWidgetCompat } from "./widget-compat";
 import {
   frameBrandCss,
@@ -66,6 +75,12 @@ import {
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import type { PreparedContent } from "./markdown-model";
 import { useFillHeight } from "./fill-height";
+import {
+  fitHeightFrom,
+  fitHeightStart,
+  rememberFitHeight,
+  withFitHeight,
+} from "./fit-height";
 
 /**
  * A page that is not run, said as a state: a mark, one short line, the host's
@@ -125,6 +140,7 @@ export function SandboxedFrame({
   fill = false,
   reads,
   themed = false,
+  height,
 }: {
   srcDoc: string;
   title: string;
@@ -140,8 +156,11 @@ export function SandboxedFrame({
   reads?: string;
   /** The page wears the reader's theme: the element paints no white under it (`frameBackdrop`). */
   themed?: boolean;
+  /** A height of its own (a frame that fits its page, `fit-height`) instead of the inline height. */
+  height?: number;
 }) {
   const backdrop = frameBackdrop(themed);
+  const ring = `rounded-lg ${backdrop} ring-1 ring-inset ring-foreground/10`;
   return (
     <iframe
       ref={frameRef}
@@ -153,10 +172,13 @@ export function SandboxedFrame({
       allow=""
       referrerPolicy="no-referrer"
       onLoad={onLoad}
+      style={!fill && height !== undefined ? { height } : undefined}
       className={
         fill
           ? `block h-full w-full ${backdrop}`
-          : `block h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg ${backdrop} ring-1 ring-inset ring-foreground/10`
+          : height !== undefined
+            ? `block w-full ${ring}`
+            : `block h-[min(80vh,900px)] min-h-[420px] w-full ${ring}`
       }
     />
   );
@@ -175,13 +197,22 @@ export function createPageFrameHost(options: {
   /** The page's space: a cell's reads run in it (a page reads in its own). */
   workspaceId: string | null;
   context?: () => Promise<SurfaceContext>;
+  /**
+   * The page is not approved yet (a kept cell version, previewed): the leaf's
+   * review mode answers its reads from sample data unless the person opted
+   * in, and then the door reads carry that opt-in (`review-mode.ts`).
+   */
+  review?: CellFrameReview;
 }): (event: CellBridgeEventLike) => Promise<void> {
+  const review = options.review;
   return createCellBridgeHost({
     frameWindow: options.frameWindow,
     read: frameReadFor(options.client, options.surface, {
       workspaceId: options.workspaceId,
+      ...reviewLens(review),
     }),
     ...(options.context ? { context: options.context } : {}),
+    ...(review ? { review } : {}),
   });
 }
 
@@ -203,6 +234,8 @@ export function HtmlFrame({
   bridge = true,
   anchor,
   surface,
+  review,
+  fit = false,
 }: {
   html: string;
   /** The page's space: the lens every read is stamped with. */
@@ -215,9 +248,11 @@ export function HtmlFrame({
   surface?: FrameSurface | null;
   title: string;
   /**
-   * What the page is about (its document): the page's `window.synap.context()`
-   * and its project's brand, written after the console's tokens. Absent: no
-   * context, the console's tokens only.
+   * What the page is about (its document, or the record a kind's HTML card
+   * draws): the page's `window.synap.context()` and its project's brand,
+   * written after the console's tokens; a record is also the widget host's
+   * `context.entityId` (`widget-compat`). Absent: no context, the console's
+   * tokens only.
    */
   anchor?: FrameAnchor | null;
   /** The door shown beside the reason when the page is not run. */
@@ -236,8 +271,21 @@ export function HtmlFrame({
    * draws, but reads nothing of the viewer's pod.
    */
   bridge?: boolean;
+  /**
+   * A page not approved yet, run in REVIEW MODE (`review-mode.ts`): its
+   * reads answered from the host's sample data unless the person chose "Run
+   * with my data", and no link leaves it. Its sandbox is already the review
+   * one (scripts only).
+   */
+  review?: CellFrameReview | null;
+  /**
+   * The frame takes its page's own height, capped (a record's card,
+   * `fit-height`), instead of the inline height. Not with `fill`.
+   */
+  fit?: boolean;
 }) {
   const client = trpc.useUtils().client;
+  const fits = fit && !fill;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   // The box: measured when it fills, and the element Full size shows full
   // screen when the section offers it.
@@ -273,6 +321,12 @@ export function HtmlFrame({
   // so the page wears the reader's theme: the frame writes its themed base
   // (`wrapHtmlForFrame`), the widget compat writes no light palette, and the
   // element paints no white under it (`frameBackdrop`).
+  // ⌘K inside the page opens the console's command bar (`frame-hotkey-door`).
+  const hotkeys = useFrameHotkeys();
+  // A card written for the widget host asks its context for the record it
+  // draws: the anchor, when the page is about a record (a kind's HTML card on
+  // that record's page, `CellByKey`), with the space it reads in.
+  const widgetEntityId = anchor?.kind === "entity" ? anchor.id : null;
   const { srcDoc, themed } = useMemo(() => {
     // A page's content is read in the browser, never on the server; the
     // guard keeps a server render from touching `document`.
@@ -284,9 +338,14 @@ export function HtmlFrame({
     return {
       themed: wearsTheme,
       srcDoc: wrapHtmlForFrame(
-        withWidgetCompat(html, { sample: !bridge, themed: wearsTheme }),
+        withWidgetCompat(fits ? withFitHeight(html) : html, {
+          sample: !bridge,
+          themed: wearsTheme,
+          context: { entityId: widgetEntityId, workspaceId },
+        }),
         {
           links: true,
+          hotkeys,
           // The project's brand, after the console's tokens (contract v3).
           brand,
           tokens,
@@ -294,7 +353,16 @@ export function HtmlFrame({
       ),
     };
     // `resolvedTheme` is not read here: `getComputedStyle` reads its effect.
-  }, [html, bridge, resolvedTheme, brand]);
+  }, [
+    html,
+    bridge,
+    resolvedTheme,
+    brand,
+    hotkeys,
+    widgetEntityId,
+    workspaceId,
+    fits,
+  ]);
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
   // A new srcdoc (the theme, the brand) is a new first load, not the page
   // leaving: count loads again from it.
@@ -318,31 +386,23 @@ export function HtmlFrame({
   }, [srcDoc, waiting]);
 
   // The surface by value: a caller's new but equal object keeps the bridge.
-  const surfaceKind = surface?.kind ?? null;
-  const surfaceKey = surface
-    ? surface.kind === "cell"
-      ? surface.typeKey
-      : surface.id
-    : null;
+  const surfaceKey = surface ? frameSurfaceKey(surface) : null;
+  // Review mode by value; the sample read is the caller's stable function.
+  const reviewKey = frameReviewKey(review);
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
   // The door every read of this frame goes to, as a mark on the frame.
-  const reads =
-    bridge && surfaceKind && surfaceKey
-      ? `${surfaceKind}:${surfaceKey}`
-      : "none";
+  const reads = bridge && surfaceKey ? surfaceKey : "none";
   useEffect(() => {
     if (!bridge || left || refusal) return;
-    const readAs: FrameSurface | null =
-      surfaceKind === "cell" && surfaceKey
-        ? { kind: "cell", typeKey: surfaceKey }
-        : surfaceKind === "document" && surfaceKey
-          ? { kind: "document", id: surfaceKey }
-          : null;
+    const readAs = surfaceKey ? frameSurfaceOfKey(surfaceKey) : null;
     const host = createPageFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
       surface: readAs,
       workspaceId,
       context: answerContext,
+      ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
     });
     const onMessage = (event: MessageEvent) => void host(event);
     window.addEventListener("message", onMessage);
@@ -350,13 +410,13 @@ export function HtmlFrame({
   }, [
     client,
     workspaceId,
-    surfaceKind,
     surfaceKey,
     bridge,
     left,
     refusal,
     run,
     answerContext,
+    reviewKey,
   ]);
 
   // The link door and the "open this" intent: the page asks, the reader's
@@ -364,7 +424,30 @@ export function HtmlFrame({
   // `frame-link-door`). They answer with or without the data bridge: a
   // preview with no bridge has links too, and an unanswered click would be a
   // dead link.
-  const linkDoor = useFrameLinkDoor(frameRef, !left && !refusal, run);
+  // In review no link leaves the page: the door does not listen.
+  const linkDoor = useFrameLinkDoor(
+    frameRef,
+    !left && !refusal && !reviewKey,
+    run
+  );
+  useFrameHotkeyDoor(frameRef, !left && !refusal, run);
+
+  // A fitting frame takes the height its page posts (`fit-height`), only from
+  // its own frame's window. It starts at the height the last frame drawing the
+  // same thing took, so a list of the same card does not jump as each loads.
+  const fitKey = surfaceKey;
+  const [fitHeight, setFitHeight] = useState(() => fitHeightStart(fitKey));
+  useEffect(() => {
+    if (!fits || left || refusal) return;
+    const onMessage = (event: MessageEvent) => {
+      const height = fitHeightFrom(event, frameRef.current?.contentWindow);
+      if (height === null) return;
+      rememberFitHeight(fitKey, height);
+      setFitHeight(height);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [fits, fitKey, left, refusal, run]);
 
   if (refusal) {
     const t = frameT();
@@ -380,7 +463,13 @@ export function HtmlFrame({
   // The context is read before the frame is built, so the page runs once,
   // already in its brand (a rebuilt srcdoc would reload, and so tear down, it).
   if (context.state === "loading") {
-    return (
+    return fits ? (
+      <div
+        aria-busy="true"
+        style={{ height: fitHeight }}
+        className="w-full rounded-lg bg-content2"
+      />
+    ) : (
       <div
         aria-busy="true"
         className="h-[min(80vh,900px)] min-h-[420px] w-full rounded-lg bg-content2"
@@ -420,6 +509,7 @@ export function HtmlFrame({
         fill={filled}
         reads={reads}
         themed={themed}
+        height={fits ? fitHeight : undefined}
         onLoad={() => {
           // The srcdoc's own load is the first; any later one is the frame
           // leaving for another address.

@@ -127,6 +127,7 @@ export { registerComputerWakesRoutes } from "./computer-wakes.js";
 export { registerComputerReportRoutes } from "./computer-report.js";
 export { registerPersonalitiesRoutes } from "./personalities.js";
 export { registerComputerAgentsRoutes } from "./computer-agents.js";
+export { registerAgentTemplatesRoutes } from "./agent-templates.js";
 export { registerHostJobsRoutes } from "./host-jobs.js";
 export { registerInstallationsRoutes } from "./installations.js";
 export { registerDiagnoseRoutes } from "./diagnose.js";

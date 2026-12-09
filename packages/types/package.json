@@ -1,6 +1,6 @@
 {
   "name": "@synap-core/types",
-  "version": "1.12.16",
+  "version": "1.12.17",
   "description": "Shared TypeScript types and Zod schemas for the Synap platform",
   "type": "module",
   "publishConfig": {
@@ -32,6 +32,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./form-spec": {
+      "types": "./dist/form-spec/index.d.ts",
+      "import": "./dist/form-spec/index.js"
     },
     "./*": {
       "types": "./dist/*/index.d.ts",

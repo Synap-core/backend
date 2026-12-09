@@ -9,6 +9,7 @@
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -16,12 +17,18 @@ vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 vi.mock("../../../../_lib/object/content/rendered-object", () => ({
   RenderedObject: (p: {
     subject: { slot: string; entityId: string; profileSlug: string };
+    fallback?: ReactNode;
+    sayTooLarge?: boolean;
   }) => (
-    <p
-      data-rendered={p.subject.slot}
-      data-entity={p.subject.entityId}
-      data-kind={p.subject.profileSlug}
-    />
+    <div>
+      <p
+        data-say-too-large={p.sayTooLarge ? "" : undefined}
+        data-rendered={p.subject.slot}
+        data-entity={p.subject.entityId}
+        data-kind={p.subject.profileSlug}
+      />
+      <div data-fallback={p.subject.slot}>{p.fallback}</div>
+    </div>
   ),
 }));
 vi.mock("../console/cell-preview", () => ({
@@ -31,9 +38,9 @@ vi.mock("../console/cell-preview", () => ({
 }));
 
 import { en as shell } from "../copy";
-import { en } from "./copy";
+import { en, kindLooksT } from "./copy";
 import type { KindLookRow, PartLook } from "./kind-looks-model";
-import { LookCanvas } from "./look-console";
+import { LookCanvas, lookSummary } from "./look-console";
 
 const part = (name: string, cellKey: string | null): PartLook => ({
   name,
@@ -118,6 +125,48 @@ describe("an open look's canvas", () => {
     expect(out.match(/data-entity="e-1"/g)).toHaveLength(2);
     expect(out.match(/data-kind="account"/g)).toHaveLength(2);
     expect(out).not.toContain("data-preview");
+    // An editor checks the look here: a card too large to run says so.
+    expect(out.match(/data-say-too-large=""/g)).toHaveLength(2);
+  });
+
+  it("names a chosen cell pod admin cannot draw; only an unchosen part says Synap's default", () => {
+    const out = renderToStaticMarkup(
+      <LookCanvas row={ROW} view="real" records={records()} />
+    );
+    const card = out
+      .split('data-fallback="entity-card"')[1]!
+      .split("data-fallback=")[0]!;
+    const detail = out.split('data-fallback="entity-detail"')[1]!;
+    expect(card).toContain("Drawn by Account KPI card in the Synap app.");
+    expect(card).not.toContain(en["preview.default"]);
+    expect(detail).toContain(en["preview.default"]);
+  });
+
+  it("says Synap's default look for a default part that answers its built-in cell key", () => {
+    // The live pod answers a default part WITH a cell key (Synap's built-in
+    // cell): it is still Synap's default, never "a cell pod admin can't
+    // draw" (founder dogfood, 8 Dec 2026, company kind's detail).
+    const out = renderToStaticMarkup(
+      <LookCanvas
+        row={{
+          ...ROW,
+          look: {
+            card: part("Account KPI card", "generated:account-kpi"),
+            detail: {
+              name: "Synap default",
+              source: "default",
+              chosenBy: "builtIn",
+              cellKey: "__entity-block",
+            },
+          },
+        }}
+        view="real"
+        records={records()}
+      />
+    );
+    const detail = out.split('data-fallback="entity-detail"')[1]!;
+    expect(detail).toContain(en["preview.default"]);
+    expect(detail).not.toContain("in the Synap app");
   });
 
   it("says a kind with no record, and a failed read, never one as the other", () => {
@@ -146,5 +195,16 @@ describe("an open look's canvas", () => {
       "utf8"
     );
     expect(source).toMatch(/useState<LookView>\("preview"\)/);
+  });
+});
+
+describe("the look page's summary says what draws the kind (review round, 8 Dec 2026)", () => {
+  it("names its card and detail, never the Looks list's hint again", () => {
+    const t = kindLooksT();
+    const said = lookSummary(ROW.look, t);
+    expect(said).toBe("Card: Account KPI card · Detail: Synap default");
+    expect(said).not.toBe(en["section.hint"]);
+    expect(lookSummary(null, t)).toBeUndefined();
+    expect(lookSummary("failed", t)).toBeUndefined();
   });
 });

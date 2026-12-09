@@ -111,16 +111,58 @@ describe("console nav", () => {
     expect(bad).toEqual([]);
   });
 
-  it("gives members Home, Requests, History, Settings, Tools and Rules only", () => {
+  it("gives members only the pages whose reads were audited as floored", () => {
     // A page joins this list only after every read behind it was audited as
-    // floored on the caller (decision 8ec6b558, plan Lane C), never by a nav
-    // edit alone.
+    // floored on the caller (decision 8ec6b558, plan Lanes C and M; each
+    // reason sits beside its path in route-policy MEMBER_CONSOLE_PATHS),
+    // never by a nav edit alone.
     const memberIds = NAV_ITEMS.filter((i) => i.audience === "member").map(
       (i) => i.id
     );
     expect([...memberIds].sort()).toEqual(
-      ["history", "home", "review", "rules", "settings", "tools"].sort()
+      [
+        "automations",
+        "history",
+        "home",
+        "marketplace",
+        "members",
+        "processes",
+        "projects",
+        "review",
+        "rules",
+        "settings",
+        "spaces",
+        "tools",
+      ].sort()
     );
+  });
+
+  it("never draws the pod admin's whole-pod read on a page a member opens", () => {
+    // Lane M: each opened page reads the member's floored twin when the
+    // viewer is a member (`useConsoleRole`); the admin read is gated on the
+    // role. A page that calls it unconditionally would answer a member with
+    // FORBIDDEN (or, if the gate were ever widened, a leak).
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const gated: Array<[string, string]> = [
+      ["workspaces/page.tsx", "workspaces.adminOverview"],
+      ["projects/page.tsx", "projects.adminList"],
+      ["processes/page.tsx", "workspaces.adminListAll"],
+      ["automations/page.tsx", "workspaces.adminListAll"],
+      ["members/_lib/pod-admins-section.tsx", "workspaces.adminListAll"],
+      // The ⌘K palette searches Spaces for a member too (a member page).
+      ["components/search-modal.tsx", "workspaces.adminListAll"],
+    ];
+    for (const [file, read] of gated) {
+      const src = readFileSync(join(adminDir, file), "utf8");
+      const at = src.indexOf(`trpc.${read}.useQuery(`);
+      expect(at, `${file} still reads ${read}`).toBeGreaterThan(-1);
+      // The call's options name the role gate within the same call: an
+      // `enabled:` that requires `isAdmin` (never `!isAdmin`).
+      const call = src.slice(at, src.indexOf(");", at));
+      expect(call, `${file}: ${read} is not gated on the role`).toMatch(
+        /enabled:[^,\n]*(?<![!\w])isAdmin\b/
+      );
+    }
   });
 
   it("opens every member page to a member's session, and no admin page", () => {
@@ -323,6 +365,27 @@ describe("the client link contract (@synap-core/types/console)", () => {
     expect(
       consolePath({ page: "review", type: "access", focus: "iss 1" })
     ).toBe(pendingIssuerHref("iss 1"));
+  });
+
+  it("opens every grid card's own page, gated as an admin page", () => {
+    // The Spaces, Projects and Kinds grids (decision 8ec6b558) link each
+    // card to its thing's page by path: a missing page is a dead card, one
+    // outside the admin tier shows an admin read to members.
+    const doors = [
+      [navHref("spaces"), "[id]"],
+      [navHref("projects"), "[id]"],
+      [navHref("kinds"), "[slug]"],
+    ] as const;
+    for (const [list, param] of doors) {
+      expect(existsSync(join(appDir, "(admin)", list, "page.tsx")), list).toBe(
+        true
+      );
+      expect(
+        existsSync(join(appDir, "(admin)", list, param, "page.tsx")),
+        `${list}/${param}`
+      ).toBe(true);
+      expect(routeAccess(`${list}/x`), list).toBe("admin");
+    }
   });
 
   it("addresses object pages the way the console does", () => {

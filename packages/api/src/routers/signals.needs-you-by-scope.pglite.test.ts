@@ -405,10 +405,13 @@ describe("countNeedsYouByScope", () => {
     expect(grouped.podLevel).toBeNull();
     expect(grouped.podLevelTruncated).toBeNull();
 
-    // A KIND's count capped: fill the owed-slot scan cap (100) on a deal in
-    // W1. Notifications never follow a kind, so before this the kind was
-    // uncapped while its space was capped — the flag is per scope.
+    // A KIND past the owed-slot page (100) on a deal in W1. Notifications
+    // never follow a kind, so the kind stays uncapped while its space is
+    // capped — the flag is per scope. The owed page is cut, but the owed
+    // NUMBER is counted in SQL over every owed ask (decision a93a7086): the
+    // kind's count is exact, never a floor, and counts past the page.
     expect(grouped.byKindTruncated.get(W1)!.get("deal")).toBe(false);
+    const dealBefore = grouped.byKind.get(W1)!.get("deal")!;
     await q(
       `insert into focus_sessions (id, user_id, workspace_id, goal, status, origin, subject_entity_id, expected_outputs, metadata, created_at, started_at, updated_at)
        select gen_random_uuid(),$1,$2,'g'||g,'active','human',$3,$4::jsonb,'{}'::jsonb,now(),now(),now()
@@ -432,9 +435,12 @@ describe("countNeedsYouByScope", () => {
     const kind = await signalsRouter
       .createCaller(ctx)
       .count({ workspaceId: W1, profileSlug: "deal" } as never);
-    expect(kind.truncated).toBe(true); // non-vacuity: the kind cap was reached
+    // Every one of the 100 new asks is counted, past the page's 100 (the
+    // old page count stopped at 100 and called itself a floor).
+    expect(kind.needsYou).toBe(dealBefore + 100);
+    expect(kind.truncated).toBe(false);
     const capped = await countNeedsYouByScope(ctx, SCOPES);
     expect(capped.byKind.get(W1)!.get("deal")).toBe(kind.needsYou);
-    expect(capped.byKindTruncated.get(W1)!.get("deal")).toBe(true);
+    expect(capped.byKindTruncated.get(W1)!.get("deal")).toBe(false);
   });
 });

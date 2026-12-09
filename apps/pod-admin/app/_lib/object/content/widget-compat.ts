@@ -13,6 +13,16 @@
  *     (`{ context }`, and the context as the second argument).
  *   - `SynapWidget.query` / `mutate` forward to `window.synap`, so a card's
  *     reads still go through the host bridge and its floor, never anywhere new.
+ *     One answer is reshaped: `entities.get`. The frame read door answers it
+ *     as the procedure does (`{ entity, profile, facets, … }`), and every
+ *     live card written for the widget host reads the entity itself
+ *     (`res.title`, `res.properties`: company, person, task, decision and
+ *     finding cards, the two bar simulators, read on the live pod 8 Dec
+ *     2026), so a card drew "Unnamed company" for Morrow. `SynapWidget.query`
+ *     hands such a card the `entity` the answer carries; `window.synap.query`
+ *     is untouched. The other ops those cards ask (`entities.list`,
+ *     `lifecycle.board`) are read as the door answers them already
+ *     (`res.entities || res.items`, `board.columns`).
  *   - `navigate`, `resize`, `toast`, `error`, `openPanel`, `onUpdate` and
  *     `subscribe` are accepted and do nothing: pod admin is not the work
  *     surface, so a card's "open this" has nowhere to go here.
@@ -34,6 +44,13 @@
  * a sample person INSIDE the frame, and the card is given its id: a preview of
  * a card nobody approved yet draws something real-looking while the host
  * answers no pod read at all.
+ *
+ * Without it, `context` is what the page is about: a record's card or detail
+ * (`CellByKey` drawing a kind's HTML card) hands the RECORD's id and its
+ * space, so `onInit`'s `context.entityId` is the record the card asks the
+ * bridge for, as the widget host gave it (founder dogfood, 7 Dec 2026: every
+ * HTML card on a record drew the default look). A page about no record gets
+ * no entity.
  *
  * It does not widen the sandbox or the policy: it is one inline script and one
  * inline style, both already allowed, and adds no origin.
@@ -82,20 +99,34 @@ function inlineJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
+/** What a running page is about, as the widget host's context names it. */
+export interface WidgetContext {
+  /** The record the page draws (its card or detail). */
+  entityId?: string | null;
+  /** The space it reads in. */
+  workspaceId?: string | null;
+}
+
 /** The compat block, as markup: one style, one script, no closing-tag text inside. */
 export function widgetCompatBlock({
   sample,
   themed = false,
+  context,
 }: {
   sample: boolean;
   /** The host hands its own tokens in and the card reads them: no light palette. */
   themed?: boolean;
+  /** Not with `sample` (the sample is the entity then). */
+  context?: WidgetContext | null;
 }): string {
+  const entityId = sample ? null : (context?.entityId ?? null);
+  const workspaceId = sample ? null : (context?.workspaceId ?? null);
   const script = `(function(){
   "use strict";
   if (window.SynapWidget) return;
   var SAMPLE = ${sample ? inlineJson(PREVIEW_SAMPLE_ENTITY) : "null"};
-  var ctx = { workspaceId: "", entityId: SAMPLE ? SAMPLE.id : undefined, sdkVersion: "2", theme: "light" };
+  var ENTITY = ${inlineJson(entityId)};
+  var ctx = { workspaceId: ${inlineJson(workspaceId ?? "")}, entityId: SAMPLE ? SAMPLE.id : (ENTITY || undefined), sdkVersion: "2", theme: "light" };
   var none = function () {};
   window.SynapWidget = {
     onInit: function (fn) {
@@ -105,7 +136,11 @@ export function widgetCompatBlock({
     subscribe: function () { return none; },
     query: function (operation, params) {
       if (SAMPLE && operation === "entities.get") return Promise.resolve(SAMPLE);
-      return window.synap.query(operation, params);
+      var asked = window.synap.query(operation, params);
+      if (operation !== "entities.get") return asked;
+      return asked.then(function (answer) {
+        return answer && typeof answer === "object" && answer.entity && typeof answer.entity === "object" ? answer.entity : answer;
+      });
     },
     mutate: function (operation, payload) { return window.synap.mutate(operation, payload); }
   };
@@ -116,6 +151,19 @@ export function widgetCompatBlock({
 const LEADING_DOCTYPE = /^(\uFEFF?\s*<!doctype[^>]*>)/i;
 
 /**
+ * The page with `block` in front of it: after a leading doctype, so the page
+ * keeps its rendering mode (a block before the doctype puts it in quirks mode).
+ * The one place a host inserts markup ahead of a page (`withWidgetCompat`,
+ * `withFitHeight`).
+ */
+export function insertAfterDoctype(html: string, block: string): string {
+  const doctype = LEADING_DOCTYPE.exec(html);
+  if (!doctype) return block + html;
+  const lead = doctype[1]!;
+  return lead + block + html.slice(lead.length);
+}
+
+/**
  * The page with the compat block in front of it (after a leading doctype, so
  * the page keeps its rendering mode), or the page untouched when it does not
  * use the widget host. Hand the result to `wrapHtmlForFrame`: the policy and
@@ -123,12 +171,15 @@ const LEADING_DOCTYPE = /^(\uFEFF?\s*<!doctype[^>]*>)/i;
  */
 export function withWidgetCompat(
   html: string,
-  { sample, themed = false }: { sample: boolean; themed?: boolean }
+  {
+    sample,
+    themed = false,
+    context,
+  }: { sample: boolean; themed?: boolean; context?: WidgetContext | null }
 ): string {
   if (!usesWidgetHost(html)) return html;
-  const block = widgetCompatBlock({ sample, themed });
-  const doctype = LEADING_DOCTYPE.exec(html);
-  if (!doctype) return block + html;
-  const lead = doctype[1]!;
-  return lead + block + html.slice(lead.length);
+  return insertAfterDoctype(
+    html,
+    widgetCompatBlock({ sample, themed, context })
+  );
 }

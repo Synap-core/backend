@@ -291,7 +291,10 @@ export {
   type RetirementPlan,
   type SystemProfilesBootLogger,
 } from "./utils/ensure-system-profiles.js";
-export { systemLifecycleKeys } from "./utils/ensure-system-lifecycles.js";
+export {
+  systemLifecycleKeyIn,
+  systemLifecycleKeys,
+} from "./utils/ensure-system-lifecycles.js";
 export {
   APP_KIND,
   APP_MADE_BY,
@@ -324,16 +327,6 @@ export {
   LINKEDIN_CONNECTION_VALUES,
   type LinkedinConnection,
 } from "./utils/linkedin-reach-values.js";
-
-// DEPRECATED: ensureDefaultViews is no longer auto-called. The frontend
-// renders views ephemerally from profile data and persists them only when
-// explicitly saved. The ensure-default-views.ts module is kept for reference
-// but is no longer exported or called automatically.
-//
-// export {
-//   ensureDefaultViews,
-//   type EnsureDefaultViewsResult,
-// } from "./utils/ensure-default-views.js";
 
 // Export ensureDefaultCommands utility
 export {
@@ -684,6 +677,7 @@ export * from "./utils/permissions.js";
 export * from "./utils/automation-owner-access.js";
 export * from "./utils/automation-principal.js";
 export * from "./utils/insert-automation.js";
+export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
@@ -705,8 +699,19 @@ export {
   replicaStoragePrefix,
   peerMayWriteWorkspace,
   planReceivedFile,
+  screenForPeer,
   type ReceivedFilePlan,
+  type PeerScopeRefusal,
 } from "./utils/sync-replica-scope.js";
+export {
+  readRowSpaces,
+  screenSyncEventsForPeer,
+  screenSupplementaryRowsForPeer,
+  isRowId,
+  SYNC_ROW_KINDS,
+  type SyncRowKind,
+  type RowSpaces,
+} from "./utils/sync-row-spaces.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,

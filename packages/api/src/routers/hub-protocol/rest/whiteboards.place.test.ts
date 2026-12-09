@@ -196,6 +196,8 @@ vi.stubGlobal(
 
 const { registerWhiteboardsRoutes } = await import("./whiteboards.js");
 const { buildHandlers } = await import("../../mcp/handlers/build.js");
+const { UNDECLARED_QUERY_WARNING } =
+  await import("../../../services/document-patch/html-page-check.js");
 const { proposalExecRegistry } =
   await import("../../proposals/execution-registry.js");
 const { registerWhiteboardExecutors } =
@@ -483,6 +485,85 @@ describe("creating shapes: applied at once, marked pending, retry-safe", () => {
     });
     expect(body.created.shapeIds).toHaveLength(1);
     expect(m.applies).toHaveLength(0);
+  });
+});
+
+/**
+ * A placed html page is said on the receipt as `synap_create_document` says
+ * it (`readHtmlPage`): a board page declares no reads (it is stored `[]`), so
+ * a `window.synap.query` call reads nothing, and a page that navigates its
+ * frame is named. Each warning says which resource (or slide) it is about.
+ * Rules out "the board stores a page silently" (backend#1709 follow-up) and
+ * "warnings on a page that has none".
+ */
+describe("an html page's warnings ride on the placement receipt", () => {
+  const QUERYING =
+    '<script>window.synap.query("entities.get", {}); window.open("https://example.com/");</script>';
+
+  it("Hub: an html resource and a deck slide, each warning prefixed with where it is", async () => {
+    const res = await place({
+      resources: [
+        { kind: "entity", entityId: ENTITY },
+        { kind: "html", name: "Q", html: QUERYING },
+        {
+          kind: "artboard-deck",
+          preset: "slide-16-9",
+          slides: [{ html: "<h1>1</h1>" }, { html: QUERYING }],
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const warnings = body.warnings as string[];
+    expect(warnings).toContain(`resources[1]: ${UNDECLARED_QUERY_WARNING}`);
+    expect(warnings).toContain(
+      `resources[2].slides[1]: ${UNDECLARED_QUERY_WARNING}`
+    );
+    expect(
+      warnings.some((w) =>
+        w.startsWith("resources[1]: This page opens a new window")
+      )
+    ).toBe(true);
+    // The clean slide and the entity card add nothing.
+    expect(warnings.some((w) => w.startsWith("resources[0]"))).toBe(false);
+    expect(warnings.some((w) => w.startsWith("resources[2].slides[0]"))).toBe(
+      false
+    );
+  });
+
+  it("proposed: the receipt carries them too", async () => {
+    m.verdicts["whiteboard/place"] = proposed("prop-w");
+    const body = await (
+      await place({ resources: [{ kind: "html", name: "Q", html: QUERYING }] })
+    ).json();
+    expect(body.created).toMatchObject({ status: "proposed" });
+    expect(body.warnings).toContain(
+      `resources[0]: ${UNDECLARED_QUERY_WARNING}`
+    );
+  });
+
+  it("MCP synap_place_on_board: the same warnings; a clean page has none", async () => {
+    const r = await buildHandlers.synap_place_on_board!({
+      toolName: "synap_place_on_board",
+      args: {
+        viewId: VIEW,
+        resources: [{ kind: "html", name: "Q", html: QUERYING }],
+      },
+      userId: USER,
+      agentUserId: AGENT,
+      apiKeyScopes: ["mcp.write"],
+      keyWorkspaceId: null,
+    } as never);
+    const out = JSON.parse(
+      (r as { content: Array<{ text?: string }> }).content[0]!.text!
+    );
+    expect(out.warnings).toContain(`resources[0]: ${UNDECLARED_QUERY_WARNING}`);
+    const clean = await (
+      await place({
+        resources: [{ kind: "html", name: "Hi", html: "<p>hi</p>" }],
+      })
+    ).json();
+    expect(clean).not.toHaveProperty("warnings");
   });
 });
 

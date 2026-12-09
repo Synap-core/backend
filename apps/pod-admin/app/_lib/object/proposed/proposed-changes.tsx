@@ -14,21 +14,32 @@
  *           the same layer (the document with its marks, the entity's
  *           fields, the session's outputs and criteria) and the same
  *           decision bar (`DecisionBar`, `proposals.approve` / `reject`).
+ *           A text edit of a document and an entity's change are drawn
+ *           INSIDE the object's view (`changeInViewOf`): the document with
+ *           its marks, the entity's detail cell (handed `proposed` when it
+ *           declared it) or its fields, one line saying who asked, the bar;
+ *           no request frame around them.
  *           "Show as it is now" goes back to the object.
  *   several one at a time, oldest first, never merged; a picker ("2 of 3")
  *           and the overlap said when two touch the same part.
  *   decided the panel closes, the object, the waiting list AND the request
  *           itself are read again: the change is part of the object, the
- *           chip counts what still waits.
+ *           chip counts what still waits. Where the bar was, ONE line says
+ *           it ("Approved by you · Undo") until the page is left, whichever
+ *           way the change was opened (the chip or `?change=`); no toast
+ *           says it a second time (rule 89d5beaa, founder 7 Dec 2026).
  *   named   `?change=<id>`: where the request is drawn is decided by ITS OWN
  *           read (`proposals.get`), never by the waiting list alone. A list
  *           that has not caught up (a stale or failed read, the moment after
  *           a decision) must not draw a request that still waits ABOVE the
  *           object: that drew the page twice, its bar between them (founder,
  *           7 Dec 2026). Still undecided: drawn in place of the object, as
- *           the panel draws it. Decided: one slim line, the change folded,
- *           then the object. While its read is asked again, nothing is
- *           guessed: a spinner.
+ *           the panel draws it. Decided earlier: nothing above the object
+ *           on a page with a history line (the line holds its entry,
+ *           `decidedChangeId` is the entry it opens on); on a page without
+ *           one (a document, a session, a skill or rule) one line with a
+ *           door to the request's details. While its read is asked again,
+ *           nothing is guessed: a spinner.
  *
  * Reads: `proposals.list` by target, pending (`pendingChangesInput`, the
  * history line's read, so the two share one answer), then `proposals.get`
@@ -87,19 +98,35 @@ export interface ProposedChanges {
   toggle: () => void;
   pick: (id: string) => void;
   close: () => void;
-  /** A decision was made here: read the object and the list again. */
-  decided: () => void;
   /**
-   * The request the address named (`?change=<id>`) that no longer waits: the
-   * object's page draws it above the object, decided line and change folded.
+   * A decision on this request was made here: read the object and the list
+   * again, and say it in one line until the page is left.
+   */
+  decided: (proposalId: string) => void;
+  /**
+   * The request the address named (`?change=<id>`) that no longer waits. On
+   * a page with a history line nothing is drawn above the object: this is
+   * the entry the history line opens on. Elsewhere its one decided line,
+   * with a door to its details.
    */
   decidedChangeId: string | null;
+  /** The request decided on this page, said by one line until it is left. */
+  justDecidedId: string | null;
+  /** The page's header holds the object's history line (`HistoryLine`). */
+  historyLine: boolean;
 }
 
 /** The changes waiting on one object, and which one its page shows. */
 export function useProposedChanges(
   targetId: string,
-  { onLanded }: { onLanded?: () => void } = {}
+  {
+    onLanded,
+    historyLine = false,
+  }: {
+    onLanded?: () => void;
+    /** The page draws the object's history line: a decided request is its entry. */
+    historyLine?: boolean;
+  } = {}
 ): ProposedChanges {
   const list = trpc.proposals.list.useQuery(pendingChangesInput(targetId), {
     staleTime: 30_000,
@@ -110,6 +137,8 @@ export function useProposedChanges(
   const [open, setOpen] = useState(named !== null);
   const [picked, setPicked] = useState<string | null>(named);
   const [looking, setLooking] = useState<string | null>(named);
+  // Decided HERE, through the chip or the address alike: one result.
+  const [justDecided, setJustDecided] = useState<string | null>(null);
 
   const read: PendingRead = list.isError
     ? { status: "failed", retry: () => void list.refetch() }
@@ -134,6 +163,8 @@ export function useProposedChanges(
   });
   return {
     decidedChangeId: opened.kind === "decided" ? opened.id : null,
+    justDecidedId: justDecided,
+    historyLine,
     read,
     open: open && shown !== null,
     shown,
@@ -147,9 +178,10 @@ export function useProposedChanges(
       setOpen(false);
       setLooking(null);
     },
-    decided: () => {
+    decided: (id) => {
       setOpen(false);
       setPicked(null);
+      setJustDecided(id);
       void utils.proposals.list.invalidate();
       void utils.activity.list.invalidate();
       onLanded?.();
@@ -224,6 +256,7 @@ export function ProposedChangesDoor({
   chip?: boolean;
   children: ReactNode;
 }) {
+  const named = namedRequestOf(changes);
   const showsChip =
     chip &&
     (changes.read.status === "failed" ||
@@ -235,10 +268,11 @@ export function ProposedChangesDoor({
         <ProposedChangePanel changes={changes} shown={changes.shown} />
       ) : (
         <>
-          {changes.decidedChangeId ? (
+          {named ? (
             <NamedRequest
-              key={changes.decidedChangeId}
-              proposalId={changes.decidedChangeId}
+              key={named.id}
+              proposalId={named.id}
+              decidedAs={named.as}
               changes={changes}
             >
               {children}
@@ -251,6 +285,27 @@ export function ProposedChangesDoor({
     </>
   );
 }
+
+/**
+ * The request drawn with the object when no change is open, and how a
+ * decided one is said: the one decided here, as its line ("Approved by you
+ * · Undo"); one the address named, as nothing on a page whose history line
+ * holds it, else as its line with a door to its details.
+ */
+function namedRequestOf(
+  changes: ProposedChanges
+): { id: string; as: DecidedAs } | null {
+  if (changes.justDecidedId) return { id: changes.justDecidedId, as: "line" };
+  if (changes.decidedChangeId)
+    return {
+      id: changes.decidedChangeId,
+      as: changes.historyLine ? "history" : "details",
+    };
+  return null;
+}
+
+/** How a decided request is said on its object (`namedRequestOf`). */
+type DecidedAs = "line" | "details" | "history";
 
 /** The change shown in place: the picker, the overlap, the request itself. */
 function ProposedChangePanel({
@@ -358,6 +413,7 @@ function ProposedChangePanel({
         key={shown.id}
         proposalId={shown.id}
         onDecided={changes.decided}
+        decided="line"
       />
     </section>
   );
@@ -401,10 +457,12 @@ function RequestLoading() {
  */
 function NamedRequest({
   proposalId,
+  decidedAs,
   changes,
   children,
 }: {
   proposalId: string;
+  decidedAs: DecidedAs;
   changes: ProposedChanges;
   children: ReactNode;
 }) {
@@ -416,9 +474,15 @@ function NamedRequest({
   if (read.isLoading || (waits && read.isFetching)) return <RequestLoading />;
   if (waits && data)
     return <ProposedChangePanel changes={changes} shown={data} />;
+  // Decided earlier, on a page whose history line holds it: the object alone.
+  if (decidedAs === "history") return <>{children}</>;
   return (
     <>
-      <ObjectRequest proposalId={proposalId} onDecided={changes.decided} />
+      <ObjectRequest
+        proposalId={proposalId}
+        onDecided={changes.decided}
+        decided={decidedAs}
+      />
       {children}
     </>
   );
@@ -428,9 +492,12 @@ function NamedRequest({
 function ObjectRequest({
   proposalId,
   onDecided,
+  decided,
 }: {
   proposalId: string;
-  onDecided: () => void;
+  onDecided: (proposalId: string) => void;
+  /** Once decided, its one line, with or without the door to its details. */
+  decided: "line" | "details";
 }) {
   const { query, sourceExits, workspaceName } = useProposalReview(proposalId);
   const { identity } = useReceiverIdentity();
@@ -449,6 +516,7 @@ function ObjectRequest({
     <ProposalReviewBody
       proposal={p}
       place="object"
+      objectDecided={decided}
       // The object's page tells no story of the request: its head, its
       // change, why, and the bar (its full story is a door away).
       story={{ story: null, read: { status: "off" } }}
@@ -460,7 +528,7 @@ function ObjectRequest({
       // verbs again above the object (founder, 7 Dec 2026).
       onDecided={() => {
         void query.refetch();
-        onDecided();
+        onDecided(proposalId);
       }}
       barClassName="bottom-0 py-3"
     />

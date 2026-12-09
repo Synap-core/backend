@@ -1,29 +1,48 @@
 "use client";
 
 /**
- * The list / gallery switch of a list page: two icon buttons, one pressed.
+ * The list / gallery (/ map) switch of a list page: icon buttons, one
+ * pressed. `layouts` names which ones the page offers (default list and
+ * gallery; Kinds offers gallery and map, the map being a bundle cell).
  * Not a filter (it changes how the rows are drawn, never which), so it sits
  * in the toolbar row's tabs slot (page-grammar §9). Where the choice is kept
  * is the page's business (Tools: this browser; Display: the person's
  * preferences); the words are the page's, given as `labels`.
  */
-import { LayoutGrid, List } from "lucide-react";
+import { LayoutGrid, List, Network, type LucideIcon } from "lucide-react";
 
 export type ListLayout = "list" | "gallery";
+/** Every layout a switch may offer: a list page's two, and a map. */
+export type SwitchLayout = ListLayout | "map";
 
-export function ViewSwitch({
+const ICONS: Record<SwitchLayout, LucideIcon> = {
+  list: List,
+  gallery: LayoutGrid,
+  map: Network,
+};
+const LIST_LAYOUTS: readonly ListLayout[] = ["list", "gallery"];
+
+export function ViewSwitch<L extends SwitchLayout = ListLayout>({
   view,
   onChange,
   labels,
+  layouts = LIST_LAYOUTS as readonly SwitchLayout[] as readonly L[],
 }: {
-  view: ListLayout;
-  onChange: (v: ListLayout) => void;
-  labels: { aria: string; list: string; gallery: string };
+  view: L;
+  onChange: (v: L) => void;
+  /** A label for each layout offered. */
+  labels: { aria: string } & Partial<Record<L, string>>;
+  /** The layouts offered, in order (default list and gallery). */
+  layouts?: readonly L[];
 }) {
-  const options = [
-    { key: "list" as const, label: labels.list, Icon: List },
-    { key: "gallery" as const, label: labels.gallery, Icon: LayoutGrid },
-  ];
+  const named = labels as Partial<Record<SwitchLayout, string>>;
+  const options = layouts.map(
+    (key): { key: L; label: string; Icon: LucideIcon } => ({
+      key,
+      label: named[key] ?? key,
+      Icon: ICONS[key as SwitchLayout],
+    })
+  );
   return (
     <div
       role="group"

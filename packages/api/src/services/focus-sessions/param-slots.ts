@@ -18,11 +18,18 @@
  * back to that launcher as a refusal ({@link missingParamsRefusal}; the run
  * doors throw `PlaybookParamsError` with `onMissingRequired: "refuse"`), never
  * as a slot in the person's Needs you: the launcher was given the job of
- * supplying it.
+ * supplying it. The follow door holds the same rule since decision a93a7086
+ * Q4 (founder, 8 Dec 2026): an agent's follow is refused, a person's owes.
+ *
+ * RETIRED WHEN THE VALUE ARRIVES (decision a93a7086 Q4, finding 08c8dd19): a
+ * value given by another door (a re-follow's params, the goal's params, an
+ * answer to a sibling slot) retires the slot still asking for it
+ * ({@link retireSuppliedParamSlots}, `param_supplied`).
  */
 
 import type {
   ExpectedOutput,
+  OutputRetiredReason,
   PlaybookParam,
   PlaybookParamType,
   SlotAnswerValue,
@@ -30,8 +37,10 @@ import type {
 import {
   validatePlaybookParams,
   describeParamTypeError,
+  isAbsentParamValue,
 } from "@synap/playbooks";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
+import { deliverableOwedBy } from "@synap-core/types/units";
 import {
   isCredentialFieldName,
   isDeclinedValue,
@@ -76,12 +85,15 @@ export function paramOwedSlots(
 
 /**
  * The refusal an AGENT gets instead of a param slot (E3): what is missing, by
- * name and type, and that nothing was started. Same naming as the slot's `why`.
+ * name and type, and that nothing was started (a start) or changed (a follow).
+ * Same naming as the slot's `why`.
  */
 export function missingParamsRefusal(
   missing: readonly PlaybookParam[],
   /** What needs the values — the playbook's or the track's name. */
-  sourceName: string
+  sourceName: string,
+  /** The door refusing: a start, or a follow of a live session (Q4). */
+  door: "start" | "follow" = "start"
 ): string {
   const named = missing
     .map(
@@ -93,7 +105,61 @@ export function missingParamsRefusal(
         }`
     )
     .join(", ");
-  return `"${sourceName}" needs ${named}. Nothing was started: pass ${missing.length === 1 ? "it" : "them"} in params and start again.`;
+  const them = missing.length === 1 ? "it" : "them";
+  return door === "follow"
+    ? `"${sourceName}" needs ${named}. Nothing was changed: pass ${them} in params with followPlaybookId and follow again.`
+    : `"${sourceName}" needs ${named}. Nothing was started: pass ${them} in params and start again.`;
+}
+
+/**
+ * The param slots still asking the person for a value that has now ARRIVED,
+ * stamped retired `param_supplied` (decision a93a7086 Q4, finding 08c8dd19).
+ * `supplied` names the params that now hold a value, whatever door wrote it.
+ *
+ * Only a slot the person still owes (`deliverableOwedBy`) and never answered:
+ * an answered one keeps its answer, a done or retired one is history. A
+ * retirement, never a delete and never `done` (nobody answered THIS card), so
+ * clearing the two stamps puts it back. Pure; `null` = nothing to retire.
+ */
+export function retireSuppliedParamSlots(
+  outputs: readonly ExpectedOutput[],
+  supplied: Iterable<string>,
+  now: Date = new Date()
+): ExpectedOutput[] | null {
+  const names = new Set(supplied);
+  if (names.size === 0) return null;
+  const at = now.toISOString();
+  let changed = false;
+  const next = outputs.map((o) => {
+    if (
+      !o ||
+      typeof o !== "object" ||
+      o.kind !== PARAM_SLOT_KIND ||
+      !o.paramName ||
+      !names.has(o.paramName) ||
+      o.answer != null ||
+      deliverableOwedBy(o) !== "you"
+    ) {
+      return o;
+    }
+    changed = true;
+    return {
+      ...o,
+      retiredAt: at,
+      retiredReason: "param_supplied" as const satisfies OutputRetiredReason,
+    };
+  });
+  return changed ? next : null;
+}
+
+/** The names in a params bag that hold a value (an empty string is none). Pure. */
+export function suppliedParamNames(params: unknown): string[] {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return [];
+  }
+  return Object.entries(params as Record<string, unknown>)
+    .filter(([, v]) => !isAbsentParamValue(v))
+    .map(([k]) => k);
 }
 
 /**

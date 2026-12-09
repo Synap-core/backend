@@ -20,7 +20,7 @@
 #      refused, nothing runs, each one answered.
 #   L. the update lock held by a live operation: failed, nothing runs.
 #   E. every answer is a `pod.clean` event; the request is taken (no .path loop).
-#   M. the mounts: the backend writes state/kit and state/clean only, never
+#   M. the mounts: the backend writes state/kit, state/clean and state/backup-plan only, never
 #      state/requests/ (update, compose, archive requests) nor the deploy dir.
 # NOT covered: systemd itself (request-units.test.sh emulates the .path unit
 # from the rendered templates, including synap-clean.path); real Docker.
@@ -188,8 +188,8 @@ ask "$(req prune-build-cache)"; SYNAP_CLEAN_LOCK_WAIT=1 host; rc=$?
 mounts="$(awk '/^  backend:$/ { b = 1; next } b && /^  [a-z]/ { b = 0 } b && /^      - \./ { print $2 }' "$HERE/deploy/docker-compose.yml")"
 [ -n "$mounts" ] && ok "mounts: read the backend's binds: $(echo $mounts)" || bad "mounts: no backend binds found — the scan is blind"
 rw="$(printf '%s\n' $mounts | grep -v ':ro$' | sort | tr '\n' ' ')"
-[ "$rw" = "./state/clean:/opt/synap/deploy/state/clean:rw ./state/kit:/opt/synap/deploy/state/kit:rw " ] \
-  && ok "mounts: the backend may write state/kit and state/clean only" || bad "mounts: the backend's writable binds are: $rw"
+[ "$rw" = "./state/backup-plan:/opt/synap/deploy/state/backup-plan:rw ./state/clean:/opt/synap/deploy/state/clean:rw ./state/kit:/opt/synap/deploy/state/kit:rw " ] \
+  && ok "mounts: the backend may write state/kit, state/clean and state/backup-plan (W2a) only" || bad "mounts: the backend's writable binds are: $rw"
 grep -qE '^PathExists=@DEPLOY_DIR@/state/clean/request\.json$' "$HERE/deploy/systemd/synap-clean.path" \
   && ok "mounts: synap-clean.path watches state/clean/request.json, the file the backend writes" || bad "mounts: synap-clean.path watches $(grep PathExists "$HERE/deploy/systemd/synap-clean.path")"
 

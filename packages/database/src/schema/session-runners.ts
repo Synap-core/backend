@@ -23,6 +23,11 @@
  * Since 0389 it also carries the model and provider the runner says it runs
  * on (`X-Synap-Model` / `X-Synap-Model-Provider`): facts, not identity.
  *
+ * Since 0497 it also records how a worker's run ENDED: its exit code
+ * (`X-Synap-Run-Exit`, text so a signal name fits), its verdict
+ * (`X-Synap-Run-Verdict`: done / blocked / failed) and which program launched
+ * it (`launched_by`, from `X-Synap-Runner`: worker / waker / bridge).
+ *
  * Read floor = the session's (`sessionRunnerReadableWhere`,
  * `access/registry.ts`). `user_id` is the session owner, copied as the
  * visibility floor like `session_evaluations.user_id`.
@@ -111,6 +116,15 @@ export const sessionRunners = pgTable(
      * unlisted one. NULL = unknown, never "anthropic". Never a URL.
      */
     provider: text("provider"),
+    /**
+     * How the run's process ended (0497, `X-Synap-Run-Exit`): an integer exit
+     * code or a signal name (`SIGTERM`). NULL = not ended, or none said.
+     */
+    exitCode: text("exit_code"),
+    /** The run's verdict at its end (0497, `RUN_VERDICTS`); NULL = none said. */
+    verdict: text("verdict"),
+    /** The program that launched it (0497, `RUN_LAUNCHERS`); NULL = unknown. */
+    launchedBy: text("launched_by"),
     firstSeenAt: timestamp("first_seen_at", {
       mode: "date",
       withTimezone: true,

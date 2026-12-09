@@ -21,6 +21,11 @@
  * end of the canvas's switch row, never a header button or a ⋯ item: it opens
  * the item's reader page (`/open/cell/<key>`, `/open/document/<id>`), the
  * same one a shared link opens, in this tab.
+ *
+ * A SHEET (design f1979d03, "Use it for…") takes the inspector's place while
+ * it is open: one side only, never a second panel beside the inspector.
+ * Docked, it is drawn with its title and a ✕; below 1024 px it opens in the
+ * same drawer.
  */
 import {
   Button,
@@ -37,6 +42,7 @@ import {
   Maximize2,
   MoreHorizontal,
   PanelRight,
+  X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
@@ -84,6 +90,13 @@ export interface ConsoleMenuItem {
   danger?: boolean;
 }
 
+/** A step-by-step task that takes the inspector's place while it is open. */
+export interface ConsoleSheet {
+  title: string;
+  content: ReactNode;
+  onClose: () => void;
+}
+
 export interface InspectorTab {
   key: string;
   label: string;
@@ -112,6 +125,7 @@ export function ObjectConsole<K extends string>({
   pageHref,
   canvas,
   inspector,
+  sheet = null,
 }: {
   /** The trail: the section's list. */
   back: ConsoleBack;
@@ -122,8 +136,11 @@ export function ObjectConsole<K extends string>({
   /** The ONE state mark of the header. */
   badge?: { kind: StatusKind; label: string } | null;
   summary?: ReactNode;
-  /** At most one: the next move. */
-  primary?: ReactNode;
+  /**
+   * At most one: the next move. A function when the move opens an inspector
+   * tab (Apply to a kind opens Used by).
+   */
+  primary?: ReactNode | ((api: ConsoleCanvasApi) => ReactNode);
   /** The ⋯ menu; omitted when empty. */
   menu?: readonly ConsoleMenuItem[];
   /** The canvas's views; the switch is drawn only with two or more. */
@@ -137,6 +154,8 @@ export function ObjectConsole<K extends string>({
   /** The thing itself; a function when its states lead to the inspector. */
   canvas: ReactNode | ((api: ConsoleCanvasApi) => ReactNode);
   inspector: readonly InspectorTab[];
+  /** Open: drawn in the inspector's place (one side only). */
+  sheet?: ConsoleSheet | null;
 }) {
   const t = useT(CATALOGS);
   const docked = useMediaQuery(INSPECTOR_DOCKED);
@@ -151,7 +170,9 @@ export function ObjectConsole<K extends string>({
   useEffect(() => {
     if (docked) setDrawerOpen(false);
   }, [docked]);
-  const panel = (
+  const panel = sheet ? (
+    sheet.content
+  ) : (
     <InspectorTabs
       tabs={inspector}
       label={t("console.inspector")}
@@ -159,6 +180,7 @@ export function ObjectConsole<K extends string>({
       onSelect={setTab}
     />
   );
+  const closeSheet = t("console.closeSheet", { name: sheet?.title ?? "" });
   const pageName = t("console.openPage");
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -187,7 +209,7 @@ export function ObjectConsole<K extends string>({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {primary}
+          {typeof primary === "function" ? primary({ openInspector }) : primary}
           {!docked && (
             <Button
               size="sm"
@@ -294,13 +316,39 @@ export function ObjectConsole<K extends string>({
             // in reach.
             className="sticky top-4 max-h-[calc(100dvh-5rem)] min-w-0 overflow-y-auto overscroll-contain border-l border-foreground/[0.08] pl-5 pr-1"
           >
-            {panel}
+            {sheet ? (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <h2 className="min-w-0 truncate text-[14px] font-medium text-foreground">
+                    {sheet.title}
+                  </h2>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    radius="md"
+                    aria-label={closeSheet}
+                    title={closeSheet}
+                    onPress={sheet.onClose}
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </Button>
+                </div>
+                {panel}
+              </div>
+            ) : (
+              panel
+            )}
           </aside>
         ) : (
           <DetailDrawer
-            isOpen={drawerOpen}
-            onClose={() => setDrawerOpen(false)}
-            title={title}
+            // An open sheet opens the drawer; closing the drawer closes it.
+            isOpen={drawerOpen || sheet !== null}
+            onClose={() => {
+              setDrawerOpen(false);
+              sheet?.onClose();
+            }}
+            title={sheet?.title ?? title}
           >
             {panel}
           </DetailDrawer>

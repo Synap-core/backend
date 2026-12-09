@@ -32,6 +32,14 @@
  * Assertions read the stored rows (reachability), never a door's reply alone.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
+
+// The acting person owns the pod: a template install is a pod admin's
+// (finding e5d12f7d). Under test here is the apply, not who may run it.
+const podAdmins = vi.hoisted(() => new Set<string>());
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => podAdmins.has(userId),
+}));
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -319,6 +327,7 @@ import { workspaceCatalogRouter } from "../../routers/workspaces.js";
 import { stripComments } from "../../../../../scripts/strip-comments.mjs";
 
 const OWNER = randomUUID();
+podAdmins.add(OWNER);
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -1858,6 +1867,62 @@ describe("a compose onto a space the caller may only VIEW is refused as such", (
   it("Hub /packages/apply answers 403, never 500", async () => {
     const run = await DOORS[1]!.apply(pkg, await viewOnlyBase());
     expect(run.status, JSON.stringify(run.reply)).toBe(403);
+  });
+});
+
+// ── An install onto a member's private space ───────────────────────────────
+//
+// Finding e5d12f7d: only a pod admin decides a template install, and a pod
+// admin may not be a member of a member's private space. The apply runs as
+// the approver and writes into the space, so the approval is refused with
+// what to do, before anything is written (no pack recorded, no playbook).
+
+describe("a pod admin outside a member's private space approves a pack onto it", () => {
+  it("is refused with what to do, and nothing is written", async () => {
+    const id = randomUUID();
+    const member = randomUUID();
+    const base = `private-${id.slice(0, 8)}`;
+    await q(`insert into users (id, email) values ($1, $2)`, [
+      member,
+      `${member.slice(0, 8)}@x.test`,
+    ]);
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, provisioning_status, settings) values ($1,$2,$3,$4,'active',$5::jsonb)`,
+      [
+        id,
+        `Private ${id.slice(0, 8)}`,
+        member,
+        base,
+        JSON.stringify({
+          template: { slug: base, version: "b-1", state: "active", at: "t0" },
+        }),
+      ]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), id, member]
+    );
+    const approveDoor = DOORS.find((d) =>
+      d.name.startsWith("approve workspace/create")
+    )!;
+    const run = await approveDoor.apply(
+      {
+        slug: `${base}-pack`,
+        version: "p-1",
+        playbooks: ["Private pack play"],
+      },
+      id
+    );
+    expect(run.threw).toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("ask its owner to add you"),
+    });
+    expect(await playbooksIn(id)).not.toContain("Private pack play");
+    const { rows } = await q<{ settings: unknown }>(
+      `select settings from workspaces where id = $1`,
+      [id]
+    );
+    expect(readTemplateState(rows[0]!.settings)?.packs ?? []).toEqual([]);
   });
 });
 

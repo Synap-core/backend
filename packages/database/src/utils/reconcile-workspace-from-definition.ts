@@ -40,8 +40,8 @@
  *     pod-wide profile are added as WORKSPACE OVERLAYS (workspace_id = this ws)
  *     so they never leak to sibling workspaces.
  *   • Views are find-or-create-by-name (the create path blind-inserts → would
- *     duplicate every run); bento/flow views are skipped here (bento dashboards
- *     have their own idempotent `ensureProfileBento` path).
+ *     duplicate every run); bento/flow views are skipped here (a bento comes
+ *     only from the create path, when the template declares one).
  *   • Settings (capabilities/subtype/visibility) are merged additively.
  *
  * `dryRun: true` computes the full diff without writing — use it to preview.
@@ -115,6 +115,7 @@ import { createLogger } from "@synap-core/core";
 import { writeTemplateState } from "./template-state.js";
 import { projectTemplateIntent } from "./workspace-intent.js";
 import { insertAutomation } from "./insert-automation.js";
+import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
   installTemplateDocuments,
   resolveDocumentSidebarItem,
@@ -1769,7 +1770,12 @@ export async function reconcileWorkspaceFromDefinition(
         eq(automations.workspaceId, workspaceId),
         drizzleSql`lower(${automations.name}) = lower(${auto.name})`
       ),
-      columns: { id: true, metadata: true, version: true },
+      columns: {
+        id: true,
+        metadata: true,
+        version: true,
+        flowDefinition: true,
+      },
     });
 
     if (!existing) {
@@ -1806,6 +1812,14 @@ export async function reconcileWorkspaceFromDefinition(
           report.automations.skipped.push(auto.name);
           continue;
         }
+        if (inserted) {
+          await syncPlaybookRunStarters(
+            dbConn,
+            inserted.id,
+            flowDefinition,
+            "new"
+          );
+        }
       }
       report.automations.created.push(auto.name);
       continue;
@@ -1838,6 +1852,13 @@ export async function reconcileWorkspaceFromDefinition(
           updatedAt: new Date(),
         })
         .where(eq(automations.id, existing.id));
+      // The `starter` rows follow the overwritten flow (the one writer).
+      await syncPlaybookRunStarters(
+        dbConn,
+        existing.id,
+        flowDefinition,
+        existing.flowDefinition
+      );
     }
   }
 

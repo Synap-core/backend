@@ -170,6 +170,8 @@ export const DOMAIN_POSITIONAL = [
 export const ALLOWLIST = {
   "packages/types/src/vocabulary/object-kinds.ts":
     "the ONE noun door (rules/vocabulary): it must name the kinds it labels, catalog or not",
+  "packages/types/src/agents/work-protocol.ts":
+    "the ONE work-protocol rule the pod and a computer's worker share (moved from synap-cli, decision a47cab7b): a session that declares a pull-request output is launched as code work, so the rule must name that output kind",
 };
 
 /** Split an identifier or text into lowercase words. */

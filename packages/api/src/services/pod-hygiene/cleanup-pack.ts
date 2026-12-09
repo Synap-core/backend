@@ -7,8 +7,11 @@
  *   - `close_session`  work sessions the reaper already marked `stale`, with no
  *                      activity for STALE_SESSION_DAYS;
  *   - `withdraw_ask`   asks the person still owes on a session that ENDED
- *                      (closed, failed) over ENDED_ASK_DAYS ago: nothing else
- *                      ever retires them (a cancel does, a close does not);
+ *                      (closed, failed) or went STALE, last active over
+ *                      ENDED_ASK_DAYS ago: nothing else ever retires them (a
+ *                      cancel does, a close does not). A stale session's asks
+ *                      need not wait for it to be closed first (founder
+ *                      decision a93a7086, Q8);
  *   - `archive_automation` the automation-health warden folded in (W-B4): an
  *                      enabled, producer-backed automation past the warden's
  *                      grace that never ran (`findZeroRunAutomations`). An
@@ -76,6 +79,7 @@ import {
   CLEANUP_ACTION_SUBJECT_KIND,
   CLEANUP_ACTION_REVERSIBLE,
   KEEP_DAYS,
+  MAX_ASKS_PER_PACK,
   MAX_ITEMS_PER_ACTION,
   MAX_ITEMS_PER_PACK,
   SUPERSEDE_AFTER_DAYS,
@@ -91,7 +95,10 @@ import {
   readItemDispositions,
 } from "@synap-core/types/proposals/item-pack";
 import { shortenTitle } from "@synap-core/types/titles";
-import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import {
+  resolveSessionTitle,
+  type SessionStatus,
+} from "@synap-core/types/focus-sessions";
 import { emitSideEffects } from "@synap/events";
 import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
@@ -109,9 +116,25 @@ export const STALE_SESSION_DAYS = 30;
 /** Read by the diagnose section. Old proposals are not packed: an expiry cannot be taken back. */
 export const OLD_PROPOSAL_DAYS = 30;
 export const KIND_MIN_AGE_DAYS = 30;
-/** An ended session's leftover asks settle this long before they are packed. */
+/**
+ * An ended or idle session's leftover asks settle this long (since its last
+ * activity) before they are packed.
+ */
 export const ENDED_ASK_DAYS = 7;
-/** Ended sessions read for leftover asks in one scan. */
+/**
+ * The session statuses whose owed asks a pack may withdraw: ended (`closed`,
+ * `failed`) or `stale` — the reapers' "quiet past its window", which a write
+ * reopens (founder decision a93a7086, Q8: one approval retires the questions
+ * of ended or stale sessions). Read by the scan, the agent's filing door and
+ * the approval, so the three cannot fork. A stale session that is reopened
+ * reads what was withdrawn and may ask again.
+ */
+export const ASK_SETTLED_SESSION_STATUSES: readonly SessionStatus[] = [
+  "closed",
+  "failed",
+  "stale",
+];
+/** Ended or idle sessions read for leftover asks in one scan. */
 const ENDED_ASK_SESSIONS_CAP = 500;
 /** A refused item is left to settle this long before it is proposed again. */
 export const REFUSED_SETTLE_DAYS = 7;
@@ -166,8 +189,11 @@ function idleSince(item: CleanupPackItem): number {
 
 /**
  * PURE: candidates → the pack's items. Oldest first per action, at most
- * MAX_ITEMS_PER_ACTION per action and MAX_ITEMS_PER_PACK in all; everything cut
- * is counted in `truncated`, never dropped silently.
+ * MAX_ITEMS_PER_ACTION per action and MAX_ITEMS_PER_PACK in all — except
+ * `withdraw_ask`, up to MAX_ASKS_PER_PACK on its own budget (a backlog of moot
+ * questions retires in one approval, founder decision a93a7086 Q8; why asks
+ * and only asks: `MAX_ASKS_PER_PACK`). Everything cut is counted in
+ * `truncated`, never dropped silently.
  */
 export function buildCleanupPackItems(
   candidates: readonly CleanupCandidate[]
@@ -177,16 +203,22 @@ export function buildCleanupPackItems(
 } {
   const items: CleanupPackItem[] = [];
   const truncated = {} as Record<CleanupPackAction, number>;
+  // Items the person judges one by one: every action but `withdraw_ask`.
+  let judged = 0;
   for (const action of CLEANUP_PACK_ACTIONS) {
     const mine = candidates
       .map((c) => c.item)
       .filter((i) => i.action === action)
       .sort((a, b) => idleSince(a) - idleSince(b));
-    const take = Math.min(
-      mine.length,
-      MAX_ITEMS_PER_ACTION,
-      MAX_ITEMS_PER_PACK - items.length
-    );
+    const asks = action === "withdraw_ask";
+    const take = asks
+      ? Math.min(mine.length, MAX_ASKS_PER_PACK)
+      : Math.min(
+          mine.length,
+          MAX_ITEMS_PER_ACTION,
+          MAX_ITEMS_PER_PACK - judged
+        );
+    if (!asks) judged += take;
     truncated[action] = mine.length - take;
     items.push(...mine.slice(0, take));
   }
@@ -416,7 +448,7 @@ export async function loadPackRows(now: Date): Promise<StoredPack[]> {
       // The keys the don't-nag rule and the supersede read, never the whole
       // `data` (rule read-performance). `items` is whole: the shared reader
       // validates each item before its ref counts (at most
-      // MAX_ITEMS_PER_PACK per pack).
+      // MAX_ITEMS_PER_PACK + MAX_ASKS_PER_PACK per pack).
       data: drizzleSql<unknown>`jsonb_build_object(
         'schema', ${proposals.data} -> 'schema',
         'origin', ${proposals.data} -> 'origin',
@@ -532,7 +564,7 @@ export async function gatherCleanupCandidates(
     });
   }
 
-  // Asks left owed on ENDED sessions, one item per ask.
+  // Asks left owed on ENDED or STALE sessions, one item per ask.
   const endedRows = await db
     .select({
       id: focusSessions.id,
@@ -546,7 +578,7 @@ export async function gatherCleanupCandidates(
     .from(focusSessions)
     .where(
       and(
-        inArray(focusSessions.status, ["closed", "failed"]),
+        inArray(focusSessions.status, [...ASK_SETTLED_SESSION_STATUSES]),
         lt(
           focusSessions.updatedAt,
           drizzleSql`${cutoffIso(now, ENDED_ASK_DAYS)}::timestamptz`

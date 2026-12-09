@@ -163,6 +163,7 @@ beforeAll(async () => {
       "scope_kind" text NOT NULL,
       "user_id" text,
       "workspace_id" text,
+      "project_id" text,
       "subject_kind" text NOT NULL,
       "subject_id" text,
       "content_kind" text NOT NULL,
@@ -178,6 +179,7 @@ beforeAll(async () => {
       "scope_kind",
       COALESCE("user_id", ''),
       COALESCE("workspace_id", ''),
+      COALESCE("project_id", ''),
       "subject_kind",
       "content_kind",
       "surface"

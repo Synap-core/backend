@@ -757,12 +757,26 @@ export interface RetireProjectTwinsOp extends BaseOp {
  *   - `entity-bento`     `entities.system_data.bentoViewId` → that view;
  *   - `cell-relation`    `relations` `cell --references--> entity`
  *                        (`cellInstances.link`) → that cell instance.
+ *   - `scope-home`       a space's or a project's Home (lane H3, design
+ *                        "Home: one door"): the scope's home binding row
+ *                        (`renderer_bindings`, subject_kind workspace |
+ *                        project), else the space's start page mirror
+ *                        (`settings.layout.primarySurface`), unless a Home
+ *                        is already attached in its `detail` slot → that
+ *                        cell (a new instance) or view, attached in slot
+ *                        `detail`. The one source that is not purely
+ *                        additive: the home binding rows are REVOKED
+ *                        (`revoked_at`, kept, never deleted) because no
+ *                        reader may answer a Home from them any more, and
+ *                        each scope gets a `home.migrated` event naming
+ *                        every row dropped. The mirror stays.
  */
 export const ATTACHMENT_FOLD_SOURCES = [
   "entity-renderer",
   "renderer-binding",
   "entity-bento",
   "cell-relation",
+  "scope-home",
 ] as const;
 export type AttachmentFoldSource = (typeof ATTACHMENT_FOLD_SOURCES)[number];
 
@@ -2484,6 +2498,13 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
       op: "foldAnchorsIntoAttachments",
       opKey: "p3.surfaces.cell-relation",
       source: "cell-relation",
+    },
+    // ONE Home store (lane H3, founder 8 Dec 2026, design "Home: one door"):
+    // every space's and project's Home into its `detail` slot.
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "h3.surfaces.scope-home",
+      source: "scope-home",
     },
   ],
 };

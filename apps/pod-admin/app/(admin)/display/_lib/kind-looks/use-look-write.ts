@@ -5,11 +5,12 @@
  * console: `profiles.setProfileRendererOverride` (governed: it applies when
  * the change is the viewer's to make, else it is sent for review), sent in a
  * space the viewer is a member of (`workspaceProcedure`, `writeSpaceFor`).
- * Both the look's inspector (change a part) and a cell's "Apply to a kind"
- * call it, so a look is changed through one door wherever it is changed.
+ * "Use it for…" (`use-it-for.tsx`, opened from a cell or from a kind's
+ * look) and a look's Reset call it, so a look is changed through one door
+ * wherever it is changed.
  *
- * A change is for "Only me" or "Everyone in the pod": the console reads the
- * pod's looks with no space rung, so a space-wide choice has no place here.
+ * A change is for "Just me" (`user`), one space (`workspace`, sent IN that
+ * space: `spaceId`) or the whole pod (`pod`).
  */
 import { addToast } from "@heroui/react";
 import { useMutation } from "@tanstack/react-query";
@@ -33,6 +34,8 @@ export interface LookWrite {
   /** The cell that draws the part; null = back to the next choice (reset). */
   cellKey: string | null;
   scope: LookScope;
+  /** The space a space-wide change is for (and sent in); else null. */
+  spaceId?: string | null;
 }
 
 /**
@@ -81,7 +84,7 @@ export function useLookWrite() {
   const send = (change: LookWrite, onDone?: () => void) => {
     const ws = writeSpaceFor({
       scope: change.scope,
-      lens: null,
+      lens: change.spaceId ?? null,
       kindWorkspaceId: change.kind.workspaceId,
       mySpaceIds: (mySpaces.data ?? []).map((w) => w.id),
     });

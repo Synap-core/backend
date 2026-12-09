@@ -14,7 +14,10 @@
  *     role `flow`. A schedule is an activator, never a driver: the role
  *     `schedule` rows a retired column left are for the retirement fold only;
  *   - a by-name `playbook_run` node is resolved to an id at save
- *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`).
+ *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`), and each
+ *     playbook a flow starts by id is the join row with role `starter`,
+ *     kept in step by every flow write (`syncPlaybookRunStarters`,
+ *     `@synap/database`; backfill 0489, heal 0494).
  *
  * `playbooks.flow_automation_id` is only CLEARED beside the join row (nothing
  * writes a driver any more; the browser still reads it). The legacy

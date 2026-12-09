@@ -73,30 +73,43 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
   it("shows an admin every section, present first, in its group", () => {
     expect(sections("admin")).toEqual([
       [null, ["home", "review"]],
-      ["Your work", ["spaces"]],
+      ["Your work", ["spaces", "projects"]],
       ["Your pod", ["display", "data", "engine"]],
       ["Your network", ["apps", "devices", "sources"]],
       ["Running the pod", ["people", "governance", "marketplace", "pod"]],
     ]);
   });
 
-  it("shows a member Home, Requests, their own apps and devices, Tools and Rules", () => {
+  it("shows a member the sections whose pages their reads are floored for", () => {
     // Pages open to members page by page, each after its reads were audited
-    // (plan Lane C, route-policy MEMBER_CONSOLE_PATHS): Tools and Rules so far.
+    // (plan Lanes C and M, route-policy MEMBER_CONSOLE_PATHS). Display, Data,
+    // Sources and Pod hold no page a member may open yet, so they are hidden.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
+      ["Your work", ["spaces", "projects"]],
       ["Your pod", ["engine"]],
       ["Your network", ["apps", "devices"]],
-      ["Running the pod", ["governance"]],
+      ["Running the pod", ["people", "governance", "marketplace"]],
     ]);
     // A section with a page of its own leads a member to the first page they
-    // may open (its own page stays an admin page) and lists only that page.
+    // may open (its own page stays an admin page) and lists only those pages.
     const rows = navFor("member").flatMap((g) => g.sections);
     const row = (id: string) => rows.find((s) => s.section.id === id);
-    expect(row("engine")?.href).toBe("/tools");
-    expect(row("engine")?.pages.map((p) => p.id)).toEqual(["tools"]);
+    expect(row("spaces")?.href).toBe("/workspaces");
+    expect(row("projects")?.href).toBe("/projects");
+    expect(row("engine")?.href).toBe("/processes");
+    expect(row("engine")?.pages.map((p) => p.id)).toEqual([
+      "processes",
+      "automations",
+      "tools",
+    ]);
+    expect(row("people")?.href).toBe("/members");
+    expect(row("people")?.pages.map((p) => p.id)).toEqual(["members"]);
     expect(row("governance")?.href).toBe("/rules");
     expect(row("governance")?.pages.map((p) => p.id)).toEqual(["rules"]);
+    expect(row("marketplace")?.href).toBe("/marketplace");
+    // Pod is never a member's.
+    expect(row("pod")).toBeUndefined();
     const network = navFor("member").find((g) => g.id === "network");
     expect(network?.sections.map((s) => [s.section.id, s.href])).toEqual([
       ["apps", "/my-connections"],
@@ -326,6 +339,30 @@ describe("SEARCH_DESTINATION", () => {
   });
 });
 
+describe("Projects (decision 8ec6b558)", () => {
+  it("is a section of Your work, landing on the grid, for an admin and a member", () => {
+    const work = (role: "admin" | "member") =>
+      navFor(role).find((g) => g.id === "work");
+    for (const role of ["admin", "member"] as const) {
+      const projects = work(role)?.sections.find(
+        (s) => s.section.id === "projects"
+      );
+      expect(projects?.href, role).toBe("/projects");
+      expect(projects?.pages, role).toEqual([]);
+    }
+    // A member's grid reads `projects.cards` (floored), Lane M.
+    expect(navItem("projects").audience).toBe("member");
+  });
+
+  it("lights Projects up on the grid and on a project's own page", () => {
+    expect(navHref("projects")).toBe("/projects");
+    expect(navLabel("projects")).toBe("Projects");
+    expect(activeNavId("/projects")).toBe("projects");
+    expect(activeNavId("/projects/p-1")).toBe("projects");
+    expect(activeSectionId("/projects/p-1")).toBe("projects");
+  });
+});
+
 describe("Pod section", () => {
   it("lists health, security, keys, storage, backups, updates, the AI it calls, errors and the audit log last, admin-only", () => {
     const pod = navFor("admin")
@@ -348,7 +385,9 @@ describe("Pod section", () => {
     expect(navLabel("health")).toBe("Pod health");
     expect(activeNavId("/health")).toBe("health");
     expect(navLabel("storage")).toBe("Storage");
-    expect(activeNavId("/storage")).toBe("storage");
+    expect(activeNavId("/disk")).toBe("storage");
+    // A pod's edge answers /storage itself: no console page may live there.
+    expect(navHref("storage")).toBe("/disk");
   });
 
   it("opens a server error on its own page, the path a 5xx body links to", () => {

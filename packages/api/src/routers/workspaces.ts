@@ -72,6 +72,10 @@ import { storage } from "@synap/storage";
 import { workspaceRuntimePrimarySurfaceSchema } from "../schemas/workspace-primary-surface.js";
 import { visualIdentitySchema } from "../schemas/visual-identity.js";
 import { assertPrimarySurfaceOpens } from "../services/workspace-primary-surface-check.js";
+import { normalizeHealthIgnore } from "../services/space-contract/space-health.js";
+import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
+import { userVisibleWhere } from "../utils/user-visible-where.js";
+import { applyWorkspaceStartPage } from "../services/workspace-start-page.js";
 import { logger, isPodReadableWorkspace } from "./workspaces/helpers.js";
 import {
   SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
@@ -688,14 +692,18 @@ const coreProcedures = {
       // would approve into a blank first screen. The check reads the space's
       // cells, so a caller the gate would deny is refused first and never
       // learns which cells the space holds (the views.create order).
-      if (input.primarySurface?.kind === "cell") {
+      if (
+        input.primarySurface?.kind === "cell" ||
+        input.primarySurface?.kind === "view"
+      ) {
         const preview = await previewPermissionDecision(gateOpts);
         if (preview.decision === "deny") {
           throw new TRPCError({ code: "FORBIDDEN", message: preview.reason });
         }
         await assertPrimarySurfaceOpens(
           input.workspaceId,
-          input.primarySurface
+          input.primarySurface,
+          ctx.userId
         );
       }
 
@@ -712,13 +720,14 @@ const coreProcedures = {
         };
       }
 
-      const dbConn = await getDb();
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-      await workspaceRepo.setPrimarySurface(
-        input.workspaceId,
-        input.primarySurface,
-        ctx.userId
-      );
+      // The workspace's Home (the surface in its `detail` slot, the one Home
+      // store) and its `primarySurface` mirror (`workspace-start-page.ts`).
+      await applyWorkspaceStartPage({
+        workspaceId: input.workspaceId,
+        primarySurface: input.primarySurface,
+        userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
+      });
 
       auditLog({
         subjectType: "workspaces",
@@ -744,6 +753,123 @@ const coreProcedures = {
       return {
         status: "updated" as const,
         message: "Workspace start updated.",
+      };
+    }),
+
+  /**
+   * Record (or, with `clear`, remove) a space health IGNORE: `settings.
+   * healthIgnores[key] = { reason }`, the store `space-health.ts` reads. The
+   * ONE writer of that key (it is server-owned: a settings save can neither
+   * plant nor erase it). Same shape as `setPrimarySurface`: the ADMIN-floored
+   * `workspace/update` gate (an agent proposes, the person approves), then ONE
+   * atomic jsonb write (`WorkspaceRepository.setHealthIgnore`) that touches
+   * only this key. The reason is required and trimmed (the reader refuses an
+   * ignore without one); the key must be one the health check can produce.
+   */
+  setHealthIgnore: protectedProcedure
+    .input(
+      z.object({
+        workspaceId: z.string().uuid(),
+        /** A finding key or a check id, as `synap_diagnose` lists them. */
+        key: z.string().max(200),
+        /** Why this finding is accepted. Required unless `clear`. */
+        reason: z.string().max(500).optional(),
+        /** Remove the ignore instead of recording it. */
+        clear: z.boolean().optional(),
+        /** Why, in the person's words — shown to the reviewer. */
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      // A space the person cannot see, a space the key's grant does not name
+      // and an id that is nothing are ONE answer (no existence oracle): the
+      // person's floor AND the key's grant, before anything else is said.
+      const [visible] =
+        spacesWithinRequestGrant([input.workspaceId]).length > 0
+          ? await db
+              .select({ id: workspaces.id })
+              .from(workspaces)
+              .where(
+                and(
+                  eq(workspaces.id, input.workspaceId),
+                  userVisibleWhere(workspaces.id, ctx.userId)
+                )
+              )
+              .limit(1)
+          : [];
+      if (!visible) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Workspace not found",
+        });
+      }
+
+      const ignore = normalizeHealthIgnore(input);
+      if ("refusal" in ignore) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: ignore.refusal });
+      }
+
+      const data = {
+        id: input.workspaceId,
+        operation: "set_health_ignore",
+        key: ignore.key,
+        reason: ignore.reason,
+      };
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        subjectType: "workspace" as const,
+        action: "update" as const,
+        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        data,
+      });
+
+      if ("denied" in perm && perm.denied) {
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      }
+      if ("granted" in perm && !perm.granted) {
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Recording a health ignore requires approval."
+          ),
+        };
+      }
+
+      const dbConn = await getDb();
+      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
+      await workspaceRepo.setHealthIgnore(
+        input.workspaceId,
+        ignore.key,
+        ignore.reason,
+        ctx.userId
+      );
+
+      auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data,
+      });
+      emitSideEffects({
+        subjectType: "workspace",
+        action: "update",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
+
+      return {
+        status: "updated" as const,
+        message:
+          ignore.reason === null
+            ? "Health ignore removed."
+            : "Health ignore recorded.",
       };
     }),
 
@@ -1177,6 +1303,17 @@ const coreProcedures = {
   adminOverview: podAdminProcedure.query(() => readAdminSpaceOverview()),
 
   /**
+   * The same cards for anyone signed in, floored on the caller (decision
+   * 8ec6b558: a pod member's Spaces grid): only the spaces they may see
+   * (`userVisibleWhere`), the entities they may read there, the projects they
+   * may see and edges between visible spaces (`readAdminSpaceOverview`'s
+   * viewer branch). `adminOverview` stays the pod admin's whole-pod read.
+   */
+  overview: protectedProcedure.query(({ ctx }) =>
+    readAdminSpaceOverview({ userId: ctx.userId })
+  ),
+
+  /**
    * Admin: force-delete any workspace (pod-admin only)
    *
    * Blocked for system workspaces (systemSlug set in settings).
@@ -1324,6 +1461,7 @@ export const workspacesRouter = router({
   get: coreProcedures.get,
   update: coreProcedures.update,
   setPrimarySurface: coreProcedures.setPrimarySurface,
+  setHealthIgnore: coreProcedures.setHealthIgnore,
   setIntelligenceService: coreProcedures.setIntelligenceService,
   updateBrief: briefProcedures.updateBrief,
   delete: coreProcedures.delete,
@@ -1331,6 +1469,7 @@ export const workspacesRouter = router({
   adminGet: coreProcedures.adminGet,
   adminListAll: coreProcedures.adminListAll,
   adminOverview: coreProcedures.adminOverview,
+  overview: coreProcedures.overview,
   adminDelete: coreProcedures.adminDelete,
   addMember: inviteProcedures.addMember,
   listMembers: inviteProcedures.listMembers,
@@ -1565,7 +1704,10 @@ export const workspaceCatalogRouter = router({
    * catalog slug, not a hand-built definition. Resolves the FRESHEST package
    * cache-first and applies it through the ONE template apply
    * (`installTemplateFromCatalog`): same lookup, plan, layers and stamp as
-   * every other door; the tier gate runs first.
+   * every other door; the tier gate runs first. A pod admin's door: a
+   * template reaches the whole pod, so anyone else is refused here and asks
+   * through `ensureTemplate` (`install: true`) or the Marketplace, which file
+   * the request a pod admin approves (`applyTemplateForTrpc`).
    */
   installFromCatalog: credentialProcedure
     .input(
@@ -1586,10 +1728,12 @@ export const workspaceCatalogRouter = router({
    * (a domain twin, one space per domain) / `not_in_catalog` (only after a
    * complete catalog sync) / `unknown`. See `services/ensure-template.ts`.
    *
-   * The install is governed by the ONE gate: an agent or app key gets a
-   * reviewable proposal (approved through the `workspace/create` executor,
-   * which replays the catalog definition), a person installs directly through
-   * `installFromCatalog`. The definition is ALWAYS the catalog's.
+   * The install is governed by the ONE gate: an agent or app key, and a
+   * person who is not a pod admin (a template reaches the whole pod, finding
+   * e5d12f7d), get a reviewable proposal (approved through the
+   * `workspace/create` executor, which replays the catalog definition); a pod
+   * admin installs directly through `installFromCatalog`. The definition is
+   * ALWAYS the catalog's.
    *
    * The answer is floored: a space the person or the key's grant can't see is
    * never named, and a holder hidden that way is never installed over.

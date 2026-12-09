@@ -171,6 +171,16 @@ vi.mock("../../../../lib/exit-link", () => ({
 }));
 vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
 vi.mock("./tool-runs", () => ({ ToolRuns: () => null }));
+// The body's renderer resolution is tested on its own (`engine-pages.test.tsx`):
+// here no cell answers, so the page's own body draws.
+vi.mock("../content/rendered-object", () => ({
+  RenderedObject: (p: { fallback: unknown }) =>
+    typeof p.fallback === "function"
+      ? (p.fallback as (c: { notInstalled: boolean }) => unknown)({
+          notInstalled: false,
+        })
+      : p.fallback,
+}));
 
 import { ObjectPage } from "../object-page";
 import { CapabilityObject } from "./capability-object";

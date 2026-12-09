@@ -549,7 +549,7 @@ fresh_second
 ct sh -c '. "$1"; backup_run scheduled' _ "$SAFETY" >"$T/out" 2>&1; rc=$?
 [ "$rc" = 0 ] && calls_since "$m" | grep "^restic backup" | grep >/dev/null -- "--tag trigger:scheduled" \
     && ok "the loop's push (backup_run scheduled) is tagged trigger:scheduled" || bad "scheduled tag: rc=$rc $(calls_since "$m" | grep '^restic backup')"
-grep -q '^        if backup_run scheduled ' "$SAFETY" && ok "backup_loop pushes as scheduled" || bad "backup_loop does not call backup_run scheduled"
+grep -qE '^ +if backup_run scheduled ' "$SAFETY" && ok "backup_loop pushes as scheduled" || bad "backup_loop does not call backup_run scheduled"
 
 echo "── U. lowest priority, and an unchanged hour pushes nothing (finding 8e977380, decision D4 109ff6c8)"
 sched() { ct "$@" sh -c '. "$1"; backup_run scheduled' _ "$SAFETY"; }
@@ -560,10 +560,10 @@ sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
 d="$(newest)"; sid="$(ls "$REPO/snaps" | grep -v meta | tail -1)"
 [ "$rc" = 0 ] && [ "$(cat "$d/snapshot" 2>/dev/null)" = "$sid" ] \
     && ok "a pushed dump records its snapshot id beside it (what an unchanged run reports)" || bad "snapshot file: rc=$rc $(cat "$d/snapshot" 2>&1) sid=$sid $(cat "$T/out")"
-calls_since "$m" | grep -E '^nice -n 19 ionice -c 3 ' | grep >/dev/null -E 'restic backup' \
-    && calls_since "$m" | grep -E '^nice -n 19 ionice -c 3 ' | grep >/dev/null -E 'mc --config-dir [^ ]+ mirror' \
-    && calls_since "$m" | grep >/dev/null -E '^nice -n 19 ionice -c 3 pg_dump ' \
-    && ok "dump, MinIO export and restic push all run under nice -n 19 + ionice idle" || bad "push priority: $(calls_since "$m" | grep -E '^(nice|ionice)')"
+calls_since "$m" | grep -E '^nice -n 19 ionice -c 2 -n 7 ' | grep >/dev/null -E 'restic backup' \
+    && calls_since "$m" | grep -E '^nice -n 19 ionice -c 2 -n 7 ' | grep >/dev/null -E 'mc --config-dir [^ ]+ mirror' \
+    && calls_since "$m" | grep >/dev/null -E '^nice -n 19 ionice -c 2 -n 7 (timeout -k 60 [0-9]+ )?pg_dump ' \
+    && ok "dump, MinIO export and restic push all run under nice -n 19 + ionice best-effort level 7" || bad "push priority: $(calls_since "$m" | grep -E '^(nice|ionice)')"
 m=$(mark); : > "$RUNS"
 fresh_second
 sched FAKE_SIG="u/9/1" >"$T/out" 2>&1; rc=$?
@@ -652,7 +652,7 @@ rm -f "$T/backups/.last-retention"
 [ "$(rdue BACKUP_RETENTION=true)" = due ] && ok "BACKUP_RETENTION=true and never run → due" || bad "not due when enabled"
 date > "$T/backups/.last-retention"
 [ "$(rdue BACKUP_RETENTION=true)" = no ] && ok "ran within the interval → not due" || bad "due right after a run"
-grep -q '^            if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi' "$SAFETY" \
+grep -qE '^ +if _bk_retention_due; then _bk_lock retention && \{ backup_retention; _bk_unlock; \}; fi' "$SAFETY" \
     && ok "backup_loop runs retention behind _bk_retention_due, under the backup lock" || bad "backup_loop retention wiring"
 
 echo "── R. restore from snapshot (fresh host)"

@@ -51,29 +51,35 @@ import type {
   RendererSubject,
 } from "@synap-core/types/renderer-resolution";
 import {
+  CELL_FRAME_MAX_BYTES,
   cellDeclaresInput,
   cellModuleKitLayers,
   type CellFrameProposed,
+  type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
+import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import { readFailure, type DrawFailure } from "./draw-failure";
 import {
   HIDDEN_CODES,
+  cellEmbedRead,
   moduleCellSource,
   type ModuleCellSource,
 } from "./markdown-model";
+import { HtmlFrame, NotRun } from "./html-frame";
+import { humanizeBytes } from "../../../../lib/format";
+import { moduleFrameAnchor } from "./use-frame-context";
 import {
   DrawFailed,
+  ENGINE_FRAME_HEIGHT,
   ModuleFrame,
   RendererSkeleton,
   useFocusAfterRetry,
   type ModuleFrameIdentity,
 } from "./module-frame";
 import { useHostModules } from "./use-host-modules";
-import { type RenderersStatus } from "./use-object-renderer";
-import { isInstalledFrameCell } from "./renderer-switch-model";
 import {
   BASIC_PICK,
   choosePick,
@@ -82,6 +88,7 @@ import {
 } from "./renderer-pick";
 import { rendererSwitchT } from "./renderer-switch-copy";
 import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
+import type { FrameAnchor } from "./use-frame-context";
 
 export { RendererSkeleton };
 
@@ -174,6 +181,7 @@ export function ModuleCell({
   workspaceId,
   title,
   fill = false,
+  bare = false,
   door,
   subject = "cell",
   cover,
@@ -181,6 +189,9 @@ export function ModuleCell({
   failedContent,
   room,
   proposed,
+  review,
+  readSurface,
+  initialHeight,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -188,6 +199,11 @@ export function ModuleCell({
   workspaceId?: string | null;
   title: string;
   fill?: boolean;
+  /**
+   * Inline but with no ring of its own: the section around it is the only
+   * box (Storage's forecast, whose cards are boxes already).
+   */
+  bare?: boolean;
   /** The host's door beside a cell that does not run (its page, the app). */
   door?: ReactNode;
   subject?: RendererWordSubject;
@@ -201,6 +217,12 @@ export function ModuleCell({
   room?: FrameRoomTarget | null;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
   proposed?: CellFrameProposed | null;
+  /** A cell not approved yet: run in review mode (`ModuleFrame`). */
+  review?: CellFrameReview | null;
+  /** The surface its reads are checked as (a kept version). */
+  readSurface?: FrameSurface | null;
+  /** Its height until the cell says its own (`ModuleFrame`). */
+  initialHeight?: number;
 }) {
   // The kit layers the cell imports (`@synap/kit/editor`), read on demand.
   const layers = useMemo(() => cellModuleKitLayers(source.code), [source.code]);
@@ -233,6 +255,7 @@ export function ModuleCell({
           }
           title={title}
           fill={fill}
+          bare={bare}
           refusedAction={door}
           subject={subject}
           cover={cover}
@@ -240,16 +263,25 @@ export function ModuleCell({
           failedContent={failedContent}
           room={room}
           proposed={proposed}
+          review={review}
+          readSurface={readSurface}
+          initialHeight={initialHeight}
         />
       );
   }
 }
 
 /**
- * One cell by its type key, read on the viewer's own floor. A cell that is
- * not a module frame cell (or not visible) draws `fallback`; a failed read is
- * an error with Try again and its cause, never the fallback alone: the
- * fallback sits under it, so the page's door stays.
+ * One cell by its type key, read on the viewer's own floor, drawn as the
+ * cell's own page draws it (`CellRun`, `cell-view.tsx`): a module cell in the
+ * module frame, an HTML page cell (a kind's card written for the widget host,
+ * `generated:company-card`) in the page frame, its reads asked as the cell
+ * (`{kind: "cell", typeKey}`) and anchored to what it draws, so the widget
+ * host's `context.entityId` is the record (founder dogfood, 7 Dec 2026: every
+ * HTML card on a record drew Synap's default look). A cell pod admin cannot
+ * run (no source, a page too large to run) or cannot see draws `fallback`; a
+ * failed read is an error with Try again and its cause, never the fallback
+ * alone: the fallback sits under it, so the page's door stays.
  */
 export function CellByKey({
   cellKey,
@@ -257,6 +289,7 @@ export function CellByKey({
   workspaceId,
   title,
   fill,
+  bare,
   fallback,
   footer,
   subject = "cell",
@@ -264,12 +297,20 @@ export function CellByKey({
   roomDocumentId,
   proposed,
   basicDoor,
+  fit = false,
+  initialHeight,
+  sayTooLarge = false,
 }: {
   cellKey: string;
   identity: Omit<ModuleFrameIdentity, "typeKey">;
   workspaceId: string | null;
   title: string;
   fill?: boolean;
+  /**
+   * Inline but with no ring of its own: the section around it is the only
+   * box (Storage's forecast, whose cards are boxes already).
+   */
+  bare?: boolean;
   fallback: ReactNode;
   /** Under the cell when it runs (the object's own door). */
   footer?: ReactNode;
@@ -289,6 +330,19 @@ export function CellByKey({
   proposed?: CellFrameProposed | null;
   /** Beside a failed draw: the door to the page's basic look (`BasicLookDoor`). */
   basicDoor?: ReactNode;
+  /**
+   * An HTML page cell takes its page's own height, capped (`fit-height`): a
+   * record's card. A page or a record's detail keeps the inline height.
+   */
+  fit?: boolean;
+  /** A module cell's height until it says its own (`ModuleFrame`). */
+  initialHeight?: number;
+  /**
+   * Say so above the fallback when the cell is an HTML page too large to run
+   * (`CELL_FRAME_MAX_BYTES`): a page where an editor checks a look (Looks'
+   * Real data). Elsewhere the fallback stands alone.
+   */
+  sayTooLarge?: boolean;
 }) {
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
@@ -322,10 +376,48 @@ export function CellByKey({
   if (query.isLoading) {
     return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
   }
-  if (!source) return <>{fallback}</>;
+  // Not a module: an HTML page small enough to run, or nothing pod admin runs.
+  const read = source
+    ? null
+    : cellEmbedRead({ isLoading: false, error: null, data: query.data });
+  const page = read?.state === "page" && !read.tooLarge ? read : null;
   // A proposed state goes ONLY to a cell that declared it can draw one.
   if (proposed && !cellDeclaresInput(query.data, "proposed"))
     return <>{fallback}</>;
+  if (sayTooLarge && read?.state === "page" && read.tooLarge) {
+    const t = frameT();
+    return (
+      <div className="flex flex-col gap-2">
+        <NotRun
+          mark={t("tooLarge.here")}
+          line={t("tooLarge.line", {
+            size: humanizeBytes(read.bytes),
+            max: humanizeBytes(CELL_FRAME_MAX_BYTES),
+          })}
+        />
+        {fallback}
+      </div>
+    );
+  }
+  if (page) {
+    return (
+      <div className="flex flex-col gap-2">
+        <HtmlFrame
+          html={page.html}
+          // The host's lens (the record's space); else the cell's own.
+          workspaceId={workspaceId ?? page.workspaceId}
+          title={title}
+          fill={fill}
+          surface={{ kind: "cell", typeKey: cellKey }}
+          anchor={moduleFrameAnchor(identity)}
+          refusedAction={basicDoor}
+          fit={fit}
+        />
+        {footer && <div className="flex justify-end">{footer}</div>}
+      </div>
+    );
+  }
+  if (!source) return <>{fallback}</>;
   return (
     <div className="flex flex-col gap-2">
       <ModuleCell
@@ -334,6 +426,7 @@ export function CellByKey({
         workspaceId={workspaceId}
         title={title}
         fill={fill}
+        bare={bare}
         subject={subject}
         cover={cover}
         notDrawn={fallback}
@@ -342,26 +435,12 @@ export function CellByKey({
         // A proposed state joins no live room: it is read-only.
         room={proposed ? null : room}
         proposed={proposed ?? null}
+        initialHeight={initialHeight}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
     </div>
   );
-}
-
-/**
- * The resolved cell's key when pod admin can run it: one of the pod's
- * installed FRAME cells. A binding to a cell only another host draws (the
- * desktop's own `entity-detail-task`) is not a frame here: the page keeps its
- * identity card rather than reading a source it cannot run.
- */
-export function drawableCellKey(
-  ref: { cellKey?: unknown },
-  status: RenderersStatus
-): string | null {
-  const key = typeof ref.cellKey === "string" ? ref.cellKey : null;
-  if (!key) return null;
-  return isInstalledFrameCell(status, key) ? key : null;
 }
 
 /**
@@ -378,6 +457,13 @@ export function useDrawsCell(
   return state.state === "resolved" && drawn.cellKey !== null;
 }
 
+/** A frame identity naming only its anchor (none: an empty identity). */
+function frameAnchorIdentity(
+  anchor: FrameAnchor | null
+): Omit<ModuleFrameIdentity, "typeKey"> {
+  return anchor ? { anchor } : {};
+}
+
 /** A surface the object opens on, as the page is handed it to draw. */
 export interface AttachedLookToDraw {
   surface: AttachedSurfaceRef;
@@ -389,6 +475,31 @@ export interface AttachedLookToDraw {
 /** What the page's own content is told: whether no bundle is on this pod. */
 export interface FallbackContext {
   notInstalled: boolean;
+}
+
+/**
+ * The anchor a cell drawing `subject` is opened on (its `synap:init`
+ * `anchor`, frame contract v3): a scope's Home on the space or project
+ * itself; an engine object on itself, by the anchor kind the pod places
+ * (`surfaces.context`): a playbook, an automation, and a run by the table it
+ * lives in, which only its page knows (`anchor`). A capability has no anchor
+ * the pod places: its cell gets none. Anything else: none (its init names it).
+ */
+export function subjectFrameAnchor(
+  subject: RendererSubject,
+  anchor?: FrameAnchor | null
+): FrameAnchor | null {
+  if (anchor !== undefined) return anchor;
+  if (subject.kind === "home") return { kind: subject.of, id: subject.id };
+  if (subject.kind === "engine") {
+    if (
+      subject.objectKind === "playbook" ||
+      subject.objectKind === "automation"
+    ) {
+      return { kind: subject.objectKind, id: subject.objectId };
+    }
+  }
+  return null;
 }
 
 /**
@@ -405,6 +516,8 @@ export function RenderedObject({
   roomDocumentId,
   proposed,
   attachedLook,
+  anchor,
+  sayTooLarge = false,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -432,6 +545,13 @@ export function RenderedObject({
    * Absent: the fallback.
    */
   attachedLook?: (look: AttachedLookToDraw) => ReactNode | null;
+  /**
+   * The object a drawing cell is anchored to, when the subject alone cannot
+   * say it (a run: `playbook_run` or `automation_run`); `subjectFrameAnchor`.
+   */
+  anchor?: FrameAnchor | null;
+  /** `CellByKey`'s `sayTooLarge`: an editor's check of a look. */
+  sayTooLarge?: boolean;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -443,8 +563,9 @@ export function RenderedObject({
   const own = (notInstalled: boolean): ReactNode =>
     typeof fallback === "function" ? fallback({ notInstalled }) : fallback;
   // A record's own content is complete without a renderer: it is drawn
-  // while the reads load, and stays when they fail.
-  const record = subject.kind === "entity";
+  // while the reads load, and stays when they fail. So is an engine object's
+  // hand-drawn page (its playbook, automation, run or capability body).
+  const record = subject.kind === "entity" || subject.kind === "engine";
   // The person picked the basic look (the switch, or a failed draw's door):
   // the page's own content, whatever the renderers' reads say.
   if (drawn.applied?.kind === "basic") return <>{own(false)}</>;
@@ -497,7 +618,9 @@ export function RenderedObject({
             subject.documentId
             ? { documentId: subject.documentId }
             : {}
-          : { entityId: subject.entityId, profileSlug: subject.profileSlug };
+          : subject.kind === "entity"
+            ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
+            : frameAnchorIdentity(subjectFrameAnchor(subject, anchor));
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">
@@ -516,6 +639,14 @@ export function RenderedObject({
           roomDocumentId={roomDocumentId}
           proposed={proposed ?? null}
           basicDoor={basicDoor}
+          // A record's card is drawn at its own height, not a page's.
+          fit={subject.kind === "entity" && subject.slot === "entity-card"}
+          // An engine object's canvas (a flow) gets room before it says
+          // its own height.
+          {...(subject.kind === "engine"
+            ? { initialHeight: ENGINE_FRAME_HEIGHT }
+            : {})}
+          sayTooLarge={sayTooLarge}
           {...(record ? { cover: fallbackNode } : {})}
         />
       </div>

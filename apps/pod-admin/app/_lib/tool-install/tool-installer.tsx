@@ -129,6 +129,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const draft = (computerId && drafts[computerId]) || startDraft;
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
+  const [edited, setEdited] = useState<ReadonlySet<string>>(new Set());
 
   if (placement.computers.length === 0)
     return (
@@ -164,9 +165,10 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
     !!placement.consent.problem ||
     nothingChanged;
   const answer = outcome.kind === "answered" ? outcome.answer : null;
+  // A field the person edited since the pod's refusal no longer shows it.
   const problems =
     answer?.status === "refused" && answer.code === "INVALID_SETTINGS"
-      ? answer.problems
+      ? answer.problems.filter((p) => !p.key || !edited.has(p.key))
       : [];
 
   async function submit() {
@@ -179,6 +181,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
         definitionDigest: placement.definitionDigest,
         ...(decl ? { settings: toSend } : {}),
       });
+      setEdited(new Set());
       setOutcome({
         kind: "answered",
         answer: out,
@@ -278,15 +281,18 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
                 <ToolSettingsForm
                   declaration={decl}
                   draft={draft}
-                  onChange={(key, value) =>
+                  onChange={(key, value) => {
                     setDrafts((prev) => ({
                       ...prev,
                       [computer.id]: { ...draft, [key]: value },
-                    }))
-                  }
+                    }));
+                    setEdited((prev) => new Set(prev).add(key));
+                  }}
                   problems={problems}
                   firstInstall={!installed}
                   consent={placement.consent}
+                  targets={placement.locationTargets ?? null}
+                  computerId={computer.id}
                   isDisabled={pending}
                 />
               ) : (

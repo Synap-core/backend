@@ -44,9 +44,16 @@ describe("the filters a link keeps", () => {
     expect(filtersOf(query)).toEqual({ space: "ws-1", origin: "custom" });
   });
 
-  it("keeps only Space on a link to another section", () => {
+  it("keeps only Space (and the sidebar's scope) on a link to another section", () => {
     expect(sharedFilters(query)).toEqual({ space: "ws-1" });
     expect(sharedFilters({ origin: "custom" })).toEqual({});
+    // The scope a space's or a project's sidebar opened Display in stays.
+    expect(
+      sharedFilters({ space: "ws-1", scope: "workspace:ws-1", origin: "x" })
+    ).toEqual({ space: "ws-1", scope: "workspace:ws-1" });
+    expect(sharedFilters({ scope: "project:p-1" })).toEqual({
+      scope: "project:p-1",
+    });
   });
 
   it("opens an item on its own page, with the filters", () => {

@@ -397,7 +397,7 @@ app.get("/health", async (c) => {
     //
     // DO NOT gate a deploy check on this field: it is not derived from the
     // running build, so it looks identical whether or not a deploy landed.
-    apiTypesVersion: "1.34.5",
+    apiTypesVersion: "1.34.6",
     mode: "multi-user",
     auth: "ory-stack",
     // Feature marks a client reads before it uses a newer door (0395:
@@ -1135,6 +1135,17 @@ app.post(
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
     return c.json(issueWsTicket(userId));
   }
+);
+
+// Renderer host modules at sha-addressed, immutable URLs (decision a2e3315c):
+// pod admin reads `renderers.hostModuleManifest`, then each module here, and
+// the browser keeps each one across page loads. Same principals as the
+// `renderers.hostModules` query (see routers/renderer-modules.ts).
+import { createRendererModulesRouter } from "./routers/renderer-modules.js";
+import { rendererModulesDeps } from "./routers/renderer-modules-deps.js";
+app.route(
+  "/api/renderers/modules",
+  createRendererModulesRouter(rendererModulesDeps)
 );
 
 // AI Providers — public model discovery for the synap CLI (keys never returned)

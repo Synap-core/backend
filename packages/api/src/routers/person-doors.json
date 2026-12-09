@@ -40,7 +40,6 @@
     "entities.updateMany",
     "events.log",
     "feeds.updateLastFetched",
-    "focusSessions.attachAgent",
     "focusSessions.blockOutput",
     "focusSessions.grantCapability",
     "focusSessions.startOrchestrator",
@@ -148,6 +147,7 @@
     "workspaces.backfillTeamPersonBridge",
     "workspaces.delete",
     "workspaces.preflightFromDefinition",
-    "workspaces.resetEntities"
+    "workspaces.resetEntities",
+    "workspaces.setHealthIgnore"
   ]
 }

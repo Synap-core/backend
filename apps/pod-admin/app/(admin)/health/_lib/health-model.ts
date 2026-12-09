@@ -264,6 +264,7 @@ export function markLabel(t: T, mark: ReadingMark): string | null {
 export function diskName(t: T, label: string): string {
   if (label === "data") return t("disk.data");
   if (label === "docker") return t("disk.docker");
+  if (label === "backups") return t("disk.backups");
   return t("disk.other", { label: humanizeToken(label) });
 }
 

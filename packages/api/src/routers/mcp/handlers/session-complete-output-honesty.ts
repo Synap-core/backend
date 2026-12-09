@@ -57,3 +57,30 @@ export function judgeCompleteOutput(input: {
     error: `completeOutput "${co.label}" changed nothing (${co.result}). ${why} ${existing}`,
   };
 }
+
+/**
+ * Did the call apply anything besides the `completeOutput` claim? A `projectId`
+ * equal to the one the session had BEFORE the write is the MCP URL lens, not a
+ * filing (the update service drops it); a different one is a real change. The
+ * comparison must use the PRIOR project: the row after the write already holds
+ * the sent value.
+ */
+export function appliedOtherChanges(input: {
+  args: Record<string, unknown>;
+  editsLinks: boolean;
+  priorProjectId: string | null | undefined;
+  notAFieldUpdate: ReadonlySet<string>;
+}): boolean {
+  return (
+    input.editsLinks ||
+    Object.entries(input.args).some(
+      ([k, v]) =>
+        v !== undefined &&
+        k !== "completeOutput" &&
+        k !== "expectedStatus" &&
+        k !== "expectedStage" &&
+        !input.notAFieldUpdate.has(k) &&
+        !(k === "projectId" && v === input.priorProjectId)
+    )
+  );
+}

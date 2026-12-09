@@ -62,67 +62,6 @@ import {
 
 const logger = createLogger({ module: "create-workspace-from-definition" });
 
-// ─── Helpers for auto-generated profile bento views ──────────────────────────
-
-/** Convert kebab-case icon name to PascalCase for bento widget ICON_MAP lookup */
-function kebabToPascalCase(str: string): string {
-  return str
-    .split("-")
-    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
-    .join("");
-}
-
-/**
- * Build the default bento block set for a profile dashboard.
- * Layout: section-header (row 0) → stat-card count (row 2) → view-table (row 5)
- */
-export function buildDefaultProfileBentoBlocks(profile: {
-  slug: string;
-  displayName: string;
-  icon?: string;
-  color?: string;
-  /** The profile row's stored `plural` — data, preferred over the fallback label. */
-  plural?: string | null;
-}): Array<Record<string, unknown>> {
-  const color = profile.color ?? "#6366F1";
-  const icon = profile.icon ? kebabToPascalCase(profile.icon) : "Database";
-  const slug = profile.slug;
-  return [
-    {
-      id: `${slug}-header`,
-      kind: "widget",
-      widgetType: "section-header",
-      pos: { x: 0, y: 0, w: 12, h: 2 },
-      config: { title: profile.displayName, icon, profileSlug: slug, color },
-    },
-    {
-      id: `${slug}-count`,
-      kind: "widget",
-      widgetType: "stat-card",
-      pos: { x: 0, y: 2, w: 3, h: 3 },
-      config: {
-        // The row's stored `plural` when it has one. The fallback is the legacy
-        // hand-built label, kept until a founder decision (types dep on
-        // @synap/database vs render-time plural in synap-app) — never a new pluralizer.
-        label: profile.plural
-          ? `Total ${profile.plural}`
-          : `Total ${profile.displayName}s`,
-        aggregation: "count",
-        profileSlug: slug,
-        icon,
-        color,
-      },
-    },
-    {
-      id: `${slug}-table`,
-      kind: "widget",
-      widgetType: "view-table",
-      pos: { x: 0, y: 5, w: 12, h: 9 },
-      config: { profileSlug: slug },
-    },
-  ];
-}
-
 /**
  * The definition shape (`WorkspaceDefinitionInput` and the automation / command
  * inputs it carries) is declared once in
@@ -770,8 +709,9 @@ export async function createWorkspaceFromDefinition(
   }
 
   // Auto-generate sidebarItems from profiles when the template doesn't specify them.
-  // Each profile gets one sidebar tab pointing to its auto-created bento view (named
-  // after profile.displayName). Templates can override this by providing sidebarItems.
+  // Each profile gets one sidebar tab to its kind (`kind: "profile"`); no bento is
+  // made for it (founder, 7 Dec 2026). Templates can override this by providing
+  // sidebarItems.
   if (
     !(definition.layoutConfig as Record<string, unknown> | undefined)
       ?.sidebarItems &&
@@ -913,7 +853,6 @@ export async function createWorkspaceFromDefinition(
    */
   async function rebuildStateFromDb(): Promise<{
     profileMap: Record<string, string>;
-    profileHintsMap: Record<string, { icon?: string; color?: string }>;
     profileIds: string[];
     viewMap: Record<string, string>;
     viewIds: string[];
@@ -927,20 +866,9 @@ export async function createWorkspaceFromDefinition(
       workspaceId
     );
     const profileMap_: Record<string, string> = {};
-    const profileHintsMap_: Record<
-      string,
-      { icon?: string; color?: string; plural?: string | null }
-    > = {};
     const profileIds_: string[] = [];
     for (const p of existingProfiles) {
       profileMap_[p.slug] = p.id;
-      profileHintsMap_[p.slug] = {
-        icon: (p.uiHints as Record<string, unknown> | null)?.icon as
-          string | undefined,
-        color: (p.uiHints as Record<string, unknown> | null)?.color as
-          string | undefined,
-        plural: p.plural,
-      };
       profileIds_.push(p.id);
     }
 
@@ -974,7 +902,6 @@ export async function createWorkspaceFromDefinition(
 
     return {
       profileMap: profileMap_,
-      profileHintsMap: profileHintsMap_,
       profileIds: profileIds_,
       viewMap: viewMap_,
       viewIds: viewIds_,
@@ -1009,11 +936,6 @@ export async function createWorkspaceFromDefinition(
 
   // 3. Create profiles and collect slug → id mapping
   const profileMap: Record<string, string> = {};
-  /** Resolved icon/color per slug — used later for auto-generated bento blocks. */
-  const profileHintsMap: Record<
-    string,
-    { icon?: string; color?: string; plural?: string | null }
-  > = {};
   const profileRepo = new ProfileRepository(dbConn);
   const propDefRepo = new PropertyDefRepository(dbConn);
   const profilePropRepo = new ProfilePropertyRepository(dbConn);
@@ -1022,7 +944,6 @@ export async function createWorkspaceFromDefinition(
     // Resume path: rebuild profileMap from existing accessible profiles
     const rebuilt = await rebuildStateFromDb();
     Object.assign(profileMap, rebuilt.profileMap);
-    Object.assign(profileHintsMap, rebuilt.profileHintsMap);
     profileIds.push(...rebuilt.profileIds);
     onProgress?.("profiles", 25, "Profiles restored");
   } else {
@@ -1194,11 +1115,6 @@ export async function createWorkspaceFromDefinition(
       }
 
       profileMap[profile.slug] = created!.id;
-      profileHintsMap[profile.slug] = {
-        icon: resolvedIcon,
-        color: resolvedColor,
-        plural: created!.plural,
-      };
       profileIds.push(created!.id);
 
       // Presentation (how the kind's entities are drawn): converge
@@ -1572,7 +1488,7 @@ export async function createWorkspaceFromDefinition(
     onProgress?.("views", 55, "Views created");
   }
 
-  // 6b. Create bento views (explicit from template + auto-generated for remaining profiles).
+  // 6b. Create the bento views the template declares.
   //
   // Explicit bento views (from definition.views with type="bento") are processed first.
   // Their config.blocks may contain { kind:"view", viewName:"..." } entries — these are
@@ -1581,7 +1497,8 @@ export async function createWorkspaceFromDefinition(
   // workspace.settings.profileBentoViewIds (not on the profile row) so system/shared
   // profiles can have different bento views per workspace.
   //
-  // Any profile without an explicit bento view gets a default 3-block layout.
+  // A profile the template gives no bento gets none (founder, 7 Dec 2026): its
+  // look is made on purpose later, as a surface.
   const profileBentoViewIds: Record<string, string> = {};
   /** Resolve view-name references in a bento block list using the viewMap. */
   function resolveBentoBlocks(
@@ -1619,8 +1536,6 @@ export async function createWorkspaceFromDefinition(
     onProgress?.("bento", 65, "Dashboards restored");
   } else {
     // Process explicit bento views from the template
-    const profilesWithExplicitBento = new Set<string>();
-
     for (const view of bentoViews) {
       const scopeProfileSlug =
         view.scopeProfileSlug ??
@@ -1681,44 +1596,10 @@ export async function createWorkspaceFromDefinition(
       if (view.slug) viewMap[view.slug] = viewResult!.id;
       viewIds.push(viewResult!.id);
       if (scopeProfileSlug) {
-        profilesWithExplicitBento.add(scopeProfileSlug);
         profileBentoViewIds[scopeProfileSlug] = viewResult!.id;
       }
     }
 
-    // Auto-create default bento for profiles without an explicit one
-    for (const profile of definition.profiles ?? []) {
-      if (profilesWithExplicitBento.has(profile.slug)) continue;
-      const scopeProfileId = profileMap[profile.slug];
-      const hints = profileHintsMap[profile.slug] ?? {};
-      const blocks = buildDefaultProfileBentoBlocks({
-        ...profile,
-        icon: hints.icon,
-        color: hints.color,
-        plural: hints.plural,
-      });
-
-      let viewResult;
-      try {
-        viewResult = await viewRepo.create(
-          {
-            name: profile.displayName,
-            type: "bento",
-            scopeProfileIds: scopeProfileId ? [scopeProfileId] : undefined,
-            config: { layout: "bento", blocks },
-            metadata: { isProfileBento: true, profileSlug: profile.slug },
-            workspaceId,
-            userId,
-          },
-          userId
-        );
-      } catch (err) {
-        await handleStepError(`bento[auto:${profile.slug}]`, err);
-      }
-      viewMap[profile.displayName] = viewResult!.id;
-      profileBentoViewIds[profile.slug] = viewResult!.id;
-      viewIds.push(viewResult!.id);
-    }
     completedSteps.push("bento");
     onProgress?.("bento", 65, "Dashboards built");
   }
