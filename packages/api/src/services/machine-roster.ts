@@ -205,6 +205,7 @@ export async function isMachineRevoked(
       lastUsedAt: apiKeys.lastUsedAt,
       workerServedAt: apiKeys.workerServedAt,
       createdAt: apiKeys.createdAt,
+      scope: apiKeys.scope,
     })
     .from(apiKeys)
     .where(eq(apiKeys.userId, machineUserId));
