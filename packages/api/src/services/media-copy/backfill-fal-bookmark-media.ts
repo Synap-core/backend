@@ -201,7 +201,11 @@ const MARK_STATE = drizzleSql<
   string | null
 >`(${entities.systemData} -> ${MARK_KEY} ->> 'state')`;
 
-/** A live fal image bookmark with an http(s) URL, in any space. */
+/**
+ * A live fal image bookmark with an http(s) URL, in any space. `type` is the
+ * PRIMARY kind the fal verbs created: a frozen literal-kind read
+ * (`__tripwires__/no-kind-blind-reads.test.ts`, which says why).
+ */
 const FAL_IMAGE_BOOKMARK = and(
   eq(entities.type, "bookmark"),
   isNull(entities.deletedAt),
