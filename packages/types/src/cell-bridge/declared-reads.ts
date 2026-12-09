@@ -29,7 +29,11 @@ import {
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "./read-ops.js";
-import { isCellBridgeWriteOp, type CellBridgeWriteOp } from "./write-ops.js";
+import {
+  CELL_BRIDGE_PERSON_WRITE_OPS,
+  isCellBridgeWriteOp,
+  type CellBridgeWriteOp,
+} from "./write-ops.js";
 import {
   CELL_BRIDGE_LIVE_OP_NAMES,
   isCellBridgeLiveOp,
@@ -171,7 +175,16 @@ export function parseDeclaredWrites(
     if (!isPlainObject(entry) || !isCellBridgeWriteOp(entry.op)) {
       return {
         ok: false,
-        error: `writes[${i}].op must be a frame write (create_entity, update_entity, delete_entity or create_relation${options.liveOps ? `, or ${CELL_BRIDGE_LIVE_OP_NAMES.join(", ")}` : ""}).`,
+        error: `writes[${i}].op must be a frame write (create_entity, update_entity, delete_entity or create_relation${options.liveOps ? `, or ${[...CELL_BRIDGE_PERSON_WRITE_OPS, ...CELL_BRIDGE_LIVE_OP_NAMES].join(", ")}` : ""}).`,
+      };
+    }
+    // A person-gesture op (`act`, frame contract 23) acts as the person at a
+    // door with no view trust: like the live room, only a renderer bundle
+    // from Synap declares it (the install refuses any other source).
+    if (CELL_BRIDGE_PERSON_WRITE_OPS.has(entry.op) && !options.liveOps) {
+      return {
+        ok: false,
+        error: `writes[${i}].op "${entry.op}" is declared only by a renderer bundle from Synap.`,
       };
     }
     out.push({ op: entry.op });

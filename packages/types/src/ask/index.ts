@@ -1850,6 +1850,8 @@ export {
   ASK_EMBED_HIDDEN_CODES,
   askCardReceipt,
   askEmbedRead,
+  askSlotAnswer,
+  type AskSlotAnswer,
   askEmbedRef,
   findAskSlot,
   receiptStands,

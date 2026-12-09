@@ -72,6 +72,23 @@ describe("parseDeclaredWrites", () => {
     });
     expect(parseDeclaredWrites([{ op: "delete_everything" }]).ok).toBe(false);
   });
+
+  it("act (a block's action, as the person) is declared only where the install allows it: a bundle from Synap", () => {
+    // A cell, a page, a package's cell: refused, so no other frame ever acts.
+    expect(parseDeclaredWrites([{ op: "act" }])).toEqual({
+      ok: false,
+      error:
+        'writes[0].op "act" is declared only by a renderer bundle from Synap.',
+    });
+    expect(
+      parseDeclaredWrites([{ op: "document.room" }, { op: "act" }], {
+        liveOps: true,
+      })
+    ).toEqual({
+      ok: true,
+      value: [{ op: "document.room" }, { op: "act" }],
+    });
+  });
 });
 
 describe("storedDeclaredReads", () => {

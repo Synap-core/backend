@@ -72,6 +72,14 @@ import { playbookRunsRouter } from "./playbook-runs.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { sessionReaderIds } from "../access/session-visibility.js";
 import { focusSessions } from "@synap/database/schema";
+import { runFrameReadOp } from "../services/surfaces/frame-read-ops.js";
+import { ASK_CHANGED_PREFIX, askEmbedRead } from "@synap-core/types/ask";
+import {
+  blockActPayload,
+  blockActionErrorResult,
+  blockActions,
+  type BlockAction,
+} from "@synap-core/types/actions";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -467,5 +475,159 @@ describe("shared sessions — owner + human roster read, owner-only write", () =
     await expectNotFound(caller(COLLEAGUE).answers({ sessionId: S }));
     await expectNotFound(caller(AGENT).answers({ sessionId: S }));
     await expectNotFound(caller(MEMBER, AGENT).answers({ sessionId: S }));
+  });
+
+  // ── A BLOCK'S ACTION (frame contract 23): the card in a document ─────────
+  // The chain a frame runs, end to end on the real doors: the lean read
+  // (`sessions.ask`, the frame read op) → `askEmbedRead` → `blockActions` →
+  // `blockActPayload` → the call pod admin's host makes for `answer-ask`
+  // (`bridge-writes.ts` `actForFrame`: the same fields).
+  const askRead = async (userId: string, agentUserId?: string) =>
+    askEmbedRead(
+      {
+        isLoading: false,
+        error: null,
+        data: await caller(userId, agentUserId).askSlot({
+          id: S,
+          slot: "Stripe key",
+        }),
+      },
+      { sessionId: S, slot: "Stripe key" }
+    );
+  const actionOf = async (userId: string): Promise<BlockAction> => {
+    const [action] = blockActions({ kind: "ask", read: await askRead(userId) });
+    if (!action) throw new Error("no action offered");
+    return action;
+  };
+  const actAs = (
+    c: ReturnType<typeof caller>,
+    payload: ReturnType<typeof blockActPayload>
+  ) =>
+    c.answerOutput({
+      sessionId: payload.subjectId,
+      expectedLabel: payload.input.slot as string,
+      text: payload.input.text as string,
+      askFingerprint: payload.fingerprint,
+      requireOpen: true,
+    });
+  const storedSlot = async () => {
+    const [row] = (
+      await q<{ expected_outputs: Array<Record<string, unknown>> }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [S]
+      )
+    ).rows;
+    return row!.expected_outputs.find((o) => o.label === "Stripe key")!;
+  };
+
+  it("sessions.ask: ONE question, lean, on the reader's floor and with their role; anyone else, or no such slot, is an error", async () => {
+    const own = await caller(OWNER).askSlot({ id: S, slot: "Stripe key" });
+    expect(own.viewerRole).toBe("owner");
+    expect(own.expectedOutputs).toHaveLength(1);
+    expect(own.expectedOutputs[0]).toMatchObject({
+      label: "Stripe key",
+      owner: "human",
+      key: expect.any(String),
+    });
+    // Nothing else of the session crosses.
+    expect(Object.keys(own).sort()).toEqual(
+      [
+        "expectedOutputs",
+        "participants",
+        "status",
+        "title",
+        "viewerRole",
+      ].sort()
+    );
+    // The frame read op answers exactly the procedure's answer.
+    expect(
+      await runFrameReadOp(
+        { db, authenticated: true, userId: OWNER } as never,
+        "sessions.ask",
+        { id: S, slot: "Stripe key" },
+        null
+      )
+    ).toEqual(own);
+    // A member reads it as a member: the card is drawn, the action is not theirs.
+    expect(
+      (await caller(MEMBER).askSlot({ id: S, slot: "Stripe key" })).viewerRole
+    ).toBe("member");
+    expect((await actionOf(MEMBER)).canAct).toBe(false);
+    expect((await actionOf(OWNER)).canAct).toBe(true);
+    // The seam: the lean read offers the same action as the whole session.
+    const whole = askEmbedRead(
+      {
+        isLoading: false,
+        error: null,
+        data: await caller(OWNER).get({ id: S }),
+      },
+      { sessionId: S, slot: "Stripe key" }
+    );
+    expect(blockActions({ kind: "ask", read: whole })).toEqual([
+      await actionOf(OWNER),
+    ]);
+    // Not readable, or not one question: an error, never an empty question.
+    await expectNotFound(
+      caller(COLLEAGUE).askSlot({ id: S, slot: "Stripe key" })
+    );
+    await expectNotFound(
+      caller(MEMBER, AGENT).askSlot({ id: S, slot: "Stripe key" })
+    );
+    await expectNotFound(caller(OWNER).askSlot({ id: S, slot: "Nope" }));
+  });
+
+  it("answer-ask: answered once; the same card answering again is refused as stale, and the first answer stands", async () => {
+    const action = await actionOf(OWNER);
+    await actAs(
+      caller(OWNER),
+      blockActPayload(action, { text: "in 1Password, vault Billing" })
+    );
+    expect(
+      (await storedSlot()).answer as { text?: string } | undefined
+    ).toMatchObject({ text: "in 1Password, vault Billing" });
+    // The card the person still sees (its read is from before the answer).
+    const again = await actAs(
+      caller(OWNER),
+      blockActPayload(action, { text: "sk_live_second" })
+    ).catch((e: unknown) => e);
+    expect(again).toMatchObject({ code: "CONFLICT" });
+    expect(blockActionErrorResult(again)).toBe("stale");
+    // Nothing archived over it: one answer, the first one.
+    expect(
+      (await storedSlot()).answer as { text?: string } | undefined
+    ).toMatchObject({ text: "in 1Password, vault Billing" });
+    const answers = await caller(OWNER).answers({ sessionId: S });
+    expect(answers.answers.map((a) => a.text)).toEqual([
+      "in 1Password, vault Billing",
+    ]);
+  });
+
+  it("answer-ask: a member, an agent key, a changed question are refused by the door; nothing is written", async () => {
+    const action = await actionOf(OWNER);
+    const payload = blockActPayload(action, { text: "sk_live_forged" });
+    // A member (the card drew it read-only; a forged act still fails).
+    const member = await actAs(caller(MEMBER), payload).catch(
+      (e: unknown) => e
+    );
+    expect(member).toMatchObject({ code: "NOT_FOUND" });
+    expect(blockActionErrorResult(member)).toBe("denied");
+    // An agent key, even the owner's: only the person answers.
+    const agent = await actAs(caller(OWNER, AGENT), payload).catch(
+      (e: unknown) => e
+    );
+    expect(agent).toMatchObject({ code: "FORBIDDEN" });
+    expect(blockActionErrorResult(agent)).toBe("denied");
+    // The question the card showed is not the one stored any more.
+    const changed = await actAs(caller(OWNER), {
+      ...payload,
+      fingerprint: "not-the-ask-shown",
+    }).catch((e: unknown) => e);
+    expect(changed).toMatchObject({ code: "CONFLICT" });
+    expect((changed as { message: string }).message).toContain(
+      ASK_CHANGED_PREFIX
+    );
+    expect(blockActionErrorResult(changed)).toBe("stale");
+    expect((await storedSlot()).answer).toBeUndefined();
+    expect(JSON.stringify(await storedSlot())).not.toContain("sk_live");
   });
 });

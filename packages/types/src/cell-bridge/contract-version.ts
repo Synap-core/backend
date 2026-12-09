@@ -108,5 +108,13 @@
  *      `playbooks.list` `params`; `catalogs`, `collections` and
  *      `entityTypes` are list params. From 22 the shape also holds the host
  *      slots, the bar's messages and its context's fields.
+ *  23  a block's action, as the person (`@synap-core/types/actions`): the
+ *      write op `act { action, subjectId, input, fingerprint }` (today
+ *      `answer-ask` → `focusSessions.answerOutput`), sent only by a frame its
+ *      host lets act (`CellFrameHostOptions.acts`; declared only by a
+ *      renderer bundle from Synap), answered `data.result` (`applied |
+ *      proposed | denied | stale | failed`); and the read `sessions.ask`
+ *      (`id`, `slot`): one question of a session, its stored slot, answer,
+ *      asker and the viewer's role (`askSlotAnswer`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 22;
+export const CELL_BRIDGE_CONTRACT_VERSION = 23;

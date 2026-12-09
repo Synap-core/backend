@@ -611,6 +611,33 @@ export interface DecisionRecordOption {
 	recommended: boolean;
 	chosen: boolean;
 }
+export type StoredAskSlot = Record<string, unknown>;
+/**
+ * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
+ * contract 23): the session's title and status, the viewer's role, the asker
+ * and the ONE slot the reference names, its key stamped, in the shape
+ * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
+ * this instead of the whole session; `askEmbedRead` over it says what it
+ * says over the whole session (the seam test). `session` is the viewer's own
+ * `focusSessions` read (owner floored server-side); `null` when the reference
+ * names no slot, or several (never a guess): the door answers that as an
+ * error, never as an empty question.
+ */
+export interface AskSlotAnswer {
+	title: string | null;
+	status: string | null;
+	/** `owner` | `member`: only the owner answers. */
+	viewerRole: string | null;
+	/** The asking agent only, when the session names it. */
+	participants: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** The one slot, as stored, with its key. */
+	expectedOutputs: [
+		StoredAskSlot
+	];
+}
 declare const AskSecretPurposeSchema: z.ZodObject<{
 	action: z.ZodOptional<z.ZodString>;
 	for: z.ZodString;
@@ -7592,6 +7619,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"prefix"
 	];
+	readonly "sessions.ask": readonly [
+		"id",
+		"slot"
+	];
 	readonly "sessions.get": readonly [
 		"id"
 	];
@@ -7690,6 +7721,12 @@ export interface PodForecastsAnswer {
 	forecasts: PodForecast[];
 }
 declare const CELL_BRIDGE_WRITE_OPS: {
+	readonly act: {
+		readonly action: "slug64!";
+		readonly fingerprint: "string!";
+		readonly input: "object!";
+		readonly subjectId: "uuid!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -46920,6 +46957,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expectedLabel?: string | undefined;
 				questionId?: string | undefined;
 				rejectRelayed?: true | undefined;
+				requireOpen?: true | undefined;
 				secretUses?: "once" | "session" | undefined;
 				sessionId: string;
 				text?: string | undefined;
@@ -47066,6 +47104,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				laterUntil: Date;
 				sessionId: string;
 			};
+		}>;
+		askSlot: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+				slot: string;
+			};
+			meta: object;
+			output: AskSlotAnswer;
 		}>;
 		attachAgent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

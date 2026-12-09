@@ -4,13 +4,19 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_ACT_OP,
+  CELL_BRIDGE_MAX_WRITE_TEXT,
+  CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_BRIDGE_MAX_PROPERTIES_CHARS,
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_OPS,
   CELL_BRIDGE_WRITE_OP_NAMES,
   CELL_BRIDGE_WRITE_REFUSED,
   cellBridgeWriteRefusal,
+  cellMayAct,
+  isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
+  pickBridgeFields,
   pickBridgeWritePayload,
 } from "./index.js";
 
@@ -18,15 +24,18 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
 
 describe("the write table", () => {
-  it("is the four governed writes, nothing more", () => {
+  it("is the four governed writes and the one block action, nothing more", () => {
     expect([...CELL_BRIDGE_WRITE_OP_NAMES].sort()).toEqual(
       [
+        "act",
         "create_entity",
         "create_relation",
         "delete_entity",
         "update_entity",
       ].sort()
     );
+    // The only person-gesture op is the block action.
+    expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([CELL_BRIDGE_ACT_OP]);
     for (const op of ["entities.create", "toString", "__proto__", "", 1, null])
       expect(isCellBridgeWriteOp(op)).toBe(false);
   });
@@ -216,6 +225,70 @@ describe("pickBridgeWritePayload", () => {
     for (const payload of [null, "x", [], 1])
       expect(pickBridgeWritePayload("delete_entity", payload).ok).toBe(false);
   });
+
+  it("act carries an action slug, its subject's id, an input object and the fingerprint the person was shown; nothing else", () => {
+    expect(
+      pickBridgeWritePayload("act", {
+        action: "answer-ask",
+        subjectId: ID,
+        input: { slot: "budget", value: { type: "confirm", confirmed: true } },
+        fingerprint: "abc123",
+        door: "focusSessions.answerOutput",
+        workspaceId: ID2,
+        viewContext: { typeKey: "forged" },
+      })
+    ).toEqual({
+      ok: true,
+      payload: {
+        action: "answer-ask",
+        subjectId: ID,
+        input: { slot: "budget", value: { type: "confirm", confirmed: true } },
+        fingerprint: "abc123",
+      },
+    });
+    // Every field is required: no fingerprint, no act (nothing unchecked).
+    for (const missing of ["action", "subjectId", "input", "fingerprint"]) {
+      const payload: Record<string, unknown> = {
+        action: "answer-ask",
+        subjectId: ID,
+        input: { slot: "budget" },
+        fingerprint: "abc123",
+      };
+      delete payload[missing];
+      expect(pickBridgeWritePayload("act", payload)).toEqual({
+        ok: false,
+        error: `"act" needs ${missing}.`,
+      });
+    }
+    expect(
+      pickBridgeWritePayload("act", {
+        action: "answer-ask",
+        subjectId: ID,
+        input: JSON.parse('{"__proto__": {"x": 1}}') as unknown,
+        fingerprint: "abc123",
+      })
+    ).toEqual({ ok: false, error: 'input has a "__proto__" key.' });
+  });
+});
+
+describe("pickBridgeFields: the one checker of the field rules", () => {
+  it("a text field takes an answer's words, up to its own limit", () => {
+    const rules = { words: "text" } as const;
+    expect(pickBridgeFields("x", rules, { words: "y".repeat(600) })).toEqual({
+      ok: true,
+      value: { words: "y".repeat(600) },
+    });
+    for (const words of ["", "y".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1), 3])
+      expect(pickBridgeFields("x", rules, { words }).ok, String(words)).toBe(
+        false
+      );
+  });
+
+  it("oneOf refuses a whole that names none of its fields", () => {
+    expect(
+      pickBridgeFields("x", { a: "string", b: "string" }, {}, ["a", "b"])
+    ).toEqual({ ok: false, error: '"x" needs a or b.' });
+  });
 });
 
 describe("who may write", () => {
@@ -244,5 +317,23 @@ describe("who may write", () => {
         identity: { typeKey: "cell:acme:board" },
       })
     ).toMatch(/not a change a view can ask for/);
+  });
+});
+
+describe("cellMayAct: a host lets a frame act only for an installed cell that declares act", () => {
+  it("installed and declaring act: yes; anything less: no", () => {
+    const writes = [{ op: "document.room" }, { op: "act" }];
+    expect(cellMayAct({ writes, trustLevel: "installed" })).toBe(true);
+    // Code changed by another door demotes the row: it never acts.
+    expect(cellMayAct({ writes, trustLevel: "generated" })).toBe(false);
+    expect(cellMayAct({ writes, trustLevel: "trusted" })).toBe(false);
+    expect(
+      cellMayAct({ writes: [{ op: "document.room" }], trustLevel: "installed" })
+    ).toBe(false);
+    for (const row of [null, undefined, "act", { trustLevel: "installed" }])
+      expect(cellMayAct(row)).toBe(false);
+    expect(isCellBridgePersonWriteOp("act")).toBe(true);
+    for (const op of ["create_entity", "document.room", "", null])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
   });
 });

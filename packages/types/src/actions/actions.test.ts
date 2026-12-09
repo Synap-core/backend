@@ -1,0 +1,330 @@
+/**
+ * Block actions (`./index.ts`): what a block offers is derived from its read
+ * alone, the input is checked by the action's own rule, and what came of it
+ * is the door's word, never an optimistic yes. The seam: a frame's lean read
+ * (`askSlotAnswer`, the `sessions.ask` frame read) draws the same card and
+ * the same action as the whole session read pod admin draws from.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  BLOCK_ACTIONS,
+  BLOCK_ACTION_REFUSED,
+  BLOCK_ACTION_RESULTS,
+  BLOCK_ACTION_SLUGS,
+  blockActPayload,
+  blockActionAnswer,
+  blockActionErrorResult,
+  blockActionResult,
+  blockActions,
+  pickBlockActionInput,
+  type BlockActionResult,
+} from "./index.js";
+import {
+  ASK_CHANGED_PREFIX,
+  SLOT_MOVED_ON_PHRASES,
+  askEmbedRead,
+  askFingerprint,
+  askSlotAnswer,
+  type EmbedAskRead,
+} from "../ask/index.js";
+import { CELL_BRIDGE_WRITE_OPS } from "../cell-bridge/index.js";
+
+const SESSION = "11111111-1111-4111-8111-111111111111";
+const ASK = { mode: "confirm", prompt: "Spend 2k on ads?" } as const;
+
+/** A session as the viewer's own read returns it: one owed question. */
+function session(over: Record<string, unknown> = {}) {
+  return {
+    title: "Ship billing",
+    status: "active",
+    viewerRole: "owner",
+    participants: [
+      { id: "agent-1", name: "Researcher" },
+      { id: "agent-2", name: "Writer" },
+    ],
+    expectedOutputs: [
+      // A delivered slot with the SAME label: the key of the owed one is
+      // derived from the whole list (`budget-2`), never from itself alone.
+      { label: "Budget", kind: "document", owner: "agent", status: "done" },
+      {
+        label: "Budget",
+        kind: "document",
+        owner: "human",
+        blockedReason: "decision",
+        why: "The ads budget is yours.",
+        owedSince: "2026-12-01T09:00:00.000Z",
+        askedBy: "agent-1",
+        ask: ASK,
+      },
+      { label: "Copy", kind: "document" },
+    ],
+    ...over,
+  };
+}
+
+const readOf = (data: unknown, slot = "Budget") =>
+  askEmbedRead(
+    { isLoading: false, error: null, data, dataUpdatedAt: 5 },
+    { sessionId: SESSION, slot }
+  );
+
+const open = (read: EmbedAskRead) => {
+  if (read.state !== "open") throw new Error(`not open: ${read.state}`);
+  return read;
+};
+
+describe("the action table", () => {
+  it("is one action today, to one door, with an input of the bridge's field rules", () => {
+    expect(BLOCK_ACTION_SLUGS).toEqual(["answer-ask"]);
+    expect(BLOCK_ACTIONS["answer-ask"].door).toBe("focusSessions.answerOutput");
+    expect(BLOCK_ACTION_RESULTS).toEqual([
+      "applied",
+      "proposed",
+      "denied",
+      "stale",
+      "failed",
+    ]);
+    // The act op carries the action, never the door: the host maps it.
+    expect(Object.keys(CELL_BRIDGE_WRITE_OPS.act)).not.toContain("door");
+  });
+});
+
+describe("blockActions: what a block offers, from its read alone", () => {
+  it("an open question the viewer owns: answer-ask on its session, bound to the slot's key, with the fingerprint of the ask shown", () => {
+    const read = readOf(session());
+    expect(blockActions({ kind: "ask", read })).toEqual([
+      {
+        action: "answer-ask",
+        subject: { kind: "session", id: SESSION },
+        door: "focusSessions.answerOutput",
+        input: BLOCK_ACTIONS["answer-ask"].input,
+        bound: { slot: "budget-2" },
+        confirm: false,
+        destructive: false,
+        canAct: true,
+        fingerprint: askFingerprint(ASK),
+      },
+    ]);
+  });
+
+  it("a member reads it: the action is drawn as one they cannot take (the server refuses it too)", () => {
+    const [action] = blockActions({
+      kind: "ask",
+      read: readOf(session({ viewerRole: "member" })),
+    });
+    expect(action!.canAct).toBe(false);
+  });
+
+  it("a read-only host (a public page) offers no act, whoever reads", () => {
+    const [action] = blockActions(
+      { kind: "ask", read: readOf(session()) },
+      { readOnly: true }
+    );
+    expect(action!.canAct).toBe(false);
+  });
+
+  it("a decision slot stored without an ask is fingerprinted as the confirm the door compares", () => {
+    const s = session();
+    const owed = s.expectedOutputs[1] as Record<string, unknown>;
+    delete owed.ask;
+    const [action] = blockActions({ kind: "ask", read: readOf(s) });
+    expect(action!.fingerprint).toBe(askFingerprint({ mode: "confirm" }));
+    expect(action!.fingerprint).not.toBe(askFingerprint(null));
+  });
+
+  it("nothing to do in any other state: loading, failed, hidden, answered, elsewhere", () => {
+    // An answer hands the slot back to the agent (`stampAnswered`).
+    const answered = session();
+    Object.assign(answered.expectedOutputs[1]!, {
+      owner: "agent",
+      answer: { text: "Yes" },
+    });
+    const states: EmbedAskRead[] = [
+      { state: "loading" },
+      { state: "failed", retrying: false },
+      { state: "hidden" },
+      { state: "closed" },
+      { state: "elsewhere" },
+      readOf(answered, "budget-2"),
+    ];
+    expect(states.at(-1)!.state).toBe("answered");
+    for (const read of states)
+      expect(blockActions({ kind: "ask", read }), read.state).toEqual([]);
+  });
+
+  it("the act payload: the read's slot wins over one the frame sent", () => {
+    const [action] = blockActions({ kind: "ask", read: readOf(session()) });
+    expect(
+      blockActPayload(action!, {
+        slot: "copy",
+        value: { type: "confirm", confirmed: true },
+      })
+    ).toEqual({
+      action: "answer-ask",
+      subjectId: SESSION,
+      input: { slot: "budget-2", value: { type: "confirm", confirmed: true } },
+      fingerprint: askFingerprint(ASK),
+    });
+  });
+});
+
+describe("pickBlockActionInput: the action's own rule", () => {
+  it("keeps the action's fields and drops the rest (a door, a session, a lens)", () => {
+    expect(
+      pickBlockActionInput("answer-ask", {
+        slot: "budget-2",
+        value: { type: "confirm", confirmed: true },
+        door: "entities.delete",
+        sessionId: SESSION,
+        requireOpen: false,
+        workspaceId: SESSION,
+      })
+    ).toEqual({
+      ok: true,
+      action: "answer-ask",
+      input: { slot: "budget-2", value: { type: "confirm", confirmed: true } },
+    });
+  });
+
+  it("an action outside the table, a missing slot, or no answer at all is refused", () => {
+    expect(pickBlockActionInput("approve-proposal", { slot: "x" })).toEqual({
+      ok: false,
+      error: '"approve-proposal" is not an action a block offers.',
+    });
+    expect(pickBlockActionInput("toString", {}).ok).toBe(false);
+    expect(pickBlockActionInput("answer-ask", { text: "yes" })).toEqual({
+      ok: false,
+      error: '"answer-ask" needs slot.',
+    });
+    expect(pickBlockActionInput("answer-ask", { slot: "budget-2" })).toEqual({
+      ok: false,
+      error: '"answer-ask" needs text or value.',
+    });
+  });
+
+  it("an answer's words may be longer than a title", () => {
+    const text = "y".repeat(1500);
+    expect(pickBlockActionInput("answer-ask", { slot: "s", text })).toEqual({
+      ok: true,
+      action: "answer-ask",
+      input: { slot: "s", text },
+    });
+  });
+});
+
+describe("what came of it: the door's word, never an optimistic yes", () => {
+  it("a thrown refusal: moved on is stale, refused is denied, anything else failed", () => {
+    const cases: Array<[unknown, BlockActionResult]> = [
+      // Answered meanwhile (the door's `requireOpen`, `not_open`).
+      [{ data: { code: "CONFLICT" }, message: "no longer open" }, "stale"],
+      // The agent re-asked (`ask_changed:`).
+      [
+        {
+          data: { code: "CONFLICT" },
+          message: `${ASK_CHANGED_PREFIX} the question changed`,
+        },
+        "stale",
+      ],
+      [
+        {
+          data: { code: "BAD_REQUEST" },
+          message: `"Budget" ${SLOT_MOVED_ON_PHRASES.alreadyDone}`,
+        },
+        "stale",
+      ],
+      // An agent key, a non-owner, a bad answer.
+      [
+        {
+          data: { code: "FORBIDDEN" },
+          message: "Only the person can answer — an agent key cannot.",
+        },
+        "denied",
+      ],
+      [{ data: { code: "NOT_FOUND" }, message: "not found" }, "denied"],
+      [{ data: { code: "BAD_REQUEST" }, message: "ask_invalid: no" }, "denied"],
+      // Signed out, the pod down, a bug: retry, never "refused".
+      [{ data: { code: "UNAUTHORIZED" }, message: "sign in" }, "failed"],
+      [{ data: { code: "INTERNAL_SERVER_ERROR" } }, "failed"],
+      [new TypeError("Failed to fetch"), "failed"],
+      [undefined, "failed"],
+    ];
+    for (const [err, result] of cases)
+      expect(blockActionErrorResult(err), JSON.stringify(err)).toBe(result);
+  });
+
+  it("the host's answer carries the result; the frame reads it back, and only an approved answer is applied", () => {
+    for (const result of BLOCK_ACTION_RESULTS)
+      expect(blockActionResult(blockActionAnswer(result))).toBe(result);
+    expect(blockActionAnswer("stale", { error: "moved on" })).toEqual({
+      status: "denied",
+      data: { result: "stale" },
+      error: "moved on",
+    });
+    expect(blockActionAnswer("denied")).toEqual({
+      status: "denied",
+      data: { result: "denied" },
+      error: BLOCK_ACTION_REFUSED,
+    });
+    // A result that disagrees with the status is never believed.
+    expect(
+      blockActionResult({ status: "denied", data: { result: "applied" } })
+    ).toBe("denied");
+    expect(
+      blockActionResult({ status: "approved", data: { result: "stale" } })
+    ).toBe("applied");
+    // A host refusal before any door (review, the in-flight cap) carries none.
+    expect(blockActionResult({ status: "denied" })).toBe("denied");
+  });
+});
+
+describe("the seam: the frame's lean read draws what the whole session read draws", () => {
+  const strip = (read: EmbedAskRead) => {
+    const o = open(read);
+    const { key: _sk, ...stored } = o.stored;
+    const { key: _ok, ...source } = o.source as Record<string, unknown>;
+    return { ...o, stored, source };
+  };
+
+  it("the same open card and the same action, by label or by key", () => {
+    const whole = readOf(session());
+    for (const ref of ["Budget", "budget-2"]) {
+      const lean = askSlotAnswer(session(), ref);
+      expect(lean).not.toBeNull();
+      // One slot, the asker only: nothing else of the session crosses.
+      expect(lean!.expectedOutputs).toHaveLength(1);
+      expect(lean!.participants).toEqual([
+        { id: "agent-1", name: "Researcher" },
+      ]);
+      const read = readOf(lean, ref);
+      expect(open(read).key).toBe(open(whole).key);
+      expect(strip(read)).toEqual(strip(whole));
+      expect(blockActions({ kind: "ask", read })).toEqual(
+        blockActions({ kind: "ask", read: whole })
+      );
+    }
+  });
+
+  it("a member reads the same card a member reads on the session page", () => {
+    const lean = askSlotAnswer(session({ viewerRole: "member" }), "Budget");
+    expect(open(readOf(lean)).canAnswer).toBe(false);
+  });
+
+  it("an answered question reads answered through it", () => {
+    const s = session();
+    Object.assign(s.expectedOutputs[1]!, {
+      owner: "agent",
+      answer: { text: "Yes" },
+    });
+    const read = readOf(askSlotAnswer(s, "budget-2"), "budget-2");
+    expect(read).toEqual({ state: "answered", answer: "Yes", attested: false });
+    expect(read).toEqual(readOf(s, "budget-2"));
+  });
+
+  it("no slot, two owed slots of one label, or no session: null (the door's error), never an empty question", () => {
+    expect(askSlotAnswer(session(), "Launch date")).toBeNull();
+    const twice = session();
+    twice.expectedOutputs[0] = { ...twice.expectedOutputs[1]! };
+    expect(askSlotAnswer(twice, "Budget")).toBeNull();
+    expect(askSlotAnswer(null, "Budget")).toBeNull();
+  });
+});

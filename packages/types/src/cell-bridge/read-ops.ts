@@ -69,6 +69,13 @@ export const CELL_BRIDGE_READ_OPS = {
   // `projects.get` with its pillars (`projectPillarsAnswer`).
   // `playbookIds` (frame contract 8): several processes in one read.
   "sessions.get": ["id"],
+  // ONE question of a session (frame contract 23): the stored slot with its
+  // answer, the asker and the viewer's role, read on the viewer's own floor
+  // (`focusSessions.askSlot`, lean through `askSlotAnswer`), the read the
+  // shared `askEmbedRead` draws an ask card from. `slot` is the slot's key or
+  // label, as a `:::synap-ask` directive names it. A session or a slot the
+  // viewer cannot read is an error, never an empty answer.
+  "sessions.ask": ["id", "slot"],
   "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
@@ -317,6 +324,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
   "sessions.get": "unaffected",
+  // One question of one session by its id (frame contract 23).
+  "sessions.ask": "unaffected",
   "playbook.process": "unaffected",
   "playbook.scorecard": "unaffected",
   "project.pillars": "unaffected",
