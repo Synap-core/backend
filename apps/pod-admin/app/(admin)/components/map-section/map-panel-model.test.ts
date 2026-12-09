@@ -118,6 +118,7 @@ const EVENT_TRIGGER = {
   schedule: null,
   every: null,
   source: null,
+  timezone: null,
 };
 
 const ENGINE: EngineMapAnswer = {
@@ -345,6 +346,35 @@ describe("the panel's cards at rest (round 2, option A)", () => {
       ["stepsOnly", 2, 0],
       ["byPerson", 1, 0],
     ]);
+  });
+
+  it("a cut answer's counts are floors, said with a plus", () => {
+    const cut = restCards(
+      { section: "engine", answer: { ...ENGINE, cut: true } },
+      { scope: POD, pages: ALL, member: false }
+    );
+    expect(cut.every((c) => c.atLeast)).toBe(true);
+    expect(
+      restCards(
+        { section: "engine", answer: ENGINE },
+        { scope: POD, pages: ALL, member: false }
+      ).some((c) => c.atLeast)
+    ).toBe(false);
+  });
+
+  it("no 'started by a person' card when a process could not say what starts it", () => {
+    const unsure = {
+      ...ENGINE,
+      nodes: ENGINE.nodes.map((n) =>
+        n.id === "p2" ? { ...n, startedBy: null } : n
+      ),
+    };
+    expect(
+      restCards(
+        { section: "engine", answer: unsure },
+        { scope: POD, pages: ALL, member: false }
+      ).map((c) => c.key)
+    ).not.toContain("byPerson");
   });
 
   it("a cut answer claims no 'linked to nothing' and no 'steps only'", () => {

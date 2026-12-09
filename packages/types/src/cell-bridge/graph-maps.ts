@@ -17,6 +17,8 @@
  * Pure and dependency-free, like the rest of this leaf.
  */
 
+import { classifyStepRunner } from "../processes/steps.js";
+
 const recordOf = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
@@ -346,6 +348,8 @@ export interface EngineMapTrigger {
   every: EngineMapEvery | null;
   /** The webhook source's name, or the connector's provider. */
   source: string | null;
+  /** The zone a schedule's hours are in (`triggerConfig.timezone`); null = UTC, the scheduler's default. */
+  timezone: string | null;
 }
 
 /** One step of an automation's own flow, read top to bottom. */
@@ -360,7 +364,7 @@ export interface EngineMapStep {
 /** One stage of a process, with who does it. */
 export interface EngineMapStage {
   label: string;
-  /** `person`: it waits on a person (a gate, an ask, an output a person owns); else an agent. */
+  /** `person`: a person does it (a `human` gate, `classifyStepRunner`, the one rule every process view reads); else an agent. */
   who: "person" | "agent";
 }
 
@@ -520,6 +524,7 @@ export function engineMapTriggerOf(
     schedule: null,
     every: null,
     source: null,
+    timezone: null,
   };
   switch (triggerType) {
     case "event":
@@ -544,6 +549,7 @@ export function engineMapTriggerOf(
         type: "schedule",
         schedule,
         every: engineMapEveryOf(schedule),
+        timezone: textOrNull(config.timezone, 64),
       };
     }
     case "webhook":
@@ -564,12 +570,13 @@ export function engineMapTriggerOf(
 /** The event node an automation's or a process's trigger hangs off (`when:<key>`). */
 export function engineMapEventId(trigger: EngineMapTrigger): string {
   switch (trigger.type) {
+    // Each piece capped, so an id stays a map selection (`parseMapSelection`: at most 200).
     case "event":
-      return `when:event:${trigger.event ?? "*"}:${trigger.kind ?? "*"}:${trigger.status ?? "*"}`;
+      return `when:event:${(trigger.event ?? "*").slice(0, 80)}:${(trigger.kind ?? "*").slice(0, 50)}:${(trigger.status ?? "*").slice(0, 50)}`;
     case "schedule":
       return `when:schedule:${trigger.every ?? "other"}`;
     case "webhook":
-      return `when:webhook:${trigger.source ?? "*"}`;
+      return `when:webhook:${(trigger.source ?? "*").slice(0, 80)}`;
     case "manual":
       return ENGINE_MAP_PERSON_EVENT;
   }
@@ -583,18 +590,19 @@ function eventTriggerOf(trigger: EngineMapTrigger): EngineMapTrigger {
   return trigger.type === "schedule" ? { ...trigger, schedule: null } : trigger;
 }
 
-/** A process's stage, from a stage row (projected or whole): its name and who does it. */
+/**
+ * A process's stage, from a stage row (projected or whole): its name and who
+ * does it, by the ONE rule every process view reads (`classifyStepRunner`: a
+ * `human` gate is a person's; any other gate is a mark, the runner an agent).
+ */
 function stageOf(raw: Record<string, unknown>): EngineMapStage | null {
   const label = textOrNull(raw.name, 200) ?? textOrNull(raw.label, 200);
   if (!label) return null;
-  const present = (v: unknown) => v !== undefined && v !== null && v !== false;
-  const outputs = Array.isArray(raw.expectedOutputs) ? raw.expectedOutputs : [];
-  const person =
-    raw.person === true ||
-    present(raw.gate) ||
-    present(raw.endAsk) ||
-    outputs.some((o) => recordOf(o).owner === "human");
-  return { label, who: person ? "person" : "agent" };
+  return {
+    label,
+    who:
+      classifyStepRunner({ gate: raw.gate }) === "person" ? "person" : "agent",
+  };
 }
 
 function isoOrNull(v: unknown): string | null {
@@ -637,6 +645,12 @@ export interface EngineMapParts {
   tools: unknown;
   /** The granted `capabilities` rows the viewer reads. */
   capabilities: unknown;
+  /**
+   * The space read; null or absent = the pod. In a space, an automation of
+   * another space may start a pod-wide or shared process: "a person starts
+   * it" is said only of a process homed in that space.
+   */
+  space?: string | null;
 }
 
 /**
@@ -706,6 +720,7 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       schedule: cron,
       every: engineMapEveryOf(cron),
       source: null,
+      timezone: textOrNull(s.timezone, 64),
     };
   };
 
@@ -749,10 +764,11 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       const out =
         textOrNull(data.outputType, 40) ?? textOrNull(s.outputType, 40);
       if (!out || !WRITE_OUTPUT_TYPES.has(out)) continue;
+      // A facet step names its role (`facetSlug`); a create naming no kind writes a note (the executor's default).
       const kind =
         textOrNull(config.profileSlug, 100) ??
-        textOrNull(config.profile, 100) ??
-        textOrNull(data.profileSlug, 100);
+        textOrNull(config.facetSlug, 100) ??
+        (out === "entity_create" ? "note" : null);
       if (kind) writes.add(kind);
     }
     const condition = steps.find((s) =>
@@ -889,11 +905,12 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
   );
   for (const n of nodes) {
     if (n.type !== "playbook") continue;
+    const space = parts.space ?? null;
     n.startedBy = startedByAutomation.has(n.id)
       ? "automation"
       : n.trigger
         ? "schedule"
-        : automationsCut
+        : automationsCut || (space !== null && n.workspaceId !== space)
           ? null
           : "person";
   }
@@ -911,6 +928,7 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       schedule: null,
       every: null,
       source: null,
+      timezone: null,
     });
   // The events, before the machinery in the answer's order (the When column).
   const eventNodes: EngineMapNode[] = [...events.entries()]
@@ -935,6 +953,14 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
     if (n.type === "playbook" && n.startedBy === "person")
       edge(ENGINE_MAP_PERSON_EVENT, n.id, "starts");
   }
+  // An event that wakes nothing drawn (a process's schedule, when an
+  // automation starts it) is not drawn either.
+  const fires = new Set(edges.map((e) => e.source));
+  for (let i = nodes.length - 1; i >= 0; i--)
+    if (nodes[i]!.type === "event" && !fires.has(nodes[i]!.id)) {
+      ids.delete(nodes[i]!.id);
+      nodes.splice(i, 1);
+    }
 
   return {
     nodes,
@@ -1012,6 +1038,9 @@ export function engineMapWhenWords(
       break;
   }
   const ev = trigger.event ?? "";
+  // "A post", "An idea".
+  const a = (word: string) =>
+    /^[aeiou]/i.test(word) ? `An ${word}` : `A ${word}`;
   // A status slug in words: `in_review` → "In review".
   const said = (s: string) => {
     const w = s.replace(/[_-]+/g, " ").trim();
@@ -1036,7 +1065,7 @@ export function engineMapWhenWords(
           sub: "Un statut change",
         }
       : {
-          name: `${kind ? `A ${kind}` : "A thing"} enters ${status ? said(status) : "another status"}`,
+          name: `${kind ? a(kind) : "A thing"} enters ${status ? said(status) : "another status"}`,
           sub: "A status moves",
         };
   if (ev.startsWith("entity.create") || ev === "entity.created")
@@ -1046,7 +1075,7 @@ export function engineMapWhenWords(
           sub: "Une chose apparaît",
         }
       : {
-          name: `${kind ? `A ${kind}` : "A thing"} is created`,
+          name: `${kind ? a(kind) : "A thing"} is created`,
           sub: "A record appears",
         };
   if (ev.startsWith("entity.update"))
@@ -1056,7 +1085,7 @@ export function engineMapWhenWords(
           sub: "Une chose change",
         }
       : {
-          name: `${kind ? `A ${kind}` : "A thing"} changes`,
+          name: `${kind ? a(kind) : "A thing"} changes`,
           sub: "A record changes",
         };
   if (ev.startsWith("relation.") || ev.startsWith("link."))
@@ -1332,11 +1361,13 @@ export function parseMapSelection(
  * edge. Cut when any was.
  */
 export function mergeEngineMaps(
-  answers: readonly EngineMapAnswer[]
+  answers: readonly EngineMapAnswer[],
+  opts: { cut?: boolean } = {}
 ): EngineMapAnswer {
   const nodes = new Map<string, EngineMapNode>();
   const edges = new Map<string, EngineMapEdge>();
-  let cut = false;
+  // Spaces left out (past the cap) cut the merged map before it is folded.
+  let cut = opts.cut === true;
   for (const a of answers) {
     for (const n of a.nodes) if (!nodes.has(n.id)) nodes.set(n.id, n);
     for (const e of a.edges) if (!edges.has(e.id)) edges.set(e.id, e);
@@ -1357,27 +1388,39 @@ export function mergeEngineMaps(
     kept.push(n);
   }
   // A process one space says a person starts may be started by an
-  // automation of another space: once merged, an automation wins.
+  // automation of another space: once merged, an automation wins. "A person
+  // starts it" holds only when every answer that holds the process says so
+  // and nothing was cut (a space or an automation left out might start it).
   const startedByAutomation = new Set(
     [...edges.values()]
       .filter((e) => e.relation === "runs")
       .map((e) => e.target)
   );
-  for (const [i, n] of kept.entries())
-    if (n.type === "playbook" && startedByAutomation.has(n.id))
+  const unknown = new Set<string>();
+  for (const a of answers)
+    for (const n of a.nodes)
+      if (n.type === "playbook" && n.startedBy === null) unknown.add(n.id);
+  for (const [i, n] of kept.entries()) {
+    if (n.type !== "playbook") continue;
+    if (startedByAutomation.has(n.id))
       kept[i] = { ...n, startedBy: "automation" };
+    else if (n.startedBy === "person" && (cut || unknown.has(n.id)))
+      kept[i] = { ...n, startedBy: null };
+  }
+  const byPerson = new Set(
+    kept
+      .filter((n) => n.type === "playbook" && n.startedBy === "person")
+      .map((n) => n.id)
+  );
   for (const [id, e] of edges)
     if (
       e.source === ENGINE_MAP_PERSON_EVENT &&
-      startedByAutomation.has(e.target)
+      e.relation === "starts" &&
+      !byPerson.has(e.target)
     )
       edges.delete(id);
-  const personUsed = [...edges.values()].some(
-    (e) => e.source === ENGINE_MAP_PERSON_EVENT
-  );
-  const merged = personUsed
-    ? kept
-    : kept.filter((n) => n.id !== ENGINE_MAP_PERSON_EVENT);
+  const fires = new Set([...edges.values()].map((e) => e.source));
+  const merged = kept.filter((n) => n.type !== "event" || fires.has(n.id));
   kept.length = 0;
   kept.push(...merged);
   const ids = new Set(kept.map((n) => n.id));

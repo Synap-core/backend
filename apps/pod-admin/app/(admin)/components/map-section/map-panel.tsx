@@ -338,7 +338,7 @@ export function PanelRest({
           ) : (
             <ul className="grid grid-cols-2 gap-2">
               {rest.state === "loading"
-                ? [0, 1, 2, 3].map((i) => (
+                ? (member ? [0, 1] : [0, 1, 2, 3]).map((i) => (
                     <li key={i}>
                       <SummaryCard
                         icon={CARD_ICON.kinds}
@@ -359,7 +359,7 @@ export function PanelRest({
                         icon={CARD_ICON[card.key]}
                         tint={tintOf(card.tint)}
                         name={cardName(card.key)}
-                        value={formatNumber(card.count, { locale })}
+                        value={`${formatNumber(card.count, { locale })}${card.atLeast ? "+" : ""}`}
                         state={stateOf(card)}
                         href={card.href}
                       />
@@ -708,7 +708,7 @@ function FlowStrip({
   const whenText = !when
     ? t("flow.noTrigger")
     : daily
-      ? t("flow.at", { time: daily })
+      ? t("flow.at", { time: daily, zone: when?.timezone ?? "UTC" })
       : engineMapWhenWords(when, locale, (k) => resolveObjectNoun(k, locale))
           .name;
   const items: ReactNode[] = [];

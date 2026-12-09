@@ -936,6 +936,9 @@ export async function runEngineAcrossProjectSpaces(
 ): Promise<EngineMapAnswer> {
   const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
   const answers = await Promise.all(read.map((ws) => run(ws)));
-  const merged = mergeEngineMaps(answers as EngineMapAnswer[]);
-  return spaces.length > read.length ? { ...merged, cut: true } : merged;
+  // Spaces past the cap cut it before the merge, so no process is claimed
+  // "started by a person" that a space left out might start.
+  return mergeEngineMaps(answers as EngineMapAnswer[], {
+    cut: spaces.length > read.length,
+  });
 }

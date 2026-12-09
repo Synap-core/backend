@@ -157,7 +157,8 @@ beforeAll(async () => {
       W,
       JSON.stringify([
         { key: "draft", name: "Draft the posts", goal: "goal-secret" },
-        { key: "review", name: "Review", gate: { kind: "approval" } },
+        { key: "review", name: "Review", gate: { kind: "human" } },
+        { key: "check", name: "Check it", gate: { kind: "check" } },
       ]),
     ]
   );
@@ -337,6 +338,7 @@ describe("engine.map", () => {
     expect(by(PB_HAND).stages).toEqual([
       { label: "Draft the posts", who: "agent" },
       { label: "Review", who: "person" },
+      { label: "Check it", who: "agent" },
     ]);
     const text = JSON.stringify(map);
     for (const secret of ["k-secret", "e-secret", "b-secret", "goal-secret"])

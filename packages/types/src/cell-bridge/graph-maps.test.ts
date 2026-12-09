@@ -620,12 +620,9 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 21)
         workspaceId: "w",
         stages: [
           { key: "read", name: "Read the thought" },
-          { key: "review", name: "Review", gate: { kind: "approval" } },
-          {
-            key: "out",
-            name: "Deliver",
-            expectedOutputs: [{ kind: "doc", label: "x", owner: "human" }],
-          },
+          { key: "review", name: "Review", gate: { kind: "human" } },
+          // A check gate only holds the move in: the step is still an agent's.
+          { key: "out", name: "Deliver", gate: { kind: "check" } },
         ],
       },
       {
@@ -691,6 +688,7 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 21)
       schedule: null,
       every: null,
       source: null,
+      timezone: null,
     });
     expect(a.condition).toBe("Has a body");
     expect(a.steps.map((s) => [s.type, s.label])).toEqual([
@@ -714,7 +712,7 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 21)
     expect(by("p-unfold").stages).toEqual([
       { label: "Read the thought", who: "agent" },
       { label: "Review", who: "person" },
-      { label: "Deliver", who: "person" },
+      { label: "Deliver", who: "agent" },
     ]);
     const text = JSON.stringify(map);
     expect(text).not.toContain("s3cret");
@@ -757,6 +755,163 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 21)
   });
 });
 
+describe("engineMapAnswer: honest claims across spaces and caps (contract 21 review)", () => {
+  const base = { joins: [], grants: [], tools: [], capabilities: [] };
+  const pb = (id: string, workspaceId: string | null) => ({
+    id,
+    name: id,
+    status: "active",
+    workspaceId,
+  });
+
+  it("in a space, says a person starts only a process homed there", () => {
+    const map = engineMapAnswer({
+      ...base,
+      automations: [],
+      playbooks: {
+        playbooks: [pb("p-home", "w"), pb("p-pod", null)],
+        nextCursor: null,
+      },
+      space: "w",
+    });
+    const by = (id: string) => map.nodes.find((n) => n.id === id)!;
+    expect(by("p-home").startedBy).toBe("person");
+    expect(by("p-pod").startedBy).toBeNull();
+  });
+
+  it("draws no event that wakes nothing (a schedule of a process an automation starts)", () => {
+    const map = engineMapAnswer({
+      ...base,
+      automations: [
+        {
+          id: "a",
+          name: "a",
+          status: "active",
+          workspaceId: "w",
+          flowDefinition: {
+            nodes: [
+              { id: "r", type: "playbook_run", data: { playbookId: "p" } },
+            ],
+          },
+        },
+      ],
+      playbooks: {
+        playbooks: [
+          { ...pb("p", "w"), schedule: { cron: "0 6 * * *", enabled: true } },
+        ],
+        nextCursor: null,
+      },
+    });
+    expect(map.nodes.filter((n) => n.type === "event")).toEqual([]);
+  });
+
+  it("keeps an event id a map selection can carry, and writes a facet's role and a create's default kind", () => {
+    const long = "x".repeat(150);
+    const map = engineMapAnswer({
+      ...base,
+      playbooks: { playbooks: [], nextCursor: null },
+      automations: [
+        {
+          id: "a",
+          name: "a",
+          status: "active",
+          workspaceId: "w",
+          triggerType: "event",
+          triggerConfig: {
+            eventPattern: long,
+            filters: { profileSlug: long, to: long },
+          },
+          flowDefinition: {
+            nodes: [
+              {
+                id: "o1",
+                type: "output",
+                data: {
+                  outputType: "facet_attach",
+                  config: { facetSlug: "lead" },
+                },
+              },
+              {
+                id: "o2",
+                type: "output",
+                data: { outputType: "entity_create", config: {} },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const ev = map.nodes.find((n) => n.type === "event")!;
+    expect(ev.id.length).toBeLessThanOrEqual(200);
+    expect(
+      parseMapSelection({ mapSelection: { type: "event", id: ev.id } })
+    ).toEqual({ type: "event", id: ev.id });
+    expect(map.nodes.find((n) => n.id === "a")!.writes).toEqual([
+      "lead",
+      "note",
+    ]);
+  });
+
+  it("a merged map that was cut, or a space that could not say, claims no person", () => {
+    const rest = {
+      trigger: null,
+      condition: null,
+      steps: [],
+      stages: [],
+      writes: [],
+      runs: null,
+      health: null,
+    };
+    const person = {
+      ...rest,
+      startedBy: null,
+      id: ENGINE_MAP_PERSON_EVENT,
+      type: "event" as const,
+      name: "",
+      status: null,
+      subtype: "manual",
+      workspaceId: null,
+    };
+    const p = {
+      ...rest,
+      id: "p",
+      type: "playbook" as const,
+      name: "p",
+      status: null,
+      subtype: null,
+      workspaceId: null,
+    };
+    const said = {
+      nodes: [person, { ...p, startedBy: "person" as const }],
+      edges: [
+        {
+          id: "s",
+          source: ENGINE_MAP_PERSON_EVENT,
+          target: "p",
+          relation: "starts" as const,
+        },
+      ],
+      cut: false,
+    };
+    const unsure = {
+      nodes: [{ ...p, startedBy: null }],
+      edges: [],
+      cut: false,
+    };
+    for (const merged of [
+      mergeEngineMaps([said], { cut: true }),
+      mergeEngineMaps([said, unsure]),
+      mergeEngineMaps([unsure, said]),
+    ]) {
+      expect(merged.nodes.find((n) => n.id === "p")!.startedBy).toBeNull();
+      expect(merged.nodes.some((n) => n.id === ENGINE_MAP_PERSON_EVENT)).toBe(
+        false
+      );
+      expect(merged.edges).toEqual([]);
+    }
+  });
+});
+
 describe("engineMapEveryOf", () => {
   it("words a schedule by its part of the day, else how often", () => {
     expect(engineMapEveryOf("0 5 * * *")).toBe("morning");
@@ -780,10 +935,12 @@ describe("engineMapWhenWords", () => {
     schedule: null,
     every: null,
     source: null,
+    timezone: null,
     ...over,
   });
   it("names an event the way the preview does, in en and fr", () => {
-    const kind = (s: string) => (s === "post" ? "post" : "Pensée");
+    const kind = (s: string) =>
+      s === "post" ? "post" : s === "idea" ? "idea" : "Pensée";
     expect(
       engineMapWhenWords(
         t({ event: "entity.create.completed", kind: "pensee" }),
@@ -805,6 +962,13 @@ describe("engineMapWhenWords", () => {
         kind
       ).name
     ).toBe("A post enters Published");
+    expect(
+      engineMapWhenWords(
+        t({ event: "entity.create.completed", kind: "idea" }),
+        "en",
+        kind
+      ).name
+    ).toBe("An idea is created");
     expect(
       engineMapWhenWords(t({ type: "schedule", every: "morning" }), "en").name
     ).toBe("Each morning");

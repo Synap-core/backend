@@ -369,7 +369,7 @@ export function SummaryCard({
 }) {
   return (
     <div
-      className="group relative grid h-[5.75rem] min-w-0 grid-rows-[auto_1fr_auto] rounded-2xl bg-content1 p-3 ring-1 ring-inset ring-foreground/10 transition-colors hover:ring-foreground/20 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40 sm:h-[6.75rem]"
+      className={`group relative grid h-[5.75rem] min-w-0 grid-rows-[auto_1fr_auto] rounded-2xl bg-content1 p-3 ring-1 ring-inset ring-foreground/10 transition-colors has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-primary/40 sm:h-[6.75rem] ${href ? "hover:ring-foreground/20" : ""}`}
       data-summary-card
     >
       <div className="flex min-w-0 items-center justify-between gap-1.5">

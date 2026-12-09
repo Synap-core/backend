@@ -165,7 +165,7 @@ export async function readEngineMap(
         'outputType', step->'data'->>'outputType',
         'config', jsonb_build_object(
           'profileSlug', step->'data'->'config'->>'profileSlug',
-          'profile', step->'data'->'config'->>'profile'
+          'facetSlug', step->'data'->'config'->>'facetSlug'
         )
       )
     ) order by ord), '[]'::jsonb)
@@ -183,6 +183,7 @@ export async function readEngineMap(
   const triggerConfig = drizzleSql<unknown>`jsonb_build_object(
     'eventPattern', ${automations.triggerConfig}->>'eventPattern',
     'expression', ${automations.triggerConfig}->>'expression',
+    'timezone', ${automations.triggerConfig}->>'timezone',
     'provider', ${automations.triggerConfig}->>'provider',
     'profileSlug', ${automations.triggerConfig}->>'profileSlug',
     'webhookSource', jsonb_build_object(
@@ -196,23 +197,16 @@ export async function readEngineMap(
       'status', ${filterKey("status")}
     )
   )`;
-  // A stage waits on a person when it has a gate, an end ask, or an output
-  // a person owns; nothing else of a stage is read.
-  const stageSet = (key: "gate" | "endAsk") =>
-    drizzleSql.raw(
-      `(stage->'${key}') is not null and stage->'${key}' not in ('null'::jsonb, 'false'::jsonb)`
-    );
+  // A stage's name and its gate's kind (a string gate, or a stored
+  // `{ kind }`): who does it is `classifyStepRunner`'s, in the fold. Nothing
+  // else of a stage is read.
   const stageRows = drizzleSql<unknown>`(
     select coalesce(jsonb_agg(jsonb_build_object(
       'name', stage->>'name',
-      'person', (${stageSet("gate")}) or (${stageSet("endAsk")})
-        or exists (
-          select 1 from jsonb_array_elements(
-            case when jsonb_typeof(stage->'expectedOutputs') = 'array'
-              then stage->'expectedOutputs' else '[]'::jsonb end
-          ) as output
-          where output->>'owner' = 'human'
-        )
+      'gate', case jsonb_typeof(stage->'gate')
+        when 'string' then stage->>'gate'
+        when 'object' then stage->'gate'->>'kind'
+        else null end
     ) order by ord), '[]'::jsonb)
     from jsonb_array_elements(
       case when jsonb_typeof(${playbooks.stages}) = 'array'
@@ -224,7 +218,8 @@ export async function readEngineMap(
     when jsonb_typeof(${playbooks.schedule}) = 'object'
       then jsonb_build_object(
         'cron', ${playbooks.schedule}->>'cron',
-        'enabled', ${playbooks.schedule}->'enabled'
+        'enabled', ${playbooks.schedule}->'enabled',
+        'timezone', ${playbooks.schedule}->>'timezone'
       )
     else null end`;
   const [playbookRows, automationRows] = await Promise.all([
@@ -358,6 +353,7 @@ export async function readEngineMap(
     grants,
     tools: toolRows,
     capabilities: capabilityRows,
+    space: workspaceId,
   });
 }
 

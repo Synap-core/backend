@@ -299,6 +299,8 @@ export interface RestCard {
   href: string | null;
   /** What colours its mark: an engine family, a hue offset (a data card), or null (neutral). */
   tint: EngineMapNodeType | number | null;
+  /** The answer was cut: the count is a floor ("300+"), never exact. */
+  atLeast: boolean;
 }
 
 /** The console page each card opens. */
@@ -356,7 +358,14 @@ export function restCards(
     count: number,
     tint: RestCard["tint"],
     errors = 0
-  ): RestCard => ({ key, count, errors, href: hrefOf(key), tint });
+  ): RestCard => ({
+    key,
+    count,
+    errors,
+    href: hrefOf(key),
+    tint,
+    atLeast: map.answer.cut,
+  });
   if (map.section === "data") {
     const a = map.answer;
     const cards = [
@@ -397,7 +406,9 @@ export function restCards(
         "automation"
       )
     );
-  if (processes.some((n) => n.startedBy !== null))
+  // Only when every process could say what starts it: one that could not
+  // (a cut answer, another space) would make the count a false floor.
+  if (processes.every((n) => n.startedBy !== null))
     cards.push(
       card(
         "byPerson",
