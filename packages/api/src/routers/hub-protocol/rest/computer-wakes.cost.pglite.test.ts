@@ -7,8 +7,8 @@
  *
  * Pinned:
  *   - the installed agent templates are read ONCE per poll (the roster's wake
- *     rule and the work fit both read them; before the review, each read its
- *     own copy);
+ *     rule, what each agent may be handed and the runners' reopen door all
+ *     read them; before the review, each read its own copy);
  *   - the work fit reads no host computer: every agent in the answer runs on
  *     the calling computer, whose metadata the route already holds;
  *   - the answer is still the real one: the agent nothing runs, with the
@@ -106,6 +106,18 @@ beforeAll(async () => {
     `insert into focus_sessions (id, user_id, title, goal, status, origin, agent_ids, expected_outputs, metadata, started_at, created_at, updated_at)
      values ($1, $2, 'Fix the build', 'Fix it', 'active', 'user', array[$3]::text[], '[]'::jsonb, '{}'::jsonb, now(), now(), now())`,
     [HANDED, OWNER, CODEX]
+  );
+  // A run of it ended: the runners' read draws its reopen door.
+  await q(
+    `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, state_since, state_reported_at, first_seen_at, last_seen_at)
+     values ($1, $2, $3, $4, $5, 'codex', 'conv-1', '', 'ended', now() - interval '1 hour', now() - interval '1 hour', now() - interval '2 hours', now() - interval '1 hour')`,
+    [
+      HANDED,
+      `key:${randomUUID()}|conv:codex:conv-1`,
+      OWNER,
+      CODEX,
+      randomUUID(),
+    ]
   );
 });
 

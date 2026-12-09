@@ -32,6 +32,8 @@ const h = vi.hoisted(() => ({
   protocols: new Map<string, string>(),
   /** What the route asked the work fit for besides the sessions' protocols. */
   fitCalls: 0,
+  /** What the route handed the roster besides the person. */
+  rosterOpts: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -45,7 +47,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: h.db, getDb: async () => h.db };
 });
 vi.mock("../../../services/agent-dispatch/agents-for-handoff.js", () => ({
-  readAgentsForHandoff: async (userId: string) => {
+  readAgentsForHandoff: async (userId: string, opts: unknown) => {
+    h.rosterOpts.push(opts);
     const r = await h.client!.query<{ n: number }>(
       `select count(*)::int as n from api_keys where user_id = 'machine-1' and worker_served_at is not null`
     );
@@ -163,6 +166,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(() => {
+  h.rosterOpts = [];
   h.fitCalls = 0;
   h.rosterCalls = [];
   h.handed = new Map();
@@ -347,8 +351,10 @@ describe("GET /computers/me/wakes", () => {
       expect(
         body.agents.map((a) => [a.agentUserId, a.sessions.map((x) => x.id)])
       ).toEqual([["folder-agent", [S6]]]);
-      // What each may be handed is the roster's: never read a second time.
+      // What each may be handed is the roster's: never read a second time;
+      // the templates the poll read once are handed to the roster.
       expect(h.fitCalls).toBe(0);
+      expect(h.rosterOpts).toEqual([{ installedTemplates: expect.any(Array) }]);
     } finally {
       await q(
         `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
