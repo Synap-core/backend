@@ -27,6 +27,7 @@ const view = (over: Partial<SessionUpdateView> = {}): SessionUpdateView => ({
   criteriaUnchanged: 0,
   goal: null,
   progress: null,
+  roster: null,
   ...over,
 });
 
@@ -139,6 +140,17 @@ describe("sessionLayer: the update on the session's own shape", () => {
     expect(sessionUpdateChanges(view({ goal: "Ship v2", progress: 40 }))).toBe(
       2
     );
+  });
+
+  it("a hand-off is one change on the session: the agent it is handed to, or taken off", () => {
+    const roster = {
+      change: "removed" as const,
+      agentId: "a1",
+      agentName: "Codex",
+    };
+    const layer = sessionLayer(view({ roster }), SESSION);
+    expect(layer).toMatchObject({ roster, changes: 1 });
+    expect(sessionUpdateChanges(view({ roster }))).toBe(1);
   });
 });
 

@@ -25,6 +25,10 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "entity/transition": "statusMove",
   // A session's patch, read from the payload, `before` and the session's names.
   "focus_session/update": "sessionUpdate",
+  // Who works it: an agent handing the session to another agent, or taking
+  // one off, read as the session update's roster line.
+  "focus_session/assign_agent": "sessionUpdate",
+  "focus_session/remove_agent": "sessionUpdate",
   // A graph filed by a capture (`graphSource: "capture"`), read from
   // `review.graph`. The same type filed by another producer reads generic.
   "entity/import.graph": "capture",

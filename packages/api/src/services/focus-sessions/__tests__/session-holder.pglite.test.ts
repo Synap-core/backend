@@ -737,3 +737,61 @@ describe("nobody is running it: the review round of #1753", () => {
     }
   });
 });
+
+describe("nobody is running it: ONE rule for 'handed to' (review of #1761)", () => {
+  it("a live run of ANY handed agent is somebody running it, whatever its place on the roster", async () => {
+    // WORKER (first on the roster) runs it now; STALE was handed it after.
+    // The last-agent rule read "nobody runs it", named STALE, while WORKER's
+    // worker was on it.
+    const S_TWO = randomUUID();
+    await session(S_TWO, { agentIds: [WORKER, STALE] });
+    await q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, state_since, state_reported_at, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, 'claude-code', 'conv-two', '', 'busy', now(), now(), now(), now())`,
+      [
+        S_TWO,
+        `key:${randomUUID()}|conv:claude-code:conv-two`,
+        OWNER,
+        WORKER,
+        randomUUID(),
+      ]
+    );
+    try {
+      const { sessions } = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S_TWO],
+      });
+      expect(sessions).toEqual([]);
+    } finally {
+      await q(`delete from session_runners where session_id = $1`, [S_TWO]);
+      await q(`delete from focus_sessions where id = $1`, [S_TWO]);
+    }
+  });
+
+  it("a session handed to an agent that could wait is said even when the LAST on the roster is not one", async () => {
+    // GONE is on the roster after STALE but is no agent of the person (a
+    // removed one, a foreign id): the waker still starts STALE on it (orient's
+    // handedToYou reads every roster agent), so the person hears STALE is not
+    // running it, never silence.
+    const S_GONE_LAST = randomUUID();
+    const GONE = randomUUID();
+    await session(S_GONE_LAST, { agentIds: [STALE, GONE] });
+    try {
+      const { sessions } = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S_GONE_LAST],
+      });
+      expect(sessions.map((s) => [s.id, s.agentUserId])).toEqual([
+        [S_GONE_LAST, STALE],
+      ]);
+      // The same session, through the waker's own read, is handed to STALE.
+      const { readHandedToYou } = await import("../../discover/start-here.js");
+      const handed = await readHandedToYou(OWNER, STALE);
+      expect("items" in handed && handed.items.map((i) => i.id)).toContain(
+        S_GONE_LAST
+      );
+    } finally {
+      await q(`delete from focus_sessions where id = $1`, [S_GONE_LAST]);
+    }
+  });
+});

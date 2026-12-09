@@ -43,10 +43,7 @@ import {
   WORK_PROTOCOLS,
   computerTakesOf,
 } from "@synap-core/types/agents";
-import {
-  readAllowedWork,
-  readSessionWorkProtocols,
-} from "../../../services/agent-dispatch/work-fit.js";
+import { readSessionWorkProtocols } from "../../../services/agent-dispatch/work-fit.js";
 import {
   hasScope,
   logger,
@@ -230,13 +227,14 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       handedTo.push({ a, items: handed.items });
     }
     // Which of those sessions a run of the agent is on now: ONE read of their
-    // runners. And whether each fits the agent here (its template's accepts ∩
-    // this computer's takes): ONE read of the agents, ONE of the sessions. A
-    // failed read fails the poll (503), never "nothing runs" or "it fits".
+    // runners. And whether each fits the agent here: what it may be handed
+    // is the roster's (`allowedWork`: its template's accepts ∩ this
+    // computer's takes), so ONE read of the sessions' work keys is all that
+    // is left. A failed read fails the poll (503), never "nothing runs" or
+    // "it fits".
     const sessionIds = handedTo.flatMap((h) => h.items.map((s) => s.id));
     const reads = await Promise.all([
       loadSessionRunnersFor(sessionIds),
-      readAllowedWork(handedTo.map((h) => h.a.agentUserId)),
       readSessionWorkProtocols(sessionIds),
     ]).catch((err: unknown) => {
       logger.warn(
@@ -254,17 +252,17 @@ export function registerComputerWakesRoutes(app: HubHono): void {
         503
       );
     }
-    const [runners, allowed, protocols] = reads;
+    const [runners, protocols] = reads;
     // A session whose protocol the agent may not be handed here is left out;
     // one whose row was not found keeps its place (the worker reads it).
-    const fits = (agentUserId: string, sessionId: string) => {
+    const fits = (allowed: readonly string[], sessionId: string) => {
       const work = protocols.get(sessionId);
-      return !work || (allowed.get(agentUserId) ?? []).includes(work);
+      return !work || allowed.includes(work);
     };
     const agents = handedTo
       .map(({ a, items }) => ({
         a,
-        items: items.filter((s) => fits(a.agentUserId, s.id)),
+        items: items.filter((s) => fits(a.allowedWork, s.id)),
       }))
       .filter(({ items }) => items.length > 0)
       .map(({ a, items }) => ({

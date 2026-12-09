@@ -259,6 +259,9 @@ export async function readAgentsForHandoff(
     machineRows.map((m) => [m.id, wakesAgentsOf(m.agentMetadata)] as const)
   );
 
+  // The installed templates, read ONCE: the wake rule and the work fit below
+  // both read them.
+  const installedRead = loadInstalledAgentTemplates();
   const [
     presence,
     dispatch,
@@ -284,14 +287,21 @@ export async function readAgentsForHandoff(
           door: "chat",
         })
       : null,
-    loadInstalledAgentTemplates(),
+    installedRead,
     loadWakerSeenAt(machineIds),
     // The duty catalog names each agent's duty; a failed read never costs
     // the roster (the slug still shows).
     agentRows.some((r) => kindOf.get(r.id)?.role)
       ? listAgentDuties().catch((): AgentDuty[] => [])
       : Promise.resolve<AgentDuty[]>([]),
-    readAllowedWork(agentIds),
+    // What each may be handed, from the templates above and the computers
+    // already read (every agent's host is among `machineRows`): no second read.
+    installedRead.then((installed) =>
+      readAllowedWork(agentIds, {
+        installed,
+        hostMeta: new Map(machineRows.map((m) => [m.id, m.agentMetadata])),
+      })
+    ),
   ]);
   const dutyOf = (role: string | null | undefined) => {
     if (!role) return null;

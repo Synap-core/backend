@@ -556,6 +556,63 @@ describe("a pending session update is drawn on the session", () => {
   });
 });
 
+/** An agent's hand-off (`assign_agent`) or removal (`remove_agent`), as filed. */
+function rosterChange(
+  proposalType: "assign_agent" | "remove_agent",
+  status = "pending"
+) {
+  const payload = {
+    id: ids.SESSION,
+    goal: "Ship the pricing page",
+    sessionName: "Ship the pricing page",
+    [proposalType === "assign_agent" ? "addAgentId" : "removeAgentId"]:
+      "66666666-6666-4666-8666-666666666666",
+    agentName: "Codex on devbox",
+  };
+  return {
+    ...sessionUpdate(status),
+    proposalType,
+    data: { data: payload, targetType: "focus_session" },
+    request: {
+      targetType: "focus_session",
+      targetId: ids.SESSION,
+      data: payload,
+    },
+    review: { changes: [] },
+  };
+}
+
+describe("a hand-off reads as a session update with one roster line", () => {
+  it("pending: on the session, the agent it is handed to, added", () => {
+    state.proposal = rosterChange("assign_agent");
+    const html = render();
+    expect(html).toContain('data-proposed-session="session"');
+    const line = html.slice(html.indexOf('data-session-roster="added"'));
+    expect(line).toMatch(/Hands it to/);
+    expect(line).toMatch(/<ins[^>]*>.*Codex on devbox/);
+    // Never the payload's machine words or the agent's id.
+    expect(text(html)).not.toMatch(/AddAgentId|66666666/);
+    expect(text(html)).toContain("Proposed · 1 change");
+  });
+
+  it("pending: its other half, the agent taken off, struck", () => {
+    state.proposal = rosterChange("remove_agent");
+    const html = render();
+    const line = html.slice(html.indexOf('data-session-roster="removed"'));
+    expect(line).toMatch(/Takes off/);
+    expect(line).toMatch(/<del[^>]*>.*Codex on devbox/);
+    expect(text(html)).not.toMatch(/RemoveAgentId|66666666/);
+  });
+
+  it("decided: the roster line the request set, never the session read", () => {
+    state.proposal = rosterChange("assign_agent", "approved");
+    const html = render();
+    expect(reads.session).toBe(0);
+    expect(html).toContain('data-session-roster="added"');
+    expect(text(html)).toContain("Codex on devbox");
+  });
+});
+
 describe("a pending process update is drawn on its steps", () => {
   it("the rewritten step framed with its fields marked; added, removed; the rest folded", () => {
     state.proposal = playbookUpdate();

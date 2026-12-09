@@ -5,7 +5,7 @@
  * as `request.data`, the session as it was as the row's `before`.
  */
 import { describe, expect, it } from "vitest";
-import { sessionUpdateView } from "./session-update.js";
+import { SESSION_UPDATE_KEYS, sessionUpdateView } from "./session-update.js";
 
 const C = (key: string, statement: string) => ({
   key,
@@ -150,6 +150,28 @@ describe("sessionUpdateView", () => {
     );
     expect(v?.criteria).toEqual([]);
     expect(v?.criteriaUnchanged).toBe(1);
+  });
+
+  it("a hand-off reads as one roster line: who it is handed to, or taken off", () => {
+    const handed = sessionUpdateView(
+      { id: "s1", addAgentId: "a1", agentName: "Claude Code on devbox" },
+      null
+    );
+    expect(handed?.roster).toEqual({
+      change: "added",
+      agentId: "a1",
+      agentName: "Claude Code on devbox",
+    });
+    const off = sessionUpdateView({ id: "s1", removeAgentId: "a1" }, null);
+    expect(off?.roster).toEqual({
+      change: "removed",
+      agentId: "a1",
+      agentName: null,
+    });
+    // The agent's id and name are the reading's, never plain fields.
+    expect(SESSION_UPDATE_KEYS.has("addAgentId")).toBe(true);
+    expect(SESSION_UPDATE_KEYS.has("removeAgentId")).toBe(true);
+    expect(SESSION_UPDATE_KEYS.has("agentName")).toBe(true);
   });
 
   it("nothing it owns: null", () => {
