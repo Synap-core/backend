@@ -203,7 +203,7 @@ describe("a person's template install", () => {
   });
 });
 
-describe("what the template rung leaves alone", () => {
+describe("what the template rung leaves alone, and agents", () => {
   it("a plain create of a named space applies", async () => {
     const result = await checkPermissionOrPropose(
       workspaceWrite({
@@ -226,10 +226,24 @@ describe("what the template rung leaves alone", () => {
     expect(h.insertPendingProposal).not.toHaveBeenCalled();
   });
 
-  it("an agent's template install takes the agent ladder, not the person's branch", async () => {
-    await checkPermissionOrPropose(
+  it("an agent's template install is a request when its person is not a pod admin, before the agent ladder", async () => {
+    const result = await checkPermissionOrPropose(
       workspaceWrite({ agentUserId: "agent-7", source: "intelligence" })
     );
+    expect(result).toMatchObject({ granted: false, proposalId: "proposal-1" });
+    // Filed for the agent (no person author), and no rule could apply it.
     expect(filed()?.proposedByUserId ?? null).toBeNull();
+    expect(h.gov).not.toHaveBeenCalled();
+  });
+
+  it("a pod admin's agent takes the agent ladder as before", async () => {
+    await checkPermissionOrPropose(
+      workspaceWrite({
+        userId: ADMIN,
+        agentUserId: "agent-7",
+        source: "intelligence",
+      })
+    );
+    expect(h.gov).toHaveBeenCalled();
   });
 });

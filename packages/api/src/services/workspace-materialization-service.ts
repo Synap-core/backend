@@ -207,6 +207,12 @@ export interface MaterializeWorkspaceCoreInput {
   definition: WorkspaceDefinitionInput;
   userId: string;
   agentUserId?: string;
+  /**
+   * A person approved this install (the approve executor, `actor.approved`):
+   * the compose write gate then admits a pod admin who is not in the target
+   * space (`composeOntoBaseWorkspace`).
+   */
+  approvedInstall?: boolean;
   /** Package/template identity slug for the cycle guard (Hub: `_meta.slug`; tRPC: `packageSlug`). */
   selfSlug?: string;
   /**
@@ -303,6 +309,7 @@ export async function materializeWorkspaceCore(
     // The ONE compose door (shared with the resolver's transitive compose):
     // loads + write-gates the base, then reconciles ADDITIVELY onto it.
     const reconcile: ComposeReport = await composeOntoBaseWorkspace({
+      approvedInstall: input.approvedInstall,
       composeTargetWorkspaceId,
       userId,
       definition,
@@ -361,6 +368,7 @@ export async function materializeWorkspaceCore(
     const primary = primaryPackDomain(declared, dependencies);
     if (!primary) throw new ComposeBaseUnavailableError(dependencies);
     const reconcile: ComposeReport = await composeOntoBaseWorkspace({
+      approvedInstall: input.approvedInstall,
       composeTargetWorkspaceId: primary.workspaceId,
       userId,
       definition,

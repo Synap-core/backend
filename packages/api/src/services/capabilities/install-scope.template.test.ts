@@ -97,6 +97,20 @@ describe("which workspace writes apply a template", () => {
         definition: { workspaceName: "Scratch", description: "mine" },
       })
     ).toBe(false);
+    // The intake's blank space (`create_workspace_blank`): empty lists and
+    // its key bring nothing.
+    expect(
+      workspaceWriteAppliesTemplate("create", {
+        definition: {
+          workspaceName: "Scratch",
+          description: "",
+          proposalId: "arch-blank-1",
+          profiles: [],
+          views: [],
+          extends: [],
+        },
+      })
+    ).toBe(false);
     expect(
       workspaceWriteAppliesTemplate("update", { id: "ws", name: "Renamed" })
     ).toBe(false);

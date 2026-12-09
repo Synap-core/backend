@@ -387,6 +387,7 @@ export async function applyTemplate(
         definition,
         userId,
         agentUserId: actor.agentUserId,
+        approvedInstall: actor.approved === true,
         selfSlug: identity.packageSlug,
         targetWorkspaceId: input.targetWorkspaceId,
         packageSlug: identity.packageSlug,

@@ -1978,15 +1978,19 @@ async function evaluatePermission(
       });
     }
 
-    // 3c. A PERSON's TEMPLATE install (founder, 8 Dec 2026: "It is a
-    // request: a pod admin approves it"; finding e5d12f7d): a template
-    // reaches the whole pod whatever space it names, so someone who is not a
-    // pod admin files it as a pending proposal, after the grant and RBAC
-    // rungs above. The install rung of the review ladder lets only a pod
-    // admin decide it (`proposalInstallsPackage`). The rule is
-    // `services/capabilities/install-scope.ts`'s; an agent proposes anyway.
+    // 3c. A TEMPLATE install by someone who is not a pod admin (founder,
+    // 8 Dec 2026: "It is a request: a pod admin approves it"; finding
+    // e5d12f7d): a template reaches the whole pod whatever space it names, so
+    // it is filed as a pending proposal, after the grant and RBAC rungs above
+    // and before any rung that could auto-approve it. The person is the one
+    // asked about, also behind an agent: an agent's template install is
+    // otherwise held only by a floor a pod switch can lift (rung 2.09), and a
+    // rule could then apply it. The install rung of the review ladder lets
+    // only a pod admin decide it (`proposalInstallsPackage`). The rule is
+    // `services/capabilities/install-scope.ts`'s. A pod admin, and their
+    // agents, go on through the ladder as before.
     const templateRule =
-      !agentUserId && subjectType === "workspace"
+      subjectType === "workspace"
         ? await import("../services/capabilities/install-scope.js")
         : null;
     if (
@@ -1998,7 +2002,7 @@ async function evaluatePermission(
       return createProposal({
         createdBy: opts.machineAuthor,
         envelope: writeEnvelope,
-        proposedByUserId: userId,
+        ...(agentUserId ? {} : { proposedByUserId: userId }),
         workspaceId: filedWorkspaceId,
         subjectType,
         action,

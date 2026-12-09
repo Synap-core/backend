@@ -1870,6 +1870,54 @@ describe("a compose onto a space the caller may only VIEW is refused as such", (
   });
 });
 
+// ── An install onto a member's private space is a pod admin's to approve ──
+//
+// Finding e5d12f7d: only a pod admin decides a template install, and a pod
+// admin is not a member of a member's private space. The approved compose
+// still lands there (the write gate admits an APPROVED pod admin), where a
+// direct compose by the same person is refused (above).
+
+describe("a pod admin approves a pack onto a member's private space", () => {
+  it("the approved compose lands, though the approver is not in the space", async () => {
+    const id = randomUUID();
+    const member = randomUUID();
+    const base = `private-${id.slice(0, 8)}`;
+    await q(`insert into users (id, email) values ($1, $2)`, [
+      member,
+      `${member.slice(0, 8)}@x.test`,
+    ]);
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, provisioning_status, settings) values ($1,$2,$3,$4,'active',$5::jsonb)`,
+      [
+        id,
+        `Private ${id.slice(0, 8)}`,
+        member,
+        base,
+        JSON.stringify({
+          template: { slug: base, version: "b-1", state: "active", at: "t0" },
+        }),
+      ]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), id, member]
+    );
+    const approveDoor = DOORS.find((d) =>
+      d.name.startsWith("approve workspace/create")
+    )!;
+    const run = await approveDoor.apply(
+      {
+        slug: `${base}-pack`,
+        version: "p-1",
+        playbooks: ["Private pack play"],
+      },
+      id
+    );
+    didNotBreach(run);
+    expect(await playbooksIn(id)).toContain("Private pack play");
+  });
+});
+
 // ── An approved template UPDATE converges the space's EXISTING playbooks ────
 //
 // Incident 2026-10-27 (CRM, proposal 71d82b95): the person approved `synap

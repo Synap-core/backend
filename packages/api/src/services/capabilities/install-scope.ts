@@ -16,9 +16,10 @@
  * `/capabilities/apply`, the template doors, `skills.create`), the approval
  * of a request (the install rung of the review ladder,
  * `routers/proposals/review-authority.ts`) and the executor that applies an
- * approved request. A template always reaches the pod: a person who is not a
- * pod admin files it as a request (the governance gate's template rung,
- * `utils/permission-check.ts`), which only a pod admin approves.
+ * approved request. A template always reaches the pod: someone who is not a
+ * pod admin, or their agent, files it as a request (the governance gate's
+ * template rung, `utils/permission-check.ts`), which only a pod admin
+ * approves.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -235,13 +236,24 @@ const DEFINITION_NAMING_KEYS: ReadonlySet<string> = new Set([
   "workspaceName",
   "description",
   "workspaceType",
+  "proposalId",
 ]);
+
+/** A value that brings something: not null, not an empty list or object. */
+function bringsContent(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return true;
+}
 
 /**
  * Does this workspace write (a gate call, or the proposal it files) apply a
  * template? An adopt always does (it takes a catalog template). A create or an
  * update does when it carries a definition with content (anything beyond a
- * name, a description and a type), or names a package
+ * name, a description, a type and its key; an empty list brings nothing: the
+ * blank space of `create_workspace_blank` sends `profiles: []`), or names a
+ * package
  * (`packageSlug`, `templateId`, `templateSlug`), or comes from the template
  * apply door (`source: "packages.apply"`): what the approve executor
  * (`routers/proposals/executors/workspace.ts`) applies through the one
@@ -264,7 +276,9 @@ export function workspaceWriteAppliesTemplate(
   const definition = recordOf(inner.definition);
   return (
     (!!definition &&
-      Object.keys(definition).some((k) => !DEFINITION_NAMING_KEYS.has(k))) ||
+      Object.entries(definition).some(
+        ([k, v]) => !DEFINITION_NAMING_KEYS.has(k) && bringsContent(v)
+      )) ||
     inner.source === "packages.apply" ||
     nonEmptyString(inner.packageSlug) ||
     nonEmptyString(inner.templateId) ||
