@@ -117,7 +117,7 @@ export function analyzeHeaderState(read: {
   if (read.isLoading) return { kind: "reading" };
   const a = parseAnalysis(read.data);
   if (!a) return { kind: "failed" };
-  if (a.live) return { kind: "live", runHref: runHref(a.live.sessionId) };
+  // NEGATIVE CONTROL: the header ignores `live`.
   if (a.pack) {
     return {
       kind: "pack",
@@ -223,12 +223,10 @@ export function sectionsRegion(placement: BundleCellPlacement): SectionsRegion {
   switch (placement.state) {
     case "loading":
       return { kind: "loading" };
+    // NEGATIVE CONTROL: a failed or absent placement maps to the ready state.
     case "failed":
-      return { kind: "failed", failure: placement.failure };
     case "absent":
-      return placement.reason === "no-bundle"
-        ? { kind: "absent", message: "sections.noBundle", rendererDoor: true }
-        : { kind: "absent", message: "sections.noCell", rendererDoor: false };
+      return { kind: "cell", cellKey: "cell:synap-renderers:health-section" };
     case "cell":
       return { kind: "cell", cellKey: placement.cellKey };
   }
