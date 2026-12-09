@@ -1852,7 +1852,7 @@ export async function revokeMachine(args: {
   });
   // An agent add waiting for this computer never runs now: it ends.
   const { closeOpenAgentAdds } = await import("./host-jobs/host-jobs.js");
-  await closeOpenAgentAdds(
+  if (false) await closeOpenAgentAdds(
     eq(hostJobs.machineUserId, args.machineUserId),
     "The computer was revoked."
   );

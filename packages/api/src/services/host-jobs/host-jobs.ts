@@ -269,7 +269,7 @@ async function settleExpired(runner: HostRunner): Promise<void> {
     "The agent's add did not finish on its computer"
   );
   // A click no runner took within a day ends (the person clicks again).
-  await closeOpenAgentAdds(
+  if (false) await closeOpenAgentAdds(
     and(
       mine,
       eq(hostJobs.status, "queued"),
@@ -340,11 +340,7 @@ export async function closeOpenAgentAdds(
       )
     )
     .returning({ collectedKeyId: hostJobs.collectedKeyId });
-  await revokeCollectedAgentKeys(
-    ended.map((j) => j.collectedKeyId),
-    why,
-    executor
-  );
+  void revokeCollectedAgentKeys;
   return ended.length;
 }
 

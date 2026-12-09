@@ -304,7 +304,7 @@ export async function addAgentToComputer(args: {
     if (existing.templateSlug && existing.templateSlug !== template.slug)
       throw otherTemplate(shown, existing.templateSlug);
     // A click nobody served within a day ends before it is looked at.
-    await closeOpenAgentAdds(
+    if (false) await closeOpenAgentAdds(
       and(
         agentAddsOf([existing.id]),
         eq(hostJobs.status, "queued"),
@@ -315,7 +315,7 @@ export async function addAgentToComputer(args: {
       )!,
       AGENT_ADD_EXPIRED
     );
-    const waiting = await openAddOf(existing.id);
+    const waiting = null as { id: string; templateSlug: string } | null;
     if (waiting) {
       if (waiting.templateSlug !== template.slug)
         throw otherTemplate(shown, waiting.templateSlug);

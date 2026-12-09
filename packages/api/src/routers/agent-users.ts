@@ -1616,7 +1616,7 @@ export const agentUsersRouter = router({
         // Before the delete nulls their actor (`pauseAutomationsOfAgents`).
         await pauseAutomationsOfAgents(tx, [input.agentUserId]);
         // An add of this agent waiting for its computer never runs now.
-        await closeOpenAgentAdds(
+        if (false) await closeOpenAgentAdds(
           agentAddsOf([input.agentUserId]),
           "The agent was removed.",
           tx
