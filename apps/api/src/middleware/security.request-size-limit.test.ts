@@ -65,3 +65,42 @@ describe("requestSizeLimit — dictation audio reaches its route", () => {
     expect(res.status).toBe(413);
   });
 });
+
+describe("requestSizeLimit — a corpus import gets the budget its schema declares", () => {
+  // `POST /api/hub/import/enqueue-corpus` validates 48MB of text
+  // (AnalyzeLargeImportSchema). Behind the 10MB default every corpus over a
+  // fifth of that budget was refused here with a 413 first (a founder's
+  // Obsidian vault). Negative control: drop the `isCorpusImport` clause.
+  beforeAll(async () => {
+    process.env.DATABASE_URL ??=
+      "postgresql://synap:test@localhost:5432/synap_test";
+    ({ requestSizeLimit } = await import("./security.js"));
+  }, 120_000);
+
+  it("a 40MB corpus reaches the route", async () => {
+    const res = await post(
+      makeApp(),
+      "/api/hub/import/enqueue-corpus",
+      40 * MB
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("reached");
+  });
+
+  it("above 48MB it is still refused, with the corpus limit named", async () => {
+    const res = await post(
+      makeApp(),
+      "/api/hub/import/enqueue-corpus",
+      48 * MB + 1
+    );
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { message: string }).message).toBe(
+      "Request body must be less than 48MB"
+    );
+  });
+
+  it("the per-file analyze route keeps the 10MB default (non-vacuity)", async () => {
+    const res = await post(makeApp(), "/api/hub/import/analyze", 20 * MB);
+    expect(res.status).toBe(413);
+  });
+});

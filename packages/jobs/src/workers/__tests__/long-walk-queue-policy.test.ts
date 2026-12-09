@@ -23,6 +23,10 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { REAPER_STALE_MINUTES } from "../automation-run-reaper.js";
+import {
+  IMPORT_CORPUS_EXPIRE_SECONDS,
+  IMPORT_CORPUS_SEND_OPTIONS,
+} from "../import-corpus-worker.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const indexSrc = readFileSync(join(here, "../index.ts"), "utf8");
@@ -88,5 +92,28 @@ describe("long-walk queue policy (automation-execute)", () => {
     expect(indexSrc).toMatch(
       /if\s*\(policy\)\s*\{\s*await boss\.updateQueue\(/
     );
+  });
+});
+
+describe("long-walk queue policy (import-corpus)", () => {
+  // A founder's corpus import: one delivery structures the whole corpus into
+  // one import.graph proposal. On pg-boss's 15-minute default with the boss
+  // retryLimit 3, an analyze still running at 15 minutes was expired and
+  // delivered again, structuring the same corpus twice at once.
+  const block =
+    indexSrc.match(/const LONG_WALK_QUEUES[\s\S]*?\]\s*\)\s*;/)?.[0] ?? "";
+
+  it("lists import-corpus with its own expiry, so the queue policy is retryLimit 0", () => {
+    expect(block).toMatch(
+      /\[IMPORT_CORPUS_QUEUE,\s*IMPORT_CORPUS_EXPIRE_SECONDS\]/
+    );
+    expect(IMPORT_CORPUS_EXPIRE_SECONDS).toBeGreaterThan(15 * 60);
+  });
+
+  it("every send passes no retry and the same expiry", () => {
+    expect(IMPORT_CORPUS_SEND_OPTIONS).toEqual({
+      retryLimit: 0,
+      expireInSeconds: IMPORT_CORPUS_EXPIRE_SECONDS,
+    });
   });
 });

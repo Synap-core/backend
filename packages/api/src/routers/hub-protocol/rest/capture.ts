@@ -59,9 +59,16 @@ import {
   ImportApplyRequestSchema,
 } from "./_codecs/misc.js";
 import { ImportOrchestrator } from "../../../services/import-orchestrator.js";
+import {
+  describeCorpusWait,
+  readCorpusQueueCounts,
+} from "../../../services/import/corpus-job-wait.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
-import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
+import {
+  IMPORT_CORPUS_QUEUE,
+  IMPORT_CORPUS_SEND_OPTIONS,
+} from "@synap/jobs/workers/import-corpus-worker.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
@@ -133,9 +140,25 @@ const CorpusJobStatusSchema = z.object({
   jobId: z.string(),
   state: z.string(),
   createdOn: z.union([z.string(), z.date()]).nullable(),
+  /** ISO time the worker took the job; null while it waits. */
+  startedOn: z.string().nullable(),
   completedOn: z.union([z.string(), z.date()]).nullable(),
+  /**
+   * Set only while the job waits to start (`created` / `retry`): how long, and
+   * why, from what the queue shows (services/import/corpus-job-wait.ts).
+   */
+  waiting: z
+    .object({ sinceSeconds: z.number(), reason: z.string() })
+    .nullable(),
   output: CorpusJobOutputSchema,
 });
+
+/** A pg-boss timestamp (a Date from node-postgres) as ISO, or null. */
+function isoOrNull(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const d = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
 
 const GRAPH_WRITE_SOURCES = new Set(HUB_WRITE_SOURCES);
 type GraphWriteSource =
@@ -276,7 +299,7 @@ export function registerCaptureRoutes(app: HubHono): void {
     tags: ["Import"],
     summary: "Poll a background corpus-import job",
     description:
-      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success.",
+      "Returns the pg-boss state of a job created by POST /import/enqueue-corpus. Only the job's own submitter may read it. `completed` means the governed import.graph proposal has been written — fetch it from the proposals inbox. `output` carries the run's file-level outcome (proposalId, filesProcessed/filesFailed, warn+blocker findings); it is null while the job is unfinished and on pods older than the worker that returns it — treat null as UNKNOWN, never as success. `startedOn` is when the worker took the job (null while it waits). `waiting` is set only in `created`/`retry`: `sinceSeconds` since the job was created and a `reason` read from the queue (another import running, or nothing running so the import worker may be down); absent on older pods.",
     request: {
       params: z.object({ jobId: uuidPathParam }),
     },
@@ -373,18 +396,23 @@ export function registerCaptureRoutes(app: HubHono): void {
           sessionId: (c.get("sessionId") as string | undefined) ?? null,
         }
       );
-      // Same payload as trpc.import.enqueueLargeImport (ImportCorpusPayload).
-      const jobId = await getBoss().send(IMPORT_CORPUS_QUEUE, {
-        userId,
-        workspaceId: acting.workspaceId,
-        source: body.source,
-        items: body.items,
-        aiStructure: body.aiStructure,
-        ...(session.sessionId ? { sessionId: session.sessionId } : {}),
-        // The worker files the proposal: it needs the acting agent to
-        // attribute it, exactly as /import/analyze does.
-        ...(corpusAgentUserId ? { agentUserId: corpusAgentUserId } : {}),
-      });
+      // Same payload as trpc.import.enqueueLargeImport (ImportCorpusPayload),
+      // and the same send options: never redelivered while it runs.
+      const jobId = await getBoss().send(
+        IMPORT_CORPUS_QUEUE,
+        {
+          userId,
+          workspaceId: acting.workspaceId,
+          source: body.source,
+          items: body.items,
+          aiStructure: body.aiStructure,
+          ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+          // The worker files the proposal: it needs the acting agent to
+          // attribute it, exactly as /import/analyze does.
+          ...(corpusAgentUserId ? { agentUserId: corpusAgentUserId } : {}),
+        },
+        IMPORT_CORPUS_SEND_OPTIONS
+      );
 
       logger.info(
         {
@@ -486,11 +514,25 @@ export function registerCaptureRoutes(app: HubHono): void {
       const output =
         (job.output as Record<string, unknown> | null | undefined) ?? null;
 
+      // ADDITIVE: why a job has not started. A run sat 49 minutes in
+      // `created` and the poller could print nothing but that word.
+      const waitingState = job.state === "created" || job.state === "retry";
+      const waiting = waitingState
+        ? describeCorpusWait({
+            state: job.state,
+            createdOn: job.createdOn,
+            now: Date.now(),
+            counts: await readCorpusQueueCounts(getBoss()),
+          })
+        : null;
+
       return c.json({
         jobId,
         state: job.state,
-        createdOn: job.createdOn ?? null,
-        completedOn: job.completedOn ?? null,
+        createdOn: isoOrNull(job.createdOn),
+        startedOn: isoOrNull(job.startedOn),
+        completedOn: isoOrNull(job.completedOn),
+        waiting,
         output,
       });
     } catch (err) {
