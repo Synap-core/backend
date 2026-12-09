@@ -371,7 +371,7 @@ export function registerHostJobsRoutes(app: HubHono): void {
           error:
             "The agent's key could not be made. Finish the job as failed; the person adds the agent again.",
         },
-        500
+        httpStatusForTrpcError(err)
       );
     }
   });
