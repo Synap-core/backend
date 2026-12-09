@@ -514,6 +514,9 @@ describe("content is drawn, never injected", () => {
           "map-section",
           "map-section-page.tsx"
         ),
+        // The Entities page (decision 2329f2e0): the whole graph as the
+        // screen of its map view (`GraphMapView`), one frame per page.
+        join("app", "(admin)", "entities", "entity-graph-view.tsx"),
         join("app", "_lib", "beside", "beside-panel.tsx"),
         join("app", "open", "_views", "automation-view.tsx"),
         join("app", "open", "_views", "capability-view.tsx"),

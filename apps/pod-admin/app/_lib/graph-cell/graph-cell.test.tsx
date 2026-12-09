@@ -104,6 +104,7 @@ describe("the pod's maps are the bundle's cells", () => {
       "data-map": "the things this pod holds",
       "engine-map": "processes, automations and tools",
       "kinds-map": "the kinds this pod holds",
+      "entity-graph": "every entity you can read",
     };
     for (const map of GRAPH_MAPS) {
       for (const s of [
