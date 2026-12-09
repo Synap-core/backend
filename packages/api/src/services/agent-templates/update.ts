@@ -20,7 +20,7 @@
 import { TRPCError } from "@trpc/server";
 import { db, eq, getActingAgentUserId } from "@synap/database";
 import { agentTemplates } from "@synap/database/schema";
-import { parseAgentTemplateSpec } from "@synap-core/types/agents";
+import { parseAgentTemplateSpec } from "@synap-core/types/agent-template";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import type { WriteOutcome } from "../capabilities/reconcile-standalone-configs-to-templates.js";
@@ -39,10 +39,29 @@ export const AGENT_TEMPLATE_FIELDS = [
   "practices",
   "toolProfile",
   "toolGroups",
+  "mcp",
+  "accepts",
+  "run",
+  "requires",
+  "timeoutSeconds",
+  "launch",
+  "reopen",
+  "doors",
 ] as const;
 
-/** Changed only by a person: an agent's write of one always proposes. */
-export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = ["wake", "harness"] as const;
+/**
+ * Changed only by a person: an agent's write of one always proposes. Each
+ * says which program runs or with which arguments (the wake, how its run is
+ * read, its sign-in check, the commands a person is told to run).
+ */
+export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
+  "wake",
+  "harness",
+  "run",
+  "requires",
+  "launch",
+  "reopen",
+] as const;
 
 /** The program a `wake` starts, or null when there is none. */
 function programOf(wake: unknown): string | null {
@@ -59,18 +78,12 @@ function assertValidAfter(name: string, next: Record<string, unknown>): void {
       message: `The update of the agent template "${name}" is refused: it needs a name. Nothing was written.`,
     });
   }
-  const parsed = parseAgentTemplateSpec({
-    harness: next.harness,
-    aliases: next.aliases,
-    worker: next.worker,
-    tried: next.tried,
-    // Stored as null when absent; the parser reads an absent field.
-    detect: next.detect ?? undefined,
-    wake: next.wake ?? undefined,
-    practices: next.practices,
-    toolProfile: next.toolProfile ?? undefined,
-    toolGroups: next.toolGroups ?? undefined,
-  });
+  // Stored as null when absent; the schema reads an absent field.
+  const spec: Record<string, unknown> = {};
+  for (const k of AGENT_TEMPLATE_FIELDS) {
+    if (k !== "name" && next[k] != null) spec[k] = next[k];
+  }
+  const parsed = parseAgentTemplateSpec(spec);
   if (!parsed.ok) {
     throw new TRPCError({
       code: "BAD_REQUEST",

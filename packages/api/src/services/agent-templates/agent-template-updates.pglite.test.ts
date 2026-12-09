@@ -248,6 +248,7 @@ beforeEach(async () => {
       slug,
       packageSlug: slug,
       packageVersion: "h-1",
+      official: true,
       name: def.name as string,
       definition: def,
     });
@@ -279,7 +280,7 @@ describe("the update plan of an agent template", () => {
       comparedBy: "field",
       installedVersion: "h-1",
       latestVersion: "h-2",
-      counts: { updates: 2, yours: 1, both: 1, same: 6 },
+      counts: { updates: 2, yours: 1, both: 1, same: 14 },
       needs: "choice",
     });
     expect(plan.rows[0]).toMatchObject({ rowKind: "agent", rowId: CLAUDE_ID });
@@ -294,6 +295,15 @@ describe("the update plan of an agent template", () => {
       practices: "yours",
       toolProfile: "same",
       toolGroups: "same",
+      // 0496: declared by neither version, compared all the same.
+      mcp: "same",
+      accepts: "same",
+      run: "same",
+      requires: "same",
+      timeoutSeconds: "same",
+      launch: "same",
+      reopen: "same",
+      doors: "same",
     });
     const wake = plan.rows[0]!.fields.find((f) => f.key === "wake")!;
     expect(wake.label).toBe("How a computer starts it");
@@ -537,7 +547,9 @@ describe("a person's apply", () => {
       applyPackageUpdate(person(), { slug: "hermes", expectedVersion: "h-4" })
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
-      message: expect.stringContaining("aliases must be kebab-case slugs"),
+      message: expect.stringContaining(
+        "aliases.0: an alias must be a kebab-case slug"
+      ),
     });
     expect((await row(HERMES_ID)).aliases).toEqual([]);
     // The start-up pass reports it, never forces it.
@@ -545,7 +557,7 @@ describe("a person's apply", () => {
       packageSlugs: ["hermes"],
     });
     expect(report.conflicts[0]!.reason).toContain(
-      "aliases must be kebab-case slugs"
+      "aliases.0: an alias must be a kebab-case slug"
     );
     expect((await row(HERMES_ID)).aliases).toEqual([]);
   });

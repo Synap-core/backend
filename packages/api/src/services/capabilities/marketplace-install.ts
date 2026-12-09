@@ -2204,6 +2204,8 @@ export async function applyMarketInstall(
           entry?.name ||
           input.slug,
         definition: resolved,
+        // A template from another source installs not tried (`install.ts`).
+        official: source.official,
       });
       if (res.status === "refused") {
         throw new TRPCError({

@@ -222,6 +222,15 @@ describe("D8 — the catalog installs every official agent template on the pod",
       // No starting tool surface named: the pod's default (d812debd).
       toolProfile: null,
       toolGroups: [],
+      // Not declared by this template (0496): null, as written.
+      mcp: null,
+      accepts: null,
+      run: null,
+      requires: null,
+      timeoutSeconds: null,
+      launch: null,
+      reopen: null,
+      doors: null,
     });
   });
 
@@ -312,6 +321,7 @@ describe("the roster's seam reads the installed template", () => {
         program: "claude",
         args: ["-p", "{prompt}"],
       }),
+      run: null,
     });
     // The block a runner reads to start the agent is the INSTALLED row's,
     // served as it was installed (the pod is the one source).
@@ -334,12 +344,121 @@ describe("the roster's seam reads the installed template", () => {
   });
 });
 
+describe("0496 — install keeps every field a computer reads", () => {
+  /** Claude Code with the fields round 2 publishes (mcp, accepts, run…). */
+  const FULL = {
+    agent: {
+      ...CLAUDE_CODE.agent,
+      mcp: { config: "~/.claude.json", format: "json", key: "mcpServers" },
+      accepts: ["code", "work-folder"],
+      run: {
+        output: "stream-json",
+        verdict: "worker-result-line",
+        resumeArgs: ["--resume", "{resumeId}"],
+        mcpArgs: ["--mcp-config", "{mcpConfig}"],
+      },
+      requires: {
+        login: { program: "claude", args: ["auth", "status"], okExit: 0 },
+      },
+      timeoutSeconds: 10800,
+      launch: { program: "claude", modelFlag: "--model" },
+      reopen: { idPattern: "^[0-9a-f-]{36}$", args: ["--resume", "{id}"] },
+      doors: ["account", "pod"],
+    },
+    name: "Claude Code",
+  };
+  const stored = async () =>
+    (
+      await q<Record<string, unknown>>(
+        `select tried, mcp, accepts, run, requires, timeout_seconds, launch, reopen, doors, tried_hash, tried_at, metadata from agent_templates where slug = 'claude-code'`
+      )
+    ).rows[0]!;
+
+  it("each field lands in its column, and in the baseline as written", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: FULL,
+      official: true,
+    });
+    expect(res.status).toBe("installed");
+    const row = await stored();
+    const a = FULL.agent;
+    expect(row).toMatchObject({
+      tried: true,
+      mcp: a.mcp,
+      accepts: a.accepts,
+      run: a.run,
+      requires: a.requires,
+      timeout_seconds: 10800,
+      launch: a.launch,
+      reopen: a.reopen,
+      doors: a.doors,
+      // Never tried on THIS pod yet: written by the first run that settles.
+      tried_hash: null,
+      tried_at: null,
+    });
+    const baseline = (
+      row.metadata as { marketSource: { baseline: Record<string, unknown> } }
+    ).marketSource.baseline;
+    expect(baseline).toMatchObject({
+      mcp: a.mcp,
+      accepts: a.accepts,
+      run: a.run,
+      timeoutSeconds: 10800,
+      doors: a.doors,
+    });
+    // The roster's seam serves the installed run with the wake.
+    const installed = await loadInstalledAgentTemplates();
+    expect(
+      resolveAgentTemplate({ agentType: "claude-code" }, installed)?.run
+    ).toEqual(a.run);
+  });
+
+  it("a template from another source installs NOT tried, whatever it says", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: FULL,
+      official: false,
+    });
+    expect(res.status).toBe("installed");
+    const row = await stored();
+    expect(row.tried).toBe(false);
+    expect(
+      (row.metadata as { marketSource: { baseline: { tried: boolean } } })
+        .marketSource.baseline.tried
+    ).toBe(false);
+  });
+
+  it("a malformed new field is refused, naming it; nothing is written", async () => {
+    const res = await installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: { agent: { ...FULL.agent, accepts: ["everything"] } },
+      official: true,
+    });
+    expect(res).toMatchObject({
+      status: "refused",
+      reason: expect.stringContaining("accepts"),
+    });
+    expect(await rows()).toEqual([]);
+  });
+});
+
 describe("D9 — the connect door's template check, and the link", () => {
   it("a template for another program is refused; an alias or a not-yet-installed slug is accepted", async () => {
     await installAgentTemplate({
       slug: "claude-code",
       packageSlug: "claude-code",
       packageVersion: null,
+      official: true,
       name: "Claude Code",
       definition: { agent: { ...CLAUDE_CODE.agent, aliases: ["claude"] } },
     });
@@ -360,6 +479,7 @@ describe("D9 — the connect door's template check, and the link", () => {
       slug: "claude-code",
       packageSlug: "claude-code",
       packageVersion: null,
+      official: true,
       name: "Claude Code",
       definition: CLAUDE_CODE,
     });
@@ -367,6 +487,7 @@ describe("D9 — the connect door's template check, and the link", () => {
       slug: "codex",
       packageSlug: "codex",
       packageVersion: null,
+      official: true,
       name: "Codex",
       definition: { agent: { harness: "codex", worker: false, tried: true } },
     });
@@ -407,6 +528,7 @@ describe("D4 — linking an agent attaches its template's practices", () => {
       slug: "claude-code",
       packageSlug: "claude-code",
       packageVersion: null,
+      official: true,
       name: "Claude Code",
       definition: {
         ...CLAUDE_CODE,

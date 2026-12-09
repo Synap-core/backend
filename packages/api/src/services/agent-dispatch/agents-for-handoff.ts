@@ -360,6 +360,7 @@ export async function readAgentsForHandoff(
           label: resolved.label,
           version: resolved.version,
           wake: resolved.wake,
+          run: resolved.run,
         }
       : null;
     const paused = r.pausedAt != null;

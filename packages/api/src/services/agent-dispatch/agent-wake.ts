@@ -65,6 +65,7 @@ export function resolveAgentTemplate(
     version: t.version,
     wakes: t.wakes,
     wake: t.wake,
+    run: t.run,
   });
   if (agent.templateSlug) {
     const linked = installed.find((t) => t.slug === agent.templateSlug);
@@ -83,6 +84,7 @@ export function resolveAgentTemplate(
     wakes: WAKEABLE_HARNESSES.has(harness.slug as AgentHarnessSlug),
     // Built in: the pod holds no wake block to serve (a runner falls back to its own catalog copy).
     wake: null,
+    run: null,
   };
 }
 
