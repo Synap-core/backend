@@ -13,6 +13,8 @@
 --                        (adding an agent installs nothing the pod tracks as
 --                        an installation)
 --   key_collected_at     the one-time claim of the agent's key
+--   collected_key_id     the key minted at that collection (its id, never the
+--                        key): revoked when the add then fails or stalls
 --   uq_host_jobs_one_open_agent_add
 --                        one open add per agent: a second click while one
 --                        waits returns it, never a second job
@@ -22,6 +24,7 @@
 ALTER TABLE "host_jobs" ALTER COLUMN "installation_id" DROP NOT NULL;
 
 ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "key_collected_at" timestamptz;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "collected_key_id" uuid;
 
 ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
 ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"

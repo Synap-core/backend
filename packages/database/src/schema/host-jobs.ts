@@ -180,6 +180,11 @@ export const hostJobs = pgTable(
       mode: "date",
       withTimezone: true,
     }),
+    /**
+     * The key minted at that collection (its id, never the key): revoked when
+     * the add then ends without succeeding (failed, stopped, stalled).
+     */
+    collectedKeyId: uuid("collected_key_id"),
     error: text("error"),
     queuedAt: timestamp("queued_at", { mode: "date", withTimezone: true })
       .notNull()

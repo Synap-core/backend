@@ -50,24 +50,30 @@ describe("migration 0498 — agent_add host jobs", () => {
     const pg = await at0498();
     const cols = await pg.query<{ column_name: string; is_nullable: string }>(
       `SELECT column_name, is_nullable FROM information_schema.columns
-       WHERE table_name = 'host_jobs' AND column_name IN ('key_collected_at', 'installation_id')`
+       WHERE table_name = 'host_jobs' AND column_name IN ('key_collected_at', 'collected_key_id', 'installation_id')`
     );
     expect(
       Object.fromEntries(cols.rows.map((r) => [r.column_name, r.is_nullable]))
-    ).toEqual({ key_collected_at: "YES", installation_id: "YES" });
+    ).toEqual({
+      key_collected_at: "YES",
+      collected_key_id: "YES",
+      installation_id: "YES",
+    });
     const idx = await pg.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE tablename = 'host_jobs'`
     );
     expect(idx.rows.map((r) => r.indexname)).toContain(
       "uq_host_jobs_one_open_agent_add"
     );
-    expect(REQUIRED_COLUMNS).toContainEqual({
-      table: "host_jobs",
-      column: "key_collected_at",
-      addedBy: FILE,
-    });
+    for (const column of ["key_collected_at", "collected_key_id"])
+      expect(REQUIRED_COLUMNS).toContainEqual({
+        table: "host_jobs",
+        column,
+        addedBy: FILE,
+      });
     for (const name of [
       '"key_collected_at"',
+      '"collected_key_id"',
       '"host_jobs_installation_required"',
       '"uq_host_jobs_one_open_agent_add"',
       "'verb', 'agent_add'",

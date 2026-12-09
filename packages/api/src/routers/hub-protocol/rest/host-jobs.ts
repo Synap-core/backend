@@ -73,6 +73,7 @@ import {
   loadLeasedHostJob,
   noteHostRunner,
   reportHostJob,
+  runnerKeySeat,
   type HostLeaseRefusal,
   type HostObserved,
   type HostRunner,
@@ -106,7 +107,7 @@ function observedFrom(b: {
  * person must be the computer's own person.
  */
 export async function resolveHostRunner(c: {
-  get: (k: "scopes" | "agentUserId" | "userId") => unknown;
+  get: (k: "scopes" | "agentUserId" | "userId" | "apiKeyId") => unknown;
 }): Promise<
   | { ok: true; runner: HostRunner }
   | { ok: false; status: 401 | 403; code: string; error: string }
@@ -150,9 +151,16 @@ export async function resolveHostRunner(c: {
       error: "Only a connected computer's own key can run host jobs.",
     };
   }
+  // The OS user this runner's key is for (one computer key per seat, 0395):
+  // an `agent_add` is leased and collected only by its own seat's runner.
+  const apiKeyId = c.get("apiKeyId") as string | undefined;
   return {
     ok: true,
-    runner: { machineUserId: machine.id, ownerUserId: machine.owner },
+    runner: {
+      machineUserId: machine.id,
+      ownerUserId: machine.owner,
+      seat: apiKeyId ? await runnerKeySeat(apiKeyId, machine.id) : null,
+    },
   };
 }
 

@@ -2531,6 +2531,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "key_collected_at",
     addedBy: "0498_host_jobs_agent_add.sql",
   },
+  {
+    table: "host_jobs",
+    column: "collected_key_id",
+    addedBy: "0498_host_jobs_agent_add.sql",
+  },
   // An installation's settings (0478). Absence means every installation
   // read, request and host-job lease would throw (42703).
   {

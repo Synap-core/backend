@@ -29606,6 +29606,8 @@ export interface AgentAddQueued {
 	jobId: string;
 	agentUserId: string;
 	agentType: string;
+	/** The template the queued add installs (the one waiting, when it already was). */
+	templateSlug: string;
 	/** true: an add for this agent was already waiting; it is that one. */
 	alreadyQueued: boolean;
 }
