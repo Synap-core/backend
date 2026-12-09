@@ -3368,7 +3368,7 @@
           "name": "params",
           "type": "object",
           "required": false,
-          "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. A required one you leave out is NOT an error here — it lands as a deliverable OWED BY THE PERSON on the session, so the question is visible and ages rather than being silently answered with an empty string. A value of the wrong type IS refused."
+          "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. An agent's start that leaves out a required one is refused, and nothing is started; a person's start owes it as a deliverable on the session. A value of the wrong type IS refused."
         },
         {
           "name": "outcomes",
@@ -3543,7 +3543,7 @@
             "type": "string"
           },
           "params": {
-            "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. A required one you leave out is NOT an error here — it lands as a deliverable OWED BY THE PERSON on the session, so the question is visible and ages rather than being silently answered with an empty string. A value of the wrong type IS refused.",
+            "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. An agent's start that leaves out a required one is refused, and nothing is started; a person's start owes it as a deliverable on the session. A value of the wrong type IS refused.",
             "type": "object"
           },
           "outcomes": {
@@ -3972,7 +3972,7 @@
           "name": "params",
           "type": "object",
           "required": false,
-          "description": "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. A required one you leave out lands as a deliverable OWED BY THE PERSON, never a silent blank; a value of the wrong type is refused."
+          "description": "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. An agent's follow that leaves out a required one is refused, and nothing is filed; a person's follow owes it. A value of the wrong type is refused."
         },
         {
           "name": "followStageKey",
@@ -4343,7 +4343,7 @@
             "type": ["string", "null"]
           },
           "params": {
-            "description": "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. A required one you leave out lands as a deliverable OWED BY THE PERSON, never a silent blank; a value of the wrong type is refused.",
+            "description": "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. An agent's follow that leaves out a required one is refused, and nothing is filed; a person's follow owes it. A value of the wrong type is refused.",
             "type": "object"
           },
           "followStageKey": {
@@ -15652,7 +15652,7 @@
           "name": "params",
           "type": "object",
           "required": false,
-          "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. A required one you leave out is NOT an error here — it lands as a deliverable OWED BY THE PERSON on the session, so the question is visible and ages rather than being silently answered with an empty string. A value of the wrong type IS refused."
+          "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. An agent's start that leaves out a required one is refused, and nothing is started; a person's start owes it as a deliverable on the session. A value of the wrong type IS refused."
         },
         {
           "name": "subjectId",
@@ -15747,7 +15747,7 @@
             "type": "string"
           },
           "params": {
-            "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. A required one you leave out is NOT an error here — it lands as a deliverable OWED BY THE PERSON on the session, so the question is visible and ages rather than being silently answered with an empty string. A value of the wrong type IS refused.",
+            "description": "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. An agent's start that leaves out a required one is refused, and nothing is started; a person's start owes it as a deliverable on the session. A value of the wrong type IS refused.",
             "type": "object"
           },
           "subjectId": {
