@@ -1572,6 +1572,12 @@ export interface HubWorkGraphGoal {
   name: string;
   status: string;
   projectId: string;
+  /**
+   * The goal it sits under (its primary parent) when the reader may see it;
+   * null = a root, or a parent the reader does not read. Absent from an
+   * older pod.
+   */
+  parentGoalId?: string | null;
 }
 
 export interface HubWorkGraph {

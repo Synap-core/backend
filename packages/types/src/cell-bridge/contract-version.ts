@@ -93,5 +93,10 @@
  *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
  *      host holds is current; read once on a project
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
+ *  21  the work graph: `work.graph` (`trackId`), the goals (each with the
+ *      goal it sits under), the sessions and the `serves`, `blocked_by` and
+ *      `spawned_from` links between them, folded from the pod's one work
+ *      graph read (`work-graph.ts`); read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 20;
+export const CELL_BRIDGE_CONTRACT_VERSION = 21;

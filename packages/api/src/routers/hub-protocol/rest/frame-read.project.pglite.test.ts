@@ -795,8 +795,67 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     }
   });
 
+  it("work.graph: the project's goals and sessions that A reads, through the door", async () => {
+    const GOAL = randomUUID();
+    const PARENT = randomUUID();
+    const SESSION = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values
+         ($1,$3,$4,'Sub goal','active'), ($2,$3,$4,'Parent goal','active')`,
+      [GOAL, PARENT, P, A]
+    );
+    await q(
+      `insert into links (from_type, from_id, to_type, to_id, link_type, metadata)
+       values ('track',$1,'track',$2,'serves','{"primary":true}'::jsonb)`,
+      [GOAL, PARENT]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, origin, workspace_id, project_id, track_id)
+       values ($1,$2,'Work','g','active','human',$3,$4,$5)`,
+      [SESSION, A, WA, P, GOAL]
+    );
+    try {
+      const body = {
+        surface,
+        op: "work.graph",
+        params: {},
+        workspaceId: null,
+        projectId: P,
+      };
+      const res = await read(body);
+      expect(res.status).toBe(200);
+      const answer = (await res.json()) as {
+        goals: Array<{ id: string; parentGoalId: string | null }>;
+        sessions: Array<{ id: string; goalId: string | null }>;
+        sections: Record<string, { status: string }>;
+      };
+      // One graph, not one entry per space.
+      expect(answer).not.toHaveProperty("spaces");
+      expect(
+        Object.fromEntries(answer.goals.map((g) => [g.id, g.parentGoalId]))
+      ).toEqual({ [GOAL]: PARENT, [PARENT]: null });
+      expect(answer.sessions.map((s) => [s.id, s.goalId])).toEqual([
+        [SESSION, GOAL],
+      ]);
+      expect(answer.sections.goals).toEqual({ status: "ok" });
+      expect(await lastLog()).toMatchObject({
+        op: "work.graph",
+        project_id: P,
+      });
+    } finally {
+      await q(`delete from focus_sessions where id = $1`, [SESSION]);
+      await q(`delete from links where from_id = $1`, [GOAL]);
+      await q(`delete from project_tracks where id in ($1,$2)`, [GOAL, PARENT]);
+    }
+  });
+
   it("a map of a project the viewer cannot see: 403, nothing read", async () => {
-    for (const op of ["engine.map", "data.kinds", "graph.skeleton"]) {
+    for (const op of [
+      "engine.map",
+      "data.kinds",
+      "graph.skeleton",
+      "work.graph",
+    ]) {
       const res = await read({
         surface,
         op,

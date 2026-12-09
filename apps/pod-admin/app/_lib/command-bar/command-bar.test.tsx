@@ -21,6 +21,7 @@ import {
 import {
   commandBarEnabled,
   commandBarRole,
+  handedQuery,
   returnFocus,
 } from "./command-bar-model";
 
@@ -98,6 +99,23 @@ describe("who gets the bar", () => {
     // An /open page whose probe found an admin.
     expect(commandBarRole("member", "admin")).toBe("admin");
     expect(commandBarRole("member", null)).toBe("member");
+  });
+});
+
+describe("what the bar opens on", () => {
+  it("the words handed over (Home's pill), and nothing else: the chord and a press open it empty", () => {
+    expect(handedQuery("crm")).toBe("crm");
+    expect(handedQuery(undefined)).toBe("");
+    expect(handedQuery({ type: "click" })).toBe("");
+  });
+
+  it("the provider hands the bar what `open` was given, through that rule", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("./command-bar.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(src).toContain("setInitialQuery(handedQuery(query))");
+    expect(src).toContain("bar({ isOpen, onClose: close, initialQuery })");
   });
 });
 

@@ -173,7 +173,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 20. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 21. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.get`: `id`
@@ -216,6 +216,7 @@ Frame contract 20. Every op a frame may declare in `reads` and ask with `window.
 - `engine.map`: no params
 - `data.kinds`: no params
 - `graph.skeleton`: `version`
+- `work.graph`: `trackId`
 
 <!-- generated:frame-read-ops:end -->
 

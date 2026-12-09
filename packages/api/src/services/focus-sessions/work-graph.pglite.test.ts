@@ -797,6 +797,8 @@ describe("buildWorkGraph — PRs, holds and goals", () => {
         playbookId: null,
         currentStage: null,
         stages: [],
+        // It serves no goal: a root.
+        parentGoalId: null,
       },
     ]);
     expect(mine.sections.goals).toEqual({ status: "ok" });
@@ -879,6 +881,7 @@ describe("buildWorkGraph — a goal carries its method", () => {
           position: "not_started",
         },
       ],
+      parentGoalId: null,
     });
     // A method with no pinned stages: the method, no stages.
     expect(g.goals.find((x) => x.id === OTHER_TRACK)).toMatchObject({

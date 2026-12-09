@@ -7600,6 +7600,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"offset"
 	];
+	readonly "work.graph": readonly [
+		"trackId"
+	];
 };
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 /** Where a forecast stands, as the pod-health tick marks it. */
@@ -31375,6 +31378,14 @@ export interface WorkGraphGoal {
 	currentStage: string | null;
 	/** The method's stages in order, each placed against `currentStage`; `[]` = stageless. */
 	stages: WorkGraphGoalStage[];
+	/**
+	 * The goal it sits under: its PRIMARY parent (`goal --serves--> parent`,
+	 * `readGoalPlacements`), when the reader may see that goal. `null` = a root
+	 * of the project, or a parent the reader cannot see (its id is never
+	 * named). One hop: the parent itself is in `goals` only when the read holds
+	 * it for its own reason (a session filed in it, the far end of an edge).
+	 */
+	parentGoalId: string | null;
 }
 /**
  * A `decision` entity a node waits on (`blocked_by`) or is about (its

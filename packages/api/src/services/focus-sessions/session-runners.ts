@@ -109,6 +109,8 @@ import {
   type LiveRunnerState,
 } from "@synap-core/types/units";
 
+import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
+
 const logger = createLogger({ module: "session-runners" });
 
 /** The most often a runner row is written (per session × client key). */
@@ -510,6 +512,16 @@ export async function reportRunnerState(
         )
       )
       .returning({ sessionId: sessionRunners.sessionId });
+    // A run that ended `done` proves its template's wake and run on this pod;
+    // the stamp reads the ledger row, so it holds only for an owned session.
+    if (ended && run?.verdict === "done") {
+      await stampTemplateTriedOnRunEnd({
+        personId: opts.personId,
+        agentUserId: opts.agentUserId,
+        clientKey,
+        processKey,
+      });
+    }
     return moved.length;
   } catch (err) {
     // Called with `void` by the doors: it must never reject. The failed write
