@@ -18,9 +18,10 @@
  *    Happened (rules out "a failure folded into the last good copy");
  *  - never: no scope rows, the plain note (rules out "an empty healthy page");
  *  - destination first by default (founder, 7 Dec 2026): the destination
- *    row, then its scopes under it; the grid lays the same rows out, one
- *    column per destination, a scope not copied there says "No copy", and it
- *    is offered only from two destinations (with one it is the list again).
+ *    row, then its scopes under it; the grid (founder, 7 Dec 2026) is offered
+ *    on every pod (rules out "a requested door hidden on every pod"): by
+ *    destination from two, and with one, that destination's copies over
+ *    time, newest first, a scope a copy did not carry saying "No copy".
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -34,6 +35,7 @@ vi.mock("../../../../lib/trpc", () => ({ trpc: {} }));
 import {
   backupGrid,
   backupOverview,
+  backupTimeGrid,
   cadenceWords,
   type BackupStatusLike,
 } from "./backup-model";
@@ -210,14 +212,16 @@ describe("backupOverview", () => {
     expect(html.indexOf("Restore test")).toBeGreaterThan(
       html.indexOf("Settings and secrets")
     );
-    // One destination: no grid to offer.
-    expect(html).not.toContain("Show as a grid");
+    // One destination: the grid is still offered (over time), closed.
+    expect(html).toContain("Show as a grid");
+    expect(html).toContain('aria-pressed="false"');
     expect(html).not.toContain('data-testid="backups-grid"');
   });
 
-  it("the grid: the same rows by destination, a scope not copied there says No copy", () => {
+  it("the grid by destination: the same rows, a scope not copied there says No copy", () => {
     const local = base({ offsite: false, lastDrill: null });
     const grid = backupGrid(backupOverview(local, f));
+    expect(grid?.axis).toBe("destination");
     expect(grid?.columns.map((c) => c.title)).toEqual(["This server"]);
     expect(
       grid?.rows.map((r) => [r.title, r.cells[0].mark.label, r.cells[0].line])
@@ -227,12 +231,63 @@ describe("backupOverview", () => {
       ["Settings and secrets", "Not copied", "No copy"],
       ["Restore test", "Not tested", "Runs only on copies off this machine"],
     ]);
-    // Asked for the grid with one destination: the list, and no toggle.
+  });
+
+  it("one destination: the grid is its copies over time, newest first, and it opens", () => {
+    const data = base({
+      recent: [
+        {
+          kind: "backup",
+          status: "ok",
+          at: "2026-12-06T13:12:00.000Z",
+          sizeBytes: 1,
+          offsite: true,
+          detail: null,
+        },
+        {
+          kind: "drill",
+          status: "ok",
+          at: "2026-12-06T13:00:00.000Z",
+          sizeBytes: null,
+          offsite: null,
+          detail: null,
+        },
+        {
+          kind: "backup",
+          status: "ok",
+          at: "2026-12-06T12:12:00.000Z",
+          sizeBytes: 1,
+          offsite: false,
+          detail: null,
+        },
+        {
+          kind: "backup",
+          status: "failed",
+          at: "2026-12-06T11:12:00.000Z",
+          sizeBytes: null,
+          offsite: false,
+          detail: "restic backup failed",
+        },
+      ],
+    });
+    const grid = backupTimeGrid(data, backupOverview(data, f), f);
+    expect(grid?.axis).toBe("time");
+    // The drill run is not a copy: three columns, one per backup run.
+    expect(grid?.columns.length).toBe(3);
+    expect(
+      grid?.rows.map((r) => [r.title, ...r.cells.map((c) => c.mark.label)])
+    ).toEqual([
+      ["Database", "Healthy", "This server only", "Failed"],
+      ["Files", "Healthy", "Not copied", "Failed"],
+      ["Settings and secrets", "Healthy", "Not copied", "Failed"],
+    ]);
     const html = renderToStaticMarkup(
-      <BackupOverviewView data={local} now={NOW} initialLayout="grid" />
+      <BackupOverviewView data={data} now={NOW} initialLayout="grid" />
     );
-    expect(html).not.toContain('data-testid="backups-grid"');
-    expect(html).not.toContain("Show as a grid");
+    expect(html).toContain('data-testid="backups-grid"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Each column: one copy to Off this machine");
+    expect(html).toContain("No copy");
   });
 
   it("says a measured cadence as a person would: exact hours plainly, the rest about", () => {

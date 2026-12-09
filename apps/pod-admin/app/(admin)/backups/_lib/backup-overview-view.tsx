@@ -28,6 +28,7 @@ import { useState } from "react";
 import {
   backupGrid,
   backupOverview,
+  backupTimeGrid,
   type BackupGrid,
   type BackupStatusLike,
   type HappenedRow,
@@ -63,7 +64,7 @@ function OverviewRows({ rows }: { rows: HappenedRow[] }) {
   );
 }
 
-/** Destination first (the default), or the scope × destination grid. */
+/** Destination first (the default), or the grid (by destination, or over time). */
 export type BackupsLayout = "destinations" | "grid";
 
 function BackupGridTable({ grid }: { grid: BackupGrid }) {
@@ -128,20 +129,21 @@ export function BackupOverviewView({
   initialLayout?: BackupsLayout;
 }) {
   const [view, setView] = useState<BackupsLayout>(initialLayout);
-  const o = backupOverview(
-    data,
-    {
-      relative,
-      time: (d) => formatTimeOfDay(d),
-      bytes: humanizeBytes,
-      now,
-    },
-    place
-  );
-  // A grid compares destinations: with one it is the list again, so it is
-  // offered only from two (finding ddf30ca7).
-  const built = backupGrid(o);
-  const grid = built && built.columns.length >= 2 ? built : null;
+  const fmt = {
+    relative,
+    time: (d: Date) => formatTimeOfDay(d),
+    bytes: humanizeBytes,
+    now,
+  };
+  const o = backupOverview(data, fmt, place);
+  // The openable grid the founder asked for (7 Dec 2026), on every pod: by
+  // destination from two destinations; with one, that destination's copies
+  // over time (a one-column destination grid would only repeat the list).
+  const byDestination = backupGrid(o);
+  const grid =
+    byDestination && byDestination.columns.length >= 2
+      ? byDestination
+      : backupTimeGrid(data, o, fmt);
   const toggle = grid ? (
     <Button
       size="sm"
@@ -190,7 +192,11 @@ export function BackupOverviewView({
           {view === "grid" && grid ? (
             <SectionCard
               title="Where copies go"
-              hint="Each cell: the last copy of that part at that destination."
+              hint={
+                grid.axis === "time"
+                  ? `Each column: one copy to ${o.destination?.title ?? "this destination"}, newest first.`
+                  : "Each cell: the last copy of that part at that destination."
+              }
               actions={toggle}
             >
               <BackupGridTable grid={grid} />

@@ -448,7 +448,12 @@ export interface BackupGridCell {
 }
 
 export interface BackupGrid {
-  /** One column per destination (today one: off this machine, or this server). */
+  /**
+   * What a column is: a destination (two or more), or one copy to the one
+   * destination, newest first (the grid over time).
+   */
+  axis: "destination" | "time";
+  /** One column per destination, or per copy over time. */
   columns: Array<{ key: string; title: string }>;
   /** One row per scope, then the restore test; one cell per column. */
   rows: Array<{ key: string; title: string; cells: BackupGridCell[] }>;
@@ -463,6 +468,7 @@ export function backupGrid(o: BackupOverview): BackupGrid | null {
   if (!o.destination) return null;
   const last = o.destination.line.split(" · ")[0] ?? "";
   return {
+    axis: "destination",
     columns: [{ key: o.destination.key, title: o.destination.title }],
     rows: [
       ...o.scopes.map((s) => ({
@@ -487,5 +493,60 @@ export function backupGrid(o: BackupOverview): BackupGrid | null {
           ]
         : []),
     ],
+  };
+}
+
+/** How many copies the grid over time shows (the ledger's `recent`). */
+export const TIME_GRID_COPIES = 5;
+
+/**
+ * The grid over time (founder, 7 Dec 2026: "destination first, with a
+ * possible openable grid view like B"; coordinator, 9 Dec): with ONE
+ * destination, a destination grid is a single column and says nothing the
+ * list does not. So the grid of one destination is its copies over time: one
+ * column per backup run, newest first, one row per scope, each cell what that
+ * run copied of that part. Read from the same ledger rows as Happened, never
+ * a second source.
+ */
+export function backupTimeGrid(
+  data: BackupStatusLike,
+  o: BackupOverview,
+  f: OverviewFormat
+): BackupGrid | null {
+  if (!o.destination || o.scopes.length === 0) return null;
+  const runs = (data.recent ?? [])
+    .filter((r) => r.kind === "backup")
+    .slice(0, TIME_GRID_COPIES);
+  if (runs.length === 0) return null;
+  const cell = (
+    r: NonNullable<BackupStatusLike["recent"]>[number],
+    scope: string
+  ): BackupGridCell => {
+    if (r.status === "suspect")
+      return {
+        mark: { kind: "down", label: "Kept aside", sentence: "" },
+        line: "",
+      };
+    if (r.status !== "ok")
+      return {
+        mark: { kind: "down", label: "Failed", sentence: "" },
+        line: "",
+      };
+    if (r.offsite) return { mark: COPIED, line: "" };
+    return scope === "database"
+      ? { mark: LOCAL, line: "" }
+      : { mark: NOT_COPIED, line: "No copy" };
+  };
+  return {
+    axis: "time",
+    columns: runs.map((r, i) => ({
+      key: `copy-${i}`,
+      title: r.at ? f.relative(r.at) : `#${i + 1}`,
+    })),
+    rows: o.scopes.map((sc) => ({
+      key: sc.key,
+      title: sc.title,
+      cells: runs.map((r) => cell(r, sc.key)),
+    })),
   };
 }
