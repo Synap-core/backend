@@ -576,7 +576,7 @@ export function decideDispatch<
   }
   return {
     reactions: input.reactions
-      ? decideReactions(input.reactions)
+      ? decideReactions({ ...input.reactions, cause: input.cause })
       : { decided: [], skipped: [] },
     runs,
     skippedRuns,
@@ -591,7 +591,7 @@ const targetKey = (w: PlannedWrite) =>
  * rules to decide (its tests). Same decisions, same order.
  */
 export function decideReactionWrites(
-  input: Parameters<typeof decideReactions>[0]
+  input: Omit<Parameters<typeof decideReactions>[0], "cause">
 ): { decided: DecidedWrite[]; skipped: SkippedWrite[] } {
   return decideDispatch({
     cause: input.source.cause ?? null,
@@ -603,9 +603,16 @@ export function decideReactionWrites(
  * THE REACTION GUARDS, pure: which planned writes apply, which are proposed,
  * which are skipped and why. `planned` is every matching rule with the
  * writes its effect planned (an empty list: nothing to do, nothing logged).
+ *
+ * `cause` is the ONE cause the dispatcher was given (`decideDispatch`
+ * `input.cause`), read for every guard and every write's next link: the
+ * source move's own cause today, and a caller that knows the chain another
+ * way (a session's stamp, a wait's cause) hands it here without the source
+ * move being rewritten. The move's `transitionId` still names the link.
  */
 function decideReactions(input: {
   source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
+  cause: TransitionCause | null;
   planned: ReadonlyArray<{
     reaction: ReactionDeclaration;
     writes: readonly PlannedWrite[];
@@ -614,7 +621,11 @@ function decideReactions(input: {
 }): { decided: DecidedWrite[]; skipped: SkippedWrite[] } {
   const decided: DecidedWrite[] = [];
   const skipped: SkippedWrite[] = [];
-  const sourceCause = input.source.cause ?? null;
+  const sourceCause = input.cause;
+  const link = {
+    transitionId: input.source.transitionId,
+    cause: sourceCause ?? undefined,
+  };
   const ruleCause =
     sourceCause && isReactionCause(sourceCause) ? sourceCause : null;
   const live: Array<{
@@ -626,7 +637,7 @@ function decideReactions(input: {
     byReactionOrder(a.reaction, b.reaction)
   );
   for (const { reaction, writes } of ordered) {
-    const cause = nextCause(reaction.id, input.source);
+    const cause = nextCause(reaction.id, link);
     const skipAll = (code: ReactionSkipCode, detail: string) => {
       for (const write of writes) {
         skipped.push({
@@ -650,7 +661,7 @@ function decideReactions(input: {
       );
       continue;
     }
-    if (!chainAllowsNextLink(input.source.cause)) {
+    if (!chainAllowsNextLink(sourceCause)) {
       skipAll(
         "chain_depth",
         `depth ${cause.depth} > ${MAX_REACTION_DEPTH}, chain ${cause.chainId}`

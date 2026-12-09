@@ -54,7 +54,6 @@ import {
 } from "@synap-core/types/automations";
 import {
   chainCauseOf,
-  isReactionCause,
   type AutomationChainCause,
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
@@ -70,6 +69,7 @@ import { createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
 import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
 import { nextRunCause, startAutomationRun } from "../utils/automation-start.js";
+import { sessionChainCause } from "../utils/run-session-chain.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -1317,41 +1317,6 @@ export async function dropAudienceOutsideOwnerFloor<
 }
 
 /**
- * Re-derive the automation chain context stamped on a focus session at
- * A2AI-trigger time (executePlaybookRun stores it in
- * `focus_sessions.metadata.automationChainContext`). Returns undefined when the
- * session carries no chain context (a user-originated session) — the caller then
- * treats the event as depth 0, unchanged. Best-effort: a lookup failure degrades
- * to depth 0 rather than blocking matching.
- */
-async function deriveSessionChainContext(
-  sessionId: string
-): Promise<TriggerMatchPayload["automationContext"] | undefined> {
-  try {
-    const session = await db.query.focusSessions.findFirst({
-      where: (f, { eq }) => eq(f.id, sessionId),
-      columns: { metadata: true },
-    });
-    const stamped = (session?.metadata as Record<string, unknown> | undefined)
-      ?.automationChainContext as Partial<AutomationChainCause> | undefined;
-    if (!stamped?.automationId || !stamped?.automationRunId) return undefined;
-    return {
-      automationRunId: stamped.automationRunId,
-      automationId: stamped.automationId,
-      chainDepth: stamped.chainDepth ?? 0,
-      rootRunId: stamped.rootRunId ?? stamped.automationRunId,
-      chainAutomationIds: stamped.chainAutomationIds ?? [],
-    };
-  } catch (err) {
-    logger.warn(
-      { err, sessionId },
-      "Failed to derive session chain context — proceeding as depth 0"
-    );
-    return undefined;
-  }
-}
-
-/**
  * Main handler: match an event against all active automations in the workspace.
  */
 export async function handleAutomationTriggerMatch(job: {
@@ -1383,16 +1348,19 @@ export async function handleAutomationTriggerMatch(job: {
   // (executePlaybookRun) so the depth + cycle guards see the TRUE chain.
   // The chain as THE cause record (R2): the event's `cause` (or, one
   // release, its older `automationContext`), else the one stamped on the
-  // agent's session.
+  // event's session (`utils/run-session-chain.ts`: an automation run's own
+  // session, a playbook session it opened, an agent woken into one).
   let cause = chainCauseOf(job.data);
   if (!cause && job.data.sessionId) {
-    const derived = await deriveSessionChainContext(job.data.sessionId);
-    if (derived) cause = chainCauseOf({ automationContext: derived });
+    cause = await sessionChainCause(job.data.sessionId);
   }
 
   // ── Chain depth check ──────────────────────────────────────────────────
-  // THE depth gate, the same one a reaction's move takes (`decideDispatch`):
-  // checked once for the event, before process sync, as it always was.
+  // THE depth gate, the same one a reaction's move takes. Read here for the
+  // whole event, before process sync, as it always was: a chain at the cap
+  // syncs no process and lists no automation. `decideDispatch` reads the same
+  // gate again per candidate below (its own contract, shared with the
+  // reactions worker); here that second read never refuses.
   const currentDepth = cause?.depth ?? 0;
   if (!chainAllowsNextLink(cause)) {
     logger.warn(
@@ -1805,10 +1773,13 @@ export async function handleAutomationTriggerMatch(job: {
         automationId,
         workspaceId: runWorkspaceId,
         subjectEntityId: runSubjectEntityId,
-        // A run an automation's chain fired runs as its owner; one fired by
-        // a person's, an agent's or a reaction's move runs as that move's
-        // actor, as before R2 (a reaction's move had no chain then).
-        triggeredBy: cause && !isReactionCause(cause) ? "system" : userId,
+        // A run an automation's chain fired (its write, or a write in a
+        // session it stamped) runs as its owner; any other cause (a
+        // reaction's move, a later engine's) and no cause run as the event's
+        // actor, as before R2 (a reaction's move had no chain then). Named
+        // by the one engine that means "system", so a new cause kind falls
+        // on the actor's side by default.
+        triggeredBy: cause?.by === "automation" ? "system" : userId,
         triggerEventId,
         triggerPayload,
         status: "running",

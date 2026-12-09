@@ -142,8 +142,9 @@ export const AUTOMATION_SKIP_REASONS = {
   /** The rule hit `maxRunsPerDay` in the last 24h. Run row. */
   dailyCapReached: "daily_cap_reached",
   /** A caused event would run the rule on one object past
-   *  `MAX_CAUSED_RUNS_PER_OBJECT` in its window. Run row. */
-  causedRunRateReached: "caused_run_rate_reached",
+   *  `MAX_CAUSED_RUNS_PER_OBJECT` in its window. Run row. Worded for the
+   *  person: it reads "Ran too often on this record". */
+  causedRunRateReached: "ran_too_often_on_this_record",
   /** A propose-mode THEN found its pending proposal for the same subject.
    *  Step output (`{ status: "skipped", reason, proposalId }`). */
   alreadyProposed: "already_proposed",

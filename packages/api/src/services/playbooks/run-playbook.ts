@@ -612,7 +612,7 @@ export function buildRunSessionMetadata(opts: {
               opts.chainContext.rootRunId ?? opts.chainContext.automationRunId,
             chainAutomationIds: opts.chainContext.chainAutomationIds ?? [],
             // Provenance, not control flow: the matcher's depth floor
-            // (`deriveSessionChainContext`) ignores it, so a chained run's
+            // (`sessionChainCause`, jobs) ignores it, so a chained run's
             // guard behaviour is unchanged. OMITTED when absent so a session
             // spawned by a cron/manual run does not carry a null claim.
             ...(opts.chainContext.triggerEventId

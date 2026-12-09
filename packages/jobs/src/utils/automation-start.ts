@@ -51,7 +51,16 @@ export function rootRunCause(
 /**
  * The cause of a run an event fired: one link deeper than the event's own
  * cause (a reaction's move, another automation's write, or nothing: link 1),
- * in the same chain, with this automation added to the self-cycle list.
+ * with this automation added to the self-cycle list.
+ *
+ * The chain id is the RUN that roots the chain (`rootRunId`): the
+ * correlation id the run's steps stamp (`steps/output.ts`,
+ * `lifecycle-move.ts`, `materialize-entity.ts`) and the run the agent-wake
+ * clock reads (`agent-wake.ts` `chainStartedAt`) are run ids. So only
+ * another automation's run hands its chain id on; a run fired by any other
+ * cause (a reaction's move names a transition) roots its own correlation
+ * as its own run, and keeps the cause's depth and self-cycle list, which
+ * are what bound the chain.
  */
 export function nextRunCause(
   parent: TransitionCause | null,
@@ -62,7 +71,7 @@ export function nextRunCause(
     by: "automation",
     automationId,
     transitionId: runId,
-    chainId: parent?.chainId ?? runId,
+    chainId: parent?.by === "automation" ? parent.chainId : runId,
     depth: (parent?.depth ?? 0) + 1,
     seenAutomationIds: [...(parent?.seenAutomationIds ?? []), automationId],
   };
@@ -115,17 +124,27 @@ export async function startAutomationRun(
     cause.transitionId !== start.runId
   ) {
     throw new Error(
-      `startAutomationRun: the cause must be run ${start.runId}'s own link (by automation ${start.automationId}), got ${cause.by ?? "reaction"} ${cause.automationId ?? cause.reactionId ?? "?"} / ${cause.transitionId}`
+      `startAutomationRun: the cause must be run ${start.runId}'s own link (by automation ${start.automationId}), got by ${cause.by ?? "unset (a reaction)"} ${cause.automationId ?? cause.reactionId ?? "?"} / ${cause.transitionId}`
     );
   }
+  const chain = automationChainOfCause(cause)!;
+  const rideAlong =
+    start.runContext && Object.keys(start.runContext).length > 0
+      ? start.runContext
+      : undefined;
   const payload: ExecutionPayload = {
     runId: start.runId,
     automationId: start.automationId,
     workspaceId: start.workspaceId as string,
     cause,
-    ...(start.runContext && Object.keys(start.runContext).length > 0
-      ? { runContext: start.runContext }
-      : {}),
+    ...(rideAlong ? { runContext: rideAlong } : {}),
+    // ROLLBACK, one release: the same chain and ride-alongs under the older
+    // name, so an executor from before R2 (which reads
+    // `automationContext.requestedByAgentUserId` unguarded) still runs a job
+    // this one queued. Never read here (`runChainContextOf` takes `cause`
+    // first). Deleted with the rest of the older form (removal trigger in
+    // the R2 pull request).
+    automationContext: { ...chain, ...(rideAlong ?? {}) },
     ...(start.completedNodeIds
       ? { completedNodeIds: start.completedNodeIds }
       : {}),
@@ -133,8 +152,12 @@ export async function startAutomationRun(
       ? { producerAgentUserId: start.producerAgentUserId }
       : {}),
   };
-  if (options) await boss.send(AUTOMATION_EXECUTE_QUEUE, payload, options);
-  else await boss.send(AUTOMATION_EXECUTE_QUEUE, payload);
+  // One send; the options argument only when given, so a job with no
+  // schedule is sent exactly as before (two arguments).
+  const job: [data: ExecutionPayload, options?: { startAfter?: Date }] = options
+    ? [payload, options]
+    : [payload];
+  await boss.send(AUTOMATION_EXECUTE_QUEUE, ...job);
 }
 
 /**
@@ -204,9 +227,15 @@ export function nestedRunChain(
       automationId: child.automationId,
       chainDepth: depth + 1,
       rootRunId: parent.rootRunId,
+      // The self-cycle list as `nextRunCause` keeps it: every automation in
+      // the chain, the child itself included (so a grandchild naming it is
+      // refused), each once.
       chainAutomationIds: [
-        ...(parent.chainAutomationIds ?? []),
-        parent.automationId,
+        ...new Set([
+          ...(parent.chainAutomationIds ?? []),
+          parent.automationId,
+          child.automationId,
+        ]),
       ],
     },
   };

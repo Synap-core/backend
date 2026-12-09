@@ -21,10 +21,19 @@
  * WHAT IT DOES NOT SEE: a send whose queue arrives through a parameter from
  * another file; an emit inside the write path whose call text holds an
  * unbalanced parenthesis in a string. Part 2 covers the jobs write path
- * only: verbs an automation runs through the capability router (facet and
- * relation outputs, capability nodes) and the proposals it files emit through
- * the api's doors, which do not carry the chain yet (R2 follow-up, measured in
- * its pull request).
+ * only. The verbs an automation runs through the capability router (facet
+ * and relation outputs, capability nodes) emit through the api's doors with
+ * no `cause`: they carry the run's SESSION, and the executor stamps the
+ * run's link on that session (`packages/jobs/src/utils/run-session-chain.ts`),
+ * which the trigger matcher re-derives. That path is held by behaviour tests,
+ * not by this scan: `run-session-on-need.pglite.test.ts` (the executor
+ * stamps the session it opens or reuses) and
+ * `automation-trigger-matcher.chain-floor.test.ts` (a write carrying only the
+ * run's session starts the next run one link deeper, rate guard applied).
+ * Still outside the chain, named in the R2 pull request: the capability
+ * writes of a run that opens no session (an ingest-only automation, decisions
+ * 90897bca + ce5fb987), and the reactions worker, which does not read a
+ * session's stamp.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";

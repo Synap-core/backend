@@ -29,6 +29,10 @@ const h = vi.hoisted(() => ({
   },
   sessionsOpened: [] as string[],
   sessionsClosed: [] as string[],
+  /** The chain each opened session was born with (`extraMetadata`). */
+  sessionStamps: [] as unknown[],
+  /** Set: `openRunSession` answers this session as REUSED (a channel's). */
+  reuseSessionId: null as string | null,
   commandCalls: 0,
   /** Per output-step call: the session the step saw at its start and end. */
   outputCalls: [] as Array<{ label: string; before?: string; after?: string }>,
@@ -48,8 +52,15 @@ vi.mock("@synap/database", async (importOriginal) => {
         automationRuns: actual.automationRuns as never,
       },
     }),
-    openRunSession: async (input: { automationRunId?: string | null }) => {
+    openRunSession: async (input: {
+      automationRunId?: string | null;
+      extraMetadata?: Record<string, unknown>;
+    }) => {
       h.sessionsOpened.push(String(input.automationRunId));
+      h.sessionStamps.push(input.extraMetadata?.automationChainContext);
+      if (h.reuseSessionId) {
+        return { sessionId: h.reuseSessionId, reused: true };
+      }
       return {
         sessionId: `session-of-${input.automationRunId}`,
         reused: false,
@@ -282,10 +293,12 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.sessionsOpened = [];
   h.sessionsClosed = [];
+  h.sessionStamps = [];
+  h.reuseSessionId = null;
   h.commandCalls = 0;
   h.outputCalls = [];
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members;"
+    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from focus_sessions;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'o@x.test', 'human')`,
@@ -349,5 +362,94 @@ describe("a reaction opens a session only when someone must work in it (R9)", ()
       before: `session-of-${r}`,
     });
     expect(h.sessionsClosed).toEqual([`session-of-${r}`]);
+  });
+});
+
+/**
+ * R2: a run's capability steps write in its session and their events carry
+ * that session and no cause, so the session carries the run's link in its
+ * chain (`utils/run-session-chain.ts`): the trigger matcher and the
+ * reactions worker re-derive it (the matcher's half is proved in
+ * `automation-trigger-matcher.chain-floor.test.ts`).
+ */
+describe("the run's session carries the run's chain (R2)", () => {
+  const ROOT = randomUUID();
+  const EARLIER = randomUUID();
+  const executeCaused = (automationId: string, runId: string) =>
+    handleAutomationExecute({
+      data: {
+        runId,
+        automationId,
+        workspaceId: WS,
+        cause: {
+          by: "automation",
+          automationId,
+          transitionId: runId,
+          chainId: ROOT,
+          depth: 2,
+          seenAutomationIds: [EARLIER, automationId],
+        },
+        runContext: { triggerEventId: randomUUID() },
+      } as never,
+    });
+
+  it("a session the run opens is born with the run's link", async () => {
+    const a = await automation(ROUTED);
+    const r = await run(a, { event: "pull_request" });
+
+    await executeCaused(a, r);
+
+    expect(h.sessionsOpened).toEqual([r]);
+    expect(h.sessionStamps).toEqual([
+      {
+        automationRunId: r,
+        automationId: a,
+        chainDepth: 2,
+        rootRunId: ROOT,
+        chainAutomationIds: [EARLIER, a],
+      },
+    ]);
+  });
+
+  it("a channel session it reuses is restamped with this run's link, keeping a playbook's provenance", async () => {
+    const reused = randomUUID();
+    h.reuseSessionId = reused;
+    await q(
+      `insert into focus_sessions (id, metadata) values ($1, $2::jsonb)`,
+      [
+        reused,
+        JSON.stringify({
+          source: "automation",
+          automationChainContext: {
+            automationRunId: "an-earlier-run",
+            automationId: "an-earlier-automation",
+            chainDepth: 0,
+            stepRunId: "step-1",
+          },
+        }),
+      ]
+    );
+    const a = await automation(ROUTED);
+    const r = await run(a, { event: "pull_request" });
+
+    await executeCaused(a, r);
+
+    const [row] = (
+      await q<{ metadata: Record<string, unknown> }>(
+        "select metadata from focus_sessions where id = $1",
+        [reused]
+      )
+    ).rows;
+    expect(row!.metadata).toMatchObject({
+      source: "automation",
+      automationChainContext: {
+        automationRunId: r,
+        automationId: a,
+        chainDepth: 2,
+        rootRunId: ROOT,
+        chainAutomationIds: [EARLIER, a],
+        stepRunId: "step-1",
+      },
+    });
   });
 });

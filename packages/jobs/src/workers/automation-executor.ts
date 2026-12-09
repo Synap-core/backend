@@ -168,6 +168,10 @@ import {
   runChainContextOf,
   startAutomationRun,
 } from "../utils/automation-start.js";
+import {
+  restampRunSessionChain,
+  runSessionChainStamp,
+} from "../utils/run-session-chain.js";
 
 // ── Backward-compat re-exports ───────────────────────────────────────────────
 // Every symbol this file used to define directly and export now lives in one
@@ -536,6 +540,12 @@ async function executeAutomationFlow(params: {
         }
       : null;
   let automationRun = automationRunOf(runSessionId);
+  // A `delay` resume re-enters its own session: another run may have reused
+  // the room meanwhile, so the session names THIS run's link again before a
+  // node writes in it (R2, `utils/run-session-chain.ts`).
+  if (runSessionId && alreadyCompleted.size > 0) {
+    await restampRunSessionChain(runSessionId, automationContext);
+  }
 
   // Opens the run's session at most once, the first time a node or a proposed
   // write needs it; answers the session id (undefined for a run that never
@@ -576,7 +586,19 @@ async function executeAutomationFlow(params: {
         // same goal its playbook_run node files the playbook sessions in.
         ...runFilingOfFlow(flow),
         agentUserId: runAgentUserId ?? undefined,
+        // The run's link in its chain, on the session its capability steps
+        // write in (R2): their events carry this session and no cause, and
+        // the trigger matcher re-derives the chain from it
+        // (`utils/run-session-chain.ts`). Written with the row.
+        extraMetadata: {
+          automationChainContext: runSessionChainStamp(automationContext),
+        },
       });
+      // A reused channel session was born with another run's stamp (or
+      // none): this run's link replaces it, as `automationRunId` does.
+      if (opened.reused) {
+        await restampRunSessionChain(opened.sessionId, automationContext);
+      }
       runSessionId = opened.sessionId;
       sessionOwned = !opened.reused;
       runContext.focusSessionId = runSessionId;

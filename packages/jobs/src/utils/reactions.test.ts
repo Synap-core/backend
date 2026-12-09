@@ -570,6 +570,45 @@ describe("THE dispatcher, shared with the automation matcher (R2)", () => {
     expect(deep.calls).toEqual([]);
   });
 
+  it("the reactions half reads the ONE cause it is given, not the source move's own", () => {
+    // A caller that knows the chain another way (a session's stamp, a
+    // wait's cause) hands it as `cause`; the move is not rewritten.
+    const chain = causeOfAutomationChain({
+      automationRunId: "run-1",
+      automationId: "auto-a",
+      chainDepth: 1,
+      rootRunId: "run-0",
+      chainAutomationIds: ["auto-a"],
+    });
+    const out = decideDispatch({
+      cause: chain,
+      reactions: {
+        source: SOURCE,
+        planned: [{ reaction: rule("a"), writes: [write("e1", "x")] }],
+        causedBy: null,
+      },
+    });
+    expect(out.reactions.decided).toHaveLength(1);
+    expect(out.reactions.decided[0]!.cause).toEqual({
+      reactionId: "a",
+      transitionId: "t-1",
+      chainId: "run-0",
+      depth: 2,
+      seenAutomationIds: ["auto-a"],
+    });
+    // At the cap, the given cause stops it although the move carries none.
+    const atCap = decideDispatch({
+      cause: { ...chain, depth: MAX_REACTION_DEPTH },
+      reactions: {
+        source: SOURCE,
+        planned: [{ reaction: rule("a"), writes: [write("e1", "x")] }],
+        causedBy: null,
+      },
+    });
+    expect(atCap.reactions.decided).toEqual([]);
+    expect(atCap.reactions.skipped[0]).toMatchObject({ code: "chain_depth" });
+  });
+
   it("decides both engines' candidates for one event in one call", () => {
     const out = decideDispatch({
       cause: null,

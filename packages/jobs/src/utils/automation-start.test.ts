@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  automationChainOfCause,
   causeOfAutomationChain,
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
@@ -26,11 +27,17 @@ import { chainAllowsNextLink } from "./reactions.js";
 import type { RunChainContext } from "../workers/automation-executor-types.js";
 
 function fakeBoss() {
-  const sent: Array<{ queue: string; data: any; options: unknown }> = [];
+  const sent: Array<{
+    queue: string;
+    data: any;
+    options: unknown;
+    argc: number;
+  }> = [];
   return {
     sent,
-    async send(queue: string, data: object, options?: unknown) {
-      sent.push({ queue, data, options });
+    async send(...args: [queue: string, data: object, options?: unknown]) {
+      const [queue, data, options] = args;
+      sent.push({ queue, data, options, argc: args.length });
       return "job-1";
     },
   };
@@ -48,7 +55,28 @@ describe("the causes a run starts with", () => {
     } satisfies TransitionCause);
   });
 
-  it("an event's run is one link deeper in the event's chain, its automation added to the cycle list", () => {
+  it("an automation's write: the run is one link deeper in that run's chain, its automation added to the cycle list", () => {
+    const write: TransitionCause = {
+      by: "automation",
+      automationId: "auto-a",
+      transitionId: "run-2",
+      chainId: "run-0",
+      depth: 2,
+      seenAutomationIds: ["auto-a"],
+    };
+    expect(nextRunCause(write, "run-3", "auto-b")).toEqual({
+      by: "automation",
+      automationId: "auto-b",
+      transitionId: "run-3",
+      chainId: "run-0",
+      depth: 3,
+      seenAutomationIds: ["auto-a", "auto-b"],
+    });
+  });
+
+  it("a reaction's move: the run keeps the depth and the cycle list, and roots its correlation as its own run", () => {
+    // A reaction's chain id names a TRANSITION; the run's `rootRunId` is
+    // read as a run id (correlationId of its writes, the agent-wake clock).
     const reaction: TransitionCause = {
       reactionId: "r",
       transitionId: "t-2",
@@ -56,14 +84,16 @@ describe("the causes a run starts with", () => {
       depth: 2,
       seenAutomationIds: ["auto-a"],
     };
-    expect(nextRunCause(reaction, "run-3", "auto-b")).toEqual({
+    const cause = nextRunCause(reaction, "run-3", "auto-b");
+    expect(cause).toEqual({
       by: "automation",
       automationId: "auto-b",
       transitionId: "run-3",
-      chainId: "t-1",
+      chainId: "run-3",
       depth: 3,
       seenAutomationIds: ["auto-a", "auto-b"],
     });
+    expect(automationChainOfCause(cause)!.rootRunId).toBe("run-3");
     // Nothing caused the event: the run is link 1 of its own chain.
     expect(nextRunCause(null, "run-1", "auto-a")).toMatchObject({
       chainId: "run-1",
@@ -74,7 +104,7 @@ describe("the causes a run starts with", () => {
 });
 
 describe("startAutomationRun", () => {
-  it("sends the cause and its ride-alongs, never the older wire form", async () => {
+  it("sends the cause and its ride-alongs, and for one release the older wire form beside them", async () => {
     const boss = fakeBoss();
     await startAutomationRun(
       boss,
@@ -97,9 +127,38 @@ describe("startAutomationRun", () => {
       workspaceId: "ws-1",
       cause: rootRunCause("run-1", "auto-a"),
       runContext: { triggerEventId: "ev-1" },
+      // ROLLBACK, one release: an executor from before R2 reads the chain
+      // and its ride-alongs here (and `requestedByAgentUserId` unguarded).
+      automationContext: {
+        automationRunId: "run-1",
+        automationId: "auto-a",
+        chainDepth: 0,
+        rootRunId: "run-1",
+        chainAutomationIds: ["auto-a"],
+        triggerEventId: "ev-1",
+      },
       producerAgentUserId: null,
     });
     expect(options).toEqual({ startAfter: new Date(0) });
+  });
+
+  it("a job with no schedule is sent with two arguments, as before", async () => {
+    const boss = fakeBoss();
+    await startAutomationRun(boss, {
+      runId: "run-1",
+      automationId: "auto-a",
+      workspaceId: "ws-1",
+      cause: rootRunCause("run-1", "auto-a"),
+    });
+    expect(boss.sent).toHaveLength(1);
+    expect(boss.sent[0]!.argc).toBe(2);
+    expect(boss.sent[0]!.data.automationContext).toEqual({
+      automationRunId: "run-1",
+      automationId: "auto-a",
+      chainDepth: 0,
+      rootRunId: "run-1",
+      chainAutomationIds: ["auto-a"],
+    });
   });
 
   it("refuses a cause that is not the run's own link, and sends nothing", async () => {
@@ -151,7 +210,8 @@ describe("runChainContextOf: what the executor reads off a job", () => {
       automationRunId: "run-2",
       automationId: "auto-b",
       chainDepth: 2,
-      rootRunId: "t-0",
+      // A reaction's move caused it: the run roots its own correlation.
+      rootRunId: "run-2",
       chainAutomationIds: ["auto-x", "auto-b"],
       triggerEventId: "ev-1",
       requestedByAgentUserId: "ag-1",
@@ -213,12 +273,14 @@ describe("runChainContextOf: what the executor reads off a job", () => {
 });
 
 describe("nestedRunChain: nesting is its own limit, the chain cap still counts", () => {
+  // As every run's list stands (`rootRunCause`, `nextRunCause`): the
+  // parent itself is already in it.
   const parentAt = (chainDepth: number): RunChainContext => ({
     automationRunId: "run-p",
     automationId: "auto-parent",
     chainDepth,
     rootRunId: "run-root",
-    chainAutomationIds: ["auto-root"],
+    chainAutomationIds: ["auto-root", "auto-parent"],
   });
 
   it("the nesting cap is 5, a constant of its own, looser than the chain cap", () => {
@@ -226,7 +288,7 @@ describe("nestedRunChain: nesting is its own limit, the chain cap still counts",
     expect(MAX_AUTOMATION_NESTING).toBeGreaterThan(MAX_AUTOMATION_CHAIN_DEPTH);
   });
 
-  it("a child is one link deeper in the same chain, its parent in the cycle list", () => {
+  it("a child is one link deeper in the same chain; the cycle list holds its parent once and the child itself", () => {
     expect(
       nestedRunChain(parentAt(1), { runId: "run-c", automationId: "auto-c" })
     ).toEqual({
@@ -236,9 +298,34 @@ describe("nestedRunChain: nesting is its own limit, the chain cap still counts",
         automationId: "auto-c",
         chainDepth: 2,
         rootRunId: "run-root",
-        chainAutomationIds: ["auto-root", "auto-parent"],
+        chainAutomationIds: ["auto-root", "auto-parent", "auto-c"],
       },
     });
+  });
+
+  it("a parent whose list lacks itself (a job queued before R2) still lands in the child's list", () => {
+    const legacyParent = { ...parentAt(1), chainAutomationIds: ["auto-root"] };
+    const nested = nestedRunChain(legacyParent, {
+      runId: "run-c",
+      automationId: "auto-c",
+    });
+    expect(nested.ok && nested.chain.chainAutomationIds).toEqual([
+      "auto-root",
+      "auto-parent",
+      "auto-c",
+    ]);
+  });
+
+  it("a grandchild naming the child is refused: the child is in its own list", () => {
+    const child = nestedRunChain(parentAt(1), {
+      runId: "run-c",
+      automationId: "auto-c",
+    });
+    expect(child.ok).toBe(true);
+    if (!child.ok) return;
+    expect(
+      nestedRunChain(child.chain, { runId: "run-g", automationId: "auto-c" })
+    ).toMatchObject({ ok: false, reason: /Circular/ });
   });
 
   it(`nests up to ${MAX_AUTOMATION_NESTING} deep, and refuses past it`, () => {

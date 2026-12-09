@@ -89,9 +89,12 @@ export interface ExecutionPayload {
   /** What rides along with the run, beside its cause. */
   runContext?: RunRideAlong;
   /**
-   * The older wire form of the chain and its ride-alongs, still READ for one
-   * release because jobs queued before R2 (a `delay` step can resume weeks
-   * later) carry it; never written. Removed by the R2 follow-up.
+   * The older wire form of the chain and its ride-alongs, for one release.
+   * READ when a job has no `cause` (queued before R2: a `delay` step can
+   * resume weeks later). WRITTEN beside `cause` by the starter, the same
+   * chain, only so an executor from before R2 still runs a job this one
+   * queued (rollback); never read when `cause` is there. Removed by the R2
+   * follow-up.
    */
   automationContext?: RunChainContext;
   /** For delay resumption: skip nodes that were already executed */
