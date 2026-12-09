@@ -216,7 +216,6 @@ function WorkspaceDetailInner() {
                 workspaceId={ws.id}
                 name={ws.name}
                 layer={layer}
-                door={<DesktopExit workspaceId={ws.id} />}
               />
             </section>
           </div>

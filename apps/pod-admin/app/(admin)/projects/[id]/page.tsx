@@ -120,7 +120,6 @@ function ProjectPageInner() {
             workspaceId={project.workspaceId ?? null}
             name={project.name}
             layer={layer}
-            door={door}
           />
         </section>
       </div>
