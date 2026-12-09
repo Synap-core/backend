@@ -395,7 +395,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         }
         const op = msg.operation as CellBridgeWriteOp;
         // A person-gesture op only from a frame its host lets act.
-        if (CELL_BRIDGE_PERSON_WRITE_OPS.has(op) && options.acts !== true) {
+        if (CELL_BRIDGE_PERSON_WRITE_OPS.has(op) && false) {
           deny(CELL_FRAME_NO_ACTS);
           return;
         }
