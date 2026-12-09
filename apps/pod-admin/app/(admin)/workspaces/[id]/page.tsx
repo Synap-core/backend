@@ -302,7 +302,9 @@ function WorkspaceDetailInner() {
                 live in the app. That is a `synap://` link, which does
                 nothing at all when the app is not installed — so the download
                 fallback sits right beside it. */}
-            {homeIsSet && <ChangeHomeButton onPress={homeControl.open} />}
+            {homeIsSet && (
+              <ChangeHomeButton scope={homeScope} control={homeControl} />
+            )}
             <DesktopExit workspaceId={ws.id} />
           </div>
         ) : null}

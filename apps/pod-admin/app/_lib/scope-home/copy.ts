@@ -22,7 +22,7 @@ export const en = {
   "home.pick.list.label": "Choices for the Home",
   "home.pick.search": "Search the views of {name}",
   "home.pick.group.views":
-    "{kind, select, project {Made for this project} other {In this space}}",
+    "{kind, select, project {In this project’s space} other {In this space}}",
   "home.pick.group.new": "Something new",
   "home.pick.current": "Current Home: {name}",
   "home.pick.current.map": "the map",
@@ -32,6 +32,7 @@ export const en = {
     "{n, plural, one {Show the # view} other {Show all # views}}",
   "home.pick.views.none":
     "{kind, select, project {This project’s space has no page or bento yet.} other {This space has no page or bento yet.}}",
+  "home.pick.views.noMatch": "No view of this space matches “{query}”.",
   "home.pick.views.truncated":
     "{total, plural, one {Showing {shown} of # view} other {Showing {shown} of # views}}",
   "home.pick.views.all": "See all views",
@@ -49,7 +50,7 @@ export const en = {
   "home.pick.whiteboard.name": "New whiteboard",
   "home.pick.whiteboard.meta": "A blank canvas made for {name}",
   "home.pick.whiteboard.body":
-    "Notes, records, views and ideas on one canvas. It is made for the project and opens as its Home.",
+    "{kind, select, project {Notes, records, views and ideas on one canvas. It is made for the project and opens as its Home.} other {Notes, records, views and ideas on one canvas. It is made for the space and opens as its Home.}}",
   "home.pick.whiteboard.start": "Start the whiteboard",
   "home.pick.map.name":
     "{kind, select, project {The project map} other {The space map}}",
@@ -63,7 +64,7 @@ export const en = {
   "home.pick.close": "Close",
   // The request a person hands their AI: the doors an agent already has.
   "home.ai.request":
-    "{kind, select, project {Make a Home for the project “{name}” (project {id}): start a whiteboard to think it through (its goals, the records and views that matter), made for the project in its detail slot with synap_create_surface (body whiteboard, slot detail).} other {Make a Home for the space “{name}” (workspace {id}): build a bento of what matters in it with synap_create_view, then set it as the space’s start page with synap_set_start_page.}}",
+    "{kind, select, project {Make a Home for the project “{name}” (project {id}): start a whiteboard to think it through (its goals, the records and views that matter), made for the project in its detail slot with synap_create_surface (body whiteboard, slot detail).} other {Make a Home for the space “{name}” (workspace {id}): build a bento of what matters in it, made for the space in its detail slot with synap_create_surface (body bento, slot detail), or put a view the space already has there with synap_attach_surface (slot detail).}}",
   // Receipts.
   "home.set": "Home set",
   "home.proposed": "Sent for review: the Home changes once it is approved.",
@@ -79,9 +80,13 @@ export const en = {
   "home.undrawable.title":
     "{kind, select, project {This project’s Home can’t be shown here} other {This space’s Home can’t be shown here}}",
   "home.undrawable":
-    "Its Home is a screen this pod can’t show here: it isn’t installed here, or it was made for another app. Choose a Home that works here.",
+    "{name} is a screen this pod can’t show here: it isn’t installed here, or it was made for another app. Choose a Home that works here.",
+  "home.undrawable.titled": "“{title}”",
+  "home.undrawable.neutral": "The current Home",
   "home.undrawable.choose": "Choose another Home",
   "home.failedRead": "The Home couldn’t be read.",
+  "home.retry": "Retry",
+  "home.copyDetails": "Copy details",
   "home.open": "Open {title}",
   "home.untitled": "the page",
 } as const;
@@ -99,7 +104,7 @@ export const fr: Catalog<typeof en> = {
   "home.pick.list.label": "Choix pour l’accueil",
   "home.pick.search": "Rechercher dans les vues de {name}",
   "home.pick.group.views":
-    "{kind, select, project {Créées pour ce projet} other {Dans cet espace}}",
+    "{kind, select, project {Dans l’espace de ce projet} other {Dans cet espace}}",
   "home.pick.group.new": "Quelque chose de nouveau",
   "home.pick.current": "Accueil actuel : {name}",
   "home.pick.current.map": "la carte",
@@ -108,6 +113,8 @@ export const fr: Catalog<typeof en> = {
   "home.pick.more": "{n, plural, one {Voir la # vue} other {Voir les # vues}}",
   "home.pick.views.none":
     "{kind, select, project {L’espace de ce projet n’a encore ni page ni tableau de bord.} other {Cet espace n’a encore ni page ni tableau de bord.}}",
+  "home.pick.views.noMatch":
+    "Aucune vue de cet espace ne correspond à « {query} ».",
   "home.pick.views.truncated":
     "{total, plural, one {Affichage de {shown} sur # vue} other {Affichage de {shown} sur # vues}}",
   "home.pick.views.all": "Voir toutes les vues",
@@ -126,7 +133,7 @@ export const fr: Catalog<typeof en> = {
   "home.pick.whiteboard.name": "Nouveau tableau blanc",
   "home.pick.whiteboard.meta": "Une toile vierge créée pour {name}",
   "home.pick.whiteboard.body":
-    "Notes, fiches, vues et idées sur une même toile. Il est créé pour le projet et s’ouvre comme son accueil.",
+    "{kind, select, project {Notes, fiches, vues et idées sur une même toile. Il est créé pour le projet et s’ouvre comme son accueil.} other {Notes, fiches, vues et idées sur une même toile. Il est créé pour l’espace et s’ouvre comme son accueil.}}",
   "home.pick.whiteboard.start": "Créer le tableau blanc",
   "home.pick.map.name":
     "{kind, select, project {La carte du projet} other {La carte de l’espace}}",
@@ -139,7 +146,7 @@ export const fr: Catalog<typeof en> = {
   "home.pick.ai.copied": "Copié",
   "home.pick.close": "Fermer",
   "home.ai.request":
-    "{kind, select, project {Crée un accueil pour le projet « {name} » (project {id}) : un tableau blanc pour y réfléchir (ses objectifs, les fiches et vues qui comptent), créé pour le projet dans son emplacement detail avec synap_create_surface (body whiteboard, slot detail).} other {Crée un accueil pour l’espace « {name} » (workspace {id}) : un tableau de bord de ce qui compte avec synap_create_view, puis définis-le comme page de départ de l’espace avec synap_set_start_page.}}",
+    "{kind, select, project {Crée un accueil pour le projet « {name} » (project {id}) : un tableau blanc pour y réfléchir (ses objectifs, les fiches et vues qui comptent), créé pour le projet dans son emplacement detail avec synap_create_surface (body whiteboard, slot detail).} other {Crée un accueil pour l’espace « {name} » (workspace {id}) : un tableau de bord de ce qui compte, créé pour l’espace dans son emplacement detail avec synap_create_surface (body bento, slot detail), ou place là une vue que l’espace a déjà avec synap_attach_surface (slot detail).}}",
   "home.set": "Accueil défini",
   "home.proposed":
     "Envoyé pour validation : l’accueil change une fois la demande approuvée.",
@@ -152,9 +159,13 @@ export const fr: Catalog<typeof en> = {
   "home.undrawable.title":
     "{kind, select, project {L’accueil de ce projet ne peut pas être affiché ici} other {L’accueil de cet espace ne peut pas être affiché ici}}",
   "home.undrawable":
-    "Son accueil est un écran que ce pod ne peut pas afficher ici : il n’y est pas installé, ou il a été conçu pour une autre application. Choisissez un accueil qui fonctionne ici.",
+    "{name} est un écran que ce pod ne peut pas afficher ici : il n’y est pas installé, ou il a été conçu pour une autre application. Choisissez un accueil qui fonctionne ici.",
+  "home.undrawable.titled": "« {title} »",
+  "home.undrawable.neutral": "L’accueil actuel",
   "home.undrawable.choose": "Choisir un autre accueil",
   "home.failedRead": "L’accueil n’a pas pu être lu.",
+  "home.retry": "Réessayer",
+  "home.copyDetails": "Copier les détails",
   "home.open": "Ouvrir {title}",
   "home.untitled": "la page",
 };

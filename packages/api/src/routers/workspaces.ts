@@ -1251,10 +1251,16 @@ const coreProcedures = {
         });
       }
 
-      const memberCount = await db
-        .select({ count: drizzleSql<number>`count(*)::int` })
-        .from(workspaceMembers)
-        .where(eq(workspaceMembers.workspaceId, input.id));
+      // Independent reads, together; a failed one fails the answer.
+      const [memberCount, declaredHome] = await Promise.all([
+        db
+          .select({ count: drizzleSql<number>`count(*)::int` })
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.workspaceId, input.id)),
+        // The Home the INSTALLED template declared (the picker's suggestion),
+        // never the `layout.primarySurface` mirror: null when unknown.
+        declaredHomeOf(workspace),
+      ]);
 
       return {
         // podAdminProcedure: settings intentionally NOT projected through
@@ -1263,9 +1269,7 @@ const coreProcedures = {
         // admin UI. The projection guards the USER-facing doors (list/get).
         ...workspace,
         memberCount: memberCount[0]?.count ?? 0,
-        // The Home the INSTALLED template declared (the picker's suggestion),
-        // never the `layout.primarySurface` mirror: null when unknown.
-        declaredHome: await declaredHomeOf(workspace),
+        declaredHome,
         // Admins have no role in the workspace (they're managing it externally)
         role: "admin" as const,
       };

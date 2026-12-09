@@ -121,7 +121,9 @@ function ProjectPageInner() {
         description={project.description ?? undefined}
         actions={
           <>
-            {homeIsSet && <ChangeHomeButton onPress={homeControl.open} />}
+            {homeIsSet && (
+              <ChangeHomeButton scope={homeScope} control={homeControl} />
+            )}
             {door}
           </>
         }

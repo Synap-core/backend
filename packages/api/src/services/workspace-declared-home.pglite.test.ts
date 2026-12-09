@@ -41,6 +41,7 @@ const USER = randomUUID();
 const W = randomUUID();
 const W_TWIN = randomUUID(); // a space with two views of the same name
 const PIPELINE = randomUUID();
+const ACCOUNTS = randomUUID(); // a view found by the slug in its config
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -81,6 +82,15 @@ beforeAll(async () => {
   await q(
     `insert into views (id, workspace_id, user_id, name, type, category) values ($1,$2,$3,'Pipeline','bento','structured'), ($4,$2,$3,'Other','bento','structured'), ($5,$6,$3,'Dup','bento','structured'), ($7,$6,$3,'Dup','bento','structured')`,
     [PIPELINE, W, USER, randomUUID(), randomUUID(), W_TWIN, randomUUID()]
+  );
+  await q(
+    `insert into views (id, workspace_id, user_id, name, type, category, config) values ($1,$2,$3,'Customers','bento','structured','{"slug":"accounts"}'::jsonb)`,
+    [ACCOUNTS, W, USER]
+  );
+  await template(
+    "crm-slug",
+    "h-fff",
+    layout({ kind: "view", viewSlug: "accounts" })
   );
   await template(
     "crm",
@@ -141,5 +151,29 @@ describe("declaredHomeOf", () => {
     expect(await of(W, stamped("crm-nobody", "h-eee"))).toBeNull();
     expect(await of(W, stamped("nope", "h-aaa"))).toBeNull();
     expect(await of(W, {})).toBeNull();
+  });
+
+  it("a view is found by the slug in its config (only the slug is read)", async () => {
+    expect(await of(W, stamped("crm-slug", "h-fff"))).toEqual({
+      kind: "view",
+      viewId: ACCOUNTS,
+    });
+  });
+
+  it("a database error is not 'no suggestion': it throws", async () => {
+    // The views read fails (the table is out of the way for this test only).
+    await q(`alter table views rename to views_away`);
+    try {
+      await expect(of(W, stamped("crm", "h-aaa"))).rejects.toThrow();
+    } finally {
+      await q(`alter table views_away rename to views`);
+    }
+    // The catalog read fails: not a retired or unknown template either.
+    await q(`alter table cp_catalog_cache rename to cp_catalog_cache_away`);
+    try {
+      await expect(of(W, stamped("crm", "h-aaa"))).rejects.toThrow();
+    } finally {
+      await q(`alter table cp_catalog_cache_away rename to cp_catalog_cache`);
+    }
   });
 });

@@ -47,7 +47,11 @@ export type HomeState =
   | { state: "loading" }
   | { state: "failed"; failure: DrawFailure; retry?: () => void }
   | { state: "cell"; cellKey: string }
-  | { state: "undrawable" }
+  | {
+      state: "undrawable";
+      /** The Home's own title when it carries one; absent when unknown. */
+      title?: string;
+    }
   | {
       state: "surface";
       surface: { type: "view" | "document" | "cell_instance"; id: string };
@@ -100,7 +104,11 @@ export function homeState(read: ObjectRendererState): HomeState {
     if (typeof key === "string" && isDrawableHomeCell(status, key)) {
       return { state: "cell", cellKey: key };
     }
-    return { state: "undrawable" };
+    const title =
+      typeof resolution.ref.title === "string"
+        ? resolution.ref.title.trim()
+        : "";
+    return { state: "undrawable", ...(title ? { title } : {}) };
   }
   if (resolution.kind === "surface") {
     return {
@@ -225,28 +233,50 @@ export function homeWrite(
 }
 
 /**
- * A project's first Home: a whiteboard made FOR the project and attached in
- * its `detail` slot (lane G2, wave 16d6efaf; founder 7 Dec 2026: a project
- * starts on a whiteboard to think it through, never a default bento). The one
- * governed door that makes a surface on an object (`surfaces.create`, which
- * MCP's `synap_create_surface` also calls); the one resolution then reads it
- * as the Home's attached look, ahead of any binding. No column: the Home IS
- * the surface in the project's `detail` slot.
+ * A whiteboard made FOR the scope and attached in its `detail` slot: a
+ * project's first Home (lane G2, wave 16d6efaf; founder 7 Dec 2026: a project
+ * starts on a whiteboard to think it through, never a default bento), and a
+ * choice on Change Home for a project or a space alike (the `detail` slot
+ * always REPLACES its look). The one governed door that makes a surface on an
+ * object (`surfaces.create`, which MCP's `synap_create_surface` also calls);
+ * the one resolution then reads it as the Home's attached look, ahead of any
+ * binding. No column: the Home IS the surface in the scope's `detail` slot.
  */
-export function projectWhiteboardHome(scope: { id: string; name: string }): {
-  anchor: { kind: "project"; id: string };
+export function homeWhiteboard(scope: {
+  of: HomeOwnerKind;
+  id: string;
+  name: string;
+}): {
+  anchor: HomeAnchor;
   body: "whiteboard";
   title: string;
-  slot: "detail";
+  slot: typeof HOME_SLOT;
 } {
   const name = scope.name.trim().slice(0, 200);
   return {
-    anchor: { kind: "project", id: scope.id },
+    anchor: { kind: scope.of, id: scope.id },
     body: "whiteboard",
-    // `surfaces.create` takes 1 to 200 characters: a project always has a
+    // `surfaces.create` takes 1 to 200 characters: a scope always has a
     // name, the fallback only keeps a blank one from being refused.
     title: name || "Whiteboard",
-    slot: "detail",
+    slot: HOME_SLOT,
+  };
+}
+
+/** Views the picker reads at most; more says so (`home.pick.views.truncated`). */
+export const HOME_VIEWS_LIMIT = 50;
+
+/**
+ * What the picker asks `views.adminList`: the scope's space, the search words
+ * SENT TO THE POD (it filters the whole list, never only the rows loaded).
+ */
+export function homeViewsInput(workspaceId: string | null, search: string) {
+  const term = search.trim();
+  return {
+    workspaceId: workspaceId ?? "",
+    limit: HOME_VIEWS_LIMIT,
+    hideEmptyAutoBoards: true as const,
+    ...(term ? { search: term } : {}),
   };
 }
 
@@ -261,10 +291,11 @@ export function projectLandingTab(layer: string | null): "home" | "map" {
 }
 
 /**
- * Whether the reader may make a project's Home: the act writes into the
- * project's space (`surfaces.create` refuses a non-member, and a viewer
- * cannot write), so it is offered only to someone who can write there
- * (`isSpaceWriteRole`, read off `workspaces.list`). A pod-personal project
+ * Whether the reader may make a Home, a space's or a project's: the act
+ * writes into the scope's space (the surface door refuses a non-member and a
+ * viewer, and a pod admin with no seat), so it is offered only to someone who
+ * can write there (`isSpaceWriteRole`, read off `workspaces.list`: the space's
+ * own id for a space, the project's space for a project). A pod-personal project
  * (no space) is its own people's: the door decides. A list still loading or
  * that failed is `unknown`, never "read-only": the act stays, and the
  * governed door answers.
@@ -335,9 +366,11 @@ export const HOME_VIEW_CAP = 4;
 export const HOME_SEARCH_MIN = 6;
 
 /**
- * The view rows the list draws: filtered by the search words, capped at
- * `HOME_VIEW_CAP` until expanded (a search or a selected row past the cap
- * shows them all), with the count of what is behind "Show all".
+ * The view rows the list draws, capped at `HOME_VIEW_CAP` until expanded
+ * (a search or a selected row past the cap shows them all), with the count of
+ * what is behind "Show all". The search itself is the POD's (`homeViewsInput`):
+ * `query` here only says one is active (and still filters, for a caller that
+ * holds every row).
  */
 export function visibleHomeViews<T extends { name: string; type: string }>(
   choices: readonly T[],

@@ -17,11 +17,13 @@
  * A declared view NAME or slug resolves to the space's view id exactly as the
  * reconcile does (`resolveWorkspacePrimarySurface`).
  */
+import { TRPCError } from "@trpc/server";
 import {
   db,
   eq,
   readTemplateState,
   resolveWorkspacePrimarySurface,
+  sql,
 } from "@synap/database";
 import { views } from "@synap/database/schema";
 import type { WorkspacePrimarySurfaceDefinition } from "@synap/database";
@@ -49,8 +51,12 @@ export async function declaredHomeOf(ws: {
       split?.slug ?? state.slug,
       split?.source ?? null
     );
-  } catch {
-    return null; // retired, or a source not on this pod: nothing declared we can read
+  } catch (err) {
+    // Retired, or a source not on this pod (the lookup's own refusals):
+    // nothing declared we can read. A database error is not "no suggestion":
+    // it throws, and the caller says the read failed.
+    if (err instanceof TRPCError) return null;
+    throw err;
   }
   if (!row?.definition || row.version !== state.version) return null;
   const layout = (row.definition as { layoutConfig?: unknown }).layoutConfig;
@@ -62,18 +68,21 @@ export async function declaredHomeOf(ws: {
   if (authored.kind !== "view") return null;
   if ("viewId" in authored) return { kind: "view", viewId: authored.viewId };
   const rows = await db
-    .select({ id: views.id, name: views.name, config: views.config })
+    .select({
+      id: views.id,
+      name: views.name,
+      slug: sql<string | null>`${views.config}->>'slug'`,
+    })
     .from(views)
     .where(eq(views.workspaceId, ws.id));
   try {
     const resolved = resolveWorkspacePrimarySurface(
       authored,
       rows.map((v) => {
-        const slug = (v.config as { slug?: unknown } | null)?.slug;
         return {
           id: v.id,
           name: v.name,
-          ...(typeof slug === "string" ? { slug } : {}),
+          ...(typeof v.slug === "string" ? { slug: v.slug } : {}),
         };
       })
     );

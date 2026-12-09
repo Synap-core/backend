@@ -21,7 +21,7 @@
  * scope's space, so `proposed` is a success the receipt says.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   addToast,
@@ -43,6 +43,7 @@ import { CopyButton, ErrorNote, errorDetail } from "../copy-button";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { CellByKey, RenderedObject } from "../object/content/rendered-object";
 import { RendererSkeleton } from "../object/content/module-frame";
+import type { DrawFailure } from "../object/content/draw-failure";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
@@ -56,21 +57,30 @@ import {
   homeState,
   homeSubject,
   homeViewChoices,
+  homeViewsInput,
+  homeWhiteboard,
   homeWrite,
   homeWriteAccess,
   MAP_KEY,
   preselectedCandidate,
-  projectWhiteboardHome,
   viewKey,
   visibleHomeViews,
   WHITEBOARD_KEY,
   type HomeChoice,
+  type HomeViewChoice,
   type HomeWriteState,
   type HomeState,
 } from "./model";
 
-/** Views the picker reads at most; more says so (`home.pick.views.truncated`). */
-const HOME_VIEWS_LIMIT = 50;
+/** A value that follows `value` after it has rested for `ms` (the search). */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(id);
+  }, [value, ms]);
+  return settled;
+}
 
 /** Where a Home is: the space or the project, and the lens it reads in. */
 export interface HomeScope {
@@ -109,7 +119,11 @@ export function useHomeControl(scope: HomeScope): HomeControl {
   const write = useHomeWrite(scope, () => setPicking(false));
   return {
     picking,
-    open: () => setPicking(true),
+    open: () => {
+      // A failure from an earlier try is not this one's.
+      write.clearFailed();
+      setPicking(true);
+    },
     close: () => setPicking(false),
     write,
   };
@@ -117,16 +131,16 @@ export function useHomeControl(scope: HomeScope): HomeControl {
 
 /**
  * Whether the reader may write this Home: ONE derivation, read by the
- * invitation and the picker. A space's own door decides; a project's is read
- * off the reader's spaces (`homeWriteAccess`).
+ * invitation, "Change Home" and the picker. The act goes through the surface
+ * door, which needs a seat that can write in the scope's space (a space's own
+ * id, a project's space): read off the reader's spaces (`homeWriteAccess`),
+ * for a space and a project alike. A pod admin with no seat is read-only too.
  */
 function homeAccessOf(
   scope: HomeScope,
   write: HomeControl["write"]
 ): ReturnType<typeof homeWriteAccess> {
-  return scope.of === "project"
-    ? homeWriteAccess(scope.workspaceId, write.mySpaces)
-    : "write";
+  return homeWriteAccess(scope.workspaceId, write.mySpaces);
 }
 
 /** The Home of a space or a project: what is bound, else the invitation. */
@@ -145,9 +159,7 @@ export function ScopeHome({
       return <RendererSkeleton fill subject="cell" />;
     case "failed":
       // Plain words, never the renderer's step: the Home could not be read.
-      return (
-        <ResourceRowError message={t("home.failedRead")} onRetry={home.retry} />
-      );
+      return <HomeReadFailed failure={home.failure} onRetry={home.retry} />;
     case "cell":
       return (
         <CellByKey
@@ -158,12 +170,18 @@ export function ScopeHome({
           workspaceId={scope.workspaceId}
           title={scope.name}
           fill
-          fallback={<Undrawable scope={scope} onChooseHome={control.open} />}
+          fallback={<Undrawable scope={scope} control={control} />}
           subject="cell"
         />
       );
     case "undrawable":
-      return <Undrawable scope={scope} onChooseHome={control.open} />;
+      return (
+        <Undrawable
+          scope={scope}
+          control={control}
+          title={home.title ?? null}
+        />
+      );
     case "surface":
       if (home.surface.type === "view") {
         return (
@@ -179,7 +197,7 @@ export function ScopeHome({
           <HomePage documentId={home.surface.id} title={home.title ?? null} />
         );
       }
-      return <Undrawable scope={scope} onChooseHome={control.open} />;
+      return <Undrawable scope={scope} control={control} />;
     case "unbound":
       return <Invitation scope={scope} control={control} />;
   }
@@ -233,20 +251,27 @@ function Invitation({
 }
 
 /**
- * A Home pod admin cannot draw (`isDrawableHomeCell`): EXPLAIN, with ONE act
- * to choose another (lane H3, finding 5d0bc7be). Never a dead block, and
+ * A Home pod admin cannot draw (`isDrawableHomeCell`): EXPLAIN, naming the
+ * current Home when it is known (its title, else "The current Home"), with ONE
+ * act to choose another (lane H3, finding 5d0bc7be). Never a dead block, and
  * never another surface drawn in its place: the Home stays what was set
  * until someone changes it. The page header shows no Change Home in this
- * state, so there is one door, not two.
+ * state, so there is one door, not two. A reader who cannot write is told so
+ * with no act; a request sent for review says it is waiting.
  */
 function Undrawable({
   scope,
-  onChooseHome,
+  control,
+  title = null,
 }: {
   scope: HomeScope;
-  onChooseHome: () => void;
+  control: HomeControl;
+  title?: string | null;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
+  const access = homeAccessOf(scope, control.write);
+  const waiting = control.write.state.kind === "proposed";
+  const name = useCurrentHomeName(title);
   return (
     <section
       aria-label={t("home.undrawable.title", { kind: scope.of })}
@@ -257,13 +282,68 @@ function Undrawable({
           {t("home.undrawable.title", { kind: scope.of })}
         </h2>
         <p className="max-w-prose text-small text-foreground/70">
-          {t("home.undrawable")}
+          {t("home.undrawable", { name })}
         </p>
+        {waiting && (
+          <p role="status" className="text-small text-foreground/70">
+            {t("home.waiting.title")}
+          </p>
+        )}
+        {!waiting && access === "read-only" && (
+          <p className="max-w-prose text-small text-foreground/70">
+            {t("home.readOnly", { kind: scope.of })}
+          </p>
+        )}
       </div>
-      <Button size="sm" color="primary" onPress={onChooseHome}>
-        {t("home.undrawable.choose")}
-      </Button>
+      {!waiting && access !== "read-only" && (
+        <Button size="sm" color="primary" onPress={control.open}>
+          {t("home.undrawable.choose")}
+        </Button>
+      )}
     </section>
+  );
+}
+
+/** The current Home's name for a sentence: its title, else a neutral phrase. */
+function useCurrentHomeName(title: string | null): string {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  return title
+    ? t("home.undrawable.titled", { title })
+    : t("home.undrawable.neutral");
+}
+
+/**
+ * The Home could not be read: plain words, Retry, and the technical detail
+ * only behind "Copy details" (never the invitation: "nothing is set" would be
+ * a guess).
+ */
+function HomeReadFailed({
+  failure,
+  onRetry,
+}: {
+  failure: DrawFailure;
+  onRetry?: () => void;
+}) {
+  const t = useT(SCOPE_HOME_CATALOGS);
+  const detail = Object.entries(failure)
+    .map(([key, value]) => `${key}: ${String(value)}`)
+    .join("\n");
+  return (
+    <div className="flex flex-col items-center gap-2 px-3 py-8">
+      <p className="text-[12.5px] text-status-down">{t("home.failedRead")}</p>
+      <div className="flex items-center gap-2">
+        {onRetry && (
+          <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
+            {t("home.retry")}
+          </Button>
+        )}
+        <CopyButton
+          text={detail}
+          label={t("home.copyDetails")}
+          variant="light"
+        />
+      </div>
+    </div>
   );
 }
 
@@ -352,9 +432,9 @@ function HomePage({
  * Write a Home through the ONE surface door, then say what happened: set (a
  * receipt, and the Home is re-read), sent for review (a receipt, and the
  * choices give way to "Waiting for review" so a second press files no twin),
- * or failed (a plain sentence, the detail behind "Copy details"). A project's
- * first Home is a whiteboard (`startWhiteboard`, `surfaces.create`); every
- * other choice goes through `homeWrite` (`surfaces.attach` / `surfaces.create`).
+ * or failed (a plain sentence, the detail behind "Copy details"; cleared when
+ * the picker opens again). A whiteboard (`startWhiteboard`, `surfaces.create`)
+ * is made for the scope; every other choice goes through `homeWrite` (`surfaces.attach` / `surfaces.create`).
  */
 export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
   const t = useT(SCOPE_HOME_CATALOGS);
@@ -363,7 +443,7 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
   const create = trpc.surfaces.create.useMutation();
   const [state, setState] = useState<HomeWriteState>({ kind: "idle" });
   const mySpaces = trpc.workspaces.list.useQuery(undefined, {
-    enabled: scope.of === "project",
+    // The reader's seats decide the act for a space and a project alike.
     staleTime: 60_000,
     retry: false,
   });
@@ -406,18 +486,41 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
         : create.mutateAsync(write.input);
     }, reread);
 
-  /** A project's first Home: a whiteboard made for it in its `detail` slot. */
+  /** A whiteboard made for the scope in its `detail` slot (replacing its look). */
   const startWhiteboard = () =>
-    run(() => create.mutateAsync(projectWhiteboardHome(scope)), reread);
+    run(() => create.mutateAsync(homeWhiteboard(scope)), reread);
 
-  return { choose, startWhiteboard, pending, state, mySpaces };
+  /** A failure belongs to its try: opening the picker again starts clean. */
+  const clearFailed = () => {
+    if (state.kind === "failed") setState({ kind: "idle" });
+  };
+
+  return { choose, startWhiteboard, clearFailed, pending, state, mySpaces };
 }
 
-/** "Change Home": the page header's act that opens the picker. */
-export function ChangeHomeButton({ onPress }: { onPress: () => void }) {
+/**
+ * "Change Home": the page header's act that opens the picker. A reader who
+ * cannot write the Home gets none (the door would refuse every choice); while
+ * a request waits for review it says so instead of opening a second one.
+ */
+export function ChangeHomeButton({
+  scope,
+  control,
+}: {
+  scope: HomeScope;
+  control: HomeControl;
+}) {
   const t = useT(SCOPE_HOME_CATALOGS);
+  if (homeAccessOf(scope, control.write) === "read-only") return null;
+  if (control.write.state.kind === "proposed") {
+    return (
+      <p role="status" className="text-small text-foreground/70">
+        {t("home.waiting.title")}
+      </p>
+    );
+  }
   return (
-    <Button size="sm" variant="flat" radius="md" onPress={onPress}>
+    <Button size="sm" variant="flat" radius="md" onPress={control.open}>
       {t("home.change")}
     </Button>
   );
@@ -435,8 +538,19 @@ export function ScopeHomeWithPicker({
   canPickView?: boolean;
 }) {
   const control = useHomeControl(scope);
+  const home = useHomeState(scope);
+  // Change Home once a Home is drawn, for anyone who may write it (a project's
+  // editor who is no pod admin included). With none, the invitation is the act;
+  // with one this pod cannot draw, its own EXPLAIN carries it.
+  const homeIsSet = home.state === "cell" || home.state === "surface";
+  const mayChange = homeAccessOf(scope, control.write) !== "read-only";
   return (
     <>
+      {homeIsSet && mayChange && (
+        <div className="mb-3 flex justify-end">
+          <ChangeHomeButton scope={scope} control={control} />
+        </div>
+      )}
       <ScopeHome scope={scope} control={control} />
       <HomePicker scope={scope} control={control} canPickView={canPickView} />
     </>
@@ -526,12 +640,11 @@ function PickerBody({
   const t = useT(SCOPE_HOME_CATALOGS);
   const { write } = control;
   const home = useHomeState(scope);
+  // The search is the pod's: it filters the whole list, not the rows loaded.
+  const [query, setQuery] = useState("");
+  const search = useDebounced(query, 250);
   const views = trpc.views.adminList.useQuery(
-    {
-      workspaceId: scope.workspaceId ?? "",
-      limit: HOME_VIEWS_LIMIT,
-      hideEmptyAutoBoards: true,
-    },
+    homeViewsInput(scope.workspaceId, search),
     {
       enabled: canPickView && Boolean(scope.workspaceId),
       retry: false,
@@ -544,12 +657,10 @@ function PickerBody({
   const access = homeAccessOf(scope, write);
 
   const choices = homeViewChoices(views.data?.items ?? []);
-  // The read is paged (`HOME_VIEWS_LIMIT`): the rows past it are said, never dropped.
-  const viewsTotal = views.data?.total ?? 0;
+  // The read is paged (`HOME_VIEWS_LIMIT`): the rows past it are said, never
+  // dropped; every count is the pod's `total`, not the rows loaded.
+  const viewsTotal = views.data?.total ?? choices.length;
   const unbound = home.state === "unbound";
-  // A new whiteboard is a first Home: made from Change Home it would sit in
-  // the `detail` slot beside the Home it was meant to replace.
-  const offersWhiteboard = scope.of === "project" && unbound;
   const suggested = preselectedCandidate({
     of: scope.of,
     unbound,
@@ -564,16 +675,30 @@ function PickerBody({
   const selected = pickedKey === undefined ? suggested : pickedKey;
   const [step, setStep] = useState<"list" | "preview" | null>(null);
   const phoneStep = step ?? (selected ? "preview" : "list");
-  const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
+  // On a phone the list and the preview take turns: focus follows the move
+  // (list to preview: "← All choices"; back: the row that was selected).
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    if (step === "preview") backRef.current?.focus();
+    else if (step === "list" && selected)
+      rowRefs.current.get(selected)?.focus();
+    // Only a move between the two steps moves focus, never a re-selection.
+  }, [step]);
 
   const selectedIndex = choices.findIndex((c) => viewKey(c.id) === selected);
   const { rows, hidden } = visibleHomeViews(choices, {
-    query,
-    // A selected row behind "Show all" opens the list so it stays visible.
+    // The pod already filtered by the search: an active one shows all it found.
+    query: search,
     expanded: expanded || selectedIndex >= HOME_VIEW_CAP,
   });
-  const selectedView = choices.find((c) => viewKey(c.id) === selected) ?? null;
+  // A selected view stays selected while a search hides its row.
+  const knownViews = useRef(new Map<string, HomeViewChoice>());
+  for (const c of choices) knownViews.current.set(viewKey(c.id), c);
+  const selectedView =
+    choices.find((c) => viewKey(c.id) === selected) ??
+    (selected ? (knownViews.current.get(selected) ?? null) : null);
   const pick = (key: string) => {
     setPickedKey(key);
     setStep("preview");
@@ -585,6 +710,9 @@ function PickerBody({
     id: scope.id,
   });
   const mapName = t("home.pick.map.name", { kind: scope.of });
+  const undrawableName = useCurrentHomeName(
+    home.state === "undrawable" ? (home.title ?? null) : null
+  );
   const currentName =
     home.state === "surface"
       ? home.title || t("home.untitled")
@@ -593,7 +721,9 @@ function PickerBody({
           ? t("home.pick.current.map")
           : t("home.pick.current.cell")
         : home.state === "undrawable"
-          ? t("home.pick.current.undrawable")
+          ? home.title
+            ? home.title
+            : t("home.pick.current.undrawable")
           : null;
 
   const row = (
@@ -606,8 +736,11 @@ function PickerBody({
     <button
       key={key}
       type="button"
-      role="option"
-      aria-selected={selected === key}
+      aria-pressed={selected === key}
+      ref={(el) => {
+        if (el) rowRefs.current.set(key, el);
+        else rowRefs.current.delete(key);
+      }}
       onClick={() => pick(key)}
       className={`flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary ${
         selected === key ? "bg-primary/10" : "hover:bg-foreground/[0.05]"
@@ -627,9 +760,9 @@ function PickerBody({
   );
 
   const groupTitle = (text: string) => (
-    <p className="px-2 pt-2 text-tiny font-medium uppercase tracking-wide text-foreground/65">
+    <h3 className="px-2 pt-2 text-tiny font-medium uppercase tracking-wide text-foreground/65">
       {text}
-    </p>
+    </h3>
   );
 
   // The act this selection owns: the footer's ONE filled button.
@@ -657,12 +790,12 @@ function PickerBody({
         {t("home.pick.set")}
       </Button>
     );
-  } else if (selected === WHITEBOARD_KEY && offersWhiteboard) {
+  } else if (selected === WHITEBOARD_KEY) {
     why = t("home.pick.why.set", { name: scope.name });
     act = (
       <Button
         color="primary"
-        isDisabled={write.pending || write.mySpaces.isLoading}
+        isDisabled={write.pending}
         isLoading={write.pending}
         onPress={() => void write.startWhiteboard()}
       >
@@ -711,7 +844,7 @@ function PickerBody({
             fill
             fallback={
               <p className="p-4 text-small text-foreground/70">
-                {t("home.undrawable")}
+                {t("home.undrawable", { name: undrawableName })}
               </p>
             }
             subject="cell"
@@ -719,12 +852,12 @@ function PickerBody({
         </PreviewFrame>
       );
     }
-    if (selected === WHITEBOARD_KEY && offersWhiteboard) {
+    if (selected === WHITEBOARD_KEY) {
       return previewShell(
         t("home.pick.whiteboard.name"),
         t("home.pick.whiteboard.meta", { name: scope.name }),
         <p className="max-w-prose p-4 text-small text-foreground/70">
-          {t("home.pick.whiteboard.body")}
+          {t("home.pick.whiteboard.body", { kind: scope.of })}
         </p>
       );
     }
@@ -783,9 +916,9 @@ function PickerBody({
                     {t("home.pick.current", { name: currentName })}
                   </p>
                 )}
+                {/* A search in progress keeps its field, whatever it finds. */}
                 {canPickView &&
-                  scope.of === "workspace" &&
-                  choices.length > HOME_SEARCH_MIN && (
+                  (search !== "" || viewsTotal > HOME_SEARCH_MIN) && (
                     <Input
                       size="sm"
                       radius="md"
@@ -799,8 +932,10 @@ function PickerBody({
                       onValueChange={setQuery}
                     />
                   )}
+                {/* A plain list of buttons (the pressed one is the selection):
+                    group titles are headings, "Show all" a button, no listbox. */}
                 <div
-                  role="listbox"
+                  role="group"
                   aria-label={t("home.pick.list.label")}
                   className="flex flex-col gap-0.5"
                 >
@@ -822,7 +957,9 @@ function PickerBody({
                       ) : !scope.workspaceId ||
                         (!views.isLoading && choices.length === 0) ? (
                         <p className="px-2 text-small text-foreground/70">
-                          {t("home.pick.views.none", { kind: scope.of })}
+                          {search && scope.workspaceId
+                            ? t("home.pick.views.noMatch", { query: search })
+                            : t("home.pick.views.none", { kind: scope.of })}
                         </p>
                       ) : (
                         <>
@@ -862,7 +999,7 @@ function PickerBody({
                               className="justify-start"
                               onPress={() => setExpanded(true)}
                             >
-                              {t("home.pick.more", { n: choices.length })}
+                              {t("home.pick.more", { n: viewsTotal })}
                             </Button>
                           )}
                         </>
@@ -870,16 +1007,15 @@ function PickerBody({
                     </>
                   )}
                   {groupTitle(t("home.pick.group.new"))}
-                  {offersWhiteboard &&
-                    row(
-                      WHITEBOARD_KEY,
-                      <Plus className="h-4 w-4" aria-hidden />,
-                      t("home.pick.whiteboard.name"),
-                      t("home.pick.whiteboard.meta", { name: scope.name }),
-                      suggested === WHITEBOARD_KEY
-                        ? t("home.pick.suggested")
-                        : undefined
-                    )}
+                  {row(
+                    WHITEBOARD_KEY,
+                    <Plus className="h-4 w-4" aria-hidden />,
+                    t("home.pick.whiteboard.name"),
+                    t("home.pick.whiteboard.meta", { name: scope.name }),
+                    suggested === WHITEBOARD_KEY
+                      ? t("home.pick.suggested")
+                      : undefined
+                  )}
                   {mapCellKey &&
                     row(
                       MAP_KEY,
@@ -907,6 +1043,7 @@ function PickerBody({
                   <Button
                     size="sm"
                     variant="light"
+                    ref={backRef}
                     className="self-start md:hidden"
                     onPress={() => setStep("list")}
                   >
