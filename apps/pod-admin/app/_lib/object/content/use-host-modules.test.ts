@@ -325,7 +325,9 @@ describe("kitLayersToRead — the layers a cell reaches (frame contract 20)", ()
     ).toBe(null);
     expect(kitLayersReadRefusal(names)).toMatchObject({
       step: "modules",
-      message: expect.stringMatching(/13 kit layers; a bundle carries at most 12/),
+      message: expect.stringMatching(
+        /13 kit layers; a bundle carries at most 12/
+      ),
     });
   });
 });
@@ -350,7 +352,14 @@ describe("useHostModules — the set a frame draws from, layers reached transiti
       modules.map((m) => fetchHostModule(shas[m]!, "http://pod", fakeFetch))
     );
   }
-  const BASE = ["react", "reactDom", "reactDomClient", "jsxRuntime", "tokensCss", "kit"];
+  const BASE = [
+    "react",
+    "reactDom",
+    "reactDomClient",
+    "jsxRuntime",
+    "tokensCss",
+    "kit",
+  ];
 
   function drawnOnce(code: string): HostModulesState {
     let state: HostModulesState | undefined;
