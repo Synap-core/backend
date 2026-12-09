@@ -640,9 +640,9 @@ describe("a map's selected node", () => {
       undefined
     );
     expect(parseMapSelection({ mapSelection: "note" })).toBe(undefined);
-    expect(
-      parseMapSelection({ mapSelection: { type: "kind", id: "" } })
-    ).toBe(undefined);
+    expect(parseMapSelection({ mapSelection: { type: "kind", id: "" } })).toBe(
+      undefined
+    );
     expect(
       parseMapSelection({ mapSelection: { type: "kind", id: "x".repeat(201) } })
     ).toBe(undefined);

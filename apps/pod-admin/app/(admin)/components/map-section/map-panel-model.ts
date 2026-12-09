@@ -198,7 +198,8 @@ export function engineDetail(
 
 /** A part of the section the map links to nothing, with the list that holds it. */
 export interface UnmappedRow {
-  key: "kinds-unlinked" | "automations-alone" | "playbooks-alone" | "tools-alone";
+  key:
+    "kinds-unlinked" | "automations-alone" | "playbooks-alone" | "tools-alone";
   count: number;
   /** The console page that lists them. */
   page: "kinds" | "automations" | "processes" | "tools";
@@ -232,7 +233,11 @@ export function engineUnmapped(answer: EngineMapAnswer): UnmappedRow[] {
   const alone = (type: EngineMapNodeType) =>
     answer.nodes.filter((n) => n.type === type && !linked.has(n.id)).length;
   const rows: UnmappedRow[] = [
-    { key: "automations-alone", count: alone("automation"), page: "automations" },
+    {
+      key: "automations-alone",
+      count: alone("automation"),
+      page: "automations",
+    },
     { key: "playbooks-alone", count: alone("playbook"), page: "processes" },
     { key: "tools-alone", count: alone("tool"), page: "tools" },
   ];

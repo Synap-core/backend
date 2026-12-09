@@ -102,7 +102,11 @@ describe("handleFrameSelection", () => {
       handleFrameSelection(
         {
           source: FRAME,
-          data: { type: "synap:navigate", href: "https://x.example", newTab: false },
+          data: {
+            type: "synap:navigate",
+            href: "https://x.example",
+            newTab: false,
+          },
         },
         FRAME,
         d

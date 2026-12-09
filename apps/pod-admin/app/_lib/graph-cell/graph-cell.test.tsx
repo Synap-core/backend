@@ -131,14 +131,22 @@ describe("the pod's maps are the bundle's cells", () => {
     const onPage = renderToStaticMarkup(
       <GraphMapView
         map="data-map"
-        placement={bundleCellPlacement(status([{ key, runtime: "frame" }]), "data-map")}
+        placement={bundleCellPlacement(
+          status([{ key, runtime: "frame" }]),
+          "data-map"
+        )}
         onRetry={() => {}}
         screen
       />
     );
-    expect(onPage).toMatch(/class="h-full min-h-0[^"]*"[^>]*data-testid="data-map-frame"/);
+    expect(onPage).toMatch(
+      /class="h-full min-h-0[^"]*"[^>]*data-testid="data-map-frame"/
+    );
     expect(onPage).not.toContain("h-[720px]");
-    const boxed = draw("kinds-map", status([{ key: "cell:synap-renderers:kinds-map", runtime: "frame" }]));
+    const boxed = draw(
+      "kinds-map",
+      status([{ key: "cell:synap-renderers:kinds-map", runtime: "frame" }])
+    );
     expect(boxed).toContain("h-[720px]");
   });
 });

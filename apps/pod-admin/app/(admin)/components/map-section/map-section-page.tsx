@@ -66,7 +66,9 @@ const PHONE_MAP_MIN = 160;
  * The page's height: the window under where it starts (a banner above it,
  * the member preview's, shortens it), followed as the window resizes.
  */
-function useRemainingHeight(ref: { current: HTMLElement | null }): number | undefined {
+function useRemainingHeight(ref: {
+  current: HTMLElement | null;
+}): number | undefined {
   const [h, setH] = useState<number | undefined>(undefined);
   useEffect(() => {
     const measure = () => {
@@ -198,9 +200,7 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
 
   const sheet = tall ? SHEET.tall : SHEET.low;
   // The map's frame takes the window's height under its top, less this.
-  const gap = wide
-    ? WIDE_GAP
-    : Math.round((windowHeight || 800) * sheet) + 12;
+  const gap = wide ? WIDE_GAP : Math.round((windowHeight || 800) * sheet) + 12;
 
   return (
     <div
@@ -214,7 +214,9 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
         className="min-h-0 min-w-0 flex-1 p-3 lg:p-4"
       >
         <FillBottomGapContext.Provider value={gap}>
-          <FillMinHeightContext.Provider value={wide ? FILL_MIN_HEIGHT : PHONE_MAP_MIN}>
+          <FillMinHeightContext.Provider
+            value={wide ? FILL_MIN_HEIGHT : PHONE_MAP_MIN}
+          >
             <FrameSelectionProvider value={door}>
               <GraphMapView
                 map={map}
@@ -247,7 +249,10 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
               aria-expanded={tall}
               onPress={() => setTall((v) => !v)}
             >
-              <span className="block h-1 w-9 rounded-full bg-foreground/25" aria-hidden />
+              <span
+                className="block h-1 w-9 rounded-full bg-foreground/25"
+                aria-hidden
+              />
             </Button>
           </div>
         )}

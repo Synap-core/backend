@@ -25,7 +25,12 @@ import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
 import { trpc } from "../../../../lib/trpc";
 import { ResourceRowError, ResourceRowSkeleton } from "../resource-row";
-import { EarlierLink, NeedsRows, NowCardView, useSectionDashboard } from "../section-hub";
+import {
+  EarlierLink,
+  NeedsRows,
+  NowCardView,
+  useSectionDashboard,
+} from "../section-hub";
 import { en as hubEn, fr as hubFr } from "../section-hub-copy";
 import { StatusPill } from "../status-pill";
 import { machinePill } from "../status-tone";
@@ -54,13 +59,23 @@ const ROW =
   "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-foreground " +
   "hover:bg-foreground/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+function Section({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count?: number;
+  children: ReactNode;
+}) {
   return (
     <section className="flex flex-col gap-1.5">
       <h2 className="text-[12px] font-medium text-foreground/65">
         {title}
         {count !== undefined && (
-          <span className="ml-1.5 font-normal tabular-nums text-foreground/45">{count}</span>
+          <span className="ml-1.5 font-normal tabular-nums text-foreground/45">
+            {count}
+          </span>
         )}
       </h2>
       {children}
@@ -73,17 +88,29 @@ function DoorRow({ href, children }: { href: string; children: ReactNode }) {
   return (
     <Link href={href} prefetch={false} className={ROW}>
       {children}
-      <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-foreground/40" aria-hidden />
+      <ChevronRight
+        className="ml-auto h-3.5 w-3.5 shrink-0 text-foreground/40"
+        aria-hidden
+      />
     </Link>
   );
 }
 
 /** A row that selects another node of the map. */
-function SelectRow({ onSelect, children }: { onSelect: () => void; children: ReactNode }) {
+function SelectRow({
+  onSelect,
+  children,
+}: {
+  onSelect: () => void;
+  children: ReactNode;
+}) {
   return (
     <button type="button" onClick={onSelect} className={ROW}>
       {children}
-      <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-foreground/40" aria-hidden />
+      <ChevronRight
+        className="ml-auto h-3.5 w-3.5 shrink-0 text-foreground/40"
+        aria-hidden
+      />
     </button>
   );
 }
@@ -111,7 +138,11 @@ export function PanelRest({
   const rest = panelRest(dash.dashboard);
   const admin = dash.role === "admin";
   return (
-    <div className="flex flex-col gap-6" data-panel="rest" data-section={section}>
+    <div
+      className="flex flex-col gap-6"
+      data-panel="rest"
+      data-section={section}
+    >
       <header className="flex flex-col gap-1">
         <h1
           tabIndex={-1}
@@ -120,7 +151,9 @@ export function PanelRest({
         >
           {dash.title}
         </h1>
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">{dash.about}</p>
+        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+          {dash.about}
+        </p>
       </header>
 
       {/* A member sees no health check: their dashboard has no rows to draw. */}
@@ -134,7 +167,9 @@ export function PanelRest({
           />
           {rest.needs.more > 0 && (
             <DoorRow href={navHref("home")}>
-              <span className="text-foreground/65">{t("needs.more", { n: rest.needs.more })}</span>
+              <span className="text-foreground/65">
+                {t("needs.more", { n: rest.needs.more })}
+              </span>
             </DoorRow>
           )}
         </Section>
@@ -145,7 +180,11 @@ export function PanelRest({
           <ul className="grid grid-cols-2 gap-2">
             {rest.cards.map((card) => (
               <li key={card.page.id} className="flex flex-col">
-                <NowCardView card={card} name={dash.pageName(card.page)} onRetry={dash.retry} />
+                <NowCardView
+                  card={card}
+                  name={dash.pageName(card.page)}
+                  onRetry={dash.retry}
+                />
               </li>
             ))}
           </ul>
@@ -154,7 +193,10 @@ export function PanelRest({
 
       {unmapped.state === "failed" && (
         <Section title={t("unmapped.title")}>
-          <ResourceRowError message={t("unmapped.failed")} onRetry={onRetryMap} />
+          <ResourceRowError
+            message={t("unmapped.failed")}
+            onRetry={onRetryMap}
+          />
         </Section>
       )}
       {unmapped.state === "ready" && unmapped.rows.length > 0 && (
@@ -162,8 +204,12 @@ export function PanelRest({
           <div className="-mx-2 flex flex-col">
             {unmapped.rows.map((row) => (
               <DoorRow key={row.key} href={unmappedHref(row)}>
-                <span className="min-w-0 flex-1">{t(`unmapped.${row.key}`, { n: row.count })}</span>
-                <span className="shrink-0 text-foreground/55">{t("unmapped.show")}</span>
+                <span className="min-w-0 flex-1">
+                  {t(`unmapped.${row.key}`, { n: row.count })}
+                </span>
+                <span className="shrink-0 text-foreground/55">
+                  {t("unmapped.show")}
+                </span>
               </DoorRow>
             ))}
           </div>
@@ -198,7 +244,9 @@ function DetailHead({
         >
           {title}
         </h1>
-        <div className="flex flex-wrap items-center gap-2 text-[12px] text-foreground/65">{meta}</div>
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-foreground/65">
+          {meta}
+        </div>
       </div>
       <Button
         isIconOnly
@@ -248,15 +296,22 @@ function KindPanel({
     return (
       <div className="-mx-2 flex flex-col">
         {shown.map((r) => (
-          <SelectRow key={r.kind} onSelect={() => onSelect({ type: "kind", id: r.kind })}>
-            <span className="min-w-0 flex-1 truncate">{kindName(r.kind, locale)}</span>
+          <SelectRow
+            key={r.kind}
+            onSelect={() => onSelect({ type: "kind", id: r.kind })}
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {kindName(r.kind, locale)}
+            </span>
             <span className="shrink-0 tabular-nums text-foreground/55">
               {t("kind.links", { n: r.links })}
             </span>
           </SelectRow>
         ))}
         {more > 0 && (
-          <p className="px-2 py-1 text-[12px] text-foreground/55">{t("group.more", { n: more })}</p>
+          <p className="px-2 py-1 text-[12px] text-foreground/55">
+            {t("group.more", { n: more })}
+          </p>
         )}
       </div>
     );
@@ -287,32 +342,46 @@ function KindPanel({
         {detail.out.length > 0 ? (
           linkRows(detail.out)
         ) : (
-          <p className="text-[12px] text-foreground/55">{t("kind.linksTo.none")}</p>
+          <p className="text-[12px] text-foreground/55">
+            {t("kind.linksTo.none")}
+          </p>
         )}
       </Section>
       <Section title={t("kind.linkedFrom")} count={detail.in.length}>
         {detail.in.length > 0 ? (
           linkRows(detail.in)
         ) : (
-          <p className="text-[12px] text-foreground/55">{t("kind.linkedFrom.none")}</p>
+          <p className="text-[12px] text-foreground/55">
+            {t("kind.linkedFrom.none")}
+          </p>
         )}
       </Section>
       <Section title={t("kind.latest")}>
         {latest.isLoading ? (
           <ResourceRowSkeleton count={2} />
         ) : latest.isError ? (
-          <ResourceRowError message={t("kind.latest.failed")} onRetry={() => void latest.refetch()} />
+          <ResourceRowError
+            message={t("kind.latest.failed")}
+            onRetry={() => void latest.refetch()}
+          />
         ) : (
           <div className="-mx-2 flex flex-col">
             {(latest.data?.items ?? []).length === 0 && (
-              <p className="px-2 text-[12px] text-foreground/55">{t("kind.latest.none")}</p>
+              <p className="px-2 text-[12px] text-foreground/55">
+                {t("kind.latest.none")}
+              </p>
             )}
             {(latest.data?.items ?? []).map((item) => (
               <DoorRow
                 key={item.id}
-                href={openIn({ kind: "object", objectKind: "entity", id: item.id }).href}
+                href={
+                  openIn({ kind: "object", objectKind: "entity", id: item.id })
+                    .href
+                }
               >
-                <span className="min-w-0 flex-1 truncate">{item.title?.trim() || t("untitled")}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {item.title?.trim() || t("untitled")}
+                </span>
                 <span className="shrink-0 text-foreground/55">
                   {formatRelative(item.updatedAt, Date.now(), { locale })}
                 </span>
@@ -374,19 +443,34 @@ function EnginePanel({
       {detail.groups.map((group) => {
         const { shown, more } = capped(group.rows, LINKS_CAP);
         return (
-          <Section key={group.key} title={t(`group.${group.key}`)} count={group.rows.length}>
+          <Section
+            key={group.key}
+            title={t(`group.${group.key}`)}
+            count={group.rows.length}
+          >
             {group.rows.length === 0 ? (
-              <p className="text-[12px] text-foreground/55">{t(`group.${group.key}.none`)}</p>
+              <p className="text-[12px] text-foreground/55">
+                {t(`group.${group.key}.none`)}
+              </p>
             ) : (
               <div className="-mx-2 flex flex-col">
                 {shown.map((r) => (
-                  <SelectRow key={r.id} onSelect={() => onSelect({ type: r.type, id: r.id })}>
-                    <span className="min-w-0 flex-1 truncate">{r.name.trim() || t("unnamed")}</span>
-                    <span className="shrink-0 text-foreground/55">{t(`part.${r.type}`)}</span>
+                  <SelectRow
+                    key={r.id}
+                    onSelect={() => onSelect({ type: r.type, id: r.id })}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {r.name.trim() || t("unnamed")}
+                    </span>
+                    <span className="shrink-0 text-foreground/55">
+                      {t(`part.${r.type}`)}
+                    </span>
                   </SelectRow>
                 ))}
                 {more > 0 && (
-                  <p className="px-2 py-1 text-[12px] text-foreground/55">{t("group.more", { n: more })}</p>
+                  <p className="px-2 py-1 text-[12px] text-foreground/55">
+                    {t("group.more", { n: more })}
+                  </p>
                 )}
               </div>
             )}
@@ -413,17 +497,29 @@ function RecentRuns({ node, href }: { node: EngineMapNode; href: string }) {
       {runs.isLoading ? (
         <ResourceRowSkeleton count={2} />
       ) : runs.isError ? (
-        <ResourceRowError message={t("runs.failed")} onRetry={() => void runs.refetch()} />
+        <ResourceRowError
+          message={t("runs.failed")}
+          onRetry={() => void runs.refetch()}
+        />
       ) : rows.length === 0 ? (
         <p className="text-[12px] text-foreground/55">{t("runs.none")}</p>
       ) : (
         <div className="-mx-2 flex flex-col">
           {rows.map((run) => {
-            const pill = machinePill("run", run.status, { stopReason: run.stopReason });
+            const pill = machinePill("run", run.status, {
+              stopReason: run.stopReason,
+            });
             return (
               <DoorRow
                 key={run.id}
-                href={openIn({ kind: "object", objectKind: "run", id: run.id, params: { flowType: run.flowType } }).href}
+                href={
+                  openIn({
+                    kind: "object",
+                    objectKind: "run",
+                    id: run.id,
+                    params: { flowType: run.flowType },
+                  }).href
+                }
               >
                 {pill && <StatusPill kind={pill.kind} label={pill.label} />}
                 <span className="min-w-0 flex-1 truncate text-foreground/65">
@@ -468,9 +564,19 @@ export function PanelSelected({
   const { detail } = state;
   if (detail.state !== "ready") {
     return (
-      <div className="flex flex-col gap-4" data-panel={`detail-${detail.state}`}>
+      <div
+        className="flex flex-col gap-4"
+        data-panel={`detail-${detail.state}`}
+      >
         <div className="flex items-start justify-end">
-          <Button isIconOnly size="sm" variant="light" radius="md" aria-label={closeLabel} onPress={onClose}>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="light"
+            radius="md"
+            aria-label={closeLabel}
+            onPress={onClose}
+          >
             <X className="h-4 w-4" aria-hidden />
           </Button>
         </div>
@@ -481,7 +587,9 @@ export function PanelSelected({
         ) : detail.state === "failed" ? (
           <ResourceRowError message={t("detail.failed")} onRetry={onRetry} />
         ) : (
-          <p className="text-[12.5px] text-foreground/65">{t("detail.missing")}</p>
+          <p className="text-[12.5px] text-foreground/65">
+            {t("detail.missing")}
+          </p>
         )}
       </div>
     );
@@ -504,4 +612,3 @@ export function PanelSelected({
     />
   );
 }
-

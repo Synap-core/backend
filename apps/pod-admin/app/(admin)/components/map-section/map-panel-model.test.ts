@@ -46,16 +46,48 @@ const DATA: DataKindsAnswer = {
     { kind: "recipe", count: 3 },
   ],
   links: [
-    { id: "r:note:person:mentions", source: "note", target: "person", relation: "mentions", via: "relation", count: 7 },
-    { id: "p:note:person:author", source: "note", target: "person", relation: "author", via: "property", count: 3 },
-    { id: "r:person:company:works_at", source: "person", target: "company", relation: "works_at", via: "relation", count: 4 },
-    { id: "r:note:note:links_to", source: "note", target: "note", relation: "links_to", via: "relation", count: 9 },
+    {
+      id: "r:note:person:mentions",
+      source: "note",
+      target: "person",
+      relation: "mentions",
+      via: "relation",
+      count: 7,
+    },
+    {
+      id: "p:note:person:author",
+      source: "note",
+      target: "person",
+      relation: "author",
+      via: "property",
+      count: 3,
+    },
+    {
+      id: "r:person:company:works_at",
+      source: "person",
+      target: "company",
+      relation: "works_at",
+      via: "relation",
+      count: 4,
+    },
+    {
+      id: "r:note:note:links_to",
+      source: "note",
+      target: "note",
+      relation: "links_to",
+      via: "relation",
+      count: 9,
+    },
   ],
   total: 60,
   cut: false,
 };
 
-const node = (id: string, type: "playbook" | "automation" | "tool", name = id) => ({
+const node = (
+  id: string,
+  type: "playbook" | "automation" | "tool",
+  name = id
+) => ({
   id,
   type,
   name,
@@ -82,7 +114,7 @@ const ENGINE: EngineMapAnswer = {
   cut: false,
 };
 
-const ready = <T,>(value: T) => ({ state: "ready" as const, value });
+const ready = <T>(value: T) => ({ state: "ready" as const, value });
 
 describe("a selection belongs to its own section's map", () => {
   it("the data map selects kinds, the engine map its parts", () => {
@@ -132,7 +164,10 @@ describe("the selected node's detail", () => {
 
   it("a process is started by automations and uses tools", () => {
     expect(
-      engineDetail(ENGINE, "p1")?.groups.map((g) => [g.key, g.rows.map((r) => r.id)])
+      engineDetail(ENGINE, "p1")?.groups.map((g) => [
+        g.key,
+        g.rows.map((r) => r.id),
+      ])
     ).toEqual([
       ["startedBy", ["a1"]],
       ["uses", ["t1"]],
@@ -146,7 +181,10 @@ describe("the selected node's detail", () => {
 
   it("a tool is used by processes and automations, each once", () => {
     expect(
-      engineDetail(ENGINE, "t1")?.groups.map((g) => [g.key, g.rows.map((r) => r.id).sort()])
+      engineDetail(ENGINE, "t1")?.groups.map((g) => [
+        g.key,
+        g.rows.map((r) => r.id).sort(),
+      ])
     ).toEqual([["usedBy", ["a1", "p1", "p2"]]]);
   });
 
@@ -191,7 +229,9 @@ describe("what the map links to nothing", () => {
     expect(dataUnmapped(DATA)).toEqual([
       { key: "kinds-unlinked", count: 1, page: "kinds" },
     ]);
-    expect(dataUnmapped({ ...DATA, kinds: DATA.kinds.slice(0, 3) })).toEqual([]);
+    expect(dataUnmapped({ ...DATA, kinds: DATA.kinds.slice(0, 3) })).toEqual(
+      []
+    );
   });
 
   it("engine: per type, only the types with some", () => {
@@ -216,10 +256,12 @@ describe("what the map links to nothing", () => {
       mode: "rest",
       unmapped: { state: "absent" },
     });
-    expect(rest(ready({ section: "engine" as const, answer: ENGINE }))).toEqual({
-      mode: "rest",
-      unmapped: { state: "ready", rows: engineUnmapped(ENGINE) },
-    });
+    expect(rest(ready({ section: "engine" as const, answer: ENGINE }))).toEqual(
+      {
+        mode: "rest",
+        unmapped: { state: "ready", rows: engineUnmapped(ENGINE) },
+      }
+    );
   });
 
   it("claims nothing is linked to nothing from a cut answer", () => {
@@ -298,8 +340,14 @@ describe("the panel at rest", () => {
 
 describe("the map's answer, as the panel reads it", () => {
   it("takes only its own op's shape; anything else is a failure, not an empty map", () => {
-    expect(mapAnswerOf("data", DATA)).toEqual({ section: "data", answer: DATA });
-    expect(mapAnswerOf("engine", ENGINE)).toEqual({ section: "engine", answer: ENGINE });
+    expect(mapAnswerOf("data", DATA)).toEqual({
+      section: "data",
+      answer: DATA,
+    });
+    expect(mapAnswerOf("engine", ENGINE)).toEqual({
+      section: "engine",
+      answer: ENGINE,
+    });
     expect(mapAnswerOf("data", ENGINE)).toBeNull();
     expect(mapAnswerOf("engine", DATA)).toBeNull();
     expect(mapAnswerOf("data", null)).toBeNull();
@@ -316,22 +364,29 @@ describe("an engine part's own page", () => {
   it("a tool an automation calls by name opens the Tools list, never a page that cannot find it", () => {
     for (const subtype of ["capability", "skill", "tool"]) {
       expect(
-        enginePartHref(n({ id: `step:${subtype}:send-email`, subtype }), "admin")
+        enginePartHref(
+          n({ id: `step:${subtype}:send-email`, subtype }),
+          "admin"
+        )
       ).toBe("/tools");
     }
   });
 
   it("a granted capability or tool opens its object page; automations and processes their console page", () => {
-    expect(enginePartHref(n({ id: "c-1", subtype: "capability" }), "admin")).toBe(
-      "/open/capability/c-1"
-    );
+    expect(
+      enginePartHref(n({ id: "c-1", subtype: "capability" }), "admin")
+    ).toBe("/open/capability/c-1");
     expect(enginePartHref(n({ id: "t-1", subtype: "mcp" }), "admin")).toBe(
       "/open/tool/t-1"
     );
-    expect(enginePartHref(node("a1", "automation"), "admin")).toBe("/automations/a1");
+    expect(enginePartHref(node("a1", "automation"), "admin")).toBe(
+      "/automations/a1"
+    );
     expect(enginePartHref(node("a1", "automation"), "member")).toBe(
       "/open/automation/a1"
     );
-    expect(enginePartHref(node("p1", "playbook"), "admin")).toBe("/processes/p1");
+    expect(enginePartHref(node("p1", "playbook"), "admin")).toBe(
+      "/processes/p1"
+    );
   });
 });
