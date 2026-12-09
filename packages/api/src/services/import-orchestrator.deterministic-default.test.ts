@@ -154,3 +154,25 @@ describe("import reads nothing with a model unless asked", () => {
     expect(h.tablePlan).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the default import keeps same-title files apart", () => {
+  it("two README.md in two folders are two notes, both bodies kept", async () => {
+    // Rule 4 of import-identities, reached through the real analyze path
+    // (ProposedItem.sourceRef → sourceByRef): before it, the second README
+    // was folded into the first by name and its body was lost.
+    const out = await orchestrator().analyze({
+      source: "obsidian",
+      items: [
+        { path: "Alpha/README.md", content: "Alpha body" },
+        { path: "Beta/README.md", content: "Beta body" },
+      ],
+      previewOnly: true,
+    });
+    const readmes = out.operations.filter(
+      (op) => op.op === "create_entity" && op.title === "README"
+    ) as Array<{ properties?: Record<string, unknown>; content?: string }>;
+    expect(
+      readmes.map((op) => op.properties?.content ?? op.content).sort()
+    ).toEqual(["Alpha body", "Beta body"]);
+  });
+});

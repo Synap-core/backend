@@ -650,6 +650,11 @@ export class ImportOrchestrator {
       // the whole approval at the weak same-name gate.
       const identityPlan = planImportIdentities({
         operations: composite.operations as CompositeProposalOperation[],
+        // Each row's source file: two same-name rows from different files
+        // are two things, never folded by name (rule 4).
+        sourceByRef: new Map(
+          proposal.items.map((it) => [it.tempId, it.sourceRef])
+        ),
         ...(await lookupImportIdentityCandidates(
           this.ctx,
           composite.operations as CompositeProposalOperation[]

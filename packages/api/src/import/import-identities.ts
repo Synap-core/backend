@@ -24,8 +24,12 @@
  *   3. else every candidate holds a DIFFERENT value of a type the row carries →
  *      a distinct subject: CREATE it, with the create door's one bypass of the
  *      weak same-name gate, the `separate` identity resolution. A row with no
- *      strong signal never reaches 3 (rule 2 always matches it), so the weak
- *      guard is never bypassed for a name alone.
+ *      strong signal reaches 3 only through rule 4.
+ *   4. an earlier row of this import that came from a DIFFERENT source file
+ *      is never a name match (rule 2): two `README.md` notes in two folders
+ *      are two notes, and folding the second dropped its body (the fold keeps
+ *      the first row's `content`). A strong-signal match (rule 1) still folds.
+ *      Pod candidates are unchanged: a pod entity has no source file here.
  * A pod link also fills what the row knows and the existing entity lacks (an
  * empty property only — never overwrites) through a visible `update_entity` op.
  *
@@ -85,7 +89,7 @@ export function identitySignalsOf(
   return out;
 }
 
-type Verdict = "same" | "conflict" | "compatible";
+type Verdict = "same" | "conflict" | "compatible" | "other_source";
 
 function compare(
   row: Map<string, string>,
@@ -125,6 +129,12 @@ export function planImportIdentities(args: {
   podCandidates: ReadonlyMap<string, PodIdentityCandidate[]>;
   /** op ref → pod entity the strong-signal index already holds for the row. */
   signalHits: ReadonlyMap<string, PodIdentityCandidate>;
+  /**
+   * op ref → the source the row came from (`ProposedItem.sourceRef`: its
+   * folder path and file name). Two rows with different sources never fold by
+   * name (rule 4). Absent: every row is treated as the same source, as before.
+   */
+  sourceByRef?: ReadonlyMap<string, string>;
 }): ImportIdentityPlan {
   const operations: Array<CompositeProposalOperation | null> = [
     ...args.operations,
@@ -142,7 +152,11 @@ export function planImportIdentities(args: {
   /** What a later row of the same kind and name can match. */
   type Earlier =
     | { pod: PodIdentityCandidate; signals: Map<string, string> }
-    | { rowIndex: number; signals: Map<string, string> };
+    | {
+        rowIndex: number;
+        signals: Map<string, string>;
+        source: string | undefined;
+      };
   const earlier = new Map<string, Earlier[]>();
   const remember = (k: string, e: Earlier) => {
     const list = earlier.get(k) ?? [];
@@ -155,6 +169,7 @@ export function planImportIdentities(args: {
     const k = key(op.profileSlug, op.title);
     if (op.existingEntityId) return;
     const signals = identitySignalsOf(op.properties, op.profileSlug);
+    const source = args.sourceByRef?.get(op.ref);
     const decision: ImportIdentityDecision = { ref: op.ref, title: op.title };
     const record = (matchedBy: "signal" | "name", target: string) => {
       decision.target = target;
@@ -180,7 +195,7 @@ export function planImportIdentities(args: {
           patch: { properties: patch },
         });
       }
-      remember(k, { pod, signals });
+      remember(k, { pod, signals, source });
     };
     // An earlier row of this import: fold this row into it (one subject).
     const foldInto = (rowIndex: number, matchedBy: "signal" | "name") => {
@@ -207,7 +222,22 @@ export function planImportIdentities(args: {
         signals: identitySignalsOf(pod.properties, pod.type),
       })),
       ...(earlier.get(k) ?? []),
-    ].map((e) => ({ e, verdict: compare(signals, e.signals) }));
+    ].map((e) => {
+      const verdict = compare(signals, e.signals);
+      // Rule 4: a row from another source file is not a name match.
+      const otherSource =
+        "rowIndex" in e &&
+        source !== undefined &&
+        e.source !== undefined &&
+        e.source !== source;
+      return {
+        e,
+        verdict:
+          otherSource && verdict === "compatible"
+            ? ("other_source" as const)
+            : verdict,
+      };
+    });
 
     const pick =
       candidates.find((c) => c.verdict === "same") ??
@@ -222,13 +252,19 @@ export function planImportIdentities(args: {
       // Every same-name candidate holds a different value of a strong signal
       // this row carries: a distinct subject (rule 3).
       decision.separate = true;
-      decision.reason = `same name as ${candidates.length} other with a different ${[
-        ...signals.keys(),
-      ].join(" / ")}`;
+      const fromOtherFiles = candidates.filter(
+        (c) => c.verdict === "other_source"
+      ).length;
+      decision.reason =
+        fromOtherFiles > 0 && signals.size === 0
+          ? `same name as ${candidates.length} other from a different file`
+          : `same name as ${candidates.length} other with a different ${[
+              ...signals.keys(),
+            ].join(" / ")}`;
       plan.identityResolutionByRef[op.ref] = { verb: "separate" };
       plan.separate.push(decision);
     }
-    remember(k, { rowIndex: index, signals });
+    remember(k, { rowIndex: index, signals, source });
   });
 
   // A folded row's relations land on the row it was folded into.

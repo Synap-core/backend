@@ -129,4 +129,84 @@ describe("planImportIdentities", () => {
       plan.operations.filter((o) => o.op === "create_entity")
     ).toHaveLength(1);
   });
+
+  it("two same-title notes from different files stay two notes, both bodies kept", () => {
+    // Two `README.md` in two folders of one vault: no strong signal, so the
+    // name alone folded the second into the first and its body was lost.
+    const note = (
+      ref: string,
+      folder: string,
+      content: string
+    ): CompositeProposalOperation => ({
+      op: "create_entity",
+      profileSlug: "note",
+      ref,
+      title: "README",
+      properties: { folder, content },
+    });
+    const plan = planImportIdentities({
+      operations: [
+        note("t1", "alpha", "Alpha body"),
+        note("t2", "beta", "Beta body"),
+      ],
+      podCandidates: new Map(),
+      signalHits: new Map(),
+      sourceByRef: new Map([
+        ["t1", "alpha/README"],
+        ["t2", "beta/README"],
+      ]),
+    });
+    const creates = plan.operations.filter(
+      (o) => o.op === "create_entity"
+    ) as Array<Extract<CompositeProposalOperation, { op: "create_entity" }>>;
+    expect(creates.map((o) => o.properties?.content)).toEqual([
+      "Alpha body",
+      "Beta body",
+    ]);
+    expect(plan.matchedByName).toEqual([]);
+    // The second passes the create door's weak same-name gate at approval.
+    expect(plan.identityResolutionByRef).toEqual({ t2: { verb: "separate" } });
+    expect(plan.separate[0]!.reason).toBe(
+      "same name as 1 other from a different file"
+    );
+  });
+
+  it("same-name rows from different files with the same strong signal still fold", () => {
+    const plan = planImportIdentities({
+      operations: [
+        person("t1", "Hal Same", { linkedinUrl: li("hal") }),
+        person("t2", "Hal Same", { linkedinUrl: li("hal"), role: "CEO" }),
+      ],
+      podCandidates: new Map(),
+      signalHits: new Map(),
+      sourceByRef: new Map([
+        ["t1", "people/Hal Same"],
+        ["t2", "clients/Hal Same"],
+      ]),
+    });
+    expect(
+      plan.operations.filter((o) => o.op === "create_entity")
+    ).toHaveLength(1);
+    expect(plan.linkedBySignal.map((d) => d.ref)).toEqual(["t2"]);
+    expect(plan.identityResolutionByRef).toEqual({});
+  });
+
+  it("same-name rows from the SAME source (a CSV's rows) still fold by name", () => {
+    const plan = planImportIdentities({
+      operations: [
+        person("t1", "Ivo Same", { role: "x" }),
+        person("t2", "Ivo Same", { phoneNote: "y" }),
+      ],
+      podCandidates: new Map(),
+      signalHits: new Map(),
+      sourceByRef: new Map([
+        ["t1", "Ivo Same"],
+        ["t2", "Ivo Same"],
+      ]),
+    });
+    expect(
+      plan.operations.filter((o) => o.op === "create_entity")
+    ).toHaveLength(1);
+    expect(plan.matchedByName.map((d) => d.ref)).toEqual(["t2"]);
+  });
 });
