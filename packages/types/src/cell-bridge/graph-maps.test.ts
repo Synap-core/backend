@@ -23,6 +23,7 @@ import {
   ENGINE_MAP_MAX_PER_TYPE,
   MAP_HOST_SELECTS,
   dataKindsAnswer,
+  dataKindsDrawn,
   dataMapAnswer,
   ENGINE_MAP_PERSON_EVENT,
   engineMapAnswer,
@@ -817,6 +818,76 @@ describe("engineMapWhenWords", () => {
         kind
       ).name
     ).toBe("Création : Pensée");
+  });
+});
+
+/**
+ * The data map's choice at rest, shared by the frame and pod admin's panel
+ * (contract 21). Rows rule out "a kind linked only to a kind left out is
+ * drawn alone" and "a cut answer claims a kind links to nothing".
+ */
+describe("dataKindsDrawn", () => {
+  const answer = {
+    kinds: [
+      { kind: "knowledge", count: 4100 },
+      { kind: "findings", count: 2400 },
+      { kind: "people", count: 2000 },
+      { kind: "tasks", count: 500 },
+      { kind: "files", count: 900 },
+      { kind: "empty", count: 0 },
+    ],
+    links: [
+      {
+        id: "1",
+        source: "knowledge",
+        target: "findings",
+        relation: "r",
+        via: "relation" as const,
+        count: 9,
+      },
+      {
+        id: "2",
+        source: "findings",
+        target: "knowledge",
+        relation: "s",
+        via: "relation" as const,
+        count: 3,
+      },
+      {
+        id: "3",
+        source: "people",
+        target: "tasks",
+        relation: "r",
+        via: "relation" as const,
+        count: 2,
+      },
+      {
+        id: "4",
+        source: "files",
+        target: "files",
+        relation: "self",
+        via: "relation" as const,
+        count: 2,
+      },
+    ],
+    total: 9900,
+    cut: false,
+  };
+  it("draws the biggest linked kinds, counts the linked rest and the unlinked", () => {
+    expect(dataKindsDrawn(answer)).toEqual({
+      drawn: ["knowledge", "findings", "people", "tasks"],
+      notDrawn: [],
+      unlinked: ["files"],
+    });
+    // Capped at 3: tasks is left out, so people (linked only to tasks) is pruned too.
+    expect(dataKindsDrawn(answer, 3)).toEqual({
+      drawn: ["knowledge", "findings"],
+      notDrawn: ["people", "tasks"],
+      unlinked: ["files"],
+    });
+  });
+  it("claims no unlinked kind from a cut answer", () => {
+    expect(dataKindsDrawn({ ...answer, cut: true }).unlinked).toEqual([]);
   });
 });
 

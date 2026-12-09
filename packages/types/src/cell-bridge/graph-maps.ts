@@ -1168,6 +1168,71 @@ export function dataKindsAnswer(answer: unknown): DataKindsAnswer {
   };
 }
 
+// ── What the data map draws at rest (frame contract 21) ────────────────────
+
+/** The most kinds the data map draws at rest; the rest are "linked, not drawn". */
+export const DATA_KINDS_AT_REST = 40;
+
+/**
+ * Which kinds the data map draws at rest, the SAME choice in the map's frame
+ * and in pod admin's panel (decision 5e8b28d8: the panel counts "Linked, not
+ * drawn" and "Linked to nothing" once, the frame draws the rest): the kinds
+ * holding things that link to another kind, most things first, at most
+ * `cap`, then pruned until every kind drawn links to another drawn one.
+ * `notDrawn`: linked kinds left out; `unlinked`: kinds whose things link to
+ * no other kind. A cut answer cannot say a kind links to nothing: `unlinked`
+ * is empty then.
+ */
+export function dataKindsDrawn(
+  answer: DataKindsAnswer,
+  cap: number = DATA_KINDS_AT_REST
+): { drawn: string[]; notDrawn: string[]; unlinked: string[] } {
+  const counts = new Map<string, number>();
+  for (const k of answer.kinds)
+    if (k.count > 0 && !counts.has(k.kind)) counts.set(k.kind, k.count);
+  const pairs = new Set<string>();
+  const edges: Array<{ source: string; target: string }> = [];
+  for (const l of answer.links) {
+    if (l.source === l.target) continue;
+    if (!counts.has(l.source) || !counts.has(l.target)) continue;
+    const key =
+      l.source < l.target
+        ? `${l.source}|${l.target}`
+        : `${l.target}|${l.source}`;
+    if (pairs.has(key)) continue;
+    pairs.add(key);
+    edges.push({ source: l.source, target: l.target });
+  }
+  const degree = new Map<string, number>();
+  for (const e of edges) {
+    degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
+    degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
+  }
+  const ranked = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([kind]) => kind);
+  const linked = ranked.filter((k) => (degree.get(k) ?? 0) > 0);
+  let drawn = linked.slice(0, Math.max(0, cap));
+  for (;;) {
+    const ids = new Set(drawn);
+    const touched = new Set<string>();
+    for (const e of edges)
+      if (ids.has(e.source) && ids.has(e.target)) {
+        touched.add(e.source);
+        touched.add(e.target);
+      }
+    const kept = drawn.filter((k) => touched.has(k));
+    if (kept.length === drawn.length) break;
+    drawn = kept;
+  }
+  const kept = new Set(drawn);
+  return {
+    drawn,
+    notDrawn: linked.filter((k) => !kept.has(k)),
+    unlinked: answer.cut ? [] : ranked.filter((k) => !degree.get(k)),
+  };
+}
+
 // ── The selected node of a map (frame → host) ──────────────────────────────
 
 /**

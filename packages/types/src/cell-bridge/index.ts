@@ -165,6 +165,7 @@ export {
   type CellBridgeDeclaredWrites,
 } from "./declared-reads.js";
 export {
+  DATA_KINDS_AT_REST,
   DATA_KINDS_MAX_KINDS,
   DATA_KINDS_MAX_LINKS,
   DATA_MAP_MAX_NODES,
@@ -183,6 +184,7 @@ export {
   MAP_SELECTION_META_KEY,
   MAP_SELECTION_TYPES,
   dataKindsAnswer,
+  dataKindsDrawn,
   dataMapAnswer,
   engineMapAnswer,
   engineMapEventId,
