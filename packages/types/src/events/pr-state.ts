@@ -136,7 +136,8 @@ export interface DevLoopEventRowLike {
   data: unknown;
 }
 
-const PR_EVENT_STATE: Readonly<Record<string, PullRequestState>> = {
+/** The state each PR event records (the fold's reading of a row's type). */
+export const PR_EVENT_STATE: Readonly<Record<string, PullRequestState>> = {
   [DEV_LOOP_EVENT_TYPES.prOpened]: "open",
   [DEV_LOOP_EVENT_TYPES.prMerged]: "merged",
   [DEV_LOOP_EVENT_TYPES.prClosed]: "closed",

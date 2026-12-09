@@ -46,7 +46,11 @@ import {
   samePullRequest,
 } from "./dev-loop.js";
 import { record } from "./fact-record.js";
-import { foldPullRequestState, type DevLoopEventRowLike } from "./pr-state.js";
+import {
+  PR_EVENT_STATE,
+  foldPullRequestState,
+  type DevLoopEventRowLike,
+} from "./pr-state.js";
 
 /**
  * The hold ref (`until.moves`, in its stored spelling) a just-recorded fact may
@@ -137,7 +141,7 @@ export type HoldDevSettled = (
 ) & { eventId?: string };
 
 /** The `eventId` a settled fact carries: its row's id, when the row has one. */
-function factOf(row: DevLoopEventRowLike | null | undefined): {
+function factOf(row: { id?: string } | null | undefined): {
   eventId?: string;
 } {
   return typeof row?.id === "string" && row.id.length > 0
@@ -200,32 +204,6 @@ function checksRun(
     run: runOf(run.data, checks.success ? (checks.data.failing ?? []) : []),
     fact: factOf(run.row),
   };
-}
-
-/**
- * The fact that recorded a PR's end (`merged` or `closed`, as the fold read
- * it): the newest such event about the PR, for its row id.
- */
-function prEndRow(
-  ref: { repo: string; number: number },
-  state: "merged" | "closed",
-  rows: readonly DevLoopEventRowLike[]
-): DevLoopEventRowLike | null {
-  const type =
-    state === "merged"
-      ? DEV_LOOP_EVENT_TYPES.prMerged
-      : DEV_LOOP_EVENT_TYPES.prClosed;
-  return (
-    newest(
-      rows,
-      (row, data) =>
-        row.type === type &&
-        typeof data.repo === "string" &&
-        typeof data.number === "number" &&
-        samePullRequest(ref, { repo: data.repo, number: data.number }),
-      (row) => new Date(row.timestamp).getTime()
-    )?.row ?? null
-  );
 }
 
 /**
@@ -303,12 +281,25 @@ export function holdSettled(
           : null;
       }
       const facts = foldPullRequestState(ref, rows);
+      // The fact that recorded the end the fold read: the newest event about
+      // this PR whose type means that state, for its row id.
+      const about = { repo: ref.repo.toLowerCase(), number: ref.number };
+      const endOf = (state: "merged" | "closed") =>
+        newest(
+          rows,
+          (row, data) =>
+            PR_EVENT_STATE[row.type] === state &&
+            data.number === about.number &&
+            typeof data.repo === "string" &&
+            data.repo.toLowerCase() === about.repo,
+          (row) => new Date(row.timestamp).getTime()
+        )?.row;
       if (until.to === "settles") {
         // The PR's end comes first: a red recorded before it merged or
         // closed is no longer what the waiter must act on.
         const end = facts?.state;
         if (end === "merged" || end === "closed") {
-          return { by: end, ...factOf(prEndRow(ref, end, rows)) };
+          return { by: end, ...factOf(endOf(end)) };
         }
         const checks = checksRun(ref, sinceMs, rows);
         return checks?.verdict === "red"
@@ -325,7 +316,7 @@ export function holdSettled(
       if (facts.state !== want) return null;
       if (want === "merged" && facts.intoDefault === false) return null;
       const by = want === "closed" ? "closed" : "merged";
-      return { by, ...factOf(prEndRow(ref, by, rows)) };
+      return { by, ...factOf(endOf(by)) };
     }
     case "main": {
       const repo = ref.repo.toLowerCase();
