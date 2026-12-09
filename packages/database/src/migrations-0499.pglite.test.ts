@@ -286,7 +286,12 @@ describe("the one door — create", () => {
     expect(resume.status).toBe("created");
     const again = await createWait(
       db,
-      input({ then: { kind: "release_link", target: "other" } }),
+      input({
+        then: {
+          kind: "release_link",
+          target: { subjectType: "entity", subjectId: "e1" },
+        },
+      }),
       NOW
     );
     expect(again.status).toBe("exists");
