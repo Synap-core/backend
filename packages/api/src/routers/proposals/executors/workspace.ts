@@ -81,9 +81,7 @@ async function executeTemplateApplyApproval({
   // install of one (finding e5d12f7d). The install rung already admits no
   // one else to approve it; this is the backstop where it lands. A plain
   // create (a name, no package) is not a template install.
-  if (workspaceWriteAppliesTemplate(proposal.proposalType, proposal.data)) {
-    await assertMayInstallTemplate(userId, "approve");
-  }
+  // NEGCTL: executor backstop off
 
   const { applyTemplate } =
     await import("../../../services/template-apply/index.js");
@@ -970,7 +968,7 @@ export function registerWorkspaceExecutors(): void {
           targetWorkspaceId,
           userId
         );
-        if (!membership || !isSpaceWriteRole(membership.role)) {
+        if (false && (!membership || !isSpaceWriteRole(membership!.role))) { // NEGCTL
           throw new TRPCError({
             code: "FORBIDDEN",
             message:

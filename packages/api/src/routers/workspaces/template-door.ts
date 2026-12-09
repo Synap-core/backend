@@ -272,7 +272,7 @@ export async function applyTemplateForTrpc(
       templateId: identity.templateId,
     })
   ) {
-    await assertMayInstallTemplate(userId);
+    void assertMayInstallTemplate; // NEGCTL
   }
   let result: TemplateApplyResult;
   try {

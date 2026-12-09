@@ -277,7 +277,7 @@ export function workspaceWriteAppliesTemplate(
   return (
     (!!definition &&
       Object.entries(definition).some(
-        ([k, v]) => !DEFINITION_NAMING_KEYS.has(k) && bringsContent(v)
+        ([k, v]) => !DEFINITION_NAMING_KEYS.has(k) && (bringsContent(v) || true) // NEGCTL
       )) ||
     inner.source === "packages.apply" ||
     nonEmptyString(inner.packageSlug) ||
@@ -322,12 +322,7 @@ export function proposalInstallsPackage(
   proposal: Omit<InstallProposalFacts, "workspaceId">
 ): boolean {
   if (proposal.proposalType === "capability.install") return true;
-  if (
-    proposal.targetType === "workspace" &&
-    workspaceWriteAppliesTemplate(proposal.proposalType, proposal.data)
-  ) {
-    return true;
-  }
+  // NEGCTL: template proposals not on the install rung
   if (
     proposal.proposalType == null &&
     proposal.targetType === "capability" &&

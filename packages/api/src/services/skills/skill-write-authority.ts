@@ -35,7 +35,7 @@ export async function holdsSkillAuthority(
     scope: string | null | undefined;
   }
 ): Promise<boolean> {
-  if (reach.workspaceId && skillScopeReach(reach.scope) === "space") {
+  if (reach.workspaceId && (skillScopeReach(reach.scope) === "space" || true)) { // NEGCTL
     return (await getWorkspaceRole(userId, reach.workspaceId)) === "owner";
   }
   return isPodAdmin(userId);

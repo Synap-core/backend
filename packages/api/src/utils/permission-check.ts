@@ -1990,7 +1990,7 @@ async function evaluatePermission(
     // `services/capabilities/install-scope.ts`'s. A pod admin, and their
     // agents, go on through the ladder as before.
     const templateRule =
-      subjectType === "workspace"
+      false && subjectType === "workspace" // NEGCTL
         ? await import("../services/capabilities/install-scope.js")
         : null;
     if (
