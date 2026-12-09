@@ -364,9 +364,9 @@ describe("the start-up pass", () => {
       tried: "updates",
       wake: "updates",
     });
-    expect(
-      await listPackageUpdateReceipts({ slug: "claude-code" })
-    ).toEqual([]);
+    expect(await listPackageUpdateReceipts({ slug: "claude-code" })).toEqual(
+      []
+    );
   });
 
   it("a catalog wake change alone: nothing applied, no version stamped, still listed", async () => {
@@ -834,7 +834,9 @@ describe("the served tried: the catalog's word holds only for the catalog's wake
     expect(
       await updateAgentTemplate(person(), {
         id: HERMES_ID,
-        fields: { wake: { ...WAKE_HERMES, args: ["chat", "-q", "{prompt}", "-v"] } },
+        fields: {
+          wake: { ...WAKE_HERMES, args: ["chat", "-q", "{prompt}", "-v"] },
+        },
       })
     ).toEqual({ status: "updated" });
     expect((await row(HERMES_ID)).tried).toBe(true);
