@@ -107,13 +107,14 @@ const PROBE_TIMEOUT_MS = 20_000;
 const PROVIDER = "fal.ai";
 
 /** A failure a later run can change: never marked, retried next run. */
-const PASSING_FAILURES: ReadonlySet<MediaIntakeFailure> = new Set<MediaIntakeFailure>([
-  ...RETRIED_FETCH_FAILURES,
-  "rate_limited",
-  "store_failed",
-  "store_unavailable",
-  "no_workspace",
-]);
+const PASSING_FAILURES: ReadonlySet<MediaIntakeFailure> =
+  new Set<MediaIntakeFailure>([
+    ...RETRIED_FETCH_FAILURES,
+    "rate_limited",
+    "store_failed",
+    "store_unavailable",
+    "no_workspace",
+  ]);
 
 /** `systemData.falMediaBackfill` as stored. Never a URL. */
 export interface FalBookmarkMark {
@@ -301,11 +302,7 @@ export async function backfillFalBookmarkMedia(
       })
       .from(entities)
       .where(
-        and(
-          inSpace,
-          UNMARKED,
-          ...(cursor ? [gt(entities.id, cursor)] : [])
-        )
+        and(inSpace, UNMARKED, ...(cursor ? [gt(entities.id, cursor)] : []))
       )
       .orderBy(asc(entities.id))
       .limit(want);

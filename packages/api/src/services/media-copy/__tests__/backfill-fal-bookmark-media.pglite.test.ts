@@ -560,10 +560,7 @@ describe("backfillFalBookmarkMedia — apply", () => {
     const report = await run({ apply: true });
     expect(ids(report, "held")).toEqual([a]);
     expect(ids(report, "expired")).toEqual([b]);
-    const marks = [
-      (await row(a)).system_data,
-      (await row(b)).system_data,
-    ];
+    const marks = [(await row(a)).system_data, (await row(b)).system_data];
     const fileProps = (
       await q<{ p: unknown }>(
         `select properties as p from entities where type = 'file'`
