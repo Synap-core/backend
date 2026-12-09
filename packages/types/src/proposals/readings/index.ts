@@ -55,6 +55,7 @@ export {
   type SessionName,
   type SessionNames,
   type SessionOutputRow,
+  type SessionRosterChange,
   type SessionUpdateView,
 } from "./session-update.js";
 export { dutyRequestView, type DutyRequestView } from "./duty.js";

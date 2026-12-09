@@ -146,9 +146,6 @@
       "packages/database/src/utils/listable-entity.ts": {
         "count": 2
       },
-      "packages/database/src/utils/session-started-by.ts": {
-        "count": 1
-      },
       "packages/jobs/src/workers/automation-run-reaper.ts": {
         "count": 1,
         "reason": "the backend#1341 shape on automation_runs: review"
@@ -233,9 +230,6 @@
         "count": 1
       },
       "packages/api/src/services/playbooks/generate-examples.ts": {
-        "count": 1
-      },
-      "packages/api/src/services/pod-hygiene/cleanup-pack.ts": {
         "count": 1
       },
       "packages/api/src/services/pod-hygiene/retire-profile.ts": {

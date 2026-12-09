@@ -10056,6 +10056,12 @@ export type ToolVerbCatalogEntry = {
 	/** read = pull · write/action = push. */
 	kind: "action" | "read" | "write";
 	label: string;
+	/**
+	 * The ways to connect of this tool that may serve this verb, by key
+	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+	 * the dispatcher's pick; the verb's governance does not change with it.
+	 */
+	methods?: string[];
 };
 declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	columns: {
@@ -18568,6 +18574,12 @@ export interface ToolVerb {
 	 * is a later row). It is `string`, never a closed union, for that reason.
 	 */
 	intent?: string;
+	/**
+	 * The ways to connect of this tool that may serve this verb, by key
+	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+	 * the dispatcher's pick; the verb's governance does not change with it.
+	 */
+	methods?: string[];
 }
 /** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */
 export interface CredentialRequirement {
@@ -28653,6 +28665,14 @@ export interface ArchivedAutomationRef {
 	id: string;
 	name: string;
 }
+/** A template's suggested Home, as the picker can draw it. */
+export type DeclaredHome = {
+	kind: "view";
+	viewId: string;
+} | {
+	cellKey: string;
+	kind: "cell";
+} | null;
 export interface AdminSpaceLinkedProject {
 	id: string;
 	name: string;
@@ -32651,6 +32671,9 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
+declare const PILLARS_UNAVAILABLE: {
+	readonly status: "unavailable";
+};
 export interface AdminProjectRef {
 	id: string;
 	name: string;
@@ -32677,6 +32700,13 @@ export interface AdminProjectCard {
 	goalCount: number;
 	/** Spaces this project uses, oldest link first. */
 	usedWorkspaces: AdminProjectRef[];
+	/**
+	 * Where the project stands across its pillars (the spaces in
+	 * `usedWorkspaces`): the worst pillar, and how many are moving. The same
+	 * rule as `projects.get`'s `rootHealth`, over the spaces and goals this
+	 * list shows. `{ status: "unavailable" }` = the goals were not read.
+	 */
+	rootHealth: ProjectRootHealth | typeof PILLARS_UNAVAILABLE;
 }
 /** One thing the project's work produced. */
 export interface ProjectOutputItem {
@@ -68986,6 +69016,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		adminList: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				hideEmptyAutoBoards?: boolean | undefined;
 				layouts?: {
 					render: unknown;
 					type: string;
@@ -70255,6 +70286,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				archivedAt: Date | null;
 				createdAt: Date;
+				declaredHome: DeclaredHome;
 				description: string | null;
 				domain: string | null;
 				id: string;

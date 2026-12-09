@@ -298,6 +298,8 @@ const BY_PROPOSAL_TYPE: Readonly<Record<string, ReviewPackage>> = {
   "dev.plan_approval": "questions",
   "playbook.stage_gate": "questions",
   assign_agent: "hand-offs",
+  // Its other half: who works the session, an agent taken off it.
+  remove_agent: "hand-offs",
   "import.graph": "knowledge",
   "capture.graph": "knowledge",
   "vault.request": "access",

@@ -225,8 +225,9 @@ import {
 } from "../../../services/focus-sessions/start-orchestrator.js";
 import {
   gateAgentHandOff,
-  gateAgentRemoval,
   handedOffAgentIds,
+  removeSessionAgent,
+  sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "../utils.js";
@@ -665,8 +666,8 @@ const UpdateBodySchema = z.object({
   addAgentId: z.string().min(1).optional(),
   // Take ONE agent off the roster, through the ONE detach door
   // (`detachSessionAgent`), never the wholesale `agentIds`. A person, and an
-  // agent removing ITSELF, apply at once; an agent removing ANOTHER agent is
-  // governed like a hand-off (`gateAgentRemoval`).
+  // agent removing ITSELF, apply at once; an agent removing ANOTHER agent
+  // asks its own door (`focus_session/remove_agent`, `gateAgentRemoval`).
   removeAgentId: z.string().min(1).optional(),
   // What the session must yield: UPSERTED by key onto the stored lists,
   // then written through `expectedOutputs` / `criteria` below (one merge).
@@ -2721,6 +2722,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A held (proposed) agent is dropped from this patch — approval attaches
       // it; when nothing else was asked for, the proposal IS the answer.
       const handOffs: AgentHandOffDecision[] = [];
+      if (!agentUserId && patch.addAgentId !== undefined) {
+        // A PERSON's own add: no governance, but THE route's refusal for the
+        // session (`sessionHandOffRefusal`, the MCP and tRPC doors' rule).
+        const refused = await sessionHandOffRefusal({
+          ownerId: userId,
+          sessionId: id,
+          agentId: patch.addAgentId.trim(),
+        });
+        if (refused) return c.json({ error: refused.line }, 400);
+      }
       if (agentUserId) {
         const roster = Array.isArray(existing.agentIds)
           ? existing.agentIds
@@ -2785,36 +2796,22 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // decided and applied here as its own act (the MCP door's rule,
       // `updateFocusSession`): a person, or an agent removing ITSELF (a worker
       // refusing the session), at once; an agent removing ANOTHER agent asks
-      // the hand-off's governance. Nothing else asked ⇒ its outcome answers.
+      // its own door. Nothing else asked ⇒ its outcome answers.
       let removal: AgentHandOffDecision | undefined;
       if (patch.removeAgentId !== undefined) {
-        const removing = patch.removeAgentId.trim();
+        // The one removal path (`removeSessionAgent`), the MCP door's own.
+        const removed = await removeSessionAgent({
+          userId,
+          agentUserId,
+          session: existing,
+          agentId: patch.removeAgentId,
+          reasoning: patch.reasoning,
+        });
         delete patch.removeAgentId;
-        let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
-        if (agentUserId && removing !== agentUserId) {
-          removal = await gateAgentRemoval({
-            userId,
-            agentUserId,
-            workspaceId: existing.workspaceId,
-            sessionId: id,
-            goal: existing.goal,
-            title: existing.title,
-            agentId: removing,
-            reasoning: patch.reasoning,
-          });
-          if (removal.status === "denied") {
-            return c.json({ error: removal.reason }, 403);
-          }
-        }
-        if (!removal || removal.status === "granted") {
-          const { detachSessionAgent } =
-            await import("../../../services/focus-sessions/attach-session-agent.js");
-          const detached = await detachSessionAgent({
-            sessionId: id,
-            agentId: removing,
-            userId,
-          });
-          if (detached.status === "detached") roster = detached.agentIds;
+        removal = removed.removal;
+        const roster = removed.agentIds;
+        if (removal?.status === "denied") {
+          return c.json({ error: removal.reason }, 403);
         }
         if (!patchAsksForMore(patch, roster)) {
           if (removal?.status === "proposed") {

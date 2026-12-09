@@ -1,12 +1,16 @@
 /**
  * Hub `PATCH /focus-sessions/:id` `removeAgentId`: ONE agent off the roster,
- * through the ONE detach door (`detachSessionAgent`), never the wholesale
- * `agentIds` replace. An agent removing ITSELF (a worker refusing the
- * session) and a person apply at once and never reach the membrane; an agent
- * removing ANOTHER agent takes the hand-off's governance (`gateAgentRemoval`)
- * and, proposed, leaves the roster alone. The MCP door's half is pinned in
- * `agent-hand-off.pglite.test.ts` (real database); here the doors are
- * stubbed and observed, the route is real.
+ * through the ONE removal path the MCP door calls too (`removeSessionAgent`:
+ * a person and an agent removing ITSELF detach at once, an agent removing
+ * ANOTHER agent asks `focus_session/remove_agent`), never the wholesale
+ * `agentIds` replace, never the membrane. What that path decides is pinned in
+ * `agent-hand-off.pglite.test.ts` (real database); here it is stubbed and
+ * observed, the route is real: what it passes (the caller, the session, the
+ * reasoning) and how it answers each outcome.
+ *
+ * And a PERSON's `addAgentId` of an agent that does not take the session's
+ * work is refused in the hand-off's words (`sessionHandOffRefusal`, the
+ * route's refusal the person's tRPC door asks too), 400.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -22,14 +26,32 @@ const OTHER_AGENT = "44444444-4444-4444-8444-444444444444";
 const h = vi.hoisted(() => ({
   gated: [] as Array<Record<string, unknown>>,
   removals: [] as Array<Record<string, unknown>>,
-  detached: [] as Array<Record<string, unknown>>,
-  removal: (_p: Record<string, unknown>): Record<string, unknown> => ({
-    status: "proposed",
-    agentId: "44444444-4444-4444-8444-444444444444",
-    proposalId: "55555555-5555-4555-8555-555555555555",
-    proposalType: "assign_agent",
-    summary: "Take Worker off",
-  }),
+  removed: (p: {
+    agentUserId?: string | null;
+    agentId: string;
+  }): Record<string, unknown> =>
+    p.agentUserId && p.agentUserId !== p.agentId
+      ? {
+          removal: {
+            status: "proposed",
+            agentId: p.agentId,
+            proposalId: "55555555-5555-4555-8555-555555555555",
+            proposalType: "remove_agent",
+            summary: "Take Worker off",
+          },
+          agentIds: [
+            "33333333-3333-4333-8333-333333333333",
+            "44444444-4444-4444-8444-444444444444",
+          ],
+        }
+      : {
+          agentIds: [
+            "33333333-3333-4333-8333-333333333333",
+            "44444444-4444-4444-8444-444444444444",
+          ].filter((a) => a !== p.agentId),
+        },
+  misfit: null as string | null,
+  fitAsked: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("../../../utils/permission-check.js", async (orig) => ({
@@ -41,25 +63,18 @@ vi.mock("../../../utils/permission-check.js", async (orig) => ({
 }));
 vi.mock("../../../services/focus-sessions/agent-hand-off.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  gateAgentRemoval: async (p: Record<string, unknown>) => {
-    h.removals.push(p);
-    return h.removal(p);
+  removeSessionAgent: async (p: {
+    agentUserId?: string | null;
+    agentId: string;
+  }) => {
+    h.removals.push(p as Record<string, unknown>);
+    return h.removed(p);
+  },
+  sessionHandOffRefusal: async (p: Record<string, unknown>) => {
+    h.fitAsked.push(p);
+    return h.misfit ? { reason: "wrong_work", line: h.misfit } : null;
   },
 }));
-vi.mock(
-  "../../../services/focus-sessions/attach-session-agent.js",
-  async (orig) => ({
-    ...(await orig<Record<string, unknown>>()),
-    detachSessionAgent: async (p: { agentId: string }) => {
-      h.detached.push(p);
-      return {
-        status: "detached",
-        agentIds: [AGENT_ID, OTHER_AGENT].filter((a) => a !== p.agentId),
-        removed: true,
-      };
-    },
-  })
-);
 
 const { registerFocusSessionsRoutes } = await import("./focus-sessions.js");
 
@@ -88,7 +103,8 @@ describe("Hub PATCH removeAgentId — one agent off the roster", () => {
   beforeEach(() => {
     h.gated = [];
     h.removals = [];
-    h.detached = [];
+    h.misfit = null;
+    h.fitAsked = [];
     findFirstSpy = vi
       .spyOn(db.query.focusSessions, "findFirst")
       .mockResolvedValue({
@@ -105,29 +121,36 @@ describe("Hub PATCH removeAgentId — one agent off the roster", () => {
   });
   afterEach(() => findFirstSpy.mockRestore());
 
-  it("an agent removing ITSELF is detached at once; no gate, no membrane", async () => {
+  it("an agent removing ITSELF: the one removal path, the roster it answers; no membrane", async () => {
     const res = await patch({ removeAgentId: AGENT_ID }, AGENT_ID);
     expect(res.status).toBe(200);
-    expect(h.detached).toEqual([
-      { sessionId: SESSION_ID, agentId: AGENT_ID, userId: USER_ID },
+    expect(h.removals).toEqual([
+      expect.objectContaining({
+        userId: USER_ID,
+        agentUserId: AGENT_ID,
+        agentId: AGENT_ID,
+        session: expect.objectContaining({ id: SESSION_ID }),
+      }),
     ]);
-    expect(h.removals).toHaveLength(0);
     expect(h.gated).toHaveLength(0);
     expect(((await res.json()) as { agentIds: string[] }).agentIds).toEqual([
       OTHER_AGENT,
     ]);
   });
 
-  it("an agent removing ANOTHER agent asks the hand-off's gate; proposed, nothing is detached", async () => {
-    const res = await patch({ removeAgentId: OTHER_AGENT }, AGENT_ID);
+  it("an agent removing ANOTHER agent: the same path, with the caller's reasoning; proposed is the answer", async () => {
+    const res = await patch(
+      { removeAgentId: OTHER_AGENT, reasoning: "It finished its part" },
+      AGENT_ID
+    );
     expect(h.removals).toEqual([
       expect.objectContaining({
         agentUserId: AGENT_ID,
-        sessionId: SESSION_ID,
         agentId: OTHER_AGENT,
+        reasoning: "It finished its part",
+        session: expect.objectContaining({ id: SESSION_ID }),
       }),
     ]);
-    expect(h.detached).toHaveLength(0);
     expect(h.gated).toHaveLength(0);
     expect(await res.json()).toMatchObject({
       status: "proposed",
@@ -135,12 +158,48 @@ describe("Hub PATCH removeAgentId — one agent off the roster", () => {
     });
   });
 
-  it("a PERSON removes directly, through the detach door", async () => {
+  it("a PERSON removes through the same path, as no agent", async () => {
     const res = await patch({ removeAgentId: OTHER_AGENT });
     expect(res.status).toBe(200);
-    expect(h.removals).toHaveLength(0);
-    expect(h.detached).toEqual([
-      { sessionId: SESSION_ID, agentId: OTHER_AGENT, userId: USER_ID },
+    expect(h.removals).toEqual([
+      expect.objectContaining({ userId: USER_ID, agentId: OTHER_AGENT }),
     ]);
+    expect(h.removals[0]!.agentUserId ?? null).toBeNull();
+  });
+});
+
+describe("Hub PATCH addAgentId — a PERSON's own add", () => {
+  let findFirstSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    h.gated = [];
+    h.misfit = null;
+    h.fitAsked = [];
+    findFirstSpy = vi
+      .spyOn(db.query.focusSessions, "findFirst")
+      .mockResolvedValue({
+        id: SESSION_ID,
+        userId: USER_ID,
+        workspaceId: null,
+        title: "Shell work",
+        goal: "Ship the work shell",
+        status: "active",
+        agentIds: [],
+        criteria: [],
+        expectedOutputs: [],
+      } as never);
+  });
+  afterEach(() => findFirstSpy.mockRestore());
+
+  it("an agent that does not take the session's work is refused in the hand-off's words, nothing written", async () => {
+    h.misfit =
+      "Folder agent does not take code work: it takes playbook runs over pod data only. Hand it to an agent that takes it (synap_list_agents).";
+    const res = await patch({ addAgentId: OTHER_AGENT });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: h.misfit });
+    expect(h.fitAsked).toEqual([
+      { ownerId: USER_ID, agentId: OTHER_AGENT, sessionId: SESSION_ID },
+    ]);
+    expect(h.gated).toHaveLength(0);
   });
 });

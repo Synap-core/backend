@@ -190,6 +190,14 @@ export function scopeHref(
   }
 }
 
+/**
+ * A project's goals as a map (`/projects/<id>/goals`, the work map): where
+ * the Goals heading of its sidebar leads. A space has no such page: null.
+ */
+export function scopeGoalsHref(scope: SpaceNavScope): string | null {
+  return scope.kind === "project" ? `/projects/${enc(scope.id)}/goals` : null;
+}
+
 /** Every row the nav draws. */
 export function navRows(nav: SpaceNav): SpaceNavRow[] {
   const rows: SpaceNavRow[] = [nav.home];

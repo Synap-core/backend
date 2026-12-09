@@ -25,7 +25,8 @@
  */
 
 import { trpc } from "../../../lib/trpc";
-import { useT } from "../../../lib/i18n/locale-provider";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
@@ -33,9 +34,13 @@ import { SurfacesSection } from "../../_lib/object/surfaces-section";
 import { SpaceMap } from "../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../_lib/space-map/copy";
 import type { SpaceMapLayer } from "../../_lib/space-map/layer";
-import { ScopeHome, type HomeScope } from "../../_lib/scope-home/scope-home";
+import {
+  ScopeHomeWithPicker,
+  type HomeScope,
+} from "../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../_lib/scope-home/copy";
 import { projectLandingTab } from "../../_lib/scope-home/model";
+import { WorkMap } from "../../_lib/work-map/work-map";
 import { labelForOpenType } from "../open-params";
 import { OpenLoading, OpenObject } from "../open-shell";
 
@@ -49,6 +54,7 @@ export function ProjectView({
 }) {
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
+  const locale = useConsoleLocale();
   const query = trpc.projects.get.useQuery(
     { id },
     { retry: false, staleTime: 30_000 }
@@ -107,7 +113,7 @@ export function ProjectView({
         {
           key: "home",
           label: th("home.tab"),
-          content: <ScopeHome scope={scope} canPickView={false} />,
+          content: <ScopeHomeWithPicker scope={scope} canPickView={false} />,
         },
         {
           key: "map",
@@ -119,6 +125,20 @@ export function ProjectView({
               name={project.name}
               layer={layer}
               door={appLink}
+            />
+          ),
+        },
+        {
+          // Its goals as a map (the work map): a goal card opens the goal.
+          key: "goals",
+          label: resolveObjectNounPlural("track", locale),
+          content: (
+            <WorkMap
+              scope={{
+                projectId: project.id,
+                workspaceId: project.workspaceId ?? null,
+                name: project.name,
+              }}
             />
           ),
         },

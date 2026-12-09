@@ -27,10 +27,10 @@ describe("the project page", () => {
   });
 
   it("opens on its Home with the project's map under it, focused by ?layer=", () => {
-    // The Home is mounted on the page's scope, with the picker as its door
-    // (an undrawable Home's "Choose another Home"; lane H3).
-    expect(page).toMatch(
-      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
+    // The Home is mounted on the page's scope, with its picker control
+    // (the invitation's and an undrawable Home's door; lane H3).
+    expect(page).toContain(
+      "<ScopeHome scope={homeScope} control={homeControl} />"
     );
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "project", id: project\.id \}\}/

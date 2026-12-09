@@ -2396,6 +2396,7 @@ async function runResolvedSkillInner(
         workspaceId: ctx.workspaceId ?? undefined,
         connectionSelector: ctx.connectionSelector ?? null,
         sessionId: ctx.sessionId ?? null,
+        verb: skill.name,
       }
     );
     // executeProviderVerb flattens a provider FAILURE back to its `{success:false,

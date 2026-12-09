@@ -144,6 +144,33 @@ const KEYED: Record<string, ProposalReadingRow> = {
       },
     },
   },
+  // The payloads `gateAgentHandOff` and `gateAgentRemoval` file.
+  "focus_session/assign_agent": {
+    targetType: "focus_session",
+    targetName: "Ship the readings",
+    proposalType: "assign_agent",
+    request: {
+      data: {
+        id: "00000000-0000-4000-8000-000000000001",
+        sessionName: "Ship the readings",
+        addAgentId: "00000000-0000-4000-8000-0000000000a1",
+        agentName: "Claude Code on devbox",
+      },
+    },
+  },
+  "focus_session/remove_agent": {
+    targetType: "focus_session",
+    targetName: "Ship the readings",
+    proposalType: "remove_agent",
+    request: {
+      data: {
+        id: "00000000-0000-4000-8000-000000000001",
+        sessionName: "Ship the readings",
+        removeAgentId: "00000000-0000-4000-8000-0000000000a1",
+        agentName: "Claude Code on devbox",
+      },
+    },
+  },
   "focus_session/dev.deploy_approval": {
     targetType: "focus_session",
     proposalType: "dev.deploy_approval",

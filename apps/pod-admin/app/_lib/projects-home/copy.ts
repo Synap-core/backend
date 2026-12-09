@@ -9,12 +9,14 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  description: "Open anything, and see what waits for you.",
-  "pill.placeholder": "Find anything",
-  "pill.label": "Find anything in your pod",
+  description:
+    "Open anything, start the next piece of work, and see what waits for you.",
+  "pill.placeholder": "Find anything, start work or keep a note",
+  "pill.label": "Find, start work or keep a note",
   "pill.results": "Results",
   "pill.send.open": "Open the first result",
   "pill.send.search": "Open search",
+  "pill.send.take": "Take the highlighted route",
   "pill.searching": "Searching…",
   "pill.none": "No matches.",
   "pill.showAll": "Show all results for “{query}”",
@@ -35,6 +37,9 @@ export const en = {
   "projects.goal": "Goal: {name}",
   "projects.noGoal": "No goal yet",
   "projects.goalsClosed": "{closed} of {total} goals closed",
+  "projects.pillars":
+    "{n, plural, one {{moving} of # pillar moving} other {{moving} of # pillars moving}}",
+  "projects.pillarsFailed": "Couldn’t read its pillars.",
   "needs.title": "Needs you",
   "needs.showAll": "Show all in Requests",
   "needs.none": "Nothing needs you.",
@@ -63,12 +68,14 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  description: "Ouvrez n’importe quoi, et voyez ce qui vous attend.",
-  "pill.placeholder": "Trouver n’importe quoi",
-  "pill.label": "Trouver n’importe quoi dans votre pod",
+  description:
+    "Ouvrez n’importe quoi, démarrez le prochain travail, et voyez ce qui vous attend.",
+  "pill.placeholder": "Trouver, démarrer un travail ou garder une note",
+  "pill.label": "Trouver, démarrer un travail ou garder une note",
   "pill.results": "Résultats",
   "pill.send.open": "Ouvrir le premier résultat",
   "pill.send.search": "Ouvrir la recherche",
+  "pill.send.take": "Prendre la route sélectionnée",
   "pill.searching": "Recherche…",
   "pill.none": "Aucun résultat.",
   "pill.showAll": "Afficher tous les résultats pour « {query} »",
@@ -90,6 +97,9 @@ export const fr: Catalog<typeof en> = {
   "projects.goal": "Objectif : {name}",
   "projects.noGoal": "Pas encore d’objectif",
   "projects.goalsClosed": "{closed} objectifs clos sur {total}",
+  "projects.pillars":
+    "{n, plural, one {{moving} pilier sur # avance} other {{moving} sur # piliers avancent}}",
+  "projects.pillarsFailed": "Impossible de lire ses piliers.",
   "needs.title": "Vous attend",
   "needs.showAll": "Tout afficher dans Demandes",
   "needs.none": "Rien ne vous attend.",

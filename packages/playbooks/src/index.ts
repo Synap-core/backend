@@ -101,6 +101,12 @@ export interface ToolVerb {
    * is a later row). It is `string`, never a closed union, for that reason.
    */
   intent?: string;
+  /**
+   * The ways to connect of this tool that may serve this verb, by key
+   * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+   * the dispatcher's pick; the verb's governance does not change with it.
+   */
+  methods?: string[];
 }
 
 /** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */

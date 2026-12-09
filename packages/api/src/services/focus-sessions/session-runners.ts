@@ -97,7 +97,10 @@ import {
   type RunnerState,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { loadInstalledAgentTemplates } from "../agent-templates/installed.js";
+import {
+  loadInstalledAgentTemplates,
+  type InstalledAgentTemplate,
+} from "../agent-templates/installed.js";
 import {
   parseModelProvider,
   resolveAgentConversation,
@@ -686,7 +689,13 @@ export async function loadSessionRunners(
  */
 export async function loadSessionRunnersFor(
   sessionIds: readonly string[],
-  opts: { now?: Date; limit?: number; database?: typeof db } = {}
+  opts: {
+    now?: Date;
+    limit?: number;
+    database?: typeof db;
+    /** The installed templates, when the caller already read them (one read per request). */
+    templates?: readonly InstalledAgentTemplate[];
+  } = {}
 ): Promise<Map<string, SessionRunner[]>> {
   const ids = [...new Set(sessionIds)];
   const out = new Map<string, SessionRunner[]>(ids.map((id) => [id, []]));
@@ -731,7 +740,9 @@ export async function loadSessionRunnersFor(
   // The reopen door is the installed template's, else the floor's: read only
   // when there is a runner to draw one for (most sessions have none).
   const templates =
-    rows.length > 0 ? await loadInstalledAgentTemplates(database) : [];
+    rows.length === 0
+      ? []
+      : (opts.templates ?? (await loadInstalledAgentTemplates(database)));
   const bySession = new Map<string, SessionRunner[]>();
   for (const r of rows) {
     const lastSeenAt = asDate(r.lastSeenAt);

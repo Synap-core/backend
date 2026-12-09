@@ -16,6 +16,7 @@ import {
   type McpToolProfile,
 } from "@synap-core/types/agents";
 import {
+  readAgentAccepts,
   templateRunHash,
   type AgentAccept,
   type AgentTemplateLaunch,
@@ -68,7 +69,15 @@ export async function loadInstalledAgentTemplates(
       launch: agentTemplates.launch,
       reopen: agentTemplates.reopen,
       doors: agentTemplates.doors,
-      metadata: agentTemplates.metadata,
+      // Of the metadata bag, only what `readMarketSource` reads for the
+      // version: its baseline (a whole catalog definition) is reduced to
+      // whether there is one.
+      marketSource: drizzleSql<Record<string, unknown> | null>`CASE
+        WHEN ${agentTemplates.metadata} -> 'marketSource' IS NOT NULL THEN jsonb_build_object(
+          'packageSlug', ${agentTemplates.metadata} #> '{marketSource,packageSlug}',
+          'packageVersion', ${agentTemplates.metadata} #> '{marketSource,packageVersion}',
+          'baseline', CASE WHEN jsonb_typeof(${agentTemplates.metadata} #> '{marketSource,baseline}') IN ('object', 'array') THEN '{}'::jsonb END)
+        END`,
     })
     .from(agentTemplates);
   return rows.map((r) => ({
@@ -80,11 +89,13 @@ export async function loadInstalledAgentTemplates(
     wakes: r.wake != null,
     wake: r.wake ?? null,
     run: r.run ?? null,
-    accepts: r.accepts ?? null,
+    accepts: readAgentAccepts(r.accepts) ?? null,
     launch: r.launch ?? null,
     reopen: r.reopen ?? null,
     doors: r.doors ?? null,
-    version: readMarketSource(r.metadata)?.packageVersion ?? null,
+    version:
+      readMarketSource({ marketSource: r.marketSource })?.packageVersion ??
+      null,
   }));
 }
 
@@ -206,7 +217,7 @@ export async function loadServedAgentTemplates(slug?: string) {
         tried: triedHere || triedByCatalog,
         detect: r.detect ?? null,
         mcp: r.mcp ?? null,
-        accepts: r.accepts ?? null,
+        accepts: readAgentAccepts(r.accepts) ?? null,
         requires: r.requires ?? null,
         run: r.run ?? null,
         wake: r.wake ?? null,
