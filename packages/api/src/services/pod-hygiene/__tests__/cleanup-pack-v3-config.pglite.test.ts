@@ -635,8 +635,7 @@ describe("retire_agent", () => {
     expect(
       (await row(filed.proposalId)).data.outcomes[RETIRE_REF].outcome
     ).toBe("applied");
-    const agent = (await q(`select * from users where id = $1`, [AG]))
-      .rows[0]!;
+    const agent = (await q(`select * from users where id = $1`, [AG])).rows[0]!;
     expect(agent.agent_paused_at).not.toBeNull();
   });
 
@@ -755,11 +754,10 @@ describe("move_agent", () => {
     if (filed.status !== "proposed") throw new Error("not filed");
     expect((await row(filed.proposalId)).data.items[0].reversible).toBe(false);
     await approve(filed.proposalId, A);
-    expect(
-      (await row(filed.proposalId)).data.outcomes[MOVE_REF].outcome
-    ).toBe("applied");
-    const moved = (await q(`select * from users where id = $1`, [AG]))
-      .rows[0]!;
+    expect((await row(filed.proposalId)).data.outcomes[MOVE_REF].outcome).toBe(
+      "applied"
+    );
+    const moved = (await q(`select * from users where id = $1`, [AG])).rows[0]!;
     expect(moved.host_user_id).toBe(BOX);
   });
 
@@ -780,9 +778,10 @@ describe("move_agent", () => {
       ok: false,
       reason: "Its keys name more than one computer",
     });
-    await q(`update api_keys set instance_label = 'laptop' where user_id = $1`, [
-      AG,
-    ]);
+    await q(
+      `update api_keys set instance_label = 'laptop' where user_id = $1`,
+      [AG]
+    );
     expect(await inspect("move_agent", AG, NO_PARAMS)).toEqual({
       ok: false,
       reason: "No computer of this person has that name",
