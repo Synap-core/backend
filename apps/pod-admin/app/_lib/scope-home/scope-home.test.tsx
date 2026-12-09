@@ -680,7 +680,10 @@ describe("a project starts on a whiteboard (lane G2, founder 7 Dec 2026)", () =>
     expect(dialog).toContain(en["home.pick.whiteboard.name"]);
     expect(dialog).toContain(en["home.pick.suggested"]);
     expect(dialog).toContain(`>${en["home.pick.whiteboard.start"]}</button>`);
-    expect(dialog).toContain(en["home.pick.whiteboard.body"]);
+    // The kind-aware sentence, in its project branch.
+    expect(dialog).toContain(
+      "It is made for the project and opens as its Home."
+    );
     // Close, 2 views, whiteboard, map, AI, back (phone), Cancel, the act.
     expect(controls(dialog)).toBe(9);
     expect(filled(dialog)).toBe(1);

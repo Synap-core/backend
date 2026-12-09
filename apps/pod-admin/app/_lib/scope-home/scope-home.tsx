@@ -152,7 +152,6 @@ export function ScopeHome({
   /** Opens the picker: the ONE act of the invitation and of an undrawable Home. */
   control: HomeControl;
 }) {
-  const t = useT(SCOPE_HOME_CATALOGS);
   const home = useHomeState(scope);
   switch (home.state) {
     case "loading":

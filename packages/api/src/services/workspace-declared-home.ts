@@ -23,8 +23,8 @@ import {
   eq,
   readTemplateState,
   resolveWorkspacePrimarySurface,
-  sql,
 } from "@synap/database";
+import { sql as drizzleSql } from "drizzle-orm";
 import { views } from "@synap/database/schema";
 import type { WorkspacePrimarySurfaceDefinition } from "@synap/database";
 import { lookupCatalogEntry } from "./capabilities/marketplace-install.js";
@@ -71,7 +71,7 @@ export async function declaredHomeOf(ws: {
     .select({
       id: views.id,
       name: views.name,
-      slug: sql<string | null>`${views.config}->>'slug'`,
+      slug: drizzleSql<string | null>`${views.config}->>'slug'`,
     })
     .from(views)
     .where(eq(views.workspaceId, ws.id));
