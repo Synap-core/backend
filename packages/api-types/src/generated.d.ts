@@ -28740,6 +28740,14 @@ export interface ArchivedAutomationRef {
 	id: string;
 	name: string;
 }
+/** A template's suggested Home, as the picker can draw it. */
+export type DeclaredHome = {
+	kind: "view";
+	viewId: string;
+} | {
+	cellKey: string;
+	kind: "cell";
+} | null;
 export interface AdminSpaceLinkedProject {
 	id: string;
 	name: string;
@@ -70231,13 +70239,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				archivedAt: Date | null;
 				createdAt: Date;
-				declaredHome: {
-					kind: "view";
-					viewId: string;
-				} | {
-					cellKey: string;
-					kind: "cell";
-				} | null;
+				declaredHome: DeclaredHome;
 				description: string | null;
 				domain: string | null;
 				id: string;
