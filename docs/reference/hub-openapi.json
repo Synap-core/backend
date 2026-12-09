@@ -7573,6 +7573,10 @@
             "required": ["id", "name"]
           },
           "wakesAgents": { "type": "boolean" },
+          "takes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["code", "work-folder"] }
+          },
           "leaseMs": { "type": "integer" },
           "agents": {
             "type": "array",
@@ -7619,6 +7623,7 @@
         "required": [
           "computer",
           "wakesAgents",
+          "takes",
           "leaseMs",
           "agents",
           "unreadable"
@@ -47653,6 +47658,7 @@
                     "items": { "type": "string" }
                   },
                   "addAgentId": { "type": "string", "minLength": 1 },
+                  "removeAgentId": { "type": "string", "minLength": 1 },
                   "outcomes": {
                     "type": "array",
                     "items": {

@@ -7,8 +7,12 @@
  * agents on THIS computer that the roster reads `can_wake` AND that have work
  * handed to them, and a handed read that failed is said, never dropped.
  *
- * The roster and the handed read are their own doors (tested where they live):
- * stubbed here, with what the route passes them recorded.
+ * It says what the computer takes and leaves out each session the agent may
+ * not be handed there (decision a47cab7b).
+ *
+ * The roster, the handed read and the work fit are their own doors (tested
+ * where they live; the fit in `agent-hand-off.pglite.test.ts`): stubbed here,
+ * with what the route passes them recorded.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -22,6 +26,10 @@ const h = vi.hoisted(() => ({
   roster: { agents: [] as unknown[], computers: [] as unknown[] },
   rosterCalls: [] as Array<{ userId: string; stampedFirst: boolean }>,
   handed: new Map<string, unknown>(),
+  /** What each agent may be handed (absent: every protocol). */
+  allowed: new Map<string, string[]>(),
+  /** Each session's work protocol (absent: no such row). */
+  protocols: new Map<string, string>(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -50,6 +58,19 @@ vi.mock("../../../services/discover/start-here.js", () => ({
       countIsLowerBound: false,
       items: [],
     },
+}));
+
+vi.mock("../../../services/agent-dispatch/work-fit.js", () => ({
+  readAllowedWork: async (ids: string[]) =>
+    new Map(
+      ids.map((id) => [id, h.allowed.get(id) ?? ["code", "work-folder"]])
+    ),
+  readSessionWorkProtocols: async (ids: string[]) =>
+    new Map(
+      ids.flatMap((id) =>
+        h.protocols.has(id) ? [[id, h.protocols.get(id)!] as const] : []
+      )
+    ),
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -131,6 +152,8 @@ beforeAll(async () => {
 beforeEach(() => {
   h.rosterCalls = [];
   h.handed = new Map();
+  h.allowed = new Map();
+  h.protocols = new Map();
 });
 
 describe("GET /computers/me/wakes", () => {
@@ -254,6 +277,8 @@ describe("GET /computers/me/wakes", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       wakesAgents: false,
+      // No takes set: every work protocol.
+      takes: ["code", "work-folder"],
       agents: [],
       why: expect.stringContaining("Wakes agents"),
     });
@@ -262,5 +287,59 @@ describe("GET /computers/me/wakes", () => {
       `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
       [MACHINE]
     );
+  });
+
+  it("says what the computer takes and leaves out the sessions the agent may not be handed here", async () => {
+    await q(
+      `UPDATE users SET agent_metadata = '{"wakesAgents": true, "takes": ["work-folder"]}' WHERE id = $1`,
+      [MACHINE]
+    );
+    const S5 = "00000000-0000-4000-8000-0000000000a5";
+    const S6 = "00000000-0000-4000-8000-0000000000a6";
+    const S7 = "00000000-0000-4000-8000-0000000000a7";
+    h.roster = {
+      agents: [
+        agentRow("folder-agent", MACHINE, "can_wake"),
+        agentRow("code-only-work", MACHINE, "can_wake"),
+      ],
+      computers: [],
+    };
+    h.handed.set("folder-agent", {
+      count: 2,
+      countIsLowerBound: false,
+      items: [
+        { id: S5, goal: "code", startedAt: null },
+        { id: S6, goal: "playbook run", startedAt: null },
+      ],
+    });
+    h.handed.set("code-only-work", {
+      count: 1,
+      countIsLowerBound: false,
+      items: [{ id: S7, goal: "code", startedAt: null }],
+    });
+    h.allowed.set("folder-agent", ["work-folder"]);
+    h.allowed.set("code-only-work", ["work-folder"]);
+    h.protocols.set(S5, "code");
+    h.protocols.set(S6, "work-folder");
+    h.protocols.set(S7, "code");
+    try {
+      const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        takes: string[];
+        agents: Array<{ agentUserId: string; sessions: Array<{ id: string }> }>;
+      };
+      expect(body.takes).toEqual(["work-folder"]);
+      // S5 is code work: left out. The agent whose only session is code work
+      // is not woken at all.
+      expect(
+        body.agents.map((a) => [a.agentUserId, a.sessions.map((x) => x.id)])
+      ).toEqual([["folder-agent", [S6]]]);
+    } finally {
+      await q(
+        `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
+        [MACHINE]
+      );
+    }
   });
 });

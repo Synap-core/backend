@@ -1089,3 +1089,5 @@ export {
 export * from "./tool-surface.js";
 // Who runs a playbook for a person: asked once, remembered (slice 5a).
 export * from "./run-choice.js";
+// How a handed session is worked (code | work-folder), and what fits an agent.
+export * from "./work-protocol.js";

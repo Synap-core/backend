@@ -11,7 +11,8 @@
  * plus the fields a computer needs to run the program without a copy of its
  * own:
  *
- *   accepts         the work it takes: code | work-folder | playbook
+ *   accepts         the work it takes: code | work-folder (`WORK_PROTOCOLS`;
+ *                   a playbook run over pod data IS a work-folder run)
  *   run             how a run of its wake is read: `output` (stream-json |
  *                   text), `verdict` (worker-result-line | exit-code), and the
  *                   argument lists added for a session id, a resume and an MCP
@@ -38,6 +39,7 @@ import {
   type McpToolProfile,
 } from "../agents/tool-surface.js";
 import { HARNESS_DOORS, type HarnessDoor } from "../agents/harnesses.js";
+import { WORK_PROTOCOLS } from "../agents/work-protocol.js";
 import { stableStringify } from "../storybook/hash.js";
 
 /** Kebab-case, as `users.agent_type` is stored. */
@@ -52,8 +54,13 @@ export const MCP_CONFIG_FORMATS = ["yaml", "json"] as const;
 export const MCP_ENTRY_SHAPES = ["url-headers"] as const;
 /** A dot path of map keys (`mcp_servers`, `mcp.servers`). */
 export const MCP_KEY_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
-/** The work a program takes (decision a47cab7b). */
-export const AGENT_ACCEPTS = ["code", "work-folder", "playbook"] as const;
+/**
+ * The work a program takes (decision a47cab7b): the work protocols, one list
+ * (`agents/work-protocol.ts`). "playbook" was a second name for `work-folder`
+ * (the worker runs every playbook run over pod data in a work folder), so it
+ * is not a value of its own.
+ */
+export const AGENT_ACCEPTS = WORK_PROTOCOLS;
 /** What a run of its wake prints. */
 export const AGENT_RUN_OUTPUTS = ["stream-json", "text"] as const;
 /** How a run's verdict is read: its `WORKER-RESULT:` line, or its exit code. */

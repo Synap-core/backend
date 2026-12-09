@@ -343,6 +343,8 @@ describe("the roster's seam reads the installed template", () => {
         args: ["-p", "{prompt}"],
       }),
       run: null,
+      // The catalog row declares no accepts: every work protocol.
+      accepts: null,
     });
     // The block a runner reads to start the agent is the INSTALLED row's,
     // served as it was installed (the pod is the one source).

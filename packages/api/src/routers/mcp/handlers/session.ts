@@ -1811,6 +1811,9 @@ export const sessionHandlers = {
         ? { retireOutput: args.retireOutput }
         : {}),
       addAgentId: args.addAgentId,
+      ...(args.removeAgentId !== undefined
+        ? { removeAgentId: args.removeAgentId }
+        : {}),
       // THREE meanings on the wire: `undefined` leaves the anchor, `null` is
       // the CLEAR, a string re-points it. The visibility floor is NOT re-applied here — it lives in
       // `updateFocusSession`, which is the one door every caller of this
@@ -2022,6 +2025,8 @@ export const sessionHandlers = {
           // is WAITING on a person is not on the roster yet, and the session
           // alone reads as if it were never asked for.
           ...(result.handOff ? { handOff: result.handOff } : {}),
+          // Same reason: taking another agent off WAITING on a person.
+          ...(result.removal ? { removal: result.removal } : {}),
           // Same reason: a filing (project, space, track) WAITING on a person
           // did not land with the rest, and the session alone reads as if it
           // were never asked for.

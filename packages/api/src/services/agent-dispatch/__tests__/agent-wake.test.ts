@@ -65,6 +65,8 @@ describe("resolveAgentTemplate — the one template seam", () => {
       // Built in: the pod holds no wake block to serve a runner.
       wake: null,
       run: null,
+      // Built in: declares no accepts, so every work protocol.
+      accepts: null,
     });
     expect(resolveAgentTemplate({ agentType: "codex" })).toMatchObject({
       label: "Codex",
@@ -88,6 +90,7 @@ describe("resolveAgentTemplate — the one template seam", () => {
         wakes: true,
         wake: CLAUDE_WAKE,
         run: CLAUDE_RUN,
+        accepts: ["code"],
         version: "h-0123456789ab",
       },
       {
@@ -99,6 +102,7 @@ describe("resolveAgentTemplate — the one template seam", () => {
         wakes: true,
         wake: HERMES_WAKE,
         run: null,
+        accepts: null,
         version: "h-ba9876543210",
       },
     ];
@@ -112,6 +116,8 @@ describe("resolveAgentTemplate — the one template seam", () => {
       wake: CLAUDE_WAKE,
       // How its run is read is served with its wake: a runner needs no copy.
       run: CLAUDE_RUN,
+      // What it accepts is the installed template's.
+      accepts: ["code"],
     });
     // A type the built-in registry never had: only the catalog names it.
     expect(resolveAgentTemplate({ agentType: "hermes" })).toBeNull();
@@ -135,6 +141,7 @@ describe("resolveAgentTemplate — the one template seam", () => {
         wakes: true,
         wake: CLAUDE_WAKE,
         run: CLAUDE_RUN,
+        accepts: ["code"],
         version: "h-0123456789ab",
       },
     ];

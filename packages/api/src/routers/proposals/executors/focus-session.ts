@@ -1436,6 +1436,41 @@ export function registerFocusSessionExecutors(): void {
       const innerData = ((proposal.data as Record<string, unknown>)?.data ??
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
+
+      // The other half of the roster (`gateAgentRemoval`): an agent taking
+      // ANOTHER agent off the session. Detached through the ONE detach door,
+      // floored on the session's own owner; no route question.
+      if (typeof innerData.removeAgentId === "string") {
+        const [owner] = await db
+          .select({ userId: focusSessions.userId })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, sessionId))
+          .limit(1);
+        const { detachSessionAgent } =
+          await import("../../../services/focus-sessions/attach-session-agent.js");
+        const detached = owner
+          ? await detachSessionAgent({
+              sessionId,
+              agentId: innerData.removeAgentId,
+              userId: owner.userId,
+            })
+          : ({ status: "not_found" } as const);
+        if (detached.status === "not_found") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Focus session ${sessionId} not found`,
+          });
+        }
+        reportApproved(deps, proposal, input.proposalId);
+        deps.emitProposalReviewed(
+          input.proposalId,
+          proposal.workspaceId,
+          "approved",
+          userId
+        );
+        return { success: true, agentIds: detached.agentIds };
+      }
+
       const agentId =
         typeof innerData.addAgentId === "string" ? innerData.addAgentId : "";
       if (agentId.trim() === "") {
@@ -1447,7 +1482,13 @@ export function registerFocusSessionExecutors(): void {
 
       const session = await db.query.focusSessions.findFirst({
         where: eq(focusSessions.id, sessionId),
-        columns: { userId: true },
+        columns: {
+          userId: true,
+          playbookId: true,
+          metadata: true,
+          expectedOutputs: true,
+          stages: true,
+        },
       });
       if (!session) {
         throw new TRPCError({
@@ -1457,7 +1498,8 @@ export function registerFocusSessionExecutors(): void {
       }
 
       // THE route again, at approval: the agent may have been paused (or
-      // lost its link to the owner) since the hand-off was proposed.
+      // lost its link to the owner) since the hand-off was proposed, or its
+      // computer may no longer take this session's work.
       const { handOffRefusal, requeueRunForHandOff } =
         await import("../../../services/focus-sessions/agent-hand-off.js");
       const refused = await handOffRefusal({
@@ -1465,6 +1507,7 @@ export function registerFocusSessionExecutors(): void {
         agentId,
         agentName:
           typeof innerData.agentName === "string" ? innerData.agentName : null,
+        session,
       });
       if (refused) {
         throw new TRPCError({ code: "BAD_REQUEST", message: refused });

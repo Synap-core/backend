@@ -31,7 +31,7 @@ const CLAUDE = OFFICIAL["claude-code"]!;
 /** Claude Code with every field the computer reads, as round 2 will publish it. */
 const FULL = {
   ...CLAUDE,
-  accepts: ["code", "work-folder", "playbook"],
+  accepts: ["code", "work-folder"],
   run: {
     output: "stream-json",
     verdict: "worker-result-line",
@@ -134,7 +134,13 @@ describe("each mutation is refused, its field named", () => {
     [
       "a bad accepts value",
       { ...FULL, accepts: ["code", "anything"] },
-      /^accepts\.1: accepts is one of code, work-folder, playbook/,
+      /^accepts\.1: accepts is one of code, work-folder(?!,)/,
+    ],
+    [
+      // One name for a playbook run over pod data: `work-folder`.
+      "accepts playbook (a second name for work-folder)",
+      { ...FULL, accepts: ["playbook"] },
+      /^accepts\.0: accepts is one of code, work-folder(?!,)/,
     ],
     [
       "a wake placeholder not in params",
