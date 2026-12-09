@@ -11144,44 +11144,33 @@ declare const capabilities: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type CapabilityRow = typeof capabilities.$inferSelect;
-/**
- * Links Schema — the config/runtime graph edges
- *
- * A polymorphic edge between CONFIGURATION/RUNTIME objects (playbook · tool ·
- * skill · command · session · source) and, where useful, entity DATA. This is
- * the deliberate mirror of the entity `relations` table — `relations` is the
- * graph for entity DATA; `links` is the graph for everything else — keeping the
- * data/config separation clean while still letting config point at data.
- *
- * ONE table powers every detail page's "related" panel and the capability graph:
- * `SELECT * FROM links WHERE (from_type,from_id)=$ OR (to_type,to_id)=$`.
- *
- * Edge semantics (linkType):
- *   playbook            --grants-->            tool | skill | command
- *   skill               --requires-->          tool
- *   command             --requires-->          tool        (command tool deps)
- *   session             --instantiated_from--> playbook
- *   session             --used-->              tool | skill (run provenance)
- *   session             --targets-->           entity       (e.g. a linked task)
- *   session             --produced-->          entity       (run output)
- *   session             --promoted_to-->       playbook     (promotion lineage)
- *   source              --feeds-->             playbook     (input-strategy source)
- *   tool                --provided_by-->       source       (tool backed by a provider)
- *   participant|channel --member_of-->         session      (room participants)
- *   project             --uses-->              workspace    (INDEX of domains an engagement runs through; NOT an ACL; metadata.purpose)
- *   track               --advances-->          workspace    (the goal moves that pillar of its project; metadata.primary)
- *   participant(agent)  --dispatched_via-->    tool         (BINDING: how the pod hands this agent work — tools.config.agentBinding)
- *   participant(agent)  --assigned_to-->       playbook|profile|project|workspace (who takes that work by default — route())
- *   capability(add-on)  --extends-->           capability (base)  (an add-on's base, written by the applier)
- *   entity(knowledge)   --about-->             tool | skill (knowledge↔config bridge)
- *   entity(knowledge)   --documents-->         tool | skill (knowledge↔config bridge)
- *   entity(knowledge)   --concerns-->          playbook|... (knowledge↔config bridge)
- *   entity|profile|workspace|project|track|playbook|session
- *                       --attaches-->          view | document | cell_instance
- *                                              (an ATTACHED surface)
- *
- * Design doc: team/platform/playbooks-capability-substrate.mdx
- */
+/** What became of a blocker — see the table at the top of this module. */
+export type DependencyOutcome = "delivered" | "dropped" | "open";
+export interface DependencyNodeRef {
+	kind: string;
+	id: string;
+}
+export interface OpenBlocker extends DependencyNodeRef {
+	/** The blocker as declared, when the open one is its replacement. */
+	replaces?: DependencyNodeRef;
+	hidden: boolean;
+	/**
+	 * It ENDED without delivering (cancelled, failed, archived, lost, closed
+	 * with required work open) and still holds the dependent: the work it
+	 * waited on never happened, so the dependent re-plans — remove the edge,
+	 * or link a replacement.
+	 */
+	dropped: boolean;
+	/**
+	 * With `dropped`: the step is an arm of this decision that was NOT taken
+	 * (P5). It holds until the pod closes the step as skipped.
+	 */
+	notTaken?: true;
+	/** Its own raw status, when the reader may see it. */
+	status?: string | null;
+	/** Its display name, when the reader may see it. */
+	title?: string | null;
+}
 /**
  * The kind of object on either end of a link edge.
  * `participant` = a user-id OR agent-user-id (both live in the `users` table).
@@ -11341,6 +11330,19 @@ export type LinkType = "about" | "activates" | "concerns" | "documents" | "feeds
  * Hub REST links door lists and refuses it: `POST /surfaces/attach` writes it.
  */
  | "attaches";
+/**
+ * The settle snapshot (`links.settled`): what the TARGET's status log said
+ * when the link settled, saved once (first verdict wins, the worker-target
+ * pattern of `utils/worker-target-result.ts`). `outcome` is the target's
+ * outcome (never `open`: an open target has not settled). `at` is an ISO
+ * timestamp; `transitionEventId` the transition that settled it, when there
+ * was one. Null = not settled. No writer yet (plan L3).
+ */
+export interface LinkSettled {
+	outcome: Exclude<DependencyOutcome, "open">;
+	at: string;
+	transitionEventId: string | null;
+}
 /** Which "hands" ran this. Mirrors @synap/playbooks ExecutorRef. */
 export type PlaybookRunExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
 /** The normalized state of an external agent's task (the `status` verb). */
@@ -23742,31 +23744,6 @@ export interface SessionPlaybookCandidates {
 	candidates: PlaybookCandidate[];
 	/** How to skip matching entirely on the next start. */
 	optOut: typeof TEMPLATE_OPT_OUT;
-}
-export interface DependencyNodeRef {
-	kind: string;
-	id: string;
-}
-export interface OpenBlocker extends DependencyNodeRef {
-	/** The blocker as declared, when the open one is its replacement. */
-	replaces?: DependencyNodeRef;
-	hidden: boolean;
-	/**
-	 * It ENDED without delivering (cancelled, failed, archived, lost, closed
-	 * with required work open) and still holds the dependent: the work it
-	 * waited on never happened, so the dependent re-plans — remove the edge,
-	 * or link a replacement.
-	 */
-	dropped: boolean;
-	/**
-	 * With `dropped`: the step is an arm of this decision that was NOT taken
-	 * (P5). It holds until the pod closes the step as skipped.
-	 */
-	notTaken?: true;
-	/** Its own raw status, when the reader may see it. */
-	status?: string | null;
-	/** Its display name, when the reader may see it. */
-	title?: string | null;
 }
 export interface CriterionScore {
 	key: string;
@@ -48473,8 +48450,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						id: string;
 						linkType: LinkType;
 						metadata: unknown;
+						releaseReason: string | null;
+						releasedAt: Date | null;
+						releasedBy: string | null;
+						replacedByLinkId: string | null;
+						settled: LinkSettled | null;
+						state: "active" | "released" | "voided";
 						toId: string;
 						toType: LinkEndpointType;
+						updatedAt: Date | null;
+						validFrom: Date | null;
 						workspaceId: string | null;
 					}[];
 					grouped: Record<string, {
@@ -48485,8 +48470,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						id: string;
 						linkType: LinkType;
 						metadata: unknown;
+						releaseReason: string | null;
+						releasedAt: Date | null;
+						releasedBy: string | null;
+						replacedByLinkId: string | null;
+						settled: LinkSettled | null;
+						state: "active" | "released" | "voided";
 						toId: string;
 						toType: LinkEndpointType;
+						updatedAt: Date | null;
+						validFrom: Date | null;
 						workspaceId: string | null;
 					}[]>;
 				};
@@ -57885,8 +57878,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					id: string;
 					linkType: LinkType;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
+					settled: LinkSettled | null;
+					state: "active" | "released" | "voided";
 					toId: string;
 					toType: LinkEndpointType;
+					updatedAt: Date | null;
+					validFrom: Date | null;
 					workspaceId: string | null;
 				}[];
 			}>;
@@ -63530,8 +63531,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					id: string;
 					linkType: LinkType;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
+					settled: LinkSettled | null;
+					state: "active" | "released" | "voided";
 					toId: string;
 					toType: LinkEndpointType;
+					updatedAt: Date | null;
+					validFrom: Date | null;
 					workspaceId: string | null;
 				}[];
 				entities: {

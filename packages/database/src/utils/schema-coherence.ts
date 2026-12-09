@@ -46,6 +46,7 @@ import { agentConfigs } from "../schema/agent-configs.js";
 import { agentTemplates } from "../schema/agent-templates.js";
 import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
+import { links } from "../schema/links.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -2014,6 +2015,49 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "link_type",
     addedBy: "0126_playbooks_capability_substrate.sql",
   },
+  // links — history (0495). Every link insert names every column, so a pod
+  // missing one of these fails every link write; `state` is also the
+  // predicate every edge conflict clause names (`LINK_UNIQUE_EDGE_CONFLICT`).
+  {
+    table: "links",
+    column: "state",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "updated_at",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "released_at",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "released_by",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "release_reason",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "settled",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "replaced_by_link_id",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "valid_from",
+    addedBy: "0495_links_state_and_history.sql",
+  },
 
   // tools / skills — per-capability approval gate (0143). Absence means a pod is
   // on a pre-0143 schema where the dispatcher/loader approval checks would read
@@ -3518,6 +3562,10 @@ const REQUIRED_INDEX_TABLES = [
   // baseline or a numbered migration (`migrations-0427.pglite.test.ts` checks
   // every declared name has a CREATE statement).
   focusSessions,
+  // Links (0495): `idx_links_unique_edge` IS "one edge per pair"; every
+  // idempotent link insert conflicts on it. Partial from L2; see
+  // `LINK_UNIQUE_EDGE_CONFLICT`.
+  links,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */
