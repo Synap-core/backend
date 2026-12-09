@@ -309,21 +309,21 @@ function EntitiesInner({
         actions={
           <>
             {someSelected && (
-            <>
-              <span className="text-[12.5px] text-foreground/65">
-                {selectedIds.size} selected
-              </span>
-              <Button
-                color="danger"
-                variant="flat"
-                radius="md"
-                size="sm"
-                startContent={<Trash2 className="h-3.5 w-3.5" />}
-                onPress={() => setConfirmBulkDelete(true)}
-              >
-                Delete selected
-              </Button>
-            </>
+              <>
+                <span className="text-[12.5px] text-foreground/65">
+                  {selectedIds.size} selected
+                </span>
+                <Button
+                  color="danger"
+                  variant="flat"
+                  radius="md"
+                  size="sm"
+                  startContent={<Trash2 className="h-3.5 w-3.5" />}
+                  onPress={() => setConfirmBulkDelete(true)}
+                >
+                  Delete selected
+                </Button>
+              </>
             )}
             {viewSwitch}
           </>

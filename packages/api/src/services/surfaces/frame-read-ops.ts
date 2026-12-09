@@ -64,8 +64,12 @@ type Params = Record<string, CellBridgeParamValue>;
 const str = (v: CellBridgeParamValue | undefined): string | undefined =>
   typeof v === "string" ? v : undefined;
 /** The skeleton version a host holds (`graph.skeleton`), when it is one. */
-const heldVersion = (v: CellBridgeParamValue | undefined): string | undefined =>
-  typeof v === "string" && v.length > 0 && v.length <= GRAPH_SKELETON_VERSION_MAX
+const heldVersion = (
+  v: CellBridgeParamValue | undefined
+): string | undefined =>
+  typeof v === "string" &&
+  v.length > 0 &&
+  v.length <= GRAPH_SKELETON_VERSION_MAX
     ? v
     : undefined;
 const bool = (v: CellBridgeParamValue | undefined): boolean | undefined =>

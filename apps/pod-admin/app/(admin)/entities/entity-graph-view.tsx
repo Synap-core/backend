@@ -55,13 +55,7 @@ const SHEET = 0.4;
 const PHONE_MAP_MIN = 200;
 
 /** The selected thing, named: its title, kind and space, and its page. */
-function SelectedEntity({
-  id,
-  onClose,
-}: {
-  id: string;
-  onClose: () => void;
-}) {
+function SelectedEntity({ id, onClose }: { id: string; onClose: () => void }) {
   const t = useT(ENTITIES_CATALOGS);
   const entity = trpc.entities.adminGet.useQuery(
     { id },
@@ -103,7 +97,9 @@ function SelectedEntity({
         </dl>
       )}
       {entity.isError && (
-        <p className="text-[12.5px] text-foreground/65">{t("graph.goneBody")}</p>
+        <p className="text-[12.5px] text-foreground/65">
+          {t("graph.goneBody")}
+        </p>
       )}
       {!entity.isError && (
         <Button

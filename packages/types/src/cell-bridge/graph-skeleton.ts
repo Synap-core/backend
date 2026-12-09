@@ -174,10 +174,7 @@ export function graphSkeletonAnswer(
     links[i * 3 + 2] = relations.index.get(type)!;
   });
 
-  const total = Math.max(
-    parts.total ?? parts.entities.length,
-    kept.length
-  );
+  const total = Math.max(parts.total ?? parts.entities.length, kept.length);
   return {
     kinds: kinds.names,
     relations: relations.names,
