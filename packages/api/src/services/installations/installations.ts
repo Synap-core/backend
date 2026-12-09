@@ -339,7 +339,7 @@ export const HOST_RUNNER_QUIET_SECONDS = 2 * HOST_RUNNER_SEEN_WRITE_SECONDS;
 
 /** The sentence for "the switch is on, but no live key carries it". */
 export function installsKeyMissingText(computerName: string): string {
-  return `Installs from the pod is on for ${computerName}, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.`;
+  return `"Installs from the pod" is on for ${computerName}, but its key does not have the permission to install yet: press Repair on its page, or reconnect ${computerName}.`;
 }
 
 /** What the waiting derivation reads of the installation's jobs. */
@@ -405,7 +405,7 @@ export function installationWaiting(
   if (!computer.installsFromPod)
     return {
       reason: "INSTALLS_OFF",
-      text: "This computer does not take installs: turn on Installs from the pod.",
+      text: `${computer.name} does not take installs: turn on "Installs from the pod" on its page.`,
       since: null,
     };
   if (!computer.hostRunnerKey)
@@ -423,14 +423,14 @@ export function installationWaiting(
         }
       : {
           reason: "NOT_QUEUED",
-          text: "Nothing is queued for it: ask a check from this computer's page to try again.",
+          text: "Nothing is queued for it: remove it and install it again.",
           since: null,
         };
   const seen = computer.hostRunnerSeenAt;
   if (!seen)
     return {
       reason: "RUNNER_NEVER_SEEN",
-      text: "The computer has not asked for its installs yet: is synap worker running on it?",
+      text: `${computer.name} has not asked for its installs yet: check that Synap is running on it.`,
       since: null,
     };
   if (
@@ -439,14 +439,14 @@ export function installationWaiting(
   )
     return {
       reason: "RUNNER_QUIET",
-      text: `The computer has not asked for work since ${plainMoment(seen)}.`,
+      text: `${computer.name} has not asked for work since ${plainMoment(seen)}: check that Synap is running on it.`,
       since: seen.toISOString(),
     };
   return {
     reason: "QUEUED",
     text: jobs.computerBusy
-      ? "Queued: the computer is busy with another install and picks it up next."
-      : "Queued: the computer picks it up on its next pass.",
+      ? `Queued: ${computer.name} is busy with another install and picks it up next.`
+      : `Queued: ${computer.name} picks it up on its next pass.`,
     since: null,
   };
 }
@@ -711,12 +711,15 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
   return rows.map((r) => {
     const computer = names.get(r.machineUserId);
     const name = computer?.name ?? r.machineUserId;
-    return toInstallationView(r, name, now, computer?.os ?? null, {
+    // A computer the read did not find gives no reason: "the switch is off"
+    // would be a guess, not a fact.
+    if (!computer) return toInstallationView(r, name, now, null, null);
+    return toInstallationView(r, name, now, computer.os ?? null, {
       computer: {
         name,
-        installsFromPod: computer?.installsFromPod ?? false,
+        installsFromPod: computer.installsFromPod,
         hostRunnerKey: keyHolders.has(r.machineUserId),
-        hostRunnerSeenAt: computer?.hostRunnerSeenAt ?? null,
+        hostRunnerSeenAt: computer.hostRunnerSeenAt ?? null,
       },
       jobs: {
         inFlight: open.inFlight.has(r.id),
@@ -724,7 +727,7 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
         computerBusy: open.busyComputers.has(r.machineUserId),
         prerequisites: requiredCapabilityKeys(
           r,
-          r.observedOs ?? computer?.os ?? null
+          r.observedOs ?? computer.os ?? null
         ),
       },
     });
