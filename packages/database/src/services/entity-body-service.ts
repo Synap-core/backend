@@ -226,7 +226,12 @@ export class EntityBodyService {
     // BEFORE the inline/document split and outside the fold-back below: no
     // body door files questions (`ask-definition-guard.ts`), and a refusal
     // folded into `properties.content` would store the block raw after all.
-    assertNoUnfiledAskDefinition([text], provenance.agentUserId);
+    assertNoUnfiledAskDefinition(
+      [text],
+      provenance.agentUserId,
+      "write",
+      "body"
+    );
     // Behavior-preserving: apply the EXISTING heuristic. The always-document
     // flip (materialize every body) is Wave 4, NOT here.
     if (!shouldMaterializeAsDocument(text)) return { inlineContent: text };

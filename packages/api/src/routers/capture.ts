@@ -283,7 +283,7 @@ function readCapturedLink(
  * inside the service, so capture is never blocked. The prior path stamped the
  * document with default `human` provenance — preserved here.
  */
-async function resolveCapturedBody(params: {
+export async function resolveCapturedBody(params: {
   content: string | undefined | null;
   title?: string;
   userId: string;
@@ -299,7 +299,7 @@ async function resolveCapturedBody(params: {
 }): Promise<{ documentId?: string; inlineContent?: string }> {
   const { content, title, userId, workspaceId, db, eventRepo } = params;
   if (!content) return {};
-  assertNoUnfiledAskDefinition([content], params.agentUserId);
+  assertNoUnfiledAskDefinition([content], params.agentUserId, "write", "body");
   const body = await new EntityBodyService(db, eventRepo).setBody({
     // Storage-path key only (mirrors the old random-uuid path — the entity does
     // not exist yet at this pre-create point).
@@ -3836,6 +3836,20 @@ const captureBaseRouter = router({
         gateOperations,
         captureSourceLabel
       );
+      // A captured body files no question: an agent's body (its `content`, or
+      // the inline `properties.content`) holding a question DEFINITION is
+      // refused here, before the gate, so no proposal carries it raw
+      // (`resolveCapturedBody` refuses it again where the body is written).
+      assertNoUnfiledAskDefinition(
+        input.entities.flatMap((e) => {
+          const inline = (e.properties as { content?: unknown } | undefined)
+            ?.content;
+          return [e.content ?? "", typeof inline === "string" ? inline : ""];
+        }),
+        ctx.agentUserId,
+        "write",
+        "body"
+      );
       // An EMPTY capture (`entities: []`, `relations: []` — zod accepts it) has
       // no write to gate, and `deriveGatePairFromOperations` refuses an empty
       // batch by design: a gate that cannot name its write must not invent one.
@@ -3872,13 +3886,6 @@ const captureBaseRouter = router({
       // says WHY the first proposing member proposes: the forced batch is
       // filed with that reason, as the graph door files it (a decision born
       // accepted reads "Starts as final", not "Changes its kind", 6dada149).
-      // A captured body files no question: an agent's body holding a question
-      // DEFINITION is refused before the gate, so no proposal carries it raw
-      // (`resolveCapturedBody` refuses it again where the body is written).
-      assertNoUnfiledAskDefinition(
-        input.entities.map((e) => e.content ?? ""),
-        ctx.agentUserId
-      );
       const memberVerdict =
         !!ctx.agentUserId && gateOperations.length > 0
           ? await captureGraphMemberVerdict({

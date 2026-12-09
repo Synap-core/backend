@@ -16,8 +16,8 @@
  * through: `createDocumentWithContent(`, `materializeApprovedDocument(`, or
  * an entity body `.setBody(` in TEXT mode (its argument names `text`). Each
  * caller must either go through the step (the file calls
- * `assertNoUnfiledAskDefinition(`, `holdsAskDefinition(` or
- * `materializeAskDefinitions(`, or hands the approval writer the drafting
+ * `assertNoUnfiledAskDefinition(`, `unfiledAskDefinitionRefusal(`,
+ * `holdsAskDefinition(` or `materializeAskDefinitions(`, or hands the approval writer the drafting
  * agent with `draftedByAgentUserId:`), or be CLASSIFIED below with the reason
  * no agent's words reach it unguarded. A new caller nobody classified is RED;
  * a classified file that no longer calls a writer is RED (stale).
@@ -60,7 +60,7 @@ const WRITER_CALLS: Record<string, RegExp> = {
 };
 
 const GUARD_MARK =
-  /\bassertNoUnfiledAskDefinition\s*\(|\bholdsAskDefinition\s*\(|\bmaterializeAskDefinitions\s*\(|\bdraftedByAgentUserId\s*:/;
+  /\bassertNoUnfiledAskDefinition\s*\(|\bunfiledAskDefinitionRefusal\s*\(|\bholdsAskDefinition\s*\(|\bmaterializeAskDefinitions\s*\(|\bdraftedByAgentUserId\s*:/;
 
 /**
  * Callers that need no guard of their own, each with WHY no agent's words

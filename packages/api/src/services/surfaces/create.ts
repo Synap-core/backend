@@ -38,11 +38,7 @@ import {
   draftingAgentOf,
   materializeApprovedDocument,
 } from "../proposals/materialize-approved-document.js";
-import {
-  checkHtmlPage,
-  holdsAskDefinition,
-  unfiledAskDefinitionMessage,
-} from "@synap/database";
+import { checkHtmlPage, unfiledAskDefinitionRefusal } from "@synap/database";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import {
@@ -183,14 +179,11 @@ export async function createSurface(
   // This door does not file questions: an agent's markdown holding a question
   // DEFINITION is refused here, before the gate, never carried raw by the
   // proposal (`ask-definition-guard.ts`; document 73ea9b5d was stored so).
-  if (
-    input.body === "document" &&
-    actor.agentUserId &&
-    typeof spec.content === "string" &&
-    holdsAskDefinition([spec.content])
-  ) {
-    return refuse(400, unfiledAskDefinitionMessage("write"));
-  }
+  const unfiled =
+    input.body === "document" && typeof spec.content === "string"
+      ? unfiledAskDefinitionRefusal([spec.content], actor.agentUserId)
+      : null;
+  if (unfiled) return refuse(400, unfiled);
   const metaProblem = attachmentMetaProblem(input);
   if (metaProblem) return refuse(400, metaProblem);
   const pageWarnings = htmlPageWarnings(input.body, spec);

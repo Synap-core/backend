@@ -42,6 +42,7 @@ import {
   assertNoUnfiledAskDefinition,
   holdsAskDefinition,
   unfiledAskDefinitionMessage,
+  unfiledAskDefinitionRefusal,
   UnfiledAskDefinitionError,
 } from "./ask-definition-guard.js";
 import { createDocumentWithContent } from "./claim-document-revision.js";
@@ -127,6 +128,21 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
     expect(unfiledAskDefinitionMessage("write")).toMatch(
       /synap_create_document \(no `attachTo`\).*synap_attach_surface/
     );
+  });
+
+  it("a body door names the body route; a block it could not read says why", () => {
+    expect(
+      unfiledAskDefinitionRefusal([DEFINITION], "agent-1", "write", "body")
+    ).toMatch(/synap_create_document\(\{entityId\}\)/);
+    // An indented opener is no definition the pod can file: the refusal adds
+    // the scanner's own sentence (rules out a bare generic refusal).
+    const indented = DEFINITION.split("\n")
+      .map((l, i) => (i === 0 ? `  ${l}` : l))
+      .join("\n");
+    expect(unfiledAskDefinitionRefusal([indented], "agent-1")).toMatch(
+      /\(Line 1: start `:::synap-ask` at the beginning of a line\.\)$/
+    );
+    expect(unfiledAskDefinitionRefusal([DEFINITION], null)).toBeNull();
   });
 });
 
