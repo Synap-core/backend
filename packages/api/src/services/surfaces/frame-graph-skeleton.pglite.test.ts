@@ -23,8 +23,9 @@
  *  - a viewer with no user: refused;
  *  - a pod admin (Carol, owner of the pod-admin space, member of no other)
  *    reads with the Entities list's scope: every thing of the pod and the
- *    links between them; through an agent or a key bound to a space she
- *    keeps her own floor (rules out "admin scope leaks to a key"), and Bob,
+ *    links between them; inside a space lens, through an agent, a key bound
+ *    to a space or a key with a grant she keeps her own floor (rules out
+ *    "admin scope leaks to a key"), and Bob,
  *    a member, keeps his (rules out "every viewer reads pod-wide").
  *
  * Stubbed: `db`/`getDb` → a PGlite drizzle over every schema table; the event
@@ -58,6 +59,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db, eventRepository: noop };
 });
 
+import { runWithGrant, type KeyGrant } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { runFrameReadOp, readProjectGraphSkeleton } from "./frame-read-ops.js";
 import { readGraphSkeleton } from "./frame-maps.js";
@@ -304,9 +306,9 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
     );
   });
 
-  it("in a space, every thing of that space", async () => {
+  it("inside a space lens, the floor holds (the door lets her read only a space she reads)", async () => {
     const a = await skeleton(CAROL, WB);
-    expect(picture(a).ids).toEqual([BOBS]);
+    expect(a.nodes.id).toEqual([]);
   });
 
   it("through an agent or a key bound to a space, her own floor", async () => {
@@ -332,6 +334,17 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
       )) as GraphSkeletonAnswer;
       expect(read.nodes.id).toEqual([]);
     }
+  });
+
+  it("through a key with a grant and no binding (even a full-access one), her own floor", async () => {
+    const grant: KeyGrant = {
+      scopes: [{ permissions: ["*"], workspaceIds: ["*"] }],
+      clientId: "app_test",
+    } as unknown as KeyGrant;
+    const read = (await runWithGrant(grant, () =>
+      runFrameReadOp(as(CAROL), "graph.skeleton", {}, null)
+    )) as GraphSkeletonAnswer;
+    expect(read.nodes.id).toEqual([]);
   });
 
   it("a member keeps their own floor", async () => {
