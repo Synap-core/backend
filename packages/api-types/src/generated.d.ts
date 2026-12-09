@@ -862,12 +862,35 @@ export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
  * it is. Absent on a move nobody's move caused. It says why, never whether: the
  * reactions guards read its chain and depth, the history shows it, and it is
  * never part of what makes a move a move.
+ *
+ * THE ONE CAUSE RECORD (reactions plan R1): an automation's hop is the same
+ * record, `by: "automation"`. On the wire it still travels under its older
+ * names (`automationContext`, {@link AutomationChainCause}), read as this
+ * record through {@link causeOfAutomationChain}. The chain is capped by
+ * `MAX_AUTOMATION_CHAIN_DEPTH` (`@synap-core/types/automations`).
  */
 export interface TransitionCause {
+	/**
+	 * Which engine fired the move. Absent means `"reaction"`: every cause
+	 * stored before R1 was a reaction's. Only a reaction's cause names a rule
+	 * the reactions guards look up (`causedBy`, `not_chained`).
+	 */
+	by?: "automation" | "reaction";
+	/** The reaction that fired (`by` reaction). */
 	reactionId?: string;
+	/** The automation that fired (`by: "automation"`). */
+	automationId?: string;
+	/** What fired it: a move's transition, or the automation run that wrote. */
 	transitionId: string;
+	/** The chain's first link: the first move's transition, or the root run. */
 	chainId: string;
+	/** How many links deep: 1 for the first caused move. */
 	depth: number;
+	/**
+	 * The automations already in this chain, the self-cycle list: an automation
+	 * named here never fires again in the same chain. Automation hops only.
+	 */
+	seenAutomationIds?: string[];
 }
 /**
  * ONE TRANSITION SHAPE (status-flow plan W1): what every status move carries,

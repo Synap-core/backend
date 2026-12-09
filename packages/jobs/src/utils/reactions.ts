@@ -30,17 +30,23 @@
  *     decided by the worker (`workers/reactions.ts`), not here;
  *   - every skip is logged with its reason (`recordReactionOutcomes`).
  */
-import type {
-  AnyTransitionPayload,
-  LifecycleCategory,
-  ProposalTransitionPayload,
-  TransitionCause,
-  TransitionSubjectType,
+import {
+  isReactionCause,
+  type AnyTransitionPayload,
+  type LifecycleCategory,
+  type ProposalTransitionPayload,
+  type TransitionCause,
+  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 
-/** How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps it short). */
-export const MAX_REACTION_DEPTH = 3;
+/**
+ * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
+ * it short): THE chain-depth cap, the same one the automation matcher stops
+ * at (`MAX_AUTOMATION_CHAIN_DEPTH`, reactions plan R1).
+ */
+export const MAX_REACTION_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;
 
 /** WHEN: the move a reaction listens to. Empty `to` and `category` = any move. */
 export interface ReactionWhen {
@@ -438,7 +444,9 @@ const targetKey = (w: PlannedWrite) =>
  * THE GUARDS, pure: which planned writes apply, which are proposed, which are
  * skipped and why. `planned` is every matching rule with the writes its
  * effect planned (an empty list: nothing to do, nothing logged).
- * `causedBy` is the rule that made the source move, when one did.
+ * `causedBy` is the rule that made the source move, when one did. Only a
+ * reaction's cause is "made by a rule" here: a move an automation caused
+ * (`by: "automation"`) fires its reactions, one link deeper in its chain.
  */
 export function decideReactionWrites(input: {
   source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
@@ -451,6 +459,8 @@ export function decideReactionWrites(input: {
   const decided: DecidedWrite[] = [];
   const skipped: SkippedWrite[] = [];
   const sourceCause = input.source.cause ?? null;
+  const ruleCause =
+    sourceCause && isReactionCause(sourceCause) ? sourceCause : null;
   const live: Array<{
     reaction: ReactionDeclaration;
     write: PlannedWrite;
@@ -477,10 +487,10 @@ export function decideReactionWrites(input: {
       skipAll("paused", "rule disabled");
       continue;
     }
-    if (sourceCause && !(input.causedBy?.chains === true)) {
+    if (ruleCause && !(input.causedBy?.chains === true)) {
       skipAll(
         "not_chained",
-        `caused by ${input.causedBy?.id ?? sourceCause.reactionId ?? "unknown"}, which does not chain`
+        `caused by ${input.causedBy?.id ?? ruleCause.reactionId ?? "unknown"}, which does not chain`
       );
       continue;
     }
