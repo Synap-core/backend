@@ -34,6 +34,20 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // TODO(E-wave W-e, capability runs, jobs, webhooks): read its door (`services/agent-add.ts`), replace UnreadPayload.
+  AGENT_ADD_QUEUED: {
+    type: "user.create.completed",
+    label: "Agent add queued",
+    domain: "Agents",
+    description:
+      "Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued).",
+    subject: { type: "user", id: "the agent's user" },
+    payload: P.UnreadPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
   AGENT_DUTY_CREATED: {
     type: "agent_duty.create.completed",
