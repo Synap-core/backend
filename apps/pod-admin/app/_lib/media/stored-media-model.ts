@@ -33,6 +33,7 @@ import {
   INLINE_VIDEO_MIME_TYPES,
   type MediaRef,
 } from "@synap-core/types/presentation";
+import { SETTING_ICON_MAX } from "@synap-core/types/capability-manifest";
 
 export type StoredMediaRef = Extract<MediaRef, { via: "stored" }>;
 
@@ -75,8 +76,12 @@ export function isInlineImage(mime: string | null | undefined): boolean {
   );
 }
 
-/** The longest inline picture the door draws (an app icon is at most 16 KB). */
-export const INLINE_PICTURE_MAX = 32_768;
+/**
+ * The longest inline picture the door draws, in characters: the one value
+ * that carries such a picture today is an app's icon in a tool's settings,
+ * whose cap the contract holds (`SETTING_ICON_MAX`).
+ */
+export const INLINE_PICTURE_MAX = SETTING_ICON_MAX;
 const INLINE_PICTURE =
   /^data:([a-z]+\/[a-z0-9.+-]+);base64,[A-Za-z0-9+/]+={0,2}$/;
 

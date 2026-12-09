@@ -125,18 +125,20 @@ export type KnownFolder = LocationTarget["folders"][number];
 /**
  * The folder a computer reported that holds `path` (the path itself or its
  * nearest parent it reported), when its free space is known. A sub-folder
- * sits on its parent's disk, so its free space is the parent's.
+ * sits on its parent's disk, so its free space is the parent's. On macOS
+ * the disk ignores case (`/Users/Me` is `/users/me`), so the match does too.
  */
 export function folderHolding(
   target: LocationTarget | null | undefined,
   path: string
 ): KnownFolder | null {
-  const want = path.trim().replace(/\/+$/, "");
+  const fold = (p: string) => (target?.os === "darwin" ? p.toLowerCase() : p);
+  const want = fold(path.trim().replace(/\/+$/, ""));
   if (!target || !want) return null;
   let best: KnownFolder | null = null;
   for (const f of target.folders) {
     if (f.freeBytes === null) continue;
-    const at = f.path.replace(/\/+$/, "") || "/";
+    const at = fold(f.path.replace(/\/+$/, "")) || "/";
     const holds = want === at || want.startsWith(at === "/" ? "/" : `${at}/`);
     if (holds && (!best || at.length > best.path.replace(/\/+$/, "").length))
       best = f;
@@ -147,12 +149,19 @@ export function folderHolding(
 /**
  * The free space a size bound by `freeSpace` is capped by, and where it was
  * read:
- *   known    a folder's last check: the location this form names (its
- *            computer and folder), else the computer it installs on (its
- *            most recently checked folder)
- *   unknown  the computers were read, but no folder check answers
+ *   known    a folder's last check (`checkedAt`, said with it): the
+ *            location this form names (its computer and folder); a form
+ *            with no location: the computer it installs on (its most
+ *            recently checked folder)
+ *   unknown  the computers were read, but nothing answers: the form's
+ *            location is still blank (never the install computer's disk
+ *            instead: the data goes to the location), or no folder check
  *   unread   the pod did not send the computers (`locationTargets` null):
  *            never shown as "no free space"
+ *
+ * The contract's `boundBy: "freeSpace"` names no setting or folder it
+ * applies to; this order is pod admin's reading of it (pod finding
+ * 72123153).
  */
 export type FreeSpace =
   | {
@@ -160,6 +169,7 @@ export type FreeSpace =
       freeBytes: number;
       path: string;
       computerName: string;
+      checkedAt: string;
     }
   | { state: "unknown" }
   | { state: "unread" };
@@ -176,18 +186,19 @@ export function freeSpaceFor(
   );
   if (location?.kind === "field") {
     const v = draft[location.field.key];
-    if (isComputerFolderDraft(v) && v.computerId && v.path.trim()) {
-      const target = targets.find((t) => t.id === v.computerId) ?? null;
-      const f = folderHolding(target, v.path);
-      return f && target
-        ? {
-            state: "known",
-            freeBytes: f.freeBytes!,
-            path: f.path,
-            computerName: target.name,
-          }
-        : { state: "unknown" };
-    }
+    if (!isComputerFolderDraft(v) || !v.computerId || !v.path.trim())
+      return { state: "unknown" };
+    const target = targets.find((t) => t.id === v.computerId) ?? null;
+    const f = folderHolding(target, v.path);
+    return f && target
+      ? {
+          state: "known",
+          freeBytes: f.freeBytes!,
+          path: f.path,
+          computerName: target.name,
+          checkedAt: f.checkedAt,
+        }
+      : { state: "unknown" };
   }
   const target = targets.find((t) => t.id === installComputerId) ?? null;
   const latest = (target?.folders ?? [])
@@ -199,6 +210,7 @@ export function freeSpaceFor(
         freeBytes: latest.freeBytes!,
         path: latest.path,
         computerName: target.name,
+        checkedAt: latest.checkedAt,
       }
     : { state: "unknown" };
 }
@@ -221,6 +233,68 @@ export function sizeCeiling(field: FormField, free: FreeSpace): number | null {
       ? Math.min(declared, bound)
       : (declared ?? bound);
   return bytes === null ? null : +(bytes / factor).toFixed(3);
+}
+
+// ── What the form shows at rest (rule surfaces §3: at most 15 controls) ────
+
+/**
+ * The form's share of the card's 15-control budget: the card keeps three
+ * for itself (the computer pick, the one action, the "more settings"
+ * disclosure).
+ */
+export const FORM_CONTROL_BUDGET = 12;
+
+/** How many controls one row draws at rest (a chip's remove button counts). */
+export function restingControls(
+  row: FormRow,
+  draft: Draft,
+  free: FreeSpace
+): number {
+  const value = draft[row.kind === "field" ? row.field.key : row.setting.key];
+  if (row.kind === "objectList") {
+    const subs =
+      row.setting.items?.type === "object" ? row.setting.items.fields : [];
+    const rows = Array.isArray(value) ? value.length : 0;
+    return rows * (subs.length + 1) + 1;
+  }
+  const f = row.field;
+  if (f.type === "computer-folder") return 2;
+  if (f.type === "size") {
+    const ceiling = sizeCeiling(f, free);
+    const floor = (f.constraints?.min ?? 0) / unitFactor(f);
+    return ceiling !== null && ceiling > floor ? 2 : 1;
+  }
+  if (holdsMany(f) && !(f.type === "tags" && f.constraints?.options))
+    return (Array.isArray(value) ? value.length : 0) + 1;
+  return 1;
+}
+
+/**
+ * The rows folded behind "more settings": none while the form fits its
+ * budget; over it, every row the tool sets by itself (a declared default,
+ * not required). What needs the person (required, no default) stays in
+ * view; the form also keeps in view a folded row the pod refused. Read once
+ * when the form opens (the form latches it), so a row never vanishes while
+ * the person types.
+ */
+export function foldedKeys(
+  rows: readonly FormRow[],
+  draft: Draft,
+  free: FreeSpace,
+  defaults: Record<string, unknown>
+): Set<string> {
+  const total = rows.reduce((n, r) => n + restingControls(r, draft, free), 0);
+  if (total <= FORM_CONTROL_BUDGET) return new Set();
+  const out = new Set<string>();
+  for (const r of rows) {
+    const key = r.kind === "field" ? r.field.key : r.setting.key;
+    const required =
+      r.kind === "field"
+        ? r.field.required === true
+        : r.setting.required === true;
+    if (Object.hasOwn(defaults, key) && !required) out.add(key);
+  }
+  return out;
 }
 
 // ── The draft a form holds ──────────────────────────────────────────────────
@@ -296,7 +370,11 @@ function objectRows(
   return value.map((item) => {
     const row: Record<string, string | boolean> = {};
     for (const sub of subs) {
-      const v = (item as Record<string, unknown> | null)?.[sub.key];
+      // A sub-field the item does not carry (or carries as null) starts at
+      // its default, as a new row does (`blankRow`) and as the pod fills it
+      // (`resolveSettings`).
+      const own = (item as Record<string, unknown> | null)?.[sub.key];
+      const v = own === undefined || own === null ? sub.default : own;
       row[sub.key] =
         sub.type === "boolean"
           ? v === true
@@ -360,6 +438,9 @@ function fieldWire(field: FormField, value: DraftValue | undefined): unknown {
     case "boolean":
       return value === true;
     case "number":
+    case "currency":
+    case "rating":
+      // Drawn as numbers (`CONTROLS`), sent as numbers.
       return typeof value === "string" && value.trim() === ""
         ? undefined
         : numberOf(String(value));
@@ -396,8 +477,6 @@ function fieldWire(field: FormField, value: DraftValue | undefined): unknown {
     case "url":
     case "email":
     case "phone":
-    case "currency":
-    case "rating":
     case "entity-link":
     case "richtext":
     case "secret":

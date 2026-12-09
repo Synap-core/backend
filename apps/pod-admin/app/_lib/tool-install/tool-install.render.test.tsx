@@ -40,7 +40,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { CONTROLS, ToolSettingsForm } from "./settings-form";
-import { FORM_FIELD_TYPES } from "@synap-core/types/form-spec";
+import { FORM_FIELD_TYPES, type FormField } from "@synap-core/types/form-spec";
 import type { SettingsDeclaration } from "@synap-core/types/capability-manifest";
 import { ToolConsent } from "./consent";
 import { Installer } from "./tool-installer";
@@ -118,11 +118,59 @@ describe("ToolSettingsForm — every field type", () => {
       )
     );
 
-  it("draws each field by its label", () => {
+  // Rules out: a form over the 15-control budget drawn whole at rest, or
+  // folding a field the person must fill (required, or no default).
+  it("over its budget: what the tool sets by itself waits behind one door", () => {
     const page = render();
-    for (const f of DECL.fields) expect(page).toContain(f.label);
+    const folded = [
+      "mode",
+      "spoolLimitMb",
+      "paused",
+      "screen",
+      "keepFree",
+      "buffer",
+    ];
+    for (const f of DECL.fields) {
+      if (folded.includes(f.key)) expect(page).not.toContain(f.label);
+      else expect(page).toContain(f.label);
+    }
+    expect(page).toContain("6 more settings");
     // a list of objects: its sub-fields' add button
     expect(page).toContain("Add");
+  });
+
+  // Rules out: a refused field hidden behind the door, the person told to
+  // fix what they cannot see.
+  it("a folded field the pod refused stays in view", () => {
+    const page = render([{ key: "mode", message: "Mode is not allowed" }]);
+    expect(page).toContain("Mode");
+    expect(page).toContain("Mode is not allowed");
+    expect(page).toContain("5 more settings");
+  });
+
+  it("a form within its budget folds nothing", () => {
+    const small: SettingsDeclaration = {
+      version: 2,
+      fields: DECL.fields.filter((f) =>
+        ["storage", "mode", "spoolLimitMb"].includes(f.key)
+      ),
+    };
+    const page = text(
+      renderToStaticMarkup(
+        <ToolSettingsForm
+          declaration={small}
+          draft={initialDraft(small, null)}
+          onChange={() => undefined}
+          firstInstall
+          consent={CONSENT}
+          targets={TARGETS}
+          computerId="pc-1"
+        />
+      )
+    );
+    expect(page).toContain("Mode");
+    expect(page).toContain("Local spool limit (MB)");
+    expect(page).not.toContain("more setting");
   });
 
   it("a choicesFrom field says its choices appear once installed", () => {
@@ -135,8 +183,26 @@ describe("ToolSettingsForm — every field type", () => {
     expect(page).toContain("Never a whole disk or your whole home folder.");
   });
 
-  it("a default is said", () => {
-    expect(render()).toContain("Default: 5000");
+  it("a default is said; a choice's by its option's label", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <ToolSettingsForm
+          declaration={{
+            version: 2,
+            fields: DECL.fields.filter((f) =>
+              ["mode", "spoolLimitMb"].includes(f.key)
+            ),
+          }}
+          draft={initialDraft(DECL, null)}
+          onChange={() => undefined}
+          firstInstall
+          consent={null}
+          targets={TARGETS}
+        />
+      )
+    );
+    expect(page).toContain("Default: 5000");
+    expect(page).toContain("Default: Record everything");
   });
 
   // Rules out: INVALID_SETTINGS shown as one banner the person must map to a field.
@@ -161,7 +227,7 @@ describe("ToolSettingsForm — every field type", () => {
     // The field's message comes after its label and before the next field's.
     const at = page.indexOf("Storage folder is required");
     expect(at).toBeGreaterThan(page.indexOf("Storage folder"));
-    expect(at).toBeLessThan(page.indexOf("Mode"));
+    expect(at).toBeLessThan(page.indexOf("Label"));
   });
 });
 
@@ -273,11 +339,90 @@ describe("the controls — one per member of the shared form vocabulary", () => 
       boundBy: "freeSpace",
     });
     const html = draw(decl, { targets: null });
-    expect(text(html)).toContain("Your computers were not read for this form.");
+    expect(text(html)).toContain("Your computers could not be read here.");
     expect(html).not.toContain('type="range"');
     expect(text(draw(decl, { targets: [] }))).toContain(
       "Free space there is not known yet"
     );
+  });
+
+  // Rules out: the "over the free space" warning on a size the free space
+  // does not bound (it would mark a valid value as wrong).
+  it("size with no boundBy: never 'over the free space', no slider from the disk", () => {
+    const html = draw(
+      one({ key: "chunk", label: "Chunk size", type: "size", unit: "GB" }),
+      { draft: { chunk: "500" } }
+    );
+    const page = text(html);
+    expect(page).toContain("Chunk size");
+    expect(page).not.toContain("More than the");
+    expect(page).not.toContain("free in");
+    expect(html).not.toContain('type="range"');
+    expect(html).not.toMatch(/<input[^>]*type="number"[^>]*max=/);
+  });
+
+  // Rules out: a native max read off the disk on the typed number (a kept
+  // value above today's free space blocked every save).
+  it("size bound by the free space: the typed number carries no max, any step", () => {
+    const html = draw(
+      one({
+        key: "keepFree",
+        label: "Keep free",
+        type: "size",
+        unit: "GB",
+        boundBy: "freeSpace",
+      })
+    );
+    const input = html.match(/<input[^>]*type="number"[^>]*>/)?.[0] ?? "";
+    expect(input).not.toBe("");
+    expect(input).not.toMatch(/\smax=/);
+    expect(input).toContain('step="any"');
+  });
+
+  // The types no tool setting maps to today, drawn by their control directly.
+  const control = (field: FormField, value: string) => {
+    const Control = CONTROLS[field.type];
+    return renderToStaticMarkup(
+      <Control
+        field={field}
+        value={value}
+        onChange={() => undefined}
+        problems={[]}
+        ctx={{
+          firstInstall: true,
+          consent: null,
+          folders: new Set<string>(),
+          defaults: {},
+          targets: TARGETS,
+          free: { state: "unknown" },
+          isDisabled: false,
+          locale: "en",
+        }}
+      />
+    );
+  };
+
+  // Rules out: a secret typed in clear on the screen.
+  it("secret: a password input", () => {
+    const html = control({ key: "token", label: "Token", type: "secret" }, "");
+    expect(html).toMatch(/<input[^>]*type="password"/);
+  });
+
+  // Rules out: a status drawn as its raw token (a hand-written label map's
+  // gap): an option with no label reads through the vocabulary door.
+  it("status: an option with no label is said by the vocabulary", () => {
+    const page = text(
+      control(
+        {
+          key: "state",
+          label: "State",
+          type: "status",
+          constraints: { options: [{ value: "auto_approved" }] },
+        },
+        "auto_approved"
+      )
+    );
+    expect(page).toContain("Auto-approved");
   });
 
   it("duration: a number in its declared unit", () => {
@@ -355,7 +500,7 @@ describe("the controls — one per member of the shared form vocabulary", () => 
     expect(empty).toContain("You have no computer connected yet.");
     expect(draw(LOCATION, { targets: [] })).toContain('href="/my-devices"');
     const unread = text(draw(LOCATION, { targets: null }));
-    expect(unread).toContain("Your computers were not read for this form.");
+    expect(unread).toContain("Your computers could not be read here.");
     expect(unread).not.toContain("You have no computer connected yet.");
   });
 
@@ -532,6 +677,43 @@ describe("Installer — the computer picker", () => {
     expect(at("installed")).toContain("Save its settings on Studio Mac");
     expect(at("failed")).toContain("Install on Studio Mac");
     expect(at("failed")).not.toContain("Save its settings");
+  });
+
+  // Rules out: the call site folding an unread `locationTargets` (null)
+  // into an empty list, drawn as "You have no computer connected yet."
+  it("a location with the computers not read says so, never 'no computer'", () => {
+    const located = {
+      ...PLACEMENT,
+      settings: {
+        version: 2,
+        fields: [
+          {
+            key: "storeOn",
+            label: "Store recordings on",
+            type: "location",
+            engine: { setting: "storage" },
+          },
+        ],
+      } as SettingsDeclaration,
+    };
+    const unread = text(
+      renderToStaticMarkup(
+        <Installer
+          placement={{ ...located, locationTargets: null } as ToolPlacement}
+        />
+      )
+    );
+    expect(unread).toContain("Store recordings on");
+    expect(unread).toContain("Your computers could not be read here.");
+    expect(unread).not.toContain("You have no computer connected yet.");
+    const empty = text(
+      renderToStaticMarkup(
+        <Installer
+          placement={{ ...located, locationTargets: [] } as ToolPlacement}
+        />
+      )
+    );
+    expect(empty).toContain("You have no computer connected yet.");
   });
 
   it("no computer: says so and opens the person's computers", () => {

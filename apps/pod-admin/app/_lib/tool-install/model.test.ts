@@ -5,7 +5,10 @@
  * case names what it rules out.
  */
 import { describe, expect, it } from "vitest";
-import { SETTING_TYPES } from "@synap-core/types/capability-manifest";
+import {
+  SETTING_TYPES,
+  type SettingsDeclaration,
+} from "@synap-core/types/capability-manifest";
 import { DECL, row } from "./test-fixtures";
 import { settingsToFormSpec } from "@synap-core/types/capability-manifest";
 import {
@@ -186,12 +189,44 @@ describe("free space where a size applies", () => {
       freeBytes: 30e9,
       path: "/data/screen",
       computerName: "Library box",
+      checkedAt: "2026-12-06T09:00:00.000Z",
     });
-    expect(freeSpaceFor(rows, start, TARGETS, "pc-1")).toMatchObject({
+    // A form with no location: the computer it installs on.
+    const noLocation = formRows({
+      version: 2,
+      fields: DECL.fields.filter((f) => f.type !== "location"),
+    });
+    expect(freeSpaceFor(noLocation, start, TARGETS, "pc-1")).toEqual({
       state: "known",
       freeBytes: 120e9,
+      path: "/Users/me/Movies",
       computerName: "Studio Mac",
+      checkedAt: "2026-12-08T09:00:00.000Z",
     });
+  });
+
+  // Rules out: a blank location answered with the install computer's disk
+  // (the data goes to the location, which may be another computer).
+  it("a form whose location is still blank: unknown, never the install computer's disk", () => {
+    expect(freeSpaceFor(rows, start, TARGETS, "pc-1")).toEqual({
+      state: "unknown",
+    });
+    const computerOnly = {
+      ...start,
+      storeOn: { computerId: "pc-1", path: "" },
+    };
+    expect(freeSpaceFor(rows, computerOnly, TARGETS, "pc-1")).toEqual({
+      state: "unknown",
+    });
+  });
+
+  // Rules out: a macOS folder typed in another case read as unknown (the
+  // disk ignores case), and Linux folded the same way (it does not).
+  it("on macOS a folder matches whatever its case; on Linux it does not", () => {
+    expect(folderHolding(TARGETS[0], "/users/ME/movies/clips")?.path).toBe(
+      "/Users/me/Movies"
+    );
+    expect(folderHolding(TARGETS[1], "/DATA/screen")).toBeNull();
   });
 
   // Rules out: "not read" folded into "no free space" or "no computer" (an
@@ -217,6 +252,7 @@ describe("free space where a size applies", () => {
       freeBytes: 30e9,
       path: "/data",
       computerName: "x",
+      checkedAt: "2026-12-07T09:00:00.000Z",
     };
     expect(sizeCeiling(keepFree, known)).toBe(30);
     expect(sizeCeiling(keepFree, { state: "unknown" })).toBeNull();
@@ -322,6 +358,35 @@ describe("the draft and what is sent", () => {
       ],
     };
     expect(settingsToSend(DECL, back, start, kept)).toEqual({});
+  });
+
+  // Rules out: a kept row missing a sub-field drawn blank (or a switch
+  // off) where a new row starts at the sub-field's default.
+  it("a kept row's missing sub-field starts at its default, booleans included", () => {
+    const decl: SettingsDeclaration = {
+      version: 2,
+      fields: [
+        {
+          key: "rules",
+          label: "Rules",
+          type: "list",
+          items: {
+            type: "object",
+            fields: [
+              { key: "app", label: "App", type: "text", default: "Mail" },
+              { key: "keep", label: "Keep", type: "boolean", default: true },
+            ],
+          },
+        },
+      ],
+    };
+    const d = initialDraft(decl, {
+      rules: [{}, { app: "Notes", keep: false }],
+    });
+    expect(d.rules).toEqual([
+      { app: "Mail", keep: true },
+      { app: "Notes", keep: false },
+    ]);
   });
 
   it("values compare whatever the key order", () => {

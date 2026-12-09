@@ -348,7 +348,9 @@ export function InlinePicture({
   fallback?: ReactNode;
 }) {
   const src = inlinePictureSrc(value);
-  if (!src) return <>{fallback}</>;
+  // A picture the browser cannot decode falls back too, never a broken icon.
+  const [broken, setBroken] = useState<string | null>(null);
+  if (!src || broken === src) return <>{fallback}</>;
   return (
     <img
       src={src}
@@ -356,6 +358,7 @@ export function InlinePicture({
       width={edge}
       height={edge}
       decoding="async"
+      onError={() => setBroken(src)}
       className={className}
     />
   );

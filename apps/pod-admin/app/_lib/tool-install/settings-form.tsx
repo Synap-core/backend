@@ -34,7 +34,7 @@ import {
   Switch,
   Textarea,
 } from "@heroui/react";
-import { Plus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useState, type ComponentType, type ReactNode } from "react";
 import {
@@ -43,13 +43,18 @@ import {
   type SettingField,
   type SettingsDeclaration,
 } from "@synap-core/types/capability-manifest";
-import type {
-  FormField,
-  FormFieldOption,
-  FormFieldType,
+import {
+  SIZE_UNIT_BYTES,
+  type FormField,
+  type FormFieldOption,
+  type FormFieldType,
+  type SizeUnit,
 } from "@synap-core/types/form-spec";
-import { formatBytes } from "@synap-core/types/value-format";
-import { resolveDeviceStatusLabel } from "@synap-core/types/vocabulary";
+import { formatBytes, formatRelative } from "@synap-core/types/value-format";
+import {
+  resolveDeviceStatusLabel,
+  resolveStatusLabel,
+} from "@synap-core/types/vocabulary";
 import type { Locale } from "@synap-core/types/i18n";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { InlinePicture } from "../media/media-view";
@@ -61,6 +66,7 @@ import {
   folderHolding,
   folderKeys,
   folderLooksWrong,
+  foldedKeys,
   formRows,
   freeSpaceFor,
   holdsMany,
@@ -70,6 +76,7 @@ import {
   unitFactor,
   type Draft,
   type DraftValue,
+  type FormRow,
   type FreeSpace,
   type InstallConsent,
   type LocationTarget,
@@ -122,6 +129,20 @@ export function ToolSettingsForm({
     isDisabled,
     locale,
   };
+  // Over the card's control budget, what the tool sets by itself waits one
+  // rung away (rule ui-composition §0.3); what needs the person stays, and
+  // so does a folded row the pod refused. Latched when the form opens: a
+  // row never vanishes while the person types.
+  const [folded] = useState(() =>
+    foldedKeys(rows, draft, ctx.free, ctx.defaults)
+  );
+  const [showAll, setShowAll] = useState(false);
+  const keyOf = (r: FormRow) =>
+    r.kind === "field" ? r.field.key : r.setting.key;
+  const shown = showAll
+    ? rows
+    : rows.filter((r) => !folded.has(keyOf(r)) || !!byKey[keyOf(r)]);
+  const hidden = rows.length - shown.length;
   return (
     <div className="flex flex-col gap-3">
       {whole.length > 0 && (
@@ -136,7 +157,7 @@ export function ToolSettingsForm({
           </ul>
         </div>
       )}
-      {rows.map((row) => {
+      {shown.map((row) => {
         if (row.kind === "objectList")
           return (
             <ObjectList
@@ -168,6 +189,21 @@ export function ToolSettingsForm({
           </div>
         );
       })}
+      {(showAll ? folded.size > 0 : hidden > 0) && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="w-fit"
+          aria-expanded={showAll}
+          startContent={
+            showAll ? <ChevronUp size={14} /> : <ChevronDown size={14} />
+          }
+          onPress={() => setShowAll((v) => !v)}
+        >
+          {showAll ? t("form.fewer") : t("form.more", { n: hidden })}
+        </Button>
+      )}
     </div>
   );
 }
@@ -196,11 +232,18 @@ interface ControlProps {
   ctx: FormContext;
 }
 
+/**
+ * Every control validates the ARIA way, never natively: the pod checks the
+ * values (`INVALID_SETTINGS`), and a native constraint (a `max` read off a
+ * disk that has since filled, a step a kept 1.5 GB misses, a custom
+ * validity) would block every save of the form it sits in.
+ */
 const FIELD = {
   size: "sm" as const,
   radius: "md" as const,
   variant: "bordered" as const,
   className: "max-w-md",
+  validationBehavior: "aria" as const,
 };
 
 /** The props every control's HeroUI field shares. */
@@ -223,7 +266,10 @@ function useDescription(
 ): string | undefined {
   const t = useT(CATALOGS);
   const note = choicesNote(field, ctx.firstInstall);
-  const def = ctx.defaults[field.key];
+  const raw = ctx.defaults[field.key];
+  // A choice's default is said by its option's label, never its stored value.
+  const def =
+    field.constraints?.options?.find((o) => o.value === raw)?.label ?? raw;
   const lines = [
     field.help,
     note === "later" ? t("field.choicesLater") : null,
@@ -242,8 +288,22 @@ function useDescription(
 
 const textOf = (v: DraftValue | undefined) => (typeof v === "string" ? v : "");
 
+/** A size's unit as the byte formatter writes it in the reader's language (GB, Go). */
+function sizeUnitLabel(field: FormField, locale: Locale): string {
+  const unit = field.constraints?.unit;
+  const bytes =
+    unit && Object.hasOwn(SIZE_UNIT_BYTES, unit)
+      ? SIZE_UNIT_BYTES[unit as SizeUnit]
+      : null;
+  return bytes
+    ? formatBytes(bytes, { locale }).replace(/^[\d.,\s]+/, "")
+    : (unit ?? "");
+}
+
 /** A one-line text; a folder setting says what the tool may do there and its rules. */
-function textControl(inputType: "text" | "url" | "email" | "tel" | "date") {
+function textControl(
+  inputType: "text" | "url" | "email" | "tel" | "date" | "password"
+) {
   return function TextControl(props: ControlProps) {
     const t = useT(CATALOGS);
     const { field, value, onChange, ctx } = props;
@@ -302,7 +362,7 @@ function NumberControl(props: ControlProps) {
       description={description}
       min={field.constraints?.min}
       max={field.constraints?.max}
-      step={field.constraints?.integer ? 1 : undefined}
+      step="any"
       value={textOf(props.value)}
       onValueChange={props.onChange}
     />
@@ -346,10 +406,27 @@ function EnumControl(props: ControlProps) {
       }
     >
       {options.map((o) => (
-        <SelectItem key={o.value}>{o.label ?? o.value}</SelectItem>
+        <SelectItem key={o.value}>
+          {optionLabel(props.field, o, props.ctx)}
+        </SelectItem>
       ))}
     </Select>
   );
+}
+
+/**
+ * An option's words: its declared label; a status or a priority with none
+ * reads through the vocabulary door, any other value as it is.
+ */
+function optionLabel(
+  field: FormField,
+  o: FormFieldOption,
+  ctx: FormContext
+): string {
+  if (o.label) return o.label;
+  return field.type === "status" || field.type === "priority"
+    ? resolveStatusLabel(o.value, ctx.locale)
+    : o.value;
 }
 
 const listOf = (v: DraftValue | undefined): string[] =>
@@ -397,7 +474,7 @@ function AppIcon({ option }: { option: FormFieldOption | undefined }) {
           aria-hidden
           className="inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-foreground/10 text-[10px] font-medium text-foreground/70"
         >
-          {name.slice(0, 1).toUpperCase()}
+          {(Array.from(name)[0] ?? "?").toUpperCase()}
         </span>
       }
     />
@@ -578,7 +655,7 @@ function TypedValues(
 function SizeControl(props: ControlProps) {
   const t = useT(CATALOGS);
   const { field, value, onChange, ctx } = props;
-  const unit = field.constraints?.unit ?? "";
+  const unit = sizeUnitLabel(field, ctx.locale);
   const bound = field.constraints?.boundBy === "freeSpace";
   const ceiling = sizeCeiling(field, ctx.free);
   const floor = +((field.constraints?.min ?? 0) / unitFactor(field)).toFixed(3);
@@ -587,7 +664,10 @@ function SizeControl(props: ControlProps) {
   const freeText = free
     ? formatBytes(free.freeBytes, { locale: ctx.locale })
     : "";
+  // Over the free space is a warning, never a block: only for a size bound
+  // by it, and with no native `max` (a kept value may predate a full disk).
   const over =
+    bound &&
     !!free &&
     textOf(value).trim() !== "" &&
     typed * unitFactor(field) > free.freeBytes;
@@ -600,6 +680,9 @@ function SizeControl(props: ControlProps) {
                 free: freeText,
                 path: free.path,
                 computer: free.computerName,
+                when: formatRelative(free.checkedAt, Date.now(), {
+                  locale: ctx.locale,
+                }),
               })
             : ctx.free.state === "unread"
               ? t("field.computersUnread")
@@ -617,8 +700,9 @@ function SizeControl(props: ControlProps) {
         type="number"
         inputMode="decimal"
         description={description}
+        classNames={{ description: "break-words" }}
         min={floor}
-        max={ceiling ?? undefined}
+        step="any"
         endContent={
           <span className="text-[12px] text-foreground/60">{unit}</span>
         }
@@ -681,6 +765,7 @@ function DurationControl(props: ControlProps) {
           ? +(field.constraints.max / factor).toFixed(3)
           : undefined
       }
+      step="any"
       endContent={
         <span className="text-[12px] text-foreground/60">{shown}</span>
       }
@@ -769,6 +854,9 @@ function ComputerFolderControl(props: ControlProps) {
                     free: formatBytes(known.freeBytes!, { locale: ctx.locale }),
                     path: known.path,
                     computer: target!.name,
+                    when: formatRelative(known.checkedAt, Date.now(), {
+                      locale: ctx.locale,
+                    }),
                   })
                 : target && loc.path.trim() && !pathProblem
                   ? t("field.freeUnknown")
@@ -776,6 +864,7 @@ function ComputerFolderControl(props: ControlProps) {
             ]
               .filter(Boolean)
               .join(" ")}
+            classNames={{ description: "break-words" }}
             isInvalid={!!pathProblem}
             errorMessage={pathProblem ? t("field.locationWrong") : undefined}
             value={loc.path}
@@ -812,7 +901,7 @@ export const CONTROLS = {
   rating: NumberControl,
   "entity-link": TextControl,
   richtext: LongTextControl,
-  secret: TextControl,
+  secret: textControl("password"),
   size: SizeControl,
   duration: DurationControl,
   app: AppControl,
@@ -890,6 +979,7 @@ function ObjectList({
                 variant="bordered"
                 label={sub.label}
                 className="w-44"
+                validationBehavior="aria"
                 isDisabled={isDisabled}
                 selectedKeys={row[sub.key] ? [String(row[sub.key])] : []}
                 onSelectionChange={(keys) =>
@@ -908,6 +998,8 @@ function ObjectList({
                 variant="bordered"
                 label={sub.label}
                 type={sub.type === "number" ? "number" : "text"}
+                step={sub.type === "number" ? "any" : undefined}
+                validationBehavior="aria"
                 className="w-44"
                 isDisabled={isDisabled}
                 value={

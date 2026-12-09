@@ -69,9 +69,9 @@ export const en = {
     "A full path as that computer names it, starting with /. Not ~.",
   "field.locationWrong": "This folder will be refused on that computer.",
   "field.computersUnread":
-    "Your computers were not read for this form. Close it and open it again.",
+    "Your computers could not be read here. Reload the page to try again.",
   "field.noComputers": "You have no computer connected yet.",
-  "field.freeOn": "{free} free in {path} on {computer}.",
+  "field.freeOn": "{free} free in {path} on {computer}, checked {when}.",
   "field.freeUnknown":
     "Free space there is not known yet: the computer reports it once it checks the folder.",
   "field.overFree": "More than the {free} free there.",
@@ -79,6 +79,8 @@ export const en = {
   "field.noMatch": "Nothing matches.",
   "field.addValue": "Type a value, then press Enter.",
   "form.problems": "These settings can’t be saved:",
+  "form.more": "{n, plural, one {# more setting} other {# more settings}}",
+  "form.fewer": "Fewer settings",
   "consent.title": "Before it installs on {computer}",
   "consent.installs": "What it installs on {system}",
   "consent.noSystem": "It declares nothing to install on {system}.",
@@ -185,9 +187,9 @@ export const fr: Catalog<typeof en> = {
     "Un chemin complet tel que cet ordinateur le nomme, qui commence par /. Pas ~.",
   "field.locationWrong": "Ce dossier sera refusé sur cet ordinateur.",
   "field.computersUnread":
-    "Vos ordinateurs n’ont pas été lus pour ce formulaire. Fermez-le et rouvrez-le.",
+    "Vos ordinateurs n’ont pas pu être lus ici. Rechargez la page pour réessayer.",
   "field.noComputers": "Aucun ordinateur n’est encore connecté.",
-  "field.freeOn": "{free} libres dans {path} sur {computer}.",
+  "field.freeOn": "{free} libres dans {path} sur {computer}, vérifié {when}.",
   "field.freeUnknown":
     "L’espace libre n’y est pas encore connu : l’ordinateur l’indique quand il vérifie le dossier.",
   "field.overFree": "Plus que les {free} libres à cet endroit.",
@@ -197,6 +199,8 @@ export const fr: Catalog<typeof en> = {
   "field.maxItems":
     "{n, plural, one {Jusqu’à # élément.} other {Jusqu’à # éléments.}}",
   "form.problems": "Ces réglages ne peuvent pas être enregistrés :",
+  "form.more": "{n, plural, one {# autre réglage} other {# autres réglages}}",
+  "form.fewer": "Moins de réglages",
   "consent.title": "Avant l’installation sur {computer}",
   "consent.installs": "Ce qu’il installe sur {system}",
   "consent.noSystem": "Il ne déclare rien à installer sur {system}.",
