@@ -409,6 +409,34 @@ export function initialDraft(
   return draft;
 }
 
+type ObjectSubField = Extract<
+  NonNullable<SettingField["items"]>,
+  { type: "object" }
+>["fields"][number];
+
+/**
+ * Is this sub-field drawn for this row? DISPLAY ONLY (`showWhen`, the pod
+ * never refuses a value for it): shown unless its sibling's chosen option is
+ * known and does not carry the tag. Shown when it cannot tell: nothing
+ * chosen yet, or the sibling's choices are not known here (a `choicesFrom`
+ * sibling is typed in this form).
+ */
+export function subFieldShown(
+  sub: ObjectSubField,
+  row: Record<string, string | boolean>,
+  subs: readonly ObjectSubField[]
+): boolean {
+  const when = sub.showWhen;
+  if (!when) return true;
+  const sibling = subs.find((s) => s.key === when.field);
+  const chosen = row[when.field];
+  if (!sibling?.options || typeof chosen !== "string" || chosen === "")
+    return true;
+  const option = sibling.options.find((o) => o.value === chosen);
+  if (!option) return true;
+  return (option.tags ?? []).includes(when.tag);
+}
+
 /** A blank sub-field row for a list of objects (each sub-field's default). */
 export function blankRow(
   field: SettingField
@@ -659,7 +687,8 @@ export function consentFor(
 // ── An installation's marks ─────────────────────────────────────────────────
 
 /**
- * What an installation row says, in order of what a person acts on: the
+ * What an installation row says, in order of what a person acts on: why a
+ * planned one has not started (`waiting`), the
  * pod's word on a pod-filed ask that needs them (`statusDetail`), then why it
  * is not healthy (`healthDetail`), then the tool's own state when it is not
  * simply running, then a broken post-install block. Each is a fact the pod
@@ -668,12 +697,16 @@ export function consentFor(
 export function installationNotes(
   row: InstallationRow
 ): Array<
+  | { kind: "waiting"; text: string }
   | { kind: "statusDetail"; text: string }
   | { kind: "health"; text: string }
   | { kind: "tool"; state: "paused" | "stopped"; reason: string | null }
   | { kind: "postInstallProblem"; text: string }
 > {
   const out: ReturnType<typeof installationNotes> = [];
+  // A planned install that has not started says why, first (the pod derives
+  // it: the switch, the key, the computer's runner, or queued).
+  if (row.waiting) out.push({ kind: "waiting", text: row.waiting.text });
   if (row.statusDetail)
     out.push({ kind: "statusDetail", text: row.statusDetail });
   // A stopped tool's reason IS the degraded health's detail: said once.

@@ -445,7 +445,7 @@ export async function recordComputerSystem(
  */
 export const HOST_RUNNER_GAP_SECONDS = 30 * 60;
 /** How often a runner's last-seen time is written (at most). */
-const HOST_RUNNER_SEEN_WRITE_SECONDS = 5 * 60;
+export const HOST_RUNNER_SEEN_WRITE_SECONDS = 5 * 60;
 
 /** A runner process's id, as its lease body sends it (`runner`). */
 const RUNNER_ID = /^[0-9a-f-]{8,64}$/i;

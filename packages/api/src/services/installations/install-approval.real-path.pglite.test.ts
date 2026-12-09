@@ -171,6 +171,7 @@ import { pickComputerSpec } from "@synap-core/types/capability-manifest";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { installationHandlers } from "../../routers/mcp/handlers/installations.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { HOST_RUNNER_KEYS_SQL } from "./__fixtures__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEF = JSON.parse(
@@ -213,6 +214,7 @@ beforeAll(async () => {
       }),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   await q(
     `INSERT INTO cp_catalog_cache (source, kind, slug, name, description, version, definition)
      VALUES ($1, 'capability', 'media-ffmpeg', $2, $3, $5, $4::jsonb)`,

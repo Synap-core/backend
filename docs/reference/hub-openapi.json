@@ -7864,6 +7864,25 @@
             "required": ["state", "reason", "since", "reportedAt"],
             "description": "What the tool last said about itself (running, paused by the person, or stopped with its reason); null when it said nothing or what it said is older than its check window"
           },
+          "waiting": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "INSTALLS_OFF",
+                  "INSTALLS_KEY_MISSING",
+                  "RUNNER_NEVER_SEEN",
+                  "RUNNER_QUIET",
+                  "QUEUED"
+                ]
+              },
+              "text": { "type": "string" },
+              "since": { "type": ["string", "null"] }
+            },
+            "required": ["reason", "text", "since"],
+            "description": "Why a planned installation has not started: the switch is off (INSTALLS_OFF), it is on but no live key of the computer carries it (INSTALLS_KEY_MISSING), the computer's runner never asked for work (RUNNER_NEVER_SEEN) or not since `since` (RUNNER_QUIET), else QUEUED; `text` is the sentence for the person. Null when it is not planned or a job of it is running"
+          },
           "updatedAt": { "type": "string" }
         },
         "required": [
@@ -7887,6 +7906,7 @@
           "postInstall",
           "postInstallProblem",
           "toolState",
+          "waiting",
           "updatedAt"
         ]
       },

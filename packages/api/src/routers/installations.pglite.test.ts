@@ -69,6 +69,7 @@ import { writePresenceMode } from "../services/presence/mode.js";
 import { definitionDigestOf } from "../services/installations/install-consent.js";
 import { router } from "../trpc.js";
 import { installationsRouter } from "./installations.js";
+import { HOST_RUNNER_KEYS_SQL } from "../services/installations/__fixtures__/host-runner-keys.js";
 
 /**
  * Mounted as the pod mounts it, so each call's path is `installations.<proc>`:
@@ -137,6 +138,7 @@ beforeAll(async () => {
       ($5, 'c@x', 'Claude Code', 'agent', 'claude-code', $1, $3, '{}'::jsonb)`,
     [PERSON, STRANGER, MAC, STRANGER_MAC, AGENT, meta(false), meta(true)]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   await q(
     `INSERT INTO capabilities (id, name, template_key, created_by, metadata) VALUES ($1, 'Synap Recorder', $2, $3, $4::jsonb)`,
     [randomUUID(), KEY, PERSON, JSON.stringify({ computer: RECORDER })]

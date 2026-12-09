@@ -119,6 +119,7 @@ export function row(over: Partial<InstallationRow> = {}): InstallationRow {
     postInstall: null,
     postInstallProblem: null,
     toolState: null,
+    waiting: null,
     updatedAt: "2026-12-05T10:00:00.000Z",
     ...over,
   } as InstallationRow;

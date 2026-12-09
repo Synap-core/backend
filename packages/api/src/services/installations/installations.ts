@@ -58,12 +58,15 @@ import {
 } from "@synap-core/types/capability-manifest";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
+  hostRunnerSeenAt,
   listMachines,
+  loadHostRunnerKeyHolders,
   machineName,
   type MachineView,
 } from "../machine-roster.js";
 import {
   HELD_INSTALLATION_STATUSES,
+  HOST_RUNNER_SEEN_WRITE_SECONDS,
   installationHealth,
   isoDurationSeconds,
   releaseOrphanedInstallation,
@@ -102,8 +105,14 @@ export interface ComputerRef {
   name: string;
   os: string | null;
   arch: string | null;
-  /** "Installs from the pod" is on (the computer's key carries `host.runner`). */
+  /** "Installs from the pod" is on (the switch, `agentMetadata.hostsServices`). */
   installsFromPod: boolean;
+  /**
+   * One of its live keys carries `host.runner`, the scope the host-job door
+   * reads (`liveKeyCarriesHostRunner`). The switch on with this false: an
+   * install would wait forever, so it is refused with its own reason.
+   */
+  hostRunnerKey: boolean;
 }
 
 const computerColumns = {
@@ -122,7 +131,7 @@ type ComputerSelect = {
   agentMetadata: unknown;
 };
 
-function toRef(r: ComputerSelect): ComputerRef {
+function toRef(r: ComputerSelect, hostRunnerKey: boolean): ComputerRef {
   const meta = (r.agentMetadata ?? {}) as {
     platform?: string;
     arch?: string;
@@ -135,6 +144,7 @@ function toRef(r: ComputerSelect): ComputerRef {
     os: meta.platform ?? null,
     arch: meta.arch ?? null,
     installsFromPod: meta.hostsServices === true,
+    hostRunnerKey,
   };
 }
 
@@ -167,13 +177,17 @@ export async function resolveCallerComputer(identity: {
   }
   if (machine.agentType !== MACHINE_AGENT_TYPE) return null;
   if (!machine.owner || machine.owner !== identity.userId) return null;
-  return toRef(machine);
+  const holders = await loadHostRunnerKeyHolders([machine.id]);
+  return toRef(machine, holders.has(machine.id));
 }
 
 /** A computer of the person's roster, as the installation doors name it. */
 export function computerRefOf(
   personId: string,
-  m: Pick<MachineView, "id" | "name" | "platform" | "arch" | "hostsServices">
+  m: Pick<
+    MachineView,
+    "id" | "name" | "platform" | "arch" | "hostsServices" | "hostRunnerKey"
+  >
 ): ComputerRef {
   return {
     id: m.id,
@@ -182,6 +196,7 @@ export function computerRefOf(
     os: m.platform,
     arch: m.arch,
     installsFromPod: m.hostsServices,
+    hostRunnerKey: m.hostRunnerKey,
   };
 }
 
@@ -271,16 +286,136 @@ export interface InstallationView {
     since: string | null;
     reportedAt: string;
   } | null;
+  /**
+   * Why a planned installation has not started, derived at read
+   * (`installationWaiting`); null when it is not planned, or a job of it is
+   * already leased or running.
+   */
+  waiting: InstallationWaiting | null;
   updatedAt: string;
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
+// ── Why a planned install waits ─────────────────────────────────────────────
+
+/** Why a planned installation has not started, in the order it is checked. */
+export const INSTALLATION_WAITING_REASONS = [
+  "INSTALLS_OFF",
+  "INSTALLS_KEY_MISSING",
+  "RUNNER_NEVER_SEEN",
+  "RUNNER_QUIET",
+  "QUEUED",
+] as const;
+export type InstallationWaitingReason =
+  (typeof INSTALLATION_WAITING_REASONS)[number];
+
+export interface InstallationWaiting {
+  reason: InstallationWaitingReason;
+  /** One plain sentence for the person. */
+  text: string;
+  /** For RUNNER_QUIET: when the computer last asked for work. */
+  since: string | null;
+}
+
+/**
+ * A runner that has not leased for this long is "quiet". Its last-seen time
+ * is written at most every {@link HOST_RUNNER_SEEN_WRITE_SECONDS} (5 min), so
+ * a live runner's is never older than that plus one lease pass: twice the
+ * write interval (10 min) never calls a live runner quiet.
+ */
+export const HOST_RUNNER_QUIET_SECONDS = 2 * HOST_RUNNER_SEEN_WRITE_SECONDS;
+
+/** The sentence for "the switch is on, but no live key carries it". */
+export function installsKeyMissingText(computerName: string): string {
+  return `Installs from the pod is on for ${computerName}, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.`;
+}
+
+/** What the waiting derivation reads of the computer. */
+export interface WaitingComputer {
+  name: string;
+  installsFromPod: boolean;
+  hostRunnerKey: boolean;
+  /** When its host runner last leased; null = never. */
+  hostRunnerSeenAt: Date | null;
+}
+
+/** "9 Dec 2026, 14:05 UTC": a moment a person reads, the same on every door. */
+function plainMoment(d: Date): string {
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm} UTC`;
+}
+
+/**
+ * Why this installation waits, or null when it does not: only a `planned`
+ * one the person still wants, with no job of it leased or running. Checked
+ * in order: the switch is off; the switch is on but no live key carries
+ * `host.runner` (the lease door refuses the computer); its runner never
+ * leased; it has not leased for {@link HOST_RUNNER_QUIET_SECONDS}; else it is
+ * queued for the runner's next pass. Pure.
+ */
+export function installationWaiting(
+  row: Pick<InstallationRow, "status" | "desiredState">,
+  computer: WaitingComputer,
+  jobInFlight: boolean,
+  now: Date = new Date()
+): InstallationWaiting | null {
+  if (row.status !== "planned" || row.desiredState !== "installed") return null;
+  if (jobInFlight) return null;
+  if (!computer.installsFromPod)
+    return {
+      reason: "INSTALLS_OFF",
+      text: "This computer does not take installs: turn on Installs from the pod.",
+      since: null,
+    };
+  if (!computer.hostRunnerKey)
+    return {
+      reason: "INSTALLS_KEY_MISSING",
+      text: installsKeyMissingText(computer.name),
+      since: null,
+    };
+  const seen = computer.hostRunnerSeenAt;
+  if (!seen)
+    return {
+      reason: "RUNNER_NEVER_SEEN",
+      text: "The computer has not asked for its installs yet: is synap worker running on it?",
+      since: null,
+    };
+  if ((now.getTime() - seen.getTime()) / 1000 > HOST_RUNNER_QUIET_SECONDS)
+    return {
+      reason: "RUNNER_QUIET",
+      text: `The computer has not asked for work since ${plainMoment(seen)}.`,
+      since: seen.toISOString(),
+    };
+  return {
+    reason: "QUEUED",
+    text: "Queued: the computer picks it up on its next pass.",
+    since: null,
+  };
+}
+
 export function toInstallationView(
   row: InstallationRow,
   computerName: string,
   now: Date = new Date(),
-  computerOs: string | null = null
+  computerOs: string | null = null,
+  /** What the waiting derivation reads; absent, a planned row reads no wait. */
+  waitingOn: { computer: WaitingComputer; jobInFlight: boolean } | null = null
 ): InstallationView {
   const health = installationHealth(row, now);
   let postInstall: PostInstall | null = null;
@@ -312,6 +447,9 @@ export function toInstallationView(
     postInstall,
     postInstallProblem,
     toolState: toolStateOf(row, now),
+    waiting: waitingOn
+      ? installationWaiting(row, waitingOn.computer, waitingOn.jobInFlight, now)
+      : null,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -332,10 +470,21 @@ function toolStateOf(
   };
 }
 
-/** Each computer's name and the system it reported (`agent_metadata.platform`). */
-async function namesOf(
-  ids: readonly string[]
-): Promise<Map<string, { name: string; os: string | null }>> {
+/**
+ * Each computer's name, the system it reported (`agent_metadata.platform`),
+ * its switch and when its host runner last leased.
+ */
+async function namesOf(ids: readonly string[]): Promise<
+  Map<
+    string,
+    {
+      name: string;
+      os: string | null;
+      installsFromPod: boolean;
+      hostRunnerSeenAt: Date | null;
+    }
+  >
+> {
   if (ids.length === 0) return new Map();
   const rows = await db
     .select({
@@ -347,13 +496,18 @@ async function namesOf(
     .where(inArray(users.id, [...ids]));
   return new Map(
     rows.map((r) => {
-      const platform = (r.agentMetadata as { platform?: unknown } | null)
-        ?.platform;
+      const meta = r.agentMetadata as {
+        platform?: unknown;
+        hostsServices?: unknown;
+      } | null;
+      const platform = meta?.platform;
       return [
         r.id,
         {
           name: machineName(r),
           os: typeof platform === "string" ? platform : null,
+          installsFromPod: meta?.hostsServices === true,
+          hostRunnerSeenAt: hostRunnerSeenAt(r.agentMetadata),
         },
       ];
     })
@@ -497,17 +651,48 @@ async function toViews(rows: InstallationRow[]): Promise<InstallationView[]> {
       a.machineUserId.localeCompare(b.machineUserId) ||
       a.capabilityKey.localeCompare(b.capabilityKey)
   );
-  const names = await namesOf([...new Set(rows.map((r) => r.machineUserId))]);
+  // Why a planned one waits needs its computer's key and whether a job of
+  // it is out: read once for the whole list, only for the planned rows.
+  const planned = rows.filter(
+    (r) => r.status === "planned" && r.desiredState === "installed"
+  );
+  const [names, keyHolders, inFlight] = await Promise.all([
+    namesOf([...new Set(rows.map((r) => r.machineUserId))]),
+    loadHostRunnerKeyHolders([...new Set(planned.map((r) => r.machineUserId))]),
+    jobsInFlight(planned.map((r) => r.id)),
+  ]);
   const now = new Date();
   return rows.map((r) => {
     const computer = names.get(r.machineUserId);
-    return toInstallationView(
-      r,
-      computer?.name ?? r.machineUserId,
-      now,
-      computer?.os ?? null
-    );
+    const name = computer?.name ?? r.machineUserId;
+    return toInstallationView(r, name, now, computer?.os ?? null, {
+      computer: {
+        name,
+        installsFromPod: computer?.installsFromPod ?? false,
+        hostRunnerKey: keyHolders.has(r.machineUserId),
+        hostRunnerSeenAt: computer?.hostRunnerSeenAt ?? null,
+      },
+      jobInFlight: inFlight.has(r.id),
+    });
   });
+}
+
+/** The installations among `ids` with a lifecycle job leased or running, in ONE read. */
+async function jobsInFlight(ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .select({ installationId: hostJobs.installationId })
+    .from(hostJobs)
+    .where(
+      and(
+        inArray(hostJobs.installationId, [...ids]),
+        ne(hostJobs.kind, "verb"),
+        inArray(hostJobs.status, ["leased", "running"])
+      )
+    );
+  return new Set(
+    rows.map((r) => r.installationId).filter((id): id is string => !!id)
+  );
 }
 
 // ── The manifest a request installs ────────────────────────────────────────
@@ -572,6 +757,9 @@ export function installRefusal(
 ): string | null {
   if (!computer.installsFromPod)
     return `Turn on "Installs from the pod" for ${computer.name} first.`;
+  // The switch is on, but the host-job door reads the KEY's scope: with no
+  // live key carrying it, the install would sit planned with nothing moving.
+  if (!computer.hostRunnerKey) return installsKeyMissingText(computer.name);
   return placementRefusal(capability.manifest, {
     os: computer.os,
     arch: computer.arch,

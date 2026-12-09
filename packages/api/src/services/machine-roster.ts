@@ -82,6 +82,8 @@ interface KeyRow {
   /** On a COMPUTER's key: its waker's last poll (the wake lease, `computer-waker.ts`). */
   workerServedAt: Date | null;
   createdAt: Date;
+  /** What the key may do (`host.runner`, `box.runner`, ...). */
+  scope: string[] | null;
 }
 
 export function machineKeyState(
@@ -148,6 +150,14 @@ export interface MachineView {
   waker: ComputerWaker | null;
   /** "Installs from the pod" is on: the computer installs software on itself. */
   hostsServices: boolean;
+  /**
+   * One of its live keys carries `host.runner` (`liveKeyCarriesHostRunner`):
+   * what the host-job door reads. The switch on with this false = installs
+   * wait (the key predates the switch; a switch toggle or a reconnect fixes it).
+   */
+  hostRunnerKey: boolean;
+  /** When its host runner last leased (`hostRunnerSeenAt`); null = never. */
+  hostRunnerSeenAt: Date | null;
   /** Whose computer it is (0388). Null only on a row written before it. */
   belongsTo: ComputerBelongsTo | null;
   agents: HostedAgentView[];
@@ -173,6 +183,71 @@ function newest(dates: Array<Date | null>): Date | null {
   let best: Date | null = null;
   for (const d of dates) if (d && (!best || d > best)) best = d;
   return best;
+}
+
+/**
+ * Does one of these keys, live (not revoked, active, not expired), carry
+ * `host.runner`? The ONE rule for "its key takes installs": the host-job
+ * door (`resolveHostRunner`) reads the calling key's scope, so the switch
+ * (`hostsServices`) alone can say "on" while no key may lease a job.
+ */
+export function liveKeyCarriesHostRunner(
+  keys: ReadonlyArray<
+    Pick<KeyRow, "isActive" | "expiresAt" | "revokedAt" | "scope">
+  >,
+  now: number = Date.now()
+): boolean {
+  return keys.some((k) => {
+    const state = machineKeyState(k, now);
+    return (
+      (state === "active" || state === "expiring") &&
+      (k.scope ?? []).includes(HOST_RUNNER_SCOPE)
+    );
+  });
+}
+
+/**
+ * The computers among `machineIds` whose live key carries `host.runner`, in
+ * ONE read (for the reads that do not go through the roster).
+ */
+export async function loadHostRunnerKeyHolders(
+  machineIds: readonly string[]
+): Promise<Set<string>> {
+  const unique = [...new Set(machineIds)];
+  if (unique.length === 0) return new Set();
+  const rows = await db
+    .select({
+      userId: apiKeys.userId,
+      isActive: apiKeys.isActive,
+      expiresAt: apiKeys.expiresAt,
+      revokedAt: apiKeys.revokedAt,
+      scope: apiKeys.scope,
+    })
+    .from(apiKeys)
+    .where(and(inArray(apiKeys.userId, unique), isNull(apiKeys.revokedAt)));
+  const now = Date.now();
+  return new Set(
+    unique.filter((id) =>
+      liveKeyCarriesHostRunner(
+        rows.filter((r) => r.userId === id),
+        now
+      )
+    )
+  );
+}
+
+/**
+ * When the computer's host runner (`synap worker`) last leased, as the lease
+ * door notes it (`noteHostRunner`: `agentMetadata.hostRunner.seenAt`); null
+ * when it never did.
+ */
+export function hostRunnerSeenAt(agentMetadata: unknown): Date | null {
+  const seen = (
+    (agentMetadata ?? {}) as { hostRunner?: { seenAt?: unknown } | null }
+  ).hostRunner?.seenAt;
+  if (typeof seen !== "string") return null;
+  const d = new Date(seen);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 const keyView = (k: KeyRow | null, now: number): MachineKeyView | null =>
@@ -323,6 +398,7 @@ async function loadMachineViews(
       lastUsedAt: apiKeys.lastUsedAt,
       workerServedAt: apiKeys.workerServedAt,
       createdAt: apiKeys.createdAt,
+      scope: apiKeys.scope,
     })
     .from(apiKeys)
     .where(inArray(apiKeys.userId, principalIds));
@@ -378,6 +454,8 @@ async function loadMachineViews(
           new Date(now)
         ),
         hostsServices: meta.hostsServices === true,
+        hostRunnerKey: liveKeyCarriesHostRunner(own, now),
+        hostRunnerSeenAt: hostRunnerSeenAt(m.meta),
         belongsTo: m.belongsTo ?? null,
         agents: hosted
           .filter((a) => a.hostUserId === m.id)

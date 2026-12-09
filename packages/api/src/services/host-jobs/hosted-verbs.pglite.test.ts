@@ -130,6 +130,7 @@ vi.mock("../installations/request-installation.js", async (importOriginal) => {
               os: "darwin",
               arch: "arm64",
               installsFromPod: true,
+              hostRunnerKey: true,
             },
             {
               id: "machine-devbox",
@@ -138,6 +139,7 @@ vi.mock("../installations/request-installation.js", async (importOriginal) => {
               os: "linux",
               arch: "x64",
               installsFromPod: true,
+              hostRunnerKey: true,
             },
           ]
         : [],

@@ -134,6 +134,7 @@ import type { LeasedHostJob } from "@synap-core/types/host-jobs";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { loadPersonsComputer } from "./installations.js";
 import { requestInstallation } from "./request-installation.js";
+import { HOST_RUNNER_KEYS_SQL } from "./__fixtures__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = JSON.parse(
@@ -233,6 +234,7 @@ beforeAll(async () => {
       meta(null),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   await q(
     `INSERT INTO capabilities (id, name, template_key, metadata) VALUES ($1, 'Screen recorder', $2, $3::jsonb)`,
     [

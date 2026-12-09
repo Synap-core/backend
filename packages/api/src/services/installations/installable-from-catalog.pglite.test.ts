@@ -79,6 +79,7 @@ import type {
 import { loadInstallableCapability } from "./installations.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import type { Context } from "../../types/context.js";
+import { HOST_RUNNER_KEYS_SQL } from "./__fixtures__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEF = JSON.parse(
@@ -111,6 +112,7 @@ beforeAll(async () => {
       }),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   registerCapabilityExecutors();
 }, 60_000);
 
