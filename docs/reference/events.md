@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 172 event types its doors emit or log. 86 reach reactions and webhooks, 80 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 174 event types its doors emit or log. 86 reach reactions and webhooks, 80 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -332,6 +332,13 @@ The pod's fact catalog: the 172 event types its doors emit or log. 86 reach reac
 | `sharing.create.completed` | Shared        | Something was shared or published.       | `sharing`: the share (or the shared object)         | log   | no       |             |
 | `sharing.update.completed` | Share updated | A share or a published site changed.     | `sharing`: the share, the site or the space         | log   | no       |             |
 | `sharing.delete.completed` | Share removed | A share or a published site was removed. | `sharing`: the share, the site or the shared object | log   | no       |             |
+
+### Apps
+
+| Event type              | Name                 | Description                                                             | Subject                                   | Reach | Waitable | Filter keys                                     |
+| ----------------------- | -------------------- | ----------------------------------------------------------------------- | ----------------------------------------- | ----- | -------- | ----------------------------------------------- |
+| `app.request.completed` | App access requested | An app asked for access to the pod (a connect request, pending review). | `app`: the app (its public id is `appId`) | log   | no       | `mode`, `name`, `proposalId`, `publicId`, `via` |
+| `app.approve.completed` | App access approved  | A person approved an app's access request.                              | `app`: the app (its public id is `appId`) | log   | no       | `mode`, `name`, `proposalId`, `publicId`, `via` |
 
 ### Waits
 

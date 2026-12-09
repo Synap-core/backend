@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 172,
+  "eventCount": 174,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -4373,6 +4373,62 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "APP_REQUESTED",
+      "type": "app.request.completed",
+      "label": "App access requested",
+      "domain": "Apps",
+      "description": "An app asked for access to the pod (a connect request, pending review).",
+      "subject": { "type": "app", "id": "the app (its public id is `appId`)" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["mode", "name", "proposalId", "publicId", "via"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "publicId": { "type": "string" },
+          "proposalId": { "type": "string" },
+          "requests": {},
+          "access": {},
+          "mode": { "type": "string" },
+          "via": { "type": "string" },
+          "rederivedKeys": {}
+        },
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "APP_APPROVED",
+      "type": "app.approve.completed",
+      "label": "App access approved",
+      "domain": "Apps",
+      "description": "A person approved an app's access request.",
+      "subject": { "type": "app", "id": "the app (its public id is `appId`)" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["mode", "name", "proposalId", "publicId", "via"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "publicId": { "type": "string" },
+          "proposalId": { "type": "string" },
+          "requests": {},
+          "access": {},
+          "mode": { "type": "string" },
+          "via": { "type": "string" },
+          "rederivedKeys": {}
+        },
         "additionalProperties": {}
       }
     },
