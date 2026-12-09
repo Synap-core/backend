@@ -22,6 +22,11 @@
       "import": "./dist/checksum.js",
       "default": "./dist/checksum.js"
     },
+    "./active-types": {
+      "types": "./dist/active-types.d.ts",
+      "import": "./dist/active-types.js",
+      "default": "./dist/active-types.js"
+    },
     "./signed-get": {
       "types": "./dist/signed-get.d.ts",
       "import": "./dist/signed-get.js",

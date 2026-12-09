@@ -5,8 +5,9 @@
  * `@synap-core/types/cell-bridge` `frame-modules.ts`): a running module frame
  * asks for one of its bundle's kit layers on demand (`synap:module:get`), and
  * the console answers with the layer's text (`synap:module`), read through
- * the per-module door it already uses for kit layers (`renderers.hostModules`
- * with `modules`). The first layer asked this way is `kit:fences`, the
+ * the manifest and the page's shared downloads it already uses for kit
+ * layers (`host-module-fetch.ts`, decision a2e3315c: the module at its
+ * immutable URL, kept by the browser). The first layer asked this way is `kit:fences`, the
  * diagram and math engines a document frame loads only when a diagram or an
  * equation is on the page (founder, 5 Dec 2026; decision b5617e73).
  *
@@ -25,6 +26,11 @@ import {
   type FrameModuleAnswer,
 } from "@synap-core/types/cell-bridge";
 import { trpc } from "../../../../lib/trpc";
+import {
+  fetchHostModule,
+  manifestFromWire,
+  readHostModulesFromManifest,
+} from "./host-module-fetch";
 
 /** The per-module read: the set's sha and the asked modules' sources. */
 export type ReadHostModule = (
@@ -88,6 +94,25 @@ export async function answerModuleRequest(
 }
 
 /**
+ * One module through the set's manifest and the page's shared downloads:
+ * the manifest names the module's sha, the download is the one every frame
+ * of the page shares. A manifest that is not one, or a failed download,
+ * throws (the frame gets the error, never an empty module).
+ */
+export async function readModuleThroughManifest(
+  name: string,
+  readManifest: () => Promise<unknown>,
+  fetchModule: (sha256: string) => Promise<string> = (sha) =>
+    fetchHostModule(sha)
+): Promise<{ setSha256: string; modules: Record<string, string> }> {
+  const manifest = manifestFromWire(await readManifest());
+  if (!manifest) {
+    throw new Error("The pod answered no usable renderer module list.");
+  }
+  return readHostModulesFromManifest(manifest, [name], fetchModule);
+}
+
+/**
  * One window message → the answer posted to this frame, or false when it is
  * not a module request from THIS frame's window.
  */
@@ -125,10 +150,11 @@ export function useFrameModuleDoor(
   useEffect(() => {
     if (!live) return;
     const read: ReadHostModule = (name) =>
-      utils.renderers.hostModules.fetch(
-        { modules: [name] },
-        { staleTime: Infinity }
-      ) as Promise<{ setSha256?: unknown; modules?: unknown }>;
+      readModuleThroughManifest(name, () =>
+        utils.renderers.hostModuleManifest.fetch(undefined, {
+          staleTime: Infinity,
+        })
+      );
     const onMessage = (event: MessageEvent) => {
       const frame = (frameRef.current?.contentWindow ??
         null) as CellBridgeTarget | null;

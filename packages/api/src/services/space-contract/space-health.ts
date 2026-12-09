@@ -64,6 +64,57 @@ export const HEALTH_CHECK_IDS = [
 export type HealthCheckId = (typeof HEALTH_CHECK_IDS)[number];
 
 /**
+ * The ONE reading of an ignore request, shared by the router (before the gate)
+ * and the proposal executor (at approval): the trimmed key, and the trimmed
+ * reason (`null` = remove the ignore). A reason is required to record one.
+ */
+export function normalizeHealthIgnore(input: {
+  key: string;
+  reason?: unknown;
+  clear?: unknown;
+}): { key: string; reason: string | null } | { refusal: string } {
+  const key = typeof input.key === "string" ? input.key.trim() : "";
+  const refusal = healthIgnoreKeyRefusal(key);
+  if (refusal) return { refusal };
+  if (input.clear === true) return { key, reason: null };
+  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (reason === "")
+    return {
+      refusal:
+        "A reason is required: say why this finding is accepted (the health check does not apply an ignore without one).",
+    };
+  return { key, reason };
+}
+
+/** Checks whose only finding key is the check id itself. */
+const SINGLE_FINDING_CHECKS: readonly string[] = [
+  "playbook-budget",
+  "always-on-skills",
+];
+
+/**
+ * Is `key` a key an ignore can name: a check id, or a finding key
+ * `<check id>:<rest>` (the grammar the checks above build their keys with)?
+ * `null` when it is, else the refusal, listing the valid forms: a typo is
+ * refused when it is recorded instead of sitting unmatched ("matches no
+ * current finding") forever. It cannot say the finding exists NOW: a finding
+ * can appear later, and the reader names an ignore that matches nothing.
+ */
+export function healthIgnoreKeyRefusal(key: string): string | null {
+  const forms = `Valid forms: a check id (${HEALTH_CHECK_IDS.join(", ")}) or a finding key "<check id>:<detail>" as synap_diagnose lists it (e.g. "relation-as-property:deal.owner").`;
+  const id = HEALTH_CHECK_IDS.find((c) => key === c || key.startsWith(`${c}:`));
+  if (!id) return `"${key}" is not a space health finding key. ${forms}`;
+  const rest = key.slice(id.length + 1);
+  if (key !== id && rest.trim() === "")
+    return `"${key}" names no finding after "${id}:". ${forms}`;
+  if (key !== id && SINGLE_FINDING_CHECKS.includes(id))
+    return `"${id}" has one finding, keyed "${id}" with nothing after it. ${forms}`;
+  if (id === "relation-as-property" && key !== id && !rest.includes("."))
+    return `"${key}" is not a relation-as-property key: it reads "relation-as-property:<kind>.<property>". ${forms}`;
+  return null;
+}
+
+/**
  * Soft lint on the playbooks a space owns. The floor of 5 is never checked.
  * Founder answer 5 Dec 2026 (tier by declared kinds): the warn threshold is 8,
  * or 12 for a space that handles 3 or more kinds.

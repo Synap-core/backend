@@ -149,7 +149,7 @@ import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
 import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
 import { listConvertibleGoals } from "../services/signals/convertible-goals.js";
 import { listSessionsAwaitingReview } from "../services/projects/project-needs-you.js";
-import { listSessionsWaitingForPermission } from "../services/signals/permission-sessions.js";
+import { listSessionsWaitingOnYouToRun } from "../services/signals/permission-sessions.js";
 import { sessionsWithOpenQuestion } from "../services/signals/open-question-sessions.js";
 import {
   inContainerLens,
@@ -159,7 +159,8 @@ import {
 } from "../services/signals/lens-containers.js";
 import { needsYouRole } from "../notifications/registry.js";
 import { listDraftAskSlots } from "../services/focus-sessions/draft-asks.js";
-import { listNeedsYouOwed } from "../services/signals/needs-you-owed.js";
+import { readNeedsYouOwed } from "../services/signals/needs-you-owed.js";
+import type { NeedsYouOwedCounts } from "../services/focus-sessions/owed-outputs.js";
 import { resolveScope } from "../utils/scope-filter.js";
 import { readClusterSessions } from "../services/signals/cluster-sessions.js";
 import { rosterReadFor } from "../access/session-visibility.js";
@@ -200,7 +201,11 @@ const logger = createLogger({ module: "signals" });
  *  `truncated` reports when the cap was hit rather than hiding it. */
 const NOTIFICATION_SCAN_LIMIT = 100;
 
-/** How many owed slots one read pulls before its number is a floor. */
+/**
+ * How many owed slots one read LISTS. A page, never the number: the owed
+ * count is counted in SQL over every owed ask (`readNeedsYouOwed`, decision
+ * a93a7086), and the page holds the headline's asks first.
+ */
 const OWED_SCAN_LIMIT = 100;
 
 /** Most clusters any read pulls (the `proposals.groups` maximum). */
@@ -386,6 +391,14 @@ type AttentionNotification = NotificationSignalInput & {
   workspaceId: string | null;
 };
 type AttentionOwed = OwedSlotSignalInput & { workspaceId: string | null };
+
+/** The owed half: its page, and its number counted in SQL. */
+type OwedRead = {
+  slots: AttentionOwed[];
+  /** null = not read here (a lens it cannot follow), never "zero owed". */
+  counts: NeedsYouOwedCounts | null;
+};
+const NO_OWED: OwedRead = { slots: [], counts: null };
 
 /**
  * The pod's unread HEALTH rows — the status banner's own read. Every
@@ -573,16 +586,18 @@ async function readAttention(
     // applies (`listOwedSlots`), plus the session/track lenses that door does
     // not expose. On an undecided draft only its ASKS count (founder decision
     // 2026-10-22, `listNeedsYouOwed`); the draft itself is Proposed, below.
+    // Its number is counted in SQL over every owed ask, its page holds the
+    // headline first (`readNeedsYouOwed`, decision a93a7086).
     follows
       ? half(
           "owed",
-          [] as AttentionOwed[],
+          NO_OWED,
           withOpenPr(
-            async (openPrRead): Promise<AttentionOwed[]> =>
-              await listNeedsYouOwed({ ...owedScope, openPrRead })
+            async (openPrRead): Promise<OwedRead> =>
+              await readNeedsYouOwed({ ...owedScope, openPrRead })
           )
         )
-      : half("owed", [] as AttentionOwed[], async () => []),
+      : half("owed", NO_OWED, async () => NO_OWED),
     // The DRAFT half — owed slots on undecided agent drafts, folded into one
     // `draft-asks` row per draft: the draft to accept or reject. PROPOSED,
     // never needs-you; its asks are counted once, in the owed half above.
@@ -612,12 +627,14 @@ async function readAttention(
     ),
     // The PERMISSION half (decision D-R1): a session whose live runner waits
     // on the person's permission dialog — one row per session, same lenses.
+    // Beside it, a session handed to an agent NOBODY RUNS (0497): the person
+    // starts it. One row per session: a terminal wait outranks it.
     half(
       "permission",
       { sessions: [] as PermissionSessionSignalInput[], truncated: false },
       async () =>
         follows
-          ? await listSessionsWaitingForPermission({
+          ? await listSessionsWaitingOnYouToRun({
               userId,
               workspaceId: input.workspaceId,
               projectId: input.projectId,
@@ -770,8 +787,10 @@ async function readAttention(
     notifications,
     containers: containers.value,
     notificationsTruncated: allNotifications.length >= NOTIFICATION_SCAN_LIMIT,
-    owed: owed.value,
-    owedTruncated: owed.value.length >= OWED_SCAN_LIMIT,
+    owed: owed.value.slots,
+    owedTruncated: owed.value.slots.length >= OWED_SCAN_LIMIT,
+    // THE owed number, counted in SQL (null when the half was not read).
+    owedCounts: owed.value.counts,
     draftAsks,
     draftAsksTruncated: draftAsks.slots.length >= OWED_SCAN_LIMIT,
     review: review.value,
@@ -873,6 +892,7 @@ function countOf(a: Attention) {
     notificationsTruncated: a.notificationsTruncated,
     owedSlots: a.owed,
     owedTruncated: a.owedTruncated,
+    owedCounts: a.owedCounts ?? undefined,
     // Counted as ROWS — the very rows `list` emits as `session-review`.
     reviewSessions: a.review.sessions.length,
     reviewTruncated: a.review.truncated,
@@ -1733,6 +1753,9 @@ function narrowAttention(
     notificationsTruncated: false,
     owed: a.owed.filter((o) => inSpace(o.workspaceId) && onKind(o.sessionId)),
     owedTruncated: false,
+    // The SQL count is the wide read's: a narrowed scope counts its rows,
+    // exact only while the wide page was not cut (`attentionIsComplete`).
+    owedCounts: null,
     review: {
       sessions: a.review.sessions.filter(
         (r) => inSpace(r.workspaceId) && onKind(r.id)

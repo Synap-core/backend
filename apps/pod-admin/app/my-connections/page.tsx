@@ -35,6 +35,7 @@ import { Button, Card, CardBody, Chip, Spinner, addToast } from "@heroui/react";
 import { Ban, ChevronDown, Plug, SquareCode } from "lucide-react";
 import { PageHeader } from "../(admin)/components/page-header";
 import { SignedInAppsSection } from "./_lib/signed-in-apps-section";
+import { MadeOnPodSection } from "../(admin)/applications/_lib/made-on-pod-section";
 import { ConfirmModal } from "../(admin)/components/confirm-modal";
 import { CopyButton } from "../_lib/copy-button";
 import { trpc } from "../../lib/trpc";
@@ -323,6 +324,12 @@ export default function MyConnectionsPage() {
         title="Connected"
         description="Every Synap app you're signed in to, every app you connected or registered, and every key you made for this pod, with exactly what each may touch. Signing out or revoking here only affects you."
       />
+
+      {/* What the person made on this pod (their app records and sites), and
+          their connections they may record as theirs. */}
+      <div className="mb-9">
+        <MadeOnPodSection onlyMine />
+      </div>
 
       <SignedInAppsSection />
 

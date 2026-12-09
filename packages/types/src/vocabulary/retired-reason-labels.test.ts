@@ -15,6 +15,9 @@ describe("resolveRetiredReasonLabel", () => {
     expect(resolveRetiredReasonLabel("withdrawn")).toBe("Withdrawn");
     expect(resolveRetiredReasonLabel("session_ended")).toBe("Job ended");
     expect(resolveRetiredReasonLabel("not_asked")).toBe("Not asked by anyone");
+    expect(resolveRetiredReasonLabel("param_supplied")).toBe(
+      "Value already given"
+    );
   });
 
   it("humanizes an unknown value instead of leaking it, and blanks absence", () => {

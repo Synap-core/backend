@@ -71,10 +71,16 @@ export const RADIO_CARD = {
 /** "Refuse…" (an ask) or "Reject…" (a proposal): the same size and tone beside every primary verb. */
 export function RefuseTrigger({
   kind,
+  label,
   isDisabled,
   onPress,
 }: {
   kind: RefuseKind;
+  /**
+   * The trigger's own words, when the card says Refuse another way (a choose
+   * drawn as one recommendation says "Not now"). Absent: the refuse verb.
+   */
+  label?: string;
   isDisabled?: boolean;
   onPress: () => void;
 }) {
@@ -89,7 +95,7 @@ export function RefuseTrigger({
       onPress={onPress}
       data-refuse-trigger=""
     >
-      {`${resolveActionLabel(refuseVerb(kind), "imperative")}…`}
+      {`${label ?? resolveActionLabel(refuseVerb(kind), "imperative")}…`}
     </Button>
   );
 }

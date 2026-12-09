@@ -40,6 +40,8 @@ export const en = {
   "package.ask.knowledge":
     "what your AIs learned · skim, keep, reject the odd one",
   "package.ask.bookkeeping": "your AIs’ notes on their own jobs",
+  "package.ask.heads-up":
+    "status news and notices from your automations · nothing to decide",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -74,4 +76,6 @@ export const fr: Catalog<typeof en> = {
   "package.ask.knowledge":
     "ce que vos IA ont appris · parcourez, gardez, rejetez l’intrus",
   "package.ask.bookkeeping": "les notes de vos IA sur leurs propres travaux",
+  "package.ask.heads-up":
+    "des nouvelles d’état et des avis de vos automatisations · rien à décider",
 };

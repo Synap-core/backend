@@ -259,6 +259,7 @@ async function installOfficial() {
       slug,
       packageSlug: slug,
       packageVersion: null,
+      official: true,
       name,
       definition: DEF(slug, worker),
     });

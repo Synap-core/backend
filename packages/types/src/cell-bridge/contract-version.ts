@@ -64,5 +64,29 @@
  *      was four): a document's live cells come on demand as `kit:cells`.
  *      Every pod's install check holds the cap, so from 13 the shape also
  *      holds it: an older pod HOLDS a five-layer bundle instead of refusing it.
+ *  14  what the pod forecasts: `pod.forecasts` (each measured trend the
+ *      pod-health tick fits, today its disks: value, limit, growth a day,
+ *      days left and the history fitted; lean through `podForecastsAnswer`),
+ *      a pod admin's pod-wide read
+ *  15  one object of the machinery, by its id: `playbooks.get`,
+ *      `automations.get` (its flow and its recent runs with per-step status),
+ *      `automations.run`, `capabilities.get` (lean answers: `playbookGetAnswer`,
+ *      `automationGetAnswer`, `automationRunAnswer`, `capabilityGetAnswer`)
+ *  16  a bundle may carry six kit layers (`RENDERER_BUNDLE_MAX_KIT_LAYERS`,
+ *      was five: `kit:flow` is its own layer) and its defaults may name the
+ *      engine pages (`ENGINE_PAGE_DEFAULT_SLOTS`: `playbook`, `automation`,
+ *      `run`), each an `entity-detail` cell. From 16 the shape also holds
+ *      those slots.
+ *  17  the pod's maps: `kinds.map`, `data.map` (`kind`, `limit`, `offset`)
+ *      and `engine.map`, lean networks a graph cell draws (`graph-maps.ts`:
+ *      `kindsMapAnswer`, `dataMapAnswer`, `engineMapAnswer`)
+ *  18  the host's PROJECT FILTER (`projectFilter` on the frame read door,
+ *      beside `workspaceId`, distinct from the project lens `projectId`):
+ *      "this space, only what is filed in this project". How each op answers
+ *      under it is `CELL_BRIDGE_PROJECT_FILTER_OPS` (filters, unaffected or
+ *      refused), which the shape holds from 18.
+ *  19  what the pod holds by kind: `data.kinds` (each kind's count and how
+ *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
+ *      draws the tools an automation's flow calls (`uses` edges)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 13;
+export const CELL_BRIDGE_CONTRACT_VERSION = 19;

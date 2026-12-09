@@ -25,7 +25,14 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import { createPageFrameHost } from "./html-frame";
-import type { FrameSurface } from "./frame-read-door";
+import {
+  frameReviewKey,
+  frameSurfaceKey,
+  frameSurfaceOfKey,
+  readThroughFrameDoor,
+  reviewLens,
+  type FrameSurface,
+} from "./frame-read-door";
 import type { BridgeClient } from "./html-bridge-reads";
 
 const DOC = "11111111-1111-4111-8111-111111111111";
@@ -145,5 +152,95 @@ describe("a page frame reads through THE frame read door", () => {
     expect(h.posted).toEqual([
       { type: "synap:query:result", id: "q1", error: CELL_FRAME_NO_READS },
     ]);
+  });
+});
+
+describe("the host's project filter rides the door for a cell in a space only", () => {
+  const WS = "22222222-2222-4222-8222-222222222222";
+  const PROJECT = "33333333-3333-4333-8333-333333333333";
+  const door = async (
+    surface: FrameSurface,
+    lens: Parameters<typeof readThroughFrameDoor>[4]
+  ) => {
+    const seen: unknown[] = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: unknown) => {
+            seen.push(input);
+            return { items: [] };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    await readThroughFrameDoor(client, surface, "entities.list", {}, lens);
+    return seen[0] as Record<string, unknown>;
+  };
+
+  it("a cell sends projectFilter beside its space", async () => {
+    const sent = await door(
+      { kind: "cell", typeKey: "cell:x:y" },
+      { workspaceId: WS, projectFilter: PROJECT }
+    );
+    expect(sent).toMatchObject({ workspaceId: WS, projectFilter: PROJECT });
+    expect(sent).not.toHaveProperty("projectId");
+  });
+
+  it("never with a project lens, never for a page, never without one", async () => {
+    const both = await door(
+      { kind: "cell", typeKey: "cell:x:y" },
+      { workspaceId: WS, projectId: PROJECT, projectFilter: PROJECT }
+    );
+    expect(both).toMatchObject({ projectId: PROJECT });
+    expect(both).not.toHaveProperty("projectFilter");
+    const page = await door(
+      { kind: "document", id: DOC },
+      { workspaceId: WS, projectFilter: PROJECT }
+    );
+    expect(page).not.toHaveProperty("projectFilter");
+    const none = await door(
+      { kind: "cell", typeKey: "cell:x:y" },
+      { workspaceId: WS }
+    );
+    expect(none).not.toHaveProperty("projectFilter");
+  });
+});
+
+describe("one surface key and one review opt-in, for both frames (review round, 8 Dec 2026)", () => {
+  it("a surface goes to its key and back, whatever its id holds", () => {
+    const surfaces: FrameSurface[] = [
+      { kind: "cell", typeKey: "generated:company-card" },
+      { kind: "document", id: "11111111-1111-4111-8111-111111111111" },
+      { kind: "cell-version", cellId: "c@1", version: 4 },
+    ];
+    for (const surface of surfaces) {
+      expect(frameSurfaceOfKey(frameSurfaceKey(surface))).toEqual(surface);
+    }
+    // The page frame's mark keeps its spelling.
+    expect(frameSurfaceKey(surfaces[0]!)).toBe("cell:generated:company-card");
+    expect(frameSurfaceKey(surfaces[2]!)).toBe("cell-version:c@1@4");
+    for (const bad of ["", "cell:", "view:v1", "cell-version:c@0", "x"]) {
+      expect(frameSurfaceOfKey(bad)).toBeNull();
+    }
+  });
+
+  it("only this pod's candidate, with the person's yes, runs on their data", () => {
+    const sample = async () => ({});
+    expect(frameReviewKey(null)).toBe("");
+    expect(frameReviewKey({ source: "pod", sample })).toBe("pod:sample");
+    expect(frameReviewKey({ source: "pod", sample, withMyData: true })).toBe(
+      "pod:mine"
+    );
+    expect(frameReviewKey({ source: "outside", sample })).toBe(
+      "outside:sample"
+    );
+    expect(reviewLens({ source: "pod", sample, withMyData: true })).toEqual({
+      withMyData: true,
+    });
+    expect(reviewLens({ source: "pod", sample, withMyData: false })).toEqual(
+      {}
+    );
+    expect(reviewLens({ source: "outside", sample })).toEqual({});
+    expect(reviewLens(undefined)).toEqual({});
   });
 });

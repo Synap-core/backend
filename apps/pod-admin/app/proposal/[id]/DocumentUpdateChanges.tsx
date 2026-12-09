@@ -93,9 +93,10 @@ export function DocumentUpdateChanges({
    */
   fill?: boolean;
   /**
-   * The document's own page, slim (D1 v2, founder 7 Dec 2026): an HTML page
-   * is drawn as the page the request would make, nothing above it; comparing
-   * versions lives in the document's History, not in tabs here.
+   * The document's own page while the change waits (D1 v2, founder 7 Dec
+   * 2026): an HTML page is drawn as the page the request would make, with
+   * its one note and no Before / After / Lines tabs; comparing versions
+   * lives in the document's History.
    */
   pageOnly?: boolean;
 }) {
@@ -260,8 +261,7 @@ export function HtmlPagesPanel({
   /** The frame fills the window (the page's own `/open` page). */
   fill?: boolean;
   /**
-   * Only the page the reading opens on, with no tabs, notes or Full size
-   * above it: the host says what it is (`DocumentChangeBar`).
+   * Only the page the reading opens on, with no tabs (its one note stays).
    */
   pageOnly?: boolean;
   defaultReading?: HtmlReading;
@@ -299,7 +299,7 @@ export function HtmlPagesPanel({
       data-html-update=""
       data-html-side={showsBefore ? "before" : framed ? "after" : "lines"}
     >
-      <div hidden={pageOnly} className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {readings.length > 1 && (
           <Tabs
             size="sm"

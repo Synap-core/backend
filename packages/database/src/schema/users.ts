@@ -7,7 +7,7 @@
  * - Kratos remains source of truth for authentication
  */
 
-import type { AgentOrigin } from "@synap-core/types/agents";
+import type { AgentOrigin, WorkProtocol } from "@synap-core/types/agents";
 import type { ComputerBelongsTo } from "@synap-core/types/computers";
 import type { AgentPostureName } from "@synap/governance-policy/postures";
 import { pgTable, text, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
@@ -129,6 +129,14 @@ export interface AgentMetadata {
    * Absent = off, the default.
    */
   wakesAgents?: boolean;
+  /**
+   * COMPUTER principals only: the work this computer takes, by work protocol
+   * (`code`, `work-folder`; decision a47cab7b; `machines.setTakes`). Absent =
+   * every protocol, the default. A hand-off of a session to an agent on it is
+   * refused before the person approves it when the session's protocol is not
+   * here or not in the agent's template `accepts` (`computerTakesOf`).
+   */
+  takes?: WorkProtocol[];
   /**
    * How many pushes a day this agent's work may send its person (founder
    * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written

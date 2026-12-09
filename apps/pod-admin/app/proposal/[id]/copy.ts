@@ -99,13 +99,6 @@ export const en = {
   "html.noBefore":
     "The previous page isn’t kept for this change, so only the new page is shown.",
   "html.unchanged": "The page is the same before and after.",
-  // A document's change on its own page: one slim bar (D1 v2 / D2 v2).
-  "slim.label": "This change",
-  "slim.proposesPage": "{who} proposes a new version",
-  "slim.proposesText": "{who} proposes changes",
-  "slim.someone": "A change waits for you",
-  "slim.whatChanged": "What changed",
-  "slim.details": "Request details",
   openInDesktop: "Open in the Synap desktop app",
   "decide.pickFirst": "Pick the record for each item first.",
   // An irreversible approve asks once more, in place (feedback-and-forms §3):
@@ -253,6 +246,9 @@ export const en = {
   "decided.undoConfirm":
     "Undo this change? What it changed goes back to how it was.",
   "decided.undoKeep": "Keep it",
+  // The door from a decided request's line on its object to the request's
+  // own page, where everything about it is (who asked, the change, why).
+  "decided.details": "Details",
   // Once it applied, the request is the object it landed on, live; the
   // change folds under it (founder, 30 Nov and 1 Dec 2026, `LiveObject.tsx`).
   "live.title": "As it is now",
@@ -373,12 +369,6 @@ export const fr: Catalog<typeof en> = {
   "html.noBefore":
     "La page précédente n’est pas conservée pour ce changement : seule la nouvelle page est affichée.",
   "html.unchanged": "La page est identique avant et après.",
-  "slim.label": "Cette modification",
-  "slim.proposesPage": "{who} propose une nouvelle version",
-  "slim.proposesText": "{who} propose des modifications",
-  "slim.someone": "Une modification vous attend",
-  "slim.whatChanged": "Ce qui change",
-  "slim.details": "Détails de la demande",
   openInDesktop: "Ouvrir dans l’application Synap pour ordinateur",
   "decide.pickFirst": "Choisissez d’abord la fiche de chaque élément.",
   "decide.confirmIrreversible": "{verb} · irréversible",
@@ -516,6 +506,7 @@ export const fr: Catalog<typeof en> = {
   "decided.undoConfirm":
     "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
   "decided.undoKeep": "Le garder",
+  "decided.details": "Détails",
   "live.title": "Tel qu’il est maintenant",
   "live.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",

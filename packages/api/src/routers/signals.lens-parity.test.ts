@@ -102,14 +102,16 @@ describe("every resolveScope-backed half of the union speaks the same lens", () 
 
   it("the owed and draft reads both take that ONE scope object", () => {
     // The owed half goes through THE needs-you owed predicate
-    // (`services/signals/needs-you-owed.ts`, shared with the homes' "asks you").
+    // (`services/signals/needs-you-owed.ts`, shared with the homes' "asks you"),
+    // its number counted in SQL (`readNeedsYouOwed`, decision a93a7086).
     // Plus only the needs-you read's ONE open-PR read (`sharedOpenPrRead`).
     expect(
-      src.match(/listNeedsYouOwed\(\{\s*\.\.\.owedScope,\s*openPrRead\s*\}\)/g)
+      src.match(/readNeedsYouOwed\(\{\s*\.\.\.owedScope,\s*openPrRead\s*\}\)/g)
     ).toHaveLength(1);
     expect(src.match(/listDraftAskSlots\(owedScope\)/g)).toHaveLength(1);
     // Nowhere else may the owed read be called with a scope of its own.
-    expect(src.match(/listNeedsYouOwed\(/g)).toHaveLength(1);
+    expect(src.match(/readNeedsYouOwed\(/g)).toHaveLength(1);
+    expect(src.match(/listNeedsYouOwed\(/g)).toBeNull();
     expect(src.match(/listOwedSlots\(/g)).toBeNull();
   });
 

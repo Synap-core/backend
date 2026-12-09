@@ -5,15 +5,20 @@
  * different answers.
  */
 
-import { db, drizzleSql, eq, or } from "@synap/database";
+import { db, drizzleSql, eq, getTableColumns, or } from "@synap/database";
 import { agentTemplates } from "@synap/database/schema";
 import { readMarketSource } from "../capabilities/market-source.js";
 import {
   SURFACE_HARNESS_SLUGS,
-  type AgentTemplateWake,
   type McpToolGroupName,
   type McpToolProfile,
 } from "@synap-core/types/agents";
+import {
+  templateRunHash,
+  type AgentAccept,
+  type AgentTemplateRun,
+  type AgentTemplateWake,
+} from "@synap-core/types/agent-template";
 
 export interface InstalledAgentTemplate {
   slug: string;
@@ -25,6 +30,10 @@ export interface InstalledAgentTemplate {
   wakes: boolean;
   /** That block, as installed: what the roster serves a runner. */
   wake: AgentTemplateWake | null;
+  /** How a run of that wake is read, as installed (served with it). */
+  run: AgentTemplateRun | null;
+  /** The work it accepts (`agent_templates.accepts`); `null` = every protocol. */
+  accepts: AgentAccept[] | null;
   /** The catalog version it was installed (or last converged) at. */
   version: string | null;
 }
@@ -40,6 +49,8 @@ export async function loadInstalledAgentTemplates(): Promise<
       aliases: agentTemplates.aliases,
       worker: agentTemplates.worker,
       wake: agentTemplates.wake,
+      run: agentTemplates.run,
+      accepts: agentTemplates.accepts,
       metadata: agentTemplates.metadata,
     })
     .from(agentTemplates);
@@ -51,6 +62,8 @@ export async function loadInstalledAgentTemplates(): Promise<
     worker: r.worker,
     wakes: r.wake != null,
     wake: r.wake ?? null,
+    run: r.run ?? null,
+    accepts: r.accepts ?? null,
     version: readMarketSource(r.metadata)?.packageVersion ?? null,
   }));
 }
@@ -118,4 +131,93 @@ export async function loadTemplateToolSurface(
     toolProfile: row.toolProfile,
     toolGroups: row.toolProfile === "entry" ? [...(row.toolGroups ?? [])] : [],
   };
+}
+
+/**
+ * An installed template as `GET /api/hub/agent-templates/:slug` serves it to
+ * a computer: what it needs to detect, connect and run the program, so it
+ * keeps no copy of its own. `tried` is the EFFECTIVE one: the catalog's
+ * (official templates only, `install.ts`), or a run that proved THIS wake and
+ * run on this pod (`tried_hash` = their `templateRunHash`, decision 99fec634).
+ * A failed read throws.
+ */
+export async function loadServedAgentTemplates(slug?: string) {
+  // Every column but `metadata`: of that bag only the version is served.
+  const {
+    metadata: _bag,
+    id: _id,
+    createdAt: _c,
+    updatedAt: _u,
+    ...cols
+  } = getTableColumns(agentTemplates);
+  const q = db
+    .select({
+      ...cols,
+      version: drizzleSql<
+        string | null
+      >`${agentTemplates.metadata} #>> '{marketSource,packageVersion}'`,
+    })
+    .from(agentTemplates);
+  const rows = slug
+    ? await q.where(eq(agentTemplates.slug, slug)).limit(1)
+    : await q.orderBy(agentTemplates.slug);
+  return Promise.all(
+    rows.map(async (r) => {
+      const triedHere =
+        r.triedHash != null &&
+        r.triedHash === (await templateRunHash({ wake: r.wake, run: r.run }));
+      return {
+        slug: r.slug,
+        name: r.name,
+        harness: r.harness,
+        aliases: Array.isArray(r.aliases) ? r.aliases : [],
+        worker: r.worker,
+        tried: r.tried || triedHere,
+        detect: r.detect ?? null,
+        mcp: r.mcp ?? null,
+        accepts: r.accepts ?? null,
+        requires: r.requires ?? null,
+        run: r.run ?? null,
+        wake: r.wake ?? null,
+        timeoutSeconds: r.timeoutSeconds ?? null,
+        practices: r.practices,
+        toolProfile: r.toolProfile ?? null,
+        toolGroups: r.toolGroups ?? [],
+        launch: r.launch ?? null,
+        reopen: r.reopen ?? null,
+        doors: r.doors ?? null,
+        /** When this pod proved the current wake and run; null = it has not. */
+        triedAt: triedHere && r.triedAt ? r.triedAt.toISOString() : null,
+        version: r.version ?? null,
+      };
+    })
+  );
+}
+export type ServedAgentTemplate = Awaited<
+  ReturnType<typeof loadServedAgentTemplates>
+>[number];
+
+/** The fields the LIST serves (`GET /api/hub/agent-templates`). */
+export const LEAN_AGENT_TEMPLATE_FIELDS = [
+  "slug",
+  "name",
+  "harness",
+  "aliases",
+  "worker",
+  "tried",
+  "detect",
+  "mcp",
+  "accepts",
+  "requires",
+  "run",
+  "wake",
+  "timeoutSeconds",
+] as const satisfies ReadonlyArray<keyof ServedAgentTemplate>;
+
+export function leanAgentTemplate(
+  t: ServedAgentTemplate
+): Pick<ServedAgentTemplate, (typeof LEAN_AGENT_TEMPLATE_FIELDS)[number]> {
+  return Object.fromEntries(
+    LEAN_AGENT_TEMPLATE_FIELDS.map((k) => [k, t[k]])
+  ) as Pick<ServedAgentTemplate, (typeof LEAN_AGENT_TEMPLATE_FIELDS)[number]>;
 }

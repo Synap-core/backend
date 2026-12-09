@@ -236,6 +236,9 @@ describe("goal marks", () => {
     expect(line("pr:synap-core/backend#539", "checks_green")).toBe(
       "for 2h · resumes when the checks of backend#539 pass"
     );
+    expect(line("pr:synap-core/backend#539", "settles")).toBe(
+      "for 2h · resumes when backend#539 fails its checks, merges or is closed"
+    );
     expect(line("main:synap-core/app-bases")).toBe(
       "for 2h · resumes when app-bases main is green"
     );

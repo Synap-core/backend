@@ -5,6 +5,7 @@
  *   archive / restore  → `workspacesRouter.archive`        (DESTRUCTIVE / ADMIN floor)
  *   rename             → `workspacesRouter.update`         (ADMIN floor)
  *   start page         → `workspacesRouter.setPrimarySurface` (ADMIN floor)
+ *   health ignore      → `workspacesRouter.setHealthIgnore` (ADMIN floor)
  *   move entities      → `entitiesRouter.moveToWorkspace`  (per-entity gate)
  *   move playbooks     → `moveToSpace`                     (ADMIN floor, destination)
  *   grant kind access  → `profilesRouter.grantAccess`      (ADMIN floor)
@@ -121,6 +122,31 @@ export async function setStartPageDoor(
   return workspacesRouter.createCaller(ctx).setPrimarySurface({
     workspaceId: input.workspaceId,
     primarySurface: input.primarySurface,
+    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+  });
+}
+
+/**
+ * Record (or `clear`) a space health ignore → `workspacesRouter.setHealthIgnore`
+ * (the same visibility and grant answer as an absent id, then the ADMIN-floored
+ * `workspace/update` gate: an agent proposes).
+ */
+export async function setHealthIgnoreDoor(
+  actor: WorkspaceOpsActor,
+  input: {
+    workspaceId: string;
+    key: string;
+    reason?: string;
+    clear?: boolean;
+    reasoning?: string;
+  }
+) {
+  const ctx = await callerCtx(actor, input.workspaceId);
+  return workspacesRouter.createCaller(ctx).setHealthIgnore({
+    workspaceId: input.workspaceId,
+    key: input.key,
+    ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    ...(input.clear ? { clear: true } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
   });
 }

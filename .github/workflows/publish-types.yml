@@ -75,7 +75,7 @@ jobs:
       # `version:` back.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # ONE Node for every pipeline, DELIBERATE: an artifact was once
           # published from a laptop's node 22.22.3 while CI pinned node 20, and
@@ -251,7 +251,7 @@ jobs:
       # EXACT: a floating `22` / `npm@11` would let a registry release change what
       # publishes. pnpm hands the upload to `npm publish`, so it is the npm on PATH
       # that exchanges the OIDC token.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.18.0"
           registry-url: "https://registry.npmjs.org"

@@ -33,6 +33,7 @@ import {
   INLINE_VIDEO_MIME_TYPES,
   type MediaRef,
 } from "@synap-core/types/presentation";
+import { SETTING_ICON_MAX } from "@synap-core/types/capability-manifest";
 
 export type StoredMediaRef = Extract<MediaRef, { via: "stored" }>;
 
@@ -73,6 +74,29 @@ export function isInlineImage(mime: string | null | undefined): boolean {
   return (
     !!type && (INLINE_IMAGE_MIME_TYPES as readonly string[]).includes(type)
   );
+}
+
+/**
+ * The longest inline picture the door draws, in characters: the one value
+ * that carries such a picture today is an app's icon in a tool's settings,
+ * whose cap the contract holds (`SETTING_ICON_MAX`).
+ */
+export const INLINE_PICTURE_MAX = SETTING_ICON_MAX;
+const INLINE_PICTURE =
+  /^data:([a-z]+\/[a-z0-9.+-]+);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * The `src` of a small picture carried INSIDE a value (an app's icon in a
+ * tool's settings): a `data:` URL of base64 bytes whose type is one of
+ * `INLINE_IMAGE_MIME_TYPES`, at most `INLINE_PICTURE_MAX` characters. Null
+ * for anything else (an SVG, a URL, text): it is never drawn, so the caller
+ * draws its own stand-in. A data URL loads nothing from anywhere.
+ */
+export function inlinePictureSrc(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > INLINE_PICTURE_MAX)
+    return null;
+  const m = INLINE_PICTURE.exec(value);
+  return m && isInlineImage(m[1]) ? value : null;
 }
 
 /** The element a mime may ever reach: one of three allowlists, or none. */

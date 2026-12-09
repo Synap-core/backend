@@ -1,5 +1,6 @@
 /**
- * attachSessionAgent — the ONE append-only door onto `focus_sessions.agentIds`.
+ * attachSessionAgent — the ONE append-only door onto `focus_sessions.agentIds`
+ * (and its counterpart `detachSessionAgent`, which takes ONE agent off).
  *
  * WHY IT HAS TO EXIST. Every writer of that column REPLACES it wholesale at
  * create time — `create-session.ts`, `open-run-session.ts`, the playbook
@@ -137,4 +138,53 @@ export async function attachSessionAgent(
   });
   markProposalNotificationsActioned(expiredHandOffs);
   return result;
+}
+
+export type DetachSessionAgentResult =
+  | { status: "not_found" }
+  | {
+      status: "detached";
+      /** The full list AFTER the detach — the caller never re-reads. */
+      agentIds: string[];
+      /** `false` ⇒ it was not on the list, nothing was written. */
+      removed: boolean;
+    };
+
+/**
+ * detachSessionAgent — take ONE agent off `focus_sessions.agentIds`, the
+ * counterpart of {@link attachSessionAgent}: owner-floored, row-locked,
+ * idempotent (an agent not on the list is a success that wrote nothing),
+ * never the wholesale replace. The agent stays a member of the session's
+ * room (its history is kept; a mention still reaches it); what it loses is
+ * the hand-off: a worker or waker no longer finds the session as handed to
+ * it. Not a governance gate, like the append door: the caller decides.
+ */
+export async function detachSessionAgent(params: {
+  sessionId: string;
+  agentId: string;
+  userId: string;
+}): Promise<DetachSessionAgentResult> {
+  const { sessionId, userId } = params;
+  const trimmed = params.agentId.trim();
+  if (trimmed === "") return { status: "not_found" };
+  return db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ agentIds: focusSessions.agentIds })
+      .from(focusSessions)
+      .where(
+        and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+      )
+      .for("update");
+    if (!locked) return { status: "not_found" } as const;
+    const current = Array.isArray(locked.agentIds) ? locked.agentIds : [];
+    if (!current.includes(trimmed)) {
+      return { status: "detached", agentIds: current, removed: false } as const;
+    }
+    const next = current.filter((id) => id !== trimmed);
+    await tx
+      .update(focusSessions)
+      .set({ agentIds: next, updatedAt: new Date() })
+      .where(eq(focusSessions.id, sessionId));
+    return { status: "detached", agentIds: next, removed: true } as const;
+  });
 }

@@ -4,6 +4,7 @@
  * its depth cap, conflicts, D3's proposal into done or lost, a paused rule.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import {
   BUILT_IN_REACTIONS,
   MAX_REACTION_DEPTH,
@@ -294,6 +295,43 @@ describe("the guards", () => {
       decideReactionWrites({ source: caused, planned, causedBy: null })
         .skipped[0]
     ).toMatchObject({ code: "not_chained" });
+  });
+
+  it("a move an automation caused fires its reactions, one link deeper in the automation's chain", () => {
+    // The automation's hop as the trigger matcher reads it (reactions plan R1).
+    const byAutomation = {
+      transitionId: "t-2",
+      cause: causeOfAutomationChain({
+        automationRunId: "run-2",
+        automationId: "auto-b",
+        chainDepth: 1,
+        rootRunId: "run-1",
+      }),
+    };
+    const out = decideReactionWrites({
+      source: byAutomation,
+      planned: [{ reaction: rule("next"), writes: [write("e9", "x")] }],
+      causedBy: null,
+    });
+    expect(out.skipped).toEqual([]);
+    expect(out.decided).toHaveLength(1);
+    expect(out.decided[0]!.cause).toEqual({
+      reactionId: "next",
+      transitionId: "t-2",
+      chainId: "run-1",
+      depth: 2,
+    });
+    // The depth cap still holds across it.
+    expect(
+      decideReactionWrites({
+        source: {
+          ...byAutomation,
+          cause: { ...byAutomation.cause, depth: MAX_REACTION_DEPTH },
+        },
+        planned: [{ reaction: rule("next"), writes: [write("e9", "x")] }],
+        causedBy: null,
+      }).skipped[0]
+    ).toMatchObject({ code: "chain_depth" });
   });
 
   it(`stops a chain deeper than ${MAX_REACTION_DEPTH}, even one that chains`, () => {

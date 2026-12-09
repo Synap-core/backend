@@ -31,6 +31,7 @@ import {
 import {
   CLEANUP_PACK_SCHEMA,
   KEEP_DAYS,
+  MAX_ASKS_PER_PACK,
   MAX_ITEMS_PER_ACTION,
   MAX_ITEMS_PER_PACK,
   SUPERSEDE_AFTER_DAYS,
@@ -282,6 +283,46 @@ describe("cleanup pack v2 items", () => {
     expect(
       items.every((i) => i.ref === stableItemRef(i.action, i.subject.id))
     ).toBe(true);
+  });
+
+  it("asks ride their own budget: a backlog of MAX_ASKS_PER_PACK beside a FULL judged pack, the rest counted (Q8)", () => {
+    const ask = (i: number): CleanupPackItemV2 => ({
+      ...v2item("withdraw_ask", `a${i}`, 10 + i),
+      ref: stableItemRef("withdraw_ask", `a${i}`, "k"),
+      subject: { kind: "session", id: `a${i}`, name: `a${i}` },
+      slot: { key: "k" },
+    });
+    // More of every kind than fits: the judged actions fill the judged
+    // budget before the asks are counted, then the asks after them.
+    const sessions = Array.from({ length: MAX_ITEMS_PER_ACTION + 4 }, (_, i) =>
+      cand(v2item("close_session", `s${i}`, 40 + i))
+    );
+    const kinds = Array.from({ length: MAX_ITEMS_PER_ACTION + 2 }, (_, i) =>
+      cand(v2item("retire_profile", `k${i}`, 40 + i))
+    );
+    const asks = Array.from({ length: MAX_ASKS_PER_PACK + 7 }, (_, i) =>
+      cand(ask(i))
+    );
+    const { items, truncated } = buildCleanupPackItems([
+      ...asks,
+      ...sessions,
+      ...kinds,
+    ]);
+    const kept = (a: string) => items.filter((i) => i.action === a).length;
+
+    expect(kept("withdraw_ask")).toBe(MAX_ASKS_PER_PACK);
+    expect(truncated.withdraw_ask).toBe(7);
+    // The asks cost the judged items nothing: the pack still holds a full
+    // MAX_ITEMS_PER_PACK of them, as it would with no ask at all.
+    expect(items.length - kept("withdraw_ask")).toBe(MAX_ITEMS_PER_PACK);
+    expect(kept("close_session")).toBe(MAX_ITEMS_PER_ACTION);
+    expect(kept("retire_profile")).toBe(
+      MAX_ITEMS_PER_PACK - MAX_ITEMS_PER_ACTION
+    );
+    // Longest-idle asks first.
+    expect(items.find((i) => i.action === "withdraw_ask")!.subject.id).toBe(
+      `a${MAX_ASKS_PER_PACK + 6}`
+    );
   });
 
   it("titles the pack through the shared vocabulary clause", () => {

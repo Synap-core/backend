@@ -434,4 +434,24 @@ describe("PlaceOnBoardRequestSchema", () => {
       PlaceOnBoardRequestSchema.safeParse({ remove: ["not-a-shape"] }).success
     ).toBe(false);
   });
+
+  it("refuses a lone options.x or options.y instead of dropping it", () => {
+    const base = { remove: ["shape:a"] };
+    for (const options of [{ x: 10 }, { y: 10 }]) {
+      const parsed = PlaceOnBoardRequestSchema.safeParse({ ...base, options });
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues[0]?.path).toEqual(["options"]);
+        expect(parsed.error.issues[0]?.message).toMatch(/x and options\.y/);
+      }
+    }
+    expect(
+      PlaceOnBoardRequestSchema.safeParse({ ...base, options: { x: 1, y: 2 } })
+        .success
+    ).toBe(true);
+    expect(
+      PlaceOnBoardRequestSchema.safeParse({ ...base, options: {} }).success
+    ).toBe(true);
+    expect(PlaceOnBoardRequestSchema.safeParse(base).success).toBe(true);
+  });
 });

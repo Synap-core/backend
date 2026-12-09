@@ -8,7 +8,9 @@
  *   POST /sync-trigger — The CP saw provider activity for a connection (Nango
  *                         `sync` / `auth` webhook). Enqueue the ONE connection
  *                         sync door; the pod reads the provider itself through
- *                         its capability verbs.
+ *                         its capability verbs. A (re)connection
+ *                         (`reason: "connect"`) also re-reads what the
+ *                         connection may reach (its granted scopes).
  *
  * (POST /disconnect was removed 2026-09-13: the CP user-session connector routes
  * that signed its `connector_disconnect` token were retired, leaving no sender.)
@@ -24,6 +26,7 @@ import {
   verifyCpJwtWithTrust,
   enqueueConnectionSync,
   reconcileLiveConnections,
+  refreshPokedConnectionScopes,
   readBrokerTrustDiagnostics,
 } from "@synap/api";
 import { config, createLogger } from "@synap-core/core";
@@ -125,7 +128,21 @@ const SyncTriggerClaimsSchema = z.object({
   /** The broker's (Nango's) connection id — `secrets.accountHint` on the pod. */
   connectionId: z.string().min(1),
   podUserId: z.string().min(1),
+  /**
+   * Why the CP poked: `connect` = Nango's auth webhook for a new or
+   * re-authorised connection (creation / override); `webhook` = a finished
+   * Nango sync. Any other value is accepted and treated like `webhook`.
+   */
+  reason: z.string().optional(),
 });
+
+/**
+ * A poke that may carry new scopes: a (re)connection, or a token from a CP
+ * that does not name its reason (re-reading is then the safe side).
+ */
+function pokeMayCarryNewScopes(reason: string | undefined): boolean {
+  return reason === undefined || reason === "connect";
+}
 
 connectorsRouter.post("/sync-trigger", async (c) => {
   const body = await c.req.json().catch(() => null);
@@ -150,11 +167,13 @@ connectorsRouter.post("/sync-trigger", async (c) => {
   if (!payload || !claims.success) {
     return c.json({ error: "Invalid or expired token" }, 401);
   }
-  const { providerConfigKey, connectionId, podUserId } = claims.data;
+  const { providerConfigKey, connectionId, podUserId, reason } = claims.data;
 
   // The broker id names the account; the pod's connection registry row is the
   // sync identity.
   let conn = await findConnectionRow(connectionId, podUserId);
+  // A row mirrored just below reads its scopes as it is inserted.
+  const alreadyMirrored = !!conn;
   if (!conn) {
     // The webhook can arrive before anything mirrored a fresh connection into
     // the registry (OAuth finished with no client refetch). Mirror it now —
@@ -189,6 +208,18 @@ connectorsRouter.post("/sync-trigger", async (c) => {
       "sync-trigger: no matching connection on this pod"
     );
     return c.json({ error: "No matching connection on this pod" }, 404);
+  }
+
+  // A re-authorisation keeps the connection id, so this poke is the only news
+  // that its grant may have changed. Best-effort: never fails the poke, and a
+  // failed read keeps the stored scopes.
+  if (alreadyMirrored && pokeMayCarryNewScopes(reason)) {
+    await refreshPokedConnectionScopes({
+      registryConnectionId: conn.id,
+      userId: podUserId,
+      providerConfigKey,
+      brokerConnectionId: connectionId,
+    });
   }
 
   try {

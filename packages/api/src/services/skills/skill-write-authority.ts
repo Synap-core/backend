@@ -8,21 +8,34 @@
  * `skills.update` and it stayed approved, because the lookup admitted
  * `scope = pod OR userId = me` and the approval reset fired for agents only.
  *
- * THE RULE: the skill's author may change it; anyone else needs the SAME
- * authority that can approve it (`setSkillApproved`): the space's owner for a
- * skill bound to a space, a pod admin for a pod-wide one. Publishing a new
- * pod-scope skill needs that authority too; without it a skill is the
- * author's own (`scope: "user"`).
+ * THE RULE: the skill's author may change it; anyone else needs the
+ * authority over where it reaches: the space's owner for a skill that stays in
+ * its space (`workspace` or `user` scope, bound to a space), a pod admin for a
+ * pod-wide one. Publishing a new pod-scope skill needs that authority too;
+ * without it a skill is the author's own (`scope: "user"`).
+ *
+ * A pod-scope skill is read by every agent of the pod WHATEVER space its row
+ * names (`visibleSkillsWhere`), so naming a space the caller owns never makes
+ * it theirs to publish (finding 2b18ca69): the reach is read from the scope
+ * (`skillScopeReach`, the install rule of `capabilities/install-scope.ts`).
  */
 import { TRPCError } from "@trpc/server";
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
+import { skillScopeReach } from "../capabilities/install-scope.js";
 
-/** The approval authority for a skill at this reach (see `setSkillApproved`). */
+/**
+ * The authority over a skill at this reach: a pod admin for a pod-wide skill
+ * (scope `pod`, or none: the column default), else the space's owner for a
+ * skill bound to a space, else a pod admin.
+ */
 export async function holdsSkillAuthority(
   userId: string,
-  reach: { workspaceId: string | null | undefined }
+  reach: {
+    workspaceId: string | null | undefined;
+    scope: string | null | undefined;
+  }
 ): Promise<boolean> {
-  if (reach.workspaceId) {
+  if (reach.workspaceId && skillScopeReach(reach.scope) === "space") {
     return (await getWorkspaceRole(userId, reach.workspaceId)) === "owner";
   }
   return isPodAdmin(userId);
@@ -32,7 +45,7 @@ export const SKILL_AUTHORITY_MESSAGE =
   "Only the skill's author, or a pod admin (the space's owner for a space skill), can change a skill other people's agents load.";
 
 export const POD_SKILL_PUBLISH_MESSAGE =
-  "Only a pod admin (the space's owner for a space skill) can publish a pod-wide skill. Save it as your own skill (scope: user).";
+  "Only a pod admin can publish a pod-wide skill: every agent of the pod reads it. Save it for your space (scope: workspace) or as your own skill (scope: user).";
 
 /**
  * Refuse a change to a skill the caller did not author unless they hold its
@@ -42,7 +55,11 @@ export const POD_SKILL_PUBLISH_MESSAGE =
  */
 export async function assertMayChangeSkill(
   userId: string,
-  skill: { userId: string | null; workspaceId: string | null }
+  skill: {
+    userId: string | null;
+    workspaceId: string | null;
+    scope: string | null;
+  }
 ): Promise<void> {
   if (skill.userId === userId) return;
   if (await holdsSkillAuthority(userId, skill)) return;
@@ -57,5 +74,7 @@ export async function defaultSkillScope(
   userId: string,
   workspaceId: string | null | undefined
 ): Promise<"pod" | "user"> {
-  return (await holdsSkillAuthority(userId, { workspaceId })) ? "pod" : "user";
+  return (await holdsSkillAuthority(userId, { workspaceId, scope: "pod" }))
+    ? "pod"
+    : "user";
 }

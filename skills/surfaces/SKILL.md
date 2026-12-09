@@ -123,7 +123,7 @@ An HTML artifact is a designed page or deck to present, explain, pitch or share 
 - **Edit**: `synap_update_document` (read it first for its `revision`). Replace the whole page with `replace_all`, or one block with `replace_block {blockId, html}`: it replaces the one element whose `data-block-id` (or slide id) is `blockId` and keeps the rest of the page. Mark blocks when you write the page: `data-block-id="<id>"` on a section, `data-slide` on a slide (its id is `data-block-id`, else the `data-slide` value, else `slide-<n>`), and `data-title` or a first heading for its title. An edit is a proposal; readers see the new page once it is approved.
 - **Data**: read-only, through `window.synap.query(op, params)` on the ops you declared in `reads` (`[{op, params?}]`, `"*"` = any value of that param); every other read is refused. The page's context (anchor, space, project, goal, filters, brand, locale, theme) comes from `window.synap.context()`. Open an object with `window.synap.open(kind, id)` from a click. Never fetch the pod yourself, never write to it: the page's own buttons, tabs and local state are fine, and a change to pod data goes through a governed door, never through the page.
 - **Where it runs**: inside the pod, at `/open/<id>` (or on the object it is attached to), in an isolated frame, with the reader's own access.
-- **Brand**: draw with the `--synap-*` variables the host injects, then the brand's CSS; never hard-code colours. The host injects every `--synap-*` property its own stylesheets declare, at the reader's theme value (`frameTokensCss`). The names are `--synap-<leaf>`; the ones a brand can set are listed by the `SYNAP_BRAND_LEAVES` table in `packages/types/src/brand-kit/synap-css.ts` (read that table, do not copy names from memory): colour (`--synap-background`, `--synap-color`, `--synap-primary`, `--synap-success`, `--synap-error`, `--synap-border-color`), space (`--synap-space-100`), radius (`--synap-radius-card`), type (`--synap-font-body`, `--synap-text-base`, `--synap-weight-bold`) and the page grid. `synap_inspect_surface` reports the tokens a page uses. Shapes and the full list of reads: "Cell authoring" below (an HTML artifact reads through the same bridge as a cell drawn as a page).
+- **Brand**: draw with the `--synap-*` variables the host injects, then the brand's CSS; never hard-code colours. The host injects every `--synap-*` property its own stylesheets declare, at the reader's theme value (`frameTokensCss`). The names are `--synap-<leaf>`; the ones a brand can set are listed by the `SYNAP_BRAND_LEAVES` table in `packages/types/src/brand-kit/synap-css.ts` (read that table, do not copy names from memory): colour (`--synap-background`, `--synap-color`, `--synap-primary`, `--synap-success`, `--synap-error`, `--synap-border-color`), space (`--synap-space-100`), radius (`--synap-radius-card`), type (`--synap-font-body`, `--synap-text-base`, `--synap-weight-bold`) and the page grid. `synap_inspect_surface` reports the tokens a page uses, and warns on a name no host declares (`--synap-bg`, `--synap-fg`) with the nearest real one. A page that draws with the tokens and leaves `html` and `body` unpainted gets the reader's surface, text colour and body font from the host: the host owns the frame, the page owns its content. Shapes and the full list of reads: "Cell authoring" below (an HTML artifact reads through the same bridge as a cell drawn as a page).
 - **Reports**: write the Document first, then generate the HTML artifact from it when it goes outside.
 
 ---
@@ -312,6 +312,57 @@ SynapWidget.onInit(async (config, context) => {
 
 All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, properties, createdAt, … }`.
 
+#### Every read op
+
+<!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
+
+Frame contract 19. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+
+- `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
+- `entities.get`: `id`
+- `views.list`: `type`, `profileSlug`, `limit`, `offset`
+- `profiles.list`: `creatableOnly`
+- `lifecycle.board`: `profileSlug`, `trackId`, `windowDays`, `firstN`, `column`, `cursor`, `limit`, `workedBy`
+- `flow.of`: `profileSlug`, `profileSlugs`, `trackId`, `windowDays`, `firstN`, `properties`
+- `lifecycle.throughput`: `profileSlug`, `trackId`, `bucket`, `count`
+- `attention.needsYou`: `profileSlug`, `profileSlugs`, `trackId`, `limit`
+- `attention.count`: `profileSlug`, `trackId`
+- `sessions.list`: `profileSlug`, `entityId`, `status`, `kind`, `limit`
+- `lifecycle.home`: no params
+- `lifecycle.moving`: `limit`
+- `documents.get`: `documentId`, `format`
+- `lens.page`: `since`
+- `sessions.get`: `id`
+- `playbook.process`: `playbookId`, `playbookIds`
+- `playbook.scorecard`: `playbookId`
+- `project.pillars`: `id`
+- `views.get`: `id`
+- `views.execute`: `id`, `limit`, `offset`
+- `profiles.get`: `identifier`, `fill`
+- `propertyDefs.list`: `profileId`
+- `lifecycle.get`: `profileSlug`
+- `graph.of`: `id`, `direction`, `type`, `limit`, `offset`
+- `automations.list`: `status`, `limit`, `offset`
+- `automations.runs`: `automationId`, `limit`
+- `playbooks.list`: `status`, `limit`, `cursor`
+- `surfaces.of`: `kind`, `id`
+- `connections.list`: no params
+- `capabilities.list`: `limit`
+- `playbooks.get`: `id`
+- `automations.get`: `id`
+- `automations.run`: `id`
+- `capabilities.get`: `id`
+- `space.health`: no params
+- `pod.forecasts`: no params
+- `kinds.map`: no params
+- `data.map`: `kind`, `limit`, `offset`
+- `engine.map`: no params
+- `data.kinds`: no params
+
+<!-- generated:frame-read-ops:end -->
+
+The relations of a thing are a read too, never a copy baked into the page: `graph.of` answers an entity's relations (`id` required; `direction` `source`, `target` or `both`, the default; `type` one relation type; `limit` at most 100).
+
 #### Intent reads (a kind's pipeline, goal, needs-you, sessions)
 
 The same reads a kind's own page makes, so a frame can be that kind's dashboard. The host stamps the lens (the active space and project); a `workspaceId` / `projectId` you pass is ignored. `trackId` narrows to one goal.
@@ -324,6 +375,12 @@ The same reads a kind's own page makes, so a frame can be that kind's dashboard.
 | `attention.needsYou`   | `profileSlug`, `trackId`, `limit`                                                                                         | `{ signals: [{ id, kind, title, count, occurredAt, target }] }`                                                                                                                                                                                                                                                                                              |
 | `attention.count`      | `profileSlug`, `trackId`                                                                                                  | `{ needsYou, decisions, blocked, review, captures, truncated, … }`                                                                                                                                                                                                                                                                                           |
 | `sessions.list`        | `profileSlug` (its things) or `entityId` (one thing), `status`, `kind` (default `work`), `limit`                          | `[{ id, title, goal, status, currentStage, progress, startedAt, … }]`                                                                                                                                                                                                                                                                                        |
+
+**Several kinds or playbooks in one read** (frame contract 8): `flow.of` and `attention.needsYou` take `profileSlugs` instead of `profileSlug`, `playbook.process` takes `playbookIds` instead of `playbookId`: an array of at most 50 keys (never both forms at once). The answer is `{ items: [{ key, status: "ok", answer } | { key, status: "not_found" } | { key, status: "unavailable", code, error }] }`, one item per key in the order asked; a failed key never fails the others. One read counts once against the frame's budget (240 reads a minute per surface), so a map of many kinds stays far under it.
+
+**On a project** (the host names a project as its lens): `entities.list`, `views.list`, `flow.of`, `attention.needsYou`, `automations.list`, `automations.runs`, `playbooks.list`, `surfaces.of`, `connections.list`, `capabilities.list` and `space.health` read every space of the project you can read and answer `{ projectId, spaces: [{ workspaceId, name, status: "ok", answer } | { workspaceId, name, status: "unavailable", error }], omitted }`, each `answer` the op's own one-space answer (a batch answer for a batch read), `name` the space's name (null when it could not be named). `playbook.process` reads the playbook by id, in its own space. `window.synap.open("workspace", id)` opens one of those spaces.
+
+**A space's health** (frame contract 10): `space.health` (no params, one space: refused in no space) answers the findings `synap_diagnose` lists for the space, so a map judges a space the server's way instead of its own: `{ workspaceId, name, derivedAt, tiers: { error, warn, info }, ignoredTiers, checks: [{ id, status, reason, notes, findings: [{ key, tier, what, evidence: [{ kind, id, name, note }], evidenceTotal, fix, recent }], total }], ignored: [{ key, check, tier, what, reason }], ignoredTotal, shed }`. A check's `status` is `ok`, `findings`, `missing` (the space declares nothing for it), `cannot_tell` (capped or withheld: not "none") or `unavailable` (its read failed, `reason` says why); a failed read of the whole space is an error, never "no issues".
 
 ```js
 const board = await SynapWidget.query("lifecycle.board", {
@@ -460,6 +517,98 @@ The host hands every frame these modules from its own bundle, with no network:
 
 A charting, map or 3D library is not provided. Draw with plain SVG or canvas in the cell's own source, or bundle the library at build time with `synap cell build --bundle-deps`. Never name `recharts`, `d3` or any other package in `deps`.
 
+### The tokens a frame receives
+
+The host hands every frame its own `--synap-*` values in the reader's theme (and the project's brand over them). Draw with these names; each one exists in every theme:
+
+| Role                                   | Token                                                                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Page surface (the host paints it)      | `--synap-background`                                                                                                           |
+| A card or inset on the page            | `--synap-background-surface`                                                                                                   |
+| A hover wash                           | `--synap-background-hover`                                                                                                     |
+| Text                                   | `--synap-color`                                                                                                                |
+| Secondary text, labels, axes           | `--synap-muted`                                                                                                                |
+| Hairlines, borders                     | `--synap-border-color`                                                                                                         |
+| The one accent (selection, a key mark) | `--synap-primary`                                                                                                              |
+| A filled button and its text           | `--synap-primary-button`, `--synap-primary-button-text`                                                                        |
+| Meaning                                | `--synap-success`, `--synap-warning`, `--synap-error`                                                                          |
+| Fonts                                  | `--synap-font-body`, `--synap-font-heading`, `--synap-font-mono`                                                               |
+| Radii                                  | `--synap-radius-card` (8px), `--synap-radius-control` (6px), `--synap-radius-chip` (4px)                                       |
+| Space (4px steps)                      | `--synap-space-050` (4), `--synap-space-100` (8), `--synap-space-150` (12), `--synap-space-200` (16), `--synap-space-300` (24) |
+| Type sizes                             | `--synap-text-xs`, `--synap-text-sm`, `--synap-text-base`, `--synap-text-lg`, `--synap-text-2xl`                               |
+
+The full list is the design-token layer itself (`FRAME_TOKEN_NAMES`, `@synap-core/types/cell-bridge`).
+
+### Building blocks
+
+Copy these into a page's `<style>` and markup. They use only the tokens above and look right on both themes. Plain surface, no background pattern.
+
+```html
+<style>
+  /* Card frame: one inset on the page surface */
+  .card {
+    background: var(--synap-background-surface);
+    border: 1px solid var(--synap-border-color);
+    border-radius: var(--synap-radius-card);
+    padding: var(--synap-space-200);
+  }
+  /* Section header: a title and one quiet line under it */
+  .section-head h2 {
+    font-family: var(--synap-font-heading);
+    font-size: var(--synap-text-lg);
+    margin: 0;
+  }
+  .section-head p {
+    color: var(--synap-muted);
+    font-size: var(--synap-text-sm);
+    margin: var(--synap-space-050) 0 var(--synap-space-150);
+  }
+  /* Stat tile: a label, a value, a change */
+  .stat .label {
+    color: var(--synap-muted);
+    font-size: var(--synap-text-xs);
+  }
+  .stat .value {
+    font-size: var(--synap-text-2xl);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat .delta.up {
+    color: var(--synap-success);
+  }
+  .stat .delta.down {
+    color: var(--synap-error);
+  }
+  /* The three states every read has */
+  .state {
+    color: var(--synap-muted);
+    font-size: var(--synap-text-sm);
+    padding: var(--synap-space-200);
+    text-align: center;
+  }
+  .state.failed {
+    color: var(--synap-error);
+  }
+</style>
+
+<section class="card">
+  <header class="section-head">
+    <h2>Pipeline</h2>
+    <p>Open deals this quarter</p>
+  </header>
+  <div class="stat">
+    <div class="label">Won</div>
+    <div class="value">12</div>
+    <div class="delta up">+3 this week</div>
+  </div>
+</section>
+
+<p class="state" aria-busy="true">Loading deals…</p>
+<p class="state">No open deals yet.</p>
+<p class="state failed" role="alert">Could not load deals: the read failed.</p>
+```
+
+Loading, empty and failed are three different states: show the failed one when a read throws, never the empty one.
+
 ### Minimal Cell Template
 
 ```html
@@ -473,9 +622,10 @@ A charting, map or 3D library is not provided. Draw with plain SVG or canvas in 
         margin: 0;
       }
       body {
-        font-family: -apple-system, sans-serif;
-        padding: 16px;
+        font-family: var(--synap-font-body, system-ui, sans-serif);
+        color: var(--synap-color);
         background: transparent;
+        padding: 16px;
       }
     </style>
     <!-- a page gets no host modules: inline script only, no import, no importmap -->
@@ -510,7 +660,8 @@ A charting, map or 3D library is not provided. Draw with plain SVG or canvas in 
 - **Call `SynapWidget.resize()`** after rendering to prevent clipping.
 - **Show a failed read as a failure** — `query()` and `mutate()` can fail: catch the error and render it. Never turn a failure into an empty list (`.catch(() => [])`): "0 deals" would be a lie.
 - **Check `result.status` on mutations** — `"proposed"` is governance, not an error; surface `reviewUrl`.
-- **Transparent background** — `background: transparent` on `body` inherits the host surface color.
+- **The host owns the frame, you own the content: never hard-code a background.** Leave `html` alone and keep `body` `background: transparent`; write `color: var(--synap-color)` on `body`. When your source draws with the tokens, the host paints the reader's surface, text colour and body font behind it (at zero specificity, so any rule you write still wins), in the light and the dark theme alike. A page that paints its own `body` is drawn as it asked, in one theme only.
+- **Use only token names the host declares.** A name no host declares has no value in any theme, and the define reply and `synap_inspect_surface` warn about it with the nearest real one. Never `--synap-bg`, `--synap-fg`, `--synap-foreground`, `--synap-text`, `--synap-surface-2`, `--synap-card`, `--synap-font-sans` or `--synap-primary-foreground`.
 - **No external fetch, no CDN** — the sandbox has no network for code or data; all data must go through `SynapWidget`.
 - **Import only what the host provides** — React and `@synap/kit`, in an ES-module cell (a page imports nothing). Bundle anything else into the source; never declare it in `deps`, never load it from a CDN.
 

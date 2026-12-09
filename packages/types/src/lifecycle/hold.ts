@@ -101,7 +101,7 @@ export const HOLD_REQUIRED_MESSAGE =
  * another member's recorded `dev.pr_merged` must not resume it.
  */
 export const HOLD_DEV_MOVES_HELP =
-  "'pr:<owner/name>#<n>' resumes when that pull request merges (to: 'closed' = when it is closed without merging; 'checks_failed' | 'checks_green' = when its required checks end red | green); 'main:<owner/name>' when that repo's main is green again; 'job:<devbox job name>' when that devbox job finishes (to: 'passed' | 'failed' = only that verdict)";
+  "'pr:<owner/name>#<n>' resumes when that pull request merges (to: 'closed' = when it is closed without merging; 'checks_failed' | 'checks_green' = when its required checks end red | green; 'settles' = the first of checks red, merged or closed); 'main:<owner/name>' when that repo's main is green again; 'job:<devbox job name>' when that devbox job finishes (to: 'passed' | 'failed' = only that verdict)";
 
 /**
  * The AI form of `until.moves`, said only when a pause is refused (and in
@@ -177,7 +177,9 @@ const MOVES_SUBJECTS: readonly TransitionSubjectType[] = [
  *  - `pr:<owner/name>#<n>`: the PR merged (`dev.pr_merged`), or with
  *    `to: "closed"` closed without merging (`dev.pr_closed`), or with
  *    `to: "checks_failed" | "checks_green"` its required checks ended red |
- *    green (the newest CI `ci.finished` of a ready PR after the pause began);
+ *    green (the newest CI `ci.finished` of a ready PR after the pause began),
+ *    or with `to: "settles"` the FIRST of those that ends the wait: checks
+ *    red, merged or closed (a waiter that cannot know which comes first);
  *  - `main:<owner/name>`: the repo's main is green again — a
  *    `dev.repo_snapshot` observed after the pause began says `health: ok`;
  *  - `job:<name>`: the devbox job ended — its `ci.finished` (workflow
@@ -189,7 +191,7 @@ const MOVES_SUBJECTS: readonly TransitionSubjectType[] = [
  *    no name and no verdict. A check gate whose AI judge could not run for a
  *    payer state writes it; its resume re-grades the gate, never only
  *    un-pauses it.
- * Whether the fact is in is decided by `holdDevRefMet` (pr / main / job,
+ * Whether the fact is in is decided by `holdSettled` (pr / main / job,
  * over dev events) and `aiHoldMet` (ai, over the pod's availability), both
  * in `events/dev-hold.ts`.
  */
@@ -204,7 +206,7 @@ export const HOLD_AI_MOVES = "ai:available";
 
 /** The `until.to` each dev fact accepts; absent = the first (pr) or any (job). */
 export const HOLD_DEV_TO = {
-  pr: ["merged", "closed", "checks_failed", "checks_green"],
+  pr: ["merged", "closed", "checks_failed", "checks_green", "settles"],
   main: [],
   job: ["passed", "failed"],
   ai: [],

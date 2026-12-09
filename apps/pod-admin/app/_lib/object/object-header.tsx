@@ -9,6 +9,11 @@
  * Prior-art rule (Pod Console decisions, 2026-10): one header, status as a
  * sentence, one primary action. Wave-2 pages compose this rather than each
  * building their own title block.
+ *
+ * Its budget (page grammar §5): the title keeps a readable minimum width, so
+ * when the actions do not fit beside it they wrap under it instead of
+ * squeezing it to a word per line; the ⋯ menu (`overflow`: configuration
+ * doors such as the renderer choice) is last on the row.
  */
 
 import Link from "next/link";
@@ -80,6 +85,11 @@ export interface ObjectHeaderProps {
   primaryAction?: ReactNode;
   /** Everything else, quieter (an "Open in app ↗" exit, a pause). */
   secondaryActions?: ReactNode;
+  /**
+   * The ⋯ menu, last on the row: configuration doors (the renderer choice),
+   * never a header chip. One per page.
+   */
+  overflow?: ReactNode;
   breadcrumb?: ObjectCrumb[];
   /**
    * The header's provenance line, under it: what last happened and the
@@ -97,6 +107,7 @@ export function ObjectHeader({
   status,
   primaryAction,
   secondaryActions,
+  overflow,
   breadcrumb,
   provenance,
 }: ObjectHeaderProps) {
@@ -109,7 +120,11 @@ export function ObjectHeader({
       )}
 
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+        {/* The title's minimum: below it, the actions wrap under the title. */}
+        <div
+          className="flex min-w-0 flex-1 basis-[20rem] items-start gap-3"
+          data-header-title=""
+        >
           <span
             aria-hidden
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-content3 text-foreground"
@@ -139,10 +154,14 @@ export function ObjectHeader({
             )}
           </div>
         </div>
-        {(primaryAction || secondaryActions) && (
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+        {(primaryAction || secondaryActions || overflow) && (
+          <div
+            className="flex max-w-full flex-wrap items-center gap-2"
+            data-header-actions=""
+          >
             {primaryAction}
             {secondaryActions}
+            {overflow}
           </div>
         )}
       </div>

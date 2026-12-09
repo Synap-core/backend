@@ -131,6 +131,24 @@ describe("a preview's states", () => {
     expect(runs(out)).toBe(0);
   });
 
+  it("a cell made for a subject has nothing to show, never runs bare", () => {
+    h.get = {
+      data: { source: "module", contentKind: "collection" },
+      isLoading: false,
+      isError: false,
+    };
+    const out = one();
+    expect(out).toContain(en["preview.nothing"]);
+    expect(runs(out)).toBe(0);
+    // Non-vacuity: the same module cell with no subject does run.
+    h.get = {
+      data: { source: "module", contentKind: "widget" },
+      isLoading: false,
+      isError: false,
+    };
+    expect(runs(one())).toBe(1);
+  });
+
   it("no cell to draw: the caller's word", () => {
     expect(one(null)).toContain("Synap default");
   });

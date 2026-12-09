@@ -145,6 +145,7 @@ import {
 import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
 import { filingRefusalOf } from "../proposals/can-apply.js";
 import { declaredReadOnly } from "./capability-drift.js";
+import { holdDeclaredRunMedia } from "./run-media.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
 import { meterCapabilityRun } from "./capability-metering.js";
 import {
@@ -2115,6 +2116,22 @@ export async function runResolvedSkill(
 
   if (outcome.kind === "run" && outcomeDidTheWork(outcome.result)) {
     await markSkillProven(skill.id);
+    // The outside media the verb DECLARES it hands back (`metadata.media`)
+    // are held as pod files through the one door for outside media, here,
+    // once, for both doors (run-media.ts). Before the write-back; a failure
+    // is reported on the result (`heldMedia`, one failed item per media),
+    // never an error of the run: `holdDeclaredRunMedia` never throws.
+    const heldMedia = await holdDeclaredRunMedia({
+      skillName: skill.name,
+      metadata: skill.metadata,
+      parameters,
+      result: outcome.result,
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+      agentUserId: ctx.agentUserId ?? null,
+      sessionId: ctx.sessionId ?? null,
+    });
+    if (heldMedia) extras.heldMedia = heldMedia;
     // Same one place, same reason: both doors (direct run, approved proposal)
     // record the outside id on the object the run named (verb-write-back.ts).
     const writeBack = await applyVerbWriteBack({

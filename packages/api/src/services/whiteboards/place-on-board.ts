@@ -44,8 +44,8 @@ import {
   automations,
   getActingAgentUserId,
   ownerPrivateVisibleWhere,
-  checkHtmlPage,
 } from "@synap/database";
+import { readHtmlPage } from "../document-patch/html-page-check.js";
 import {
   AUTOMATION_CELL_BY_MODE,
   BOARD_PLACE_FAILURES,
@@ -503,14 +503,20 @@ export function assertEmbeddableResources(
 
 /**
  * Every html page a placement would write (an html resource, a deck's
- * slides), through the HTML page door's checks (`checkHtmlPage`: the size
- * cap), refused BEFORE governance or any write. The page itself is written
- * by the door (`createHtmlCellInstance` → `createHtmlPage`), which checks
- * again.
+ * slides), through the HTML page door's checks (`readHtmlPage` →
+ * `checkHtmlPage`: the size cap), refused BEFORE governance or any write. The
+ * page itself is written by the door (`createHtmlCellInstance` →
+ * `createHtmlPage`), which checks again.
+ *
+ * Returns each page's advisory warnings (what will not run in a frame, a
+ * `synap.query` call: a board page declares no reads, so it reads nothing),
+ * prefixed with where the page is, for the receipt: the same sentences the
+ * `synap_create_document` receipt carries. Never a refusal.
  */
 export function assertHtmlResources(
   resources: readonly BoardResourceRef[]
-): void {
+): string[] {
+  const warnings: string[] = [];
   resources.forEach((r, i) => {
     const pages =
       r.kind === "html"
@@ -522,15 +528,17 @@ export function assertHtmlResources(
             }))
           : [];
     for (const page of pages) {
-      const checked = checkHtmlPage({ content: page.html });
+      const checked = readHtmlPage({ content: page.html });
       if (!checked.ok) {
         throw new BoardPlaceError(
           "bad_request",
           `${page.at}: ${checked.error} Nothing was placed.`
         );
       }
+      for (const w of checked.warnings) warnings.push(`${page.at}: ${w}`);
     }
   });
+  return warnings;
 }
 
 // ── The cores the door and the executors share ──────────────────────────────
@@ -850,6 +858,12 @@ export interface PlaceOnBoardInput {
   request: PlaceOnBoardRequest;
 }
 
+/**
+ * What `placeOnBoard` answers: the result, plus the html pages' advisory
+ * warnings (`assertHtmlResources`), absent when there are none.
+ */
+export type PlaceOnBoardReceipt = PlaceOnBoardResult & { warnings?: string[] };
+
 type Gate = PermissionResult;
 
 function proposedPart(perm: Gate, shapeIds: string[]): BoardPlacePartResult {
@@ -880,7 +894,7 @@ function deniedError(perm: Gate): BoardPlaceError | null {
  */
 export async function placeOnBoard(
   input: PlaceOnBoardInput
-): Promise<PlaceOnBoardResult> {
+): Promise<PlaceOnBoardReceipt> {
   const { request } = input;
   // The same identity governance uses (`getActingAgentUserId() ?? supplied`):
   // an agent acting through a key is pending-marked and governed as an agent.
@@ -915,7 +929,7 @@ export async function placeOnBoard(
   // (1) Check the whole call against the board BEFORE governance or any
   // write: a bad frame, reference, embed or unknown shape refuses everything.
   assertEmbeddableResources(resources);
-  assertHtmlResources(resources);
+  const pageWarnings = assertHtmlResources(resources);
   await resolveBoardReferences(resources, {
     userId: input.userId,
     boardWorkspaceId: workspaceId,
@@ -956,10 +970,11 @@ export async function placeOnBoard(
     userId: input.userId,
     ...(agentUserId ? { agentUserId } : {}),
   };
-  const result: PlaceOnBoardResult = {
+  const result: PlaceOnBoardReceipt = {
     viewId: board.view.id,
     documentId: board.documentId,
     workspaceId,
+    ...(pageWarnings.length > 0 ? { warnings: pageWarnings } : {}),
   };
 
   let create:

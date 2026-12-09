@@ -51,6 +51,7 @@ const DECIDED_KINDS = [
   "try_it",
   "access",
   "decide",
+  "agent_not_running",
   "their_reply",
   "their_document",
   "signature",

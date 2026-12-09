@@ -3,7 +3,9 @@
  * safety rests on is unit-tested: how much of a body is drawn, which links
  * may be followed, and where an object marker leads.
  *
- * The console has no Content-Security-Policy to fall back on, so safety comes
+ * The console's only Content-Security-Policy is its frame policy
+ * (`lib/frame-csp.ts`: frame-src, nothing about scripts or images), so there
+ * is none to fall back on here, and safety comes
  * from construction: content is drawn as React elements only (React escapes
  * every text node), a link is followed only when this file says so, and a
  * remote image is never loaded.

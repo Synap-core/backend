@@ -270,7 +270,10 @@ export function appendDiskHistory(
 
 /** What a disk's history says about its future. */
 export interface DiskForecast {
-  /** Bytes per day over the history (least squares); negative = shrinking. */
+  /**
+   * Bytes per day over the history, its steps left out (`diskSteps`);
+   * negative = shrinking.
+   */
   growthBytesPerDay: number;
   /** Days until full at that rate; null when the disk is not growing. */
   daysLeft: number | null;
@@ -279,29 +282,87 @@ export interface DiskForecast {
 }
 
 /**
- * The days-left forecast: free bytes over the growth rate fitted to the
- * history. Null (no forecast, never "fine") when the history spans under
- * DISK_FORECAST_MIN_SPAN_MS or the free space is unknown.
+ * One step in a disk's history too big and too sudden to be growth: a
+ * cleanup, a move to another disk, a restore. `bytes` < 0 = freed.
+ */
+export interface DiskStep {
+  /** The reading after the step. */
+  at: string;
+  bytes: number;
+}
+
+/** A change under this is never a step (6 h of ordinary use can move this much). */
+export const DISK_STEP_MIN_BYTES = 2 * 1024 ** 3;
+/** A change this many times the history's median pace (bytes a day) over its interval is a step. */
+export const DISK_STEP_PACE_FACTOR = 8;
+
+function median(xs: readonly number[]): number {
+  if (xs.length === 0) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+/**
+ * The history read interval by interval: the steps (a change over both
+ * DISK_STEP_MIN_BYTES and DISK_STEP_PACE_FACTOR times the median pace for
+ * its interval), and the growth a day over every other interval (their
+ * change over their time). A one-off cleanup is then an event, never a
+ * slope: fitted as a trend it read as "not filling, 13 GB less a day" for
+ * two weeks (pod a6efaaf1, the 5 Dec 2026 move to the HDD volume).
+ * `growthBytesPerDay` null when no interval is left to read.
+ */
+export function diskSteps(points: readonly DiskHistoryPoint[]): {
+  steps: DiskStep[];
+  growthBytesPerDay: number | null;
+} {
+  const intervals: { at: string; bytes: number; days: number }[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const days =
+      (Date.parse(points[i].at) - Date.parse(points[i - 1].at)) / 86_400_000;
+    if (!(days > 0)) continue;
+    intervals.push({
+      at: points[i].at,
+      bytes: points[i].usedBytes - points[i - 1].usedBytes,
+      days,
+    });
+  }
+  const pace = median(intervals.map((x) => Math.abs(x.bytes) / x.days));
+  const steps: DiskStep[] = [];
+  let bytes = 0;
+  let days = 0;
+  for (const x of intervals) {
+    const limit = Math.max(
+      DISK_STEP_MIN_BYTES,
+      DISK_STEP_PACE_FACTOR * pace * x.days
+    );
+    if (Math.abs(x.bytes) > limit) {
+      steps.push({ at: x.at, bytes: x.bytes });
+    } else {
+      bytes += x.bytes;
+      days += x.days;
+    }
+  }
+  return { steps, growthBytesPerDay: days > 0 ? bytes / days : null };
+}
+
+/**
+ * The days-left forecast: free bytes over the growth a day the history
+ * shows, its steps left out (`diskSteps`). Null (no forecast, never "fine")
+ * when the history spans under DISK_FORECAST_MIN_SPAN_MS, the free space is
+ * unknown, or no ordinary interval is left to read.
  */
 export function diskForecast(
   points: readonly DiskHistoryPoint[],
   availBytes: number | null
 ): DiskForecast | null {
   if (availBytes === null || points.length < 3) return null;
-  const xs = points.map((p) => Date.parse(p.at) / 86_400_000);
-  const span = xs[xs.length - 1] - xs[0];
+  const span =
+    (Date.parse(points[points.length - 1].at) - Date.parse(points[0].at)) /
+    86_400_000;
   if (span * 86_400_000 < DISK_FORECAST_MIN_SPAN_MS) return null;
-  const n = points.length;
-  const mx = xs.reduce((a, b) => a + b, 0) / n;
-  const my = points.reduce((a, p) => a + p.usedBytes, 0) / n;
-  let num = 0;
-  let den = 0;
-  for (let i = 0; i < n; i++) {
-    num += (xs[i] - mx) * (points[i].usedBytes - my);
-    den += (xs[i] - mx) ** 2;
-  }
-  if (den === 0) return null;
-  const growth = num / den;
+  const growth = diskSteps(points).growthBytesPerDay;
+  if (growth === null) return null;
   return {
     growthBytesPerDay: Math.round(growth),
     daysLeft: growth > 0 ? availBytes / growth : null,
@@ -698,6 +759,9 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
         {
           availBytes: d?.availBytes ?? null,
           totalBytes: d?.totalBytes ?? null,
+          // What the history and the growth fit read (df's used): the
+          // forecast's value (`forecast.ts`).
+          usedBytes: d?.usedBytes ?? null,
           // Whole days (floor), null = not filling or no forecast yet.
           daysLeft:
             forecast?.daysLeft != null

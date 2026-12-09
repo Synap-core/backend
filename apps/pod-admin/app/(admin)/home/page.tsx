@@ -16,8 +16,9 @@
  *                      backlog is left to the requests card (`homeSections`).
  *   3. Requests      — Review's count (`signals.count`) as one door into
  *                      `/review` (loading, none and a failed count each said
- *                      apart) and, on a desktop, one link to Work in the
- *                      desktop app (`_lib/requests-card.tsx`).
+ *                      apart, `_lib/requests-card.tsx`). Pod admin is where
+ *                      what needs you is handled (founder, 4 and 7 Dec
+ *                      2026): nothing here sends the reader to another app.
  *   4. Pod at a glance — sync, backups and contents as three compact rows;
  *                      the operator's, shown to every admin.
  *
@@ -50,14 +51,12 @@ import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { formatRelative as formatRelativeIn } from "@synap-core/types/value-format";
 import { Suspense, useState } from "react";
 
-import { ExitFallback, useIsPhone } from "../../../lib/exit-link";
 import {
   formatRelative,
   humanizeBytes,
   truncateMiddle,
 } from "../../../lib/format";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
-import { WORK_EXIT, type Exit } from "../../../lib/open-in";
 import { trpc } from "../../../lib/trpc";
 import { PageHeader, PageShell } from "../components/page-header";
 import { SecurityNudge } from "../components/recovery-codes-nudge";
@@ -73,7 +72,7 @@ import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./_lib/copy";
 import { MemberHomeCards } from "./_lib/member-cards";
 import { MorningBriefCard } from "./_lib/morning-brief";
-import { ActionLink, NeedsYouRowView } from "./_lib/needs-you-row";
+import { NeedsYouRowView } from "./_lib/needs-you-row";
 import { RequestsCardView, requestsCount } from "./_lib/requests-card";
 import { StatusPill, type StatusKind } from "../components/status-pill";
 import { HEALTH_PILL } from "../components/status-tone";
@@ -276,7 +275,6 @@ function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
               </div>
             )}
             <HiddenRows rows={needsYou.hiddenRows} />
-            <DesktopFallbackOnce rows={needsYou.rows} />
             {failures.map((f) => (
               <ResourceRowError
                 key={f.key}
@@ -289,27 +287,6 @@ function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
         )}
       </SectionCard>
     </>
-  );
-}
-
-/**
- * The phone's line (the mobile app's install hatch, or "open this on your
- * computer"), once, when any row or item hands off to the app. Nothing on a
- * desktop: each row offers the download itself, after a click that did not
- * open the app.
- */
-function DesktopFallbackOnce({ rows }: { rows: NeedsYouRow[] }) {
-  const desktopExit = rows
-    .flatMap((r) => [
-      r.action.kind === "link" ? r.action.exit : undefined,
-      ...r.items.map((i) => i.exit),
-    ])
-    .find((e): e is Exit => Boolean(e?.isDesktopLink));
-  if (!desktopExit) return null;
-  return (
-    <div className="mt-1 flex justify-end px-1 empty:hidden">
-      <ExitFallback exit={desktopExit} showWeb={false} />
-    </div>
   );
 }
 
@@ -383,25 +360,16 @@ function PassingChecks({
   );
 }
 
-// ─── 3. Requests (a count door, and Work in the desktop app) ──────────
+// ─── 3. Requests (a count door into Review) ───────────────────────────
 
 function RequestsCard() {
-  const t = useT(CATALOGS);
   // Review's own count (`signals.count`, the nav badge's read): "See all N"
   // always equals the number on the Requests badge.
   const count = useNeedsYouCount();
-  // On a phone the desktop app is not there to open (`placeExit` says
-  // "nowhere"): no link, rather than an empty slot.
-  const onPhone = useIsPhone();
   return (
     <RequestsCardView
       state={requestsCount(count)}
       onRetry={() => void count.refetch()}
-      workLink={
-        onPhone ? null : (
-          <ActionLink exit={WORK_EXIT.all} label={t("requests.work")} />
-        )
-      }
     />
   );
 }

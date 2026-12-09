@@ -11,6 +11,7 @@ import {
   mcpState,
   parseVia,
   pendingSummary,
+  reachCell,
   signInRow,
   signInState,
   type KeyAppInput,
@@ -232,5 +233,37 @@ describe("the list", () => {
       line: "Acme CRM wants a key · Notion importer asks to sign in with your pod.",
     });
     expect(pendingSummary({ keyApps: [], requests: [] })).toBeNull();
+  });
+});
+
+describe("reachCell: one summary per row", () => {
+  const base = {
+    id: "app_1",
+    reach: "Reads entities, documents, views, links, projects, jobs",
+  };
+  it("a key app draws the ONE holder read, never a second sentence beside it", () => {
+    expect(reachCell({ ...base, via: "key", state: "ready" })).toEqual({
+      kind: "holder",
+      holder: { kind: "app", id: "app_1" },
+    });
+    expect(reachCell({ ...base, via: "key", state: "needs_signin" }).kind).toBe(
+      "holder"
+    );
+  });
+  it("a key app still asking draws what it asks for", () => {
+    expect(
+      reachCell({
+        ...base,
+        via: "key",
+        state: "asking",
+        reach: "Wants to read Sales",
+      })
+    ).toEqual({ kind: "sentence", text: "Wants to read Sales" });
+  });
+  it("a sign-in or Claude connection draws its own sentence", () => {
+    expect(reachCell({ ...base, via: "sign-in", state: "ready" })).toEqual({
+      kind: "sentence",
+      text: base.reach,
+    });
   });
 });

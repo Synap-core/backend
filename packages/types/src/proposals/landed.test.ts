@@ -262,6 +262,34 @@ describe("readMaterializedOps — the one reader of byOp", () => {
   });
 });
 
+describe("readMaterializedOps — every plan step maps its ref (251a3e)", () => {
+  it("a goal, a process, a list, a cell, a binding, a space, a kind and a lifecycle", () => {
+    const ops = readMaterializedOps({
+      byOp: {
+        g1: { op: "create_track", trackId: A },
+        pb: { op: "create_playbook", playbookId: B },
+        v1: { op: "create_view", viewId: C },
+        c1: { op: "create_cell", cellId: A },
+        r1: { op: "bind_renderer", rendererBindingId: B },
+        w1: { op: "create_workspace", workspaceId: C, linked: false },
+        k1: { op: "define_kind", profileId: A, linked: false },
+        l1: { op: "declare_lifecycle", profileId: A, propertyDefId: B },
+      },
+    });
+    expect(Object.fromEntries(ops.map((o) => [o.ref, o.id]))).toEqual({
+      g1: A,
+      pb: B,
+      v1: C,
+      c1: A,
+      r1: B,
+      w1: C,
+      k1: A,
+      // A lifecycle is named by its status field, not by its kind.
+      l1: B,
+    });
+  });
+});
+
 describe("LANDED_ROLE_VERB — what approving did, as a vocabulary verb", () => {
   it("names every role by a verb the vocabulary declares", () => {
     for (const role of PROPOSAL_LANDED_ROLES) {

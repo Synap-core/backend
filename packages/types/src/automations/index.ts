@@ -90,28 +90,15 @@ export interface CreateAutomationInput {
   source?: "user" | "ai" | "intelligence" | "system" | "agent";
 }
 
-// ── Execution context (chain tracking) ──────────────────────────────────────
+// ── Chain depth ─────────────────────────────────────────────────────────────
 
 /**
- * Metadata injected into events emitted by automation execution.
- * Used to prevent circular triggers and track execution chains.
- */
-export interface AutomationExecutionContext {
-  /** The run that emitted this event */
-  automationRunId: string;
-  /** The automation definition ID */
-  automationId: string;
-  /** How deep in the automation→event→automation chain (starts at 1) */
-  chainDepth: number;
-  /** The run that triggered this chain (if cascading) */
-  rootRunId?: string;
-  /** All automation IDs in the current chain (for cycle detection) */
-  chainAutomationIds?: string[];
-}
-
-/**
- * Maximum chain depth before the trigger matcher refuses to create a new run.
- * Prevents infinite loops where automation A triggers automation B triggers A.
+ * THE chain-depth cap: how many caused links deep a chain may go, whatever
+ * carries it. The trigger matcher refuses a new run at this depth, the
+ * reactions engine (`MAX_REACTION_DEPTH`) a move deeper than it, and the agent
+ * wake stops one link before it. Prevents infinite loops where automation A
+ * triggers automation B triggers A. The only numeric depth cap in the jobs and
+ * events packages (tripwire `one-chain-depth-constant`).
  */
 export const MAX_AUTOMATION_CHAIN_DEPTH = 3;
 

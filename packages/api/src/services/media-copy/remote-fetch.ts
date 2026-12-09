@@ -1,7 +1,7 @@
 /**
  * THE guarded remote-file download every media copy goes through — images
- * (`fetch-image.ts`), videos (`fetch-video.ts`), inbound message attachments
- * (`connectors/ingest-inbound-attachments.ts`): the SSRF guard on every hop
+ * (`fetch-image.ts`), videos (`fetch-video.ts`), any other file of the one
+ * door for outside media (`acquire-media-bytes.ts`): the SSRF guard on every hop
  * (`validateExternalUrl` + `safePublicFetch`, DNS-pinned), a typed failure
  * for every non-2xx, a truthful `Content-Length` refused over the cap, and a
  * capped streamed body read. Neutral: no type sniff here — each caller judges

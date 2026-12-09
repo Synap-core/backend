@@ -6,7 +6,7 @@
  * effect via the event chain.
  */
 
-import { readMaterializedOps } from "@synap-core/types/proposals/landed";
+import { materializedIdsOf } from "../../../../services/proposals/stamp-materialized.js";
 import { z } from "@hono/zod-openapi";
 import {
   PROPOSAL_CLASSES,
@@ -435,36 +435,12 @@ export type ProposalBasic = z.infer<typeof ProposalBasicSchema>;
  * (`data.summary`, else `data.quality.summary`). Absent ⇒ the field is omitted; we
  * never emit an empty string and never fabricate a sentence.
  */
-/** Upper bound on `materializedIds` entries on a BASIC row — a list stays bounded. */
-export const PROPOSAL_MATERIALIZED_IDS_MAX = 200;
-
-/**
- * ref → the REAL id each op of an applied composite produced, lifted from the
- * record the materializer stamps (`data.materialized.byOp`). This is how an
- * agent that filed a plan by REF reads the ids once it applies: before
- * approval there is no record, so the key is absent — never a guessed id.
- * Bounded by {@link PROPOSAL_MATERIALIZED_IDS_MAX}.
- */
-export function materializedIdsOf(
-  data: Record<string, unknown>
-): ProposalBasic["materializedIds"] | undefined {
-  const ops = readMaterializedOps(data.materialized).slice(
-    0,
-    PROPOSAL_MATERIALIZED_IDS_MAX
-  );
-  if (ops.length === 0) return undefined;
-  return Object.fromEntries(
-    ops.map((o) => [
-      o.ref,
-      {
-        op: o.op,
-        id: o.id,
-        ...(o.linked ? { linked: true } : {}),
-        ...(o.revertedAt ? { revertedAt: o.revertedAt } : {}),
-      },
-    ])
-  );
-}
+// The ref → id map of an applied composite: ONE derivation, shared with the
+// capture receipt (`services/proposals/stamp-materialized.ts`).
+export {
+  materializedIdsOf,
+  PROPOSAL_MATERIALIZED_IDS_MAX,
+} from "../../../../services/proposals/stamp-materialized.js";
 
 /**
  * What a revise door answers after the revision committed: the proposal's

@@ -24,6 +24,7 @@ import {
   holdDevFactOf,
   isDevLoopEventType,
 } from "@synap-core/types";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 import {
   claimObservationKey,
   db,
@@ -184,13 +185,7 @@ export interface RecordObservationInput {
    * depth and cycle guards see the chain: an automation recording the type it
    * listens to never fires itself again. Absent for a producer's fact.
    */
-  automationContext?: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
-  };
+  automationContext?: AutomationChainCause;
   /**
    * The actor the trigger hop names as the causal-chain producer, when it is
    * not `agentUserId`: an automation step names its OWNER, as

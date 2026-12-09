@@ -15,6 +15,7 @@ import type {
   SyncFailureReport,
   SyncFailureReportResult,
 } from "./ConnectionBroker.js";
+import { brokerGrantedScopes } from "./granted-scopes.js";
 
 /**
  * The broker refused the request for a reason the user can act on (tier limit,
@@ -247,6 +248,11 @@ export class CpBrokerConnector implements ConnectionBroker {
         createdAt: c.createdAt ? new Date(c.createdAt) : null,
         lastSyncAt: c.lastFetchedAt ? new Date(c.lastFetchedAt) : undefined,
         hasError: c.hasError === true,
+        // Absent until the control plane projects it from the credential:
+        // then the pod keeps what it stored.
+        grantedScopes: brokerGrantedScopes(
+          c as unknown as Record<string, unknown>
+        ),
       },
     };
   }

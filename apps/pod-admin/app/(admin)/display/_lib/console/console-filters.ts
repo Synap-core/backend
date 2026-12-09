@@ -6,6 +6,7 @@
  * gallery and the open item read the same filters, and a link carries them.
  */
 import { OPEN_PARAM, SPACE_PARAM } from "../display-tabs";
+import { SCOPE_PARAM } from "../../../components/scope-nav/scope";
 
 /** The Space chip's value for things that live in no one space. */
 export const POD_WIDE_SPACE = "pod";
@@ -43,9 +44,16 @@ export function filtersOf(
   return out;
 }
 
-/** The query a link to ANOTHER section keeps: only the shared Space. */
+/**
+ * The query a link to ANOTHER section keeps: the shared Space, and the
+ * scope a space's or a project's sidebar opened Display in (`?scope=`,
+ * decision 573c6a88), so that sidebar stays.
+ */
 export function sharedFilters(
   query: Record<string, string>
 ): Record<string, string> {
-  return query[SPACE_PARAM] ? { [SPACE_PARAM]: query[SPACE_PARAM] } : {};
+  return {
+    ...(query[SPACE_PARAM] ? { [SPACE_PARAM]: query[SPACE_PARAM] } : {}),
+    ...(query[SCOPE_PARAM] ? { [SCOPE_PARAM]: query[SCOPE_PARAM] } : {}),
+  };
 }

@@ -1,52 +1,118 @@
 "use client";
 
 /**
- * One cell as its own page (`/display/blocks/cells/<key>`). Canvas: Preview (the cell drawn as its own
- * page draws it, `CellPreview`) and Code (its stored source, read-only; only
- * a custom cell has one here). Inspector: Settings (what it is, where it
- * lives), Props & reads (its declared reads and writes, the settings it
- * takes), Used by (every place it is bound, the cell page's own list, and
- * "Apply to a kind" for a cell made for a kind's card or detail: the same
- * one write as a look's Change, `ChangeLook`).
+ * One cell as its own page (`/display/blocks/cells/<key>`). Canvas: Preview
+ * and Code. Inspector: Used in · N first (every place it is bound, each a
+ * door: a kind's row opens that kind's look; design f1979d03 §2), then
+ * Settings (its description, its name, its versions, where it
+ * lives) and Props & reads (the permission list a reviewer sees, what it
+ * may change, the props it takes; the JSON behind them under Advanced).
  *
- * ⋯ holds Retire (a custom cell of one space, as before) and the cell's own
- * page. Not here yet: editing, versions, the AI beside it (later lanes), and
- * applying a cell to one record, a space or a project (no pod admin door).
+ * A cell made for a kind's card or detail has "Use it for…": the ONE sheet
+ * that places it on a kind's part (`UseItForSheet`), the same sheet a kind's
+ * look opens; it takes the inspector's place while it is open.
+ *
+ * A CUSTOM cell is worked in VERSIONS (slice 1 of the cell page; design
+ * 05df194d "Edit a cell", "Review a proposed cell"), on the pod's version
+ * doors only (`cells.versions.*`, `use-cell-versions.ts`):
+ *   - the header carries the selected version's state (Live v2, Draft v3,
+ *     In review v3) and ONE next move (`cellMoves`): Save draft → Send for
+ *     review → Approve vN (an owner or admin of its space only; a pod admin
+ *     for a pod-wide cell) → Apply to a kind. The rest is in ⋯. Someone who
+ *     cannot take the next step reads who can, never a button that fails;
+ *   - the settings and the code are a form over the selected version: saving
+ *     keeps a NEW draft from it (`saveDraft`), never a live change;
+ *   - the version list (Settings › Versions) opens any kept version and
+ *     revises one into a new draft (`revise`);
+ *   - Preview draws the SELECTED version in review mode, on sample data
+ *     unless the person runs it with their own (`CellVersionPreview`).
+ * A cell that keeps no version yet (written before versions were kept) is
+ * drawn as it stands; its first save keeps its first draft.
+ *
+ * A BUILT-IN cell is host code: read only, no versions. "Duplicate" is not
+ * offered: no door makes a cell from a built-in (it has no source here).
+ *
+ * ⋯ also holds Retire (a custom cell of one space, as before); the cell's own
+ * page is the small icon at the end of the canvas's switch row.
  */
+import { addToast, Button, Textarea } from "@heroui/react";
+import type { TFunction } from "@synap-core/types/i18n";
+import { Box } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@heroui/react";
 import {
   humanizeToken,
   resolveActionLabel,
 } from "@synap-core/types/vocabulary";
-import { useT } from "../../../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../../lib/i18n/locale-provider";
+import { CATALOGS as DISPLAY } from "../../../_lib/copy";
 import { trpc } from "../../../../../../lib/trpc";
+import { errorDetail } from "../../../../../_lib/copy-button";
+import { readApproveAnswer } from "../../../../../_lib/receipt/decision-receipt";
 import {
   builtInCell,
   builtInReads,
   declaredWords,
   type DeclaredWords,
 } from "../../../../../open/_views/cell-page-model";
+import {
+  cellPlacements,
+  type CellUsageReport,
+} from "../../../../../open/_views/cell-page-model";
 import { CellPlacements } from "../../../../../open/_views/cell-view";
 import { openT } from "../../../../../open/copy";
 import { objectMark } from "../../../../../_lib/object/kind-icon";
 import { ResourceRowError } from "../../../../components/resource-row";
 import { CellPreview } from "../../../_lib/console/cell-preview";
+import { PreviewState } from "../../../_lib/console/preview-state";
 import {
   InspectorFact,
   InspectorSection,
   ObjectConsole,
   type ConsoleBack,
+  type ConsoleCanvasApi,
   type ConsoleMenuItem,
 } from "../../../_lib/console/object-console";
-import { ChangeLook } from "../../../_lib/kind-looks/change-look";
 import { kindLooksT } from "../../../_lib/kind-looks/copy";
-import type { LookPart } from "../../../_lib/kind-looks/kind-looks-model";
-import { useKindLooks } from "../../../_lib/kind-looks/use-kind-looks";
-import { CATALOGS } from "./copy";
+import {
+  UseItForSheet,
+  useItForTitle,
+} from "../../../_lib/kind-looks/use-it-for";
+import { readSlugsOf } from "../../../_lib/kind-looks/use-it-for-model";
+import { CellVersionPreview } from "./cell-version-preview";
+import {
+  cellMoves,
+  draftChanges,
+  formDirty,
+  formOf,
+  headerMoveFilled,
+  nextDraftVersion,
+  parsedOr,
+  versionMark,
+  type CellDraftForm,
+  type CellMove,
+  type FormProblems,
+} from "./cell-versions-model";
+import { JsonField, SettingsForm, VersionList } from "./cell-version-inspector";
+import { CATALOGS, type en } from "./copy";
 import { cellHref, lookPartOf, schemaProps, type CellRow } from "./cells-model";
+import { useCellVersions } from "./use-cell-versions";
 
 type CellView = "preview" | "code";
+type Words = TFunction<typeof en>;
+
+interface CellData {
+  id?: unknown;
+  workspaceId?: unknown;
+  rendererSource?: unknown;
+  reads?: unknown;
+  writes?: unknown;
+  configSchema?: unknown;
+  name?: unknown;
+  description?: unknown;
+}
 
 export function CellConsole({
   row,
@@ -62,37 +128,260 @@ export function CellConsole({
   onRetire: () => void;
 }) {
   const t = useT(CATALOGS);
+  const shell = useT(DISPLAY);
   const open = openT();
+  const locale = useConsoleLocale();
+  const utils = trpc.useUtils();
   const [view, setView] = useState<CellView>("preview");
+  const [applying, setApplying] = useState(false);
+  // The preview's "Run with my data" permissions card is open: its Run is the
+  // filled button then.
+  const [askingToRun, setAskingToRun] = useState(false);
   const custom = row.origin === "custom";
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: row.key },
     { enabled: custom, retry: false, staleTime: 60_000 }
   );
-  const data = query.data as
-    | {
-        rendererSource?: unknown;
-        reads?: unknown;
-        writes?: unknown;
-        configSchema?: unknown;
-      }
-    | null
-    | undefined;
-  const source =
-    typeof data?.rendererSource === "string" && data.rendererSource.trim()
-      ? data.rendererSource
-      : null;
+  const data = query.data as CellData | null | undefined;
+  const cellId = custom && typeof data?.id === "string" ? data.id : null;
+  const cellSpace =
+    typeof data?.workspaceId === "string" ? data.workspaceId : row.workspaceId;
+  const versions = useCellVersions({ id: cellId, workspaceId: cellSpace });
   const builtIn = custom ? null : builtInCell(row.key);
   // The cell kind's mark from the vocabulary door; Custom / Built-in is
   // its origin, said in Settings and on its tile, never its state.
-  const mark = objectMark("cell");
+  const cellMark = objectMark("cell");
   const part = custom ? lookPartOf(contentKind) : null;
   const page = cellHref(row);
+  const looks = kindLooksT();
+  // "Used in · N": the same read (and cache) the Used in list draws.
+  const usage = trpc.surfaces.usageHealth.useQuery(
+    { cellKey: row.key },
+    { retry: false, staleTime: 60_000 }
+  );
+  const placedCount = usage.data
+    ? cellPlacements(usage.data as CellUsageReport, row.key).items.length
+    : null;
+  const sheetEntry = part
+    ? {
+        from: "cell" as const,
+        cellKey: row.key,
+        cellName: row.name,
+        part,
+      }
+    : null;
+
+  // The form: the selected version as kept (or the row, with no version
+  // yet), and the person's edits over it. Another version is another base:
+  // its edits never carry over (the version list is locked while dirty).
+  const versioned = versions.selected !== null;
+  const definition = versioned
+    ? (versions.get.data?.definition as CellData | undefined)
+    : data;
+  // The versions are read first: a form over the row would be swapped for
+  // the selected version's the moment they arrive.
+  const listSettled =
+    cellId === null || versions.list.isSuccess || versions.list.isError;
+  const formReady =
+    listSettled && (versioned ? versions.get.isSuccess : query.isSuccess);
+  const baseKey = versioned ? `v${versions.selected}` : "row";
+  const base = formOf(formReady ? definition : null);
+  const [edits, setEdits] = useState<{
+    key: string;
+    form: CellDraftForm;
+  } | null>(null);
+  const [problems, setProblems] = useState<FormProblems>({});
+  const form = edits?.key === baseKey ? edits.form : base;
+  const dirty = formReady && formDirty(form, base);
+  const set = (field: keyof CellDraftForm) => (value: string) => {
+    setEdits({ key: baseKey, form: { ...form, [field]: value } });
+    if (problems[field]) setProblems({ ...problems, [field]: undefined });
+  };
+  const discard = () => {
+    setEdits(null);
+    setProblems({});
+  };
+  const editable =
+    custom && cellId !== null && versions.authority.draft === "yes";
+
+  const moves = custom
+    ? cellMoves({
+        selected: versions.selectedRow,
+        dirty,
+        authority: versions.authority,
+        appliesToKind: part !== null,
+        nextVersion: versions.list.isSuccess
+          ? nextDraftVersion(versions.rows)
+          : null,
+      })
+    : { primary: null, menu: [], waits: null };
+
+  async function act(move: CellMove) {
+    if (!cellId) return;
+    switch (move.kind) {
+      case "save": {
+        const checked = draftChanges(form, base);
+        if (!checked.ok) {
+          setProblems(checked.problems);
+          if (checked.problems.source) setView("code");
+          return;
+        }
+        if (!checked.changed) return discard();
+        try {
+          const out = await versions.saveDraft.mutateAsync({
+            cellId,
+            ...(versions.selected !== null
+              ? { baseVersion: versions.selected }
+              : {}),
+            changes: checked.changes,
+          });
+          discard();
+          await versions.refresh(out.version);
+          addToast({
+            title: t("cells.done.saved", { n: out.version }),
+            color: "success",
+          });
+        } catch (err) {
+          addToast({
+            title: t("cells.failed.save"),
+            description: errorDetail(err),
+            color: "danger",
+          });
+        }
+        return;
+      }
+      case "send": {
+        try {
+          const out = await versions.sendForReview.mutateAsync({
+            cellId,
+            version: move.version,
+          });
+          await versions.refresh();
+          addToast({
+            title: t(
+              out.deduped ? "cells.done.alreadySent" : "cells.done.sent",
+              {
+                n: move.version,
+              }
+            ),
+            color: "success",
+          });
+        } catch (err) {
+          addToast({
+            title: t("cells.failed.send", { n: move.version }),
+            description: errorDetail(err),
+            color: "danger",
+          });
+        }
+        return;
+      }
+      case "approve-now":
+      case "approve-review": {
+        try {
+          if (move.kind === "approve-now") {
+            await versions.approve.mutateAsync({
+              cellId,
+              version: move.version,
+            });
+          } else {
+            const answer = readApproveAnswer(
+              await versions.approveReview.mutateAsync({
+                proposalId: move.proposalId,
+              })
+            );
+            if (answer.state === "no_effect") {
+              await versions.refresh();
+              addToast({
+                title: t("cells.done.noEffect", { n: move.version }),
+              });
+              return;
+            }
+            if (answer.state !== "applied") {
+              throw new Error(
+                "detail" in answer && answer.detail ? answer.detail : ""
+              );
+            }
+          }
+          await versions.refresh();
+          void utils.widgetDefinitions.invalidate();
+          void utils.surfaces.usageHealth.invalidate();
+          addToast({
+            title: t("cells.done.live", { n: move.version }),
+            color: "success",
+          });
+        } catch (err) {
+          const detail = errorDetail(err);
+          addToast({
+            title: t("cells.failed.approve", { n: move.version }),
+            ...(detail ? { description: detail } : {}),
+            color: "danger",
+          });
+        }
+        return;
+      }
+      case "apply":
+        setApplying((open) => !open);
+        return;
+      case "open-review":
+        return;
+    }
+  }
+
+  async function revise(version: number) {
+    if (!cellId) return;
+    try {
+      const out = await versions.revise.mutateAsync({ cellId, version });
+      discard();
+      await versions.refresh(out.version);
+      addToast({
+        title: t("cells.done.revised", { n: out.version, from: version }),
+        color: "success",
+      });
+    } catch (err) {
+      addToast({
+        title: t("cells.failed.revise", { n: version }),
+        description: errorDetail(err),
+        color: "danger",
+      });
+    }
+  }
+
+  // While the sheet is open its own button is the filled one: the move
+  // that opened it shows pressed. So while the preview asks to run with the
+  // person's data: its Run is the filled one.
+  const filled = headerMoveFilled({
+    move: moves.primary?.kind ?? null,
+    applying,
+    askingToRun,
+  });
+  const primary = moves.primary ? (
+    <Button
+      size="sm"
+      radius="md"
+      color={filled ? "primary" : "default"}
+      variant={filled ? "solid" : "flat"}
+      {...(moves.primary.kind === "apply" ? { "aria-pressed": applying } : {})}
+      isLoading={versions.busy}
+      onPress={() => void act(moves.primary!)}
+    >
+      {moveLabel(moves.primary, t)}
+    </Button>
+  ) : null;
 
   const menu: ConsoleMenuItem[] = [
-    ...(page
-      ? [{ key: "page", label: t("cells.menu.openPage"), href: page }]
-      : []),
+    ...moves.menu.map((m) =>
+      m.kind === "open-review"
+        ? {
+            key: "open-review",
+            label: t("cells.move.openReview"),
+            href: `/proposal/${encodeURIComponent(m.proposalId)}`,
+          }
+        : {
+            key: m.kind,
+            label: moveLabel(m, t),
+            onPress: () => void act(m),
+          }
+    ),
     ...(row.retirable
       ? [
           {
@@ -105,25 +394,105 @@ export function CellConsole({
       : []),
   ];
 
+  const source = form.source.trim() ? form.source : null;
   const views = [
     { key: "preview" as const, label: t("cells.view.preview") },
-    ...(source ? [{ key: "code" as const, label: t("cells.view.code") }] : []),
+    ...(source || editable
+      ? [{ key: "code" as const, label: t("cells.view.code") }]
+      : []),
   ];
-  const showing: CellView = source ? view : "preview";
+  const showing: CellView = views.some((v) => v.key === view)
+    ? view
+    : "preview";
 
-  const canvas =
-    showing === "code" && source ? (
-      <pre
-        aria-label={t("cells.view.code")}
-        className="max-h-[70vh] overflow-auto whitespace-pre rounded-lg bg-foreground/[0.04] p-4 font-mono text-[12px] leading-5 text-foreground"
-      >
-        {source}
-      </pre>
-    ) : (
-      <CellPreview cellKey={row.key} title={row.name} />
+  const invite = (openInspector: (tab: string) => void) => ({
+    label: part ? t("cells.use.open") : shell("action.whereUsed"),
+    onPress: () => {
+      if (part) setApplying(true);
+      else openInspector("used");
+    },
+  });
+
+  const canvas = ({ openInspector }: ConsoleCanvasApi) => {
+    if (showing === "code") {
+      return editable ? (
+        <Textarea
+          label={t("cells.form.source")}
+          labelPlacement="outside"
+          value={form.source}
+          onValueChange={set("source")}
+          minRows={16}
+          maxRows={40}
+          isInvalid={problems.source !== undefined}
+          errorMessage={
+            problems.source ? t("cells.form.required.source") : undefined
+          }
+          classNames={{ input: "font-mono text-[12px] leading-5" }}
+          spellCheck="false"
+        />
+      ) : (
+        <pre
+          aria-label={t("cells.view.code")}
+          className="max-h-[70vh] overflow-auto whitespace-pre rounded-lg bg-foreground/[0.04] p-4 font-mono text-[12px] leading-5 text-foreground"
+        >
+          {form.source}
+        </pre>
+      );
+    }
+    if (!listSettled) {
+      return (
+        <div className="h-40 rounded-xl bg-foreground/[0.04] shimmer-pulse" />
+      );
+    }
+    if (!versioned || !cellId) {
+      return (
+        <CellPreview
+          cellKey={row.key}
+          title={row.name}
+          invite={invite(openInspector)}
+        />
+      );
+    }
+    if (versions.get.isError) {
+      return (
+        <PreviewState
+          kind="failed"
+          Icon={Box}
+          title={t("cells.versions.readFailed", { n: versions.selected ?? 0 })}
+          body={shell("state.failed.body")}
+          onRetry={() => void versions.get.refetch()}
+        />
+      );
+    }
+    if (!versions.get.data) {
+      return (
+        <div className="h-40 rounded-xl bg-foreground/[0.04] shimmer-pulse" />
+      );
+    }
+    return (
+      <div className="flex flex-col gap-3">
+        {dirty && (
+          <p className="text-[12px] text-foreground/65">
+            {t("cells.form.unsavedPreview", { n: versions.selected ?? 0 })}
+          </p>
+        )}
+        <CellVersionPreview
+          cellId={cellId}
+          cellKey={row.key}
+          workspaceId={cellSpace}
+          version={versions.get.data.version}
+          definition={versions.get.data.definition as Record<string, unknown>}
+          title={row.name}
+          invite={invite(openInspector)}
+          asking={askingToRun}
+          onAsking={setAskingToRun}
+        />
+      </div>
     );
+  };
 
-  const propsList = schemaProps(data?.configSchema);
+  const shownReads = parsedOr(form.reads, definition?.reads);
+  const propsList = schemaProps(parsedOr(form.props, definition?.configSchema));
   const readWords = (words: DeclaredWords) =>
     words.kind === "none" ? (
       t("cells.props.none")
@@ -137,37 +506,142 @@ export function CellConsole({
       </ul>
     );
 
+  // The ONE state mark: the selected version's (Live v2, Draft v3, In
+  // review v3); a cell with no version says whether it is used.
+  const selectedRow = versions.selectedRow;
+  const stateMark = selectedRow ? versionMark(selectedRow.state) : null;
+  const badge =
+    selectedRow && stateMark
+      ? {
+          kind: stateMark.kind,
+          label: t(stateMark.key, { n: selectedRow.version }),
+        }
+      : usageBadge(row, t);
+
+  const summary = (
+    <>
+      {row.description}
+      {moves.waits && (
+        <span className="block pt-1 text-foreground/75">
+          {moves.waits === "unknown" ? (
+            <>
+              {t("cells.waits.unknown")}{" "}
+              <Button
+                size="sm"
+                variant="light"
+                radius="md"
+                onPress={() => void versions.spaces.refetch()}
+              >
+                {t("cells.waits.retry")}
+              </Button>
+            </>
+          ) : versions.authority.approver === "pod" ? (
+            t("cells.waits.pod")
+          ) : (
+            t("cells.waits.space", { space: spaceName(cellSpace) })
+          )}
+        </span>
+      )}
+    </>
+  );
+
   return (
     <ObjectConsole<CellView>
       back={back}
-      Icon={mark.Icon}
-      color={mark.color}
+      Icon={cellMark.Icon}
+      color={cellMark.color}
       title={row.name}
-      badge={usageBadge(row, t)}
-      summary={row.description}
+      badge={badge}
+      summary={summary}
+      primary={primary}
       menu={menu}
       views={views}
       view={showing}
       onView={setView}
+      pageHref={page}
       canvas={canvas}
+      sheet={
+        sheetEntry && applying
+          ? {
+              title: useItForTitle(sheetEntry, looks),
+              onClose: () => setApplying(false),
+              content: (
+                <UseItForSheet
+                  entry={sheetEntry}
+                  readSlugs={readSlugsOf(definition?.reads ?? data?.reads)}
+                  onClose={() => setApplying(false)}
+                />
+              ),
+            }
+          : null
+      }
       inspector={[
+        {
+          key: "used",
+          label:
+            placedCount === null
+              ? open("cell.placed.title")
+              : open("cell.placed.count", { n: placedCount }),
+          content: <CellPlacements cellKey={row.key} flat />,
+        },
         {
           key: "settings",
           label: t("cells.tab.settings"),
           content: (
-            <InspectorSection title={t("cells.settings.about")} defaultOpen>
-              <InspectorFact label={t("cells.settings.origin")}>
-                {t(`cells.origin.${row.origin}`)}
-              </InspectorFact>
-              <InspectorFact label={t("cells.settings.space")}>
-                {spaceName(row.workspaceId)}
-              </InspectorFact>
-              <InspectorFact label={t("cells.settings.key")}>
-                <code className="break-all font-mono text-[11.5px]">
-                  {row.key}
-                </code>
-              </InspectorFact>
-            </InspectorSection>
+            <>
+              {custom && (
+                <InspectorSection
+                  title={t("cells.form.description")}
+                  defaultOpen
+                >
+                  <SettingsForm
+                    form={form}
+                    set={set}
+                    problems={problems}
+                    editable={editable}
+                    ready={formReady}
+                    failed={versioned ? versions.get.isError : query.isError}
+                    onRetry={() =>
+                      void (versioned
+                        ? versions.get.refetch()
+                        : query.refetch())
+                    }
+                    selected={versions.selected}
+                    dirty={dirty}
+                    onDiscard={discard}
+                  />
+                </InspectorSection>
+              )}
+              {custom && cellId && (
+                <InspectorSection
+                  title={t("cells.versions.title")}
+                  count={versions.rows.length || null}
+                >
+                  <VersionList
+                    versions={versions}
+                    dirty={dirty}
+                    locale={locale}
+                    onRevise={(v) => void revise(v)}
+                  />
+                </InspectorSection>
+              )}
+              <InspectorSection
+                title={t("cells.settings.about")}
+                defaultOpen={!custom}
+              >
+                <InspectorFact label={t("cells.settings.origin")}>
+                  {t(`cells.origin.${row.origin}`)}
+                </InspectorFact>
+                <InspectorFact label={t("cells.settings.space")}>
+                  {spaceName(row.workspaceId)}
+                </InspectorFact>
+                <InspectorFact label={t("cells.settings.key")}>
+                  <code className="break-all font-mono text-[11.5px]">
+                    {row.key}
+                  </code>
+                </InspectorFact>
+              </InspectorSection>
+            </>
           ),
         },
         {
@@ -179,11 +653,11 @@ export function CellConsole({
                 message={t("cells.props.failed")}
                 onRetry={() => void query.refetch()}
               />
-            ) : custom && query.isLoading ? (
+            ) : custom && !formReady ? (
               <div className="h-16 rounded-lg bg-foreground/[0.04] shimmer-pulse" />
             ) : (
               <>
-                <InspectorSection title={t("cells.props.reads")} defaultOpen>
+                <InspectorSection title={open("cell.reads")} defaultOpen>
                   <div className="text-[12.5px] text-foreground">
                     {builtIn
                       ? open(
@@ -193,13 +667,13 @@ export function CellConsole({
                               ? "cell.reads.inline"
                               : "cell.reads.none"
                         )
-                      : readWords(declaredWords(data?.reads))}
+                      : readWords(declaredWords(shownReads))}
                   </div>
                 </InspectorSection>
                 {custom && (
-                  <InspectorSection title={t("cells.props.writes")}>
+                  <InspectorSection title={open("cell.writes")}>
                     <div className="text-[12.5px] text-foreground">
-                      {readWords(declaredWords(data?.writes))}
+                      {readWords(declaredWords(definition?.writes))}
                     </div>
                   </InspectorSection>
                 )}
@@ -215,28 +689,58 @@ export function CellConsole({
                     </ul>
                   </InspectorSection>
                 )}
+                {editable && (
+                  <InspectorSection title={t("cells.form.advanced")}>
+                    <div className="flex flex-col gap-3">
+                      <JsonField
+                        label={t("cells.form.propsJson")}
+                        value={form.props}
+                        onChange={set("props")}
+                        problem={problems.props}
+                        t={t}
+                      />
+                      <JsonField
+                        label={t("cells.form.readsJson")}
+                        value={form.reads}
+                        onChange={set("reads")}
+                        problem={problems.reads}
+                        t={t}
+                      />
+                    </div>
+                  </InspectorSection>
+                )}
               </>
             ),
-        },
-        {
-          key: "used",
-          label: t("cells.tab.usedBy"),
-          content: (
-            <>
-              <CellPlacements cellKey={row.key} flat />
-              {part && <ApplyToKind cellKey={row.key} part={part} />}
-            </>
-          ),
         },
       ]}
     />
   );
 }
 
+/** A move's words: the vocabulary's verb where it is one, else the page's. */
+function moveLabel(move: CellMove, t: Words): string {
+  switch (move.kind) {
+    case "save":
+      return move.version === null
+        ? t("cells.move.saveAny")
+        : t("cells.move.save", { n: move.version });
+    case "send":
+      return t("cells.move.send", { n: move.version });
+    case "approve-review":
+      return t("cells.move.approve", { n: move.version });
+    case "approve-now":
+      return t("cells.move.approveNow", { n: move.version });
+    case "open-review":
+      return t("cells.move.openReview");
+    case "apply":
+      return t("cells.use.open");
+  }
+}
+
 /**
- * The header's ONE state mark: whether the cell is used anywhere (its
- * origin, Custom or Built-in, is a fact, not a state). None while where it
- * is used is unknown.
+ * The header's state mark of a cell with no version (a built-in, or a custom
+ * cell read before its versions): whether it is used anywhere. None while
+ * where it is used is unknown.
  */
 function usageBadge(
   row: CellRow,
@@ -253,71 +757,4 @@ function usageBadge(
     kind: "unknown",
     label: t(row.usage.partial ? "cells.unused.partial" : "cells.unused"),
   };
-}
-
-/** "Apply to a kind…": the door, then the step-by-step change once opened. */
-function ApplyToKind({ cellKey, part }: { cellKey: string; part: LookPart }) {
-  const t = useT(CATALOGS);
-  const looks = kindLooksT();
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="mt-3 border-t border-foreground/[0.06] pt-3">
-      {open ? (
-        <>
-          <p className="pb-2 text-[12px] text-foreground/65">
-            {t("cells.apply.hint", {
-              part:
-                part === "card"
-                  ? looks("change.part.card")
-                  : looks("change.part.detail"),
-            })}
-          </p>
-          <KindPicker
-            cellKey={cellKey}
-            part={part}
-            onDone={() => setOpen(false)}
-          />
-        </>
-      ) : (
-        <Button
-          size="sm"
-          radius="md"
-          variant="flat"
-          onPress={() => setOpen(true)}
-        >
-          {t("cells.apply.open")}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** The kinds a cell may be applied to: read only once the door is opened. */
-function KindPicker({
-  cellKey,
-  part,
-  onDone,
-}: {
-  cellKey: string;
-  part: LookPart;
-  onDone: () => void;
-}) {
-  const t = useT(CATALOGS);
-  const looks = useKindLooks();
-  if (looks.profiles.isError) {
-    return (
-      <ResourceRowError
-        message={t("cells.apply.kindsFailed")}
-        onRetry={() => void looks.profiles.refetch()}
-      />
-    );
-  }
-  return (
-    <ChangeLook
-      part={part}
-      kinds={looks.rows}
-      cellKey={cellKey}
-      onDone={onDone}
-    />
-  );
 }

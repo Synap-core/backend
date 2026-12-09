@@ -239,12 +239,25 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
       (r.remove?.length ?? 0) >
     0,
   { message: "Nothing to do: pass resources, update or remove." }
-).refine(
-  (r) => placementCellCount(r.resources ?? []) <= BOARD_PLACE_MAX_NEW_CELLS,
-  {
-    message: `A call creates at most ${BOARD_PLACE_MAX_NEW_CELLS} cells (html, url, automation, cell and deck-slide resources). Split it.`,
-  }
-);
+)
+  .refine(
+    // The anchor is a point: a lone x or y used to be dropped silently (the
+    // placer takes the anchor only when BOTH are given), so the shapes landed
+    // somewhere the caller never asked for. No default for the missing axis
+    // exists, so the call is refused.
+    (r) => (r.options?.x === undefined) === (r.options?.y === undefined),
+    {
+      path: ["options"],
+      message:
+        "options.x and options.y go together: the anchor is a point (the CENTRE of the first shape). Send both, or neither to place to the right of what the board holds.",
+    }
+  )
+  .refine(
+    (r) => placementCellCount(r.resources ?? []) <= BOARD_PLACE_MAX_NEW_CELLS,
+    {
+      message: `A call creates at most ${BOARD_PLACE_MAX_NEW_CELLS} cells (html, url, automation, cell and deck-slide resources). Split it.`,
+    }
+  );
 export type PlaceOnBoardRequest = z.infer<typeof PlaceOnBoardRequestSchema>;
 
 /** What one part of a place call did. */

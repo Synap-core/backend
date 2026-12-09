@@ -33,8 +33,13 @@ import { TRPCError } from "@trpc/server";
 import { db, eq } from "@synap/database";
 import { capabilities } from "@synap/database/schema";
 import {
+  asLocation,
   CapabilityComputerSpecSchema,
   ComputerBlockError,
+  DURATION_UNIT_SECONDS,
+  DURATION_UNITS,
+  SIZE_UNIT_BYTES,
+  SIZE_UNITS,
   installKind,
   loginItemFor,
   loginItemName,
@@ -51,6 +56,7 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { listMachines } from "../machine-roster.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import { deepEqual } from "../capabilities/market-source.js";
 import {
   applyInstallationRequest,
@@ -584,7 +590,8 @@ const SHOWN_TEXT_MAX = 120;
  */
 function shownValue(
   field: SettingsDeclaration["fields"][number],
-  value: unknown
+  value: unknown,
+  computerNames: ReadonlyMap<string, string> = new Map()
 ): string {
   const labelOf = (v: unknown) => {
     const opt = field.options?.find((o) => o.value === v);
@@ -596,7 +603,26 @@ function shownValue(
       .join(", ");
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (field.type === "folder") return String(value);
-  if (field.type === "choice") return labelOf(value);
+  if (field.type === "choice" || field.type === "app") return labelOf(value);
+  // A location in full, by its computer's name (what holds the data is never cut).
+  const location = field.type === "location" ? asLocation(value) : null;
+  if (location)
+    return `${computerNames.get(location.computerId) ?? "a computer of yours"}:${location.path}`;
+  // A size or a duration in the largest unit it fills at least once: 500 MB
+  // reads "500 MB", never "0.5 GB"; 90 seconds reads "1.5 minutes".
+  if (field.type === "size" && typeof value === "number") {
+    const unit =
+      [...SIZE_UNITS].reverse().find((u) => value >= SIZE_UNIT_BYTES[u]) ??
+      "MB";
+    return `${+(value / SIZE_UNIT_BYTES[unit]).toFixed(2)} ${unit}`;
+  }
+  if (field.type === "duration" && typeof value === "number") {
+    const unit =
+      [...DURATION_UNITS]
+        .reverse()
+        .find((u) => value >= DURATION_UNIT_SECONDS[u]) ?? "seconds";
+    return `${+(value / DURATION_UNIT_SECONDS[unit]).toFixed(2)} ${unit}`;
+  }
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return text.length > SHOWN_TEXT_MAX
     ? `${text.slice(0, SHOWN_TEXT_MAX - 1)}… (${text.length - SHOWN_TEXT_MAX + 1} more characters)`
@@ -635,7 +661,8 @@ export function settingsClause(
   decl: SettingsDeclaration | null,
   values: Record<string, unknown> | null,
   previous: Record<string, unknown> | null,
-  manifest: Record<string, unknown> | null = null
+  manifest: Record<string, unknown> | null = null,
+  computerNames: ReadonlyMap<string, string> = new Map()
 ): string {
   if (!decl || !values) return "";
   const lines: string[] = [];
@@ -653,8 +680,8 @@ export function settingsClause(
           : " (the tool may read there)";
     lines.push(
       previous && before !== undefined
-        ? `${f.label}: ${shownValue(f, before)} → ${now === undefined ? "none" : shownValue(f, now)}${where}`
-        : `${f.label}: ${now === undefined ? "none" : shownValue(f, now)}${where}`
+        ? `${f.label}: ${shownValue(f, before, computerNames)} → ${now === undefined ? "none" : shownValue(f, now, computerNames)}${where}`
+        : `${f.label}: ${now === undefined ? "none" : shownValue(f, now, computerNames)}${where}`
     );
   }
   if (lines.length === 0) return "";
@@ -743,8 +770,17 @@ export async function addCatalogCapability(
   addition: CatalogAddition,
   approverId: string
 ): Promise<InstallableCapability | null> {
-  const { applyMarketInstall } =
+  const { applyMarketInstall, assertApproverMayInstall } =
     await import("../capabilities/marketplace-install.js");
+  // Added for the whole pod (no space): only a pod admin approves it
+  // (finding 15f4851e; the install rung admits no one else to decide it).
+  await assertApproverMayInstall({
+    userId: approverId,
+    kind: "capability",
+    slug: addition.slug,
+    version: addition.version,
+    workspaceId: null,
+  });
   await applyMarketInstall({
     kind: "capability",
     slug: addition.slug,
@@ -857,14 +893,51 @@ export async function requestInstallation(
           ),
           problems: resolved.problems,
         };
+      // A location names one of THIS person's computers and a folder it can
+      // hold (`locations.ts`); another's computer is not found, as the
+      // install door says of it.
+      const { locationSettingsProblems, locationLibraryClause } =
+        await import("./locations.js");
+      const located = await locationSettingsProblems({
+        personId: input.userId,
+        decl,
+        values: resolved.values,
+        installedOn: computer,
+      });
+      if (located.problems.length > 0)
+        return {
+          ...refused(
+            located.notYours ? 404 : 400,
+            "INVALID_SETTINGS",
+            `The settings for ${key} are not valid: ${located.problems.map((p) => p.message).join("; ")}.`
+          ),
+          problems: located.problems,
+        };
       settings = resolved.values;
+      // A location is shown by its computer's name: read only when one is declared.
+      const names = new Map<string, string>(
+        decl?.fields.some((f) => f.type === "location")
+          ? (await listPersonsComputers(input.userId)).map(
+              (c): [string, string] => [c.id, c.name]
+            )
+          : []
+      );
       extra =
         settingsClause(
           decl,
           resolved.values,
           live ? (live.settings ?? {}) : null,
-          manifest
-        ) + loginItemClause(manifest, live?.manifest ?? null, computer.os, key);
+          manifest,
+          names
+        ) +
+        (await locationLibraryClause({
+          personId: input.userId,
+          decl,
+          values: resolved.values,
+          capabilityKey: key,
+          computerNames: names,
+        })) +
+        loginItemClause(manifest, live?.manifest ?? null, computer.os, key);
     } catch (err) {
       if (!(err instanceof ComputerBlockError)) throw err;
       // A stored block that no longer passes the contract is a refusal,
@@ -895,6 +968,9 @@ export async function requestInstallation(
         `${key} is not installed on ${computer.name}.`
       );
     const jobId = await reconcileInstallation(live, { kind: "verify" });
+    // A check also tries again what its locations still lack.
+    const { ensureLocations } = await import("./locations.js");
+    await ensureLocations(live);
     return { status: "approved", installationId: live.id, jobId };
   }
   if (input.action === "remove" && !live)
@@ -942,8 +1018,24 @@ export async function requestInstallation(
     const jobId = await reconcileInstallation(live, {
       kind: repairKindFor(live),
     });
+    // A repair also tries again what its locations still lack.
+    const { ensureLocations } = await import("./locations.js");
+    await ensureLocations(live);
     return { status: "approved", installationId: live.id, jobId };
   }
+
+  // Adding it from the catalog lands it pod-wide (`addCatalogCapability`),
+  // which only a pod admin may approve (the install rung, finding 15f4851e).
+  // The approval also runs on this person's computer, which a pod admin
+  // cannot act on, so a member's ask that needs the addition could never be
+  // approved: say so instead of filing it (after every refusal about the
+  // computer itself, which says more).
+  if (addition && !(await isPodAdmin(input.userId)))
+    return refused(
+      403,
+      "DENIED",
+      `${key} is not on the pod yet, and adding it to the pod is a pod admin's to decide. Ask to install it from the Marketplace first, then ask again for your computer.`
+    );
 
   const perm = await checkPermissionOrPropose({
     userId: input.userId,

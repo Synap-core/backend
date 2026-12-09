@@ -1,11 +1,14 @@
 /**
  * The space page's tabs, in order. The FIRST is the default (`UrlTabs`
- * encodes it by omitting `?tab=`): the space's map (plan d6587451, wave 3),
- * so `/workspaces/<id>` and a pod admin's `/open/workspace/<id>` open on it,
- * and every tab the page had before stays reachable after it.
+ * encodes it by omitting `?tab=`): the space's Home (wave eb60e1fd lane H:
+ * what is bound, else the invitation to make one), so `/workspaces/<id>` and
+ * a pod admin's `/open/workspace/<id>` open on it. The Map tab left (decision
+ * 573c6a88: its job is the space's Data and Engine, from its sidebar; an
+ * old map link lands there, `mapLinkDestination`), and every other tab the
+ * page had stays reachable.
  */
 export const SPACE_TABS = [
-  "map",
+  "home",
   "overview",
   "members",
   "api-keys",
@@ -25,13 +28,14 @@ export function spaceTabShown(raw: string | null | undefined): SpaceTab {
 }
 
 /**
- * The page's column: the map reads at the project page's width (`wide`),
+ * The page's column: the Home reads at the project page's width (`wide`),
  * every other tab keeps the console's.
  */
 export function spacePageWidth(
   raw: string | null | undefined
 ): "wide" | "console" {
-  return spaceTabShown(raw) === "map" ? "wide" : "console";
+  const tab = spaceTabShown(raw);
+  return tab === "home" ? "wide" : "console";
 }
 
 /** A link to one tab of a space's page; the first tab omits `?tab=`. */

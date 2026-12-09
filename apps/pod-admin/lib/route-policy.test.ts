@@ -127,6 +127,16 @@ describe("member console", () => {
     // Read-only, reads floored on the caller (decision 8ec6b558, Lane C audit).
     "/tools",
     "/rules",
+    // Lane M: lists floored on the caller, admin acts not drawn for them.
+    "/workspaces",
+    "/projects",
+    "/processes",
+    "/automations",
+    "/members",
+    "/marketplace",
+    // One catalog package's page: a member's install there is a request.
+    "/marketplace/linear",
+    "/marketplace/crm-pack",
   ])("%s opens for any member", (path) => {
     expect(isMemberConsolePath(path)).toBe(true);
     expect(routeAccess(path)).toBe("signed-in");
@@ -139,29 +149,36 @@ describe("member console", () => {
     "/review/abc",
     "/history/abc",
     "/settings/review/x",
-    "/members",
     "/workspaces/1",
     // Opened exactly: a page added under them is an admin page until its
     // reads are audited. The rest of the decision's pages wait on a floor
-    // (Lane C audit): their reads are pod-admin only or wider than decided.
+    // (Lane C and Lane M audits): their reads are pod-admin only or wider
+    // than decided.
     "/tools/x",
     "/rules/x",
     "/toolsx",
-    "/workspaces",
+    "/projects/1",
+    "/processes/1",
+    "/automations/1",
+    "/members/x",
+    "/workspacesx",
+    // The Marketplace's own pages that are not a package: Updates and its
+    // package pages stay admin (pod admin reads), and nothing deeper opens.
+    "/marketplace/updates",
+    "/marketplace/updates/linear",
+    "/marketplace/linear/x",
+    "/marketplacex",
     "/display",
     "/data",
     "/kinds",
     "/entities",
     "/engine",
-    "/processes",
-    "/automations",
     "/applications",
     "/devices",
     "/sources",
     "/people",
     "/agents",
     "/governance",
-    "/marketplace",
     "/pod",
   ])("%s stays admin", (path) => {
     expect(isMemberConsolePath(path)).toBe(false);

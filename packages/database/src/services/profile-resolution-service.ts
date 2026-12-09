@@ -139,6 +139,8 @@ export type ProfileRendererContentKind =
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
  *
  *   `"user"`      — a `renderer_bindings` row scoped to the calling user.
+ *   `"project"`   — a `renderer_bindings` row scoped to the project the host
+ *                   passed (0487).
  *   `"pod"`       — a `renderer_bindings` row scoped pod-wide.
  *   `"workspace"` — a workspace binding: a `renderer_bindings` row scoped to a
  *                   workspace, OR the legacy `workspaces.settings
@@ -153,7 +155,7 @@ export type ProfileRendererContentKind =
  * so widening the union changes no behaviour.
  */
 export type ProfileRendererSource =
-  "user" | "workspace" | "pod" | "profile" | "default";
+  "user" | "project" | "workspace" | "pod" | "profile" | "default";
 
 /**
  * Present ONLY when a `renderer_bindings` row answered — the discriminant that
@@ -175,8 +177,19 @@ export interface RendererBindingHit {
 export interface RendererResolutionScope {
   /** The calling user, enabling the two `user` rungs. Omitted = skip them. */
   userId?: string | null;
-  /** One object's id, enabling the three `·object` rungs. Omitted = skip them. */
+  /** One object's id, enabling the `·object` rungs. Omitted = skip them. */
   subjectId?: string | null;
+  /**
+   * The project the host renders inside, enabling the two `project` rungs
+   * (0487). Omitted = skip them: resolution is exactly what it was before.
+   *
+   * THE CALLER FLOORS IT. This package has no access layer, so a door passes
+   * a project only once the caller was found able to read it (the `projects`
+   * VisibilityRule, through `scopedDb`); see `readableBindingProject` in the
+   * api package. Passing an unchecked id would hand a project's looks to
+   * someone who cannot see the project.
+   */
+  projectId?: string | null;
 }
 
 /**
@@ -192,6 +205,10 @@ const RENDERER_BINDING_LADDER: ReadonlyArray<{
 }> = [
   { scope: "user", objectScoped: true },
   { scope: "user", objectScoped: false },
+  // Inside a project the project's choice beats the space's (founder, 7 Dec
+  // 2026); read only with a project context (0487).
+  { scope: "project", objectScoped: true },
+  { scope: "project", objectScoped: false },
   { scope: "workspace", objectScoped: true },
   { scope: "workspace", objectScoped: false },
   { scope: "pod", objectScoped: true },
@@ -236,6 +253,7 @@ async function findRendererBinding(
 ): Promise<RendererBindingResolution | undefined> {
   const userId = scope.userId ?? null;
   const subjectId = scope.subjectId ?? null;
+  const projectId = scope.projectId ?? null;
 
   // Scope branches are built from what the CALLER actually has. No userId
   // means the user rungs cannot match anything, so they are not queried —
@@ -256,6 +274,16 @@ async function findRendererBinding(
           and(
             eq(rendererBindings.scopeKind, "user"),
             eq(rendererBindings.userId, userId)
+          )!,
+        ]
+      : []),
+    // Only the project the caller passed (already floored by the door): no
+    // project context ⇒ no project row is ever fetched.
+    ...(projectId
+      ? [
+          and(
+            eq(rendererBindings.scopeKind, "project"),
+            eq(rendererBindings.projectId, projectId)
           )!,
         ]
       : []),
@@ -301,6 +329,7 @@ async function findRendererBinding(
     // from somewhere else (a batch prefetch, a cache) cannot inherit another
     // user's personal override through a rung it never earned.
     if (rung.scope === "user" && !userId) continue;
+    if (rung.scope === "project" && !projectId) continue;
     if (rung.scope === "workspace" && !workspaceId) continue;
     if (rung.objectScoped && !subjectId) continue;
     const hit = rows.find(
@@ -1037,7 +1066,7 @@ export class ProfileResolutionService {
    *      configured.
    *
    * Layer 0 — `renderer_bindings`, the ONE store — sits ABOVE all three; see
-   * `getEffectiveRendererWithSource` for its six-rung ladder.
+   * `getEffectiveRendererWithSource` for its ladder.
    *
    * Returns only the ref. Callers that need to tell an EXPLICIT binding apart
    * from the layer-3 system default (the frontend resolver, the Renderer
@@ -1063,10 +1092,11 @@ export class ProfileResolutionService {
 
   /**
    * Same resolution as `getEffectiveRenderer`, but reports WHICH layer answered:
-   *   - layer 0, `renderer_bindings` (the ONE store), six rungs most specific
-   *     first: user·object → user·kind → workspace·object → workspace·kind →
-   *     pod·object → pod·kind. Reports `source` = the binding's own scope
-   *     (`"user"` | `"workspace"` | `"pod"`) and carries a `binding`
+   *   - layer 0, `renderer_bindings` (the ONE store), most specific first:
+   *     user·object → user·kind → project·object → project·kind →
+   *     workspace·object → workspace·kind → pod·object → pod·kind. Reports
+   *     `source` = the binding's own scope (`"user"` | `"project"` |
+   *     `"workspace"` | `"pod"`) and carries a `binding`
    *     discriminant, which is what separates a workspace BINDING from the
    *     legacy overlay below that reports the same `source`.
    *   - `"workspace"` — layer 1, `workspaces.settings.profileRenderers`
@@ -1078,7 +1108,8 @@ export class ProfileResolutionService {
    * for a binding that doesn't exist.
    *
    * `scope` is OPTIONAL and only ever ADDS rungs — no `userId` skips the two
-   * user rungs, no `subjectId` skips the three object rungs. Every existing
+   * user rungs, no `projectId` skips the two project rungs, no `subjectId`
+   * skips the object rungs. Every existing
    * three-argument caller therefore resolves exactly as it did before, and
    * while the table has no writer it resolves exactly as it did before the
    * table existed.
@@ -1098,7 +1129,7 @@ export class ProfileResolutionService {
   }> {
     const legacySlot = LEGACY_SLOT_BY_CONTENT_KIND[contentKind];
 
-    // 0. renderer_bindings — the ONE store, six rungs, most specific first.
+    // 0. renderer_bindings — the ONE store, most specific first.
     //    Consulted BEFORE every legacy store. With no writer yet the table is
     //    empty on every pod, so this returns undefined and resolution below is
     //    byte-identical to what it was before the table existed.

@@ -36,6 +36,7 @@ const h = vi.hoisted(() => ({
   /** What the governance gate was asked (its workspace is the filing space). */
   permissionArgs: [] as Array<Record<string, unknown>>,
   insertValues: [] as Array<Record<string, unknown>>,
+  starterDeletes: 0,
   updateSets: [] as Array<Record<string, unknown>>,
   permissionCalls: 0,
   /** Membership the REAL `assertWorkspaceWrite` resolves for the caller. */
@@ -84,33 +85,46 @@ vi.mock("@synap/database", async (importOriginal) => {
     // Feeds the REAL `assertWorkspaceWrite` (see below — it is deliberately NOT
     // mocked), so the write floor under `update` is exercised, not stubbed away.
     getWorkspaceMembership: vi.fn(async () => h.membership),
-    getDb: vi.fn(async () => ({
-      select: vi.fn(() => readChain),
-      query: {
-        automations: { findFirst: vi.fn(async () => h.existing) },
-        // The floor's owner read for a caller with no member row (Q-A1):
-        // the workspace belongs to someone else.
-        workspaces: {
-          findFirst: vi.fn(async () => ({ ownerId: "another-user" })),
+    getDb: vi.fn(async () => {
+      const handle: Record<string, unknown> = {
+        select: vi.fn(() => readChain),
+        query: {
+          automations: { findFirst: vi.fn(async () => h.existing) },
+          // The floor's owner read for a caller with no member row (Q-A1):
+          // the workspace belongs to someone else.
+          workspaces: {
+            findFirst: vi.fn(async () => ({ ownerId: "another-user" })),
+          },
         },
-      },
-      insert: vi.fn(() => ({
-        values: vi.fn((values: Record<string, unknown>) => {
-          h.insertValues.push(values);
-          return {
-            onConflictDoNothing: vi.fn(() => ({
-              returning: vi.fn(async () => [{ id: "auto-1" }]),
-            })),
-          };
-        }),
-      })),
-      update: vi.fn(() => ({
-        set: vi.fn((values: Record<string, unknown>) => {
-          h.updateSets.push(values);
-          return { where: vi.fn(async () => undefined) };
-        }),
-      })),
-    })),
+        insert: vi.fn(() => ({
+          values: vi.fn((values: Record<string, unknown>) => {
+            h.insertValues.push(values);
+            return {
+              onConflictDoNothing: vi.fn(() => ({
+                returning: vi.fn(async () => [{ id: "auto-1" }]),
+              })),
+            };
+          }),
+        })),
+        update: vi.fn(() => ({
+          set: vi.fn((values: Record<string, unknown>) => {
+            h.updateSets.push(values);
+            return { where: vi.fn(async () => undefined) };
+          }),
+        })),
+        // A flow write that starts a playbook runs with its `starter` sync in
+        // one transaction (`syncPlaybookRunStarters`).
+        delete: vi.fn(() => ({
+          where: vi.fn(async () => {
+            h.starterDeletes += 1;
+          }),
+        })),
+      };
+      handle.transaction = vi.fn(
+        async (fn: (tx: typeof handle) => Promise<unknown>) => fn(handle)
+      );
+      return handle;
+    }),
   };
 });
 
@@ -229,6 +243,7 @@ beforeEach(() => {
   h.selectResults.length = 0;
   h.playbookRows.length = 0;
   h.insertValues.length = 0;
+  h.starterDeletes = 0;
   h.updateSets.length = 0;
   h.permissionCalls = 0;
   h.permissionArgs.length = 0;
@@ -568,7 +583,16 @@ describe("automations flow catalog validation", () => {
     });
 
     expect(result.status).toBe("created");
-    expect(h.insertValues).toHaveLength(1);
+    // The automation, then the `starter` row of the playbook its flow starts
+    // (the Process read's one link, `syncPlaybookRunStarters`).
+    expect(h.insertValues).toHaveLength(2);
+    expect(h.insertValues[1]).toEqual([
+      {
+        playbookId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        automationId: "auto-1",
+        role: "starter",
+      },
+    ]);
   });
 
   // A payload that is VALID per the published MCP JSON Schema but breaks the
@@ -701,6 +725,18 @@ describe("a pod-wide automation naming a space-scoped playbook (6c15da33)", () =
       flowDefinition: UNKNOWN_PLAYBOOK_ONLY_FLOW,
     });
     expect(h.updateSets).toHaveLength(1);
+    // The flow starts that playbook: its starter row, and the heal of any
+    // other starter row of this automation.
+    expect(h.insertValues).toEqual([
+      [
+        {
+          playbookId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          automationId: h.existing.id,
+          role: "starter",
+        },
+      ],
+    ]);
+    expect(h.starterDeletes).toBe(1);
   });
 
   it("playbooks of two spaces: refused with the fix, nothing filed", async () => {
