@@ -89,9 +89,11 @@ describe("fact catalog entries", () => {
    * specials (read from the config or the previous state, not from `data`)
    * are named here, and only here.
    */
-  const MATCHER_SPECIALS = new Set(["feedMinRelevanceScore"]);
+  const MATCHER_SPECIALS = new Set(["feedMinRelevanceScore", "<fieldName>"]);
   const isMatcherSpecial = (k: string) =>
-    MATCHER_SPECIALS.has(k) || k.startsWith("previous.");
+    MATCHER_SPECIALS.has(k) ||
+    k.startsWith("previous.") ||
+    k.startsWith("changed.");
 
   it.each(entries.filter(([, e]) => e.filterKeys?.length))(
     "%s: every declared filter key is a payload key or a named matcher special",
