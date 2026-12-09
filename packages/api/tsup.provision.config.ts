@@ -9,6 +9,8 @@ export default defineConfig({
     "scripts/backfill-session-spaces":
       "src/scripts/backfill-session-spaces-cli.ts",
     "scripts/backfill-app-access": "src/scripts/backfill-app-access-cli.ts",
+    "scripts/backfill-fal-bookmarks":
+      "src/scripts/backfill-fal-bookmarks-cli.ts",
   },
   format: ["esm"],
   sourcemap: true,

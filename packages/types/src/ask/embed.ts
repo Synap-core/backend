@@ -132,7 +132,7 @@ export function findAskSlot(
 
 /**
  * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
- * contract 21): the session's title and status, the viewer's role, the asker
+ * contract 22): the session's title and status, the viewer's role, the asker
  * and the ONE slot the reference names, its key stamped, in the shape
  * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
  * this instead of the whole session; `askEmbedRead` over it says what it

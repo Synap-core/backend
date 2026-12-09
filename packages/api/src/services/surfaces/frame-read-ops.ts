@@ -55,6 +55,7 @@ import {
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
+import { isUuid } from "@synap-core/types/property-render";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
 import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
@@ -96,6 +97,16 @@ function badRequest(message: string): TRPCError {
 function required(op: string, name: string, v: string | undefined): string {
   if (!v) throw badRequest(`"${op}" needs ${name}.`);
   return v;
+}
+
+/** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
+function goalParam(op: string, p: Params): string | undefined {
+  const raw = p.trackId;
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !isUuid(raw)) {
+    throw badRequest(`"${op}" trackId is not a goal's id.`);
+  }
+  return raw;
 }
 
 /**
@@ -489,7 +500,7 @@ export async function runFrameReadOp(
         .createCaller(ctx)
         .getLean({ id: required(op, "an id", str(p.id)) });
     }
-    // One question of one session (frame contract 21): the read an ask card
+    // One question of one session (frame contract 22): the read an ask card
     // draws from, on the viewer's floor; no slot is the procedure's
     // NOT_FOUND, never an empty question.
     case "sessions.ask": {
@@ -814,6 +825,16 @@ export async function runFrameReadOp(
         heldVersion(p.version)
       );
     }
+    // The WORK GRAPH (frame contract 21): the pod's one work graph
+    // read in the door's lens, folded for a map (`frame-work-graph.ts`).
+    case "work.graph": {
+      const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+      return readFrameWorkGraph(ctx, {
+        workspaceId,
+        projectId: null,
+        trackId: goalParam(op, p),
+      });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
@@ -930,6 +951,26 @@ export async function readProjectGraphSkeleton(
     { workspaceId: null, projectId, ...(inSpaces ? { inSpaces } : {}) },
     heldVersion(p.version)
   );
+}
+
+/**
+ * The work graph of a project (frame contract 21): the project's
+ * sessions and every goal of it, read ONCE on the caller's floor (a key bound
+ * to a space reads that space's part of it: `readFrameWorkGraph` clamps the
+ * lens to the binding, as the Hub door does). `trackId` narrows it to one
+ * goal's sessions.
+ */
+export async function readProjectWorkGraph(
+  ctx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+  return readFrameWorkGraph(ctx, {
+    workspaceId: null,
+    projectId,
+    trackId: goalParam("work.graph", p),
+  });
 }
 
 /**

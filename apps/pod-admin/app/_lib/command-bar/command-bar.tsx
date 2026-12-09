@@ -37,12 +37,14 @@ import { SearchModal } from "../../(admin)/components/search-modal";
 import {
   commandBarEnabled,
   commandBarRole,
+  handedQuery,
   returnFocus,
   type FocusTarget,
 } from "./command-bar-model";
 
 export interface CommandBarControls {
-  open: () => void;
+  /** Opens the bar, on `query` when one is handed over (Home's pill). */
+  open: (query?: string) => void;
   close: () => void;
   toggle: () => void;
 }
@@ -50,6 +52,8 @@ export interface CommandBarControls {
 export interface CommandBarSlotProps {
   isOpen: boolean;
   onClose: () => void;
+  /** What the bar opens on; empty unless a caller handed words over. */
+  initialQuery?: string;
 }
 
 /** The bar's controls, or null where there is no bar (signed out). */
@@ -80,13 +84,16 @@ export function CommandBarProvider({
 }) {
   const [reported, setReported] = useState<ConsoleRole | null>(null);
   const [isOpen, setIsOpen] = useState(initialOpen);
+  const [initialQuery, setInitialQuery] = useState("");
   const openRef = useRef(initialOpen);
   const returnTo = useRef<FocusTarget | null>(null);
   const enabled = commandBarEnabled(signedIn, reported);
 
-  const open = useCallback(() => {
+  const open = useCallback((query?: string) => {
     if (openRef.current) return;
     openRef.current = true;
+    // The chord passes nothing: the bar then opens empty, as it always did.
+    setInitialQuery(handedQuery(query));
     const active = document.activeElement;
     // An iframe is an HTMLElement: focusing it puts the reader back inside.
     returnTo.current = active instanceof HTMLElement ? active : null;
@@ -129,7 +136,7 @@ export function CommandBarProvider({
         {children}
         {enabled ? (
           <ConsoleRoleProvider role={commandBarRole(role, reported)}>
-            {bar({ isOpen, onClose: close })}
+            {bar({ isOpen, onClose: close, initialQuery })}
           </ConsoleRoleProvider>
         ) : null}
       </CommandBarContext.Provider>

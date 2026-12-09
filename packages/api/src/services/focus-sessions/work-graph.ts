@@ -104,7 +104,9 @@
  *   - `holds`: the standing hold of each paused node (`listHolds`): what it
  *     waits on, why, and what resumes it;
  *   - `goals`: the goal (track) each node is filed into, under the track floor,
- *     plus the goal at the far end of a goal edge below (one hop);
+ *     plus the goal at the far end of a goal edge below (one hop) and the
+ *     goals the caller asked for by id (`goalIds`); each says the goal it
+ *     sits under (`parentGoalId`);
  *   - `decisions` and `entities` (a pathway, B4): the decision entities and
  *     other things the nodes wait on (`blocked_by`) or are about (subject),
  *     under the entity floor; a decision carries its options and whether the
@@ -677,6 +679,13 @@ export interface BuildWorkGraphInput {
    */
   reach?: WorkGraphReach;
   /**
+   * Goals the read carries WHETHER OR NOT a session is filed in them (a goals
+   * map draws a goal before its first session): read with the filed ones, by
+   * the same reads (what each waits on, what each serves, the track floor),
+   * so a goal the reader cannot see is not returned. Bounded by the caller.
+   */
+  goalIds?: readonly string[];
+  /**
    * At most this many window sessions (1…`WORK_GRAPH_CEILING`, the default),
    * open first, and as many far ends: a door whose reply has a budget (MCP)
    * narrows the window BEFORE every node is enriched, never after. What it
@@ -996,8 +1005,12 @@ export async function buildWorkGraph(
     ...farNodes.map((n) => ({ ...n, inWindow: false })),
   ];
   const sessionIds = all.map((n) => n.id);
+  // The goals a node is filed in, and the ones the caller asked for by id.
   const filedTrackIds = [
-    ...new Set(all.flatMap((n) => (n.trackId ? [n.trackId] : []))),
+    ...new Set([
+      ...all.flatMap((n) => (n.trackId ? [n.trackId] : [])),
+      ...(input.goalIds ?? []),
+    ]),
   ];
   // Who has it reads the agents: a narrowed key reads holder and liveness
   // only when it reads the person's agents (`sessionHolderReadable`).

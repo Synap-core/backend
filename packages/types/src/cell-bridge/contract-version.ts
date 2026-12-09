@@ -93,7 +93,12 @@
  *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
  *      host holds is current; read once on a project
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
- *  21  a block's action, as the person (`@synap-core/types/actions`): the
+ *  21  the work graph: `work.graph` (`trackId`), the goals (each with the
+ *      goal it sits under), the sessions and the `serves`, `blocked_by` and
+ *      `spawned_from` links between them, folded from the pod's one work
+ *      graph read (`work-graph.ts`); read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
+ *  22  a block's action, as the person (`@synap-core/types/actions`): the
  *      write op `act { action, subjectId, input, fingerprint }` (today
  *      `answer-ask` → `focusSessions.answerOutput`), sent only by a frame its
  *      host lets act (`CellFrameHostOptions.acts`; declared only by a
@@ -102,4 +107,4 @@
  *      (`id`, `slot`): one question of a session, its stored slot, answer,
  *      asker and the viewer's role (`askSlotAnswer`)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 21;
+export const CELL_BRIDGE_CONTRACT_VERSION = 22;

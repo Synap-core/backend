@@ -1925,7 +1925,7 @@ export const focusSessionsRouter = router({
 
   /**
    * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
-   * contract 21): the stored slot (its answer included), the asker and the
+   * contract 22): the stored slot (its answer included), the asker and the
    * viewer's role, what `getLean` leaves out and an ask card draws from
    * (`askEmbedRead`). The same floor and the same role as `get`
    * (`sessionReadableWhere`, `withViewerRole`), the same participants

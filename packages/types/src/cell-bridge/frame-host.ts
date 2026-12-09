@@ -39,7 +39,7 @@
  *     (`pickBridgeWritePayload`), stamped by the HOST with
  *     `viewContext`, `source: "user"` and its lens; the frame reads what the
  *     pod answered (approved, proposed or denied), never an optimistic yes;
- *     a person-gesture op (`act`, frame contract 21) only from a frame its
+ *     a person-gesture op (`act`, frame contract 22) only from a frame its
  *     host lets act (`acts`), every other frame is denied `CELL_FRAME_NO_ACTS`;
  *   - `synap:context` → the host's context (`context()`, frame contract v3),
  *     or an error when the host gives none;

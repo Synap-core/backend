@@ -477,7 +477,7 @@ describe("shared sessions — owner + human roster read, owner-only write", () =
     await expectNotFound(caller(MEMBER, AGENT).answers({ sessionId: S }));
   });
 
-  // ── A BLOCK'S ACTION (frame contract 21): the card in a document ─────────
+  // ── A BLOCK'S ACTION (frame contract 22): the card in a document ─────────
   // The chain a frame runs, end to end on the real doors: the lean read
   // (`sessions.ask`, the frame read op) → `askEmbedRead` → `blockActions` →
   // `blockActPayload` → the call pod admin's host makes for `answer-ask`

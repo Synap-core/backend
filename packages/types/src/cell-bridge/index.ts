@@ -218,6 +218,23 @@ export {
   type GraphSkeletonRelationRow,
   type GraphSkeletonUnchanged,
 } from "./graph-skeleton.js";
+export {
+  WORK_GRAPH_FRAME_EDGE_KINDS,
+  WORK_GRAPH_FRAME_MAX_GOALS,
+  WORK_GRAPH_FRAME_MAX_SESSIONS,
+  WORK_GRAPH_FRAME_SECTIONS,
+  WORK_GRAPH_FRAME_TITLE_MAX,
+  workGraphFrameAnswer,
+  type WorkGraphFrameAnswer,
+  type WorkGraphFrameEdge,
+  type WorkGraphFrameEdgeKind,
+  type WorkGraphFrameExtras,
+  type WorkGraphFrameGoal,
+  type WorkGraphFrameSection,
+  type WorkGraphFrameSectionKey,
+  type WorkGraphFrameSession,
+  type WorkGraphFrameWindow,
+} from "./work-graph.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   CELL_BRIDGE_WRITE_REFUSED,

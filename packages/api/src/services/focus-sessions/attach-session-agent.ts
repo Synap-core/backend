@@ -43,7 +43,7 @@
  * SETTLES THE HAND-OFF. An agent on the list makes every pending hand-off of
  * it to this session moot, whichever door put it there (a person adding it
  * directly never passed through the hand-off proposal): they are EXPIRED in the
- * same transaction (`expirePendingHandOffsOfAttachedAgent`, ticket 5de7efaa),
+ * same transaction (`retireProposalsSatisfiedBy`, fact `agent_attached`, ticket 5de7efaa),
  * except the hand-off being approved right now (`viaProposalId`).
  *
  * NOT A GOVERNANCE GATE. This door writes; deciding whether an agent MAY write
@@ -59,7 +59,7 @@ import {
   and,
   eq,
   ChannelMemberKind,
-  expirePendingHandOffsOfAttachedAgent,
+  retireProposalsSatisfiedBy,
 } from "@synap/database";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
@@ -118,8 +118,13 @@ export async function attachSessionAgent(
 
     // Settled even when the agent was already on the list: that is exactly
     // the case a hand-off filed after it joined leaves pending.
-    expiredHandOffs = await expirePendingHandOffsOfAttachedAgent(
-      { sessionId, agentId: trimmed, landedByProposalId: params.viaProposalId },
+    expiredHandOffs = await retireProposalsSatisfiedBy(
+      {
+        kind: "agent_attached",
+        sessionId,
+        agentId: trimmed,
+        landedByProposalId: params.viaProposalId,
+      },
       tx
     );
 

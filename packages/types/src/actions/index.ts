@@ -14,7 +14,7 @@
  *      fingerprint of what the person is shown and `canAct` (the viewer's
  *      role; who may answer stays a SERVER verdict, the door re-checks it).
  *   3. The frame sends `act { action, subjectId, input, fingerprint }`
- *      (`CELL_BRIDGE_WRITE_OPS.act`, frame contract 21), built by
+ *      (`CELL_BRIDGE_WRITE_OPS.act`, frame contract 22), built by
  *      {@link blockActPayload}. Only a frame its host lets act sends it
  *      (`CellFrameHostOptions.acts`; only a renderer bundle from Synap
  *      declares `act`).

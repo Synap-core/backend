@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   FIT_FRAME_INITIAL_HEIGHT,
   FIT_FRAME_MAX_HEIGHT,
+  FIT_PAGE,
   FIT_HEIGHT_SCRIPT,
   fitHeightFrom,
   fitHeightStart,
@@ -189,6 +190,14 @@ describe("the host half: a frame starts at the height the same card last took", 
     rememberFitHeight(null, 90);
     expect(fitHeightStart(null)).toBe(FIT_FRAME_INITIAL_HEIGHT);
   });
+
+  it("starts a page at the page's initial height, a remembered one at its last", () => {
+    expect(fitHeightStart("page:acme", FIT_PAGE.initial)).toBe(
+      FIT_PAGE.initial
+    );
+    rememberFitHeight("page:acme", 900);
+    expect(fitHeightStart("page:acme", FIT_PAGE.initial)).toBe(900);
+  });
 });
 
 describe("the host half: a height only from its own frame, capped", () => {
@@ -211,6 +220,18 @@ describe("the host half: a height only from its own frame, capped", () => {
         frame
       )
     ).toBe(FIT_FRAME_MAX_HEIGHT);
+  });
+
+  it("a page a record opens on grows to its whole height, up to the page cap (not a card's)", () => {
+    const at = (h: number) =>
+      fitHeightFrom(
+        { source: frame, origin: "null", data: resize(h) },
+        frame,
+        FIT_PAGE.max
+      );
+    expect(at(2400)).toBe(2400);
+    expect(at(FIT_PAGE.max + 500)).toBe(FIT_PAGE.max);
+    expect(FIT_PAGE.max).toBeGreaterThan(FIT_FRAME_MAX_HEIGHT);
   });
 
   it("ignores another window, another origin, another message and a bad height", () => {

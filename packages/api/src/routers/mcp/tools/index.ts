@@ -24,6 +24,7 @@ import { CAPTURE_TABLE_MAX_ROWS } from "../../../services/capture-agent/capture-
 import { SKILL_SCOPES } from "../../../services/capture-agent/capture-plan.js";
 import { ASK_DETAILS } from "../../../services/knowledge/synthesize.js";
 import { SESSION_KINDS } from "../../../services/focus-sessions/session-kind.js";
+import { HEALTH_CHECK_IDS } from "../../../services/space-contract/space-health.js";
 import {
   WORK_GRAPH_DEFAULT_WINDOW_HOURS,
   WORK_GRAPH_MAX_WINDOW_HOURS,
@@ -2886,7 +2887,7 @@ export function toolDefinitions() {
           jsonObjectInput("params")
             .optional()
             .describe(
-              "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. A required one you leave out is NOT an error here — it lands as a deliverable OWED BY THE PERSON on the session, so the question is visible and ages rather than being silently answered with an empty string. A value of the wrong type IS refused."
+              "Answers to the template's declared params (only with templateId). Each playbook declares its own: synap_list_playbooks / synap_match_playbooks return the declaration, including which are `required`, their `type` and any `options`. An agent's start that leaves out a required one is refused, and nothing is started; a person's start owes it as a deliverable on the session. A value of the wrong type IS refused."
             )
         ),
         outcomes: SESSION_OUTCOMES_INPUT.optional(),
@@ -3175,7 +3176,7 @@ export function toolDefinitions() {
             .record(z.string(), z.unknown())
             .optional()
             .describe(
-              "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. A required one you leave out lands as a deliverable OWED BY THE PERSON, never a silent blank; a value of the wrong type is refused."
+              "Only with followPlaybookId: answers to the playbook's declared params. They are stored on the session (so a re-run can reuse them) and merged over any it already carries. An agent's follow that leaves out a required one is refused, and nothing is filed; a person's follow owes it. A value of the wrong type is refused."
             )
         ),
         followStageKey: groupedInput(
@@ -6443,7 +6444,7 @@ export function toolDefinitions() {
         key: z
           .string()
           .describe(
-            "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck)."
+            `The finding key from synap_diagnose, or a check id (${HEALTH_CHECK_IDS.join(", ")}).`
           ),
         reason: z
           .string()
@@ -7497,7 +7498,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What is installed on the person's computers: one row per capability on a computer (a `tool` such as media-transcribe, or a `service`). Each row: the computer, the capability key, its kind, its `status` (planned, installing, installed, updating, removing, failed), what was asked (`desiredState`, `desiredVersion`, `approvedAt`), what the computer observed (`observedVersion`, `observedOs`, `observedArch`, `verifiedAt`) and `health`, derived at read: ok, degraded (a service reported unhealthy), drifted (not the approved version), stale (a check is due), unknown (not checked yet, or the computer has not reported: offline, not broken) or failed. Filter with `computerId` or `capabilityKey`. `installationId` reads ONE row with its approved snapshot (`manifest`, `digests`), the pod's `current` definition and `drift` (same: an update is a repair; changed: an update asks again). Read-only; to install, update, check or remove, ask with synap_request_installation.",
+        "What is installed on the person's computers: one row per capability on a computer (a `tool` such as media-transcribe, or a `service`). Each row: the computer, the capability key, its kind, its `status` (planned, installing, installed, updating, removing, failed), what was asked (`desiredState`, `desiredVersion`, `approvedAt`), what the computer observed (`observedVersion`, `observedOs`, `observedArch`, `verifiedAt`) and `health`, derived at read: ok, degraded (a service reported unhealthy), drifted (not the approved version), stale (a check is due), unknown (not checked yet, or the computer has not reported: offline, not broken) or failed. A planned row that has not started says why in `waiting` (`reason` INSTALLS_OFF, INSTALLS_KEY_MISSING, PREREQUISITE, NOT_QUEUED, RUNNER_NEVER_SEEN, RUNNER_QUIET or QUEUED, and a `text` to tell the person). Filter with `computerId` or `capabilityKey`. `installationId` reads ONE row with its approved snapshot (`manifest`, `digests`), the pod's `current` definition and `drift` (same: an update is a repair; changed: an update asks again). Read-only; to install, update, check or remove, ask with synap_request_installation.",
       input: z.object({
         computerId: z
           .string()
@@ -7561,7 +7562,7 @@ export function toolDefinitions() {
         openWorldHint: true,
       },
       description:
-        'Ask to install a capability on one of the person\'s computers, or on the pod. Name where with `computer` (or `device`, its device id): one of the two is required. Find it with synap_run_capability market.search (kind capability); `computers[].canInstall` says which computer can take it. One call files ONE proposal the person approves on one card: if the pod does not have the capability yet, approving adds it from the marketplace AND installs it on the computer you named (once per capability and computer; a check, or a repair at the approved version, asks nobody). `proposed` is success. A wrong choice answers `status: refused` with a `code`, a `reason` (INSTALLS_FROM_POD_OFF: the person turns on "Installs from the pod" for that computer; UNSUPPORTED_COMPUTER: its system or processor is not supported; RUNS_ON_POD: ask with computer "pod"; RUNS_ON_COMPUTER: name a computer) and `computers` to choose again from. Two computers fit the name: AMBIGUOUS_COMPUTER (`candidates`): ask the person, never pick. After the computer\'s worker runs it, read the result with synap_list_installations.',
+        'Ask to install a capability on one of the person\'s computers, or on the pod. Name where with `computer` (or `device`, its device id): one of the two is required. Find it with synap_run_capability market.search (kind capability); `computers[].canInstall` says which computer can take it. One call files ONE proposal the person approves on one card: if the pod does not have the capability yet, approving adds it from the marketplace AND installs it on the computer you named (once per capability and computer; a check, or a repair at the approved version, asks nobody). `proposed` is success. A wrong choice answers `status: refused` with a `code`, a `reason` (INSTALLS_FROM_POD_OFF: the person turns on "Installs from the pod" for that computer; INSTALLS_KEY_MISSING: the switch is on but the key of that computer does not carry it yet, so the person turns it off and on again or reconnects the computer; UNSUPPORTED_COMPUTER: its system or processor is not supported; RUNS_ON_POD: ask with computer "pod"; RUNS_ON_COMPUTER: name a computer) and `computers` to choose again from. Two computers fit the name: AMBIGUOUS_COMPUTER (`candidates`): ask the person, never pick. After the computer\'s worker runs it, read the result with synap_list_installations.',
       input: z.object({
         reasoning: z
           .string()

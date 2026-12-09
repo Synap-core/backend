@@ -178,7 +178,7 @@ export function parseDeclaredWrites(
         error: `writes[${i}].op must be a frame write (create_entity, update_entity, delete_entity or create_relation${options.liveOps ? `, or ${[...CELL_BRIDGE_PERSON_WRITE_OPS, ...CELL_BRIDGE_LIVE_OP_NAMES].join(", ")}` : ""}).`,
       };
     }
-    // A person-gesture op (`act`, frame contract 21) acts as the person at a
+    // A person-gesture op (`act`, frame contract 22) acts as the person at a
     // door with no view trust: like the live room, only a renderer bundle
     // from Synap declares it (the install refuses any other source).
     if (CELL_BRIDGE_PERSON_WRITE_OPS.has(entry.op) && !options.liveOps) {

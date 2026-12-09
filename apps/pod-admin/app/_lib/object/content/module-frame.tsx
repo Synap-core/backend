@@ -159,7 +159,7 @@ export function createModuleFrameHost(options: {
   /** `page` refuses every write (a stored HTML page's rule). Default `module`. */
   mechanism?: "module" | "page";
   /**
-   * The frame may send a block's action (`act`, frame contract 21): only
+   * The frame may send a block's action (`act`, frame contract 22): only
    * for a cell whose INSTALLED row declares it (`cellMayAct`), which
    * only a renderer bundle from Synap may. Absent: every `act` is denied.
    */
