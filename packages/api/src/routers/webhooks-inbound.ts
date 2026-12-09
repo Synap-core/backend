@@ -53,6 +53,7 @@ import {
   calBookingIdempotencyKey,
 } from "../services/calcom/booking-graph.js";
 import { mapMailgunInboundToMessage } from "../services/mailgun/map-inbound-to-message.js";
+import { bodyLimit } from "hono/body-limit";
 import { collectMailgunAttachments } from "../services/mailgun/collect-mailgun-attachments.js";
 import { holdMailgunAttachments } from "../services/mailgun/hold-mailgun-attachments.js";
 import { resolveToolByWebhookToken } from "../services/webhooks/resolve-tool-by-webhook-token.js";
@@ -740,6 +741,18 @@ interface MailgunWebhookConfig {
   ownerUserId?: string;
   seen?: Record<string, string>;
 }
+
+// The Content-Length check in the handler stops a declared oversize cheaply,
+// before any lookup; this cuts a CHUNKED body (no Content-Length) at the same
+// bound. Form parsing buffers the whole body, and the bound is 40x the other
+// webhooks' (the email's files ride it), so it must hold for every body.
+webhooksInboundRouter.use(
+  "/mailgun/:token",
+  bodyLimit({
+    maxSize: MAX_MAILGUN_INBOUND_BODY,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  })
+);
 
 webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   const token = c.req.param("token");
