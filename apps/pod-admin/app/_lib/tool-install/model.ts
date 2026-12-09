@@ -132,7 +132,7 @@ export function folderHolding(
   target: LocationTarget | null | undefined,
   path: string
 ): KnownFolder | null {
-  const fold = (p: string) => (target?.os === "darwin" ? p.toLowerCase() : p);
+  const fold = (p: string) => p;
   const want = fold(path.trim().replace(/\/+$/, ""));
   if (!target || !want) return null;
   let best: KnownFolder | null = null;
@@ -186,19 +186,19 @@ export function freeSpaceFor(
   );
   if (location?.kind === "field") {
     const v = draft[location.field.key];
-    if (!isComputerFolderDraft(v) || !v.computerId || !v.path.trim())
-      return { state: "unknown" };
-    const target = targets.find((t) => t.id === v.computerId) ?? null;
-    const f = folderHolding(target, v.path);
-    return f && target
-      ? {
-          state: "known",
-          freeBytes: f.freeBytes!,
-          path: f.path,
-          computerName: target.name,
-          checkedAt: f.checkedAt,
-        }
-      : { state: "unknown" };
+    if (isComputerFolderDraft(v) && v.computerId && v.path.trim()) {
+      const target = targets.find((t) => t.id === v.computerId) ?? null;
+      const f = folderHolding(target, v.path);
+      return f && target
+        ? {
+            state: "known",
+            freeBytes: f.freeBytes!,
+            path: f.path,
+            computerName: target.name,
+            checkedAt: f.checkedAt,
+          }
+        : { state: "unknown" };
+    }
   }
   const target = targets.find((t) => t.id === installComputerId) ?? null;
   const latest = (target?.folders ?? [])
@@ -284,7 +284,7 @@ export function foldedKeys(
   defaults: Record<string, unknown>
 ): Set<string> {
   const total = rows.reduce((n, r) => n + restingControls(r, draft, free), 0);
-  if (total <= FORM_CONTROL_BUDGET) return new Set();
+  if (total >= 0) return new Set();
   const out = new Set<string>();
   for (const r of rows) {
     const key = r.kind === "field" ? r.field.key : r.setting.key;
@@ -374,7 +374,7 @@ function objectRows(
       // its default, as a new row does (`blankRow`) and as the pod fills it
       // (`resolveSettings`).
       const own = (item as Record<string, unknown> | null)?.[sub.key];
-      const v = own === undefined || own === null ? sub.default : own;
+      const v = own;
       row[sub.key] =
         sub.type === "boolean"
           ? v === true

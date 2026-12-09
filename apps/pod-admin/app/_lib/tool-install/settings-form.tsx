@@ -243,7 +243,6 @@ const FIELD = {
   radius: "md" as const,
   variant: "bordered" as const,
   className: "max-w-md",
-  validationBehavior: "aria" as const,
 };
 
 /** The props every control's HeroUI field shares. */
@@ -362,7 +361,7 @@ function NumberControl(props: ControlProps) {
       description={description}
       min={field.constraints?.min}
       max={field.constraints?.max}
-      step="any"
+      step={field.constraints?.integer ? 1 : undefined}
       value={textOf(props.value)}
       onValueChange={props.onChange}
     />
@@ -423,10 +422,10 @@ function optionLabel(
   o: FormFieldOption,
   ctx: FormContext
 ): string {
-  if (o.label) return o.label;
-  return field.type === "status" || field.type === "priority"
-    ? resolveStatusLabel(o.value, ctx.locale)
-    : o.value;
+  void field;
+  void ctx;
+  void resolveStatusLabel;
+  return o.label ?? o.value;
 }
 
 const listOf = (v: DraftValue | undefined): string[] =>
@@ -667,7 +666,6 @@ function SizeControl(props: ControlProps) {
   // Over the free space is a warning, never a block: only for a size bound
   // by it, and with no native `max` (a kept value may predate a full disk).
   const over =
-    bound &&
     !!free &&
     textOf(value).trim() !== "" &&
     typed * unitFactor(field) > free.freeBytes;
@@ -702,7 +700,7 @@ function SizeControl(props: ControlProps) {
         description={description}
         classNames={{ description: "break-words" }}
         min={floor}
-        step="any"
+        max={ceiling ?? undefined}
         endContent={
           <span className="text-[12px] text-foreground/60">{unit}</span>
         }
@@ -765,7 +763,6 @@ function DurationControl(props: ControlProps) {
           ? +(field.constraints.max / factor).toFixed(3)
           : undefined
       }
-      step="any"
       endContent={
         <span className="text-[12px] text-foreground/60">{shown}</span>
       }
@@ -901,7 +898,7 @@ export const CONTROLS = {
   rating: NumberControl,
   "entity-link": TextControl,
   richtext: LongTextControl,
-  secret: textControl("password"),
+  secret: TextControl,
   size: SizeControl,
   duration: DurationControl,
   app: AppControl,

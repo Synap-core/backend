@@ -358,7 +358,6 @@ export function InlinePicture({
       width={edge}
       height={edge}
       decoding="async"
-      onError={() => setBroken(src)}
       className={className}
     />
   );

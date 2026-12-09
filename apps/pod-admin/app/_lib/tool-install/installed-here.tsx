@@ -538,7 +538,7 @@ export function EditSettings({
           problems={problems}
           firstInstall={false}
           consent={placement.data?.consent ?? null}
-          targets={placement.data?.locationTargets ?? null}
+          targets={placement.data?.locationTargets ?? []}
           computerId={computer.id}
           isDisabled={request.isPending}
         />
