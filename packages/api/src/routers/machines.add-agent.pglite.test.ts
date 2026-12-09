@@ -62,7 +62,6 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   isPodAdmin: async (userId: string) => h.admins.has(userId),
 }));
 
-
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -298,7 +297,12 @@ describe("machines.addAgent — the click, the lease, the collect", () => {
     await expect(
       collectAgentAddKey({ jobId, leaseId, runner: runner() })
     ).resolves.toEqual({ ok: false, code: "NOT_STARTED" });
-    await heartbeatHostJob({ jobId, leaseId, phase: "running", runner: runner() });
+    await heartbeatHostJob({
+      jobId,
+      leaseId,
+      phase: "running",
+      runner: runner(),
+    });
     const got = await collectAgentAddKey({ jobId, leaseId, runner: runner() });
     if (!got.ok) throw new Error(`collect refused: ${got.code}`);
     expect(got.body).toMatchObject({

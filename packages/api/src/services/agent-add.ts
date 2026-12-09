@@ -210,7 +210,11 @@ export async function addAgentToComputer(args: {
 
   // Posture FIRST, before any key exists (the device door's rule): the mode
   // the person chose, else ask-first for an agent nobody configured yet.
-  await agentPostureAtConnect(agentUserId, args.personId, args.writeMode ?? null);
+  await agentPostureAtConnect(
+    agentUserId,
+    args.personId,
+    args.writeMode ?? null
+  );
   if (duty) await syncAgentDutyPractices(db, agentUserId, duty);
   // The click is the approval: the template applies now (never a second step).
   await linkAgentToTemplate(agentUserId, template.slug);
@@ -266,13 +270,18 @@ export async function addAgentToComputer(args: {
       seat,
     },
   });
-  return { status: "queued", jobId, agentUserId, agentType, alreadyQueued: false };
+  return {
+    status: "queued",
+    jobId,
+    agentUserId,
+    agentType,
+    alreadyQueued: false,
+  };
 }
 
 /** Why a collect was refused, as the Hub route answers it. */
 export type AgentKeyCollectRefusal =
-  | AgentKeyClaimRefusal
-  | { ok: false; code: "AGENT_CHANGED" };
+  AgentKeyClaimRefusal | { ok: false; code: "AGENT_CHANGED" };
 
 /**
  * The collect: the computer holding the running `agent_add` job takes the
