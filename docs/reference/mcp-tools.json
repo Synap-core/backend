@@ -5135,7 +5135,7 @@
           "name": "urgency",
           "type": "enum",
           "required": false,
-          "description": "A hint: now (it blocks your work) | today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
+          "description": "A hint: now | today (default) | whenever. None RAISES the pod's priority: now ranks as today, whenever lower.",
           "enum": ["now", "today", "whenever"]
         },
         {
@@ -5299,7 +5299,7 @@
             ]
           },
           "urgency": {
-            "description": "A hint: now (it blocks your work) | today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
+            "description": "A hint: now | today (default) | whenever. None RAISES the pod's priority: now ranks as today, whenever lower.",
             "type": "string",
             "enum": ["now", "today", "whenever"]
           },

@@ -603,6 +603,31 @@ export interface SecretDetailBundle {
 	grants: SecretGrantView[];
 	recentActivity: SecretActivityEvent[];
 }
+/**
+ * The event that answers a question without the person: EXACTLY a hold's
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
+ * form a hold spells as `until.date`: `date:<ISO>`.
+ */
+export interface AskResolvesWhen {
+	moves: string;
+	to?: string;
+}
+declare const ASK_ON_LAPSE: readonly [
+	"recommended",
+	"drop"
+];
+export type AskOnLapse = (typeof ASK_ON_LAPSE)[number];
+declare const AskResolvedBySchema: z.ZodObject<{
+	at: z.ZodString;
+	eventId: z.ZodString;
+	ref: z.ZodString;
+}, z.core.$strict>;
+export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;
+declare const AskMergedIntoSchema: z.ZodObject<{
+	key: z.ZodString;
+	sessionId: z.ZodString;
+}, z.core.$strict>;
+export type AskMergedInto = z.infer<typeof AskMergedIntoSchema>;
 /** One option as a decision page draws it, both marks resolved. */
 export interface DecisionRecordOption {
 	key: string;
@@ -661,6 +686,303 @@ declare const AskCauseSchema: z.ZodObject<{
 	}, z.core.$strip>>;
 }, z.core.$strip>;
 export type AskCause = z.infer<typeof AskCauseSchema>;
+declare const AskSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"confirm">;
+		no: z.ZodOptional<z.ZodObject<{
+			description: z.ZodOptional<z.ZodString>;
+			label: z.ZodOptional<z.ZodString>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+		}, z.core.$strip>>;
+		prompt: z.ZodOptional<z.ZodString>;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+		yes: z.ZodOptional<z.ZodObject<{
+			description: z.ZodOptional<z.ZodString>;
+			label: z.ZodOptional<z.ZodString>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+		}, z.core.$strip>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		allowOther: z.ZodOptional<z.ZodBoolean>;
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"choose">;
+		options: z.ZodArray<z.ZodObject<{
+			caution: z.ZodOptional<z.ZodString>;
+			description: z.ZodOptional<z.ZodString>;
+			followUp: z.ZodOptional<z.ZodObject<{
+				options: z.ZodArray<z.ZodObject<{
+					caution: z.ZodOptional<z.ZodString>;
+					description: z.ZodOptional<z.ZodString>;
+					icon: z.ZodOptional<z.ZodString>;
+					label: z.ZodString;
+					media: z.ZodOptional<z.ZodObject<{
+						alt: z.ZodOptional<z.ZodString>;
+						kind: z.ZodEnum<{
+							audio: "audio";
+							image: "image";
+							video: "video";
+						}>;
+						ref: z.ZodUnion<readonly [
+							z.ZodObject<{
+								url: z.ZodString;
+							}, z.core.$strict>,
+							z.ZodObject<{
+								assetId: z.ZodString;
+							}, z.core.$strict>,
+							z.ZodObject<{
+								entityId: z.ZodString;
+							}, z.core.$strict>
+						]>;
+					}, z.core.$strip>>;
+					recommended: z.ZodOptional<z.ZodBoolean>;
+					value: z.ZodOptional<z.ZodString>;
+				}, z.core.$strict>>;
+				prompt: z.ZodString;
+			}, z.core.$strip>>;
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodString;
+			media: z.ZodOptional<z.ZodObject<{
+				alt: z.ZodOptional<z.ZodString>;
+				kind: z.ZodEnum<{
+					audio: "audio";
+					image: "image";
+					video: "video";
+				}>;
+				ref: z.ZodUnion<readonly [
+					z.ZodObject<{
+						url: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						assetId: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						entityId: z.ZodString;
+					}, z.core.$strict>
+				]>;
+			}, z.core.$strip>>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+			value: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>>;
+		presentation: z.ZodOptional<z.ZodEnum<{
+			recommendation: "recommendation";
+		}>>;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		form: z.ZodObject<{
+			fields: z.ZodPipe<z.ZodArray<z.ZodObject<{
+				constraints: z.ZodOptional<z.ZodObject<{
+					enum: z.ZodOptional<z.ZodArray<z.ZodString>>;
+					max: z.ZodOptional<z.ZodNumber>;
+					min: z.ZodOptional<z.ZodNumber>;
+					pattern: z.ZodOptional<z.ZodString>;
+				}, z.core.$strip>>;
+				help: z.ZodOptional<z.ZodString>;
+				key: z.ZodString;
+				label: z.ZodString;
+				required: z.ZodOptional<z.ZodBoolean>;
+				type: z.ZodString;
+			}, z.core.$strip>>, z.ZodTransform<{
+				constraints?: {
+					enum?: string[] | undefined;
+					max?: number | undefined;
+					min?: number | undefined;
+					pattern?: string | undefined;
+				} | undefined;
+				help?: string | undefined;
+				key: string;
+				label: string;
+				required?: boolean | undefined;
+				type: string;
+			}[], {
+				constraints?: {
+					enum?: string[] | undefined;
+					max?: number | undefined;
+					min?: number | undefined;
+					pattern?: string | undefined;
+				} | undefined;
+				help?: string | undefined;
+				key: string;
+				label: string;
+				required?: boolean | undefined;
+				type: string;
+			}[]>>;
+			note: z.ZodOptional<z.ZodString>;
+			title: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"form">;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"act">;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		steps: z.ZodOptional<z.ZodArray<z.ZodString>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+		url: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"provide">;
+		provide: z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				kind: z.ZodLiteral<"connection">;
+				service: z.ZodString;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				accept: z.ZodOptional<z.ZodArray<z.ZodString>>;
+				kind: z.ZodLiteral<"file">;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				kind: z.ZodLiteral<"secret">;
+				name: z.ZodString;
+				purpose: z.ZodOptional<z.ZodObject<{
+					action: z.ZodOptional<z.ZodString>;
+					for: z.ZodString;
+					on: z.ZodOptional<z.ZodString>;
+					tool: z.ZodString;
+				}, z.core.$strip>>;
+				uses: z.ZodOptional<z.ZodEnum<{
+					once: "once";
+					session: "session";
+				}>>;
+			}, z.core.$strip>
+		], "kind">;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+	}, z.core.$strip>
+], "mode">;
+export type Ask = z.infer<typeof AskSchema>;
 /**
  *   `expires`          — an ephemeral ask with a lifetime: lapses at
  *                        `expiresAt`. `orSessionEnd` when it is bound to a
@@ -18552,22 +18874,6 @@ export interface TimeWindowResult {
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
 }
-/**
- * @synap/playbooks — Playbooks & Capability Substrate contracts
- *
- * The pure, I/O-free DOMAIN contracts for the autonomous-capability spine:
- * Tool · Skill(ref) · Playbook · Link · Executor · PlaybookRun.
- *
- * Contains NO database / event / proposal side effects — ONLY types + the
- * Executor interface. Persistence ROW types live in @synap/database/schema
- * (tools / playbooks / links); the interfaces here describe the behavioral
- * shapes the loosely-typed JSONB columns conform to, applied at the domain/API
- * boundary. Small string-unions are intentionally re-declared here (rather than
- * imported from @synap/database) so this package stays dependency-free — they
- * must stay in lock-step with the `.$type<>()` unions in the schema files.
- *
- * Design doc: team/platform/playbooks-capability-substrate.mdx
- */
 /** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
 export type ExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
 /**
@@ -18655,7 +18961,12 @@ declare const OUTPUT_RETIRED_REASONS: readonly [
 	"withdrawn",
 	"session_ended",
 	"not_asked",
-	"param_supplied"
+	"param_supplied",
+	"lapsed",
+	"resolved",
+	"merged",
+	"answered_elsewhere",
+	"dropped"
 ];
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
 /**
@@ -19130,6 +19441,25 @@ export interface ExpectedOutput {
 	blockerKey?: string;
 	/** What clears it — see {@link SlotClearedBy}. DECLARED, like `blocks`. */
 	clearedBy?: SlotClearedBy;
+	/**
+	 * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
+	 * the same question in another session is found. Optional for an agent,
+	 * derived when missing, required for a system producer (O6).
+	 */
+	subjectKey?: string;
+	/**
+	 * The event that answers the question without the person: the hold
+	 * `until` grammar (`{moves, to?}`) plus `date:<ISO>`.
+	 */
+	resolvesWhen?: AskResolvesWhen;
+	/** ISO — when the question stops being owed (14 days after filing by default). */
+	lapsesAt?: string;
+	/** What happens when it lapses: take the recommended answer, or drop it (P12). */
+	onLapse?: AskOnLapse;
+	/** RECEIPT of the event that closed it (`retiredReason: 'resolved'`). */
+	resolvedBy?: AskResolvedBy;
+	/** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
+	mergedInto?: AskMergedInto;
 }
 /** See {@link ExpectedOutput.lands}. */
 export interface OutputLanding {
@@ -19252,78 +19582,10 @@ export interface PlaybookActivator {
 	};
 }
 /**
- * The ASK on a human-owned slot — HOW to answer it.
- *
- * STRUCTURAL MIRROR of `Ask` in `@synap-core/types/ask` (the zod schema, its
- * limits, and the validation rule live there). Duplicated as a TYPE because
- * this package is dependency-free by design — the `OUTPUT_REF_KINDS`
- * precedent. The duplication is not left to trust: api's
- * `expectedOutputWireSchema` parses `ask` with the types-leaf schema and is
- * `satisfies z.ZodType<ExpectedOutput, ExpectedOutput>`, and
- * `services/focus-sessions/update-session.ts` asserts the two types are
- * MUTUALLY assignable at compile time — a drift on either side stops the build.
+ * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
+ * `@synap-core/types/ask`, where the schema, its limits and its rules live.
  */
-export type SlotAsk = ({
-	mode: "confirm";
-	no?: SlotAskConfirmAnswer;
-	prompt?: string;
-	yes?: SlotAskConfirmAnswer;
-} | {
-	allowOther?: boolean;
-	mode: "choose";
-	options: SlotAskChooseOption[];
-} | {
-	form: SlotAskFormSpec;
-	mode: "form";
-} | {
-	mode: "act";
-	steps?: string[];
-	url?: string;
-} | {
-	mode: "provide";
-	provide: SlotAskProvide;
-}) & {
-	answerBy?: string;
-	consequence?: string;
-	dedupeKey?: string;
-	/**
-	 * "What I looked at" (trust ladder rung 1, a PREPARED question): at most 8
-	 * objects the agent read before asking. Stored as `{kind, id}` — the agent's
-	 * own `title` is stripped at the parse — and floored at the declaring door
-	 * like `ref`. `title` is filled ONLY by the owed-slot read, resolved through
-	 * the viewer's access floor; a ref the viewer cannot see is dropped there.
-	 */
-	lookedAt?: SlotAskLookedAt[];
-	reversible?: boolean;
-	/** How much is at stake: high and medium draw a mark, low draws nothing. */
-	risk?: "high" | "low" | "medium";
-	/**
-	 * What answering COMMITS the person to — mirrors `AskStakes`
-	 * (`@synap-core/types/ask`). Absent reads `routine`. The pod only ever
-	 * RAISES it (`effectiveAskStakes`): a relayed answer to a `commitment`
-	 * waits for the person's tap.
-	 */
-	stakes?: SlotAskStakes;
-	/**
-	 * The TICKET fields (mirror of `ticketFields`, `@synap-core/types/ask`):
-	 * the asker's urgency HINT (it only lowers the pod-derived priority), the
-	 * instant the answer is needed by (ISO-8601 with offset), what the answer
-	 * does and whether that can be undone, and the asker's own dedupe handle
-	 * (same asker + same key = the same open ask, updated).
-	 */
-	urgency?: SlotAskUrgency;
-};
-/** Mirrors `ASK_URGENCIES` (@synap-core/types/ask). */
-export type SlotAskUrgency = "today" | "whenever";
-/** Mirrors `ASK_STAKES` (@synap-core/types/ask). */
-export type SlotAskStakes = "commitment" | "routine";
-/** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
-export interface SlotAskLookedAt {
-	kind: SlotAskLookedAtKind;
-	id: string;
-	/** Server-resolved on the owed read; never stored, never trusted. */
-	title?: string;
-}
+export type SlotAsk = Ask;
 /** Mirrors `ASK_LOOKED_AT_KINDS` — a subset of {@link OUTPUT_REF_KINDS}. */
 export type SlotAskLookedAtKind = Extract<OutputRefKind, "automation" | "document" | "entity" | "playbook" | "view">;
 /** One offered answer (capture's chip minus its apply fields). */
@@ -19342,12 +19604,6 @@ export interface SlotAskCause {
 	at?: string;
 }
 export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
-/** One side of a confirm — mirror of `AskConfirmAnswer`. At most ONE recommended. */
-export interface SlotAskConfirmAnswer {
-	label?: string;
-	description?: string;
-	recommended?: boolean;
-}
 export interface SlotAskOption {
 	label: string;
 	/** Absent ⇒ the label IS the value. */
@@ -19372,55 +19628,10 @@ export interface SlotAskOption {
 		};
 	};
 }
-/** The question a choose option opens once picked: ONE level, 2–4 options. */
-export interface SlotAskFollowUp {
-	prompt: string;
-	options: SlotAskOption[];
-}
-/** A choose ask's option: may open ONE follow-up. Mirrors `AskChooseOption`. */
-export type SlotAskChooseOption = SlotAskOption & {
-	followUp?: SlotAskFollowUp;
-};
-/** A FLAT form (no nested fields). */
-export interface SlotAskFormSpec {
-	title?: string;
-	note?: string;
-	fields: Array<{
-		constraints?: {
-			enum?: string[];
-			max?: number;
-			min?: number;
-			pattern?: string;
-		};
-		help?: string;
-		key: string;
-		label: string;
-		required?: boolean;
-		type: string;
-	}>;
-}
-/** What a `provide` ask hands over — vault-first, through its own door. */
-export type SlotAskProvide = {
-	kind: "connection";
-	service: string;
-} | {
-	accept?: string[];
-	kind: "file";
-} | {
-	kind: "secret";
-	name: string;
-	/** What it is for, declared. Mirrors `AskSecretPurpose` (@synap-core/types/ask). */
-	purpose?: SlotAskSecretPurpose;
-	/** One read, or until the job closes (the default). Mirrors `PROVIDE_SECRET_USES`. */
-	uses?: "once" | "session";
-};
-/** Mirrors `AskSecretPurpose` (@synap-core/types/ask): short words, never the secret. */
-export interface SlotAskSecretPurpose {
-	for: string;
-	tool: string;
-	action?: string;
-	on?: string;
-}
+/** A choose ask's option: may open ONE follow-up. Derived from {@link SlotAsk}. */
+export type SlotAskChooseOption = Extract<SlotAsk, {
+	mode: "choose";
+}>["options"][number];
 /** A `provide` answer stores a REFERENCE, never the value. */
 export type SlotProvideRef = {
 	kind: "secret";
@@ -47211,7 +47422,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 					yes?: {
 						description?: string | undefined;
 						label?: string | undefined;
@@ -47272,7 +47483,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 				} | {
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
@@ -47302,7 +47513,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 				} | {
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
@@ -47316,7 +47527,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
 					steps?: string[] | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 					url?: string | undefined;
 				} | {
 					answerBy?: string | undefined;
@@ -47347,7 +47558,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 				} | null | undefined;
 				blockedReason: "capability" | "credential" | "decision" | "permission" | "physical" | "policy";
 				expectedLabel: string;
@@ -47849,7 +48060,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -47910,7 +48121,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -47940,7 +48151,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -47954,7 +48165,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -47985,7 +48196,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
@@ -48032,7 +48243,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						section: string;
 						target: "subject_document_section";
 					} | undefined;
+					lapsesAt?: string | undefined;
 					laterUntil?: string | undefined;
+					mergedInto?: {
+						key: string;
+						sessionId: string;
+					} | undefined;
+					onLapse?: "drop" | "recommended" | undefined;
 					optional?: boolean | undefined;
 					outputKey?: string | undefined;
 					owedSince?: string | undefined;
@@ -48117,8 +48334,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						url: string;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
+					resolvedBy?: {
+						at: string;
+						eventId: string;
+						ref: string;
+					} | undefined;
+					resolvesWhen?: {
+						moves: string;
+						to?: string | undefined;
+					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -48137,6 +48363,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						relationType: string;
 						status: "linked" | "proposed" | "skipped";
 					} | undefined;
+					subjectKey?: string | undefined;
 					unblocks?: string | undefined;
 					unblocksTarget?: {
 						output: string;
@@ -49274,7 +49501,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -49335,7 +49562,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -49365,7 +49592,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -49379,7 +49606,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -49410,7 +49637,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
@@ -49457,7 +49684,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						section: string;
 						target: "subject_document_section";
 					} | undefined;
+					lapsesAt?: string | undefined;
 					laterUntil?: string | undefined;
+					mergedInto?: {
+						key: string;
+						sessionId: string;
+					} | undefined;
+					onLapse?: "drop" | "recommended" | undefined;
 					optional?: boolean | undefined;
 					outputKey?: string | undefined;
 					owedSince?: string | undefined;
@@ -49542,8 +49775,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						url: string;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
+					resolvedBy?: {
+						at: string;
+						eventId: string;
+						ref: string;
+					} | undefined;
+					resolvesWhen?: {
+						moves: string;
+						to?: string | undefined;
+					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -49562,6 +49804,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						relationType: string;
 						status: "linked" | "proposed" | "skipped";
 					} | undefined;
+					subjectKey?: string | undefined;
 					unblocks?: string | undefined;
 					unblocksTarget?: {
 						output: string;
@@ -49628,7 +49871,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -49689,7 +49932,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49719,7 +49962,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49733,7 +49976,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -49764,7 +50007,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
 						relationToSubject?: string | undefined;
 						optional?: boolean | undefined;
@@ -49836,7 +50079,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -49897,7 +50140,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49927,7 +50170,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49941,7 +50184,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -49972,7 +50215,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						};
 						label: string;
 						optionsFrom?: {
@@ -57320,7 +57563,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -57381,7 +57624,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -57411,7 +57654,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -57425,7 +57668,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -57456,7 +57699,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					optional?: boolean | undefined;
@@ -57536,7 +57779,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -57597,7 +57840,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57627,7 +57870,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57641,7 +57884,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -57672,7 +57915,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
 						relationToSubject?: string | undefined;
 						optional?: boolean | undefined;
@@ -57744,7 +57987,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -57805,7 +58048,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57835,7 +58078,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57849,7 +58092,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -57880,7 +58123,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						};
 						label: string;
 						optionsFrom?: {
@@ -58759,7 +59002,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -58820,7 +59063,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -58850,7 +59093,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -58864,7 +59107,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -58895,7 +59138,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					optional?: boolean | undefined;
@@ -58975,7 +59218,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -59036,7 +59279,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -59066,7 +59309,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -59080,7 +59323,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -59111,7 +59354,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
 						relationToSubject?: string | undefined;
 						optional?: boolean | undefined;
@@ -59183,7 +59426,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -59244,7 +59487,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -59274,7 +59517,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -59288,7 +59531,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -59319,7 +59562,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						};
 						label: string;
 						optionsFrom?: {
@@ -70883,7 +71126,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 								yes?: {
 									description?: string | undefined;
 									label?: string | undefined;
@@ -70944,7 +71187,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 							} | {
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
@@ -70974,7 +71217,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 							} | {
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
@@ -70988,7 +71231,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
 								steps?: string[] | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 								url?: string | undefined;
 							} | {
 								answerBy?: string | undefined;
@@ -71019,7 +71262,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 							} | null | undefined;
 							relationToSubject?: string | undefined;
 							optional?: boolean | undefined;
@@ -71100,7 +71343,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									yes?: {
 										description?: string | undefined;
 										label?: string | undefined;
@@ -71161,7 +71404,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71191,7 +71434,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71205,7 +71448,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									steps?: string[] | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									url?: string | undefined;
 								} | {
 									answerBy?: string | undefined;
@@ -71236,7 +71479,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | null | undefined;
 								relationToSubject?: string | undefined;
 								optional?: boolean | undefined;
@@ -71308,7 +71551,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									yes?: {
 										description?: string | undefined;
 										label?: string | undefined;
@@ -71369,7 +71612,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71399,7 +71642,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71413,7 +71656,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									steps?: string[] | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									url?: string | undefined;
 								} | {
 									answerBy?: string | undefined;
@@ -71444,7 +71687,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								};
 								label: string;
 								optionsFrom?: {
