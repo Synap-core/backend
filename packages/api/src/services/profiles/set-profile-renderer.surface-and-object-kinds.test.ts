@@ -155,7 +155,7 @@ describe("control — an in-app PROFILE binding still mirrors as before", () => 
   });
 });
 
-describe("setProfileRenderer — the command bar, a host slot (frame contract 21)", () => {
+describe("setProfileRenderer — the command bar, a host slot (frame contract 22)", () => {
   const bar = { kind: "cell" as const, cellKey: "cell:acme:bar", props: {} };
 
   it("binds `command-bar` at the pod without a profile row, and never mirrors", async () => {

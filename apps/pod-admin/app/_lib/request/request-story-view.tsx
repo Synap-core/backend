@@ -38,7 +38,7 @@
  * (ui-composition §2). The marks are `globals.css` `.rq-mark-*`.
  */
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import {
   AppWindow,
@@ -594,6 +594,7 @@ function Step({ step }: { step: RequestStoryStep }) {
 export function StoryDepth({ children }: { children: ReactNode }) {
   const t = useT(REQUEST_CATALOGS);
   const [open, setOpen] = useState(false);
+  const id = useId();
   return (
     <div data-story-depth="" className="flex flex-col gap-2">
       <Button
@@ -602,6 +603,7 @@ export function StoryDepth({ children }: { children: ReactNode }) {
         radius="md"
         className="-ml-2 min-h-11 self-start text-foreground/80"
         aria-expanded={open}
+        aria-controls={id}
         startContent={
           <ChevronRight
             aria-hidden
@@ -614,7 +616,7 @@ export function StoryDepth({ children }: { children: ReactNode }) {
       </Button>
       {/* Kept in the page while closed (hidden), so what it holds stays one
           read away and is never fetched twice. */}
-      <div hidden={!open} className="flex flex-col gap-3">
+      <div id={id} hidden={!open} className="flex flex-col gap-3">
         {children}
       </div>
     </div>

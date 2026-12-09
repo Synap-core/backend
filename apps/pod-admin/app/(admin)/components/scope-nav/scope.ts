@@ -23,7 +23,17 @@ import {
   type SpaceNavSection,
   type SpaceNavTarget,
 } from "@synap-core/types/space-nav";
-import { defaultDisplayTabHref } from "../../display/_lib/display-tabs";
+import {
+  activeSectionId,
+  type NavItem,
+  type NavSectionView,
+} from "../../../../lib/console-nav";
+import {
+  activeDisplayTab,
+  defaultDisplayTabHref,
+  displayTabLanding,
+} from "../../display/_lib/display-tabs";
+import { spaceTabShown } from "../../workspaces/[id]/_lib/space-tabs";
 
 export const SCOPE_PARAM = "scope";
 
@@ -73,24 +83,17 @@ function withScope(
 
 const enc = encodeURIComponent;
 
-/** The pod section each console page belongs to, for the scope's sidebar. */
-const SECTION_PATHS: Readonly<Record<SpaceNavSection, readonly string[]>> = {
-  display: ["/display"],
-  data: ["/data", "/entities", "/kinds"],
-  engine: ["/engine", "/processes", "/automations", "/tools"],
-};
-
-/** The section a console path belongs to, or null. */
+/**
+ * The section a console path belongs to, or null: the pod sidebar's own
+ * answer (`activeSectionId`, console-nav), kept to the sections a scope
+ * opens. Never a second list of paths: a page moved in the console's table
+ * lights the same section here.
+ */
 export function sectionOfPath(pathname: string): SpaceNavSection | null {
-  for (const section of SPACE_NAV_SECTIONS) {
-    if (
-      SECTION_PATHS[section].some(
-        (p) => pathname === p || pathname.startsWith(`${p}/`)
-      )
-    )
-      return section;
-  }
-  return null;
+  const id = activeSectionId(pathname);
+  return (SPACE_NAV_SECTIONS as readonly string[]).includes(id ?? "")
+    ? (id as SpaceNavSection)
+    : null;
 }
 
 /**
@@ -113,6 +116,53 @@ export function sectionHref(
     );
   }
   return withScope(`/${section}`, scope);
+}
+
+/**
+ * One page of the pod sidebar's list (console-nav `NavItem`), opened inside
+ * the scope: the scope rides along (`?scope=`, so the scope's sidebar
+ * stays), and a page whose list filters by space (`spaceFilter`) opens
+ * filtered to a space. A project, which no list filters by yet, opens it
+ * whole with the project's sidebar kept; so does a page with no space
+ * filter (Kinds, Automations, Tools, Views and boards). A Display tab with
+ * parts is linked to its first part: its bare address redirects and would
+ * drop the query.
+ */
+export function scopedPageHref(scope: SpaceNavScope, page: NavItem): string {
+  const tab = activeDisplayTab(page.href);
+  const path =
+    tab && page.href === `/display/${tab}` ? displayTabLanding(tab) : page.href;
+  return withScope(
+    path,
+    scope,
+    page.spaceFilter && scope.kind === "workspace" ? { space: scope.id } : {}
+  );
+}
+
+/**
+ * The pod sidebar's section (`sectionFor` in console-nav: its row, the
+ * pages its arrow lists, who sees them) with every door opened inside the
+ * scope. The SAME view the pod's sidebar draws, so both list the same
+ * pages in the same order; only where they lead changes.
+ */
+export function scopedSectionView(
+  scope: SpaceNavScope,
+  view: NavSectionView
+): NavSectionView {
+  const section = view.section.id as SpaceNavSection;
+  // The section's own page (Data, Engine) or landing (Display) reads the
+  // scope itself; a viewer sent to a page of the list instead goes there.
+  const ownPage = view.href === view.section.href;
+  const landing = view.pages.find((p) => p.href === view.href);
+  return {
+    section: view.section,
+    href: ownPage
+      ? sectionHref(scope, section)
+      : landing
+        ? scopedPageHref(scope, landing)
+        : withScope(view.href, scope),
+    pages: view.pages.map((p) => ({ ...p, href: scopedPageHref(scope, p) })),
+  };
 }
 
 /** Where a row of the scope's nav leads, in pod admin. */
@@ -163,8 +213,9 @@ export function activeRowKey(
 ): string | null {
   const home = scopeHref(nav.scope, { kind: "home" });
   if (pathname === home) {
-    const tab = search?.get("tab");
-    const onSettingsTab = Boolean(tab && tab !== "home");
+    // A settings tab the page has: an old `?tab=map` (or any tab no one
+    // has) shows the Home, so Home is the row lit.
+    const onSettingsTab = spaceTabShown(search?.get("tab")) !== "home";
     return onSettingsTab && nav.settings ? nav.settings.key : nav.home.key;
   }
   const section = sectionOfPath(pathname);
@@ -180,27 +231,4 @@ export function activeRowKey(
       return row.key;
   }
   return null;
-}
-
-/**
- * Where an old map link lands now that a space's and a project's pages have
- * no Map tab (decision 573c6a88: its job is Data and Engine, filtered to the
- * scope): `?layer=` names the part of the map it focused (the space map's
- * layers, decision 90f67404), `?tab=map` the tab. Its data → Data, its
- * machinery → Engine, its surfaces → Display, the rest (every layer, the
- * outside) → Data. Null when the link is not a map link: the page stays.
- */
-export function mapLinkDestination(
-  scope: SpaceNavScope,
-  layer: string | null,
-  tab: string | null
-): string | null {
-  if (!layer && tab !== "map") return null;
-  const section: SpaceNavSection =
-    layer === "machinery"
-      ? "engine"
-      : layer === "surfaces"
-        ? "display"
-        : "data";
-  return sectionHref(scope, section);
 }

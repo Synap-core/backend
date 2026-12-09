@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The command bar drawn by a renderer cell (frame contract 21), in a real
+ * The command bar drawn by a renderer cell (frame contract 22), in a real
  * DOM: the warm overlay frame and its fallback.
  *
  * Rows, each ruling out a wrong outcome:

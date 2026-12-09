@@ -16,7 +16,8 @@
  *    provider: 400, nothing written;
  *  - a replace that keeps stale fields (a PUT is the whole preset);
  *  - the open command: rendered from the harness template with the preset's
- *    model, never stored;
+ *    model, never stored; the INSTALLED template's launch over the floor's
+ *    (a reader of the floor alone keeps `claude`);
  *  - the IS's config read (`GET /agent-configs`) returning a preset as an
  *    override.
  */
@@ -244,6 +245,29 @@ describe("a person sets their agent's presets", () => {
       skills: [],
       open: { harness: "claude-code", command: "claude" },
     });
+  });
+
+  it("the open command follows the installed template's launch, not the floor's", async () => {
+    await q(
+      `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, practices, tool_groups, launch)
+       values ($1, 'claude-code', 'Claude Code', 'claude-code', '[]', true, true, '{"skills":[]}', '[]', $2::jsonb)`,
+      [
+        randomUUID(),
+        JSON.stringify({ program: "claude-next", modelFlag: "-m" }),
+      ]
+    );
+    try {
+      await put(CLAUDE, "reviewer", REVIEWER);
+      const body = (await (await list(CLAUDE)).json()) as {
+        presets: Array<Record<string, unknown>>;
+      };
+      expect(body.presets[0]?.open).toEqual({
+        harness: "claude-code",
+        command: "claude-next -m 'claude-opus-4-6[1m]'",
+      });
+    } finally {
+      await q(`delete from agent_templates`);
+    }
   });
 
   it("DELETE removes it; a second DELETE finds none", async () => {

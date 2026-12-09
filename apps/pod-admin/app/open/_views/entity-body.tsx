@@ -82,6 +82,7 @@ import {
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { SurfacesSection } from "../../_lib/object/surfaces-section";
+import { FIT_PAGE } from "../../_lib/object/content/fit-height";
 import type { StatusKind } from "../../(admin)/components/status-pill";
 
 /** The slice of `entities.get({ includeProfile: true })` the page reads. */
@@ -91,6 +92,8 @@ export type EntityPayload = {
     title?: string | null;
     type?: string | null;
     profileSlug?: string | null;
+    /** Its lifecycle status (the projected status column). */
+    status?: string | null;
     preview?: string | null;
     description?: string | null;
     workspaceId?: string | null;
@@ -257,6 +260,9 @@ function AttachedPageLook({
       content={page.content}
       openInApp={openInApp}
       onRetry={page.retry}
+      // The whole design, never cut under a scroll of its own: the frame
+      // takes the page's height (founder review e870b7f6).
+      fit={FIT_PAGE}
     />
   );
 }
@@ -312,7 +318,11 @@ export function EntityBody({
   return (
     <>
       <NextStepBlock
-        step={nextStepOf({ kind: "entity", id }, next, "itsPage")}
+        step={nextStepOf(
+          { kind: "entity", id, profileSlug, status: entity.status ?? null },
+          next,
+          "itsPage"
+        )}
         mark={!statusInHeader}
       />
       {media && (

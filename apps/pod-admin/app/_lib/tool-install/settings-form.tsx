@@ -61,6 +61,7 @@ import { InlinePicture } from "../media/media-view";
 import { en, fr } from "./copy";
 import {
   blankRow,
+  subFieldShown,
   choicesNote,
   folderAccessOf,
   folderHolding,
@@ -960,57 +961,60 @@ function ObjectList({
       )}
       {rows.map((row, i) => (
         <div key={i} className="flex flex-wrap items-end gap-2">
-          {subs.map((sub) =>
-            sub.type === "boolean" ? (
-              <Switch
-                key={sub.key}
-                size="sm"
-                isSelected={row[sub.key] === true}
-                isDisabled={isDisabled}
-                onValueChange={(v) => set(i, sub.key, v)}
-              >
-                <span className="text-[12px]">{sub.label}</span>
-              </Switch>
-            ) : sub.type === "choice" ? (
-              <Select
-                key={sub.key}
-                size="sm"
-                radius="md"
-                variant="bordered"
-                label={sub.label}
-                className="w-44"
-                validationBehavior="aria"
-                isDisabled={isDisabled}
-                selectedKeys={row[sub.key] ? [String(row[sub.key])] : []}
-                onSelectionChange={(keys) =>
-                  set(i, sub.key, Array.from(keys as Set<string>)[0] ?? "")
-                }
-              >
-                {(sub.options ?? []).map((o) => (
-                  <SelectItem key={o.value}>{o.label ?? o.value}</SelectItem>
-                ))}
-              </Select>
-            ) : (
-              <Input
-                key={sub.key}
-                size="sm"
-                radius="md"
-                variant="bordered"
-                label={sub.label}
-                type={sub.type === "number" ? "number" : "text"}
-                step={sub.type === "number" ? "any" : undefined}
-                validationBehavior="aria"
-                className="w-44"
-                isDisabled={isDisabled}
-                value={
-                  typeof row[sub.key] === "string"
-                    ? (row[sub.key] as string)
-                    : ""
-                }
-                onValueChange={(v) => set(i, sub.key, v)}
-              />
-            )
-          )}
+          {subs
+            .filter((sub) => subFieldShown(sub, row, subs))
+            .map((sub) =>
+              sub.type === "boolean" ? (
+                <Switch
+                  key={sub.key}
+                  size="sm"
+                  isSelected={row[sub.key] === true}
+                  isDisabled={isDisabled}
+                  onValueChange={(v) => set(i, sub.key, v)}
+                >
+                  <span className="text-[12px]">{sub.label}</span>
+                </Switch>
+              ) : (sub.type === "choice" || sub.type === "app") &&
+                sub.options ? (
+                <Select
+                  key={sub.key}
+                  size="sm"
+                  radius="md"
+                  variant="bordered"
+                  label={sub.label}
+                  className="w-44"
+                  validationBehavior="aria"
+                  isDisabled={isDisabled}
+                  selectedKeys={row[sub.key] ? [String(row[sub.key])] : []}
+                  onSelectionChange={(keys) =>
+                    set(i, sub.key, Array.from(keys as Set<string>)[0] ?? "")
+                  }
+                >
+                  {(sub.options ?? []).map((o) => (
+                    <SelectItem key={o.value}>{o.label ?? o.value}</SelectItem>
+                  ))}
+                </Select>
+              ) : (
+                <Input
+                  key={sub.key}
+                  size="sm"
+                  radius="md"
+                  variant="bordered"
+                  label={sub.label}
+                  type={sub.type === "number" ? "number" : "text"}
+                  step={sub.type === "number" ? "any" : undefined}
+                  validationBehavior="aria"
+                  className="w-44"
+                  isDisabled={isDisabled}
+                  value={
+                    typeof row[sub.key] === "string"
+                      ? (row[sub.key] as string)
+                      : ""
+                  }
+                  onValueChange={(v) => set(i, sub.key, v)}
+                />
+              )
+            )}
           <Button
             size="sm"
             radius="md"

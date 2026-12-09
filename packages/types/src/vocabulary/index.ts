@@ -3129,6 +3129,24 @@ export function resolveTrackMoveLabel(
     : "";
 }
 
+/**
+ * A thing's move to its next status, named by where it goes ("Move to
+ * approved"): the button of a step only a person takes (a design's
+ * approval). `statusLabel` is the option's own label, read off its lifecycle;
+ * the same sentence as a goal's move (`resolveTrackMoveLabel`).
+ */
+export function resolveStatusMoveLabel(
+  statusLabel: string | null | undefined,
+  locale?: Locale
+): string {
+  const word = statusLabel?.trim();
+  return word
+    ? sentences(catalogLocaleOf(locale))("vocabulary.track.moveTo", {
+        status: word.toLowerCase(),
+      })
+    : "";
+}
+
 /** The label for a goal field; an unknown key humanizes rather than leaks. */
 export function resolveGoalFieldLabel(field: string | null | undefined) {
   if (!field) return "";
@@ -4512,14 +4530,23 @@ export const AGENT_WAKE_REFUSAL_LABELS = {
   wakes_off: "Waking is off",
 } as const;
 
-/** A wake refusal's words; an unknown one humanizes rather than leaks. */
+/** The wake refusal rows, exactly typed: the keys of `agentWake.refusal.*`. */
+export type AgentWakeRefusalLabelRows = typeof AGENT_WAKE_REFUSAL_LABELS;
+
+/**
+ * A wake refusal's words, in `locale` (else the ambient catalog locale),
+ * through `agentWake.refusal.<why>`; an unknown one humanizes rather than
+ * leaks.
+ */
 export function resolveAgentWakeRefusalLabel(
-  why: string | null | undefined
+  why: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!why) return "";
+  if (!Object.hasOwn(AGENT_WAKE_REFUSAL_LABELS, why)) return humanizeToken(why);
   return (
-    (AGENT_WAKE_REFUSAL_LABELS as Readonly<Record<string, string>>)[why] ??
-    humanizeToken(why)
+    translatedWord(`agentWake.refusal.${why}`, catalogLocaleOf(locale)) ??
+    AGENT_WAKE_REFUSAL_LABELS[why as keyof AgentWakeRefusalLabelRows]
   );
 }
 
@@ -4547,13 +4574,23 @@ export const AGENT_WAKE_REFUSAL_FIXES = {
     "Waking agents is turned off on its computer. Turn it back on there.",
 } as const;
 
-/** A wake refusal's fix; an unknown reason gets none rather than a guess. */
+/** The wake fix rows, exactly typed: the keys of `agentWake.fix.*`. */
+export type AgentWakeRefusalFixRows = typeof AGENT_WAKE_REFUSAL_FIXES;
+
+/**
+ * A wake refusal's fix, in `locale` (else the ambient catalog locale),
+ * through `agentWake.fix.<why>`; an unknown reason gets none rather than a
+ * guess. The door the sentence names is the surface's (pod admin:
+ * `wakeFixDoor`).
+ */
 export function resolveAgentWakeRefusalFix(
-  why: string | null | undefined
+  why: string | null | undefined,
+  locale?: Locale
 ): string | null {
-  if (!why) return null;
+  if (!why || !Object.hasOwn(AGENT_WAKE_REFUSAL_FIXES, why)) return null;
   return (
-    (AGENT_WAKE_REFUSAL_FIXES as Readonly<Record<string, string>>)[why] ?? null
+    translatedWord(`agentWake.fix.${why}`, catalogLocaleOf(locale)) ??
+    AGENT_WAKE_REFUSAL_FIXES[why as keyof AgentWakeRefusalFixRows]
   );
 }
 
@@ -4719,6 +4756,8 @@ export const vocabularyEn = buildVocabularyEn({
   deviceStatuses: DEVICE_STATUS_LABELS,
   needs: NEED_LABELS,
   intents: INTENT_LABELS,
+  agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
+  agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
 });
 
 /** Every locale's vocabulary catalog, for `createT` and the parity test. */

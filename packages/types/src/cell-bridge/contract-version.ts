@@ -93,7 +93,12 @@
  *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
  *      host holds is current; read once on a project
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
- *  21  the command bar as a renderer cell (`command-bar.ts`, founder 7 Dec
+ *  21  the work graph: `work.graph` (`trackId`), the goals (each with the
+ *      goal it sits under), the sessions and the `serves`, `blocked_by` and
+ *      `spawned_from` links between them, folded from the pod's one work
+ *      graph read (`work-graph.ts`); read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
+ *  22  the command bar as a renderer cell (`command-bar.ts`, founder 7 Dec
  *      2026): a bundle's `defaults["command-bar"]` names a cell whose
  *      contentKind is `command-bar` (`HOST_SLOT_DEFAULT_SLOTS`); the host
  *      tells the warm frame it is shown or hidden (`synap:command-bar`, with
@@ -101,7 +106,7 @@
  *      (`synap:command-bar:dismiss`); what a bar reads: `find.things`,
  *      `search.records`, `entities.recent`, `commands.list`, and
  *      `playbooks.list` `params`; `catalogs`, `collections` and
- *      `entityTypes` are list params. From 21 the shape also holds the host
+ *      `entityTypes` are list params. From 22 the shape also holds the host
  *      slots, the bar's messages and its context's fields.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 21;
+export const CELL_BRIDGE_CONTRACT_VERSION = 22;

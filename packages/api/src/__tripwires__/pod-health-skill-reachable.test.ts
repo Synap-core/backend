@@ -206,7 +206,11 @@ describe("tripwire: the pod health skill says what the pod does", () => {
     expect(md).toContain(`at most ${MAX_ANALYSIS_CLAIM_CHARS} characters`);
     expect(md).toContain(`"Active in the last ${STALE_SESSION_DAYS} days"`);
     expect(md).toContain(`idle ${STALE_SESSION_DAYS} days or more`);
-    expect(md).toContain(`ended ${ENDED_ASK_DAYS} days ago or more`);
+    // Ended or stale (decision a93a7086 Q8, backend#1719): a stale session's
+    // asks are withdrawn like an ended one's.
+    expect(md).toContain(
+      `ended or went stale ${ENDED_ASK_DAYS} days ago or more`
+    );
     expect(md).toContain(`${KIND_MIN_AGE_DAYS} days old or more`);
   });
 });

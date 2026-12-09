@@ -69,7 +69,7 @@
  *          for a home, nothing: a Home is never drawn by default (decision
  *          544dfb81), the host invites the person to choose one. A FAILED
  *          read gives the host's fallback, marked `readFailed`.
- *   - host-slot (frame contract 21, founder 7 Dec 2026): a slot of the HOST
+ *   - host-slot (frame contract 22, founder 7 Dec 2026): a slot of the HOST
  *     itself, not an object's page; today the command bar ⌘K opens. Its look
  *     is a whole-kind binding (`renderer_bindings`, subject kind = the slot,
  *     slot `detail`, read with `profileSlug` = the slot and no `subjectId`),
@@ -110,7 +110,7 @@ export const HOME_OWNER_KINDS = ["workspace", "project"] as const;
 export type HomeOwnerKind = (typeof HOME_OWNER_KINDS)[number];
 
 /**
- * The host's own slots (frame contract 21): what a host draws on its own,
+ * The host's own slots (frame contract 22): what a host draws on its own,
  * resolved like a look. `command-bar`: the bar ⌘K opens, everywhere. The
  * slot's name is also the contentKind of the cells made for it and its
  * bundle default key (`HOST_SLOT_DEFAULT_SLOTS` of the bundle check).
@@ -963,7 +963,7 @@ const home = (of: HomeOwnerKind): RendererSubject => ({
   of,
   id: of === "workspace" ? SPACE : PROJECT,
 });
-/** The command bar, the host slot every host resolves (contract 21). */
+/** The command bar, the host slot every host resolves (contract 22). */
 const commandBar: RendererSubject = { kind: "host-slot", slot: "command-bar" };
 const barCell: InstalledRenderer = {
   key: "cell:acme:command-bar",

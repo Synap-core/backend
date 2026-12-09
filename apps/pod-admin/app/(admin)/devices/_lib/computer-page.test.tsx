@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   answers: new Map<string, unknown>(),
   /** Every tRPC path the page asked a mutation hook for. */
   mutations: new Set<string>(),
+  /** Paths whose read fails. */
+  failing: new Set<string>(),
 }));
 
 /** Every `trpc.<path>.useQuery` answers from `h.answers`, settled. */
@@ -22,13 +24,14 @@ vi.mock("../../../../lib/trpc", () => {
       get(_t, key: string) {
         if (key === "useQuery") {
           return () => {
-            const data = h.answers.get(path);
+            const failed = h.failing.has(path);
+            const data = failed ? undefined : h.answers.get(path);
             return {
               data,
               isLoading: false,
               isSuccess: data !== undefined,
-              isError: false,
-              error: null,
+              isError: failed,
+              error: failed ? new Error("down") : null,
               refetch: () => undefined,
             };
           };
@@ -326,33 +329,58 @@ describe("/devices/[id] — the Installs from the pod card", () => {
   });
 });
 
-// Rules out (decision a47cab7b): `machines.setTakes` owed a screen
-// (person-doors.json), a computer that takes one protocol read as taking
-// everything, and the switch offered on a revoked computer.
-describe("/devices/[id] — the Takes card", () => {
+// Rules out (decision a47cab7b, review of backend#1765): `machines.setTakes`
+// owed a screen (person-doors.json), a computer that takes one protocol read
+// as taking everything, the switch on a revoked computer or on one with no
+// agent to hand anything to, and a fix door landing nowhere.
+describe("/devices/[id] — the work it takes, in its Agents card", () => {
+  const AGENT = {
+    id: "ag-1",
+    agentType: "claude-code",
+    name: "Claude",
+    displayName: "Claude on Build box",
+    lastSeenAt: null,
+    key: null,
+  };
   const render = (over: Record<string, unknown>) => {
-    h.answers.set("machines.adminList", [computer(over)]);
-    return text(renderToStaticMarkup(<ComputerPage />));
+    h.answers.set("machines.adminList", [
+      computer({ agents: [AGENT], ...over }),
+    ]);
+    const html = renderToStaticMarkup(<ComputerPage />);
+    return { html, page: text(html) };
   };
 
   it("says what it takes, with one door to change it through machines.setTakes", () => {
-    const page = render({ takes: null });
-    expect(page).toContain("Takes");
-    expect(page).toContain("Build box takes all work handed to its agents.");
+    const { html, page } = render({ takes: null });
+    expect(page).toContain("Work it takes");
+    expect(page).toContain("Build box takes every kind of work.");
     expect(page).toContain("Change");
     expect(h.mutations).toContain("machines.setTakes");
-  });
-
-  it("one protocol reads that one, and what it refuses", () => {
-    const page = render({ takes: ["code"] });
-    expect(page).toContain(
-      "Build box takes code work only. A hand-off of other work to its agents is refused."
+    // The page a "no agent takes this work" door lands on.
+    expect(html).toContain('id="takes"');
+    // Inside the Agents card, after its rows.
+    expect(page.indexOf("Agents on this computer")).toBeLessThan(
+      page.indexOf("Work it takes")
     );
   });
 
-  it("a revoked computer offers no Takes card", () => {
-    const page = render({ takes: ["code"], key: { state: "revoked" } });
-    expect(page).not.toContain("takes code work only");
+  it("one protocol reads that one", () => {
+    const { page } = render({ takes: ["code"] });
+    expect(page).toContain("Build box takes code work only.");
+  });
+
+  it("no agent on it: omitted; revoked: omitted", () => {
+    h.answers.set("machines.adminList", [computer({ takes: ["code"] })]);
+    expect(text(renderToStaticMarkup(<ComputerPage />))).not.toContain(
+      "Work it takes"
+    );
+    const { page } = render({ takes: ["code"], key: { state: "revoked" } });
+    expect(page).not.toContain("Work it takes");
+  });
+
+  it("the Wakes agents card is the anchor its wake fixes land on", () => {
+    const { html } = render({});
+    expect(html).toContain('id="wakes-agents"');
   });
 });
 
@@ -408,5 +436,32 @@ describe("/devices/[id] — what each agent runs now", () => {
     expect(html).toContain(`href="/open/session/${S1}"`);
     expect(page).not.toContain("Not on this computer");
     h.answers.delete("focusSessions.list");
+  });
+});
+
+describe("/devices/[id] — what each agent runs now, when it cannot be read", () => {
+  it("says so under the rows, with Retry, never as nothing running", () => {
+    h.answers.set("machines.adminList", [
+      computer({
+        agents: [
+          {
+            id: "ag-1",
+            agentType: "claude-code",
+            name: "Claude",
+            displayName: "Claude on Build box",
+            lastSeenAt: null,
+            key: null,
+          },
+        ],
+      }),
+    ]);
+    h.failing.add("focusSessions.list");
+    try {
+      const page = text(renderToStaticMarkup(<ComputerPage />));
+      expect(page).toContain("What its agents are running couldn’t be read.");
+      expect(page).toContain("Retry");
+    } finally {
+      h.failing.delete("focusSessions.list");
+    }
   });
 });

@@ -37,6 +37,7 @@ import {
   entities,
   focusSessions,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   playbooks,
   profiles,
   projectTracks,
@@ -378,15 +379,7 @@ async function writeAttachment(
       metadata,
       createdBy: input.createdBy,
     })
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    })
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning({ id: links.id });
   if (created) {
     return {

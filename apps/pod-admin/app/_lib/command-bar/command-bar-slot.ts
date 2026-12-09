@@ -1,6 +1,6 @@
 /**
  * Which bar ⌘K opens, pure (`resolved-command-bar.tsx` runs it): the
- * command bar is a host slot of the one resolution (frame contract 21,
+ * command bar is a host slot of the one resolution (frame contract 22,
  * `HOST_SLOTS` of `@synap-core/types/renderer-resolution`). A bound bar cell
  * of the space, the project or the person, else the bundle's
  * `defaults["command-bar"]` cell, opens in pod admin's warm overlay frame;

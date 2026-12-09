@@ -1,5 +1,5 @@
 /**
- * What a COMMAND BAR drawn by a renderer cell reads (frame contract 21):
+ * What a COMMAND BAR drawn by a renderer cell reads (frame contract 22):
  * `entities.recent`, `playbooks.list` with `params`, `commands.list`,
  * `find.things` and `search.records`, driven through the REAL Hub route
  * `POST /frame/read`, the REAL `frameRead` (surface load, lens check, log)

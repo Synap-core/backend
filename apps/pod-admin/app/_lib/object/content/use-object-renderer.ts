@@ -67,7 +67,7 @@ export interface RenderersStatus {
     views?: Record<string, string>;
     /** The live document editor (frame contract v6, `defaults.document`). */
     document?: string;
-    /** The command bar ⌘K opens (frame contract 21, `defaults["command-bar"]`). */
+    /** The command bar ⌘K opens (frame contract 22, `defaults["command-bar"]`). */
     "command-bar"?: string;
   } & Partial<Record<EngineObjectKind, string>>;
   installed: readonly InstalledRenderer[];

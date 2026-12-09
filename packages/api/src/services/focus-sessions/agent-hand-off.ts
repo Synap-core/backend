@@ -58,7 +58,10 @@ import {
   workMisfit,
 } from "../agent-dispatch/work-fit.js";
 import type { SessionWorkShape } from "@synap-core/types/agents";
-import { resolveRouteRefusalLine } from "@synap-core/types/vocabulary";
+import {
+  resolveRouteRefusalLine,
+  type RouteRefusalReason,
+} from "@synap-core/types/vocabulary";
 
 /**
  * Why `agentId` cannot take `ownerId`'s work, as one sentence the caller can
@@ -77,6 +80,21 @@ export async function handOffRefusal(p: {
   agentName?: string | null;
   session?: SessionWorkShape | null;
 }): Promise<string | null> {
+  return (await handOffRefusalOf(p))?.line ?? null;
+}
+
+/**
+ * {@link handOffRefusal} with its typed reason (`RouteRefusalReason`:
+ * `paused`, `not_owned`, `not_member`, `wrong_work`), so a person's door
+ * can send the code and let its surface word it (`resolveRouteRefusalLine`)
+ * instead of relaying the agent-facing sentence.
+ */
+export async function handOffRefusalOf(p: {
+  ownerId: string;
+  agentId: string;
+  agentName?: string | null;
+  session?: SessionWorkShape | null;
+}): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const r = await route({
     ownerId: p.ownerId,
     accept: HAND_OFF_ACCEPT,
@@ -86,29 +104,35 @@ export async function handOffRefusal(p: {
   if (r.kind === "refused" && r.reason === "wrong_reach") return null;
   const who = p.agentName?.trim() || "This agent";
   if (r.kind === "refused") {
-    return `${routeRefusalLine(r.reason, who)} ${
-      r.reason === "paused"
-        ? "Say so, or hand this to another agent (synap_list_agents)."
-        : "Hand it to one of their agents (synap_list_agents)."
-    }`;
+    return {
+      reason: r.reason,
+      line: `${routeRefusalLine(r.reason, who)} ${
+        r.reason === "paused"
+          ? "Say so, or hand this to another agent (synap_list_agents)."
+          : "Hand it to one of their agents (synap_list_agents)."
+      }`,
+    };
   }
   if (!p.session) return null;
   const misfit = await workMisfit({ agentId: p.agentId, session: p.session });
   if (!misfit) return null;
-  return `${resolveRouteRefusalLine({ reason: "wrong_work", who, ...misfit })} Hand it to an agent that takes it (synap_list_agents).`;
+  return {
+    reason: "wrong_work",
+    line: `${resolveRouteRefusalLine({ reason: "wrong_work", who, ...misfit })} Hand it to an agent that takes it (synap_list_agents).`,
+  };
 }
 
 /**
- * {@link handOffRefusal} for a SESSION, from ids: the agent's name and the
- * session's work shape are read here, so the work must fit (`wrong_work`)
- * as on every other door. A person's own door (tRPC `attachAgent`) asks it
+ * {@link handOffRefusalOf} for a SESSION, from ids: the agent's name and
+ * the session's work shape are read here, so the work must fit
+ * (`wrong_work`) as on every other door. A person's own door (tRPC `attachAgent`) asks it
  * before the append: one rule, not a second check.
  */
 export async function sessionHandOffRefusal(p: {
   ownerId: string;
   sessionId: string;
   agentId: string;
-}): Promise<string | null> {
+}): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const [[agent], session] = await Promise.all([
     db
       .select({ name: users.name })
@@ -117,7 +141,7 @@ export async function sessionHandOffRefusal(p: {
       .limit(1),
     readSessionWorkShape(p.sessionId),
   ]);
-  return handOffRefusal({
+  return handOffRefusalOf({
     ownerId: p.ownerId,
     agentId: p.agentId,
     agentName: agent?.name,

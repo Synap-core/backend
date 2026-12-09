@@ -1,5 +1,5 @@
 /**
- * The COMMAND BAR as a renderer cell (frame contract 21; founder, 7 Dec
+ * The COMMAND BAR as a renderer cell (frame contract 22; founder, 7 Dec
  * 2026: "make the command bar & flow on pod admin to be possibly overrided
  * by the renderer too"). The bar ⌘K opens is a host slot of the one
  * resolution (`HOST_SLOTS`, `@synap-core/types/renderer-resolution`): a

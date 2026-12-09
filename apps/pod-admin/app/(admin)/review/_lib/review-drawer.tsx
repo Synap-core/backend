@@ -29,7 +29,7 @@
  * "Advanced", collapsed, last.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, Spinner, Textarea, addToast } from "@heroui/react";
 import { Check, Info, X } from "lucide-react";
 import { AdminAdvancedPanel } from "../../../_lib/object/advanced-panel";
@@ -155,6 +155,9 @@ export function ReviewDrawer({ open, ...rest }: ReviewFrameProps) {
             noun={open.noun}
             title={open.title}
             sentence={open.sentence ?? null}
+            // The modal drawer moves focus in: to an ask's question, so the
+            // answer is the next Tab stop.
+            focusOnOpen={open.detail.kind === "ask"}
           />
         ) : undefined
       }
@@ -229,12 +232,19 @@ function RequestHeader({
   noun,
   title,
   sentence,
+  focusOnOpen = false,
 }: {
   family?: RequestFamily;
   noun?: string;
   title: string;
   sentence: string | null;
+  /** Take focus when drawn, and again for each new title. */
+  focusOnOpen?: boolean;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusOnOpen) heading.current?.focus();
+  }, [focusOnOpen, title]);
   return (
     <header className="flex min-w-0 flex-1 flex-col gap-1.5">
       <div className="flex min-w-0 items-start gap-3">
@@ -243,7 +253,11 @@ function RequestHeader({
             <RequestKindTile family={family} noun={noun ?? title} />
           </span>
         )}
-        <h2 className="line-clamp-3 min-w-0 break-words font-heading text-[24px] font-medium leading-tight text-foreground">
+        <h2
+          ref={heading}
+          tabIndex={focusOnOpen ? -1 : undefined}
+          className="line-clamp-3 min-w-0 break-words rounded-sm font-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 text-[24px] font-medium leading-tight text-foreground"
+        >
           {title}
         </h2>
       </div>

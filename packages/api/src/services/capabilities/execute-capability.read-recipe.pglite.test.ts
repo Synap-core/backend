@@ -99,6 +99,7 @@ vi.mock("../installations/request-installation.js", async (importOriginal) => {
               os: "darwin",
               arch: "arm64",
               installsFromPod: true,
+              hostRunnerKey: true,
             },
           ]
         : [],

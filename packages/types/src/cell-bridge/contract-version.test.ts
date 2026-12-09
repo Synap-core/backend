@@ -46,8 +46,8 @@ import {
  * a bundle may carry; from 16 also the engine page defaults; 17 adds the
  * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table; 18
  * adds the project filter (`CELL_BRIDGE_PROJECT_FILTER_OPS`); 19 adds
- * `data.kinds`; 20 adds `graph.skeleton`; from 21 also the host slots,
- * the command bar's messages and its context's fields.
+ * `data.kinds`; 20 adds `graph.skeleton`; 21 adds `work.graph`; from 22
+ * also the host slots, the command bar's messages and its context's fields.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -69,7 +69,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   18: "6cad8f27b96c6479f13111350b3ca8203f194befeffc9503ccd55ef79a845647",
   19: "6680cd787d12b6ffc19d0f84e6b987e3fa3747ca5999fd47068d90e0bc8ccb95",
   20: "df5e39240433747b6fc4d494d41ce26103818a1aa7ac7dcaecd0965b33185332",
-  21: "248a66979e25bfcecd8ef8459a73d11aed444fab315296e1f73cc25d74019fb5",
+  21: "86eb5d569238d89771de981512fce8aa17be82a9cdd70ebdc60cd2ae780167fe",
+  22: "06b6d4dbb9d38cf9c4250ce5fc04540eae50740d1a1e7909dbc95929158c8752",
 };
 
 describe("the frame contract's version", () => {
@@ -151,7 +152,7 @@ describe("the frame contract's version", () => {
     // Only an op the pod PROVES intersects the space and the project
     // (`graph.skeleton`: frame-graph-skeleton.pglite.test.ts, "under a
     // project filter").
-    // `entities.recent` (frame contract 21) is `entities.list` called the
+    // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
     expect(narrowed.sort()).toEqual([
       "entities.list",

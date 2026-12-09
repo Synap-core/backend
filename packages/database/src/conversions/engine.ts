@@ -3710,7 +3710,8 @@ async function applyFoldAnchorsIntoAttachments(
           SELECT s.workspace_id, s.anchor_kind, s.anchor_id, 'view', s.view_id, 'attaches',
                  ${homeMeta}, s.user_id
           FROM s
-          ON CONFLICT (from_type, from_id, to_type, to_id, link_type) DO UPDATE
+          ON CONFLICT (from_type, from_id, to_type, to_id, link_type)
+            WHERE state = 'active' DO UPDATE
             SET metadata = (links.metadata - 'slot') || jsonb_build_object(
               'slot', 'detail', 'migratedFrom', '${op.source}',
               'homeFrom', EXCLUDED.metadata->>'homeFrom')

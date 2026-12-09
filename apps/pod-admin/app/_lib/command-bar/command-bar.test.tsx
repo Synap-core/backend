@@ -21,6 +21,7 @@ import {
 import {
   commandBarEnabled,
   commandBarRole,
+  handedQuery,
   returnFocus,
 } from "./command-bar-model";
 
@@ -101,6 +102,23 @@ describe("who gets the bar", () => {
   });
 });
 
+describe("what the bar opens on", () => {
+  it("the words handed over (Home's pill), and nothing else: the chord and a press open it empty", () => {
+    expect(handedQuery("crm")).toBe("crm");
+    expect(handedQuery(undefined)).toBe("");
+    expect(handedQuery({ type: "click" })).toBe("");
+  });
+
+  it("the provider hands the bar what `open` was given, through that rule", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("./command-bar.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(src).toContain("setInitialQuery(handedQuery(query))");
+    expect(src).toContain("bar({ isOpen, onClose: close, initialQuery })");
+  });
+});
+
 describe("focus goes back where it was", () => {
   it("to the element, an iframe included (the reader is back in the frame)", () => {
     const iframe = { isConnected: true, focus: vi.fn() };
@@ -142,7 +160,7 @@ describe("mounted once, above both route groups", () => {
   });
 
   it("the palette is drawn by the bar alone, and the bar by the root providers alone", () => {
-    // The resolved bar (frame contract 21) draws pod admin's own palette
+    // The resolved bar (frame contract 22) draws pod admin's own palette
     // or the renderer cell's warm frame; the bar alone draws it.
     expect(rendering("SearchModal")).toEqual([
       "_lib/command-bar/resolved-command-bar.tsx",

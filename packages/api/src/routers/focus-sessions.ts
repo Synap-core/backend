@@ -2246,7 +2246,8 @@ export const focusSessionsRouter = router({
    * THE route's refusal first (`sessionHandOffRefusal`, the rule every hand-off
    * door asks): a paused agent, one that does not act for the person, or one
    * whose template and computer do not take this session's work
-   * (`wrong_work`) is refused by name and nothing is written.
+   * (`wrong_work`) is refused by name, its reason as `data.reasonCode`, and
+   * nothing is written.
    *
    * `removeAgentId` HANDS OVER: the agent it replaces (the one nobody runs)
    * comes off the roster in the same act, through the ONE detach door
@@ -2284,7 +2285,14 @@ export const focusSessionsRouter = router({
         agentId: input.agentId,
       });
       if (refused) {
-        throw new TRPCError({ code: "PRECONDITION_FAILED", message: refused });
+        // The typed reason rides `data.reasonCode` (init-trpc.ts), so a
+        // person's surface words it (`resolveRouteRefusalLine`, en + fr);
+        // the message stays the agent-facing sentence for other callers.
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: refused.line,
+          cause: { reasonCode: refused.reason },
+        });
       }
       const { attachSessionAgent, detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");

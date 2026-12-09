@@ -396,7 +396,7 @@ describe("a view's binding: where it is kept, read as both hosts write it", () =
   });
 });
 
-describe("the command bar slot (contract 21): a bundle cell, otherwise the fallback", () => {
+describe("the command bar slot (contract 22): a bundle cell, otherwise the fallback", () => {
   const BAR = "cell:synap-renderers:command-bar";
   const installed = [
     {

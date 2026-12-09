@@ -1,5 +1,5 @@
 /**
- * The command bar's contract (frame contract 21): the messages between the
+ * The command bar's contract (frame contract 22): the messages between the
  * host and the warm frame, and the lean answers of what a bar reads.
  */
 import { describe, expect, it } from "vitest";

@@ -42,6 +42,12 @@ export interface ObjectNext {
   proposalId?: string;
   /** A thing's or a session's next move, in the status read's words. */
   label?: string;
+  /**
+   * A thing's next step only a person may take (its next status is
+   * `humanOnly`): the status it moves to, taken in place through the governed
+   * status door. Absent on every other step.
+   */
+  moveTo?: string;
 }
 
 /** What the pod read about the object; a fact that was not read is absent. */
@@ -105,6 +111,9 @@ function fromNextMove(move: StatusOfWorkNextMove): ObjectNext | null {
     reason: move.kind,
     label: move.label,
     ...where,
+    ...(move.kind === "step" && move.personOnly === true && move.to
+      ? { moveTo: move.to }
+      : {}),
   };
 }
 
