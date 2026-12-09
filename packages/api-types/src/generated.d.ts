@@ -30773,6 +30773,71 @@ export interface StorageUsage {
 	hostSampledAt: string | null;
 	disks: StorageDisk[];
 }
+declare const BACKUP_EVERY_MINUTES: readonly [
+	15,
+	60,
+	360,
+	1440
+];
+export type BackupEveryMinutes = (typeof BACKUP_EVERY_MINUTES)[number];
+declare const DRILL_EVERY_DAYS: readonly [
+	7,
+	14,
+	30
+];
+export type DrillEveryDays = (typeof DRILL_EVERY_DAYS)[number];
+export interface BackupScopePlan {
+	enabled: boolean;
+	/**
+	 * Ids of off-host destinations (`BackupDestination.id`). `null`: not known,
+	 * because the host has not said where its off-site copies go (no
+	 * base.json, or an unreadable one: finding cfb51850). Unknown is never
+	 * "none": the host then keeps doing what `.env` says.
+	 */
+	destinations: string[] | null;
+}
+export interface BackupPlan {
+	version: 1;
+	/** The master switch. */
+	enabled: boolean;
+	database: BackupScopePlan & {
+		everyMinutes: BackupEveryMinutes;
+	};
+	/** Files are copied with each database run, never on their own clock. */
+	files: BackupScopePlan;
+	drill: {
+		everyDays: DrillEveryDays;
+	};
+}
+/** An off-host place the host has (today: the repository in `.env`). */
+export interface BackupDestination {
+	id: string;
+	/** `synap`: Synap's vault (a CP-registered pod's b2 repository). */
+	kind: "repository" | "synap";
+	/** The repository URL with any user:password removed. */
+	display: string | null;
+}
+/** What the backup loop reports it has (`state/backup-plan/base.json`). */
+export interface BackupBase {
+	/** When the loop last wrote it. */
+	sampledAt: string;
+	destinations: BackupDestination[];
+}
+/** A move that weakens what is copied (decision D2): each needs a fresh sign-in. */
+export type WeakeningMove = "backups_off" | "database_last_offsite_removed" | "database_off" | "files_last_offsite_removed" | "files_off";
+export interface PlanView {
+	plan: BackupPlan;
+	/** `default`: nothing saved yet, this is what the host does by default. */
+	source: "default" | "saved";
+	/**
+	 * null when the backup loop has not said where its off-site copies go (a
+	 * fresh pod, or base.json unreadable): the places are then unknown, never
+	 * "none" (finding cfb51850).
+	 */
+	base: BackupBase | null;
+	/** false with `base: null`: the page says the places are not known yet. */
+	placesKnown: boolean;
+}
 /**
  * Broker trust diagnostics — WHY a Control-Plane-brokered pod can or cannot
  * broker connections, as non-secret facts.
@@ -38870,6 +38935,81 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				message: string;
 				status: string;
+			};
+		}>;
+	}>>;
+	backups: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		getPlan: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PlanView;
+		}>;
+		setPlan: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				confirmed?: boolean | undefined;
+				plan: {
+					database: {
+						destinations: string[] | null;
+						enabled: boolean;
+						everyMinutes: 60 | 15 | 1440 | 360;
+					};
+					drill: {
+						everyDays: 7 | 30 | 14;
+					};
+					enabled: boolean;
+					files: {
+						destinations: string[] | null;
+						enabled: boolean;
+					};
+					version: 1;
+				};
+			};
+			meta: object;
+			output: {
+				base: BackupBase | null;
+				moves: WeakeningMove[];
+				placesKnown: boolean;
+				plan: BackupPlan;
+				reauth?: undefined;
+				source: "default" | "saved";
+				status: "saved";
+			} | {
+				moves: WeakeningMove[];
+				reauth: boolean;
+				status: "confirm_required";
+			} | {
+				moves: WeakeningMove[];
+				reauth?: undefined;
+				status: "reauth_required";
 			};
 		}>;
 	}>>;
