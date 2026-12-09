@@ -154,3 +154,58 @@ describe("control — an in-app PROFILE binding still mirrors as before", () => 
     expect(calls.setRendererBinding).not.toHaveBeenCalled();
   });
 });
+
+describe("setProfileRenderer — the command bar, a host slot (frame contract 21)", () => {
+  const bar = { kind: "cell" as const, cellKey: "cell:acme:bar", props: {} };
+
+  it("binds `command-bar` at the pod without a profile row, and never mirrors", async () => {
+    calls.cellRows = [
+      { workspaceId: null, rendererType: "frame", isActive: true },
+    ];
+    await expect(
+      setProfileRenderer({ ...podInput, profileSlug: "command-bar", ref: bar })
+    ).resolves.toBeUndefined();
+    expect(calls.resolveProfile).not.toHaveBeenCalled();
+    expect(calls.profileUpdate).not.toHaveBeenCalled();
+    expect(calls.setRendererBinding.mock.calls[0]![1]).toMatchObject({
+      scopeKind: "pod",
+      subjectKind: "command-bar",
+      subjectId: null,
+      contentKind: "entity-detail",
+    });
+  });
+
+  it("a space overrides it like any look, and the pod's can be cleared", async () => {
+    calls.cellRows = [
+      { workspaceId: null, rendererType: "frame", isActive: true },
+    ];
+    await setProfileRenderer({
+      ...podInput,
+      scope: "workspace",
+      workspaceId: "w-1",
+      profileSlug: "command-bar",
+      ref: bar,
+    });
+    expect(calls.setRendererBinding.mock.calls[0]![1]).toMatchObject({
+      scopeKind: "workspace",
+      workspaceId: "w-1",
+      subjectKind: "command-bar",
+    });
+    await expect(
+      setProfileRenderer({ ...podInput, profileSlug: "command-bar", ref: null })
+    ).resolves.toBeUndefined();
+    expect(calls.revokeRendererBinding).toHaveBeenCalledTimes(1);
+  });
+
+  it("has one look: another slot is refused before anything is written", async () => {
+    await expect(
+      setProfileRenderer({
+        ...podInput,
+        profileSlug: "command-bar",
+        slot: "card",
+        ref: bar,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(calls.setRendererBinding).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,252 @@
+/**
+ * The command bar's contract (frame contract 21): the messages between the
+ * host and the warm frame, and the lean answers of what a bar reads.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  CELL_BRIDGE_LIST_PARAMS,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
+  CELL_BRIDGE_READ_OPS,
+  COMMAND_BAR_SLOT,
+  FRAME_COMMAND_BAR_DISMISS_TYPE,
+  FRAME_COMMAND_BAR_TYPE,
+  commandBarMessage,
+  commandsListAnswer,
+  entitiesRecentAnswer,
+  isCommandBarDismiss,
+  pickBridgeParams,
+  playbookParamsAnswer,
+  searchRecordsAnswer,
+} from "./index.js";
+
+describe("the command bar's messages", () => {
+  it("the slot is one name: the bundle default, the binding and the contentKind", () => {
+    expect(COMMAND_BAR_SLOT).toBe("command-bar");
+  });
+
+  it("open and close carry the page's context, ids checked", () => {
+    expect(
+      commandBarMessage(true, {
+        workspaceId: "w-1",
+        projectId: null,
+        anchor: { kind: "entity", id: "e-1" },
+      })
+    ).toEqual({
+      type: FRAME_COMMAND_BAR_TYPE,
+      open: true,
+      context: {
+        workspaceId: "w-1",
+        projectId: null,
+        anchor: { kind: "entity", id: "e-1" },
+      },
+    });
+    expect(
+      commandBarMessage(false, {
+        workspaceId: "",
+        projectId: "x".repeat(201),
+        anchor: { kind: "entity", id: "" },
+      }).context
+    ).toEqual({ workspaceId: null, projectId: null, anchor: null });
+  });
+
+  it("only the exact dismiss type closes the bar", () => {
+    expect(isCommandBarDismiss({ type: FRAME_COMMAND_BAR_DISMISS_TYPE })).toBe(
+      true
+    );
+    for (const other of [
+      null,
+      "synap:command-bar:dismiss",
+      [FRAME_COMMAND_BAR_DISMISS_TYPE],
+      { type: "synap:command-bar" },
+      { type: "synap:navigate" },
+    ])
+      expect(isCommandBarDismiss(other)).toBe(false);
+  });
+});
+
+describe("what a command bar reads (the table)", () => {
+  it("names each op with its params, and never the lens", () => {
+    expect(CELL_BRIDGE_READ_OPS["find.things"]).toEqual([
+      "query",
+      "catalogs",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["search.records"]).toEqual([
+      "query",
+      "collections",
+      "entityTypes",
+      "limit",
+      "prefix",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["entities.recent"]).toEqual([
+      "profileSlug",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["commands.list"]).toEqual(["limit"]);
+    expect(CELL_BRIDGE_READ_OPS["playbooks.list"]).toContain("params");
+  });
+
+  it("the narrowing lists ride as one comma-separated string", () => {
+    for (const name of ["catalogs", "collections", "entityTypes"])
+      expect(CELL_BRIDGE_LIST_PARAMS.has(name)).toBe(true);
+    expect(
+      pickBridgeParams("find.things", {
+        query: "brief",
+        catalogs: ["documents", "playbooks"],
+        workspaceId: "spoof",
+      })
+    ).toEqual({ query: "brief", catalogs: "documents,playbooks" });
+  });
+
+  it("the recents narrow under a project filter; the two searches are refused", () => {
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["entities.recent"]).toBe("filters");
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["commands.list"]).toBe("unaffected");
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["find.things"]).toBe("refused");
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["search.records"]).toBe("refused");
+  });
+});
+
+describe("the lean answers", () => {
+  it("search.records: rows only, never the indexed body; not a search throws", () => {
+    expect(
+      searchRecordsAnswer({
+        results: [
+          {
+            id: "e-1",
+            collection: "entities",
+            document: { title: "Ada", entityType: "person", body: "secret" },
+            highlights: [{ snippets: ["<mark>Ada</mark> Lovelace"] }],
+          },
+          {
+            id: "d-1",
+            collection: "documents",
+            document: { name: "Notes" },
+            libraryItem: { groupId: "g-1" },
+          },
+          { collection: "entities", document: {} },
+        ],
+        found: 3,
+      })
+    ).toEqual({
+      hits: [
+        {
+          id: "e-1",
+          collection: "entities",
+          title: "Ada",
+          kind: "person",
+          workspaceId: null,
+          snippet: "Ada Lovelace",
+        },
+        {
+          id: "d-1",
+          collection: "documents",
+          title: "Notes",
+          kind: null,
+          workspaceId: null,
+          snippet: null,
+          libraryItem: { groupId: "g-1" },
+        },
+      ],
+      found: 3,
+    });
+    expect(() => searchRecordsAnswer({ hits: [] })).toThrow();
+  });
+
+  it("entities.recent: id, title, kind, space and when it changed; not a list throws", () => {
+    expect(
+      entitiesRecentAnswer({
+        items: [
+          {
+            id: "e-1",
+            title: "Ada",
+            type: "person",
+            workspaceId: "w-1",
+            updatedAt: "2026-12-09T10:00:00.000Z",
+            properties: { secret: 1 },
+          },
+        ],
+      })
+    ).toEqual({
+      items: [
+        {
+          id: "e-1",
+          title: "Ada",
+          profileSlug: "person",
+          workspaceId: "w-1",
+          updatedAt: "2026-12-09T10:00:00.000Z",
+        },
+      ],
+    });
+    expect(() => entitiesRecentAnswer({ rows: [] })).toThrow();
+  });
+
+  it("commands.list: the runnable projection, lean and capped; not a list throws", () => {
+    const action = {
+      verbId: "web.read",
+      label: "Read a page",
+      description: null,
+      tool: "web",
+      governance: "auto",
+      enabled: true,
+      executionMode: "auto",
+      connection: { required: true, state: "connected", provider: "x" },
+      kind: "read",
+      parameters: { type: "object" },
+    };
+    const a = commandsListAnswer(
+      [action, action, action],
+      { workspaceId: "w" },
+      2
+    );
+    expect(a.actions).toHaveLength(2);
+    expect(a.actions[0]).toEqual({
+      verbId: "web.read",
+      label: "Read a page",
+      description: null,
+      tool: "web",
+      governance: "auto",
+      kind: "read",
+      parameters: { type: "object" },
+    });
+    expect(a.lens).toEqual({ workspaceId: "w", podOnly: false });
+    expect(commandsListAnswer([], { workspaceId: null }).lens.podOnly).toBe(
+      true
+    );
+    expect(() =>
+      commandsListAnswer({ actions: [] }, { workspaceId: null })
+    ).toThrow();
+  });
+
+  it("a playbook's params: lean, a nameless one dropped, an unknown type is text", () => {
+    expect(
+      playbookParamsAnswer([
+        {
+          name: "topic",
+          type: "choice",
+          options: ["a", 2, ""],
+          required: true,
+        },
+        { name: "n", type: "date" },
+        { label: "nameless" },
+      ])
+    ).toEqual([
+      {
+        name: "topic",
+        label: null,
+        type: "choice",
+        required: true,
+        options: ["a"],
+        description: null,
+      },
+      {
+        name: "n",
+        label: null,
+        type: "text",
+        required: false,
+        options: [],
+        description: null,
+      },
+    ]);
+    expect(playbookParamsAnswer(null)).toEqual([]);
+  });
+});

@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
   CELL_BRIDGE_LIST_PARAMS,
+  COMMAND_BAR_CONTEXT_FIELDS,
+  FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
@@ -27,6 +29,7 @@ import {
 } from "./index.js";
 import {
   ENGINE_PAGE_DEFAULT_SLOTS,
+  HOST_SLOT_DEFAULT_SLOTS,
   RENDERER_BUNDLE_KIT_LAYER,
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
 } from "../renderables/renderer-bundle.js";
@@ -43,7 +46,8 @@ import {
  * a bundle may carry; from 16 also the engine page defaults; 17 adds the
  * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table; 18
  * adds the project filter (`CELL_BRIDGE_PROJECT_FILTER_OPS`); 19 adds
- * `data.kinds`; 20 adds `graph.skeleton`.
+ * `data.kinds`; 20 adds `graph.skeleton`; from 21 also the host slots,
+ * the command bar's messages and its context's fields.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -65,6 +69,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   18: "6cad8f27b96c6479f13111350b3ca8203f194befeffc9503ccd55ef79a845647",
   19: "6680cd787d12b6ffc19d0f84e6b987e3fa3747ca5999fd47068d90e0bc8ccb95",
   20: "df5e39240433747b6fc4d494d41ce26103818a1aa7ac7dcaecd0965b33185332",
+  21: "PENDING",
 };
 
 describe("the frame contract's version", () => {
@@ -89,6 +94,11 @@ describe("the frame contract's version", () => {
           maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
           projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
           enginePages: ENGINE_PAGE_DEFAULT_SLOTS,
+          hostSlots: HOST_SLOT_DEFAULT_SLOTS,
+          commandBar: [
+            ...FRAME_COMMAND_BAR_MESSAGE_TYPES,
+            ...COMMAND_BAR_CONTEXT_FIELDS,
+          ],
         })
       )
       .digest("hex");

@@ -53,6 +53,7 @@ import {
 } from "@synap/database";
 import type { RendererRef, RendererSurface } from "@synap/database";
 import { OBJECT_KINDS } from "@synap-core/types/vocabulary";
+import { isHostSlot } from "@synap-core/types/renderer-resolution";
 import { TRPCError } from "@trpc/server";
 
 import {
@@ -344,6 +345,15 @@ export async function setProfileRenderer(
     });
   }
 
+  // A HOST SLOT (the command bar, frame contract 21) is the host's own look,
+  // drawn in one place: its `detail` slot, whole-kind, in any scope.
+  if (isHostSlot(profileSlug) && (slot !== "detail" || subjectId !== null)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `The ${profileSlug} has one look: bind its detail slot, for no object.`,
+    });
+  }
+
   // PLACES — `source-app` is user × profile-kind detail only. The ONE shared
   // rule (renderer-ref-scope.ts), before any DB round trip.
   assertRendererRefAllowedForScope(ref, scope, slot);
@@ -446,7 +456,9 @@ export async function setProfileRenderer(
     scope !== "project" &&
     subjectId === null &&
     surface === "app" &&
-    !isNonProfileObjectKind(profileSlug);
+    !isNonProfileObjectKind(profileSlug) &&
+    // A host slot has no profile row and no legacy key (frame contract 21).
+    !isHostSlot(profileSlug);
 
   // A pod default has no "cleared" state in the legacy store (the column and
   // the map both fall through to the hardcoded system fallback, which is a

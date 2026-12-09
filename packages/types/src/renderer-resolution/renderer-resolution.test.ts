@@ -8,6 +8,7 @@ import {
   ATTACHED_LOOKS_KEY,
   ENGINE_OBJECT_KINDS,
   HOME_OWNER_KINDS,
+  HOST_SLOTS,
   PREFER_LOCAL_FALLBACK_OVER_SYSTEM_DEFAULT,
   RENDERER_RESOLUTION_CASES,
   pickEffectiveRenderer,
@@ -37,6 +38,7 @@ describe("RENDERER_RESOLUTION_CASES", () => {
       "entity-card",
       "entity-detail",
       "home",
+      "host-slot",
       "view",
     ]);
     const vias = new Set(
@@ -73,6 +75,13 @@ describe("RENDERER_RESOLUTION_CASES", () => {
       )
     );
     expect([...homeOwners].sort()).toEqual([...HOME_OWNER_KINDS].sort());
+    // Every host slot has a row of its own.
+    const hostSlots = new Set(
+      RENDERER_RESOLUTION_CASES.flatMap((c) =>
+        c.input.subject.kind === "host-slot" ? [c.input.subject.slot] : []
+      )
+    );
+    expect([...hostSlots].sort()).toEqual([...HOST_SLOTS].sort());
     expect(RENDERER_RESOLUTION_CASES.some((c) => c.expected.readFailed)).toBe(
       true
     );
@@ -384,5 +393,54 @@ describe("a view's binding: where it is kept, read as both hosts write it", () =
     const written = viewConfigWithCellBinding({ groupBy: "stage" }, KEY);
     expect(written.groupBy).toBe("stage");
     expect(readBoundViewCellKey(viewBindingRender(written))).toBe(KEY);
+  });
+});
+
+describe("the command bar slot (contract 21): a bundle cell, otherwise the fallback", () => {
+  const BAR = "cell:synap-renderers:command-bar";
+  const installed = [
+    {
+      key: BAR,
+      runtime: "frame" as const,
+      contentKind: "command-bar",
+      viewTypes: [],
+    },
+  ];
+  const resolve = (
+    effective: RendererResolutionCaseInput["effective"],
+    localFallback: RendererResolutionCaseInput["localFallback"]
+  ) =>
+    resolveObjectRenderer(
+      rendererResolutionCaseArgs({
+        subject: { kind: "host-slot", slot: "command-bar" },
+        effective,
+        installed,
+        localFallback,
+      })
+    );
+
+  it("an unbound pod draws the bundle's bar cell when it has one", () => {
+    expect(
+      resolve(
+        { state: "ok", result: { sources: {} } },
+        { kind: "cell", cellKey: BAR, props: {} }
+      )
+    ).toEqual({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: BAR, props: {} },
+      via: "host-fallback",
+      readFailed: false,
+    });
+  });
+
+  it("with no bundle bar, the host's own built-in, never nothing", () => {
+    expect(resolve({ state: "ok", result: {} }, "builtin")).toEqual({
+      kind: "builtin",
+      readFailed: false,
+    });
+    expect(resolve({ state: "failed" }, null)).toEqual({
+      kind: "builtin",
+      readFailed: true,
+    });
   });
 });

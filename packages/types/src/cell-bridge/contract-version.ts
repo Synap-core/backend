@@ -93,5 +93,15 @@
  *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
  *      host holds is current; read once on a project
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
+ *  21  the command bar as a renderer cell (`command-bar.ts`, founder 7 Dec
+ *      2026): a bundle's `defaults["command-bar"]` names a cell whose
+ *      contentKind is `command-bar` (`HOST_SLOT_DEFAULT_SLOTS`); the host
+ *      tells the warm frame it is shown or hidden (`synap:command-bar`, with
+ *      the page's context) and the frame asks to close
+ *      (`synap:command-bar:dismiss`); what a bar reads: `find.things`,
+ *      `search.records`, `entities.recent`, `commands.list`, and
+ *      `playbooks.list` `params`; `catalogs`, `collections` and
+ *      `entityTypes` are list params. From 21 the shape also holds the host
+ *      slots, the bar's messages and its context's fields.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 20;
+export const CELL_BRIDGE_CONTRACT_VERSION = 21;

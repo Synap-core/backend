@@ -83,6 +83,18 @@
 
 export { CELL_BRIDGE_CONTRACT_VERSION } from "./contract-version.js";
 export {
+  COMMAND_BAR_SLOT,
+  COMMAND_BAR_CONTEXT_FIELDS,
+  FRAME_COMMAND_BAR_TYPE,
+  FRAME_COMMAND_BAR_DISMISS_TYPE,
+  FRAME_COMMAND_BAR_MESSAGE_TYPES,
+  commandBarMessage,
+  isCommandBarDismiss,
+  type CommandBarContext,
+  type FrameCommandBarMessage,
+  type FrameCommandBarDismissMessage,
+} from "./command-bar.js";
+export {
   POD_BRIDGE_CONTRACT,
   unmetRendererBundleRequirements,
 } from "./bundle-requirements.js";
@@ -117,6 +129,19 @@ export {
   type AutomationRunFrameRow,
   playbooksListAnswer,
   playbookOutputKinds,
+  playbookParamsAnswer,
+  PLAYBOOK_FRAME_MAX_PARAMS,
+  PLAYBOOK_FRAME_MAX_OPTIONS,
+  type PlaybookParamFrame,
+  searchRecordsAnswer,
+  entitiesRecentAnswer,
+  commandsListAnswer,
+  COMMAND_BAR_MAX_ROWS,
+  COMMANDS_FRAME_MAX,
+  SEARCH_RECORDS_COLLECTIONS,
+  type SearchRecordFrame,
+  type RecentEntityFrame,
+  type CommandFrame,
   surfacesOfAnswer,
   connectionsListAnswer,
   capabilitiesListAnswer,

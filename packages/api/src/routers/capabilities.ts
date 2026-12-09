@@ -223,8 +223,10 @@ const CAPABILITY_KINDS = [
  * column, SEPARATE from `workspace_members` (see `ownedWorkspaceIds`): a
  * sovereign/single-user pod's owner may have no member row at all, so a
  * membership-only gate would hard-FORBID them from their own catalogue.
+ * Exported for the frame read door's `commands.list` (frame contract 21),
+ * which reads the same registry in a host-named space.
  */
-async function resolveRegistryLens(
+export async function resolveRegistryLens(
   userId: string,
   requested: string | null | undefined
 ): Promise<string | null> {
