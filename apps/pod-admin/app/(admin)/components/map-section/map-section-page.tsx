@@ -75,7 +75,7 @@ const PHONE_MAP_MIN = 160;
  * The page's height: the window under where it starts (a banner above it,
  * the member preview's, shortens it), followed as the window resizes.
  */
-function useRemainingHeight(ref: {
+export function useRemainingHeight(ref: {
   current: HTMLElement | null;
 }): number | undefined {
   const [h, setH] = useState<number | undefined>(undefined);

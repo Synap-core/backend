@@ -88,5 +88,10 @@
  *  19  what the pod holds by kind: `data.kinds` (each kind's count and how
  *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
  *      draws the tools an automation's flow calls (`uses` edges)
+ *  20  the whole graph: `graph.skeleton` (`version`), every thing the viewer
+ *      reads as a columnar skeleton and the relations between two of them
+ *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
+ *      host holds is current; read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 19;
+export const CELL_BRIDGE_CONTRACT_VERSION = 20;

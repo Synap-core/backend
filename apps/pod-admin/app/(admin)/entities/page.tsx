@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * Entities tab — pod-wide entity browser with delete capabilities.
+ * Entities tab — the whole graph of every entity the person can read (the
+ * default view, decision 2329f2e0: `entity-graph-view.tsx`), and the pod-wide
+ * entity browser with delete capabilities (`?view=list`).
  *
- * Features:
+ * The list's features:
  *   1. Filter by profileSlug (dropdown), workspaceId (text input or null toggle), search
  *   2. Paginated table (limit 50) with title, type, workspace, created-by, created-at
  *   3. Per-row delete via `entities.adminDelete` with inline confirmation
@@ -11,13 +13,18 @@
  *   5. Toast notifications after deletions
  */
 
-import { addToast, Button, Checkbox } from "@heroui/react";
+import { addToast, Button, Checkbox, Tab, Tabs } from "@heroui/react";
 import { Building2, Database, Globe, Trash2 } from "lucide-react";
 import { keepPreviousData } from "@tanstack/react-query";
 import Link from "next/link";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { entitiesFilterFrom } from "./filter-params";
+import { entitiesViewFrom, type EntitiesView } from "./view-param";
+import { EntityGraphView } from "./entity-graph-view";
+import { ENTITIES_CATALOGS } from "./copy";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { useReplaceParams } from "../../../lib/use-replace-params";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageShell } from "../components/page-header";
@@ -63,17 +70,57 @@ export default function EntitiesPage() {
   );
 }
 
+/** The Map/List switch, in the header of both views (`?view=`). */
+function EntitiesViewSwitch({ view }: { view: EntitiesView }) {
+  const t = useT(ENTITIES_CATALOGS);
+  const replace = useReplaceParams();
+  return (
+    <Tabs
+      aria-label={t("view.label")}
+      size="sm"
+      radius="md"
+      selectedKey={view}
+      onSelectionChange={(key) =>
+        replace((params) => params.set("view", String(key)))
+      }
+    >
+      <Tab key="map" title={t("view.map")} />
+      <Tab key="list" title={t("view.list")} />
+    </Tabs>
+  );
+}
+
 /**
- * `?space=<id>&kind=<slug>` opens the list already filtered: a kind's row in
- * a space's sidebar lands here (plan c3968cb8 S2). Keyed by the link, so a
- * second kind's row starts from its own filters.
+ * Two views of one page (decision 2329f2e0): the whole graph (the default)
+ * and the table. `?space=<id>&kind=<slug>` opens the list already filtered:
+ * a kind's row in a space's sidebar lands here (plan c3968cb8 S2), as does
+ * ⌘K's `?focus=` (`entitiesViewFrom`). Keyed by the link, so a second kind's
+ * row starts from its own filters.
  */
 function EntitiesFromLink() {
-  const initial = entitiesFilterFrom(useSearchParams());
+  const params = useSearchParams();
+  const initial = entitiesFilterFrom(params);
+  const view = entitiesViewFrom(params);
+  const viewSwitch = <EntitiesViewSwitch view={view} />;
+  if (view === "map") {
+    return (
+      <EntityGraphView
+        space={initial.space}
+        header={
+          <PageHeader
+            title="Entities"
+            description="Every entity you can read, and how they link."
+            actions={viewSwitch}
+          />
+        }
+      />
+    );
+  }
   return (
     <EntitiesInner
       key={`${initial.space ?? ""}|${initial.kind}`}
       initial={initial}
+      viewSwitch={viewSwitch}
     />
   );
 }
@@ -82,8 +129,10 @@ function EntitiesFromLink() {
 
 function EntitiesInner({
   initial,
+  viewSwitch,
 }: {
   initial: { space: string | null; kind: string };
+  viewSwitch: ReactNode;
 }) {
   const searchBox = useDebouncedQuery();
   const search = searchBox.query;
@@ -258,7 +307,8 @@ function EntitiesInner({
         title="Entities"
         description="Every entity on this pod, across all spaces. Deletions are permanent."
         actions={
-          someSelected && (
+          <>
+            {someSelected && (
             <>
               <span className="text-[12.5px] text-foreground/65">
                 {selectedIds.size} selected
@@ -274,7 +324,9 @@ function EntitiesInner({
                 Delete selected
               </Button>
             </>
-          )
+            )}
+            {viewSwitch}
+          </>
         }
       />
 

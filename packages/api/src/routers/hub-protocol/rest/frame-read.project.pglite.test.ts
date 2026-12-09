@@ -739,8 +739,33 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     expect(JSON.stringify(answer)).not.toContain(D_B);
   });
 
+  it("graph.skeleton: what is filed in the project that A reads, through the door", async () => {
+    const res = await read({
+      surface,
+      op: "graph.skeleton",
+      params: {},
+      workspaceId: null,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      nodes: { id: string[] };
+      total: number;
+      version: string;
+    };
+    // D_A only: D_C is not filed in P, D_B is B's.
+    expect(answer.nodes.id).toContain(D_A);
+    expect(answer.nodes.id).not.toContain(D_C);
+    expect(JSON.stringify(answer)).not.toContain(D_B);
+    expect(typeof answer.version).toBe("string");
+    expect(await lastLog()).toMatchObject({
+      op: "graph.skeleton",
+      project_id: P,
+    });
+  });
+
   it("a map of a project the viewer cannot see: 403, nothing read", async () => {
-    for (const op of ["engine.map", "data.kinds"]) {
+    for (const op of ["engine.map", "data.kinds", "graph.skeleton"]) {
       const res = await read({
         surface,
         op,

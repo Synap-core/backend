@@ -611,18 +611,22 @@ export function dataKindsAnswer(answer: unknown): DataKindsAnswer {
  */
 export const MAP_SELECTION_META_KEY = "mapSelection" as const;
 
-/** What a map node is: a kind of the data map, or a part of the engine. */
+/**
+ * What a map node is: a kind of the data map, a part of the engine, or a
+ * thing of the whole graph (`graph.skeleton`, its entity id).
+ */
 export const MAP_SELECTION_TYPES = [
   "kind",
   "playbook",
   "automation",
   "tool",
+  "entity",
 ] as const;
 export type MapSelectionType = (typeof MAP_SELECTION_TYPES)[number];
 
 export interface MapSelection {
   type: MapSelectionType;
-  /** A kind's slug, or the engine part's id as `engine.map` names it. */
+  /** A kind's slug, the engine part's id as `engine.map` names it, or a thing's id. */
   id: string;
 }
 
