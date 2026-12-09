@@ -10238,6 +10238,26 @@ declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 		}, {}, {
 			$type: ToolAuthBinding;
 		}>;
+		authMethod: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "auth_method";
+			notNull: false;
+			tableName: "tools";
+		}, {}, {}>;
 		capabilities: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgJsonb";
@@ -10445,6 +10465,23 @@ declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			isPrimaryKey: false;
 			name: "metadata";
 			notNull: true;
+			tableName: "tools";
+		}, {}, {}>;
+		methodOf: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "method_of";
+			notNull: false;
 			tableName: "tools";
 		}, {}, {}>;
 		name: import("drizzle-orm/pg-core").PgColumn<{
@@ -20613,6 +20650,104 @@ export interface CapabilityNextAction {
 	/** Present exactly when `url` is. See `CapabilityActionSurface`. */
 	opensIn?: CapabilityActionSurface;
 }
+declare const settingsDeclarationSchema: z.ZodObject<{
+	fields: z.ZodArray<z.ZodObject<{
+		boundBy: z.ZodOptional<z.ZodEnum<{
+			freeSpace: "freeSpace";
+		}>>;
+		choicesFrom: z.ZodOptional<z.ZodObject<{
+			recipe: z.ZodString;
+		}, z.core.$strict>>;
+		default: z.ZodOptional<z.ZodUnknown>;
+		description: z.ZodOptional<z.ZodString>;
+		engine: z.ZodOptional<z.ZodObject<{
+			itemKind: z.ZodOptional<z.ZodString>;
+			setting: z.ZodString;
+		}, z.core.$strict>>;
+		integer: z.ZodOptional<z.ZodBoolean>;
+		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				type: z.ZodLiteral<"choice">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				type: z.ZodLiteral<"app">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				fields: z.ZodArray<z.ZodObject<{
+					default: z.ZodOptional<z.ZodUnknown>;
+					description: z.ZodOptional<z.ZodString>;
+					integer: z.ZodOptional<z.ZodBoolean>;
+					key: z.ZodString;
+					label: z.ZodString;
+					max: z.ZodOptional<z.ZodNumber>;
+					min: z.ZodOptional<z.ZodNumber>;
+					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+						icon: z.ZodOptional<z.ZodString>;
+						label: z.ZodOptional<z.ZodString>;
+						value: z.ZodString;
+					}, z.core.$strict>>>;
+					required: z.ZodOptional<z.ZodBoolean>;
+					type: z.ZodEnum<{
+						boolean: "boolean";
+						choice: "choice";
+						number: "number";
+						text: "text";
+					}>;
+				}, z.core.$strict>>;
+				type: z.ZodLiteral<"object">;
+			}, z.core.$strict>
+		], "type">>;
+		key: z.ZodString;
+		label: z.ZodString;
+		max: z.ZodOptional<z.ZodNumber>;
+		maxItems: z.ZodOptional<z.ZodNumber>;
+		min: z.ZodOptional<z.ZodNumber>;
+		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodOptional<z.ZodString>;
+			value: z.ZodString;
+		}, z.core.$strict>>>;
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			app: "app";
+			boolean: "boolean";
+			choice: "choice";
+			duration: "duration";
+			folder: "folder";
+			list: "list";
+			location: "location";
+			number: "number";
+			size: "size";
+			text: "text";
+		}>;
+		unit: z.ZodOptional<z.ZodEnum<{
+			GB: "GB";
+			MB: "MB";
+			TB: "TB";
+			hours: "hours";
+			minutes: "minutes";
+			seconds: "seconds";
+		}>>;
+	}, z.core.$strict>>;
+	version: z.ZodOptional<z.ZodNumber>;
+}, z.core.$strict>;
+export type SettingsDeclaration = z.infer<typeof settingsDeclarationSchema>;
+/** One problem with a set of values, by setting key (`null` = the whole set). */
+export interface SettingsProblem {
+	key: string | null;
+	message: string;
+}
+declare const COMPUTER_OSES: readonly [
+	"darwin",
+	"linux",
+	"win32"
+];
+export type ComputerOs = (typeof COMPUTER_OSES)[number];
+declare const osPostInstallSchema: z.ZodObject<{
+	steps: z.ZodArray<z.ZodString>;
+	url: z.ZodOptional<z.ZodString>;
+}, z.core.$strict>;
+export type PostInstall = z.infer<typeof osPostInstallSchema>;
 export type CapabilityCardStatus = "available" | "connected" | "draft" | "needs_connection" | "partial" | "ready" | "unavailable";
 export interface CapabilityCardConnection {
 	required: boolean;
@@ -25833,104 +25968,6 @@ export interface AskResult {
 	 */
 	queue?: AskQueueBlock;
 }
-declare const settingsDeclarationSchema: z.ZodObject<{
-	fields: z.ZodArray<z.ZodObject<{
-		boundBy: z.ZodOptional<z.ZodEnum<{
-			freeSpace: "freeSpace";
-		}>>;
-		choicesFrom: z.ZodOptional<z.ZodObject<{
-			recipe: z.ZodString;
-		}, z.core.$strict>>;
-		default: z.ZodOptional<z.ZodUnknown>;
-		description: z.ZodOptional<z.ZodString>;
-		engine: z.ZodOptional<z.ZodObject<{
-			itemKind: z.ZodOptional<z.ZodString>;
-			setting: z.ZodString;
-		}, z.core.$strict>>;
-		integer: z.ZodOptional<z.ZodBoolean>;
-		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
-			z.ZodObject<{
-				type: z.ZodLiteral<"choice">;
-			}, z.core.$strict>,
-			z.ZodObject<{
-				type: z.ZodLiteral<"app">;
-			}, z.core.$strict>,
-			z.ZodObject<{
-				fields: z.ZodArray<z.ZodObject<{
-					default: z.ZodOptional<z.ZodUnknown>;
-					description: z.ZodOptional<z.ZodString>;
-					integer: z.ZodOptional<z.ZodBoolean>;
-					key: z.ZodString;
-					label: z.ZodString;
-					max: z.ZodOptional<z.ZodNumber>;
-					min: z.ZodOptional<z.ZodNumber>;
-					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-						icon: z.ZodOptional<z.ZodString>;
-						label: z.ZodOptional<z.ZodString>;
-						value: z.ZodString;
-					}, z.core.$strict>>>;
-					required: z.ZodOptional<z.ZodBoolean>;
-					type: z.ZodEnum<{
-						boolean: "boolean";
-						choice: "choice";
-						number: "number";
-						text: "text";
-					}>;
-				}, z.core.$strict>>;
-				type: z.ZodLiteral<"object">;
-			}, z.core.$strict>
-		], "type">>;
-		key: z.ZodString;
-		label: z.ZodString;
-		max: z.ZodOptional<z.ZodNumber>;
-		maxItems: z.ZodOptional<z.ZodNumber>;
-		min: z.ZodOptional<z.ZodNumber>;
-		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-			icon: z.ZodOptional<z.ZodString>;
-			label: z.ZodOptional<z.ZodString>;
-			value: z.ZodString;
-		}, z.core.$strict>>>;
-		required: z.ZodOptional<z.ZodBoolean>;
-		type: z.ZodEnum<{
-			app: "app";
-			boolean: "boolean";
-			choice: "choice";
-			duration: "duration";
-			folder: "folder";
-			list: "list";
-			location: "location";
-			number: "number";
-			size: "size";
-			text: "text";
-		}>;
-		unit: z.ZodOptional<z.ZodEnum<{
-			GB: "GB";
-			MB: "MB";
-			TB: "TB";
-			hours: "hours";
-			minutes: "minutes";
-			seconds: "seconds";
-		}>>;
-	}, z.core.$strict>>;
-	version: z.ZodOptional<z.ZodNumber>;
-}, z.core.$strict>;
-export type SettingsDeclaration = z.infer<typeof settingsDeclarationSchema>;
-/** One problem with a set of values, by setting key (`null` = the whole set). */
-export interface SettingsProblem {
-	key: string | null;
-	message: string;
-}
-declare const COMPUTER_OSES: readonly [
-	"darwin",
-	"linux",
-	"win32"
-];
-export type ComputerOs = (typeof COMPUTER_OSES)[number];
-declare const osPostInstallSchema: z.ZodObject<{
-	steps: z.ZodArray<z.ZodString>;
-	url: z.ZodOptional<z.ZodString>;
-}, z.core.$strict>;
-export type PostInstall = z.infer<typeof osPostInstallSchema>;
 /**
  * What can start agents on a computer: its runner, online or not, and the
  * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
@@ -65404,6 +65441,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
+					authMethod: string | null;
 					capabilities: ToolVerbCatalogEntry[];
 					config: unknown;
 					createdAt: Date;
@@ -65415,6 +65453,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					inputSchema: unknown;
 					kind: ToolKind;
 					metadata: unknown;
+					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
 					updatedAt: Date;
@@ -67740,6 +67779,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				inputSchema?: Record<string, unknown> | undefined;
 				kind: "api" | "builtin" | "external" | "mcp" | "provider" | "script";
 				metadata?: Record<string, unknown> | undefined;
+				methods?: {
+					acts?: "bot" | "person" | null | undefined;
+					authBinding?: "per_agent" | "per_entity" | "per_user" | "static" | undefined;
+					config?: Record<string, unknown> | undefined;
+					credentialRef: string;
+					gives?: string[] | undefined;
+					key: string;
+					label?: string | null | undefined;
+					podWide?: boolean | undefined;
+					rank: number;
+				}[] | undefined;
 				name: string;
 				reasoning?: string | undefined;
 				source?: string | undefined;
@@ -67828,6 +67878,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId: string | null;
 				approved: boolean;
 				authBinding: ToolAuthBinding;
+				authMethod: string | null;
 				capabilities: ToolVerbCatalogEntry[];
 				config: unknown;
 				createdAt: Date;
@@ -67839,6 +67890,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				inputSchema: unknown;
 				kind: ToolKind;
 				metadata: unknown;
+				methodOf: string | null;
 				name: string;
 				status: "active" | "error" | "inactive";
 				updatedAt: Date;
@@ -67919,6 +67971,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
+					authMethod: string | null;
 					capabilities: ToolVerbCatalogEntry[];
 					config: unknown;
 					createdAt: Date;
@@ -67930,6 +67983,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					inputSchema: unknown;
 					kind: ToolKind;
 					metadata: unknown;
+					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
 					updatedAt: Date;

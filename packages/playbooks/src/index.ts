@@ -2686,11 +2686,45 @@ export interface CapabilityToolDef {
   authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
   /** What the login will be allowed to do (display only). */
   scopes?: string[];
+  /**
+   * Several ways to connect this tool (design 26e884d9): each carries its own
+   * credential instead of the tool-level `credentialRef` / `authBinding` /
+   * `scopes`. The rule is `capabilityAuthProblems` and the normalised read is
+   * `toolAuthMethods` (@synap-core/types/capability-manifest); the installer
+   * writes one tool row per method, tied to the tool's own (anchor) row.
+   */
+  methods?: CapabilityToolMethodDef[];
+  /** Method keys, most preferred first (absent: declaration order). */
+  preference?: string[];
   /** A tool is never a one-shot playbook: `generate` is a playbook executor only. */
   executor?: Exclude<ExecutorRef, "generate">;
   config?: Record<string, unknown>;
   /** Descriptive behavioral config stored in tool.metadata (does NOT reset approval). */
   metadata?: Record<string, unknown>;
+}
+
+/**
+ * One way to connect a tool (`CapabilityToolDef.methods[]`). Mirrors
+ * `ToolAuthMethodSource` (@synap-core/types/capability-manifest), which this
+ * package does not depend on; the installer reads it through `toolAuthMethods`.
+ */
+export interface CapabilityToolMethodDef {
+  /** What a verb's `methods` and the tool's `preference` name it by. */
+  key: string;
+  /** What the connect screen calls it ("Synap's GitHub App"). */
+  label: string;
+  /** A `<scheme>://` ref or a template-local `vault[].ref`, like a tool's. */
+  credentialRef: string;
+  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  scopes?: string[];
+  /** Who its calls act as. */
+  acts: "bot" | "person";
+  /** What it adds beyond the verbs (e.g. `["events"]`). */
+  gives?: string[];
+  /** Only a pod admin connects it. */
+  podWide?: boolean;
+  /** Laid over the tool's `config` on the method's row. */
+  config?: Record<string, unknown>;
 }
 
 /**
@@ -2854,6 +2888,12 @@ export interface CapabilitySkillDef {
    * each name to the created tool's id and writes `skill → requires → tool` links.
    */
   requires?: string[];
+  /**
+   * The method keys of its tool that can serve this verb (absent: every
+   * method). Read by the dispatcher's method pick; checked by
+   * `capabilityAuthProblems`.
+   */
+  methods?: string[];
   /**
    * The abstract INTENT this verb serves — the routing axis carried onto the
    * derived `ToolVerbCatalogEntry.intent`. Optional; a teaching (`instruction`)

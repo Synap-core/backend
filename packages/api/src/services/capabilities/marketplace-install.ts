@@ -1016,6 +1016,12 @@ async function assertNoTakeover(
       } else if (name) {
         toolNames.push(name);
       }
+      // Several ways to connect: the install adopts a row already holding a
+      // method's credential, so each method's ref is a claim like a tool's.
+      for (const m of bagsOf(t.methods)) {
+        const methodRef = textOf(m.credentialRef);
+        if (methodRef && !ownRefs.has(methodRef)) toolRefs.push(methodRef);
+      }
     }
     if (toolRefs.length > 0) {
       const [hit] = await db
