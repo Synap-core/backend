@@ -56,6 +56,17 @@ describe("fillHeightOf: the window under where the frame sits", () => {
       fillHeightOf({ top: 2000, scrolled: 0, viewport: 800, gap: 96 })
     ).toBe(FILL_MIN_HEIGHT);
   });
+
+  it("takes a page's own minimum: the map above a phone's sheet fits its region", () => {
+    // A 700 px phone, the sheet at 42 % (294 + 12 px): the region is 300 px
+    // under a 94 px top; the default minimum would draw 420 under the sheet.
+    expect(
+      fillHeightOf({ top: 94, scrolled: 0, viewport: 700, gap: 306, min: 160 })
+    ).toBe(300);
+    expect(
+      fillHeightOf({ top: 94, scrolled: 0, viewport: 700, gap: 306 })
+    ).toBe(FILL_MIN_HEIGHT);
+  });
 });
 
 describe("what the frame watches and how far it is scrolled", () => {

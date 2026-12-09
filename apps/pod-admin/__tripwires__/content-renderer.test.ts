@@ -505,6 +505,15 @@ describe("content is drawn, never injected", () => {
         // one body frame at most (`engine-home-renderer.test.ts`).
         join("app", "(admin)", "automations", "[id]", "page.tsx"),
         join("app", "(admin)", "processes", "[id]", "page.tsx"),
+        // Data and Engine (decision 573c6a88): the section's map as the
+        // screen (`GraphMapView`), one frame per page (`graph-cell.test.tsx`).
+        join(
+          "app",
+          "(admin)",
+          "components",
+          "map-section",
+          "map-section-page.tsx"
+        ),
         join("app", "_lib", "beside", "beside-panel.tsx"),
         join("app", "open", "_views", "automation-view.tsx"),
         join("app", "open", "_views", "capability-view.tsx"),

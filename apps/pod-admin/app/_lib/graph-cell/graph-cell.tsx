@@ -13,9 +13,15 @@
  *     plan, said in a plain tone (no mark, no Retry, no frame);
  *   - a failed renderer read: the failure with Retry (`FailedWithDoor`);
  *   - a cell this pod hides: "can't be shown here", beside the page's door.
+ *
+ * On Data and Engine the map IS the screen (decision 573c6a88, `screen`): it
+ * fills the region its page gives it, and its host shows the selected node
+ * beside it (`MAP_HOST_SELECTS` on the frame's filters, the panel of
+ * `map-section-page.tsx`).
  */
 
 import type { ReactNode } from "react";
+import { MAP_HOST_SELECTS } from "@synap-core/types/cell-bridge";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import {
@@ -31,6 +37,8 @@ export const GRAPH_MAPS = ["data-map", "engine-map", "kinds-map"] as const;
 export type GraphMapId = (typeof GRAPH_MAPS)[number];
 
 const NO_FILTERS = { filters: {} };
+/** The map on its own page: the host shows the node the person selects. */
+const HOST_SELECTS = { filters: { ...MAP_HOST_SELECTS } };
 
 function MapAbsent({
   map,
@@ -67,12 +75,19 @@ export function GraphMapView({
   placement,
   onRetry,
   door,
+  screen = false,
 }: {
   map: GraphMapId;
   placement: BundleCellPlacement;
   onRetry: () => void;
   /** The page's door beside a map that is not drawn. */
   door?: ReactNode;
+  /**
+   * The map is the page's screen: it fills its region (the frame takes the
+   * window's height under it, `FillBottomGapContext` says what stays under
+   * it), and the page shows the selected node beside it.
+   */
+  screen?: boolean;
 }) {
   const t = useT(GRAPH_CELL_CATALOGS);
   switch (placement.state) {
@@ -91,10 +106,17 @@ export function GraphMapView({
       return <MapAbsent map={map} plan door={door} />;
     case "cell":
       return (
-        <div className="h-[720px] min-h-[480px] overflow-hidden rounded-lg">
+        <div
+          className={
+            screen
+              ? "h-full min-h-0 overflow-hidden rounded-lg"
+              : "h-[720px] min-h-[480px] overflow-hidden rounded-lg"
+          }
+          data-testid={`${map}-frame`}
+        >
           <CellByKey
             cellKey={placement.cellKey}
-            identity={NO_FILTERS}
+            identity={screen ? HOST_SELECTS : NO_FILTERS}
             workspaceId={null}
             title={t(`${map}.frame`)}
             fill
@@ -116,18 +138,5 @@ export function GraphMap({ map, door }: { map: GraphMapId; door?: ReactNode }) {
       onRetry={() => void status.refetch()}
       door={door}
     />
-  );
-}
-
-/** A section dashboard's map: its heading, then the map. */
-export function GraphMapSection({ map }: { map: GraphMapId }) {
-  const t = useT(GRAPH_CELL_CATALOGS);
-  return (
-    <section aria-label={t(`${map}.frame`)} className="flex flex-col gap-2">
-      <h2 className="text-[14px] font-medium tracking-tight text-foreground">
-        {t(`${map}.title`)}
-      </h2>
-      <GraphMap map={map} />
-    </section>
   );
 }
