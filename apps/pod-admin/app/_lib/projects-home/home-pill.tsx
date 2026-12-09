@@ -46,6 +46,7 @@ import { COMMAND_BAR_CATALOGS } from "../command-bar/copy";
 import {
   processHref,
   RouteAsk,
+  RouteFileLine,
   RouteRowView,
   RouteSaid,
   useIntentRoutes,
@@ -269,6 +270,7 @@ export function HomePill() {
             </div>
           )}
 
+          {!routes.asking && <RouteFileLine attached={attached} />}
           <RouteSaid routes={routes} />
 
           {search.findFailed && (

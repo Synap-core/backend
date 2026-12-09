@@ -12,7 +12,10 @@
  * Enter takes the first row, once the list has settled for the words typed.
  *
  * An attachment has no door to a find, and none to a process run: with one
- * attached, the list offers only the routes that can carry it.
+ * attached, the list offers only the routes that can carry it. "Start work
+ * on" carries it only when the session will sit in a space that can hold the
+ * file (`SESSION_FROM_WORDS_HOLDS_FILE`): a route known to lose the file is
+ * not offered.
  */
 
 import {
@@ -35,6 +38,16 @@ export const NOTE_TITLE_MAX = 80;
  * processes match most sentences.
  */
 export const STRONG_MATCH_TERMS = 2;
+
+/**
+ * Whether a session started from the input's words lands in a space that can
+ * hold a file. Today it does not, and that is known before the act: the start
+ * door places a session by what the start names (its playbook, subject,
+ * parent or project, `resolve-session-workspace.ts`), this input names none
+ * of them, and the upload door refuses a file with no space (finding
+ * 7d60729a). When a start from here can name a space, this becomes a read.
+ */
+export const SESSION_FROM_WORDS_HOLDS_FILE = false;
 
 // ─── The matched process ────────────────────────────────────────────────────
 
@@ -164,6 +177,11 @@ export function intentRows<F, P extends ProcessMatchLike>(input: {
   findKey: (result: F) => string;
   process: P | null;
   attached: boolean;
+  /**
+   * With a file: whether a session started here will hold it. Left out, the
+   * input's own answer (`SESSION_FROM_WORDS_HOLDS_FILE`).
+   */
+  sessionHoldsFile?: boolean;
   /** The find rows this placement draws (the pill caps, the bar does not). */
   cap?: number;
 }): IntentRow<F, P>[] {
@@ -185,8 +203,12 @@ export function intentRows<F, P extends ProcessMatchLike>(input: {
       rows.push({ kind: "find", key: input.findKey(result), result });
     }
   }
-  // A session needs a goal in words; a note can be the attachment alone.
-  if (words) rows.push({ kind: "session", key: "route-session" });
+  // A session needs a goal in words, and with a file a space to hold it; a
+  // note can be the attachment alone.
+  const holdsFile = input.sessionHoldsFile ?? SESSION_FROM_WORDS_HOLDS_FILE;
+  if (words && (!attached || holdsFile)) {
+    rows.push({ kind: "session", key: "route-session" });
+  }
   if (words || attached) rows.push({ kind: "note", key: "route-note" });
   return rows;
 }

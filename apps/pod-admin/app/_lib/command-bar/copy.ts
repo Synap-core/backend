@@ -38,6 +38,8 @@ export const en = {
   "attach.add": "Attach a file",
   "attach.remove": "Remove {name}",
   "attach.with": "{line} · with {name}",
+  "attach.noSession":
+    "A file needs a space to live in, and work started here has none yet. Keep it as a note.",
   "note.rowFile": "Keep as a note: {name}",
   "attach.empty": "{name} is empty. Pick another file.",
   "attach.tooLarge":
@@ -115,6 +117,8 @@ export const fr: Catalog<typeof en> = {
   "attach.add": "Joindre un fichier",
   "attach.remove": "Retirer {name}",
   "attach.with": "{line} · avec {name}",
+  "attach.noSession":
+    "Un fichier a besoin d’un espace où vivre, et un travail démarré ici n’en a pas encore. Gardez-le comme note.",
   "note.rowFile": "Garder comme note : {name}",
   "attach.empty": "{name} est vide. Choisissez un autre fichier.",
   "attach.tooLarge":

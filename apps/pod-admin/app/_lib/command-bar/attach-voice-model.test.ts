@@ -293,7 +293,7 @@ describe("a note kept with a file", () => {
 });
 
 describe("the list with a file attached", () => {
-  it("offers the two routes that carry it and no find row, whatever the pod found", () => {
+  it("offers no find row and no process, whatever the pod found: only the routes that carry it", () => {
     const rows = intentRows({
       typed: "crm",
       find: ["a", "b"],
@@ -310,6 +310,7 @@ describe("the list with a file attached", () => {
         signals: [],
       },
       attached: true,
+      sessionHoldsFile: true,
     });
     expect(rows.map((r) => r.kind)).toEqual(["session", "note"]);
   });

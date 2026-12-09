@@ -105,6 +105,7 @@ import { COMMAND_BAR_CATALOGS } from "../../_lib/command-bar/copy";
 import {
   processHref,
   RouteAsk,
+  RouteFileLine,
   RouteRowView,
   RouteSaid,
   useIntentRoutes,
@@ -912,6 +913,7 @@ export function SearchModal({
               </>
             </div>
 
+            {!routes.asking && <RouteFileLine attached={attached} />}
             <RouteSaid routes={routes} onDoor={onClose} />
 
             {findFailed && (
