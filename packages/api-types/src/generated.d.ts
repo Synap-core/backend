@@ -10,6 +10,7 @@ declare const WAIT_KINDS: readonly [
 	"try_it",
 	"access",
 	"decide",
+	"agent_not_running",
 	"their_reply",
 	"their_document",
 	"signature",
@@ -24115,6 +24116,10 @@ export type HolderSource = {
 	from: "waiting_on";
 } | {
 	from: "roster";
+}
+/** A handed session nobody runs (0497, `nobody-running.ts`). */
+ | {
+	from: "nobody_running";
 };
 /**
  * The process the holder's agent runs in (`session_runners`, see the header):
@@ -29475,7 +29480,8 @@ export interface HandoffAgent {
 	/** Why not, in `route()`'s words; `null` when it can. */
 	whyNot: RouteRefusal | null;
 	/**
-	 * pull: it called the pod within `PULL_LIVE_WINDOW_MS`; dispatch: its
+	 * pull: a runner served it within `PULL_LIVE_WINDOW_MS` (`nobodyRuns ===
+	 * false`; a key used by a conversation is not a runner); dispatch: its
 	 * binding resolves without an error; pod: the pod runs it itself.
 	 */
 	live: boolean;
@@ -29483,7 +29489,7 @@ export interface HandoffAgent {
 	lastSeenAt: string | null;
 	/**
 	 * The newest call a process RUNNING this agent made (`X-Synap-Runner`,
-	 * 0385); `null` = no runner ever said so. `live` does not read it yet.
+	 * 0385); `null` = no runner ever said so. A pull agent's `live` reads it.
 	 */
 	servedAt: string | null;
 	/**
@@ -33574,7 +33580,9 @@ export type SignalKind =
  * (a question, a plan to accept) (0384; decision D-R1, the rule's
  * `classifyRunnerWait`). ONE row per session, whatever its runners; the
  * door is the session. Its runner word rides in `why`, its wait kind in
- * `waitKind` (`approval` / `answer`, the one runner order).
+ * `waitKind` (`approval` / `answer`, the one runner order). Also a session
+ * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
+ * kind `agent_not_running`, the person starts it or picks another runner.
  */
  | "session-permission"
 /**
@@ -34085,13 +34093,22 @@ export interface OwedSlotSignalInput {
 	blockerKey?: string;
 	clearedBy?: SlotClearedBy;
 }
-/** One session waiting for the person at the terminal (`listSessionsWaitingForPermission`). */
+/**
+ * One session waiting for the person at the terminal
+ * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ */
 export interface PermissionSessionSignalInput {
 	id: string;
 	title: string | null;
 	goal: string | null;
-	/** Its most urgent live runner word: `needs_permission` or `needs_answer`. */
-	runnerState: LiveRunnerState;
+	/** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
+	runnerState: LiveRunnerState | null;
+	/** Nobody runs the agent it was handed to (0497): that agent. */
+	notRunning?: {
+		agentName: string | null;
+		agentUserId: string;
+	};
 	/** When its longest-waiting live runner began to wait. */
 	since: Date;
 	projectId?: string | null;
@@ -46239,7 +46256,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "decision" | "person" | "proposal" | "pull_request" | "session" | "slot" | "thing";
 								label: string;
 								url?: string | undefined;
-								waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 							} | null;
 							unlocks: {
 								label: string;
@@ -46249,7 +46266,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								blockedReason: string | null;
 								blockerKey: string | null;
 								reason: "access" | "another_work" | "approval" | "date" | "external" | "input" | "outside_world";
-								waitKind: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
+								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
 							} | null;
 						} | {
 							status: "unavailable";
@@ -46330,7 +46347,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "decision" | "person" | "proposal" | "pull_request" | "session" | "slot" | "thing";
 								label: string;
 								url?: string | undefined;
-								waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 							} | null;
 							unlocks: {
 								label: string;
@@ -46340,7 +46357,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								blockedReason: string | null;
 								blockerKey: string | null;
 								reason: "access" | "another_work" | "approval" | "date" | "external" | "input" | "outside_world";
-								waitKind: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
+								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
 							} | null;
 						} | {
 							status: "unavailable";
@@ -53619,7 +53636,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							dateBinding?: string | undefined;
 							on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 							refFrom?: string | undefined;
-							waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+							waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 						} | undefined;
 					}[];
 					profileKind: "kind" | "role";
@@ -53693,7 +53710,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						dateBinding?: string | undefined;
 						on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 						refFrom?: string | undefined;
-						waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					} | undefined;
 				}[];
 				profileKind: "kind" | "role";
@@ -53800,7 +53817,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						live: boolean;
 						sessionId: string;
 						since: string;
-						waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					}[];
 					workspaceId: string | null;
 				}[];
@@ -53828,7 +53845,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					live: boolean;
 					sessionId: string;
 					since: string;
-					waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+					waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					workspaceId: string | null;
 				}[];
 			};

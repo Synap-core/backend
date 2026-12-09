@@ -926,6 +926,7 @@ export function parseRunReport(
 ): RunReport | undefined {
   const clean = (name: string) => {
     const v = read(name)?.trim();
+    // eslint-disable-next-line no-control-regex
     return v && v.length <= 2048 && !/[\x00-\x1F\x7F]/.test(v) ? v : "";
   };
   const session = clean(SESSION_HEADER);

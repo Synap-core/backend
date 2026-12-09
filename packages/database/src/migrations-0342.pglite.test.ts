@@ -130,7 +130,9 @@ describe("migration 0342 — session_runners", () => {
       return { cols: cols.rows, pk: pk.rows.map((r) => r.attname) };
     };
     const fromBaseline = await shape(baselineCreate);
-    expect(fromBaseline).toEqual(await shape(M0342 + M0373 + M0384 + M0389 + M0497));
+    expect(fromBaseline).toEqual(
+      await shape(M0342 + M0373 + M0384 + M0389 + M0497)
+    );
     expect(fromBaseline.pk).toEqual([
       "client_key",
       "process_key",

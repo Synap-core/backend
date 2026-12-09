@@ -214,18 +214,16 @@ export async function listSessionsWaitingOnYouToRun(
       ...terminal.sessions,
       ...notRunning.sessions
         .filter((r) => !drawn.has(r.id))
-        .map(
-          (r): PermissionSessionSignalInput => ({
-            id: r.id,
-            title: r.title,
-            goal: r.goal,
-            runnerState: null,
-            notRunning: { agentUserId: r.agentUserId, agentName: r.agentName },
-            since: r.since,
-            projectId: r.projectId,
-            workspaceId: r.workspaceId,
-          })
-        ),
+        .map((r): PermissionSessionSignalInput => ({
+          id: r.id,
+          title: r.title,
+          goal: r.goal,
+          runnerState: null,
+          notRunning: { agentUserId: r.agentUserId, agentName: r.agentName },
+          since: r.since,
+          projectId: r.projectId,
+          workspaceId: r.workspaceId,
+        })),
     ],
     truncated: terminal.truncated || notRunning.truncated,
   };

@@ -552,9 +552,7 @@ describe("nobody is running it (0497)", () => {
       });
     } finally {
       await q(`delete from api_keys where id = $1`, [wakerKey]);
-      await q(`update users set agent_metadata = null where id = $1`, [
-        DEVBOX,
-      ]);
+      await q(`update users set agent_metadata = null where id = $1`, [DEVBOX]);
       await q(`update focus_sessions set started_at = now() where id = $1`, [
         S_NOBODY_RUNS,
       ]);

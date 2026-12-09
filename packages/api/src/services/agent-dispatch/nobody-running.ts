@@ -139,9 +139,7 @@ export async function listSessionsNobodyRuns(q: {
     .limit(NOBODY_RUNNING_SCAN_LIMIT + 1);
   if (candidates.length === 0) return { sessions: [], truncated: false };
   const truncatedScan = candidates.length > NOBODY_RUNNING_SCAN_LIMIT;
-  const ids = candidates
-    .slice(0, NOBODY_RUNNING_SCAN_LIMIT)
-    .map((c) => c.id);
+  const ids = candidates.slice(0, NOBODY_RUNNING_SCAN_LIMIT).map((c) => c.id);
 
   // 2. The agents that could be waiting on, by THE wake rule. Imported at
   // call time: the roster reads the agent-users router, which a static
