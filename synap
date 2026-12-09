@@ -158,6 +158,20 @@ else
 fi
 unset _env_config_script
 
+# ─── Scoped MinIO keys (deploy/storage-keys.sh) ───────────────────────────────
+# The services run on bucket-scoped IAM users, root stays in the minio
+# container (finding e9bd271a). Optional at source time: a deploy dir without
+# it keeps the root key, and every caller says so (_storage_keys_door).
+_storage_keys_script="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/deploy/storage-keys.sh"
+# shellcheck source=/dev/null
+[ -f "$_storage_keys_script" ] && source "$_storage_keys_script"
+unset _storage_keys_script
+_storage_keys_door() {
+    declare -F storage_keys_ensure >/dev/null && return 0
+    echo -e "${YELLOW}⚠️  deploy/storage-keys.sh is missing — the services keep the MinIO root key${NC}" >&2
+    return 1
+}
+
 _PGDATA_GUARD_DONE=0
 _run_pgdata_guard() {
     _PGDATA_GUARD_DONE=1
@@ -3676,6 +3690,11 @@ EOF
         "$install_manifest" > state/current-release.json || true
     _ue_caddyfile_mark_release
     _ue_provide_backup_mc
+    # Scoped MinIO users: minted on the running stack, the app services moved
+    # onto them (previous keys back if the backend is unhealthy).
+    if _storage_keys_door; then
+        storage_keys_apply || echo -e "${YELLOW}⚠️  MinIO scoped users not in place yet — the services run on the root key. Retry: synap storage-keys ensure${NC}"
+    fi
 
     # Every pod gets its own identity key (registered or not); a registration
     # below requires it and fails loudly on its own.
@@ -5058,6 +5077,26 @@ _ue_provide_backup_mc() {
         || _ue_warn "the backup service has no MinIO client yet ($(printf '%s' "$out" | tail -1)) — off-host snapshots fail until: synap backup init"
 }
 
+# Scoped MinIO users (deploy/storage-keys.sh, finding e9bd271a). Ensure runs
+# before the migrations and the canary swap (they start on what .env holds);
+# retire runs after the release verified, and removes only users no running
+# container holds. Both best-effort: the pod keeps working on what it had.
+_ue_storage_keys_ensure() {
+    _storage_keys_door || return 0
+    if storage_keys_ensure; then
+        [ "$SK_CHANGED" = 1 ] && _ue_log "MinIO: the services move to their scoped users with this update"
+    else
+        [ "$SK_CHANGED" = 1 ] && _ue_log "MinIO: some services move to their scoped users with this update"
+        _ue_warn "MinIO: a scoped user could not be made and verified — that service keeps its current key (synap storage-keys status)"
+    fi
+    return 0
+}
+_ue_storage_keys_retire() {
+    _storage_keys_door || return 0
+    storage_keys_retire || _ue_warn "MinIO: old scoped users not removed this time (synap storage-keys status)"
+    return 0
+}
+
 # Re-render + reinstall the systemd units from the INSTALLED `synap` (not the
 # staged copy this engine may run from: the units name the CLI's path), as the
 # installer does. Best-effort: a host without systemd/root keeps its cron line.
@@ -5673,6 +5712,10 @@ synap_update_engine() {
         _ue_caddy_validate || _ue_rollback "the Caddyfile does not validate"
     fi
     COMPOSE_CMD="docker compose" ensure_ory_databases || _ue_rollback "Ory database bootstrap failed"
+    # Scoped MinIO users (deploy/storage-keys.sh): minted and probed BEFORE the
+    # migrate runner and the canary swap, which then start on them. Never a
+    # rollback reason: a failure leaves .env as it was (root fallback) and says so.
+    _ue_storage_keys_ensure
 
     # 6. migrations (backend, kratos) — a throw rolls the images back; the
     #    schema stays where the migration left it (see _ue_rollback)
@@ -5711,6 +5754,7 @@ synap_update_engine() {
     fi
     _ue_caddyfile_mark_release
     _ue_provide_backup_mc
+    _ue_storage_keys_retire
     _ue_units_refresh
     _ue_tsdb_notice
     _ue_pg_size_notice
@@ -7964,20 +8008,25 @@ _res_load() {
         then {avg1: $l[0], avg5: $l[1], cores: $c} else null end'
 }
 
-# One disk: {label, path, totalBytes, usedBytes, availBytes, usedPct}, or
-# nothing when df cannot read it. usedPct is df's own Use%: used / (used +
+# One disk: {label, path, device, totalBytes, usedBytes, availBytes, usedPct},
+# or nothing when df cannot read it. usedPct is df's own Use%: used / (used +
 # avail), so the root-reserved blocks count as unavailable, as `df -h` shows.
+# device is df's Filesystem column: two labels on one filesystem name the same
+# device, which is how the pod draws them as ONE disk (their byte figures,
+# read moments apart on a busy disk, rarely match to the byte).
 _res_disk() { # <data|docker> <path>
-    local line
+    local line dev
     [ -n "$2" ] && [ -e "$2" ] || return 0
-    line="$(_res_timeout 10 df -B1 -P "$2" 2>/dev/null | awk 'NR == 2 { print $2, $3, $4 }')" || line=""
+    line="$(_res_timeout 10 df -B1 -P "$2" 2>/dev/null | awk 'NR == 2 { print $1, $2, $3, $4 }')" || line=""
     [ -n "$line" ] || return 0
-    jq -cn --arg l "$1" --arg p "$2" --arg v "$line" '
+    dev="${line%% *}"; line="${line#* }"
+    jq -cn --arg l "$1" --arg p "$2" --arg d "$dev" --arg v "$line" '
       def num: try (tonumber + 0) catch null;
       ($v | split(" ") | map(num)) as $n
       | if ($n | length) == 3 and all($n[]; type == "number") and ($n[1] + $n[2]) > 0 then
           {label: $l, path: $p, totalBytes: $n[0], usedBytes: $n[1], availBytes: $n[2],
            usedPct: (($n[1] * 1000 / ($n[1] + $n[2]) | round) / 10)}
+          + (if ($d | length) > 0 and ($d | length) <= 200 then {device: $d} else {} end)
         else empty end'
 }
 
@@ -8000,6 +8049,7 @@ _res_docker_df() {
       | ([.Images[]? | select((.Containers // 0) > 0 and (.Size // -1) >= 0 and (.SharedSize // -1) >= 0) | .Size - .SharedSize] | add // 0) as $used
       | {sampledAt: $at,
          buildCacheBytes: ([.BuildCache[]? | select(.Shared != true) | .Size // 0] | add // 0),
+         imagesBytes: .LayersSize,
          imagesReclaimableBytes: ([.LayersSize - $used, 0] | max)}' <<<"$raw" 2>/dev/null || true
 }
 
@@ -8032,6 +8082,10 @@ _res_sample() {
     if [ -n "$root" ] && [ "${root#/}" != "$root" ]; then
         d="$(_res_disk docker "$root")"; [ -z "$d" ] || disks="${disks:+${disks}$'\n'}${d}"
     fi
+    # The local backup copies' own disk (backups/postgres, often a second
+    # disk mounted there: a Proxmox mp0). On the deploy dir's filesystem it
+    # shares data's device and the pod draws it as data.
+    d="$(_res_disk backups "$(pwd -P)/backups/postgres")"; [ -z "$d" ] || disks="${disks:+${disks}$'\n'}${d}"
     json="$(jq -n --arg at "$(_res_now)" --arg kind "$(_res_host_kind)" --argjson mem "$mem" \
         --argjson pm "$(_res_pressure memory)" --argjson pc "$(_res_pressure cpu)" --argjson pi "$(_res_pressure io)" \
         --argjson load "$(_res_load)" --argjson docker "$(_res_docker_block)" --arg disks "$disks" '
@@ -8073,13 +8127,18 @@ _res_sample() {
 _CLEAN_RESTARTABLE=" backend backend-worker pod-admin realtime typesense minio redis kratos "
 _CLEAN_ID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
-# state/clean: created, and given to the backend's uid (deploy/Dockerfile:
-# nodejs -u 10001), by `synap units install` and every heal tick (a compose up
-# that found it missing made it root's). As root only.
+# The backend's writable dirs beside state/kit: state/clean (host actions) and
+# state/backup-plan (the backup plan, W2a: the backend writes plan.json, the
+# backup loop writes base.json). Created, and given to the backend's uid
+# (deploy/Dockerfile: nodejs -u 10001), by `synap units install` and every heal
+# tick (a compose up that found one missing made it root's). As root only.
 _clean_dir_layout() {
-    mkdir -p state/clean 2>/dev/null || return 0
-    chmod 755 state/clean 2>/dev/null || true
-    if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" state/clean 2>/dev/null || true; fi
+    local d
+    for d in state/clean state/backup-plan; do
+        mkdir -p "$d" 2>/dev/null || continue
+        chmod 755 "$d" 2>/dev/null || true
+        if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" "$d" 2>/dev/null || true; fi
+    done
     return 0
 }
 
@@ -9270,6 +9329,20 @@ cmd_reset() {
     echo "  2. Run 'synap services add <type>' to reprovision agent services"
 }
 
+# synap storage-keys status|ensure|rotate (deploy/storage-keys.sh;
+# runbook deploy/runbooks/rotate-storage-keys.md). Prints key ids, never secrets.
+cmd_storage_keys() {
+    _storage_keys_door || exit 1
+    cd "$(get_deploy_dir)" || exit 1
+    export SYNAP_DEPLOY_DIR="$(pwd)"
+    case "${1:-status}" in
+        status) storage_keys_status ;;
+        ensure) storage_keys_apply ;;
+        rotate) storage_keys_apply --rotate ;;
+        *) echo "usage: synap storage-keys status|ensure|rotate"; exit 2 ;;
+    esac
+}
+
 cmd_help() {
     cat << EOF
 ${BLUE}Synap - Unified CLI${NC}
@@ -9291,6 +9364,7 @@ ${YELLOW}Management:${NC}
   synap start [service]          Start services (all or specific)
   synap stop [service]           Stop services (interactive if no service)
   synap backup [label|init|push|drill|status]   Backups (synap backup --help)
+  synap storage-keys [status|ensure|rotate]     Scoped MinIO users (ids only; deploy/runbooks/rotate-storage-keys.md)
   synap restore --from-snapshot <id|latest>     Restore from the off-host repository
   synap restore <backups/postgres/<dir>>        Restore a local dump set
   synap config <action>          The one validated .env writer: get|set|unset|validate|diff|list|edit (synap config help)
@@ -9579,6 +9653,11 @@ case "${1:-help}" in
             set|unset|edit|apply) synap_update_lock "$(get_deploy_dir)" "synap config $2" || exit 1 ;;
         esac
         ;;
+    storage-keys)
+        case "${2:-}" in
+            ensure|rotate) synap_update_lock "$(get_deploy_dir)" "synap storage-keys $2" || exit 1 ;;
+        esac
+        ;;
 esac
 
 case "${1:-help}" in
@@ -9709,6 +9788,10 @@ case "${1:-help}" in
     tunnel)
         shift
         cmd_tunnel "$@"
+        ;;
+    storage-keys)
+        shift
+        cmd_storage_keys "$@"
         ;;
     reset)
         shift

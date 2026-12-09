@@ -13,11 +13,13 @@ import {
   CELL_FRAME_NO_READS,
   CELL_FRAME_NO_WRITES,
   CELL_FRAME_PROPOSED_WRITE_REFUSED,
+  CELL_FRAME_REVIEW_WRITE_REFUSED,
   cellBridgeUnknownOp,
   createCellFrameHost,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
   type CellFrameHostOptions,
+  type CellFrameReview,
   type CellFrameProposed,
   type CellFrameWriteRequest,
 } from "./index.js";
@@ -25,6 +27,8 @@ import {
 const SPACE = "11111111-1111-4111-8111-111111111111";
 const ENTITY = "22222222-2222-4222-8222-222222222222";
 const VIEW = "33333333-3333-4333-8333-333333333333";
+/** The sample data a host in review answers from. */
+const SAMPLE = async () => ({ items: ["sample"] });
 
 /**
  * A fake frame window and the reply port its document hands over in its hello
@@ -78,6 +82,7 @@ function setup(overrides: Partial<CellFrameHostOptions> = {}) {
     openPanel: vi.fn(),
     openSurface: vi.fn(),
     contextUpdate: vi.fn(),
+    hotkey: vi.fn(),
   };
   const host = createCellFrameHost({
     frameWindow: () => current,
@@ -183,6 +188,24 @@ describe("the module frame host", () => {
     expect(on.status.mock.calls).toEqual([
       [{ state: "error", message: "Not a list", reason: "not-drawn" }],
       [{ state: "error", message: "boom" }],
+    ]);
+  });
+
+  it("an error that needs a subject reaches the host as needs-subject, not as a bare failure", async () => {
+    const { on, send } = setup();
+    await send({
+      type: "synap:error",
+      message: "This renderer was opened without anything to show.",
+      reason: "needs-subject",
+    });
+    expect(on.status.mock.calls).toEqual([
+      [
+        {
+          state: "error",
+          message: "This renderer was opened without anything to show.",
+          reason: "needs-subject",
+        },
+      ],
     ]);
   });
 
@@ -684,5 +707,213 @@ describe("a frame drawing a proposed state (frame contract v9)", () => {
       payload: { id: ENTITY, properties: { website: "x" } },
     });
     expect(write).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("review mode: a cell not approved yet (review-mode.ts)", () => {
+  it("every write is denied with the review reason, and nothing reaches the pod", async () => {
+    const { posted, write, send } = setup({
+      review: { source: "pod", sample: SAMPLE },
+    });
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "update_entity",
+      payload: { id: ENTITY, properties: { website: "x" } },
+    });
+    await send({
+      type: "synap:mutate",
+      id: "m2",
+      operation: "create_entity",
+      payload: { profileSlug: "task" },
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(posted.map((p) => p.message)).toEqual([
+      {
+        type: "synap:mutate:result",
+        id: "m1",
+        status: "denied",
+        error: CELL_FRAME_REVIEW_WRITE_REFUSED,
+      },
+      {
+        type: "synap:mutate:result",
+        id: "m2",
+        status: "denied",
+        error: CELL_FRAME_REVIEW_WRITE_REFUSED,
+      },
+    ]);
+  });
+
+  it("no link leaves it: navigate, a web address, open-panel and surface:open reach no host door", async () => {
+    const { on, send } = setup({
+      review: { source: "pod", sample: SAMPLE },
+    });
+    await send({
+      type: "synap:navigate",
+      target: { type: "entity", id: "e1" },
+    });
+    await send({
+      type: "synap:navigate",
+      target: { type: "url", url: "https://evil.example/x" },
+    });
+    await send({
+      type: "synap:open-panel",
+      id: "1",
+      panelType: "view",
+      resourceId: "v1",
+    });
+    await send({
+      type: "synap:surface:open",
+      surface: { kind: "entity", entityId: "e1" },
+    });
+    expect(on.navigate).not.toHaveBeenCalled();
+    expect(on.openExternal).not.toHaveBeenCalled();
+    expect(on.openPanel).not.toHaveBeenCalled();
+    expect(on.openSurface).not.toHaveBeenCalled();
+  });
+
+  it("a candidate of this pod reads SAMPLE data by default: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    for (const review of [
+      { source: "pod", sample } as const,
+      { source: "pod", sample, withMyData: false } as const,
+      // Only `true` opts in: a truthy look-alike is not the person's choice.
+      {
+        source: "pod",
+        sample,
+        withMyData: "true" as unknown as boolean,
+      } as const,
+    ]) {
+      const { posted, read, send } = setup({ review });
+      await send({
+        type: "synap:query",
+        id: "q1",
+        operation: "entities.list",
+        params: { profileSlug: "deal" },
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(posted[0]!.message).toMatchObject({
+        type: "synap:query:result",
+        id: "q1",
+        data: { items: ["sample"] },
+      });
+    }
+    expect(sample).toHaveBeenCalledWith("entities.list", {
+      profileSlug: "deal",
+    });
+  });
+
+  it("once the person chose Run with my data, a candidate of this pod reads through the host's door (the server narrows it)", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup({
+      review: { source: "pod", sample, withMyData: true },
+    });
+    await send({
+      type: "synap:query",
+      id: "q1",
+      operation: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(sample).not.toHaveBeenCalled();
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: [1] },
+    });
+  });
+
+  it("a candidate from outside the pod has no opt-in: sample data even with withMyData", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { read, send } = setup({
+      review: {
+        source: "outside",
+        sample,
+        withMyData: true,
+      } as unknown as CellFrameReview,
+    });
+    await send({
+      type: "synap:query",
+      id: "q1",
+      operation: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledTimes(1);
+  });
+
+  it("a candidate from outside the pod reads sample data only: the host's door is never called", async () => {
+    const sample = vi.fn(async () => ({ items: ["sample"] }));
+    const { posted, read, send } = setup({
+      review: { source: "outside", sample },
+    });
+    await send({
+      type: "synap:query",
+      id: "q1",
+      operation: "entities.list",
+      params: { profileSlug: "deal" },
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(sample).toHaveBeenCalledWith("entities.list", {
+      profileSlug: "deal",
+    });
+    expect(posted[0]!.message).toMatchObject({
+      type: "synap:query:result",
+      id: "q1",
+      data: { items: ["sample"] },
+    });
+  });
+
+  it("the same frame out of review writes and navigates as before", async () => {
+    const { on, write, send } = setup();
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "update_entity",
+      payload: { id: ENTITY, properties: { website: "x" } },
+    });
+    await send({
+      type: "synap:navigate",
+      target: { type: "entity", id: "e1" },
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(on.navigate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the hotkey door (frame-hotkeys.ts): the command bar's chord", () => {
+  it("hands ⌘K / Ctrl+K from this frame to on.hotkey, and answers nothing", async () => {
+    const { on, posted, windowPosted, read, send } = setup();
+    await send({ type: "synap:hotkey", key: "k", mod: true });
+    expect(on.hotkey).toHaveBeenCalledTimes(1);
+    expect(on.hotkey).toHaveBeenCalledWith({ key: "k", mod: true });
+    expect(posted).toEqual([]);
+    expect(windowPosted).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("forwards no other key: it is not a key relay", async () => {
+    const { on, send } = setup();
+    await send({ type: "synap:hotkey", key: "p", mod: true });
+    await send({ type: "synap:hotkey", key: "k", mod: false });
+    await send({ type: "synap:hotkey", key: "k" });
+    await send({ type: "synap:hotkey", key: "Enter", mod: true });
+    expect(on.hotkey).not.toHaveBeenCalled();
+  });
+
+  it("ignores the chord from another window or a real origin", async () => {
+    const { on, send } = setup();
+    const msg = { type: "synap:hotkey", key: "k", mod: true };
+    await send(msg, fakeFrame().frame);
+    await send(msg, undefined, "https://evil.example");
+    expect(on.hotkey).not.toHaveBeenCalled();
+  });
+
+  it("still opens the bar from a cell in review: the chord carries nothing out", async () => {
+    const { on, send } = setup({
+      review: { source: "outside", sample: SAMPLE },
+    });
+    await send({ type: "synap:hotkey", key: "k", mod: true });
+    expect(on.hotkey).toHaveBeenCalledTimes(1);
   });
 });

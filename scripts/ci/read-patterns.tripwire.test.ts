@@ -160,6 +160,43 @@ await db.select().from(events).where(where);`,
       ).toHaveLength(1);
     });
 
+    it("needs a constant LOWER bound: an upper bound alone is no bound (rule read-performance)", () => {
+      const read = (bound: string) =>
+        `${IMPORTS}await db.select({ s: events.sessionId }).from(events).where(and(inArray(events.sessionId, ids), ${bound})).groupBy(events.sessionId);`;
+      const at = (src: string) => sitesIn(src, "events-unbounded");
+      // upper only: refused (lt and lte)
+      expect(at(read("lt(events.timestamp, until)"))).toHaveLength(1);
+      expect(at(read("lte(events.timestamp, until)"))).toHaveLength(1);
+      // lower: accepted (gte, gt)
+      expect(at(read("gte(events.timestamp, since)"))).toHaveLength(0);
+      expect(at(read("gt(events.timestamp, since)"))).toHaveLength(0);
+      // both: accepted
+      expect(
+        at(read("gte(events.timestamp, since), lt(events.timestamp, until)"))
+      ).toHaveLength(0);
+      // SQL text, both spellings of each side
+      const tpl = (bound: string) =>
+        `${IMPORTS}const p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND ${bound})\`;`;
+      expect(at(tpl("e.timestamp < ${until}"))).toHaveLength(1);
+      expect(at(tpl("e.timestamp <= now()"))).toHaveLength(1);
+      expect(at(tpl("${since} > e.timestamp"))).toHaveLength(1);
+      expect(at(tpl("e.timestamp >= ${since}"))).toHaveLength(0);
+      expect(at(tpl("${since} <= e.timestamp"))).toHaveLength(0);
+      expect(
+        at(tpl("e.timestamp >= ${since} AND e.timestamp < ${until}"))
+      ).toHaveLength(0);
+      // relational API
+      expect(
+        at(
+          `${IMPORTS}await db.query.events.findMany({ where: (e, { lt }) => lt(e.timestamp, until) });`
+        )
+      ).toHaveLength(1);
+      // a justified upper-only read carries a read-guard reason
+      const guarded = `${IMPORTS}// read-guard: the table is pruned to the last day by retention
+await db.select().from(events).where(lt(events.timestamp, until));`;
+      expect(at(guarded)).toMatchObject([{ justified: true }]);
+    });
+
     it("a bound on one branch of a ternary is no bound (the work graph's liveness read)", () => {
       const read = (bound: string) =>
         `${IMPORTS}await db.select({ s: events.sessionId }).from(events).where(and(inArray(events.sessionId, ids), ${bound})).groupBy(events.sessionId);`;

@@ -33,6 +33,14 @@ const nextConfig: NextConfig = {
   // required, but listing it keeps Next.js's source-map probe happy when
   // the workspace symlink is followed during dev).
   transpilePackages: ["@synap-core/api-types", "@synap/governance-policy"],
+  // `next build` does not type-check again (decision 7cc27d66, founder,
+  // 7 Dec 2026). The package's `typecheck` script is the one check:
+  // `next typegen` writes the route and page types this build used to
+  // generate, then `tsc --noEmit` checks them with the app, in CI's
+  // `pnpm typecheck` before any image is built. The `tsc` inside `next build`
+  // measured 1.07 GB RSS on a pod host (6 Dec 2026) for a check CI had
+  // already run. Pinned by `__tripwires__/build-type-check.test.ts`.
+  typescript: { ignoreBuildErrors: true },
   // Every page that moved keeps its old URL working. Generated from the
   // `legacy` entries in `lib/console-nav.ts` (temporary 307s while the IA is
   // dogfooded), so a move is declared once, next to the page's new address.

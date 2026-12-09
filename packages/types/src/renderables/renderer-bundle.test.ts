@@ -293,7 +293,7 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(paths(d)).toEqual([]);
   });
 
-  it("a layer the kit or a layer imports must be in the bundle (frame contract 10 embeds it with them)", () => {
+  it("a layer the kit or a layer imports must be in the bundle (frame contract 20 embeds it with them)", () => {
     const d = layered();
     d.hostModules["kit:shared"] = mod("export const Icon = 1;");
     d.kitLayerExports!.shared = ["Icon"];
@@ -355,7 +355,7 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     expect(validateRendererBundleDefinition(noKit)).toEqual([]);
   });
 
-  it("at most 12 layers (contract 10: shared layers grouped by who uses them)", () => {
+  it("at most 12 layers (contract 20: shared layers grouped by who uses them)", () => {
     expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBe(12);
     // Every layer a bundle may carry fits in one hostModules read.
     expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBeLessThanOrEqual(
@@ -373,6 +373,38 @@ describe("kit layers, the document default and declared writes (contract v6)", (
     d.kitLayerExports!.z = ["Z"];
     expect(paths(d)).toEqual(["hostModules"]);
   });
+
+  it.each(["playbook", "automation", "run"] as const)(
+    "defaults.%s names an entity-detail cell, and nothing else",
+    (slot) => {
+      const withDetail = () => {
+        const d = layered();
+        d.cells.push({
+          key: "engine-page",
+          name: "Engine page",
+          code: 'import { Card } from "@synap/kit";\nexport default function P() { return null; }',
+          sha256: SHA,
+          contentKind: "entity-detail",
+          kitImports: ["Card"],
+        });
+        return d;
+      };
+      const ok = withDetail();
+      ok.defaults[slot] = "engine-page";
+      expect(paths(ok)).toEqual([]);
+      const wrongKind = withDetail();
+      wrongKind.defaults[slot] = "board";
+      expect(validateRendererBundleDefinition(wrongKind)).toEqual([
+        {
+          path: `defaults.${slot}`,
+          message: `"board" does not draw the ${slot} page (a cell whose contentKind is "entity-detail").`,
+        },
+      ]);
+      const missing = withDetail();
+      missing.defaults[slot] = "nope";
+      expect(paths(missing)).toEqual([`defaults.${slot}`]);
+    }
+  );
 
   it("kitLayerExports names exactly the layers present", () => {
     const missing = layered();

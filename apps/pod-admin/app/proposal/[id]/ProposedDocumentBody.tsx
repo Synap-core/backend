@@ -21,6 +21,11 @@ import { documentReading } from "./proposal-record-model";
 /** A whole HTML document: only a doctype or `<html>` opening counts. */
 const HTML_PAGE = /^\uFEFF?\s*<(?:!doctype\s+html|html[\s>])/i;
 
+/** Whether a proposed body is a whole HTML page, not markdown. */
+export function isHtmlPage(content: string): boolean {
+  return HTML_PAGE.test(content);
+}
+
 export function ProposedDocumentBody({
   content,
   html,

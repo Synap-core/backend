@@ -21,6 +21,7 @@ export const REVIEW_PACKAGE_LABELS = {
   "hand-offs": "Hand-offs",
   knowledge: "Knowledge",
   bookkeeping: "Bookkeeping",
+  "heads-up": "Heads-up",
 } as const satisfies Readonly<Record<string, string>>;
 
 /** A package's words; an unknown package humanizes rather than leaks. */

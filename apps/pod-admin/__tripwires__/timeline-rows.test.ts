@@ -43,13 +43,21 @@ const src = (p: string) => stripComments(readFileSync(p, "utf8"), "ts");
 const files = walk(APP);
 /** Reads the audit log for a lookup, not to draw a chain of events. */
 const LOOKUPS = ["(admin)/components/search-modal.tsx"];
+/**
+ * Reads the feed and hands the rows to the drawing file beside it (the
+ * document's time panel: `time-panel.tsx` reads, `time-panel-view.tsx` draws
+ * on the request story's rail and is scanned below).
+ */
+const READS_FOR_A_DRAWING = ["_lib/object/time/time-panel.tsx"];
 const TIMELINE_PAGES = files.filter((f) => {
   if (LOOKUPS.some((l) => f.endsWith(l))) return false;
+  if (READS_FOR_A_DRAWING.some((l) => f.endsWith(l))) return false;
   const s = src(f);
   return (
     /\b(listAuditLogs|activity\.list)\.use/.test(s) ||
     /export function HistoryList\b/.test(s) ||
-    (/_lib\/object\/history\/[^/]+\.tsx$/.test(f) && f.endsWith(".tsx"))
+    (/_lib\/object\/history\/[^/]+\.tsx$/.test(f) && f.endsWith(".tsx")) ||
+    /_lib\/object\/time\/[^/]+-view\.tsx$/.test(f)
   );
 });
 /** The request story's rail item, imported from its one home. */
@@ -66,6 +74,14 @@ describe("history and audit rows are the shared timeline row", () => {
     expect(
       TIMELINE_PAGES.some((f) =>
         f.endsWith("_lib/object/history/history-line.tsx")
+      )
+    ).toBe(true);
+  });
+
+  it("the scan reaches the document's time panel, which draws on the same rail", () => {
+    expect(
+      TIMELINE_PAGES.some((f) =>
+        f.endsWith("_lib/object/time/time-panel-view.tsx")
       )
     ).toBe(true);
   });

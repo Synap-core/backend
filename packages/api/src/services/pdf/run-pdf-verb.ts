@@ -9,12 +9,15 @@
  *      the verb cannot take → `validation`.
  *   3. The engine call (`callStirling`): the stored bytes stream from storage
  *      to the engine; the result comes back buffered (≤ 50 MB) and sniffed.
- *   4. The output, through the GOVERNED file door
- *      (`createGovernedFileEntityFromBuffer`: honest `ai_agent` provenance for
- *      an agent, created or proposed). The source is never overwritten.
- *   5. One `derived_from` edge per source (new file → source), through the
- *      governed `relations.create` caller the handler built. A proposed file
- *      has no id yet, so its links are honestly `pending`, never faked.
+ *   4+5. The output, through THE one door for outside media
+ *      (`holdExternalMedia`, bytes in hand): the governed `file` create (honest
+ *      `ai_agent` provenance for an agent, created or proposed; the same bytes
+ *      the person already holds in this space are REUSED, never a second
+ *      file), then its link step: one `derived_from` edge per source (new
+ *      file → source) through the governed `relations.create` caller the
+ *      handler built. A proposed file has no id yet, so its links are
+ *      honestly `pending`, never faked. The source is never overwritten; an
+ *      output the door does not keep is a refusal (`PDF_RESULT_NOT_KEPT`).
  *
  * `pdf.info` stops after step 3 and returns the engine's JSON: it creates
  * nothing.
@@ -23,7 +26,12 @@
  * `uploadBufferAsFileEntity`, `createFileEntityForStoredDocument`).
  */
 import { db, getActingAgentUserId } from "@synap/database";
+import type { HeldMediaLink } from "@synap-core/types/capability-media";
 import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
+import {
+  heldMediaFailureSentence,
+  holdExternalMedia,
+} from "../media-copy/hold-external-media.js";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
 import { pdfText, type PdfCopyKey } from "./copy.js";
@@ -40,6 +48,7 @@ import {
   PDF_REFUSAL_CODES,
   probePdfEngine,
   refuse,
+  STIRLING_RESPONSE_MAX_BYTES,
   stirlingCallFor,
   toPdfRouteFor,
   type StirlingDeps,
@@ -48,15 +57,6 @@ import {
 
 /** The relation each new file carries to each of its sources. */
 export const DERIVED_FROM = "derived_from";
-
-/**
- * Scopes handed to the governed file door's caller context. That door's
- * `entities.create` reads none of them (governance keys on the acting agent and
- * the key grant in the request's ambient context, not on these); the value
- * mirrors the other non-HTTP caller of the door
- * (`connectors/ingest-inbound-attachments.ts`).
- */
-const FILE_DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
 
 /** The governed `relations.create` caller — the one procedure this runner uses. */
 export interface DerivedLinkCaller {
@@ -86,6 +86,11 @@ export interface PdfDerivedLink {
 export interface PdfVerbResult {
   /** `created`: the file exists now. `proposed`: it lands on approval. */
   status: "created" | "proposed";
+  /**
+   * The person already held these exact bytes as a file in this space: that
+   * file is the result (`fileEntityId`), nothing new was stored.
+   */
+  reused?: true;
   fileEntityId?: string;
   proposalId?: string;
   reviewUrl?: string;
@@ -177,27 +182,49 @@ export async function runPdfVerb(
   }
   const agentUserId = getActingAgentUserId() ?? ctx.agentUserId ?? undefined;
 
-  const { createGovernedFileEntityFromBuffer } =
-    await import("../../routers/create-governed-file-entity.js");
-  const stored = await createGovernedFileEntityFromBuffer({
-    buffer: result.bytes,
-    mimeType: result.mimeType,
-    filename,
-    title,
-    userId: ctx.userId,
-    workspaceId,
-    ...(agentUserId ? { agentUserId } : {}),
-    scopes: FILE_DOOR_SCOPES,
-    sessionId: ctx.sessionId ?? null,
-  });
-
   const sourceFileIds = sources.map((s) => s.id);
+  const report = await holdExternalMedia(
+    {
+      sources: [{ bytes: result.bytes, mime: result.mimeType, name: filename }],
+      actor: {
+        userId: ctx.userId,
+        workspaceId,
+        ...(agentUserId ? { agentUserId } : {}),
+        sessionId: ctx.sessionId ?? null,
+      },
+      origin: { kind: "capability", verb },
+      // The engine's output is buffered up to its own bound (the one it had
+      // before this door), not the door's 10 MB default.
+      policy: {
+        bufferedMaxBytes: STIRLING_RESPONSE_MAX_BYTES,
+        maxBytes: STIRLING_RESPONSE_MAX_BYTES,
+      },
+      as: { kind: "file", title },
+      // One edge per distinct source, new file → source.
+      links: {
+        entities: [...new Set(sourceFileIds)].map((entityId) => ({
+          entityId,
+          relation: DERIVED_FROM,
+        })),
+      },
+    },
+    { createRelation: (input) => caller.create(input) }
+  );
+  const item = report.items[0]!;
+  if (item.status === "failed") {
+    throw refuse(
+      pdfText("pdf.refusal.not_kept", { why: heldMediaFailureSentence(item) }),
+      item.reason === "denied" ? "permission" : "provider",
+      PDF_REFUSAL_CODES.resultNotKept
+    );
+  }
+
   const note =
     verb === "pdf.split" && result.mimeType === "application/zip"
       ? pdfText("pdf.note.split_zip")
       : undefined;
   const base = {
-    documentId: stored.documentId,
+    documentId: item.documentId!,
     title,
     mimeType: result.mimeType,
     size: result.bytes.length,
@@ -205,51 +232,20 @@ export async function runPdfVerb(
     ...(note ? { note } : {}),
   };
 
-  if (stored.status === "proposed") {
+  if (item.status === "proposed") {
     return {
       status: "proposed",
-      ...(stored.proposalId ? { proposalId: stored.proposalId } : {}),
-      ...(stored.reviewUrl ? { reviewUrl: stored.reviewUrl } : {}),
+      ...(item.proposalId ? { proposalId: item.proposalId } : {}),
+      ...(item.reviewUrl ? { reviewUrl: item.reviewUrl } : {}),
       ...base,
       link: "pending",
       links: [],
     };
   }
 
-  // One edge per distinct source, new file → source. Each through the governed
-  // relations door; an edge that fails is REPORTED (the file already exists and
-  // is not undone), never swallowed.
-  const links: PdfDerivedLink[] = [];
-  for (const sourceFileId of [...new Set(sourceFileIds)]) {
-    try {
-      const linked = (await caller.create({
-        sourceEntityId: stored.fileEntityId,
-        targetEntityId: sourceFileId,
-        type: DERIVED_FROM,
-        workspaceId,
-        metadata: { verb },
-      })) as { id?: string; status?: string; proposalId?: string };
-      if (linked.status === "proposed") {
-        links.push({
-          sourceFileId,
-          state: "proposed",
-          ...(linked.proposalId ? { proposalId: linked.proposalId } : {}),
-        });
-      } else {
-        links.push({
-          sourceFileId,
-          state: "linked",
-          ...(linked.id ? { relationId: linked.id } : {}),
-        });
-      }
-    } catch (err) {
-      links.push({
-        sourceFileId,
-        state: "failed",
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
+  // Each edge through the governed relations door; an edge that fails is
+  // REPORTED (the file already exists and is not undone), never swallowed.
+  const links = item.links.map(derivedLinkOf);
   const link = links.some((l) => l.state === "failed")
     ? "failed"
     : links.some((l) => l.state === "proposed")
@@ -258,10 +254,38 @@ export async function runPdfVerb(
 
   return {
     status: "created",
-    fileEntityId: stored.fileEntityId,
+    ...(item.status === "reused" ? { reused: true as const } : {}),
+    fileEntityId: item.fileEntityId!,
     ...base,
     link,
     links,
+  };
+}
+
+/**
+ * The door's account of one edge, in this verb's words: an edge made now or
+ * already there is `linked`. (`pending` is only ever on a PROPOSED file,
+ * answered above with no edge.)
+ */
+function derivedLinkOf(l: HeldMediaLink): PdfDerivedLink {
+  if (l.state === "linked" || l.state === "exists") {
+    return {
+      sourceFileId: l.target,
+      state: "linked",
+      ...(l.relationId ? { relationId: l.relationId } : {}),
+    };
+  }
+  if (l.state === "proposed") {
+    return {
+      sourceFileId: l.target,
+      state: "proposed",
+      ...(l.proposalId ? { proposalId: l.proposalId } : {}),
+    };
+  }
+  return {
+    sourceFileId: l.target,
+    state: "failed",
+    error: l.error ?? "the link was not made",
   };
 }
 

@@ -31,6 +31,7 @@ import {
   readSessionDeploys,
 } from "../services/focus-sessions/session-lean.js";
 import { sessionListConditions } from "../services/focus-sessions/session-list-conditions.js";
+import { SESSION_QUERY_MAX_CHARS } from "../services/focus-sessions/session-topics.js";
 import {
   resolveSessionSubject,
   sessionSubjectInputSchema,
@@ -763,7 +764,10 @@ export const focusSessionsRouter = router({
    * it, or filed in a goal whose method it is; each node's `playbookMatch`
    * says which), `subjectEntityId` to the sessions on one thing. Both are
    * clauses of the list's WHERE; goal-filed and worker sessions are often
-   * `run`-kind, so pair them with `kind: "all"`.
+   * `run`-kind, so pair them with `kind: "all"`. `query` narrows it to the
+   * sessions found by words (topics split on commas) or by meaning
+   * (`session-meaning.ts`), settled work of any age included; `topics` says
+   * what each topic found.
    */
   graph: protectedProcedure
     .input(
@@ -785,6 +789,11 @@ export const focusSessionsRouter = router({
           playbookId: z.string().uuid().optional(),
           /** Only the sessions on this thing: its subject, or a worker targeting it. */
           subjectEntityId: z.string().uuid().optional(),
+          /**
+           * Only the sessions found by these words: topics split on commas,
+           * every word of a topic in the title or goal (`session-topics.ts`).
+           */
+          query: z.string().max(SESSION_QUERY_MAX_CHARS).optional(),
         })
         .refine((i) => !(i.trackId && i.rootSessionId), {
           message: "Pass trackId or rootSessionId, not both.",
@@ -806,6 +815,7 @@ export const focusSessionsRouter = router({
             : undefined,
         playbookId: input.playbookId,
         subjectEntityId: input.subjectEntityId,
+        query: input.query,
       });
       // The apps draw the map from a few fields of each node: the rest of
       // the row stays on the pod (`WORK_GRAPH_APP_NODE_FIELDS`).
@@ -2223,7 +2233,8 @@ export const focusSessionsRouter = router({
     }),
 
   /**
-   * APPEND one agent to the session's roster.
+   * APPEND one agent to the session's roster — a person staffing their own
+   * session (relay "Give to agent", pod admin "Hand to another agent").
    *
    * Separate from `update` on purpose. `update.agentIds` REPLACES the array —
    * the only shape the column ever had, and the reason nothing could staff a
@@ -2231,21 +2242,56 @@ export const focusSessionsRouter = router({
    * list (a lost-update race between any two callers). This door appends, is
    * idempotent, and is the ONE writer that may do so; see
    * `services/focus-sessions/attach-session-agent.ts`.
+   *
+   * THE route's refusal first (`sessionHandOffRefusal`, the rule every hand-off
+   * door asks): a paused agent, one that does not act for the person, or one
+   * whose template and computer do not take this session's work
+   * (`wrong_work`) is refused by name and nothing is written.
+   *
+   * `removeAgentId` HANDS OVER: the agent it replaces (the one nobody runs)
+   * comes off the roster in the same act, through the ONE detach door
+   * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
+   * applies directly there too), after the append.
    */
   attachAgent: protectedProcedure
     .input(
       z.object({
         id: z.string().uuid(),
         agentId: z.string().min(1),
+        removeAgentId: z.string().min(1).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const { attachSessionAgent } =
+      const userId = requireUserId(ctx.userId);
+      const [owned] = await db
+        .select({ id: focusSessions.id })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, input.id), eq(focusSessions.userId, userId))
+        )
+        .limit(1);
+      if (!owned) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.id} not found`,
+        });
+      }
+      const { sessionHandOffRefusal } =
+        await import("../services/focus-sessions/agent-hand-off.js");
+      const refused = await sessionHandOffRefusal({
+        ownerId: userId,
+        sessionId: input.id,
+        agentId: input.agentId,
+      });
+      if (refused) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: refused });
+      }
+      const { attachSessionAgent, detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
       const result = await attachSessionAgent({
         sessionId: input.id,
         agentId: input.agentId,
-        userId: ctx.userId,
+        userId,
       });
       if (result.status === "not_found") {
         throw new TRPCError({
@@ -2253,7 +2299,26 @@ export const focusSessionsRouter = router({
           message: `Focus session ${input.id} not found`,
         });
       }
-      return { agentIds: result.agentIds, added: result.added };
+      const removing = input.removeAgentId?.trim();
+      if (!removing || removing === input.agentId.trim()) {
+        return {
+          agentIds: result.agentIds,
+          added: result.added,
+          removed: false,
+        };
+      }
+      const detached = await detachSessionAgent({
+        sessionId: input.id,
+        agentId: removing,
+        userId,
+      });
+      return detached.status === "detached"
+        ? {
+            agentIds: detached.agentIds,
+            added: result.added,
+            removed: detached.removed,
+          }
+        : { agentIds: result.agentIds, added: result.added, removed: false };
     }),
 
   /**

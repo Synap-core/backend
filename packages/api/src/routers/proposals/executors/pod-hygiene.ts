@@ -15,7 +15,11 @@
  *                            the conversions engine (pod admin only)
  *   pod_hygiene/cleanup_pack apply the APPROVED items of a pack through the
  *                            existing doors; items the reviewer rejected
- *                            (`proposals.rejectItem`) are skipped
+ *                            (`proposals.rejectItem`) are skipped. A v3 item
+ *                            whose action has a registered handler
+ *                            (`services/pod-hygiene/actions`) is measured
+ *                            again and applied by it; an action with no way
+ *                            to apply is refused, never a silent no-op
  */
 
 import { TRPCError } from "@trpc/server";
@@ -26,15 +30,19 @@ import {
   proposals,
   automations,
   focusSessions,
+  users,
   ProposalStatus,
   transitionProposal,
   UNDECIDED_PROPOSAL_STATUSES,
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
   and,
+  workUnitActorOf,
 } from "@synap/database";
 import {
   readPackItems,
+  type CleanupPackItemOf,
+  type CleanupPackAction,
   type ReadCleanupPackItem,
 } from "@synap-core/types/pod-hygiene";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
@@ -65,11 +73,25 @@ import {
   type ProposalExecutorResult,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
-import { applyItemPack } from "../../../services/proposals/item-pack.js";
+import {
+  applyItemPack,
+  type ItemApplyResult,
+} from "../../../services/proposals/item-pack.js";
+import {
+  CHANGED_SINCE_PROPOSED,
+  NEEDS_A_PERSON,
+  getCleanupAction,
+  snapshotDrifted,
+} from "../../../services/pod-hygiene/actions/index.js";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
 import { applyOutputMutations } from "../../../services/focus-sessions/update-session.js";
 import { owedAsks } from "../../../services/discover/loose-ends.js";
+import { ASK_SETTLED_SESSION_STATUSES } from "../../../services/pod-hygiene/cleanup-pack.js";
 import { loadRunCounts } from "../../../services/proposals/automation-health.js";
+
+/** The slot transition's reason when an approved cleanup pack withdraws an ask. */
+export const CLEANUP_PACK_WITHDRAW_REASON =
+  "Withdrawn in a cleanup you approved: nobody was waiting on it.";
 
 type ItemOutcome = StoredItemOutcome & {
   ref: string;
@@ -114,6 +136,30 @@ async function markApproved(
   );
 }
 
+/**
+ * A PERSON approves this pack now: the row is not an automatic approval, and
+ * the approver is not an agent principal (the approve doors refuse agents
+ * already; this is the executor's own floor for `humanApprovalOnly`).
+ */
+async function packDecidedByAPerson(
+  packId: string,
+  approverUserId: string
+): Promise<boolean> {
+  const [[row], [approver]] = await Promise.all([
+    db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, packId)),
+    db
+      .select({ type: users.userType })
+      .from(users)
+      .where(eq(users.id, approverUserId)),
+  ]);
+  return (
+    row?.status !== ProposalStatus.AUTO_APPROVED && approver?.type !== "agent"
+  );
+}
+
 /** The human a pack is for — every owner-scoped door runs as them. */
 function packOwner(proposal: ProposalExecutorArgs["proposal"]): string {
   const owner =
@@ -129,11 +175,63 @@ function packOwner(proposal: ProposalExecutorArgs["proposal"]): string {
   return owner;
 }
 
+/**
+ * A v3 item of an action with a registered handler: measured again, refused
+ * when anything it measured moved since filing, then applied by the handler.
+ * Exported for the behavioural test.
+ */
+export async function applyHandledItem(
+  item: ReadCleanupPackItem,
+  ctx: {
+    ownerUserId: string;
+    approverUserId: string;
+    packId: string;
+    /** A person approved this pack (not an automatic approval, not an agent). */
+    decidedByAPerson: boolean;
+  }
+): Promise<ItemApplyResult | void> {
+  const handler = getCleanupAction(item.action);
+  if (!handler || !item.item) {
+    throw new Error("Nothing can apply this item");
+  }
+  if (handler.humanApprovalOnly && !ctx.decidedByAPerson) {
+    throw new Error(NEEDS_A_PERSON);
+  }
+  const now = await handler.inspect({
+    ownerUserId: ctx.ownerUserId,
+    subjectId: item.subject.id,
+    qualifier: item.qualifier,
+    params: (item.item.params ?? {}) as never,
+  });
+  if (!now.ok) throw new Error(now.reason);
+  if (snapshotDrifted(item.item.snapshot, now.snapshot)) {
+    throw new Error(CHANGED_SINCE_PROPOSED);
+  }
+  return handler.apply(
+    item.item as unknown as CleanupPackItemOf<CleanupPackAction>,
+    {
+      ownerUserId: ctx.ownerUserId,
+      approverUserId: ctx.approverUserId,
+      packId: ctx.packId,
+    }
+  );
+}
+
 async function applyPackItem(
   item: ReadCleanupPackItem,
-  ctx: { ownerUserId: string; approverUserId: string; packId: string }
-): Promise<void> {
+  ctx: {
+    ownerUserId: string;
+    approverUserId: string;
+    packId: string;
+    decidedByAPerson: boolean;
+  }
+): Promise<ItemApplyResult | void> {
   const targetId = item.subject.id;
+  // A registered handler decides for its action (the v3 actions have no
+  // other way). A legacy v1 row carries no item and keeps the switch.
+  if (item.item && getCleanupAction(item.action)) {
+    return applyHandledItem(item, ctx);
+  }
   switch (item.action) {
     case "close_session": {
       const [session] = await db
@@ -215,15 +313,13 @@ async function applyPackItem(
     case "withdraw_ask": {
       const key = item.item?.slot?.key;
       if (!key) throw new Error("This ask has no key");
-      const [session] = await db
-        .select({ status: focusSessions.status })
-        .from(focusSessions)
-        .where(eq(focusSessions.id, targetId));
-      if (!session) throw new Error("Session no longer exists");
-      if (session.status !== "closed" && session.status !== "failed") {
-        throw new Error("Its session is running again");
-      }
-      // Under the row lock: withdrawn only while the person still owes it.
+      // Under the row lock: withdrawn only while the session is ended or
+      // still stale (a write that reopened it since the pack was filed reads
+      // `active` and keeps its asks) and the person still owes it. Its
+      // transition names the person who approved and why.
+      const read: {
+        status?: (typeof focusSessions.$inferSelect)["status"];
+      } = {};
       const withdrawn = await updateExpectedOutputsLocked(
         targetId,
         (current) => {
@@ -236,8 +332,20 @@ async function applyPackItem(
           return applied.retireOutput?.result === "retired"
             ? applied.outputs
             : null;
+        },
+        {
+          actor: workUnitActorOf(ctx.approverUserId, null),
+          reason: CLEANUP_PACK_WITHDRAW_REASON,
+          guard: (row) => {
+            read.status = row.status;
+            return ASK_SETTLED_SESSION_STATUSES.includes(row.status);
+          },
         }
       );
+      if (!read.status) throw new Error("Session no longer exists");
+      if (!ASK_SETTLED_SESSION_STATUSES.includes(read.status)) {
+        throw new Error("Its session is running again");
+      }
       if (!withdrawn) throw new Error("No longer owed");
       return;
     }
@@ -285,6 +393,13 @@ async function applyPackItem(
         throw new Error("Automation did not pause");
       return;
     }
+    default: {
+      // A v3 action whose handler is not registered in this pod: refused
+      // with its reason, never a silent no-op that reads as applied.
+      throw new Error(
+        `This pod cannot apply "${item.action}" yet: nothing was changed`
+      );
+    }
   }
 }
 
@@ -296,6 +411,7 @@ export async function applyCleanupPack(args: ProposalExecutorArgs): Promise<{
 }> {
   const { proposal, userId, input } = args;
   const ownerUserId = packOwner(proposal);
+  const decidedByAPerson = await packDecidedByAPerson(input.proposalId, userId);
   const read = readPackItems(proposal.data ?? {});
   const results = await applyItemPack({
     packId: input.proposalId,
@@ -306,6 +422,7 @@ export async function applyCleanupPack(args: ProposalExecutorArgs): Promise<{
         ownerUserId,
         approverUserId: userId,
         packId: input.proposalId,
+        decidedByAPerson,
       }),
   });
   const outcomes: ItemOutcome[] = results.map(({ item, outcome }) => ({

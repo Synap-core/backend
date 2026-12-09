@@ -188,6 +188,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
   const EVERYDAY_DECISIONS: Record<string, string> = {
     "routers/intelligence.ts approveProposal":
       "forwards to the AI service's own proposal list (hubProxyFetch); any pod write it leads to comes back through the pod's own approve doors",
+    "routers/cell-versions.ts approve":
+      "an owner or admin makes their space's draft cell version live (cellLiveRefusal), the same write a cell/define approval makes; cell/define is not a SENSITIVE_APPROVALS type, so its approval through applyProposalApproval asks no proof either",
   };
 
   /** Every tRPC mutation named approve…/…Approve…/decide…, with its body. */
@@ -360,6 +362,11 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: updates installed catalog packs; the grants it writes take a step-up where written",
     "marketplace.install":
       "FOUNDER: installs a catalog package the person chose",
+    // Founder, 6 Dec 2026 (asked directly): installing or updating a tool
+    // from pod admin takes a proof of presence (`installations.request` is
+    // in SENSITIVE_ACTIONS); checking or removing one stays everyday.
+    "installations.maintain":
+      "checks (a verify job) or removes a tool on the person's own computer: a check changes nothing, a removal only takes power away (founder, 6 Dec 2026)",
     "packageUpdates.applyUpdate": "FOUNDER: updates an installed package",
     "forms.create": "FOUNDER: a form whose public link posts into the pod",
     "forms.update": "FOUNDER: a form whose public link posts into the pod",
@@ -751,6 +758,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
   const SENSITIVE_ROUTER_CALLERS: Record<string, string> = {
     "routers/hub-protocol/rest/vault.ts":
       "secretsVaultRouter.deleteSecret only (takes power away)",
+    "services/pod-hygiene/actions/widen-auto-approve.ts":
+      "governanceRulesRouter.revoke only (a cleanup item's undo takes back the rule its request led to: takes power away, revoke is no SENSITIVE_ACTIONS path, and it runs as the person at proposals.revertItem)",
     "routers/proposals.ts":
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
   };

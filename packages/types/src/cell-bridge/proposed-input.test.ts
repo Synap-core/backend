@@ -9,7 +9,65 @@ import {
   CELL_FRAME_INPUTS_CONFIG_KEY,
   cellDeclaresInput,
   parseCellFrameInputs,
+  proposedDocumentCreate,
+  readCellFrameProposed,
 } from "./index.js";
+
+describe("proposedDocumentCreate: a document a request would create (contract 11)", () => {
+  it("carries its title as the field it sets and its whole markdown body", () => {
+    expect(
+      proposedDocumentCreate({
+        title: " Lane report ",
+        markdown: "# Hi\n\nBody",
+      })
+    ).toEqual({
+      op: "create",
+      fields: [
+        { path: "title", op: "add", after: "Lane report", drift: "unchanged" },
+      ],
+      content: { format: "markdown", after: "# Hi\n\nBody" },
+    });
+  });
+
+  it("sets no title field when the request names none", () => {
+    expect(
+      proposedDocumentCreate({ title: null, markdown: "" }).fields
+    ).toEqual([]);
+  });
+});
+
+describe("readCellFrameProposed: what a frame reads from its init", () => {
+  it("reads what the host builds, body included", () => {
+    const built = proposedDocumentCreate({ title: "T", markdown: "text" });
+    expect(readCellFrameProposed(JSON.parse(JSON.stringify(built)))).toEqual(
+      built
+    );
+    const move = {
+      op: "move",
+      fields: [],
+      move: { from: "open", to: "done", final: true },
+    };
+    expect(readCellFrameProposed(move)).toEqual(move);
+  });
+
+  it("refuses anything it cannot read as a proposed state, never half of it", () => {
+    for (const bad of [
+      undefined,
+      null,
+      "create",
+      { op: "create" },
+      { op: "draft", fields: [] },
+      { op: "create", fields: [{ op: "add" }] },
+      { op: "create", fields: [{ path: "title", op: "set" }] },
+      { op: "move", fields: [], move: { from: "a" } },
+      { op: "create", fields: [], content: { format: "html", after: "<p>" } },
+      { op: "create", fields: [], content: { format: "markdown" } },
+      { op: "create", fields: [], content: null },
+    ]) {
+      expect(readCellFrameProposed(bad)).toBeNull();
+    }
+  });
+});
 
 describe("parseCellFrameInputs", () => {
   it("reads a list of known inputs", () => {

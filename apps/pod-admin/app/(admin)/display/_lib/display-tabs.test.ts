@@ -12,19 +12,24 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
+import { openItemRedirect } from "./console/use-console-query";
 import {
+  CONSOLE_SECTIONS,
   DISPLAY_PLACES,
   DISPLAY_TABS,
   LEGACY_DISPLAY_PLACES,
   activeDisplayPlace,
   activeDisplayTab,
+  consoleItemHref,
   defaultDisplayTabHref,
+  displayItemOf,
   displayParts,
   displayPlacePath,
   displayTabHref,
   displayTabLanding,
   hasParts,
   legacyDisplayRedirect,
+  placeSearch,
   type DisplayPlaceKey,
 } from "./display-tabs";
 
@@ -105,8 +110,8 @@ describe("the Display tab and place list", () => {
     expect(displayTabLanding("blocks")).toBe("/display/blocks/cells");
   });
 
-  it("lands /display on the first tab, through the one list", () => {
-    expect(defaultDisplayTabHref()).toBe("/display/views");
+  it("lands /display on the console's first section, through the one list", () => {
+    expect(defaultDisplayTabHref()).toBe("/display/looks/kinds");
     expect(read("page.tsx")).toMatch(/redirect\(defaultDisplayTabHref\(\)\)/);
   });
 
@@ -133,6 +138,25 @@ describe("the Display tab and place list", () => {
     expect(activeDisplayTab("/display/renderers")).toBeNull();
   });
 
+  it("searches the places that have a list to search, with their own words", () => {
+    const searched = DISPLAY_PLACES.filter((p) => placeSearch(p.key));
+    expect(searched.map((p) => p.key)).toEqual([
+      "views",
+      "pages",
+      "kinds",
+      "cells",
+    ]);
+    for (const place of searched) {
+      const key = placeSearch(place.key)!;
+      expect(en[key], place.key).toBeTruthy();
+      expect(fr[key], place.key).toBeTruthy();
+    }
+    // Single objects is paged by cursor with no search door; Renderers is
+    // a status, not a list.
+    expect(placeSearch("surfaces")).toBeNull();
+    expect(placeSearch("renderers")).toBeNull();
+  });
+
   it("labels each tab and each part in English and French", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
     for (const tab of DISPLAY_TABS) {
@@ -143,5 +167,82 @@ describe("the Display tab and place list", () => {
       if (!hasParts(place.tab)) continue;
       expect("label" in place && place.label, place.key).toBeTruthy();
     }
+  });
+});
+
+describe("an item of a section is its own page (founder, 7 Dec 2026)", () => {
+  it("every console section has an item route that mounts its item page", () => {
+    const items: Record<string, { param: string; mounts: RegExp }> = {
+      kinds: {
+        param: "[slug]",
+        mounts: /<LookItem slug=\{displayItemKey\(slug\)\}/,
+      },
+      cells: {
+        param: "[key]",
+        mounts: /<CellItem cellKey=\{displayItemKey\(key\)\}/,
+      },
+      pages: { param: "[id]", mounts: /<PageItem id=\{displayItemKey\(id\)\}/ },
+    };
+    expect(CONSOLE_SECTIONS.map((s) => s.place).sort()).toEqual(
+      Object.keys(items).sort()
+    );
+    for (const section of CONSOLE_SECTIONS) {
+      const dir = displayPlacePath(section.place);
+      const dynamic = readdirSync(join(DISPLAY_DIR, dir), {
+        withFileTypes: true,
+      })
+        .filter((e) => e.isDirectory() && e.name.startsWith("["))
+        .map((e) => e.name);
+      const item = items[section.place]!;
+      expect(dynamic, dir).toEqual([item.param]);
+      expect(read(`${dir}/${item.param}/page.tsx`), dir).toMatch(item.mounts);
+    }
+  });
+
+  it("spells an item's page under its place, the key encoded, the filters kept", () => {
+    expect(consoleItemHref("cells", "cell:crm:deal-board")).toBe(
+      "/display/blocks/cells/cell%3Acrm%3Adeal-board"
+    );
+    expect(
+      consoleItemHref("cells", "kpi", { origin: "custom", open: "old" })
+    ).toBe("/display/blocks/cells/kpi?origin=custom");
+    expect(consoleItemHref("kinds", "deal")).toBe("/display/looks/kinds/deal");
+    expect(consoleItemHref("pages", "p1", { space: "ws-1" })).toBe(
+      "/display/pages/p1?space=ws-1"
+    );
+    // No key: the section's list, its filters kept, never an `open`.
+    expect(
+      consoleItemHref("cells", null, { origin: "custom", open: "x" })
+    ).toBe("/display/blocks/cells?origin=custom");
+  });
+
+  it("knows an item page from its path, and nothing else is one", () => {
+    for (const section of CONSOLE_SECTIONS) {
+      const key = "a key:with/odd%chars";
+      const href = consoleItemHref(section.place, key, { space: "ws-1" });
+      expect(displayItemOf(href), href).toEqual({
+        place: section.place,
+        section: section.key,
+        key,
+      });
+      // The item page is still on its place (the sidebar and counts read it).
+      expect(activeDisplayPlace(href)).toBe(section.place);
+      // Its list is not an item page.
+      expect(displayItemOf(displayTabHref(section.place))).toBeNull();
+    }
+    expect(displayItemOf("/display/views/x")).toBeNull();
+    expect(displayItemOf("/display/blocks/renderers/x")).toBeNull();
+    expect(displayItemOf("/display/blocks/cells/a/b")).toBeNull();
+    expect(displayItemOf("/display/blocks/cells/")).toBeNull();
+  });
+
+  it("sends an old ?open= address to the item's page, with its other filters", () => {
+    expect(
+      openItemRedirect("cells", { open: "cell:x", origin: "custom" })
+    ).toBe("/display/blocks/cells/cell%3Ax?origin=custom");
+    expect(openItemRedirect("kinds", { open: "deal" })).toBe(
+      "/display/looks/kinds/deal"
+    );
+    expect(openItemRedirect("pages", { space: "ws-1" })).toBeNull();
   });
 });

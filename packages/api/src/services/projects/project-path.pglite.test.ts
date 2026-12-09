@@ -517,6 +517,8 @@ describe("getProjectPath", () => {
         draft: false,
         // No runner on these fixtures: read, and nobody waits at a terminal.
         runnerWait: { status: item.status, runnerState: null },
+        // No agent on these fixtures: read, and nobody waits to be started.
+        notRunning: false,
       });
       expect(item.blockedBy).toEqual(["list-shape"]);
       kinds.add(item.nextMove.kind);

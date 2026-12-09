@@ -33,6 +33,7 @@ import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { COMPUTER_BELONGS_TO } from "@synap-core/types/computers";
+import { WORK_PROTOCOLS } from "@synap-core/types/agents";
 import {
   revokeMachine,
   setMachineBelongsTo,
@@ -45,6 +46,7 @@ import {
   setMachineHostsServices,
   setMachineOwnKeyTtlDays,
   setMachineRunsScripts,
+  setMachineTakes,
   setMachineWakesAgents,
 } from "../services/machine-roster.js";
 
@@ -205,6 +207,53 @@ export const machinesRouter = router({
         data: { kind: "machine_wakes_agents", enabled: input.enabled },
       });
       return { status: "updated" as const, wakesAgents: input.enabled };
+    }),
+
+  /**
+   * "Takes" (decision a47cab7b): the work this computer takes, by work
+   * protocol (`code`, `work-folder`); `null` = every protocol, the default.
+   * A person's act, signed in, governed and audited like "Wakes agents": it
+   * decides which hand-offs to its agents the pod refuses before asking.
+   */
+  setTakes: credentialProcedure
+    .input(presenceInput)
+    .input(
+      z.object({
+        machineId: MachineIdShape,
+        takes: z.array(z.enum(WORK_PROTOCOLS)).min(1).nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(ctx, MANAGE_COMPUTER_SIGNED_IN);
+      const machine = await loadManageableMachine(
+        input.machineId,
+        ctx.userId,
+        await isPodAdmin(ctx.userId)
+      );
+      const takes = input.takes
+        ? WORK_PROTOCOLS.filter((p) => input.takes!.includes(p))
+        : null;
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        subjectType: "apiKey",
+        action: "update",
+        data: { machineUserId: machine.id, takes },
+      });
+      if ("denied" in perm && perm.denied)
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      if ("proposalId" in perm)
+        return { status: "proposed" as const, proposalId: perm.proposalId };
+      await setMachineTakes(machine.id, takes);
+      void auditLog({
+        subjectType: "apiKey",
+        action: "update",
+        phase: "completed",
+        subjectId: machine.id,
+        userId: ctx.userId,
+        workspaceId: null,
+        data: { kind: "machine_takes", takes },
+      });
+      return { status: "updated" as const, takes };
     }),
 
   /**

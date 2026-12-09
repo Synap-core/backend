@@ -81,8 +81,11 @@ export type FrameLinkAction =
    * a yes opens `href` (its origin and path, `frameExternalLink`) in a new tab.
    */
   | { action: "external"; href: string; host: string }
-  /** `declined`: the reader said no to the host's question. */
-  | { action: "ignore"; reason: "not-activated" | "declined" };
+  /**
+   * `declined`: the reader said no to the host's question. `review`: the page
+   * is not approved yet (`review-mode.ts`), so no link of it is followed.
+   */
+  | { action: "ignore"; reason: "not-activated" | "declined" | "review" };
 
 /** An address outside the console, as a host may open it. */
 export interface FrameExternalLink {
@@ -136,8 +139,14 @@ export function frameExternalLink(href: string): FrameExternalLink | null {
  */
 export function resolveFrameLink(
   nav: FrameNavigateMessage,
-  env: { ownOrigins: readonly string[]; activated: boolean | null }
+  env: {
+    ownOrigins: readonly string[];
+    activated: boolean | null;
+    /** The page is in review (`review-mode.ts`): every link is ignored. */
+    review?: boolean;
+  }
 ): FrameLinkAction {
+  if (env.review) return { action: "ignore", reason: "review" };
   if (env.activated === false)
     return { action: "ignore", reason: "not-activated" };
   const url = new URL(nav.href);

@@ -9,6 +9,8 @@ import {
   CELL_FRAME_MOUNT_TIMEOUT_MS,
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
+  CELL_FRAME_REVIEW_SANDBOX,
+  CELL_FRAME_SANDBOX,
   CELL_FRAME_CHANNEL_SCRIPT,
   FRAME_BLOB_URLS_SCRIPT,
   FRAME_IMPORT_MAP_SCRIPT,
@@ -19,6 +21,7 @@ import {
   buildCellModuleFrameSrcdoc,
   FRAME_KIT_LAYER_EMBEDDING,
   cellModuleFrameKit,
+  cellFrameSandbox,
   cellModuleHostModulesRefusal,
   cellModuleKitLayerSource,
   cellModuleKitLayers,
@@ -69,6 +72,44 @@ describe("the module frame", () => {
     expect(CELL_FRAME_MOUNT_TIMEOUT_MS).toBe(15_000);
   });
 
+  it("in review it runs scripts only: no browser dialog, never same-origin, never popups", () => {
+    expect(CELL_FRAME_REVIEW_SANDBOX).toBe("allow-scripts");
+    expect(CELL_FRAME_REVIEW_SANDBOX).not.toMatch(
+      /modals|same-origin|popups|top/
+    );
+  });
+
+  // What a host gets when it asks THE sandbox door (`cellFrameSandbox`) for
+  // a frame, read as the browser reads the attribute: a set of grants. Not
+  // covered: whether a host sets the attribute it got (no host runs review
+  // mode yet; that test comes with the first one).
+  it("the sandbox a host is handed: dialogs for an approved module cell, never for a frame in review", () => {
+    const grants = (sandbox: string) => new Set(sandbox.split(/\s+/));
+    const sample = async () => ({});
+    for (const review of [
+      { source: "pod", sample } as const,
+      { source: "pod", sample, withMyData: true } as const,
+      { source: "outside", sample } as const,
+    ]) {
+      for (const frame of ["module", "page"] as const) {
+        const given = grants(cellFrameSandbox(frame, review));
+        expect(given.has("allow-scripts"), `${frame} ${review.source}`).toBe(
+          true
+        );
+        expect(given.has("allow-modals"), `${frame} ${review.source}`).toBe(
+          false
+        );
+        expect([...given].every((g) => g === "allow-scripts")).toBe(true);
+      }
+    }
+    const approved = grants(cellFrameSandbox("module", undefined));
+    expect(approved.has("allow-modals")).toBe(true);
+    expect(cellFrameSandbox("module", undefined)).toBe(
+      CELL_MODULE_FRAME_SANDBOX
+    );
+    expect(cellFrameSandbox("page", undefined)).toBe(CELL_FRAME_SANDBOX);
+  });
+
   it("writes the policy as the FIRST element of the head", () => {
     const srcdoc = buildCellModuleFrameSrcdoc({
       code: CELL,
@@ -100,6 +141,19 @@ describe("the module frame", () => {
     expect(srcdoc).toContain(
       buildCellModuleFrameCsp(["https://api.example.com"])
     );
+  });
+
+  it("a cell in review reaches no host: its approved hosts are not in the policy", () => {
+    const srcdoc = buildCellModuleFrameSrcdoc({
+      code: CELL,
+      language: "module",
+      theme: "light",
+      externalHosts: ["https://api.example.com"],
+      review: true,
+      hostModules: { tokensCss: "" },
+    });
+    expect(srcdoc).toContain(buildCellModuleFrameCsp([]));
+    expect(srcdoc).not.toContain("api.example.com");
   });
 
   it("runs the classic scripts in order: the reply channel, blob URLs, import map, SDKs, ready + init queue, then the module", () => {
@@ -395,7 +449,7 @@ describe("kit layers (frame contract v6)", () => {
   });
 });
 
-describe("kit layers embed transitively (frame contract 10)", () => {
+describe("kit layers embed transitively (frame contract 20)", () => {
   // A bundle's SHARED layer: the libraries its kit and its layers both use,
   // held once. The kit imports it, and so does a self-contained layer.
   const SHARED = "export const Icon = () => null, Doc = class {};";

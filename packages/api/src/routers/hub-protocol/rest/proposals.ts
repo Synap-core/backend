@@ -55,7 +55,10 @@ import {
   PROPOSAL_IDS_FILTER_MAX,
   proposalIdsFilterSchema,
 } from "../../proposals/scope-conditions.js";
-import { PROPOSAL_REJECTION_REASONS } from "@synap-core/types/proposals";
+import {
+  PROPOSAL_ITEM_REJECTION_REASONS,
+  PROPOSAL_REJECTION_REASONS,
+} from "@synap-core/types/proposals";
 import {
   identityResolutionByRefInput,
   identityResolutionInput,
@@ -430,7 +433,12 @@ export function registerProposalsRoutes(app: HubHono): void {
       ...itemDoorRequest,
       body: z.object({
         reason: z.string().optional(),
-        reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        reasonCode: z
+          .enum(PROPOSAL_ITEM_REJECTION_REASONS)
+          .optional()
+          .describe(
+            "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
+          ),
       }),
     },
     responses: itemDoorResponses,
@@ -445,6 +453,37 @@ export function registerProposalsRoutes(app: HubHono): void {
       "Undoes a drop: the item is part of the pending proposal again. Delegates to the canonical `proposals.restoreItem` tRPC mutation.",
     request: itemDoorRequest,
     responses: itemDoorResponses,
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/proposals/{id}/items/{itemRef}/revert",
+    tags: ["Proposals"],
+    summary: "Undo one applied item of an approved cleanup pack",
+    description:
+      "Undoes ONE item of an approved cleanup pack through its action's own undo, from what applying it recorded: the rest of the pack stays applied, and the item reads `reverted` (it is not proposed again for a while). Refused when the item was not applied, its action cannot be undone, or it was already undone. Human review only: an agent credential is refused. Delegates to the canonical `proposals.revertItem` tRPC mutation.",
+    request: itemDoorRequest,
+    responses: {
+      200: {
+        description: "Item undone",
+        schema: z.object({
+          success: z.boolean(),
+          proposalId: z.string(),
+          ref: z.string(),
+          outcome: z.literal("reverted"),
+          revertedAt: z.string(),
+        }),
+      },
+      400: {
+        description:
+          "Not a cleanup pack item, not applied, or its action cannot be undone",
+        schema: ErrorSchema,
+      },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Proposal or item not found", schema: ErrorSchema },
+      409: { description: "Already undone", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
   });
 
   registerOpenApi(app, {
@@ -1030,14 +1069,14 @@ export function registerProposalsRoutes(app: HubHono): void {
         ctx as Parameters<typeof mainProposalsRouter.createCaller>[0]
       );
       if (act === "reject") {
-        // reasonCode is checked against PROPOSAL_REJECTION_REASONS by the
-        // procedure's zod enum.
+        // reasonCode is checked against PROPOSAL_ITEM_REJECTION_REASONS by
+        // the procedure's zod enum.
         await caller.rejectItem({
           proposalId: resolvedId,
           itemRef,
           reason,
           reasonCode: reasonCode as
-            (typeof PROPOSAL_REJECTION_REASONS)[number] | undefined,
+            (typeof PROPOSAL_ITEM_REJECTION_REASONS)[number] | undefined,
         });
       } else {
         await caller.restoreItem({ proposalId: resolvedId, itemRef });
@@ -1095,6 +1134,56 @@ export function registerProposalsRoutes(app: HubHono): void {
       );
     }
     return proposalItemDoor(c, "restore");
+  });
+
+  /**
+   * POST /proposals/:id/items/:itemRef/revert
+   * Undo ONE applied item of an approved cleanup pack. Delegates to the
+   * canonical `proposals.revertItem` tRPC mutation. A human review action like
+   * the whole-proposal revert: an agent credential is refused before any read.
+   */
+  app.post("/proposals/:id/items/:itemRef/revert", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
+    const blocked = rejectAgentReviewer(c, "revert");
+    if (blocked) return blocked;
+    // The key's decision right first, before any read (as the in-pod door's
+    // first statement); the procedure then bounds it to the proposal's own
+    // space, project or object.
+    try {
+      assertMayDecideProposal("approve", "undo");
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Forbidden" },
+        httpStatusForTrpcError(err)
+      );
+    }
+    const proposalId = c.req.param("id");
+    const itemRef = c.req.param("itemRef");
+    try {
+      const userId = c.get("userId") as string;
+      const scopes = c.get("scopes") as string[];
+      const resolvedId = await resolveProposalId(userId, proposalId);
+      const ctx = await createHubProtocolCallerContext(userId, scopes);
+      const caller = mainProposalsRouter.createCaller(
+        ctx as Parameters<typeof mainProposalsRouter.createCaller>[0]
+      );
+      const result = await caller.revertItem({
+        proposalId: resolvedId,
+        ref: itemRef,
+      });
+      return c.json({ success: true, ...result }, 200);
+    } catch (err) {
+      logger.error({ err, proposalId, itemRef }, "revertProposalItem failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
   });
 
   // ── OpenAPI metadata for the typed dev-loop gate door ────────────────────

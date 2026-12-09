@@ -10,8 +10,10 @@ import {
   CELL_BRIDGE_CONTRACT_VERSION,
   CELL_BRIDGE_LIST_PARAMS,
   CELL_FRAME_INPUTS,
+  CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
@@ -19,11 +21,16 @@ import {
   FRAME_OPEN_KINDS,
   FRAME_CONTEXT_TYPE,
   FRAME_KIT_LAYER_EMBEDDING,
+  FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_PROTOCOL_VERSION,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
-import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
+import {
+  ENGINE_PAGE_DEFAULT_SLOTS,
+  RENDERER_BUNDLE_KIT_LAYER,
+  RENDERER_BUNDLE_MAX_KIT_LAYERS,
+} from "../renderables/renderer-bundle.js";
 
 /**
  * sha256 of the contract's shape at each version (only the current one is
@@ -32,7 +39,13 @@ import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
  * live ops, the room messages and their version, and the kit layer name;
  * from 8 also the ops read across a project's spaces, the list params and
  * the kinds a frame may open; from 9 also the inputs a cell may declare and
- * the ops of a proposed state; from 10 also how a frame embeds its kit layers.
+ * the ops of a proposed state; from 11 also the formats of a proposed body;
+ * from 12 also the module door's messages; from 13 also the most kit layers
+ * a bundle may carry; from 16 also the engine page defaults; 17 adds the
+ * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table; 18
+ * adds the project filter (`CELL_BRIDGE_PROJECT_FILTER_OPS`); 19 adds
+ * `data.kinds`; 20 adds how a frame embeds its kit layers (`kitLayerEmbedding`) and a
+ * twelve-layer cap.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -43,7 +56,17 @@ const RECORDED_SHAPES: Record<number, string> = {
   7: "78caea9c4841c495824574a924f236a78d8665d4134a779639121cf6bcc7f7c7",
   8: "fadd33b7210fbd1d313a9a37b533caf4444da02bc22ada460ace89c8258129ff",
   9: "4e4930fed49a81ebe86ac79af39d66d1e24854520dca9132bf58a88d4baba70e",
-  10: "4fb75d8d293f3607ba4111b22c25cb53c1905a92f8d0a1c18ec0e26a4f7be584",
+  10: "1f5fa27770c02ca9a750ee0a3fe97b12109f45e67c9547304dba2abf58f3b6d6",
+  11: "5de02e5f7c861b1dbce6a488a28043e81bff75234a40c7e4e5f4c5a6e8bef71e",
+  12: "f56d1e7dcac4ce907b9869923ef238af2419e6a4daf90d17513137e7d88e9c3e",
+  13: "f309e5828c4b552782e6c0efc5b393e27eb0af9a679f71bbbe69d7dcda6d01a7",
+  14: "623798f004bba8b2bf3876fd02a48a53d8e54ec276e92357a000b7b1d77d95cc",
+  15: "0a62a64b8f30a2730867155f73b48897a0a85552f84ed10703e4b27b39e357c6",
+  16: "53567ec9649b54c555825de1c5cf5fe51759d18b1354b60e6af4731ad15f3c1f",
+  17: "5dd3ca8d681943d1932ddd4b42fa72293b68f5429fb7d932c7222c80c8a542d8",
+  18: "6cad8f27b96c6479f13111350b3ca8203f194befeffc9503ccd55ef79a845647",
+  19: "6680cd787d12b6ffc19d0f84e6b987e3fa3747ca5999fd47068d90e0bc8ccb95",
+  20: "2a261d3ede6420f6cb8b616353089c36035c7031eb113aa4dabf1ec764066809",
 };
 
 describe("the frame contract's version", () => {
@@ -64,6 +87,11 @@ describe("the frame contract's version", () => {
           inputs: CELL_FRAME_INPUTS,
           proposedOps: CELL_FRAME_PROPOSED_OPS,
           kitLayerEmbedding: FRAME_KIT_LAYER_EMBEDDING,
+          proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
+          modules: FRAME_MODULE_MESSAGE_TYPES,
+          maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
+          projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
+          enginePages: ENGINE_PAGE_DEFAULT_SLOTS,
         })
       )
       .digest("hex");
@@ -88,6 +116,11 @@ describe("the frame contract's version", () => {
     ]);
   });
 
+  it("is at least 11 from the proposed body on (a document create's whole text)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(11);
+    expect(CELL_FRAME_PROPOSED_CONTENT_FORMATS).toEqual(["markdown"]);
+  });
+
   it("is at least 9 from the proposed input on (a cell declares it, only then its init carries it)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(9);
     expect(CELL_FRAME_INPUTS).toEqual(["proposed"]);
@@ -97,5 +130,29 @@ describe("the frame contract's version", () => {
       "delete",
       "move",
     ]);
+  });
+
+  it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(18);
+    // One entry per read op, no more, no fewer.
+    expect(Object.keys(CELL_BRIDGE_PROJECT_FILTER_OPS).sort()).toEqual(
+      Object.keys(CELL_BRIDGE_READ_OPS).sort()
+    );
+    const narrowed = Object.entries(CELL_BRIDGE_PROJECT_FILTER_OPS)
+      .filter(([, mode]) => mode === "filters")
+      .map(([op]) => op);
+    // Only an op the pod PROVES intersects the space and the project.
+    expect(narrowed.sort()).toEqual(["entities.list", "lifecycle.board"]);
+    // An op that answers a set of records for the whole space never passes
+    // as the project's: attention, flow, sessions and the homes are refused.
+    for (const op of [
+      "flow.of",
+      "attention.needsYou",
+      "attention.count",
+      "sessions.list",
+      "lifecycle.home",
+    ] as const) {
+      expect(CELL_BRIDGE_PROJECT_FILTER_OPS[op]).toBe("refused");
+    }
   });
 });

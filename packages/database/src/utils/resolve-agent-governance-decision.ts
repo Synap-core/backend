@@ -298,6 +298,8 @@ export type AgentGovernanceResolution =
       decision: "deny";
       reason: string;
       reasonCode?: string;
+      /** `AGENT_CAPABILITY_DENIED`: the permission the agent's limit lacks. */
+      missingPermission?: string;
       decidedBy?: GovernanceDecidedBy;
     }
   | {
@@ -2539,6 +2541,9 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
         decision: "deny",
         reason: decision.reason,
         ...(decision.reasonCode ? { reasonCode: decision.reasonCode } : {}),
+        ...(decision.missingPermission
+          ? { missingPermission: decision.missingPermission }
+          : {}),
       },
       hostUserId,
     };
@@ -2993,6 +2998,8 @@ export function reasonToRung(reason: string): string {
       return "project-filing";
     case PROPOSE_REASON.AGENT_SET_OFF_AUTOMATION:
       return "agent-set-off-automation";
+    case PROPOSE_REASON.WITHDRAWS_PERSONS_ASK:
+      return "withdraws-persons-ask";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:

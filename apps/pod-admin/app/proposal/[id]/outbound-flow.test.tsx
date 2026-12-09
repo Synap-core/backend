@@ -135,7 +135,7 @@ const flowOf = (html: string) => {
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 /** The fields every row carries, as `proposals.get` returns them. */

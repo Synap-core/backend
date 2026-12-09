@@ -63,8 +63,71 @@ export const HEALTH_CHECK_IDS = [
 ] as const;
 export type HealthCheckId = (typeof HEALTH_CHECK_IDS)[number];
 
-/** Soft lint (founder guideline: 5 to 8 playbooks per space). */
+/**
+ * The ONE reading of an ignore request, shared by the router (before the gate)
+ * and the proposal executor (at approval): the trimmed key, and the trimmed
+ * reason (`null` = remove the ignore). A reason is required to record one.
+ */
+export function normalizeHealthIgnore(input: {
+  key: string;
+  reason?: unknown;
+  clear?: unknown;
+}): { key: string; reason: string | null } | { refusal: string } {
+  const key = typeof input.key === "string" ? input.key.trim() : "";
+  const refusal = healthIgnoreKeyRefusal(key);
+  if (refusal) return { refusal };
+  if (input.clear === true) return { key, reason: null };
+  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (reason === "")
+    return {
+      refusal:
+        "A reason is required: say why this finding is accepted (the health check does not apply an ignore without one).",
+    };
+  return { key, reason };
+}
+
+/** Checks whose only finding key is the check id itself. */
+const SINGLE_FINDING_CHECKS: readonly string[] = [
+  "playbook-budget",
+  "always-on-skills",
+];
+
+/**
+ * Is `key` a key an ignore can name: a check id, or a finding key
+ * `<check id>:<rest>` (the grammar the checks above build their keys with)?
+ * `null` when it is, else the refusal, listing the valid forms: a typo is
+ * refused when it is recorded instead of sitting unmatched ("matches no
+ * current finding") forever. It cannot say the finding exists NOW: a finding
+ * can appear later, and the reader names an ignore that matches nothing.
+ */
+export function healthIgnoreKeyRefusal(key: string): string | null {
+  const forms = `Valid forms: a check id (${HEALTH_CHECK_IDS.join(", ")}) or a finding key "<check id>:<detail>" as synap_diagnose lists it (e.g. "relation-as-property:deal.owner").`;
+  const id = HEALTH_CHECK_IDS.find((c) => key === c || key.startsWith(`${c}:`));
+  if (!id) return `"${key}" is not a space health finding key. ${forms}`;
+  const rest = key.slice(id.length + 1);
+  if (key !== id && rest.trim() === "")
+    return `"${key}" names no finding after "${id}:". ${forms}`;
+  if (key !== id && SINGLE_FINDING_CHECKS.includes(id))
+    return `"${id}" has one finding, keyed "${id}" with nothing after it. ${forms}`;
+  if (id === "relation-as-property" && key !== id && !rest.includes("."))
+    return `"${key}" is not a relation-as-property key: it reads "relation-as-property:<kind>.<property>". ${forms}`;
+  return null;
+}
+
+/**
+ * Soft lint on the playbooks a space owns. The floor of 5 is never checked.
+ * Founder answer 5 Dec 2026 (tier by declared kinds): the warn threshold is 8,
+ * or 12 for a space that handles 3 or more kinds.
+ */
 export const PLAYBOOK_BUDGET = 8;
+export const PLAYBOOK_BUDGET_MANY_KINDS = 12;
+/** A space handling this many kinds or more earns the larger budget. */
+export const MANY_KINDS = 3;
+
+/** The warn threshold for a space that handles `kinds` kinds. */
+export function playbookBudgetFor(kinds: number): number {
+  return kinds >= MANY_KINDS ? PLAYBOOK_BUDGET_MANY_KINDS : PLAYBOOK_BUDGET;
+}
 export const DEFAULT_SINCE_DAYS = 7;
 /** Findings and evidence a check carries before it sheds whole lines. */
 export const FINDINGS_PER_CHECK = 6;
@@ -375,7 +438,26 @@ function budget(i: SpaceHealthInputs): Partial_ {
   // in the space are shown beside, never counted against it.
   const owned = rows.filter((p) => !p.podWide);
   const podWide = rows.length - owned.length;
-  if (owned.length <= PLAYBOOK_BUDGET) {
+  // The kinds the space handles: every entry of `intent.produces` (helpers
+  // included, deduplicated) and the primary when it is not among them, as the
+  // contract counts them (`totals.kinds.total`). A space the contract could not
+  // read says nothing about its kinds: the budget never tightens on a failed
+  // read (an empty result and a failed read are different facts).
+  const kindsRead = i.contract.objects.status !== "unavailable";
+  const kinds = i.contract.totals.kinds.total;
+  const budgetOf = kindsRead ? playbookBudgetFor(kinds) : PLAYBOOK_BUDGET;
+  if (
+    !kindsRead &&
+    owned.length > PLAYBOOK_BUDGET &&
+    owned.length <= PLAYBOOK_BUDGET_MANY_KINDS
+  )
+    return {
+      status: "cannot_tell",
+      reason: `the space's kinds were not read: ${owned.length} playbooks is within budget only for a space that handles 3 or more kinds (up to ${PLAYBOOK_BUDGET_MANY_KINDS}), above it for one that handles fewer (up to ${PLAYBOOK_BUDGET}): not "within budget"`,
+      notes: [],
+      findings: [],
+    };
+  if (owned.length <= budgetOf) {
     return truncated
       ? {
           status: "cannot_tell",
@@ -385,6 +467,11 @@ function budget(i: SpaceHealthInputs): Partial_ {
         }
       : done([], []);
   }
+  const tier = !kindsRead
+    ? `this space's kinds were not read: the guideline is up to ${PLAYBOOK_BUDGET}, or ${PLAYBOOK_BUDGET_MANY_KINDS} for a space that handles ${MANY_KINDS} or more kinds`
+    : kinds === 0
+      ? `this space declares no kind: the guideline is up to ${budgetOf}`
+      : `this space handles ${kinds} kind${kinds === 1 ? "" : "s"}: the guideline is up to ${budgetOf}`;
   return done(
     [],
     [
@@ -392,7 +479,7 @@ function budget(i: SpaceHealthInputs): Partial_ {
         {
           key: "playbook-budget",
           tier: "warn",
-          what: `${owned.length}${truncated ? "+" : ""} playbooks belong to this space${podWide > 0 ? ` (${podWide} pod-wide ones are also usable in it, not counted)` : ""}; the guideline is 5 to 8.`,
+          what: `${owned.length}${truncated ? "+" : ""} playbooks belong to this space${podWide > 0 ? ` (${podWide} pod-wide ones are also usable in it, not counted)` : ""}; ${tier}.`,
           evidence: owned.map((p) => ({
             kind: "playbook" as const,
             id: p.id,

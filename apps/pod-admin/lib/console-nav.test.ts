@@ -2,15 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   activeNavId,
+  activeSectionId,
   agentHref,
-  CLIENT_GROUP_ID,
-  CLIENT_NAV,
   computerHref,
   consoleRedirects,
   NAV_ITEMS,
+  NAV_SECTIONS,
   navFor,
   navHref,
+  navItem,
   navLabel,
+  navVisibleTo,
   pendingIssuerHref,
   SEARCH_DESTINATION,
   serverErrorHref,
@@ -64,68 +66,135 @@ describe("navHref", () => {
   });
 });
 
-describe("navFor: the client scope of the one table", () => {
-  const ids = (groups: ReturnType<typeof navFor>) =>
-    groups.map((g) => g.items.map((i) => i.id));
+describe("navFor: sections in groups (decision 8ec6b558)", () => {
+  const sections = (role: "admin" | "member") =>
+    navFor(role).map((g) => [g.label, g.sections.map((s) => s.section.id)]);
 
-  it("shows a client (an admin with All tools off) the seven client places, in one list", () => {
-    expect(ids(navFor("admin", { allTools: false }))).toEqual([
-      ["home", "review", "history", "agents", "members", "display", "settings"],
+  it("shows an admin every section, present first, in its group", () => {
+    expect(sections("admin")).toEqual([
+      [null, ["home", "review"]],
+      ["Your work", ["spaces", "projects"]],
+      ["Your pod", ["display", "data", "engine"]],
+      ["Your network", ["apps", "devices", "sources"]],
+      ["Running the pod", ["people", "governance", "marketplace", "pod"]],
     ]);
   });
 
-  it("shows a member the client places their role opens, whatever the switch", () => {
-    for (const allTools of [false, true]) {
-      expect(ids(navFor("member", { allTools }))).toEqual([
-        ["home", "review", "history", "settings"],
-      ]);
+  it("shows a member the sections whose pages their reads are floored for", () => {
+    // Pages open to members page by page, each after its reads were audited
+    // (plan Lanes C and M, route-policy MEMBER_CONSOLE_PATHS). Display, Data,
+    // Sources and Pod hold no page a member may open yet, so they are hidden.
+    expect(sections("member")).toEqual([
+      [null, ["home", "review"]],
+      ["Your work", ["spaces", "projects"]],
+      ["Your pod", ["engine"]],
+      ["Your network", ["apps", "devices"]],
+      ["Running the pod", ["people", "governance", "marketplace"]],
+    ]);
+    // A section with a page of its own leads a member to the first page they
+    // may open (its own page stays an admin page) and lists only those pages.
+    const rows = navFor("member").flatMap((g) => g.sections);
+    const row = (id: string) => rows.find((s) => s.section.id === id);
+    expect(row("spaces")?.href).toBe("/workspaces");
+    expect(row("projects")?.href).toBe("/projects");
+    expect(row("engine")?.href).toBe("/processes");
+    expect(row("engine")?.pages.map((p) => p.id)).toEqual([
+      "processes",
+      "automations",
+      "tools",
+    ]);
+    expect(row("people")?.href).toBe("/members");
+    expect(row("people")?.pages.map((p) => p.id)).toEqual(["members"]);
+    expect(row("governance")?.href).toBe("/rules");
+    expect(row("governance")?.pages.map((p) => p.id)).toEqual(["rules"]);
+    expect(row("marketplace")?.href).toBe("/marketplace");
+    // Pod is never a member's.
+    expect(row("pod")).toBeUndefined();
+    const network = navFor("member").find((g) => g.id === "network");
+    expect(network?.sections.map((s) => [s.section.id, s.href])).toEqual([
+      ["apps", "/my-connections"],
+      ["devices", "/my-devices"],
+    ]);
+    // Their pages are never an admin page.
+    expect(network?.sections.flatMap((s) => s.pages)).toEqual([]);
+  });
+
+  it("lists, under a member's section, only the pages their role opens", () => {
+    for (const group of navFor("member")) {
+      for (const view of group.sections) {
+        expect(view.pages.every((p) => navVisibleTo(p, "member"))).toBe(true);
+      }
     }
   });
 
-  it("puts every operator group after the client places once an admin turns on All tools", () => {
-    const groups = navFor("admin", { allTools: true });
-    expect(groups.map((g) => g.label)).toEqual([
-      null,
-      "Operate",
-      "Data",
-      "Access",
-      "Extend",
-      "Pod",
-    ]);
-    expect(groups[0]?.id).toBe(CLIENT_GROUP_ID);
-    expect(ids(groups)[0]).toEqual([...CLIENT_NAV]);
-    // A scope, not a fork: every item of the table, each exactly once,
-    // except a page folded into another item's (`within`).
-    const all = ids(groups).flat();
-    expect(new Set(all).size).toBe(all.length);
-    expect([...all].sort()).toEqual(
-      NAV_ITEMS.filter((i) => !i.within)
-        .map((i) => i.id)
-        .sort()
-    );
+  it("places every page of the table exactly once: listed, landed on, folded, or outside", () => {
+    const listed = NAV_SECTIONS.flatMap((s) => s.pages);
+    const landed = NAV_SECTIONS.flatMap((s) => (s.landing ? [s.landing] : []));
+    const placed = [...listed, ...landed];
+    expect(new Set(placed).size).toBe(placed.length);
+    const outside = NAV_ITEMS.filter(
+      (i) => !i.within && !placed.includes(i.id as never)
+    ).map((i) => i.id);
+    // Settings › Review is yours, in the account menu (top-nav.tsx).
+    expect(outside).toEqual(["settings"]);
   });
 
-  it("folds Automations into Processes: not listed, lit by Processes, still linked", () => {
-    const all = ids(navFor("admin", { allTools: true })).flat();
-    expect(all).toContain("processes");
-    expect(all).not.toContain("automations");
-    expect(activeNavId("/automations")).toBe("processes");
-    expect(activeNavId("/automations/a1")).toBe("processes");
-    expect(activeNavId("/processes/p1")).toBe("processes");
-    expect(navHref("automations", { filter: "never-ran" })).toBe(
-      "/automations?filter=never-ran"
-    );
+  it("never lists a section's landing page again under it", () => {
+    for (const s of NAV_SECTIONS) {
+      if (s.landing) expect(s.pages).not.toContain(s.landing);
+    }
+  });
+});
+
+describe("activeSectionId", () => {
+  it("names the section of a page it lists, and of its own page", () => {
+    expect(activeSectionId("/members")).toBe("people");
+    expect(activeSectionId("/agents/a1")).toBe("people");
+    expect(activeSectionId("/people")).toBe("people");
+    expect(activeSectionId("/kinds")).toBe("data");
+    expect(activeSectionId("/data")).toBe("data");
+    expect(activeSectionId("/automations/a1")).toBe("engine");
+    expect(activeSectionId("/approvals/limits")).toBe("governance");
+    expect(activeSectionId("/audit")).toBe("pod");
   });
 
+  it("names the section a page lands on, and a member's own page", () => {
+    expect(activeSectionId("/workspaces/w1")).toBe("spaces");
+    expect(activeSectionId("/devices/d1")).toBe("devices");
+    expect(activeSectionId("/my-devices")).toBe("devices");
+    expect(activeSectionId("/my-connections")).toBe("apps");
+    expect(activeSectionId("/display/looks/kinds")).toBe("display");
+  });
+
+  it("puts History under Requests, the present before the past", () => {
+    expect(activeNavId("/history")).toBe("review");
+    expect(activeSectionId("/history")).toBe("review");
+  });
+
+  it("is null outside the sections", () => {
+    expect(activeSectionId("/settings/security")).toBeNull();
+    expect(activeSectionId("/sessions-archive")).toBeNull();
+  });
+});
+
+describe("folded pages", () => {
   it("folds Daily write limits and Calibration into Approvals: lit by it, never listed", () => {
-    const all = ids(navFor("admin", { allTools: true })).flat();
-    expect(all).toContain("approvals");
-    expect(all).not.toContain("writeLimits");
-    expect(all).not.toContain("calibration");
+    const listed = NAV_SECTIONS.flatMap((s) => s.pages);
+    expect(listed).toContain("approvals");
+    expect(listed).not.toContain("writeLimits");
+    expect(listed).not.toContain("calibration");
     expect(activeNavId("/approvals/limits")).toBe("approvals");
     expect(activeNavId("/approvals/calibration")).toBe("approvals");
     expect(navHref("writeLimits")).toBe("/approvals/limits");
     expect(navHref("calibration")).toBe("/approvals/calibration");
+  });
+
+  it("lists Automations under Engine, its own row again", () => {
+    expect(navItem("automations").within).toBeUndefined();
+    expect(activeNavId("/automations/a1")).toBe("automations");
+    expect(navHref("automations", { filter: "never-ran" })).toBe(
+      "/automations?filter=never-ran"
+    );
   });
 
   it("sends Automations' old /rules links to /automations, and keeps /rules for Rules", () => {
@@ -153,24 +222,27 @@ describe("navFor: the client scope of the one table", () => {
     expect(navHref("rules")).toBe("/rules");
   });
 
-  it("folds Agents & work into Approvals: its old links land on the grid", () => {
+  it("keeps Agents & work's old link on the grid; /governance is a section page now", () => {
     const redirects = consoleRedirects();
     expect(redirects).toContainEqual({
       source: "/governance/agents",
       destination: "/approvals?view=work",
       permanent: false,
     });
-    expect(redirects).toContainEqual({
-      source: "/governance",
-      destination: "/approvals",
-      permanent: false,
-    });
+    expect(redirects.filter((r) => r.source === "/governance")).toEqual([]);
+    expect(redirects.filter((r) => r.source === "/people")).toEqual([]);
   });
 
-  it("scopes only the navigation: every client item is an item of the table", () => {
-    for (const id of CLIENT_NAV) {
-      expect(NAV_ITEMS.some((i) => i.id === id)).toBe(true);
-    }
+  it("never redirects a section's own page or a member's page away", () => {
+    const sources = new Set(
+      consoleRedirects()
+        .filter((r) => !r.has)
+        .map((r) => r.source)
+    );
+    const hrefs = NAV_SECTIONS.flatMap((s) =>
+      s.memberHref ? [s.href, s.memberHref] : [s.href]
+    );
+    expect(hrefs.filter((h) => sources.has(h))).toEqual([]);
   });
 });
 
@@ -206,13 +278,11 @@ describe("consoleRedirects", () => {
       ["/templates/:id", null, "/processes/:id", false],
       ["/rules/:id", null, "/automations/:id", false],
       ["/governance/agents", null, "/approvals?view=work", false],
-      ["/governance", null, "/approvals", false],
       ["/computers", null, "/devices", false],
       ["/computers/:id", null, "/devices/:id", false],
       ["/my-computers", null, "/my-devices", false],
       ["/my-computers/:id", null, "/my-devices/:id", false],
       ["/origins", null, "/applications", false],
-      ["/people", null, "/members", false],
       ["/connectors", null, "/sources", false],
       ["/trust-keys", null, "/security", false],
       ["/sessions/:id", null, "/open/session/:id", false],
@@ -269,21 +339,55 @@ describe("SEARCH_DESTINATION", () => {
   });
 });
 
-describe("Pod group", () => {
-  it("lists Pod health, Pod security, Backups, Updates, Audit log, Server errors, admin-only", () => {
-    const pod = navFor("admin", { allTools: true }).find((g) => g.id === "pod");
-    expect(pod?.items.map((i) => [i.id, i.audience])).toEqual([
+describe("Projects (decision 8ec6b558)", () => {
+  it("is a section of Your work, landing on the grid, for an admin and a member", () => {
+    const work = (role: "admin" | "member") =>
+      navFor(role).find((g) => g.id === "work");
+    for (const role of ["admin", "member"] as const) {
+      const projects = work(role)?.sections.find(
+        (s) => s.section.id === "projects"
+      );
+      expect(projects?.href, role).toBe("/projects");
+      expect(projects?.pages, role).toEqual([]);
+    }
+    // A member's grid reads `projects.cards` (floored), Lane M.
+    expect(navItem("projects").audience).toBe("member");
+  });
+
+  it("lights Projects up on the grid and on a project's own page", () => {
+    expect(navHref("projects")).toBe("/projects");
+    expect(navLabel("projects")).toBe("Projects");
+    expect(activeNavId("/projects")).toBe("projects");
+    expect(activeNavId("/projects/p-1")).toBe("projects");
+    expect(activeSectionId("/projects/p-1")).toBe("projects");
+  });
+});
+
+describe("Pod section", () => {
+  it("lists health, security, keys, storage, backups, updates, the AI it calls, errors and the audit log last, admin-only", () => {
+    const pod = navFor("admin")
+      .flatMap((g) => g.sections)
+      .find((s) => s.section.id === "pod");
+    expect(pod?.href).toBe("/pod");
+    expect(pod?.pages.map((i) => [i.id, i.audience])).toEqual([
       ["health", "admin"],
       ["security", "admin"],
+      ["keys", "admin"],
+      ["storage", "admin"],
       ["backups", "admin"],
       ["updates", "admin"],
-      ["audit", "admin"],
+      ["intelligence", "admin"],
       ["errors", "admin"],
+      ["audit", "admin"],
     ]);
     expect(navLabel("updates")).toBe("Pod updates");
     expect(activeNavId("/updates")).toBe("updates");
     expect(navLabel("health")).toBe("Pod health");
     expect(activeNavId("/health")).toBe("health");
+    expect(navLabel("storage")).toBe("Storage");
+    expect(activeNavId("/disk")).toBe("storage");
+    // A pod's edge answers /storage itself: no console page may live there.
+    expect(navHref("storage")).toBe("/disk");
   });
 
   it("opens a server error on its own page, the path a 5xx body links to", () => {
@@ -293,26 +397,27 @@ describe("Pod group", () => {
 });
 
 describe("Display (plan ed393d79 W2, decision D1)", () => {
-  const ids = (groups: ReturnType<typeof navFor>) =>
-    groups.flatMap((g) => g.items.map((i) => i.id));
+  const display = (role: "admin" | "member") =>
+    navFor(role)
+      .flatMap((g) => g.sections)
+      .find((s) => s.section.id === "display");
 
-  it("is in an admin's menu without All tools, and never in a member's", () => {
-    expect(ids(navFor("admin", { allTools: false }))).toContain("display");
-    for (const allTools of [false, true]) {
-      expect(ids(navFor("member", { allTools }))).not.toContain("display");
-    }
+  it("is an admin's section with its four parts listed, never a member's yet", () => {
+    expect(display("admin")?.pages.map((p) => p.href)).toEqual([
+      "/display/views",
+      "/display/pages",
+      "/display/looks",
+      "/display/blocks",
+    ]);
+    expect(display("member")).toBeUndefined();
   });
 
-  it("is listed once with All tools on: in the client places, not again under Data", () => {
-    const groups = navFor("admin", { allTools: true });
-    expect(ids(groups).filter((id) => id === "display")).toEqual(["display"]);
-    expect(groups[0]?.items.map((i) => i.id)).toContain("display");
-  });
-
-  it("opens /display and lights up on every tab", () => {
+  it("opens /display and lights up its part, and the old tab addresses as Display", () => {
     expect(navHref("display")).toBe("/display");
     expect(navLabel("display")).toBe("Display");
     expect(activeNavId("/display")).toBe("display");
+    expect(activeNavId("/display/views")).toBe("displayViews");
+    expect(activeNavId("/display/blocks/cells")).toBe("displayBlocks");
     expect(activeNavId("/display/renderers")).toBe("display");
   });
 });

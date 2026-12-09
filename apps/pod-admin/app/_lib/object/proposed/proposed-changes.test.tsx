@@ -12,6 +12,15 @@
  *   - Approve reaches `proposals.approve`, Reject `proposals.reject`;
  *   - two waiting: one at a time, oldest first, a picker, the overlap said;
  *   - a request that needs a choice only its page offers: a door, no verbs.
+ *
+ * And the ONE rule of a request on its object (founder, 7 Dec 2026,
+ * decision 89d5beaa; audit 7b470540): waiting, the change and ONE line
+ * above the bar (never the requester chips, a reason section or the
+ * request's story), for every change a page opens; decided here, ONE line
+ * ("Approved by you · Undo") and no toast, whichever way it was opened;
+ * decided earlier, nothing above an object whose history line holds it,
+ * else one line with a door to its details; never "What it made", never
+ * "Start: …", never the full request (a session's included).
  */
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,12 +51,17 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     session: undefined as unknown,
     /** The decision bar's first step, forced (null = its own). */
     barStep: null as null | string,
+    /** What `proposals.approve` answers. */
+    approveAnswer: {} as unknown,
+    /** What `proposals.offers` answers (the "Start: …" exit). */
+    offers: undefined as unknown,
   },
   presses: new Map<string, () => void>(),
   calls: {
     approve: [] as unknown[],
     reject: [] as unknown[],
     invalidated: [] as string[],
+    toasts: [] as unknown[],
   },
   ids: {
     OLD: "11111111-1111-4111-8111-111111111111",
@@ -84,7 +98,15 @@ vi.mock("@heroui/react", async (importOriginal) => {
     }
     return createElement(real.Button, props as never);
   };
-  return { ...real, Button, addToast: () => "", closeToast() {} };
+  return {
+    ...real,
+    Button,
+    addToast: (toast: unknown) => {
+      calls.toasts.push(toast);
+      return "";
+    },
+    closeToast() {},
+  };
 });
 
 const loaded = (data: unknown) => ({
@@ -133,7 +155,7 @@ vi.mock("../../../../lib/trpc", async () => ({
           mutate: (input: unknown) => calls.approve.push(input),
           mutateAsync: async (input: unknown) => {
             calls.approve.push(input);
-            return {};
+            return state.approveAnswer;
           },
           isPending: false,
         }),
@@ -157,7 +179,7 @@ vi.mock("../../../../lib/trpc", async () => ({
         }),
       },
       revise: { useMutation: () => ({ mutate() {}, isPending: false }) },
-      offers: { useQuery: () => loaded(undefined) },
+      offers: { useQuery: () => loaded(state.offers) },
       approvalProgress: { useQuery: () => loaded(null) },
       repairOptions: {
         useQuery: () => loaded({ repairable: false, missingKind: "widget" }),
@@ -292,6 +314,65 @@ function documentEdit(id: string) {
   };
 }
 
+/** An HTML page (an agent's report) and its whole-page replacement. */
+const PAGE_HEAD =
+  "<!doctype html><html><head><style>:root{--a:1}</style></head>";
+const PAGE_BEFORE = `${PAGE_HEAD}<body><h1>OLD-HEADLINE</h1></body></html>`;
+const PAGE_AFTER = `${PAGE_HEAD}<body><h1>NEW-HEADLINE</h1></body></html>`;
+
+function pageReplace(id: string, status = "pending") {
+  const payload = {
+    id: ids.DOC,
+    title: "Weekly report",
+    documentId: ids.DOC,
+    ops: [{ op: "replace_all", content: PAGE_AFTER }],
+    preview: [{ sectionId: null, title: null, before: "old", after: "new" }],
+    baseVersion: 1,
+  };
+  return {
+    ...base,
+    id,
+    status,
+    targetType: "document",
+    targetId: ids.DOC,
+    targetName: "Weekly report",
+    proposalType: "update",
+    createdAt: new Date(Date.now() - 3_600_000),
+    data: {
+      data: payload,
+      changeType: "update",
+      targetType: "document",
+      ...(status === "approved"
+        ? {
+            materialized: {
+              documentEdit: {
+                documentId: ids.DOC,
+                granularity: "body",
+                changes: [
+                  {
+                    before: PAGE_BEFORE,
+                    after: PAGE_AFTER,
+                    title: null,
+                    sectionId: null,
+                  },
+                ],
+              },
+            },
+          }
+        : {}),
+    },
+    request: {
+      targetType: "document",
+      targetId: ids.DOC,
+      changeType: "update",
+      data: payload,
+    },
+    review: { changes: [] },
+  };
+}
+
+const iframes = (html: string) => html.match(/<iframe\b[^>]*>/g) ?? [];
+
 function sessionStep(id: string) {
   const payload = { id: ids.SESSION, currentStage: "review" };
   return {
@@ -343,6 +424,9 @@ function changes(
     pick() {},
     close() {},
     decided() {},
+    decidedChangeId: null,
+    justDecidedId: null,
+    historyLine: false,
     ...over,
   };
 }
@@ -359,8 +443,11 @@ beforeEach(() => {
   calls.approve.length = 0;
   calls.reject.length = 0;
   calls.invalidated.length = 0;
+  calls.toasts.length = 0;
   state.proposals = {};
   state.barStep = null;
+  state.approveAnswer = {};
+  state.offers = undefined;
   state.document = {
     document: { type: "markdown", workspaceId: null },
     content: GUIDE,
@@ -426,11 +513,12 @@ describe("opened on the entity: its fields with the change, the one bar", () => 
     return changes([p], { open: true });
   };
 
-  it("draws the entity's change in place of its body, in the proposed frame", () => {
+  it("draws the entity's change in place of its body, inside its own view (no request frame)", () => {
     const html = render(open());
     expect(text(html)).not.toContain(BODY);
     expect(html).toContain(`data-proposed-change="${ids.OLD}"`);
-    expect(html).toContain('data-proposed-frame="proposed"');
+    expect(html).toContain('data-change-in-view="entity"');
+    expect(html).not.toContain("data-proposed-frame");
     expect(text(html)).toContain("OWNER-AS-ASKED");
     // No door back to the object the reader is on, no Advanced.
     expect(html).not.toContain("data-updated-object");
@@ -456,19 +544,93 @@ describe("opened on the entity: its fields with the change, the one bar", () => 
   });
 });
 
-describe("opened on the document: the whole document, the change in place", () => {
+describe("opened on the document: the whole document, the change inside its view", () => {
   it("draws the live document with the edit marked, and the bar", () => {
     const p = documentEdit(ids.OLD);
     state.proposals[ids.OLD] = p;
     const html = render(changes([p], { open: true }));
     expect(text(html)).not.toContain(BODY);
-    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(html).toContain('data-change-in-view="document"');
+    expect(html).not.toContain("data-proposed-frame");
+    const frame = html.slice(html.indexOf("data-change-view"));
     expect(frame).toContain("data-document-inline");
     expect(frame).toMatch(/<del[^>]*>.*email/);
     expect(frame).toMatch(/<ins[^>]*>.*Members/);
     expect(text(frame)).toContain("LAST-PARAGRAPH");
     expect(presses.has(APPROVE)).toBe(true);
     expect(text(html)).toContain(REJECT);
+  });
+});
+
+/* S4 (founder, 7 Dec 2026: "the link to an update is a link to the view
+   with, inside of it, the update"): an HTML page's update is drawn in the
+   page's own full-size frame, Before / After a toggle on that one frame. */
+describe("opened on an HTML page: the page's own frame, Before / After", () => {
+  beforeEach(() => {
+    state.document = {
+      document: { type: "html", workspaceId: null },
+      content: PAGE_BEFORE,
+    };
+  });
+
+  it("a pending update draws in the page frame, full size, with Before / After", () => {
+    const p = pageReplace(ids.OLD);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(text(html)).not.toContain(BODY);
+    // ONE frame, filling the window as the live page's does.
+    expect(iframes(html)).toHaveLength(1);
+    expect(html).toMatch(/data-frame-fill=""[^>]*>\s*<iframe\b/);
+    expect(iframes(html)[0]).toContain("h-full w-full");
+    // The toggle on it: Before and After, opening on After (the change).
+    const panel = html.slice(html.indexOf("data-html-update"));
+    expect(panel).toContain('aria-label="Read this change as"');
+    expect(text(panel)).toContain("Before");
+    expect(text(panel)).toContain("After");
+    expect(html).toContain('data-html-side="after"');
+    expect(panel).toContain("NEW-HEADLINE");
+    expect(panel).not.toContain("OLD-HEADLINE");
+    // No preview tabs any more: no Result, no side-by-side boxes.
+    expect(text(panel)).not.toContain("Result");
+    expect(text(panel)).not.toContain("Before | After");
+    expect(html).not.toContain("data-html-preview");
+    // Decided on the page, with the one bar.
+    expect(presses.has(APPROVE)).toBe(true);
+  });
+
+  it("After mounts no bridge, and the frame says so in one line", () => {
+    const p = pageReplace(ids.OLD);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(iframes(html)[0]).toContain('data-frame-reads="none"');
+    expect(html).not.toContain(`data-frame-reads="document:`);
+    expect(text(html)).toContain(
+      "Not approved yet: this page reads none of your data."
+    );
+  });
+
+  it("approved: the live page shows under ONE line, nothing of the change above it", () => {
+    state.proposals[ids.OLD] = {
+      ...pageReplace(ids.OLD, "approved"),
+      landed: [
+        {
+          id: ids.DOC,
+          kind: "document",
+          name: "Weekly report",
+          role: "updated",
+          next: null,
+        },
+      ],
+    };
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    expect(html).toContain("data-decided-line");
+    // The page as it is now, once, after the decided line.
+    expect(text(html)).toContain(BODY);
+    expect(html.indexOf("data-decided-line")).toBeLessThan(html.indexOf(BODY));
+    // No second page above it: the change is the request's details.
+    expect(html).not.toContain("data-what-changed");
+    expect(iframes(html)).toHaveLength(0);
+    expect(html).toContain(`data-request-details="${ids.OLD}"`);
   });
 });
 
@@ -559,13 +721,265 @@ describe("a request that needs a choice only its page offers", () => {
   });
 });
 
-describe("after a decision", () => {
-  it("the list and the history are read again, and the page closes the change", async () => {
+/** Everything a request draws above its object, before the object itself. */
+const above = (html: string) => html.slice(0, html.indexOf(`<p>${BODY}`));
+const count = (html: string, mark: string) => html.split(mark).length - 1;
+/** An undo button, as the decided line draws it. */
+const UNDO = 'data-verb="undo"';
+
+/** The task's update, approved by you, landed on the task. */
+function approvedOwner() {
+  return {
+    ...ownerUpdate(ids.OLD, "Ada", 2),
+    status: "approved",
+    approverName: "you",
+    reviewedAt: new Date(Date.now() - 60_000),
+    landed: [
+      {
+        id: ids.TASK,
+        kind: "entity",
+        name: "Ship the onboarding",
+        role: "updated",
+        profileSlug: "task",
+        next: null,
+      },
+    ],
+  };
+}
+
+/** The task an approved create made, with a step that needs the person. */
+function approvedCreate() {
+  const payload = {
+    title: "Ship the onboarding",
+    properties: { owner: "Ada" },
+  };
+  return {
+    ...base,
+    id: ids.OLD,
+    status: "approved",
+    reviewedAt: new Date(Date.now() - 60_000),
+    targetType: "entity",
+    targetId: null,
+    targetName: "Ship the onboarding",
+    proposalType: "create",
+    createdAt: new Date(Date.now() - 3_600_000),
+    data: { data: payload, changeType: "create", targetType: "entity" },
+    request: { targetType: "entity", changeType: "create", data: payload },
+    review: { changes: [] },
+    landed: [
+      {
+        id: ids.TASK,
+        kind: "entity",
+        name: "Ship the onboarding",
+        role: "created",
+        profileSlug: "task",
+        next: { action: "answer", reason: "owed_slot", sessionId: ids.SESSION },
+      },
+    ],
+  };
+}
+
+/* The ONE rule, waiting: the change and one line above the bar, on every
+   page a change opens on. */
+describe("waiting, opened on its object: the change, ONE line, the bar", () => {
+  const theRule = (html: string) => {
+    // One line says who asked, before the one bar.
+    expect(count(html, "data-change-line")).toBe(1);
+    expect(count(html, "data-review-decision")).toBe(1);
+    expect(html.indexOf("data-change-line")).toBeLessThan(
+      html.indexOf("data-review-decision")
+    );
+    expect(text(html.slice(html.indexOf("data-change-line")))).toContain(
+      "Claude-code"
+    );
+    // No requester chips, no reason and note section, no request story.
+    expect(html).not.toContain("data-story-head");
+    expect(html).not.toContain("data-head-part");
+    expect(html).not.toContain("data-story-node");
+    expect(html).not.toContain('aria-label="Why"');
+  };
+
+  it("a session's step: the session layer, then the line", () => {
+    const p = { ...sessionStep(ids.OLD), governanceReason: "agent_policy" };
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(html).toContain('data-proposed-session="session"');
+    theRule(html);
+  });
+
+  it("an HTML page's rewrite: the page's own frame, then the line", () => {
+    state.document = {
+      document: { type: "html", workspaceId: null },
+      content: PAGE_BEFORE,
+    };
+    const p = pageReplace(ids.OLD);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(iframes(html)).toHaveLength(1);
+    theRule(html);
+  });
+
+  it("an entity's change: drawn in its own view, then the line", () => {
     const p = ownerUpdate(ids.OLD, "OWNER-AS-ASKED", 2);
     state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(html).toContain('data-change-in-view="entity"');
+    theRule(html);
+  });
+});
+
+describe("decided here: ONE line where the bar was, no toast", () => {
+  it("Approve on the object says it on the page, never in a toast too", async () => {
+    const p = ownerUpdate(ids.OLD, "OWNER-AS-ASKED", 2);
+    state.proposals[ids.OLD] = p;
+    state.approveAnswer = { success: true };
+    const decided: string[] = [];
+    render(
+      changes([p], { open: true, decided: (id: string) => decided.push(id) })
+    );
+    presses.get(APPROVE)!();
+    await vi.waitFor(() => expect(decided).toEqual([ids.OLD]));
+    expect(calls.toasts).toHaveLength(0);
+  });
+
+  it("an answer the line cannot say (it failed) keeps its toast", async () => {
+    const p = ownerUpdate(ids.OLD, "OWNER-AS-ASKED", 2);
+    state.proposals[ids.OLD] = p;
+    state.approveAnswer = { success: false };
     let decided = 0;
     render(changes([p], { open: true, decided: () => (decided += 1) }));
     presses.get(APPROVE)!();
     await vi.waitFor(() => expect(decided).toBe(1));
+    expect(calls.toasts).toHaveLength(1);
+  });
+
+  it("one line with one Undo, then the object; nothing else of the request", () => {
+    state.proposals[ids.OLD] = approvedOwner();
+    state.offers = {
+      status: "ok",
+      offers: [
+        { kind: "process", playbookId: ids.SESSION, name: "Work a take" },
+      ],
+    };
+    const html = render(changes([], { justDecidedId: ids.OLD }));
+    const top = above(html);
+    expect(count(top, "data-decided-line")).toBe(1);
+    expect(count(html, UNDO)).toBe(1);
+    expect(top).not.toContain("data-what-changed");
+    expect(top).not.toContain("data-made");
+    expect(top).not.toContain("data-start-work");
+    expect(top).not.toContain("data-head-part");
+    expect(top).not.toContain("data-request-details");
+    expect(text(html)).toContain(BODY);
+  });
+
+  it("the same result whether it was opened through the chip or the address", () => {
+    state.proposals[ids.OLD] = approvedOwner();
+    // Through the chip: the address named nothing.
+    const chip = render(changes([], { justDecidedId: ids.OLD }));
+    // Through `?change=`: the address names it too.
+    const address = render(
+      changes([], { justDecidedId: ids.OLD, decidedChangeId: ids.OLD })
+    );
+    expect(address).toBe(chip);
+    // On a page with a history line as well.
+    expect(
+      render(
+        changes([], {
+          justDecidedId: ids.OLD,
+          decidedChangeId: ids.OLD,
+          historyLine: true,
+        })
+      )
+    ).toBe(chip);
+  });
+});
+
+describe("decided earlier, reached by a link", () => {
+  it("a page with a history line: nothing above the object (the line holds it)", () => {
+    state.proposals[ids.OLD] = approvedOwner();
+    const html = render(
+      changes([], { decidedChangeId: ids.OLD, historyLine: true })
+    );
+    expect(above(html)).toBe("");
+    expect(html).not.toContain("data-decided-line");
+    expect(count(html, UNDO)).toBe(0);
+  });
+
+  it("a page without one: ONE line with a door to the request's details", () => {
+    state.proposals[ids.OLD] = approvedOwner();
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    const top = above(html);
+    expect(count(top, "data-decided-line")).toBe(1);
+    expect(top).toContain(`data-request-details="${ids.OLD}"`);
+    expect(top).toContain(`href="/proposal/${ids.OLD}?details=1"`);
+    expect(top).not.toContain("data-what-changed");
+    expect(top).not.toContain("data-head-part");
+  });
+
+  it("a session's request: its one line, never the full request", () => {
+    state.proposals[ids.OLD] = {
+      ...sessionStep(ids.OLD),
+      status: "approved",
+      approverName: "you",
+      reviewedAt: new Date(Date.now() - 60_000),
+    };
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    const top = above(html);
+    expect(count(top, "data-decided-line")).toBe(1);
+    expect(top).toContain(`data-request-details="${ids.OLD}"`);
+    // Not the request: no chips, no change, no outcome bar.
+    expect(top).not.toContain("data-head-part");
+    expect(top).not.toContain("data-proposed-session");
+    expect(top).not.toContain("data-session-layer");
+    expect(top).not.toContain("data-review-decision");
+    expect(top).not.toContain("data-end-reason");
+  });
+});
+
+describe("an approved create, on the object it made", () => {
+  it("never lists the page's own object, never a second Needs you, never Start", () => {
+    state.proposals[ids.OLD] = approvedCreate();
+    state.offers = {
+      status: "ok",
+      offers: [
+        { kind: "process", playbookId: ids.SESSION, name: "Work a take" },
+      ],
+    };
+    for (const over of [
+      { justDecidedId: ids.OLD },
+      { decidedChangeId: ids.OLD },
+    ]) {
+      const top = above(render(changes([], over)));
+      expect(top).not.toContain("data-made");
+      expect(top).not.toContain(ids.TASK);
+      expect(top).not.toContain("data-start-work");
+      expect(top).not.toContain("Work a take");
+    }
+    // On the entity's page (its history line): the object alone.
+    expect(
+      above(
+        render(changes([], { decidedChangeId: ids.OLD, historyLine: true }))
+      )
+    ).toBe("");
+  });
+});
+
+describe("after a decision", () => {
+  it("the list and the history are read again, and the page closes the change", async () => {
+    const p = ownerUpdate(ids.OLD, "OWNER-AS-ASKED", 2);
+    state.proposals[ids.OLD] = p;
+    const decided: string[] = [];
+    render(
+      changes([p], { open: true, decided: (id: string) => decided.push(id) })
+    );
+    presses.get(APPROVE)!();
+    await vi.waitFor(() => expect(decided).toEqual([ids.OLD]));
+  });
+});
+
+describe("nothing named", () => {
+  it("only the object", () => {
+    expect(render(changes([]))).not.toContain("data-decided-line");
   });
 });

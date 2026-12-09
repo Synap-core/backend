@@ -16,8 +16,12 @@ import {
   bodyPlacementFor,
   withPlacementWarning,
 } from "../../../services/entity-body/body-placement.js";
-import { checkHubRateLimit } from "../../../utils/hub-protocol-rate-limit.js";
-import { isAllowedMimeType, MAX_FILE_SIZE } from "../../file-upload.js";
+import {
+  MEDIA_HOLD_DEADLINE_MS,
+  MEDIA_KINDS,
+  STORE_FILE_MAX_BYTES,
+} from "@synap-core/types/capability-media";
+import type { MediaSource } from "../../../services/media-copy/hold-external-media.js";
 import {
   db,
   eq,
@@ -49,7 +53,6 @@ import {
   titleTooLongReason,
 } from "@synap-core/types/titles";
 import { titleSourceFromProperties } from "../../hub-protocol/write-receipt.js";
-import { recordSessionArtifact } from "../../../services/focus-sessions/record-session-artifact.js";
 import {
   requestAgentUpload,
   finalizeAgentUpload,
@@ -777,20 +780,6 @@ export const entityHandlers = {
       const { ok: _ok, ...rest } = fin;
       return ok(rest);
     }
-    // Bound the unreviewed-upload vector, same limiter bucket as POST /files.
-    // MCP hardcodes apiKeyId ("mcp") in the ctx, so key the limit on the acting
-    // caller identity (agent, else operator) for per-caller isolation.
-    try {
-      checkHubRateLimit(agentUserId ?? userId, "files");
-    } catch {
-      throw new Error(
-        "Rate limit exceeded for file storage (30/min). Retry shortly."
-      );
-    }
-
-    let filename = args.filename?.trim() ?? "";
-    let mimeType = args.mimeType?.trim() ?? "";
-
     // Exactly ONE of content (UTF-8 text) | contentBase64 (binary) |
     // sourceUrl (the pod fetches it: an agent with no disk keeps a generated
     // image as a file, report 630ff4f7).
@@ -802,42 +791,30 @@ export const entityHandlers = {
         "Provide exactly one of `content` (UTF-8 text), `contentBase64` (binary) or `sourceUrl` (an https URL the pod downloads)."
       );
     }
-    let buffer: Buffer;
+    const filename = args.filename?.trim() || undefined;
+    const mimeType = args.mimeType?.trim() || undefined;
+    const { holdExternalMedia, heldMediaFailureSentence } =
+      await import("../../../services/media-copy/hold-external-media.js");
+    let source: MediaSource;
     if (sourceUrl) {
-      // The SSRF-guarded door (https on every hop, public addresses only,
-      // size cap, served type checked); the bytes then meet the same guards
-      // below as inline content.
-      const { fetchUrlFile } =
-        await import("../../../services/files/fetch-url-file.js");
-      const got = await fetchUrlFile(sourceUrl, {
-        ...(mimeType ? { mimeType } : {}),
-        maxBytes: MAX_FILE_SIZE,
-        isAllowedType: isAllowedMimeType,
-      });
-      if (!got.ok) throw new Error(got.error);
-      buffer = got.bytes;
-      mimeType = got.mimeType;
-      filename = filename || got.filename;
+      // The one door for outside media fetches it (https on every hop,
+      // public addresses only, the kind's byte ceiling, the served type
+      // checked against a declared one).
+      source = {
+        url: sourceUrl,
+        ...(mimeType ? { mime: mimeType } : {}),
+        ...(filename ? { name: filename } : {}),
+      };
     } else {
       if (!filename) throw new Error("filename is required.");
       if (!mimeType) throw new Error("mimeType is required.");
-      buffer =
+      const buffer =
         args.content !== undefined
           ? Buffer.from(args.content, "utf-8")
           : // Exactly one of the three was given (checked above).
             Buffer.from(args.contentBase64!, "base64");
-    }
-
-    // SAME guards as the POST /files door: non-empty, allowed mime, size cap.
-    if (buffer.length === 0) throw new Error("Decoded file is empty.");
-    if (!isAllowedMimeType(mimeType)) {
-      throw new Error(`MIME type not allowed: ${mimeType}`);
-    }
-    if (buffer.length > MAX_FILE_SIZE) {
-      throw new Error(
-        `File too large. Maximum size is ${MAX_FILE_SIZE / 1024 / 1024}MB via this inline path. ` +
-          "For a bigger file, call `synap_request_upload`, PUT the bytes, then `synap_store_file({uploadToken})`."
-      );
+      if (buffer.length === 0) throw new Error("Decoded file is empty.");
+      source = { bytes: buffer, mime: mimeType, name: filename };
     }
 
     // Use the CONFINED workspace (service-key clamp), never a raw model id.
@@ -847,112 +824,75 @@ export const entityHandlers = {
         "workspaceId is required (none was supplied or accessible to your key)."
       );
     }
-    const storeWorkspaceId = requestedWorkspaceId;
-
     // Blank reads as not given (the input accepts "").
     const title = args.title?.trim() || undefined;
     const attachToEntityId = args.attachToEntityId?.trim() || undefined;
-    // The declared slot this file fulfils: recorded on the artifact AND given
-    // to the gate, so the approval stamps THIS slot, not the first of its kind.
-    const expectedLabel = args.expectedLabel;
 
-    // ── Attach mode: stored blob → provenance on an existing entity ────────
-    // SAME internal door as POST /entities/:id/source-file. A stored blob,
-    // NEVER analyzed — no capture/intelligence path is touched.
+    // ONE call to the one door: the files rate-limit bucket, the bytes, the
+    // per-person ledger (the same bytes stored twice are ONE file), the
+    // governed create (`proposed` is normal) or, with `attachToEntityId`, the
+    // governed attach of the bytes as provenance, and the session artifact on
+    // a real write. The declared slot (`expectedLabel`) reaches both the gate
+    // and the artifact.
+    const report = await holdExternalMedia({
+      sources: [source],
+      actor: {
+        userId,
+        workspaceId: requestedWorkspaceId,
+        ...(agentUserId ? { agentUserId } : {}),
+        scopes: apiKeyScopes,
+        sessionId: sessionId ?? null,
+        keyType: keyType ?? null,
+        keyWorkspaceId: keyWorkspaceId ?? null,
+        ...(args.expectedLabel ? { expectedLabel: args.expectedLabel } : {}),
+      },
+      origin: { kind: "agent-store" },
+      // Every kind; the bytes under THE per-type table (C4), narrowed by
+      // store_file's own cap: buffered files (inline, or a URL not declared
+      // `video/*`) up to the buffered bound (10 MB), a URL declared `video/*`
+      // streamed up to STORE_FILE_MAX_BYTES (100 MB). The call waits at most
+      // MEDIA_HOLD_DEADLINE_MS.
+      policy: { kinds: MEDIA_KINDS, maxBytes: STORE_FILE_MAX_BYTES },
+      deadlineMs: MEDIA_HOLD_DEADLINE_MS,
+      as: attachToEntityId
+        ? {
+            kind: "source-of",
+            entityId: attachToEntityId,
+            ...(title ? { title } : {}),
+          }
+        : { kind: "file", ...(title ? { title } : {}) },
+    });
+    const item = report.items[0]!;
+    if (item.status === "failed") {
+      throw new Error(
+        `Could not store the file: ${heldMediaFailureSentence(item)}.` +
+          (item.reason === "too_large"
+            ? " For a bigger file, call `synap_request_upload`, PUT the bytes, then `synap_store_file({uploadToken})`."
+            : "")
+      );
+    }
     if (attachToEntityId) {
-      const { storeEntitySourceBlob } =
-        await import("../../../utils/store-entity-source-blob.js");
-      const attached = await storeEntitySourceBlob({
-        database: db,
-        userId,
-        entityId: attachToEntityId,
-        buffer,
-        mimeType,
-        filename,
-        workspaceId: storeWorkspaceId,
-        sessionId,
-        expectedLabel,
-      });
-      // Governance may park the attach — an MCP call is an AGENT write, which
-      // is exactly the case the gate exists for. The bytes are staged and ride
-      // the proposal, so approval attaches them. `proposed` is a normal
-      // outcome, not an error; report the review handle. No session artifact is
-      // recorded: nothing is attached yet, and the approval path records it.
-      if (attached.status === "proposed") {
-        return ok({
-          entityId: attachToEntityId,
-          documentId: attached.staged.documentId,
-          status: "proposed",
-          proposalId: attached.proposalId,
-          proposalType: attached.proposalType,
-          reviewUrl: attached.reviewUrl,
-        });
-      }
-      // The attach produced a document ON an existing entity — the document is
-      // the new thing this session made, so that is what the ledger records.
-      await recordSessionArtifact({
-        sessionId,
-        workspaceId: storeWorkspaceId,
-        userId,
-        kind: "document",
-        refId: attached.documentId,
-        title: title ?? filename,
-        agentUserId,
-        expectedLabel,
-      });
       return ok({
         entityId: attachToEntityId,
-        documentId: attached.documentId,
-        status: "attached",
+        documentId: item.documentId,
+        status: item.status === "proposed" ? "proposed" : "attached",
+        ...(item.proposalId ? { proposalId: item.proposalId } : {}),
+        ...(item.reviewUrl ? { reviewUrl: item.reviewUrl } : {}),
       });
     }
-
-    // ── New `file` entity via the GOVERNED, non-HTTP entry point ───────────
-    // Deterministic store → governed `entities.create` (propose or auto-apply).
-    // `agentUserId` is threaded for honest provenance. No LLM is ever called.
-    const { createGovernedFileEntityFromBuffer } =
-      await import("../../create-governed-file-entity.js");
-    const stored = await createGovernedFileEntityFromBuffer({
-      buffer,
-      mimeType,
-      filename,
-      title,
-      userId,
-      workspaceId: storeWorkspaceId,
-      agentUserId,
-      scopes: apiKeyScopes,
-      sessionId,
-      keyType,
-      keyWorkspaceId,
-      expectedLabel,
-    });
-    if (stored.status === "proposed") {
+    if (item.status === "proposed") {
       return ok({
-        proposalId: stored.proposalId,
-        documentId: stored.documentId,
+        proposalId: item.proposalId,
+        documentId: item.documentId,
         status: "proposed",
-        reviewUrl: stored.reviewUrl,
+        reviewUrl: item.reviewUrl,
       });
     }
-    // `sessionId` reached `createGovernedFileEntityFromBuffer` already — but it
-    // lands on the PROPOSAL, not on any output ledger. An auto-approved store
-    // therefore produced an entity nothing could attribute to the session.
-    // `kind: "entity"` on purpose: a stored file IS a `file`-profile entity,
-    // and `artifacts.kind` has no `file` value to add.
-    await recordSessionArtifact({
-      sessionId,
-      workspaceId: storeWorkspaceId,
-      userId,
-      kind: "entity",
-      refId: stored.fileEntityId,
-      title: title ?? filename,
-      agentUserId,
-      expectedLabel,
-    });
     return ok({
-      fileEntityId: stored.fileEntityId,
-      documentId: stored.documentId,
-      status: "created",
+      fileEntityId: item.fileEntityId,
+      documentId: item.documentId,
+      // `reused`: a file of yours already held these exact bytes.
+      status: item.status === "reused" ? "reused" : "created",
     });
   },
   synap_remember_fact: async (ctx) => {

@@ -6,6 +6,18 @@
  * verb. Idempotent upsert on (typeKey, workspaceId); when workspaceId is omitted
  * the cell is pod-global (visible in all workspaces). Emits the
  * widget_definition change so connected browsers refresh live.
+ *
+ * Every write is one transaction (or the caller's) that also KEEPS the
+ * definition as written as the cell's next version and points the row at it
+ * (`recordCellVersion`, `cell-versions.ts`, migration 0480). Versions are only
+ * ever added. Who makes a version live (founder, 6 and 7 Dec 2026): an owner
+ * or admin of the cell's space, a pod admin for a pod-wide cell; an agent
+ * always proposes (the floor at the top of `defineCell`). This writer does not
+ * check the person: its callers do (`cell-live-rule.ts` names them). The
+ * direct doors ask the governance gate, which asks `manage` of a person for
+ * `cell/define`; an approval asks `cellLiveRefusal` of the approver; the
+ * install doors (`trustLevel: "installed"`) keep their own gates. A tripwire
+ * (`__tripwires__/widget-definitions-one-writer.test.ts`) classifies every caller.
  */
 
 import {
@@ -41,6 +53,7 @@ import {
 import { widgetDefinitions } from "@synap/database/schema";
 import type { ContentKind } from "@synap/database/schema";
 import { emitHubRealtimeEvent } from "../../utils/domain-event-bridge.js";
+import { recordCellVersion } from "./cell-versions.js";
 import {
   appendCellTile,
   checkCellPlacement,
@@ -477,7 +490,22 @@ export interface DefineCellInput {
    * (below). Never taken from a request body: only the install functions set it.
    */
   trustLevel?: "installed";
-  /** Acting user — stamped on the realtime event; with `placeOn`, the view's writer. */
+  /**
+   * The `cell/define` proposal whose approval this write is, kept on the
+   * version it records (`widget_definition_versions.proposal_id`). Only the
+   * approve executor passes it. Never taken from a request body.
+   */
+  proposalId?: string;
+  /**
+   * The DRAFT version this write approves (`cell-version-lifecycle.ts`), kept
+   * on the live version it records (`widget_definition_versions.approved_from`).
+   * Only the draft approve path passes it. Never taken from a request body.
+   */
+  approvedFromVersion?: number;
+  /**
+   * Acting user — stamped on the realtime event and on the version this write
+   * keeps (`created_by`); with `placeOn`, the view's writer.
+   */
   userId: string;
 }
 
@@ -561,9 +589,16 @@ export async function defineCell(input: DefineCellInput): Promise<DefinedCell> {
         "defineCell: a cell written in the caller's transaction cannot also be placed"
       );
     }
-    return writeCell(input, input.tx, { deferEvent: true });
+    return writeCell(input, input.tx);
   }
-  if (!placeOn) return writeCell(input, await getDb());
+  if (!placeOn) {
+    // One act: the row and the version it keeps commit together. Emitted
+    // after the commit, as below.
+    const db = await getDb();
+    const cell = await db.transaction((tx) => writeCell(input, tx));
+    emitCellWritten(cell, input);
+    return cell;
+  }
 
   // Define AND place, one act: refused before any write when the view cannot
   // take the tile, and rolled back whole when the view write fails inside.
@@ -574,7 +609,7 @@ export async function defineCell(input: DefineCellInput): Promise<DefinedCell> {
   });
   const db = await getDb();
   const { cell, tile } = await db.transaction(async (tx) => {
-    const cell = await writeCell(input, tx, { deferEvent: true });
+    const cell = await writeCell(input, tx);
     const tile = await appendCellTile(tx, {
       viewId: placeOn.viewId,
       cellId: cell.id,
@@ -625,11 +660,10 @@ export function emitCellWritten(
   });
 }
 
-/** The cell write itself, on `db` (the pool, or the placing transaction). */
+/** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */
 async function writeCell(
   input: DefineCellInput,
-  db: DbOrTx,
-  opts: { deferEvent?: boolean } = {}
+  db: DbOrTx
 ): Promise<DefinedCell> {
   const depsError = validateDeps(input.deps);
   if (depsError) {
@@ -1063,7 +1097,13 @@ async function writeCell(
     if (stamped.length > 0) contentSha256 = fingerprint;
   }
 
-  if (!opts.deferEvent) emitCellWritten({ typeKey, changeType }, input);
+  // Keep the definition as written as the cell's next version (or nothing new
+  // when it is the live one), in this write's transaction.
+  await recordCellVersion(db, id, {
+    createdBy: input.userId,
+    proposalId: input.proposalId,
+    approvedFrom: input.approvedFromVersion,
+  });
 
   return { id, typeKey, changeType, advice, contentSha256 };
 }

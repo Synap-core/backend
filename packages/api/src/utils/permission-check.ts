@@ -101,6 +101,7 @@ import type {
   RequiredLinkCheck,
 } from "@synap-core/types/proposals";
 import type { ExpectedOutput } from "@synap/playbooks";
+import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
   buildObjectActionTitle,
   resolveActionLabel,
@@ -163,6 +164,11 @@ import type { RaiseProposalCapRequest } from "../services/proposals/recommend-ra
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
+import {
+  CELL_LIVE_ROLES,
+  cellLiveRuleMessage,
+  makesCellLive,
+} from "../services/cells/cell-live-rule.js";
 import {
   grantWriteDenial,
   type NamedGrantPermission,
@@ -700,6 +706,11 @@ export type PermissionResult =
        */
       reasonCode?: string;
       /**
+       * A proposal that cannot apply only: its failure class
+       * (`@synap-core/types/failures`), the class its approval would record.
+       */
+      errorClass?: FailureErrorClass;
+      /**
        * F2 CAP REFUSAL ONLY — the open `settings.update` cap-raise request the
        * refusal filed (or found already open) for this agent. The link is
        * ALSO inlined in `reason`, deliberately: every door surfaces the reason
@@ -1177,6 +1188,8 @@ export interface PermissionCheckBaseOpts {
    * `captureGraphMemberVerdict`). With `forcePropose`, rung 2.1 names it
    * instead of SCOPE_IDENTITY_CHANGE, so the text capture door files a graph
    * with the same why the graph door (`submitCaptureGraph`) stores. Words only.
+   * Also a single door's own reason for its force (`updateFocusSession`:
+   * `WITHDRAWS_PERSONS_ASK`).
    */
   forcedForMemberReason?: string | null;
   /**
@@ -1288,6 +1301,15 @@ export interface PermissionCheckBaseOpts {
    * the key from approving its own request holds for agent credentials only.
    */
   proposeBeyondGrant?: boolean;
+  /**
+   * The PERSON asks for a review of their own write: it is filed as a
+   * pending proposal even when their role could apply it, after the grant and
+   * RBAC rungs (a person who may not write at all is still refused). Not a
+   * force: the person chose it. Ignored for an agent (it proposes anyway).
+   * Set ONLY by `cells.versions.sendForReview` (a draft cell version sent for
+   * review by its author, founder 7 Dec 2026).
+   */
+  personRequestsReview?: boolean;
   /**
    * Lifecycle complete escape for focus sessions (pack mode).
    *
@@ -1768,8 +1790,16 @@ async function evaluatePermission(
     }
   }
 
-  // 2. Determine required permission (canonical map in @synap/governance-policy)
-  const requiredPermission = requiredPermissionFor(action);
+  // 2. Determine required permission (canonical map in @synap/governance-policy).
+  // One exception: a PERSON makes a cell version live only as an owner or
+  // admin of its space (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`),
+  // so `cell/define` asks `manage` of a person. An editor then lands on the
+  // "member with an insufficient role" branch below and PROPOSES. An agent
+  // keeps `write`: it always proposes a cell (rung 2.09), and its approval is
+  // owner/admin only (`review-authority.ts`).
+  const cellLiveWrite = makesCellLive(subjectType, action);
+  const requiredPermission =
+    cellLiveWrite && !agentUserId ? "manage" : requiredPermissionFor(action);
 
   // 3-4. Check workspace permission with the person's role: an agent is
   // never a member, it acts through its person's membership.
@@ -1866,8 +1896,11 @@ async function evaluatePermission(
           const policy =
             settings?.aiGovernance?.proposalApprovalPolicy ??
             "owner_and_admins";
-          const reviewerRoles =
-            policy === "any_editor"
+          // A cell version is approved by an owner or admin whatever the
+          // space's policy (the review ladder's cell rung).
+          const reviewerRoles: string[] = cellLiveWrite
+            ? [...CELL_LIVE_ROLES]
+            : policy === "any_editor"
               ? ["owner", "admin", "editor"]
               : ["owner", "admin"];
           const reviewerRows = await db
@@ -1915,8 +1948,70 @@ async function evaluatePermission(
           },
           "Permission denied"
         );
+        // A member refused a cell write reads who can and the route open to
+        // them; a non-member keeps the membership reason.
+        if (cellLiveWrite && result.role && !isMembershipMiss) {
+          return { denied: true, reason: cellLiveRuleMessage("space") };
+        }
         return { denied: true, reason: result.reason || "Permission denied" };
       }
+    }
+
+    // 3b. A PERSON asked for a review of their own write
+    // (`personRequestsReview`): filed as a pending proposal, after the grant
+    // and RBAC rungs above, whatever their role could apply.
+    if (opts.personRequestsReview === true && !agentUserId) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        proposedByUserId: userId,
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason:
+          "Sent for review by its author: it applies once a reviewer approves it.",
+      });
+    }
+
+    // 3c. A TEMPLATE install by someone who is not a pod admin (founder,
+    // 8 Dec 2026: "It is a request: a pod admin approves it"; finding
+    // e5d12f7d): a template reaches the whole pod whatever space it names, so
+    // it is filed as a pending proposal, after the grant and RBAC rungs above
+    // and before any rung that could auto-approve it. The person is the one
+    // asked about, also behind an agent: an agent's template install is
+    // otherwise held only by a floor a pod switch can lift (rung 2.09), and a
+    // rule could then apply it. The install rung of the review ladder lets
+    // only a pod admin decide it (`proposalInstallsPackage`). The rule is
+    // `services/capabilities/install-scope.ts`'s. A pod admin, and their
+    // agents, go on through the ladder as before.
+    const templateRule =
+      subjectType === "workspace"
+        ? await import("../services/capabilities/install-scope.js")
+        : null;
+    if (
+      templateRule &&
+      templateRule.workspaceWriteAppliesTemplate(action, data) &&
+      !(await templateRule.mayInstallTemplate(userId))
+    ) {
+      if (dryRun) return DRY_RUN_PROPOSE;
+      return createProposal({
+        createdBy: opts.machineAuthor,
+        envelope: writeEnvelope,
+        ...(agentUserId ? {} : { proposedByUserId: userId }),
+        workspaceId: filedWorkspaceId,
+        subjectType,
+        action,
+        data,
+        duplicateCheck: opts.duplicateCheck,
+        requiredLinks: opts.requiredLinks,
+        reasoning: opts.reasoning,
+        policyReason: templateRule.TEMPLATE_INSTALL_REQUEST_REASON,
+      });
     }
 
     // 4a. Beyond the key's grant, on a door that asks for it (rung 0,
@@ -2274,6 +2369,27 @@ async function evaluatePermission(
       });
 
       if (gov.decision === "deny") {
+        // Refused by the agent's own LIMIT (rung 1): recorded like a key's
+        // grant refusal, so it files the key's ONE request and its owner sees
+        // it, and its Allow widens the limit too (ticket 3b7d2b, runs that
+        // could not run 21c5b6 / 2d35c3). Best-effort, never awaited.
+        if (gov.missingPermission) {
+          const missingPermission = gov.missingPermission;
+          // An app's key: recorded, no request (an app's access is changed
+          // on its page), as at the grant rung.
+          const app = !!getRequestGrant()?.clientId;
+          void import("../services/access-requests/refusals.js")
+            .then(({ noteAccessRefusal }) =>
+              noteAccessRefusal({
+                // The calling key, read inside (`getRequestApiKeyId`).
+                keyId: undefined,
+                permissions: [missingPermission],
+                door: "write",
+                app,
+              })
+            )
+            .catch(() => null);
+        }
         return {
           denied: true,
           reason: gov.reason,
@@ -3546,6 +3662,12 @@ export function buildProposalSummary(
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
+    // The other half of the roster (`gateAgentRemoval`): taking one agent off.
+    if (typeof data.removeAgentId === "string") {
+      return name
+        ? `Take ${agent} off ${noun} "${name}"`
+        : `Take ${agent} off a ${noun}`;
+    }
     return name
       ? `Hand ${noun} "${name}" to ${agent}`
       : `Hand a ${noun} to ${agent}`;
@@ -4924,6 +5046,7 @@ async function createProposal(args: {
       denied: true,
       reason: cannotApply.message,
       reasonCode: cannotApply.reasonCode,
+      ...(cannotApply.errorClass ? { errorClass: cannotApply.errorClass } : {}),
     };
   }
   const { proposal, pendingInput, deduped, superseded } = await db.transaction(

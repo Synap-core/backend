@@ -144,13 +144,15 @@ async function run(
   status: string,
   daysAgo: number,
   opts: { stopReason?: string; ai?: number; n?: number } = {}
-) {
+): Promise<string> {
+  let id = "";
   for (let i = 0; i < (opts.n ?? 1); i++) {
+    id = randomUUID();
     await q(
       `insert into automation_runs (id, automation_id, workspace_id, status, stop_reason, ai_dispatch_count, started_at, completed_at)
        values ($1, $2, $3, $4, $5, $6, $7, $7)`,
       [
-        randomUUID(),
+        id,
         automationId,
         WS,
         status,
@@ -160,6 +162,24 @@ async function run(
       ]
     );
   }
+  return id;
+}
+
+/** A playbook run the automation run started (its session carries the link). */
+async function child(
+  parentRunId: string,
+  status: string,
+  stopReason: string | null = null
+) {
+  const sessionId = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, goal, status, metadata) values ($1, $2, 'g', 'closed', $3::jsonb)`,
+    [sessionId, OWNER, JSON.stringify({ automationRunId: parentRunId })]
+  );
+  await q(
+    `insert into playbook_runs (id, playbook_id, session_id, status, started_at, stop_reason) values ($1, $2, $3, $4, now(), $5)`,
+    [randomUUID(), randomUUID(), sessionId, status, stopReason]
+  );
 }
 
 beforeAll(async () => {
@@ -178,7 +198,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    "delete from events; delete from automations; delete from automation_runs;"
+    "delete from events; delete from automations; delete from automation_runs; delete from focus_sessions; delete from playbook_runs;"
   );
   now = new Date();
   resetReactionRegistryForTests();
@@ -301,6 +321,52 @@ describe("reactions.automation_success", () => {
       "Sync the CRM",
       "Daily digest",
     ]);
+  });
+
+  it("an AI automation whose started playbook runs all failed does not score 100%", async () => {
+    const ai = await automation("Assess every company");
+    for (let i = 0; i < 4; i++) {
+      await child(await run(ai, "completed", 1), "failed");
+    }
+    const v = await automationSuccessMetric.read({ now });
+    expect(v.numerator).toBe(0);
+    expect(v.denominator).toBe(4);
+    expect(v.value).toBe(0);
+    expect(v.mark).toBe("degraded");
+    expect(v.breakdown).toMatchObject({ completed: 0, failed: 4 });
+    expect(v.sample?.[0]).toMatchObject({ label: "Assess every company" });
+  });
+
+  it("mixed: a run is a success only when its children ended well; in flight is neither, a budget stop is not a failure", async () => {
+    const ai = await automation("Weekly assessment");
+    await child(await run(ai, "completed", 1), "completed"); // success
+    await child(await run(ai, "completed", 1), "cancelled"); // a person let go: success
+    await child(await run(ai, "completed", 1), "failed"); // failed
+    const mixed = await run(ai, "completed", 2); // one ok, one failed: failed
+    await child(mixed, "completed");
+    await child(mixed, "failed");
+    await child(await run(ai, "completed", 1), "running"); // in flight
+    await child(await run(ai, "completed", 1), "failed", "budget"); // budget stop
+    await run(ai, "completed", 1); // launched nothing: its own result stands
+    const v = await automationSuccessMetric.read({ now });
+    expect(v.breakdown).toMatchObject({
+      completed: 3,
+      failed: 2,
+      inFlight: 1,
+      budgetStops: 1,
+    });
+    expect(v.numerator).toBe(3);
+    expect(v.denominator).toBe(5);
+    expect(v.value).toBeCloseTo(0.6);
+    expect(v.mark).toBe("degraded");
+  });
+
+  it("only in-flight runs: unmeasured, null", async () => {
+    const ai = await automation("Just launched");
+    await child(await run(ai, "completed", 0.1), "running");
+    const v = await automationSuccessMetric.read({ now });
+    expect(v.value).toBeNull();
+    expect(v.breakdown).toMatchObject({ inFlight: 1 });
   });
 
   it("no run finished in the window: null", async () => {

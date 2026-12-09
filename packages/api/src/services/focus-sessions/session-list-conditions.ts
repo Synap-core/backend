@@ -66,6 +66,7 @@ import {
   sessionWorkedByConditions,
   type SessionWorkedByFilter,
 } from "./session-worked-by.js";
+import { sessionTopicsWhere } from "./session-topics.js";
 
 /** Triage lens: `default` hides undecided agent drafts, `triage` shows only them. */
 export type SessionLens = "default" | "triage" | "all";
@@ -113,6 +114,13 @@ export interface SessionListQuery {
   ids?: readonly string[];
   /** Case-insensitive substring match on the session goal. */
   q?: string;
+  /**
+   * Only sessions whose title or goal holds every word of at least one topic
+   * (`session-topics.ts`, the resume read). A parsed query: never empty.
+   */
+  topics?: ReadonlyArray<{ words: readonly string[] }>;
+  /** With `topics`: sessions also admitted, the ones a topic means (`session-meaning.ts`). */
+  topicSessionIds?: readonly string[];
   /**
    * Only sessions filed in NO project (`projectId IS NULL`) — Home's "Unfiled".
    * A separate flag, not a project-lens value: in the shared scope filter a
@@ -239,6 +247,8 @@ export function sessionListConditions({
   openOrSettledSince,
   ids,
   q,
+  topics,
+  topicSessionIds,
   unfiled,
   includeTrackedRuns,
   trackId,
@@ -359,6 +369,9 @@ export function sessionListConditions({
         ilike(focusSessions.goal, pattern)
       )!
     );
+  }
+  if (topics && topics.length > 0) {
+    conditions.push(sessionTopicsWhere(topics, topicSessionIds));
   }
 
   return conditions;

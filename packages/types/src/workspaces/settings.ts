@@ -10,6 +10,7 @@
  */
 
 import type { AiPosture } from "../profiles/ai-posture.js";
+import type { VisualIdentity } from "../projects/identity.js";
 import type {
   SpaceBrief,
   SpaceBriefAnchor,
@@ -136,8 +137,8 @@ export interface WorkspaceSidebarItem {
   documentId?: string;
   /**
    * Profile slug for kind='profile'.
-   * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds,
-   * or lazily creates one via ensureProfileBento if not yet set.
+   * ActivityBar resolves this to the profile bento view via workspace.settings.profileBentoViewIds
+   * when the space has one; nothing creates one when it has none (founder, 7 Dec 2026).
    */
   profileSlug?: string;
   /** URL template for kind='external'. Use __POD_URL__ as a placeholder. */
@@ -711,7 +712,9 @@ export interface WorkspaceSettings {
    * Each entry is the "home page" view for all entities of that profile type.
    * Stored here (not on the profile row) so system/shared profiles can have
    * different bento views per workspace.
-   * Populated on workspace creation and lazily via ensureProfileBento.
+   * Written at install only, for a profile-scoped bento the template declares;
+   * nothing writes it lazily (founder, 7 Dec 2026). Pods made before then may
+   * still hold automatically made entries.
    * Example: { "deal": "uuid-deal-bento", "contact": "uuid-contact-bento" }
    */
   profileBentoViewIds?: Record<string, string>;
@@ -901,6 +904,14 @@ export interface WorkspaceSettings {
    * inferred intent is never stored.
    */
   intent?: WorkspaceIntentSettings | null;
+  /**
+   * The space's VISUAL IDENTITY — the same colour slot and mark a project
+   * carries (decision 8ec6b558), one type (`VisualIdentity`,
+   * `@synap-core/types/projects`). Written by a person through
+   * `workspaces.update` (validated there with the shared schema); read through
+   * `readVisualIdentity`. Absent or null = none chosen (derived slot, initials).
+   */
+  identity?: VisualIdentity | null;
   /**
    * System-reserved slug identifying built-in workspaces created by the backend.
    * Used for idempotent re-creation (e.g. 'pod-admin').

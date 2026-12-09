@@ -56,6 +56,27 @@ describe("isAllowedRealtimeOrigin — FRONTEND_URL", () => {
     expect(await isAllowedRealtimeOrigin("http://localhost:3000")).toBe(false);
   });
 
+  it("trusts POD_ADMIN_URL's origin in production (pod admin's needs-you socket, decision 9e1e17fb)", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("FRONTEND_URL", "http://localhost:3000");
+    // CONTROL: unset (as compose left it before), pod admin's origin is not
+    // trusted (no approved application row either).
+    expect(await isAllowedRealtimeOrigin("https://admin.pod.example.org")).toBe(
+      false
+    );
+    vi.stubEnv("POD_ADMIN_URL", "https://admin.pod.example.org/");
+    expect(await isAllowedRealtimeOrigin("https://admin.pod.example.org")).toBe(
+      true
+    );
+    // Its origin only: another port or scheme is not it.
+    expect(
+      await isAllowedRealtimeOrigin("https://admin.pod.example.org:8443")
+    ).toBe(false);
+    expect(await isAllowedRealtimeOrigin("http://admin.pod.example.org")).toBe(
+      false
+    );
+  });
+
   it("an unknown origin falls through to the approved-application lookup and is refused", async () => {
     vi.stubEnv("NODE_ENV", "production");
     expect(await isAllowedRealtimeOrigin("https://evil.example")).toBe(false);

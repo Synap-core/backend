@@ -39,6 +39,7 @@ const DECIDES: Record<string, "approve" | "reject"> = {
   batchApprove: "approve",
   approveSession: "approve",
   revert: "approve", // executes writes with the reviewer's authority
+  revertItem: "approve", // undoes ONE item of a pack: the same authority
   reject: "reject",
   batchReject: "reject",
   rejectItem: "reject",

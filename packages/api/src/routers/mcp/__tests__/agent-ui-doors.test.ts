@@ -138,6 +138,21 @@ describe("synap_set_start_page builds the one start-page descriptor", () => {
     });
   });
 
+  it("a view: a bento as the space's Home (finding 963f50e9)", async () => {
+    await run({ viewId: VIEW, title: "Cockpit" });
+    expect(h.setStartPageDoor.mock.calls[0]![1]).toEqual({
+      workspaceId: WS,
+      primarySurface: { kind: "view", viewId: VIEW, title: "Cockpit" },
+      reasoning: undefined,
+    });
+  });
+
+  it("refuses a view and a cell at once, without reaching the door", async () => {
+    const out = await run({ viewId: VIEW, cellKey: "generated:a" });
+    expect(body(out as never).error).toMatch(/exactly one start page/);
+    expect(h.setStartPageDoor).not.toHaveBeenCalled();
+  });
+
   it("a pod-app website", async () => {
     await run({
       url: "https://leads.example.com",

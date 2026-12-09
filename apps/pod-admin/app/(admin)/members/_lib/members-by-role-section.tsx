@@ -39,7 +39,8 @@ export function MembersByRoleSection({
   members: PodMember[];
   isLoading: boolean;
   isError: boolean;
-  onOpenMember: (member: PodMember) => void;
+  /** Absent for a member: their rows are read-only (no drawer, Lane M). */
+  onOpenMember?: (member: PodMember) => void;
 }) {
   const t = useT(CATALOGS);
   const search = useDebouncedQuery();
@@ -110,7 +111,9 @@ export function MembersByRoleSection({
                           kind: rolePillKind(m.primaryRole),
                           label: m.primaryRole,
                         }}
-                        onSelect={() => onOpenMember(m)}
+                        onSelect={
+                          onOpenMember ? () => onOpenMember(m) : undefined
+                        }
                       />
                     </div>
                   ))}

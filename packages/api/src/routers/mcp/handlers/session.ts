@@ -43,6 +43,10 @@ import { stageRunnerSchema } from "../../../schemas/playbook-runner.js";
 import { requestClientKey } from "../../../services/focus-sessions/resolve-work-session.js";
 import { newSessionClientKey } from "../../../services/focus-sessions/session-client-binding.js";
 import { sessionWriteEcho } from "./session-write-echo.js";
+import {
+  appliedOtherChanges,
+  judgeCompleteOutput,
+} from "./session-complete-output-honesty.js";
 import { launchInputs, launchPlaybook } from "./build.js";
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { fitReply } from "./fit-reply.js";
@@ -74,6 +78,7 @@ import type { UpdateFocusSessionParams } from "../../../services/focus-sessions/
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
 import {
   ok,
+  untrusted,
   requireScope,
   resolveAmbientSession,
   OPEN_SESSION_STATUSES,
@@ -88,6 +93,7 @@ import {
 } from "./shared.js";
 import { moveHoldToolArgs } from "../../../services/lifecycle/hold-input.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { parseSessionQuery } from "../../../services/focus-sessions/session-topics.js";
 import {
   hasBlockerEdits,
   parseBlockerEdits,
@@ -1324,6 +1330,13 @@ export const sessionHandlers = {
       }
     }
     const detailArg = args.detail ?? "lean";
+    // The resume read's words (`session-topics.ts`). A query with no word to
+    // match is refused, never read as "nothing matches".
+    const queryArg = args.query ? args.query : undefined;
+    const parsedQuery = queryArg ? parseSessionQuery(queryArg) : null;
+    if (parsedQuery && !parsedQuery.ok) {
+      return ok({ error: parsedQuery.error });
+    }
     // The URL lens auto-injects workspaceId/projectId — honoured as lenses,
     // never as an authorization boundary (the floor is the owner). The
     // workspace lens is the CONFINED one (`adapter.ts`): a workspace-bound key
@@ -1354,12 +1367,46 @@ export const sessionHandlers = {
           : undefined,
       playbookId: playbookIdArg || undefined,
       subjectEntityId: subjectEntityIdArg || undefined,
+      query: queryArg,
       // Narrowed BEFORE it is built: the reply holds a few dozen nodes, so
       // enriching the window's hundreds (553 for 3.3 s, finding 912b545f) was
       // spent on nodes the reply budget then dropped.
       ceiling: MCP_WORK_GRAPH_CEILING,
     });
+    // RESUME (`work-graph-resume.ts`): the lean node plus the ask, liveness,
+    // what it owes the person, its PRs and branches, and its designs, read
+    // ONCE for the whole window before the reply is fitted.
+    const resume =
+      detailArg === "resume"
+        ? await import("../../../services/focus-sessions/work-graph-resume.js")
+        : null;
+    const designs = resume
+      ? await resume.readResumeDesigns(db, built.nodes)
+      : null;
+    const { openLink } = await import("../../../utils/deep-links.js");
+    const designFence =
+      "a design title (anyone who made it may have written it)";
+    const resumeOf = (n: (typeof built.nodes)[number]) => {
+      if (!resume) return {};
+      const fields = resume.resumeNodeFields(n);
+      return {
+        ...fields,
+        designs:
+          designs?.status === "ok"
+            ? (designs.byId.get(n.id) ?? []).map((d) => ({
+                kind: d.kind,
+                id: d.id,
+                title: untrusted(d.title, designFence),
+                openUrl: openLink(d.id),
+              }))
+            : null,
+      };
+    };
+    // Which topic found which session, by words and by meaning: the
+    // service's own count over the whole window built, so a node the reply
+    // budget leaves out is still counted (`window.omitted`).
     const replyOf = (graph: typeof built) => ({
+      ...(graph.topics ? { topics: graph.topics } : {}),
       // `lean` (default): enough to draw and to choose — a full node carries
       // goal, criteria, stages and metadata (the list measured 62 KB for 50).
       nodes:
@@ -1390,6 +1437,7 @@ export const sessionHandlers = {
                 actor: n.nextMove.actor,
                 label: n.nextMove.label,
               },
+              ...resumeOf(n),
             })),
       edges: graph.edges,
       pullRequests: graph.pullRequests,
@@ -1397,7 +1445,15 @@ export const sessionHandlers = {
       goals: graph.goals,
       decisions: graph.decisions,
       entities: graph.entities,
-      sections: graph.sections,
+      sections: designs
+        ? {
+            ...graph.sections,
+            designs:
+              designs.status === "ok"
+                ? { status: "ok" as const }
+                : { status: "unavailable" as const, reason: designs.reason },
+          }
+        : graph.sections,
       window: graph.window,
     });
     // Sized to the reply budget by whole NODES (with their edges, PRs and
@@ -1699,6 +1755,24 @@ export const sessionHandlers = {
         });
       }
     }
+    // The project the session had BEFORE the write: the service drops a
+    // `projectId` equal to it (the URL lens), so only a differing one is a
+    // filing. Needed only to judge a `completeOutput` claim.
+    const priorProjectId =
+      args.completeOutput !== undefined && args.projectId !== undefined
+        ? (
+            await db
+              .select({ projectId: focusSessions.projectId })
+              .from(focusSessions)
+              .where(
+                and(
+                  eq(focusSessions.id, sessionId),
+                  eq(focusSessions.userId, userId)
+                )
+              )
+              .limit(1)
+          )[0]?.projectId
+        : undefined;
     const result = await updateFocusSession({
       sessionId,
       userId,
@@ -1737,6 +1811,9 @@ export const sessionHandlers = {
         ? { retireOutput: args.retireOutput }
         : {}),
       addAgentId: args.addAgentId,
+      ...(args.removeAgentId !== undefined
+        ? { removeAgentId: args.removeAgentId }
+        : {}),
       // THREE meanings on the wire: `undefined` leaves the anchor, `null` is
       // the CLEAR, a string re-points it. The visibility floor is NOT re-applied here — it lives in
       // `updateFocusSession`, which is the one door every caller of this
@@ -1849,13 +1926,35 @@ export const sessionHandlers = {
           userId,
           agentUserId,
         });
-        // `completeOutput` rides the SUCCESS response, not an error: the rest
-        // of the patch landed. Without it a refused mark is indistinguishable
-        // from a completed one — the row simply comes back unchanged and the
-        // agent reads that as done.
+        // `completeOutput` rides the SUCCESS response when the claim landed or
+        // when other fields of the patch applied (`partial`, verdict visible).
+        // A claim that matched nothing (or hit the human's slot) while nothing
+        // else changed is an ERROR naming the output keys: never `updated`
+        // with the failure buried inside.
+        const honesty = judgeCompleteOutput({
+          completeOutput: result.completeOutput,
+          expectedOutputs: result.session.expectedOutputs as
+            ExpectedOutput[] | null | undefined,
+          appliedOtherChanges: appliedOtherChanges({
+            args,
+            editsLinks,
+            priorProjectId,
+            notAFieldUpdate: NOT_A_FIELD_UPDATE,
+          }),
+        });
+        if (honesty.kind === "error") {
+          return reply({
+            error: honesty.error,
+            completeOutput: result.completeOutput,
+            outputKeys: honesty.outputKeys,
+          });
+        }
         return reply({
           ...(await applyBlockerEdits()),
-          status: "updated",
+          status: honesty.kind === "partial" ? "partial" : "updated",
+          ...(honesty.kind === "partial"
+            ? { completeOutputNudge: honesty.nudge }
+            : {}),
           // The echo, never the whole row (`session-write-echo.ts`): what
           // changed reads off it, what is still owed rides `nudges`.
           session: sessionWriteEcho(result.session),
@@ -1926,6 +2025,8 @@ export const sessionHandlers = {
           // is WAITING on a person is not on the roster yet, and the session
           // alone reads as if it were never asked for.
           ...(result.handOff ? { handOff: result.handOff } : {}),
+          // Same reason: taking another agent off WAITING on a person.
+          ...(result.removal ? { removal: result.removal } : {}),
           // Same reason: a filing (project, space, track) WAITING on a person
           // did not land with the rest, and the session alone reads as if it
           // were never asked for.

@@ -103,6 +103,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import("@synap/database")>()),
     getDb: async () => ({
+      // `defineCell` writes in one transaction: the fake runs it on itself.
+      async transaction(fn: (tx: unknown) => unknown) {
+        return fn(this);
+      },
       insert: insertBuilder,
       update: updateBuilder,
       select: selectBuilder,
@@ -110,6 +114,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// The version a write keeps is `cell-versions.pglite.test.ts`'s subject, on
+// real rows; this fake database has none to keep.
+vi.mock("../services/cells/cell-versions.js", () => ({
+  recordCellVersion: async () => ({ version: 1, recorded: true }),
+}));
 vi.mock("../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: (event: Record<string, unknown>) => {
     h.events.push(event);

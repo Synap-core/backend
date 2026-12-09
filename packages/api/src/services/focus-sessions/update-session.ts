@@ -106,7 +106,12 @@ import {
   isIdenticalReaskOfDecline,
   type ReaskSlotLite,
 } from "./declined-reask.js";
-import { carrySlotKeys, declaredSlotKey, deriveSlotKeys } from "./slot-keys.js";
+import {
+  carrySlotKeys,
+  declaredSlotKey,
+  deriveSlotKeys,
+  storedTwins,
+} from "./slot-keys.js";
 import {
   dedupedQuestionWarning,
   isOpenQuestionSlot,
@@ -165,6 +170,7 @@ import {
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
+  gateAgentRemoval,
   handedOffAgentIds,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
@@ -277,6 +283,14 @@ export interface UpdateFocusSessionParams {
    * `attachSessionAgent` — never by assigning `set.agentIds` here.
    */
   addAgentId?: string;
+  /**
+   * Take ONE agent off the session roster, through the ONE detach door
+   * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
+   * and an agent removing ITSELF (a worker refusing a session), apply at once;
+   * an agent removing ANOTHER agent is governed like a hand-off
+   * (`gateAgentRemoval`). Decided before the rest of the patch, as its own act.
+   */
+  removeAgentId?: string;
   expectedOutputs?: ExpectedOutput[];
   /**
    * Re-point the entity this session is ABOUT (the subject-spine anchor), or
@@ -341,10 +355,8 @@ export interface UpdateFocusSessionParams {
   followPlaybookId?: string | null;
   /**
    * Answers to the FOLLOWED playbook's declared params — only meaningful with
-   * `followPlaybookId`. Validated against the declaration, stored on
-   * `metadata.params` (merged over what the session already carried) and, for
-   * an unanswered required one, filed as an owed slot. See
-   * `FollowPlaybookParams.params`.
+   * `followPlaybookId`, stored on `metadata.params`. See
+   * `FollowPlaybookParams.params` (E3, decision a93a7086 Q4).
    */
   params?: Record<string, unknown>;
   /**
@@ -519,6 +531,13 @@ export type UpdateFocusSessionResult =
        * patch landed); `granted` ⇒ it was attached with the rest.
        */
       handOff?: AgentHandOffDecision;
+      /**
+       * An agent's `removeAgentId` naming ANOTHER agent, decided by its own
+       * gate (`gateAgentRemoval`). Present only when the patch carried one:
+       * `proposed` ⇒ the agent stays on until a person approves; `granted` ⇒
+       * it was taken off.
+       */
+      removal?: AgentHandOffDecision;
       /**
        * An agent's filing (project, space, track) is its OWN proposal
        * (`session-filing-gate.ts`). Present only when the patch carried one:
@@ -1482,45 +1501,6 @@ export function keepUnlistedSlots(
 }
 
 /**
- * The stored twin of an incoming slot — by KEY first (stored or derived, the
- * same identity `findSlotIndex` resolves), then by the casefolded label — and
- * each stored slot's effective key. ONE matcher for the merge and the
- * authority detector, so the two cannot disagree about which stored slot a
- * patch item is talking about.
- */
-function storedTwins(outputs: OutputItem[]): {
-  twinOf: (item: OutputItem | undefined) => OutputItem | undefined;
-  keyOf: Map<OutputItem, string>;
-} {
-  const keys = deriveSlotKeys(outputs);
-  const byKey = new Map<string, OutputItem>();
-  const byLabel = new Map<string, OutputItem>();
-  const keyOf = new Map<OutputItem, string>();
-  outputs.forEach((o, i) => {
-    const key = keys[i];
-    if (key && o) {
-      keyOf.set(o, key);
-      if (!byKey.has(key)) byKey.set(key, o);
-    }
-    const label = normalizeExpectedLabel(o?.label);
-    // First wins: two slots sharing a label are already ambiguous everywhere
-    // else (the delegation and satisfy doors both take the first match), so
-    // this resolves it the same way rather than inventing a second answer.
-    if (label && !byLabel.has(label)) byLabel.set(label, o);
-  });
-  return {
-    twinOf: (item) => {
-      const key = typeof item?.key === "string" ? item.key.trim() : "";
-      const byItsKey = key ? byKey.get(key) : undefined;
-      if (byItsKey) return byItsKey;
-      const label = normalizeExpectedLabel(item?.label);
-      return label ? byLabel.get(label) : undefined;
-    },
-    keyOf,
-  };
-}
-
-/**
  * WHAT A CLIENT MAY AUTHOR AT DECLARATION TIME — the CREATE half of the write
  * authority floor that {@link mergeExpectedOutputs} enforces on every update.
  *
@@ -2171,23 +2151,100 @@ export function applyOutputMutations(
 }
 
 /**
- * Does `retireOutput: label` name a slot handed to the PERSON (`owner:
- * "human"`, not yet done)? Matched exactly like {@link applyOutputMutations}
- * (label, else slot key). Such a slot is the person's gate: an agent may only
- * PROPOSE withdrawing it (FB1020 w2 review M6), the person decides.
+ * The slots `retireOutput: label` names (label, else slot key, matched like
+ * {@link applyOutputMutations}) that are still waiting on the PERSON: owned
+ * by them, not done, not withdrawn. Pure.
  */
-export function retireTargetsHumanSlot(
+export function humanSlotsNamed(
   current: OutputItem[],
   label: string
-): boolean {
+): OutputItem[] {
   const keys = deriveSlotKeys(current);
-  return current.some(
+  return current.filter(
     (o, i) =>
       (o.label === label || keys[i] === label) &&
       o.owner === "human" &&
       o.status !== "done" &&
       o.retiredAt == null
   );
+}
+
+/**
+ * Did the acting agent pose this person-owned slot itself, as a question it
+ * may take back without asking the person? Read from the STORED slot:
+ * `askedBy` names the agent that handed it to the person (server-stamped,
+ * kept when its ask is re-posed, `stampAskProvenance`), and a list that
+ * changes it is refused at filing. Not when the pod raised it (`askCause`),
+ * the person's relayed answer waits for their tap, or it is a grade. The
+ * steps only the person may take are the relay door's rule, read by the door
+ * (`slotKeepsPersonsStep`). Pure.
+ */
+export function isOwnAsk(
+  slot: OutputItem,
+  actingAgentUserId: string | null | undefined
+): boolean {
+  return (
+    !!actingAgentUserId &&
+    slot.askedBy === actingAgentUserId &&
+    slot.askCause == null &&
+    slot.pendingRelay == null &&
+    // A grade: the relay door's rule reads only `kind`, which a declarer
+    // writes; `criterionKey` is server-stamped (`deliverable.ts` reads it
+    // as its own grade signal too).
+    !slot.criterionKey
+  );
+}
+
+/**
+ * The slots as this call's own outcomes (`expectedOutputs`, `addOutput`)
+ * leave them, before its `retireOutput` runs — what the withdrawal will
+ * really match. Pure.
+ */
+function slotsBeforeRetire(
+  current: OutputItem[],
+  params: { expectedOutputs?: OutputItem[]; addOutput?: AddOutputParams },
+  agentUserId: string
+): OutputItem[] {
+  return applyOutputMutations(
+    current,
+    { expectedOutputs: params.expectedOutputs, addOutput: params.addOutput },
+    { keepUnlisted: true, askedBy: agentUserId }
+  ).outputs;
+}
+
+/** What makes a person-owned slot the same question for the in-lock check. */
+function ownAskSignature(slot: OutputItem): string {
+  return JSON.stringify([
+    slot.key ?? null,
+    slot.label,
+    slot.owner ?? null,
+    slot.askedBy ?? null,
+    slot.askCause ?? null,
+    askFingerprint(effectiveSlotAsk(slot)),
+    slot.pendingRelay ? true : false,
+    slot.criterionKey ?? null,
+  ]);
+}
+
+function sameSlots(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sorted = [...b].sort();
+  return [...a].sort().every((x, i) => x === sorted[i]);
+}
+
+function retireChangedMeanwhile(label: string): RetireOutputOutcome {
+  return {
+    label,
+    retired: 0,
+    refusedDone: 0,
+    result: "refused",
+    message: `"${label}" changed while it was being withdrawn (a step waiting on the person is not the one checked), so nothing was withdrawn. Read the session again before retrying.`,
+  };
+}
+
+/** The room line for an agent withdrawing its own question. Pure. */
+export function ownAskWithdrawnLine(label: string): string {
+  return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list. Nothing else changed.`;
 }
 
 /** The retired reason the `retireOutput` verb stamps. */
@@ -3232,6 +3289,59 @@ export async function updateFocusSession(
     }
   }
 
+  // ROSTER REMOVAL — one agent off the roster (`removeAgentId`), decided and
+  // applied here as its own act, so it never rides the update membrane: a
+  // person, or an agent removing ITSELF (a worker refusing the session),
+  // applies at once; an agent removing ANOTHER agent asks the hand-off's
+  // governance (`gateAgentRemoval`: propose unless a rule says auto). When
+  // nothing else was asked for, its outcome IS the answer.
+  let removal: AgentHandOffDecision | undefined;
+  if (params.removeAgentId !== undefined) {
+    const removing = params.removeAgentId.trim();
+    params = { ...params, removeAgentId: undefined };
+    let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
+    if (agentUserId && removing !== agentUserId) {
+      removal = await gateAgentRemoval({
+        userId,
+        agentUserId,
+        workspaceId: existing.workspaceId,
+        sessionId,
+        goal: existing.goal,
+        title: existing.title,
+        agentId: removing,
+      });
+      if (removal.status === "denied") {
+        return { status: "denied", reason: removal.reason };
+      }
+    }
+    if (!removal || removal.status === "granted") {
+      const { detachSessionAgent } = await import("./attach-session-agent.js");
+      const detached = await detachSessionAgent({
+        sessionId,
+        agentId: removing,
+        userId,
+      });
+      if (detached.status === "detached") roster = detached.agentIds;
+    }
+    if (!patchAsksForMore(params, criteriaChange)) {
+      if (removal?.status === "proposed") {
+        return {
+          status: "proposed",
+          proposalId: removal.proposalId,
+          proposalType: removal.proposalType,
+          summary: removal.summary,
+          reviewPath: removal.reviewPath,
+          reviewUrl: removal.reviewUrl,
+        };
+      }
+      return {
+        status: "updated",
+        session: { ...existing, agentIds: roster },
+        ...(removal ? { removal } : {}),
+      };
+    }
+  }
+
   // FILING — an agent's project / space / track filing is its OWN forced
   // proposal (`session-filing-gate.ts`), decided before the update membrane
   // like the hand-off above, so a rename or progress tick sent with it is not
@@ -3380,19 +3490,56 @@ export async function updateFocusSession(
     appliedTrackFiling = trackFiling;
     trackFiling = undefined;
   }
-  // An AGENT withdrawing a slot it handed to the PERSON withdraws the person's
-  // gate (the A3 harm, through the explicit verb): never applied directly, only
-  // proposed — like `completeOutput`, which refuses such a slot outright. The
-  // approval executor applies it once a person said yes.
-  const retiresHumanSlot =
-    !!agentUserId &&
-    typeof params.retireOutput === "string" &&
-    retireTargetsHumanSlot(
-      Array.isArray(existing.expectedOutputs)
-        ? (existing.expectedOutputs as OutputItem[])
-        : [],
-      params.retireOutput
+  // An AGENT withdrawing a slot waiting on the PERSON withdraws the person's
+  // step: proposed, never applied — like `completeOutput`, which refuses such
+  // a slot outright; the approval executor applies it once a person said yes.
+  // Except a question the agent posed itself that is not a step only the
+  // person may take: that applies, with a line in the room below. Decided on
+  // the list as THIS call's own outcomes leave it (a rename in the same call
+  // must not hide the slot it withdraws), and checked again in the row lock.
+  const namedHumanSlots =
+    agentUserId && typeof params.retireOutput === "string"
+      ? humanSlotsNamed(
+          slotsBeforeRetire(
+            Array.isArray(existing.expectedOutputs)
+              ? (existing.expectedOutputs as OutputItem[])
+              : [],
+            params,
+            agentUserId
+          ),
+          params.retireOutput
+        )
+      : [];
+  let retiresHumanSlot = false;
+  let ownAskRetired: string | null = null;
+  let ownAskSignatures: string[] = [];
+  if (namedHumanSlots.length > 0) {
+    const { slotKeepsPersonsStep } = await import("./session-answer.js");
+    const own = await Promise.all(
+      namedHumanSlots.map(async (slot) => {
+        if (!isOwnAsk(slot, agentUserId)) return false;
+        try {
+          return !(await slotKeepsPersonsStep({
+            sessionId,
+            channelId: existing.channelId ?? null,
+            slot,
+          }));
+        } catch (err) {
+          // Fail closed: an unread fact proposes.
+          logger.warn(
+            { err, sessionId },
+            "own-ask read failed; the withdrawal will propose"
+          );
+          return false;
+        }
+      })
     );
+    retiresHumanSlot = own.some((o) => !o);
+    if (!retiresHumanSlot) {
+      ownAskRetired = namedHumanSlots[0]!.label;
+      ownAskSignatures = namedHumanSlots.map(ownAskSignature);
+    }
+  }
   // Decided BEFORE the gate: an update an Undo can restore keeps its
   // proposals receipt (the row patch is stamped on it below); any other
   // auto-approved update is bookkeeping, whose receipt goes to the session's
@@ -3426,11 +3573,16 @@ export async function updateFocusSession(
         action: "update",
         source: "intelligence",
         ...(undoable ? {} : { sessionReceipt: "activity" as const }),
+        // The engine's words-only reason carried with the force (rung 2.1).
         // An agent letting a playbook go is the person's call: proposed.
-        ...(retiresHumanSlot ||
-        (agentUserId && params.followPlaybookId === null)
-          ? { forcePropose: true }
-          : {}),
+        ...(retiresHumanSlot
+          ? {
+              forcePropose: true,
+              forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
+            }
+          : agentUserId && params.followPlaybookId === null
+            ? { forcePropose: true }
+            : {}),
         ...(ownSessionCriteria ? { ownSessionCriteria: true } : {}),
         data: {
           id: sessionId,
@@ -3624,13 +3776,26 @@ export async function updateFocusSession(
         const current: OutputItem[] = Array.isArray(locked?.expectedOutputs)
           ? (locked.expectedOutputs as OutputItem[])
           : [];
+        // The person-owned slots this withdrawal hits must be the agent's own
+        // questions the gate saw, unchanged: an answer relayed or a question
+        // re-posed meanwhile withdraws nothing (compare-and-set).
+        const changedMeanwhile =
+          !!agentUserId &&
+          typeof params.retireOutput === "string" &&
+          !sameSlots(
+            humanSlotsNamed(
+              slotsBeforeRetire(current, params, agentUserId),
+              params.retireOutput
+            ).map(ownAskSignature),
+            ownAskSignatures
+          );
         const applied = applyOutputMutations(
           current,
           {
             expectedOutputs: params.expectedOutputs,
             addOutput: params.addOutput,
             completeOutput: params.completeOutput,
-            retireOutput: params.retireOutput,
+            retireOutput: changedMeanwhile ? undefined : params.retireOutput,
           },
           // An agent's list adds and updates, never deletes (C6).
           { keepUnlisted: !!agentUserId, askedBy: agentUserId }
@@ -3646,7 +3811,10 @@ export async function updateFocusSession(
           ) ?? applied.outputs;
         set.expectedOutputs = applied.outputs;
         completeOutputOutcome = applied.completeOutput;
-        retireOutputOutcome = applied.retireOutput;
+        retireOutputOutcome =
+          changedMeanwhile && typeof params.retireOutput === "string"
+            ? retireChangedMeanwhile(params.retireOutput)
+            : applied.retireOutput;
         dedupedQuestions = applied.deduped ?? [];
         blockedByThisPatch = newlyBlockedSlots(current, applied.outputs);
         outputsBefore = current;
@@ -3762,6 +3930,21 @@ export async function updateFocusSession(
         await dropPendingRelayStamps(existing.channelId, label);
       }
     }
+  }
+
+  // The agent took back its own question (applied, not proposed): the room
+  // says so, so the person sees why it left their list and who withdrew it.
+  if (ownAskRetired && retireOutputOutcome?.result === "retired") {
+    // Dynamic for the reason the criteria line above gives (an import cycle).
+    const { postSessionNotice } =
+      await import("../agent-dispatch/binding-call.js");
+    await postSessionNotice(
+      sessionId,
+      ownAskWithdrawnLine(ownAskRetired),
+      `own-ask-withdrawn:${sessionId}:${ownAskRetired}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
+    ).catch((err: unknown) =>
+      logger.warn({ err, sessionId }, "own-ask withdrawn room line not posted")
+    );
   }
 
   // ── EVIDENCE VERDICT ────────────────────────────────────────────────────────
@@ -4035,6 +4218,7 @@ export async function updateFocusSession(
     ...(sentBack ? { sentBack } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(handOff ? { handOff } : {}),
+    ...(removal ? { removal } : {}),
     ...(filing ? { filing } : {}),
     ...(subSessionsFiled && subSessionsFiled.length > 0
       ? { subSessionsFiled }

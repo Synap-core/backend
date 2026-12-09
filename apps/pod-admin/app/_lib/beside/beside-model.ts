@@ -18,6 +18,10 @@ import { parseOpenParams } from "../../open/open-params";
  * `channel-view`: a room, so a session's room reads beside its session,
  * founder 5 Dec 2026). Any other kind (a document, a view, a proposal, a
  * space) opens as a page, as before.
+ *
+ * `time` is not an object kind: it is a document's own time (its requests,
+ * versions and comments, the time panel), opened by the Time door of the
+ * document page. Its id is the DOCUMENT's uuid (`besideObject`).
  */
 export const BESIDE_KINDS = [
   "entity",
@@ -25,6 +29,7 @@ export const BESIDE_KINDS = [
   "track",
   "playbook",
   "channel",
+  "time",
 ] as const;
 export type BesideKind = (typeof BESIDE_KINDS)[number];
 
@@ -46,10 +51,28 @@ export function isBesideKind(kind: string): kind is BesideKind {
  * parser refuses (`parseOpenParams`: a hosted kind needs a uuid).
  */
 export function besideTarget(kind: string, id: string): BesideTarget | null {
+  if (kind.trim().toLowerCase() === "time") {
+    // The time of a document: the id is checked as the document's.
+    const doc = parseOpenParams("document", id);
+    return doc.status === "host" ? { kind: "time", id: doc.id } : null;
+  }
   const parsed = parseOpenParams(kind, id);
   if (parsed.status !== "host") return null;
   if (!isBesideKind(parsed.type)) return null;
   return { kind: parsed.type, id: parsed.id };
+}
+
+/**
+ * The object a target is about: the one its "Open as a page" door opens. A
+ * panel of a document's time is about that document.
+ */
+export function besideObject(target: BesideTarget): {
+  kind: string;
+  id: string;
+} {
+  return target.kind === "time"
+    ? { kind: "document", id: target.id }
+    : { kind: target.kind, id: target.id };
 }
 
 /** `?beside=` → the target, or null for an absent or malformed value. */
@@ -89,7 +112,7 @@ const KEY_PREFIX = "pod-console.open-beside";
 
 /**
  * Where this browser remembers one person's choice: per person (the key
- * carries the signed-in email), like All tools (`all-tools.tsx`). No pod
+ * carries the signed-in email). No pod
  * preference door holds a console setting today.
  */
 export function besideKey(email: string | undefined): string {

@@ -30,7 +30,7 @@ vi.mock("../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: answered(() => renderers.status),
-      hostModules: answered(
+      hostModuleManifest: answered(
         () => renderers.modules,
         () => renderers.modulesError
       ),
@@ -66,17 +66,13 @@ vi.mock("../../../lib/trpc", () => ({
         }),
       },
     },
-    useUtils: () => ({
-      client: {},
-      // No layer is cached: the kit reads its layers through `useQueries`.
-      renderers: { hostModules: { getData: () => undefined } },
-    }),
-    useQueries: () => [],
+    useUtils: () => ({ client: {} }),
   },
 }));
 
 import { CELL_MODULE_FRAME_SANDBOX } from "@synap-core/types/cell-bridge";
 import { ViewView } from "./view-view";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { describeView, viewKind, widgetCount } from "./view-summary";
 import { pipelineSnapshot, type FlowLike } from "./view-pipeline-model";
@@ -377,21 +373,17 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
       },
     ],
   };
-  beforeEach(() => {
+  beforeEach(async () => {
     setAmbientCatalogLocale("en");
     renderers.status = INSTALLED;
-    renderers.modules = {
-      notModified: false,
-      setSha256: "s1",
-      modules: {
-        react: "r",
-        reactDom: "rd",
-        reactDomClient: "rdc",
-        jsxRuntime: "jsx",
-        tokensCss: ":root{}",
-      },
-      kitExports: [],
-    };
+    // The bundle's manifest, each module downloaded (decision a2e3315c).
+    renderers.modules = await installHostModulesForTest({
+      react: "r",
+      reactDom: "rd",
+      reactDomClient: "rdc",
+      jsxRuntime: "jsx",
+      tokensCss: ":root{}",
+    });
     renderers.cell = {
       typeKey: BOARD,
       rendererType: "frame",

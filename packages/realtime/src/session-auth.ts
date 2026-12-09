@@ -21,6 +21,15 @@
  * not know the room; the room gate then claims it, once, for its one document
  * (`yjs-server.ts`). Everywhere else (`/presence`, its sweep) a ticket is
  * refused and never sent to Kratos: it opens one room, nothing more.
+ *
+ * On `/presence` only (`{ presenceTicket: true }`), `token` may be a PRESENCE
+ * ticket (`synap_pt_…`, 0488, minted for pod admin's session by tRPC
+ * `realtime.presenceTicket`, decision 9e1e17fb). It is CLAIMED here, once:
+ * on `/presence` the handshake knows the one room it opens (its person's own
+ * `user:<id>`; `presence-auth.ts` refuses every other room for it). The
+ * identity carries the Kratos session it is bound to, for the ticket sweep.
+ * Everywhere else (`/yjs`, the presence sweep) it is refused and never sent
+ * to Kratos.
  */
 import { getKratosSessionByCookie, getKratosSessionByToken } from "@synap/auth";
 import { db } from "@synap/database";
@@ -29,8 +38,11 @@ import {
   resolvePersonDeviceSession,
 } from "@synap/database/person-devices";
 import {
+  claimPresenceTicket,
+  isPresenceTicket,
   isRoomTicket,
   peekRoomTicket,
+  type SessionTicketHolder,
 } from "@synap/database/realtime-room-tickets";
 
 export type HandshakeIdentity =
@@ -44,6 +56,11 @@ export type HandshakeIdentity =
        * which the room gate must claim for its room before admitting.
        */
       roomTicket?: string;
+      /**
+       * Set when the token was a presence ticket (`/presence` only), already
+       * claimed: the Kratos session its socket is bound to.
+       */
+      presenceTicket?: SessionTicketHolder;
     }
   | {
       ok: false;
@@ -54,13 +71,47 @@ export type HandshakeIdentity =
 
 export async function verifyHandshakeUser(
   auth: Record<string, unknown> | undefined,
-  opts: { roomTicket?: boolean } = {}
+  opts: { roomTicket?: boolean; presenceTicket?: boolean } = {}
 ): Promise<HandshakeIdentity> {
   const userId = typeof auth?.userId === "string" ? auth.userId : null;
   const token = typeof auth?.token === "string" ? auth.token : null;
   if (!userId) return { ok: false, error: "Realtime auth: missing userId" };
   if (!token) {
     return { ok: false, error: "Realtime auth: missing session token" };
+  }
+
+  if (isPresenceTicket(token)) {
+    if (!opts.presenceTicket) {
+      return {
+        ok: false,
+        error:
+          "Realtime auth: a presence ticket opens only its person's /presence room",
+      };
+    }
+    let claimed: Awaited<ReturnType<typeof claimPresenceTicket>>;
+    try {
+      claimed = await claimPresenceTicket(db, token);
+    } catch {
+      return {
+        ok: false,
+        error: "Realtime auth: session validation unavailable",
+        unavailable: true,
+      };
+    }
+    const identity = matchIdentity(
+      claimed ? { identity: { id: claimed.userId }, active: true } : null,
+      userId
+    );
+    return identity.ok && claimed
+      ? {
+          ...identity,
+          presenceTicket: {
+            sessionId: claimed.kratosSessionId,
+            userId: claimed.userId,
+            expiresAt: claimed.sessionExpiresAt,
+          },
+        }
+      : identity;
   }
 
   if (isRoomTicket(token)) {

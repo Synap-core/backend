@@ -89,6 +89,12 @@
  *     targeting it (`sessionSubjectWhere`, the list's `subject` narrow).
  * Far ends are not narrowed: an edge still says what it points at.
  *
+ * ── BY THE WORDS USED FOR IT (the resume read) ─────────────────────────────
+ * `query` narrows the window to the sessions whose title or goal holds every
+ * word of one of its topics (`session-topics.ts`, the list's `topics`
+ * clause), and lifts the settle window like a focus: "where does the work I
+ * asked for stand" is asked of stale and closed work too.
+ *
  * ── WHAT THE SESSIONS POINT AT ──────────────────────────────────────────────
  * Besides sessions, the read carries three kinds of node, each derived by the
  * rule that already owns it (`work-graph-nodes.ts`), never here:
@@ -185,6 +191,14 @@ import {
 } from "./session-holder.js";
 
 import { resolveSessionSubject } from "./session-subject.js";
+import { parseSessionQuery, type SessionTopic } from "./session-topics.js";
+import {
+  readSessionsByMeaning,
+  SESSION_MEANING_UNAVAILABLE,
+  type SessionMeaningRead,
+} from "./session-meaning.js";
+import { resumeTopics, type ResumeTopic } from "./work-graph-resume.js";
+import { TRPCError } from "@trpc/server";
 import { loadSessionLiveness } from "../runs/session-liveness.js";
 
 import {
@@ -591,6 +605,11 @@ export function toWorkGraphHubNode(
 }
 
 export interface WorkGraph {
+  /**
+   * With `query`: what each topic found, by its words and by its meaning
+   * (`resumeTopics`). Absent without a query.
+   */
+  topics?: ResumeTopic[];
   nodes: WorkGraphNode[];
   edges: WorkGraphEdge[];
   pullRequests: WorkGraphPullRequest[];
@@ -644,6 +663,12 @@ export interface BuildWorkGraphInput {
   playbookId?: string;
   /** Narrow the window to the sessions on this thing (see the header). */
   subjectEntityId?: string;
+  /**
+   * Narrow the window to the sessions found by these words (see the header,
+   * `parseSessionQuery`). A query with no word to match is refused
+   * (BAD_REQUEST), never read as "nothing matches".
+   */
+  query?: string;
   /**
    * What the calling key's grant lets the graph draw (`workGraphReach`).
    * Absent = whole (a person, or a key that reads every subject). Narrowed:
@@ -725,7 +750,16 @@ export async function buildWorkGraph(
   // asks the count (same WHERE) how many it left out. A goal or a wave keeps
   // its settled work of any age (B4): no settle window under a focus.
   const focus = input.focus;
-  const allSettled = !!focus;
+  let topics: SessionTopic[] | undefined;
+  if (input.query !== undefined) {
+    const parsed = parseSessionQuery(input.query);
+    if (!parsed.ok) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: parsed.error });
+    }
+    topics = parsed.topics;
+  }
+  // A query asks of stale and closed work too, as a goal or a wave does.
+  const allSettled = !!focus || !!topics;
   const windowQuery: SessionListQuery = {
     userId,
     scope,
@@ -744,6 +778,7 @@ export async function buildWorkGraph(
       ? { waveRootId: focus.rootSessionId }
       : {}),
     ...(input.playbookId ? { followsPlaybookId: input.playbookId } : {}),
+    ...(topics ? { topics } : {}),
     ...(input.subjectEntityId
       ? {
           subject: await resolveSessionSubject({
@@ -752,6 +787,22 @@ export async function buildWorkGraph(
         }
       : {}),
   };
+  // By meaning too (`session-meaning.ts`): the sessions each topic means,
+  // among those the same window admits, join the window beside the words.
+  // A failed comparison is `unavailable` on each topic, never "none".
+  let meaning: SessionMeaningRead | undefined;
+  if (topics) {
+    const candidates: SessionListQuery = { ...windowQuery, topics: undefined };
+    const read = await settle(LOG, "meaning", SESSION_MEANING_UNAVAILABLE, () =>
+      readSessionsByMeaning(candidates, topics!)
+    );
+    meaning = read.status === "ok" ? read.value : read;
+    if (meaning.status === "ok") {
+      windowQuery.topicSessionIds = [
+        ...new Set(meaning.byTopic.flat().map((m) => m.sessionId)),
+      ];
+    }
+  }
   const windowRows = await queryUserSessions(
     windowQuery,
     ceiling,
@@ -1207,6 +1258,7 @@ export async function buildWorkGraph(
   );
 
   return {
+    ...(topics ? { topics: resumeTopics(topics, nodes, meaning) } : {}),
     nodes,
     edges: [...drawn, ...drawnBeyond],
     pullRequests: prs.items,
@@ -1241,7 +1293,15 @@ export async function buildWorkGraph(
 }
 
 /** The graph's lists cut by their own rule in `keepWorkGraphNodes`. */
-const OWN_PARTS = new Set(["nodes", "edges", "goals", "decisions", "entities"]);
+const OWN_PARTS = new Set([
+  "nodes",
+  "edges",
+  "goals",
+  "decisions",
+  "entities",
+  // Counted over the whole window built: a cut node stays counted.
+  "topics",
+]);
 
 /**
  * The rows of a list that name their sessions (`sessionId`, or

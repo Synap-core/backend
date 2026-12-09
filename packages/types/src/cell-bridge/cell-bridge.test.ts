@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_READ_OP_NAMES,
   CELL_BRIDGE_SDK,
@@ -7,6 +8,7 @@ import {
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_MAX_BYTES,
   CELL_FRAME_SANDBOX,
+  CELL_FRAME_THEMED_BASE,
   FRAME_OPEN_KINDS,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
@@ -14,6 +16,7 @@ import {
   cellFrameHeadBlock,
   frameExternalOrigins,
   frameTokensCss,
+  frameUsesTokens,
   htmlByteLength,
   isCellBridgeReadOp,
   narrowHomeToSpace,
@@ -24,10 +27,18 @@ import {
   projectPillarsAnswer,
   automationsListAnswer,
   automationRunsAnswer,
+  automationGetAnswer,
+  automationRunAnswer,
+  playbookGetAnswer,
+  capabilityGetAnswer,
+  AUTOMATION_FRAME_MAX_NODES,
   playbooksListAnswer,
   surfacesOfAnswer,
   connectionsListAnswer,
   capabilitiesListAnswer,
+  spaceHealthAnswer,
+  podForecastsAnswer,
+  POD_FORECAST_MAX_POINTS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   wrapHtmlForFrame,
   CELL_BRIDGE_VIEW_OFFSET_MAX,
@@ -374,8 +385,89 @@ describe("the host's tokens in the frame", () => {
   });
 });
 
+/*
+ * The themed base (diagnosis 906929e9-7620-4ad7-af76-7fca174cc56b, 3a): a
+ * page that draws with the host's tokens gets the reader's surface, text
+ * colour and body font behind it; every other page is framed as before. The
+ * fixtures are the shapes of the real cards and pages on the pod (7 Dec 2026).
+ */
+describe("the themed base: the host owns the frame, the author owns the content", () => {
+  const TOKENS = ":root{--synap-background:#26211c;--synap-color:#f4ecdc}";
+  const BASE = `<style data-synap-base>${CELL_FRAME_THEMED_BASE}</style>`;
+  // A generated card as the skill taught it: transparent body, token text.
+  const CARD =
+    "<!DOCTYPE html><html><head><style>body { background: transparent; color: var(--synap-foreground); }</style></head><body><div class=card>Léa</div></body></html>";
+  // A card that paints its own dark page with no token (code-intelligence-graph).
+  const OWN_DARK =
+    "<!DOCTYPE html><html><head><style>body { background: #0f1117; color: #e2e8f0; }</style></head><body>graph</body></html>";
+  // A report that reads the tokens AND paints its own body (D1 v2 design page).
+  const OWN_BODY =
+    "<!doctype html><html><head><style>html,body{margin:0}body{background:var(--synap-background);color:var(--synap-foreground)}</style></head><body>report</body></html>";
+
+  it("a page that reads the tokens gets the base, after the tokens and before every byte the author wrote", () => {
+    const out = wrapHtmlForFrame(CARD, { tokens: TOKENS });
+    const tokens = out.indexOf("<style data-synap-tokens>");
+    const base = out.indexOf(BASE);
+    expect(tokens).toBeGreaterThan(-1);
+    expect(base).toBeGreaterThan(tokens);
+    expect(base).toBeLessThan(out.indexOf("<script>"));
+    expect(base).toBeLessThan(out.indexOf("body { background: transparent"));
+    expect(out.startsWith("<!DOCTYPE html>")).toBe(true);
+  });
+
+  it("paints the reader's surface, text colour and body font, at zero specificity and never !important", () => {
+    expect(CELL_FRAME_THEMED_BASE).toBe(
+      ":where(html){background:var(--synap-background);color:var(--synap-color);font-family:var(--synap-font-body)}"
+    );
+    // `:where()` has no specificity: any author rule on html, body or a class
+    // outranks it, and it sits before them, so it loses every tie too.
+    expect(CELL_FRAME_THEMED_BASE.startsWith(":where(html){")).toBe(true);
+    expect(CELL_FRAME_THEMED_BASE).not.toContain("!important");
+    expect(CELL_FRAME_THEMED_BASE).not.toMatch(/(^|[,}])\s*(html|body)\s*\{/);
+  });
+
+  it("a page that paints its own background with no token is framed byte for byte as before", () => {
+    expect(wrapHtmlForFrame(OWN_DARK, { tokens: TOKENS })).toBe(
+      "<!DOCTYPE html>" +
+        cellFrameHeadBlock({ tokens: TOKENS }) +
+        OWN_DARK.slice("<!DOCTYPE html>".length)
+    );
+    expect(wrapHtmlForFrame(OWN_DARK, { tokens: TOKENS })).not.toContain(
+      "data-synap-base"
+    );
+  });
+
+  it("a page that reads the tokens and paints its own body keeps every rule it wrote, unchanged and after the base", () => {
+    const out = wrapHtmlForFrame(OWN_BODY, { tokens: TOKENS });
+    const authored = OWN_BODY.slice("<!doctype html>".length);
+    expect(out.endsWith(authored)).toBe(true);
+    expect(out.indexOf(BASE)).toBeLessThan(out.indexOf(authored));
+    // The only bytes added for it are the base itself.
+    expect(out.replace(BASE, "")).toBe(
+      "<!doctype html>" + cellFrameHeadBlock({ tokens: TOKENS }) + authored
+    );
+  });
+
+  it("no tokens handed in: no base, even for a page that reads them (a base with no values paints nothing honest)", () => {
+    expect(wrapHtmlForFrame(CARD)).not.toContain("data-synap-base");
+    expect(wrapHtmlForFrame(CARD, { tokens: "" })).not.toContain(
+      "data-synap-base"
+    );
+  });
+
+  it("frameUsesTokens: a var(--synap-…) read, nothing else", () => {
+    expect(frameUsesTokens(CARD)).toBe(true);
+    expect(
+      frameUsesTokens("<p style='color: var( --synap-color )'>a</p>")
+    ).toBe(true);
+    expect(frameUsesTokens(OWN_DARK)).toBe(false);
+    // Declaring a token of its own is not wearing the host's.
+    expect(frameUsesTokens(":root{--synap-x:red}")).toBe(false);
+  });
+});
+
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -408,6 +500,16 @@ describe("the read allowlist", () => {
         "surfaces.of",
         "connections.list",
         "capabilities.list",
+        "playbooks.get",
+        "automations.get",
+        "automations.run",
+        "capabilities.get",
+        "space.health",
+        "pod.forecasts",
+        "kinds.map",
+        "data.map",
+        "engine.map",
+        "data.kinds",
       ].sort()
     );
   });
@@ -584,6 +686,7 @@ describe("the read allowlist", () => {
     expect([...CELL_BRIDGE_SPACE_READ_OPS]).toEqual([
       "lens.page",
       "connections.list",
+      "space.health",
     ]);
     expect(cellBridgeReadRefusal("lens.page", { workspaceId: null })).toBe(
       '"lens.page" reads one space, and this page is not in a space'
@@ -595,7 +698,7 @@ describe("the read allowlist", () => {
       '"connections.list" reads one space, and this page is not in a space'
     );
     for (const op of CELL_BRIDGE_READ_OP_NAMES) {
-      if (op === "lens.page" || op === "connections.list") continue;
+      if (CELL_BRIDGE_SPACE_READ_OPS.has(op)) continue;
       expect(cellBridgeReadRefusal(op, { workspaceId: null }), op).toBe(null);
     }
   });
@@ -915,6 +1018,37 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
     expect(JSON.stringify(playbooks)).not.toContain("secret goal");
   });
 
+  it("playbooks.list names the kinds a playbook declares it makes: its own slots, then each stage's, once each", () => {
+    const { playbooks } = playbooksListAnswer({
+      playbooks: [
+        {
+          id: "p1",
+          name: "Publish a post",
+          expectedOutputs: [
+            { kind: "post", label: "The post" },
+            { label: "no kind: names none" },
+          ],
+          stages: [
+            { key: "draft", expectedOutputs: [{ kind: "document" }] },
+            { key: "review" },
+            {
+              key: "ship",
+              expectedOutputs: [{ kind: "post" }, { kind: "image" }],
+            },
+          ],
+        },
+        { id: "p2", name: "Declares nothing", stages: [{ key: "a" }] },
+        { id: "p3", name: "Not lists", expectedOutputs: "x", stages: 3 },
+      ],
+      nextCursor: null,
+    });
+    expect(playbooks.map((p) => p.outputKinds)).toEqual([
+      ["post", "document", "image"],
+      [],
+      [],
+    ]);
+  });
+
   it("surfaces.of keeps each surface and the stores that failed, without an address", () => {
     const answer = surfacesOfAnswer({
       rows: [
@@ -970,6 +1104,130 @@ describe("what a space runs: lean answers (the machinery reads)", () => {
     expect(
       pickBridgeParams("surfaces.of", { kind: "workspace", id: "w1", ...spoof })
     ).toEqual({ kind: "workspace", id: "w1" });
+  });
+});
+
+describe("one object of the machinery: lean answers (the per-object engine reads)", () => {
+  it("each op names one object by its id, nothing else", () => {
+    const spoof = { workspaceId: "w", projectId: "p", limit: 5 };
+    for (const op of [
+      "playbooks.get",
+      "automations.get",
+      "automations.run",
+      "capabilities.get",
+    ] as const)
+      expect(pickBridgeParams(op, { id: "x", ...spoof })).toEqual({ id: "x" });
+  });
+
+  it("none of them reads across a project's spaces: they are reads of one object by its id", () => {
+    for (const op of [
+      "playbooks.get",
+      "automations.get",
+      "automations.run",
+      "capabilities.get",
+    ] as const)
+      expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op)).toBe(false);
+  });
+
+  it("an answer that was not its read throws, never an empty object", () => {
+    expect(() => playbookGetAnswer({})).toThrow();
+    expect(() => automationGetAnswer({}, [])).toThrow();
+    expect(() => automationRunAnswer({ run: {} })).toThrow();
+    expect(() => capabilityGetAnswer({ capability: {} })).toThrow();
+  });
+
+  it("a condition keeps its field and operator and drops its value, and a step keeps only labels", () => {
+    const answer = automationGetAnswer(
+      {
+        id: "a",
+        name: "A",
+        flowDefinition: {
+          nodes: [
+            {
+              id: "c",
+              type: "condition",
+              data: {
+                conditions: [
+                  { field: "amount", operator: "gt", value: "SECRET-VALUE" },
+                  "amount > SECRET-EXPR",
+                ],
+                commandTitle: "Title",
+                apiKey: "SECRET-KEY",
+                config: { token: "SECRET-TOKEN" },
+              },
+            },
+          ],
+          edges: [],
+        },
+      },
+      []
+    );
+    expect(answer.flowDefinition.nodes[0]!.data).toEqual({
+      commandTitle: "Title",
+      conditions: [{ field: "amount", operator: "gt" }],
+    });
+    expect(JSON.stringify(answer)).not.toContain("SECRET");
+  });
+
+  it("playbooks.get keeps who runs a step in its declared names and drops anything else", () => {
+    const answer = playbookGetAnswer({
+      id: "p",
+      name: "P",
+      runner: [
+        "self",
+        { engine: "claude-code", computer: "mac", key: "SECRET" },
+      ],
+      subjectProfile: {
+        activators: [{ on: "manual", webhookSecret: "SECRET" }],
+      },
+      stages: [
+        {
+          key: "s",
+          name: "S",
+          gate: { proposalType: "deploy" },
+          onApproved: "done",
+        },
+      ],
+    });
+    expect(answer.runner).toEqual([
+      "self",
+      { engine: "claude-code", computer: "mac" },
+    ]);
+    expect(answer.activators).toHaveLength(1);
+    expect(answer.activators[0]).toMatchObject({ on: "manual", only: null });
+    expect(answer.stages[0]).toMatchObject({
+      gate: { kind: "awaits", proposalType: "deploy" },
+      onApproved: "done",
+    });
+    expect(JSON.stringify(answer)).not.toContain("SECRET");
+  });
+
+  it("automations.get cuts a flow past the step ceiling and says so, and drops the edges of a cut step", () => {
+    const nodes = Array.from(
+      { length: AUTOMATION_FRAME_MAX_NODES + 3 },
+      (_, i) => ({ id: `n${i}`, type: "command", data: { prompt: "p" } })
+    );
+    const last = nodes[nodes.length - 1]!.id;
+    const answer = automationGetAnswer(
+      {
+        id: "a",
+        name: "A",
+        flowDefinition: {
+          nodes,
+          edges: [
+            { id: "ok", source: "n0", target: "n1" },
+            { id: "cut", source: "n0", target: last },
+          ],
+        },
+      },
+      []
+    );
+    expect(answer.flowDefinition.nodes).toHaveLength(
+      AUTOMATION_FRAME_MAX_NODES
+    );
+    expect(answer.flowDefinition.edges.map((e) => e.id)).toEqual(["ok"]);
+    expect(answer.flowCut).toBe(true);
+    expect(JSON.stringify(answer)).not.toContain('"prompt"');
   });
 });
 
@@ -1162,5 +1420,235 @@ describe("what a space connects to: lean answers (the outside layer)", () => {
     for (const op of ["flow.of", "attention.needsYou"] as const) {
       expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has(op), op).toBe(true);
     }
+    // A map of a project judges each space the server's way (frame contract
+    // 10): its health is read per space, never the host's space alone.
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("space.health")).toBe(true);
+    expect(
+      pickBridgeParams("space.health", { workspaceId: "w", projectId: "p" })
+    ).toEqual({});
+  });
+
+  it("space.health keeps each finding's key, tier, sentence, evidence and fix, and nothing of the ignore store's problems", () => {
+    const answer = spaceHealthAnswer({
+      workspaceId: "w1",
+      name: "Builder",
+      derivedAt: "2026-12-03T10:00:00.000Z",
+      contractDerivedAt: "2026-12-03T09:59:00.000Z",
+      tiers: { error: 1, warn: 0, info: 0 },
+      ignoredTiers: { error: 0, warn: 1, info: 0 },
+      checks: [
+        {
+          id: "playbook-undeclared-status",
+          status: "findings",
+          notes: [],
+          total: 1,
+          findings: [
+            {
+              key: "playbook-undeclared-status:p1:t",
+              tier: "error",
+              what: 'Stage "Triage" moves a finding to "shipped".',
+              evidence: [
+                {
+                  kind: "playbook",
+                  id: "p1",
+                  name: "Weekly triage",
+                  updatedAt: "2026-12-01T00:00:00.000Z",
+                },
+              ],
+              evidenceTotal: 1,
+              fix: "Declare shipped, or name a declared status.",
+              recent: true,
+            },
+          ],
+        },
+        {
+          id: "items-stuck",
+          status: "unavailable",
+          reason: "the flow read failed",
+          notes: [],
+          findings: [],
+          total: 0,
+        },
+      ],
+      ignored: [
+        {
+          key: "always-on-skills",
+          check: "always-on-skills",
+          tier: "warn",
+          what: "Two skills are always on.",
+          reason: "on purpose",
+        },
+      ],
+      ignoredTotal: 1,
+      ignoreProblems: [
+        "an ignore on no-such:finding matches no current finding",
+      ],
+      changes: { since: "x", recentFindings: 1, note: "y" },
+    });
+    expect(answer).toEqual({
+      workspaceId: "w1",
+      name: "Builder",
+      derivedAt: "2026-12-03T10:00:00.000Z",
+      tiers: { error: 1, warn: 0, info: 0 },
+      ignoredTiers: { error: 0, warn: 1, info: 0 },
+      checks: [
+        {
+          id: "playbook-undeclared-status",
+          status: "findings",
+          reason: null,
+          notes: [],
+          total: 1,
+          findings: [
+            {
+              key: "playbook-undeclared-status:p1:t",
+              tier: "error",
+              what: 'Stage "Triage" moves a finding to "shipped".',
+              evidence: [
+                {
+                  kind: "playbook",
+                  id: "p1",
+                  name: "Weekly triage",
+                  note: null,
+                },
+              ],
+              evidenceTotal: 1,
+              fix: "Declare shipped, or name a declared status.",
+              recent: true,
+            },
+          ],
+        },
+        {
+          id: "items-stuck",
+          status: "unavailable",
+          reason: "the flow read failed",
+          notes: [],
+          findings: [],
+          total: 0,
+        },
+      ],
+      ignored: [
+        {
+          key: "always-on-skills",
+          check: "always-on-skills",
+          tier: "warn",
+          what: "Two skills are always on.",
+          reason: "on purpose",
+        },
+      ],
+      ignoredTotal: 1,
+      shed: false,
+    });
+    expect(JSON.stringify(answer)).not.toContain("no-such:finding");
+    // Not a health read: an error, never "no issues".
+    expect(() => spaceHealthAnswer({ tiers: { error: 0 } })).toThrow(
+      /could not be read/
+    );
+    expect(() => spaceHealthAnswer(null)).toThrow(/could not be read/);
+  });
+});
+
+describe("what the pod forecasts (frame contract 14)", () => {
+  it("pod.forecasts carries no param and reads no space: a pod-wide read", () => {
+    expect(CELL_BRIDGE_READ_OPS["pod.forecasts"]).toEqual([]);
+    expect(CELL_BRIDGE_SPACE_READ_OPS.has("pod.forecasts")).toBe(false);
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("pod.forecasts")).toBe(false);
+    expect(
+      pickBridgeParams("pod.forecasts", { workspaceId: "w", subject: "x" })
+    ).toEqual({});
+  });
+
+  it("keeps each forecast's value, limit, growth, days left and history, and nothing else", () => {
+    const answer = podForecastsAnswer({
+      sampledAt: "2026-12-07T10:00:00.000Z",
+      hostState: "fresh",
+      minHistoryDays: 3,
+      hostPath: "/opt/synap/deploy",
+      forecasts: [
+        {
+          subject: "disk:data",
+          label: "data",
+          level: "warning",
+          since: "2026-12-06T08:00:00.000Z",
+          value: 62e9,
+          limit: 80e9,
+          free: 18e9,
+          percent: 77.5,
+          growthPerDay: 85e7,
+          daysLeft: 21,
+          historyDays: 13.5,
+          gap: null,
+          path: "/var/lib/docker",
+          history: [
+            { at: "2026-11-24T10:00:00.000Z", value: 50e9, host: "x" },
+            { at: "bad", value: "1" },
+            { at: "2026-12-07T10:00:00.000Z", value: 62e9 },
+          ],
+          events: [
+            { at: "2026-12-05T10:00:00.000Z", change: -22e9, why: "x" },
+            { at: "2026-12-05T16:00:00.000Z", change: 0 },
+            { at: "bad", change: 5e9 },
+          ],
+        },
+      ],
+    });
+    expect(answer).toEqual({
+      sampledAt: "2026-12-07T10:00:00.000Z",
+      hostState: "fresh",
+      minHistoryDays: 3,
+      forecasts: [
+        {
+          subject: "disk:data",
+          kind: "disk",
+          label: "data",
+          unit: "bytes",
+          level: "warning",
+          since: "2026-12-06T08:00:00.000Z",
+          value: 62e9,
+          limit: 80e9,
+          free: 18e9,
+          percent: 77.5,
+          growthPerDay: 85e7,
+          daysLeft: 21,
+          historyDays: 13.5,
+          gap: null,
+          history: [
+            { at: "2026-11-24T10:00:00.000Z", value: 50e9 },
+            { at: "2026-12-07T10:00:00.000Z", value: 62e9 },
+          ],
+          events: [{ at: "2026-12-05T10:00:00.000Z", change: -22e9 }],
+        },
+      ],
+    });
+    expect(JSON.stringify(answer)).not.toContain("/var/lib/docker");
+    expect(JSON.stringify(answer)).not.toContain("/opt/synap");
+  });
+
+  it("names an unknown level unavailable and an unknown gap none, and caps the history", () => {
+    const history = Array.from(
+      { length: POD_FORECAST_MAX_POINTS + 10 },
+      (_, i) => ({
+        at: new Date(Date.UTC(2026, 10, 1) + i * 3_600_000).toISOString(),
+        value: i,
+      })
+    );
+    const [f] = podForecastsAnswer({
+      hostState: "weird",
+      forecasts: [
+        { subject: "disk:docker", level: "fine", gap: "maybe", history },
+      ],
+    }).forecasts;
+    expect(f.level).toBe("unavailable");
+    expect(f.gap).toBeNull();
+    expect(f.history).toHaveLength(POD_FORECAST_MAX_POINTS);
+    expect(f.history[f.history.length - 1].value).toBe(
+      POD_FORECAST_MAX_POINTS + 9
+    );
+  });
+
+  it("is an error, never an empty forecast, when the answer is not a forecasts read", () => {
+    expect(() => podForecastsAnswer({ hostState: "fresh" })).toThrow(
+      /could not be read/
+    );
+    expect(() => podForecastsAnswer(null)).toThrow(/could not be read/);
   });
 });

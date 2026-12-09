@@ -217,6 +217,7 @@ describe("shapeAutomationSuccess", () => {
     completed,
     failed,
     budgetStops: 0,
+    inFlight: 0,
     skipped: 0,
     cancelled: 0,
     blockedByPolicy: 0,

@@ -74,6 +74,8 @@ import {
 } from "../_lib/sources-model";
 import { TrustChip } from "../_lib/sources-tab";
 import { InstalledState, UpdatePromise } from "../updates/_lib/installed-state";
+import { InstallOnComputer } from "../../../_lib/tool-install/tool-installer";
+import { useConsoleRole } from "../../components/side-nav-role";
 import type {
   CatalogDetail,
   CatalogEntry,
@@ -204,6 +206,7 @@ function CatalogEntry() {
 }
 
 function Detail({ target }: { target: Target }) {
+  const isAdmin = useConsoleRole() === "admin";
   const entry = trpc.marketplace.get.useQuery(
     { kind: target.kind, slug: target.slug, source: target.source },
     { retry: false, staleTime: 60_000 }
@@ -249,21 +252,25 @@ function Detail({ target }: { target: Target }) {
       </div>
 
       {/* ── How the installed copy stands against the catalog ────────── */}
-      {pkg.installed && <InstalledState slug={target.slug} />}
+      {/* A pod admin's read (`packageUpdates.list`): never a member's. */}
+      {isAdmin && pkg.installed && <InstalledState slug={target.slug} />}
 
       {/* ── 2. What it contains ───────────────────────────────────────── */}
       <Contents pkg={pkg} />
 
       {/* ── 3 + 4. What it will do here, then confirm ─────────────────── */}
-      <InstallPanel target={target} pkg={pkg} />
-      {!pkg.installed && <UpdatePromise />}
+      {/* A member asks (Lane M): the pod files their install as a request
+          for a pod admin or the space's owner to approve. The computer
+          flow stays an admin's here until its reads are audited. */}
+      <InstallSections target={target} pkg={pkg} onComputers={isAdmin} />
+      {isAdmin && !pkg.installed && <UpdatePromise />}
 
       <AdvancedPanel
         ids={[
           { label: "Package id", value: pkg.id },
           ...(pkg.version ? [{ label: "Version", value: pkg.version }] : []),
           { label: "Source id", value: pkg.source },
-          ...(pkg.vendor ? [{ label: "Vendor id", value: pkg.vendor }] : []),
+          ...(pkg.vendor ? [{ label: "Vendor", value: pkg.vendor }] : []),
         ]}
       />
     </PageShell>
@@ -337,6 +344,39 @@ function Contents({ pkg }: { pkg: CatalogDetail }) {
   );
 }
 
+/**
+ * Where it installs. A capability from Synap's catalog that goes on a
+ * computer (`runsOn`, the pod's one placement projection on
+ * `marketplace.get`) gets the one install flow onto a computer
+ * (`InstallOnComputer`, decision 8023c577), which reads what it needs only
+ * then; one that runs ONLY on a computer has no pod install beside it (the
+ * computer flow adds it to the pod itself). Everything else keeps the pod
+ * install.
+ */
+function InstallSections({
+  target,
+  pkg,
+  onComputers,
+}: {
+  target: Target;
+  pkg: CatalogDetail;
+  /** Draw the computer flow (a pod admin's here; Lane M). */
+  onComputers: boolean;
+}) {
+  const runsOn = pkg.runsOn ?? [];
+  const onComputer = pkg.official && runsOn.includes("computer");
+  return (
+    <>
+      {onComputer && onComputers && (
+        <InstallOnComputer capabilityKey={target.slug} />
+      )}
+      {!(onComputer && !runsOn.includes("pod")) && (
+        <InstallPanel target={target} pkg={pkg} />
+      )}
+    </>
+  );
+}
+
 function InstallPanel({ target, pkg }: { target: Target; pkg: CatalogDetail }) {
   const mode = installMode(pkg);
   if (mode.kind === "open_site")
@@ -388,6 +428,9 @@ function PublisherSite({
 }
 
 function Installer({ target, pkg }: { target: Target; pkg: CatalogDetail }) {
+  // A member's install is a request the pod files (`personInstallsDirectly`):
+  // the button says so, and the result reads "Sent for review".
+  const isAdmin = useConsoleRole() === "admin";
   const utils = trpc.useUtils();
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
@@ -590,7 +633,11 @@ function Installer({ target, pkg }: { target: Target; pkg: CatalogDetail }) {
             isLoading={installing}
             onPress={() => void runInstall(preflight)}
           >
-            {installing ? "Installing…" : "Install"}
+            {installing
+              ? "Installing…"
+              : isAdmin
+                ? "Install"
+                : "Ask to install"}
           </Button>
           <Button
             size="sm"
@@ -871,9 +918,9 @@ function PlanGroup({
 }
 
 /**
- * Where the entry came from, in words. The catalog stores publisher ids, not
- * names, so the vendor id and the source id live in Advanced rather than
- * being dressed up as an identity here.
+ * Where the entry came from, in words. The catalog stores the publisher's
+ * vendor slug and the source id, not display names, so both live in Advanced
+ * rather than being dressed up as an identity here.
  */
 function Provenance({ pkg }: { pkg: CatalogDetail }) {
   return (

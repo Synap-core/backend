@@ -4,11 +4,12 @@
  * Matches incoming events against active automation triggers.
  * Creates automation_runs when a match is found and enqueues execution.
  *
- * Circular trigger prevention:
- * 1. Events carry automationContext with chainDepth and chainAutomationIds
- * 2. If chainDepth >= MAX_CHAIN_DEPTH, skip all matching
- * 3. If the automation ID is already in chainAutomationIds, skip (self-cycle)
- * 4. If no automationContext, chainDepth starts at 0 (user-originated event)
+ * Circular trigger prevention (the chain is read as a `TransitionCause`
+ * through `causeOfAutomationChain`):
+ * 1. Events carry automationContext
+ * 2. If its depth >= MAX_AUTOMATION_CHAIN_DEPTH, skip all matching
+ * 3. If the automation ID is already in its self-cycle list, skip
+ * 4. If no automationContext, the depth starts at 0 (user-originated event)
  */
 
 import { createHash } from "node:crypto";
@@ -41,9 +42,14 @@ import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter
 import {
   AUTOMATION_SKIP_REASONS,
   DAILY_CAP_WINDOW_MS,
+  MAX_AUTOMATION_CHAIN_DEPTH,
   readMaxRunsPerDay,
   readAutomationAudience,
 } from "@synap-core/types/automations";
+import {
+  causeOfAutomationChain,
+  type AutomationChainCause,
+} from "@synap-core/types/lifecycle";
 import {
   DEPENDENCY_LINK_TYPE,
   RELATION_DEPENDENCY_TYPES,
@@ -57,10 +63,22 @@ import { getBoss } from "@synap/events";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
 
-const MAX_CHAIN_DEPTH = 3;
+/**
+ * The join rows of the automations COMPOSED into a playbook's runs (they also
+ * fire on its sessions' events): every row but a `starter`. A starter only
+ * STARTS the playbook (its own flow runs it); widening it to the run's events
+ * would let it fire, and start the playbook again, from inside a run.
+ */
+export function composedIntoPlaybookWhere(playbookId: string) {
+  return and(
+    eq(playbookAutomations.playbookId, playbookId),
+    drizzleSql`${playbookAutomations.role} is distinct from ${STARTER_AUTOMATION_ROLE}`
+  );
+}
 
 /**
  * MIRROR of `FOCUS_SESSION_CLOSED_EVENT_TYPE`, whose SSOT is
@@ -248,13 +266,7 @@ interface TriggerMatchPayload {
    */
   workspaceId: string | null;
   data?: Record<string, unknown>;
-  automationContext?: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
-  };
+  automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the matcher resolves the
    * session's playbook and ALSO selects automations linked to that playbook, so
@@ -1274,15 +1286,7 @@ async function deriveSessionChainContext(
       columns: { metadata: true },
     });
     const stamped = (session?.metadata as Record<string, unknown> | undefined)
-      ?.automationChainContext as
-      | {
-          automationRunId?: string;
-          automationId?: string;
-          chainDepth?: number;
-          rootRunId?: string;
-          chainAutomationIds?: string[];
-        }
-      | undefined;
+      ?.automationChainContext as Partial<AutomationChainCause> | undefined;
     if (!stamped?.automationId || !stamped?.automationRunId) return undefined;
     return {
       automationRunId: stamped.automationRunId,
@@ -1327,7 +1331,7 @@ export async function handleAutomationTriggerMatch(job: {
   // ── F2 depth floor across the agent boundary ───────────────────────────
   // An agent's Hub writes carry the focus session (sessionId) but NO
   // automationContext, so a cron→agent→write→automation chain would reset to
-  // depth 0 and could loop unbounded — the MAX_CHAIN_DEPTH guard is blind across
+  // depth 0 and could loop unbounded — the depth cap is blind across
   // the agent boundary. When the event has a session and no explicit context,
   // re-derive the chain context stamped on that session at A2AI-trigger time
   // (executePlaybookRun) so the depth + cycle guards see the TRUE chain.
@@ -1338,8 +1342,13 @@ export async function handleAutomationTriggerMatch(job: {
   }
 
   // ── Chain depth check ──────────────────────────────────────────────────
-  const currentDepth = effectiveContext?.chainDepth ?? 0;
-  if (currentDepth >= MAX_CHAIN_DEPTH) {
+  // The chain read as a cause: its depth, its root run (`chainId`) and its
+  // self-cycle list.
+  const cause = effectiveContext
+    ? causeOfAutomationChain(effectiveContext)
+    : null;
+  const currentDepth = cause?.depth ?? 0;
+  if (currentDepth >= MAX_AUTOMATION_CHAIN_DEPTH) {
     logger.warn(
       {
         eventType,
@@ -1352,7 +1361,7 @@ export async function handleAutomationTriggerMatch(job: {
     return;
   }
 
-  const chainIds = new Set(effectiveContext?.chainAutomationIds ?? []);
+  const chainIds = new Set(cause?.seenAutomationIds ?? []);
 
   // ── Process engine (no automation row involved) ────────────────────────
   // A subject entering a status moves its open runs to the matching stage; a
@@ -1490,7 +1499,7 @@ export async function handleAutomationTriggerMatch(job: {
         const joinRows = await db
           .select({ automationId: playbookAutomations.automationId })
           .from(playbookAutomations)
-          .where(eq(playbookAutomations.playbookId, playbookId));
+          .where(composedIntoPlaybookWhere(playbookId));
 
         const playbookAutoIds = Array.from(
           new Set(joinRows.map((r) => r.automationId))
@@ -1688,8 +1697,7 @@ export async function handleAutomationTriggerMatch(job: {
 
   const boss = getBoss();
 
-  const rootRunId =
-    effectiveContext?.rootRunId ?? effectiveContext?.automationRunId;
+  const rootRunId = cause?.chainId;
 
   // ── THE run-creation door ──────────────────────────────────────────────
   // Insert the automation_run row, enqueue automation-execute, bump stats.

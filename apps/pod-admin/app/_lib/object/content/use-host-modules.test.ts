@@ -1,104 +1,32 @@
 /**
- * The bundle's host modules: a full answer is cached by its set sha, a
- * `notModified` answer is served from that cache only when it names the
- * cached set, NOT_FOUND is "no bundle", and anything else (a failure, an
- * answer without React) is FAILED, never "no bundle".
+ * The bundle's host modules: a full answer is cached by its set sha,
+ * NOT_FOUND is "no bundle", and anything else (a failure, an answer without
+ * React) is FAILED, never "no bundle". The reads through the manifest and the
+ * shared downloads (decision a2e3315c) are in `host-module-fetch.test.ts`.
  */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  RENDERER_BUNDLE_MAX_KIT_LAYERS,
-  RENDERER_HOST_MODULES_READ_MAX,
-} from "@synap-core/types/renderables";
+import { RENDERER_BUNDLE_MAX_KIT_LAYERS } from "@synap-core/types/renderables";
 
-/**
- * What the pod answers (the base set, and each kit layer by module name) and
- * which layer reads this page already holds (the query cache): a layer read
- * not cached yet is still LOADING.
- */
+/** What the pod's manifest names (module → sha256) and the page's mocked read of it. */
 const pod = vi.hoisted(() => ({
-  kit: "export const Card = 1;",
-  layers: {} as Record<string, string>,
-  cached: new Set<string>(),
-  reads: [] as string[][],
+  manifest: { data: undefined as unknown },
 }));
-vi.mock("../../../../lib/trpc", () => {
-  const done = { isLoading: false, error: null, refetch: () => {} };
-  const answer = (modules: string[]) => ({
-    setSha256: "s1",
-    modules: Object.fromEntries(
-      modules
-        .filter((m) => Object.prototype.hasOwnProperty.call(pod.layers, m))
-        .map((m) => [m, pod.layers[m]])
-    ),
-  });
-  return {
-    trpc: {
-      useUtils: () => ({
-        renderers: {
-          hostModules: {
-            getData: (input: { modules: string[] }) =>
-              input.modules.every((m) => pod.cached.has(m))
-                ? answer(input.modules)
-                : undefined,
-          },
-        },
-      }),
-      useQueries: (
-        fn: (q: {
-          renderers: { hostModules: (input: { modules: string[] }) => unknown };
-        }) => unknown[]
-      ) =>
-        fn({
-          renderers: {
-            hostModules: (input) => {
-              pod.reads.push(input.modules);
-              return input.modules.every((m) => pod.cached.has(m))
-                ? {
-                    ...done,
-                    status: "success",
-                    dataUpdatedAt: 1,
-                    errorUpdatedAt: 0,
-                    data: answer(input.modules),
-                  }
-                : {
-                    ...done,
-                    isLoading: true,
-                    status: "pending",
-                    dataUpdatedAt: 0,
-                    errorUpdatedAt: 0,
-                    data: undefined,
-                  };
-            },
-          },
+vi.mock("../../../../lib/trpc", () => ({
+  POD_URL: "http://pod",
+  trpc: {
+    renderers: {
+      hostModuleManifest: {
+        useQuery: () => ({
+          error: null,
+          data: pod.manifest.data,
+          refetch: () => {},
         }),
-      renderers: {
-        hostModules: {
-          useQuery: (_input: unknown, opts: { enabled?: boolean }) =>
-            opts?.enabled === false
-              ? { ...done, data: undefined }
-              : {
-                  ...done,
-                  data: {
-                    notModified: false,
-                    setSha256: "s1",
-                    modules: {
-                      react: "r",
-                      reactDom: "rd",
-                      reactDomClient: "rdc",
-                      jsxRuntime: "jsx",
-                      tokensCss: ":root{}",
-                      kit: pod.kit,
-                    },
-                    kitExports: [],
-                  },
-                },
-        },
       },
     },
-  };
-});
+  },
+}));
 
 import {
   cachedHostModules,
@@ -111,10 +39,13 @@ import {
   kitLayersToRead,
   retryHostModulesRead,
   useHostModules,
-  withKitLayerReads,
   withKitLayers,
   type HostModulesState,
 } from "./use-host-modules";
+import {
+  fetchHostModule,
+  forgetHostModuleDownloads,
+} from "./host-module-fetch";
 
 const MODULES = {
   react: "r",
@@ -125,7 +56,10 @@ const MODULES = {
 };
 const ok = (data: unknown) => ({ isLoading: false, error: null, data });
 
-beforeEach(() => forgetHostModules());
+beforeEach(() => {
+  forgetHostModules();
+  forgetHostModuleDownloads();
+});
 
 describe("hostModulesFromWire", () => {
   it("takes sources as strings or as stored rows ({ source, sha256 })", () => {
@@ -163,30 +97,6 @@ describe("hostModulesState", () => {
       kitExports: ["Card"],
     });
     expect(cachedHostModules()?.setSha256).toBe("s1");
-  });
-
-  it("notModified is served from the cache when it names the cached set", () => {
-    hostModulesState(
-      ok({ notModified: false, setSha256: "s1", modules: MODULES })
-    );
-    const state = hostModulesState(ok({ notModified: true, setSha256: "s1" }));
-    expect(state).toMatchObject({
-      state: "ready",
-      setSha256: "s1",
-      modules: MODULES,
-    });
-  });
-
-  it("notModified for ANOTHER set (or with no cache) is failed, not stale modules", () => {
-    expect(
-      hostModulesState(ok({ notModified: true, setSha256: "s1" })).state
-    ).toBe("failed");
-    hostModulesState(
-      ok({ notModified: false, setSha256: "s1", modules: MODULES })
-    );
-    expect(
-      hostModulesState(ok({ notModified: true, setSha256: "s2" })).state
-    ).toBe("failed");
   });
 
   it("NOT_FOUND is 'no bundle on this pod'", () => {
@@ -244,7 +154,6 @@ describe("hostModulesState", () => {
     for (const answer of [
       null,
       { notModified: false, setSha256: "s1", modules: {} },
-      { notModified: true, setSha256: "not-cached" },
     ]) {
       expect(hostModulesState(ok(answer))).toEqual({
         state: "failed",
@@ -352,7 +261,7 @@ describe("withKitLayers — a cell's kit layers, read on demand", () => {
   });
 });
 
-describe("kitLayersToRead — the layers a cell reaches (frame contract 10)", () => {
+describe("kitLayersToRead — the layers a cell reaches (frame contract 20)", () => {
   const KIT =
     'import { Icon } from "@synap/kit/shared";\nexport const Card = Icon;';
   const BOARD = 'import { Card } from "@synap/kit";\nexport default Card;';
@@ -377,140 +286,146 @@ describe("kitLayersToRead — the layers a cell reaches (frame contract 10)", ()
   it("a cell that imports nothing of the kit reads no layer", () => {
     expect(kitLayersToRead("export default () => null;", KIT)).toEqual([]);
   });
+
+  it("kitLayersReached follows the reads to a fixed point", () => {
+    const sources: Record<string, string> = {
+      editor: 'import"@synap/kit/shared";',
+      shared: 'import"@synap/kit/deep";',
+      deep: "export const D = 1;",
+    };
+    expect(kitLayersReached(DOCUMENT, undefined, (l) => sources[l])).toEqual([
+      "deep",
+      "editor",
+      "shared",
+    ]);
+    expect(kitLayersReached(DOCUMENT, undefined, () => undefined)).toEqual([
+      "editor",
+    ]);
+  });
+
+  it("a layer named like an Object property (constructor) is read as absent, never from the prototype", () => {
+    const base = hostModulesState(
+      ok({ notModified: false, setSha256: "s1", modules: MODULES })
+    );
+    const state = withKitLayers(base, ["constructor"], {
+      isLoading: false,
+      error: null,
+      data: { setSha256: "s1", modules: {} },
+    });
+    expect(state).toMatchObject({ state: "ready", modules: { kitLayers: {} } });
+  });
+
+  it(`more layers than a bundle carries (${RENDERER_BUNDLE_MAX_KIT_LAYERS}) is refused, saying so`, () => {
+    const names = Array.from(
+      { length: RENDERER_BUNDLE_MAX_KIT_LAYERS + 1 },
+      (_, i) => `l${i}`
+    );
+    expect(
+      kitLayersReadRefusal(names.slice(0, RENDERER_BUNDLE_MAX_KIT_LAYERS))
+    ).toBe(null);
+    expect(kitLayersReadRefusal(names)).toMatchObject({
+      step: "modules",
+      message: expect.stringMatching(/13 kit layers; a bundle carries at most 12/),
+    });
+  });
 });
 
-/** One render of the hook (server render: no effect runs), as a frame sees it. */
-function drawnOnce(code: string): HostModulesState {
-  let state: HostModulesState | undefined;
-  function Probe() {
-    state = useHostModules(true, code);
-    return null;
-  }
-  renderToStaticMarkup(createElement(Probe));
-  return state!;
-}
-
-describe("useHostModules — the set a frame draws from (frame contract 10)", () => {
+describe("useHostModules — the set a frame draws from, layers reached transitively", () => {
   const EDITOR_CELL =
     'import { Editor } from "@synap/kit/editor";\nexport default Editor;';
+  const sha = (n: number) => n.toString(16).padStart(64, "0");
+  let sources: Record<string, string>;
+  let shas: Record<string, string>;
+
+  /** Download these modules of the manifest, as the page's effect would have. */
+  async function downloaded(...modules: string[]) {
+    const bySha = new Map(
+      Object.entries(shas).map(([m, h]) => [h, sources[m]!])
+    );
+    const fakeFetch = (async (url: string) => ({
+      ok: true,
+      text: async () => bySha.get(url.split("/").pop()!)!,
+    })) as unknown as typeof fetch;
+    await Promise.all(
+      modules.map((m) => fetchHostModule(shas[m]!, "http://pod", fakeFetch))
+    );
+  }
+  const BASE = ["react", "reactDom", "reactDomClient", "jsxRuntime", "tokensCss", "kit"];
+
+  function drawnOnce(code: string): HostModulesState {
+    let state: HostModulesState | undefined;
+    function Probe() {
+      state = useHostModules(true, code);
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    return state!;
+  }
+
   beforeEach(() => {
-    pod.kit = "export const Card = 1;";
-    pod.layers = {
+    sources = {
+      ...MODULES,
+      kit: "export const Card = 1;",
       "kit:editor":
         'import{Doc}from"@synap/kit/shared";export const Editor = Doc;',
       "kit:shared": "export const Doc = 1;",
     };
-    pod.cached = new Set();
-    pod.reads = [];
+    shas = Object.fromEntries(
+      Object.keys(sources).map((m, i) => [m, sha(i + 1)])
+    );
+    pod.manifest.data = {
+      setSha256: "s1",
+      kitExports: [],
+      modules: Object.entries(shas).map(([module, sha256]) => ({
+        module,
+        sha256,
+      })),
+    };
   });
 
-  it("reads each layer on its own, and is LOADING while a layer is not read", () => {
+  it("LOADING while the layer the code names is not downloaded", async () => {
+    await downloaded(...BASE);
     expect(drawnOnce(EDITOR_CELL)).toEqual({ state: "loading" });
-    expect(pod.reads).toEqual([["kit:editor"]]);
   });
 
-  it("a read layer that imports a layer not read yet is LOADING, never a ready set missing it", () => {
-    pod.cached = new Set(["kit:editor"]);
+  it("a downloaded layer that imports a layer not downloaded yet is LOADING, never a ready set missing it", async () => {
+    await downloaded(...BASE, "kit:editor");
     expect(drawnOnce(EDITOR_CELL)).toEqual({ state: "loading" });
-    expect(pod.reads).toEqual([["kit:editor"], ["kit:shared"]]);
   });
 
-  it("once every reached layer is read, the set is ready with all of them", () => {
-    pod.cached = new Set(["kit:editor", "kit:shared"]);
+  it("once every reached layer is downloaded, the set is ready with all of them", async () => {
+    await downloaded(...BASE, "kit:editor", "kit:shared");
     expect(drawnOnce(EDITOR_CELL)).toMatchObject({
       state: "ready",
       modules: {
         kitLayers: {
-          editor: pod.layers["kit:editor"],
+          editor: sources["kit:editor"],
           shared: "export const Doc = 1;",
         },
       },
     });
   });
 
-  it("a layer the base kit imports is read for a cell that names only the kit", () => {
-    pod.kit = 'import{Doc}from"@synap/kit/shared";export const Card = Doc;';
-    pod.cached = new Set(["kit:shared"]);
+  it("a layer the base kit imports is read for a cell that names only the kit", async () => {
+    sources.kit = 'import{Doc}from"@synap/kit/shared";export const Card = Doc;';
+    await downloaded(...BASE, "kit:shared");
     expect(
       drawnOnce('import { Card } from "@synap/kit";\nexport default Card;')
     ).toMatchObject({
       state: "ready",
-      modules: { kit: pod.kit, kitLayers: { shared: "export const Doc = 1;" } },
+      modules: { kitLayers: { shared: "export const Doc = 1;" } },
     });
   });
 
-  it("a layer named like an Object property (constructor) is read as absent, never from the prototype", () => {
-    pod.cached = new Set(["kit:constructor"]);
-    const state = drawnOnce(
-      'import { X } from "@synap/kit/constructor";\nexport default X;'
-    );
-    expect(state).toMatchObject({ state: "ready", modules: { kitLayers: {} } });
-    expect(layerSourcesOfKeys(state)).toEqual([]);
-  });
-
-  it(`a cell reaching more layers than a bundle carries (${RENDERER_BUNDLE_MAX_KIT_LAYERS}) fails, saying so, and reads none`, () => {
-    const names = Array.from(
+  it("a cell reaching more layers than a bundle carries fails, saying so", async () => {
+    await downloaded(...BASE);
+    const code = Array.from(
       { length: RENDERER_BUNDLE_MAX_KIT_LAYERS + 1 },
-      (_, i) => `l${i}`
-    );
-    const code = names.map((n) => `import "@synap/kit/${n}";`).join("\n");
-    expect(
-      kitLayersReadRefusal(names.slice(0, RENDERER_BUNDLE_MAX_KIT_LAYERS))
-    ).toBe(null);
+      (_, i) => `import "@synap/kit/l${i}";`
+    ).join("\n");
     expect(drawnOnce(code)).toMatchObject({
       state: "failed",
-      failure: {
-        step: "modules",
-        message: expect.stringMatching(
-          /13 kit layers; a bundle carries at most 12/
-        ),
-      },
+      failure: { step: "modules", unusable: true },
     });
-    expect(pod.reads).toEqual([]);
-  });
-
-  it("the layer cap fits one read (the 12/16 tie)", () => {
-    expect(RENDERER_BUNDLE_MAX_KIT_LAYERS).toBeLessThanOrEqual(
-      RENDERER_HOST_MODULES_READ_MAX
-    );
-  });
-
-  it("kitLayersReached follows the reads to a fixed point; withKitLayerReads waits for every read", () => {
-    const sources: Record<string, string> = {
-      editor: 'import"@synap/kit/shared";',
-      shared: 'import"@synap/kit/deep";',
-      deep: "export const D = 1;",
-    };
-    expect(kitLayersReached(EDITOR_CELL, undefined, (l) => sources[l])).toEqual(
-      ["deep", "editor", "shared"]
-    );
-    expect(kitLayersReached(EDITOR_CELL, undefined, () => undefined)).toEqual([
-      "editor",
-    ]);
-    const base = hostModulesState(
-      ok({
-        notModified: false,
-        setSha256: "s1",
-        modules: MODULES,
-        kitExports: [],
-      })
-    );
-    expect(
-      withKitLayerReads(
-        base,
-        ["editor", "shared"],
-        [
-          ok({ setSha256: "s1", modules: { "kit:editor": "E" } }),
-          { isLoading: true, error: null, data: undefined },
-        ]
-      )
-    ).toEqual({ state: "loading" });
   });
 });
-
-/** The layer names a ready state carries. */
-function layerSourcesOfKeys(state: HostModulesState): string[] {
-  return state.state === "ready"
-    ? Object.keys(state.modules.kitLayers ?? {})
-    : [];
-}

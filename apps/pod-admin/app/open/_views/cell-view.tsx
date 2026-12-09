@@ -41,10 +41,13 @@ import {
 import { ModuleCell } from "../../_lib/object/content/rendered-object";
 import { HtmlFrame } from "../../_lib/object/content/html-frame";
 import { openT } from "../copy";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
+import { consoleItemHref } from "../../(admin)/display/_lib/display-tabs";
 import { SectionCard } from "../../(admin)/components/section-card";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import type { Fact } from "../../_lib/object/facts-grid";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import {
   builtInCell,
   builtInReads,
@@ -113,6 +116,7 @@ export function CellView({
             breadcrumb,
             summary: builtIn.description?.trim() || t("cell.builtIn.summary"),
             primaryAction: <OpenInAppLink type="cell" id={key} />,
+            secondaryActions: <ManageInDisplay cellKey={key} />,
           }}
           facts={[
             { label: t("cell.madeBy"), value: t("cell.madeBy.builtIn") },
@@ -192,6 +196,7 @@ export function CellView({
           summary: t("bounce.inApp"),
           status: { kind: "unknown", label: t("bounce.noWebPage") },
           primaryAction: openInApp,
+          secondaryActions: <ManageInDisplay cellKey={typeKey} />,
         }}
         facts={facts}
         advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
@@ -209,31 +214,100 @@ export function CellView({
         title,
         breadcrumb,
         summary: description,
-        secondaryActions: openInApp,
+        secondaryActions: (
+          <>
+            <ManageInDisplay cellKey={typeKey} />
+            {openInApp}
+          </>
+        ),
       }}
       facts={facts}
       advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
     >
-      {source ? (
-        <ModuleCell
-          source={source}
-          identity={{ typeKey }}
-          title={title}
-          fill
-          door={openInApp}
-        />
-      ) : page ? (
-        <HtmlFrame
-          html={page.html}
-          workspaceId={page.workspaceId}
-          title={title}
-          surface={{ kind: "cell", typeKey }}
-          refusedAction={openInApp}
-        />
-      ) : null}
+      <CellRun
+        typeKey={typeKey}
+        data={query.data}
+        title={title}
+        door={openInApp}
+        fill
+      />
       <CellPlacements cellKey={typeKey} />
     </OpenObject>
   );
+}
+
+/**
+ * For a pod admin, the door from this reader page (any device, read-only) to
+ * the cell's page in Display, where it is managed (founder, 7 Dec 2026: one
+ * reader page, one manage page, each linking the other). Nothing for anyone
+ * else.
+ */
+function ManageInDisplay({ cellKey }: { cellKey: string }) {
+  const t = openT();
+  if (useConsoleRole() !== "admin") return null;
+  return (
+    <Link
+      href={consoleItemHref("cells", cellKey)}
+      className="rounded-sm text-[12.5px] font-medium text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    >
+      {t("cell.manageInDisplay")}
+    </Link>
+  );
+}
+
+/** Whether `CellRun` draws this row: a module cell, or a page small enough to run. */
+export function cellRunsHere(data: unknown): boolean {
+  if (moduleCellSource(data)) return true;
+  const read = cellEmbedRead({ isLoading: false, error: null, data });
+  return read.state === "page" && !read.tooLarge;
+}
+
+/**
+ * A stored cell drawn the way this page draws it: a module cell in its
+ * module frame, an HTML page in the page frame (one too large to run is not
+ * drawn); null when this console cannot draw it (an app's cell). Display's
+ * console draws the same, so a cell looks the same in both places.
+ */
+export function CellRun({
+  typeKey,
+  data,
+  title,
+  door,
+  fill = false,
+}: {
+  typeKey: string;
+  /** The cell's row, as `widgetDefinitions.get` answered it. */
+  data: unknown;
+  title: string;
+  /** The host's door beside a cell that does not run. */
+  door?: ReactNode;
+  fill?: boolean;
+}) {
+  const source = moduleCellSource(data);
+  if (source) {
+    return (
+      <ModuleCell
+        source={source}
+        identity={{ typeKey }}
+        title={title}
+        fill={fill}
+        door={door}
+      />
+    );
+  }
+  const read = cellEmbedRead({ isLoading: false, error: null, data });
+  if (read.state === "page" && !read.tooLarge) {
+    return (
+      <HtmlFrame
+        html={read.html}
+        workspaceId={read.workspaceId}
+        title={title}
+        surface={{ kind: "cell", typeKey }}
+        refusedAction={door}
+      />
+    );
+  }
+  return null;
 }
 
 /** A declared read or write list, one line per op. */
@@ -261,7 +335,14 @@ function Declared({
  * a door to its own page. A failed read says so with Try again; a store that
  * could not be read makes the list a floor, said under it.
  */
-export function CellPlacements({ cellKey }: { cellKey: string }) {
+export function CellPlacements({
+  cellKey,
+  flat = false,
+}: {
+  cellKey: string;
+  /** Inside a panel that is already a surface (Display's inspector): no card. */
+  flat?: boolean;
+}) {
   const t = openT();
   const usage = trpc.surfaces.usageHealth.useQuery(
     { cellKey },
@@ -280,7 +361,8 @@ export function CellPlacements({ cellKey }: { cellKey: string }) {
     <SectionCard
       title={t("cell.placed.title")}
       count={placed ? placed.items.length : null}
-      className="mt-4"
+      className={flat ? undefined : "mt-4"}
+      variant={flat ? "flat" : "card"}
     >
       {usage.isLoading ? (
         <div className="h-10 animate-pulse rounded-lg bg-foreground/[0.04]" />

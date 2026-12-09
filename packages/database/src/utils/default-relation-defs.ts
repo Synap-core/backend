@@ -144,6 +144,13 @@ export const DEFAULT_RELATION_DEFS = [
     uiHints: { category: "workflow", inverseLabel: "Has Deal" },
   },
   {
+    slug: "deal_with_company",
+    displayName: "Deal With Company",
+    description: "Sales deal with a company",
+    isDirectional: true,
+    uiHints: { category: "workflow", inverseLabel: "Has Deal" },
+  },
+  {
     slug: "advances",
     displayName: "Advances",
     description: "advances the company's Foundation mission/vision goal",
@@ -213,6 +220,18 @@ export const DEFAULT_RELATION_DEFS = [
     description: "Made from another file (a converted, OCR'd or edited copy)",
     isDirectional: true,
     uiHints: { category: "reference", inverseLabel: "Source of" },
+  },
+  // A file the pod HELD from outside media (a generated image, an inbound
+  // attachment) for the object it was made or sent for: file --media_for-->
+  // subject. Written by the one door for outside media
+  // (`services/media-copy/hold-external-media.ts`) through the governed
+  // `relations.create`, never by hand.
+  {
+    slug: "media_for",
+    displayName: "Media for",
+    description: "A media file held for this object (generated or received)",
+    isDirectional: true,
+    uiHints: { category: "reference", inverseLabel: "Media" },
   },
 ] as const satisfies readonly DefaultRelationDef[];
 

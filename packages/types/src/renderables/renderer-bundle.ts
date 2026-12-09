@@ -66,7 +66,7 @@ export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
  */
 export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
 /**
- * The most kit layers one bundle carries. 12 from frame contract 10 (4 before):
+ * The most kit layers one bundle carries. 12 from frame contract 20 (6 before; 4 before 13):
  * a library the kit and the layers share goes in a layer of its own, grouped
  * by the modules that use it (kit+editor, editor+whiteboard, all three…), so
  * a frame never loads a library it does not use (founder default, 3 Dec
@@ -121,7 +121,7 @@ export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = Math.floor(
  * An import of the base kit or of a kit layer: the quoted specifier right
  * after `from`, after a bare `import`, or in `import(` (minified or not). A
  * quoted "@synap/kit/x" anywhere else (an error message, a comment) is not an
- * import: frame contract 10 reads the kit's and the layers' sources too
+ * import: frame contract 20 reads the kit's and the layers' sources too
  * (`cellModuleFrameKit`), and a published module may hold such a string.
  */
 const IMPORT_OF = String.raw`(?:\bfrom|\bimport)\s*\(?\s*`;
@@ -237,7 +237,23 @@ export interface RendererBundleDefaults {
   views?: Record<string, string>;
   /** The cell that draws a text document (`contentKind: "document"`, contract v6). */
   document?: string;
+  /** The cells that draw an engine page (`ENGINE_PAGE_DEFAULT_SLOTS`, contract v16). */
+  playbook?: string;
+  automation?: string;
+  run?: string;
 }
+
+/**
+ * The defaults keys of the engine pages (a playbook, an automation, a run).
+ * Each names a cell of the bundle whose contentKind is `entity-detail`, the
+ * page slot the pod reads engine pages under. Part of the frame contract's
+ * shape (contract 16).
+ */
+export const ENGINE_PAGE_DEFAULT_SLOTS = [
+  "playbook",
+  "automation",
+  "run",
+] as const;
 
 /**
  * What a bundle needs from the pod that runs it: the bundle is built against
@@ -645,6 +661,13 @@ export function validateRendererBundleDefinition(
         (cell) => cell.contentKind === slot,
         `the ${slot} slot`
       );
+    for (const slot of ENGINE_PAGE_DEFAULT_SLOTS)
+      names(
+        defaults[slot],
+        `defaults.${slot}`,
+        (cell) => cell.contentKind === "entity-detail",
+        `the ${slot} page (a cell whose contentKind is "entity-detail")`
+      );
     if (defaults.views !== undefined) {
       if (!isRecord(defaults.views))
         add("defaults.views", "views must map a view type to a cell.");
@@ -660,7 +683,15 @@ export function validateRendererBundleDefinition(
           );
     }
     for (const name of Object.keys(defaults)) {
-      if (!["entity-card", "entity-detail", "views", "document"].includes(name))
+      if (
+        ![
+          "entity-card",
+          "entity-detail",
+          "views",
+          "document",
+          ...ENGINE_PAGE_DEFAULT_SLOTS,
+        ].includes(name)
+      )
         add(`defaults.${name}`, `"${name}" is not a default slot.`);
     }
   }

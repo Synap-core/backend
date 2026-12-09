@@ -13,6 +13,11 @@
  * sends the reader to Review, the one attention door. `?via=` is the filter,
  * `?focus=<id>` lands on a row; a row opens `/applications/<via>/<id>`.
  *
+ * Above them, "Made on your pod" (`_lib/made-on-pod-section`, design
+ * 490b7334): the apps made ON the pod (app records, and published sites not
+ * recorded yet), read through `apps.madeOnPod`; shown when no `?via=` filter
+ * narrows the page to one connection model.
+ *
  * Pod apps (spec 17 PB4) also appear per member among the key apps; the
  * `PodAppsCard` groups them per app and holds the pod's switch for apps that
  * are not Synap apps.
@@ -52,6 +57,7 @@ import {
   headline,
   parseVia,
   pendingSummary,
+  reachCell,
   type AppRowView,
   type AppVia,
 } from "./_lib/app-inventory";
@@ -64,6 +70,7 @@ import {
 import { ViaChip } from "./_lib/via-chip";
 import { PodAppsCard } from "./_lib/pod-apps-card";
 import { applicationsT } from "./_lib/copy";
+import { MadeOnPodSection } from "./_lib/made-on-pod-section";
 
 const DESCRIPTION =
   "Everything that connects to your pod, and what it can reach.";
@@ -171,6 +178,8 @@ function ApplicationsInner() {
       />
 
       <div className="flex flex-col gap-4">
+        {via === "all" && <MadeOnPodSection />}
+
         {waiting && (
           <Link
             href={ACCESS_REVIEW_HREF}
@@ -190,7 +199,7 @@ function ApplicationsInner() {
         )}
 
         <SectionCard
-          title={via === "all" ? "Connected apps" : VIA_LABEL[via]}
+          title={via === "all" ? t("using.title") : VIA_LABEL[via]}
           hint={loading ? undefined : (headline(shown) ?? undefined)}
         >
           {loading ? (
@@ -283,19 +292,22 @@ const APP_COLUMNS: TableColumn<AppRowView>[] = [
   {
     header: "What it can reach",
     width: "minmax(0,2.2fr)",
-    className: "line-clamp-2 min-w-0 text-foreground/65",
-    cell: (row) =>
-      row.via === "key" ? (
-        <span className="inline-flex min-w-0 items-center gap-2">
-          <AccessSummary
-            holder={{ kind: "app", id: row.id }}
-            withSentence={false}
-          />
-          <span title={row.reach}>{row.reach}</span>
-        </span>
+    className: "min-w-0 text-foreground/65",
+    cell: (row) => {
+      const cell = reachCell(row);
+      return cell.kind === "holder" ? (
+        // A width-bound flex box: AccessSummary is inline-flex, so without
+        // it the one-line sentence never truncates and runs into the next
+        // column (founder dogfood after #1704, 8 Dec 2026).
+        <div className="flex min-w-0 overflow-hidden">
+          <AccessSummary holder={cell.holder} />
+        </div>
       ) : (
-        <span title={row.reach}>{row.reach}</span>
-      ),
+        <span className="block min-w-0 truncate" title={cell.text}>
+          {cell.text}
+        </span>
+      );
+    },
   },
   {
     header: "Last used",

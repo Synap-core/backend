@@ -2,7 +2,6 @@
  * Ensure Default Commands (Default Command Pack v1)
  *
  * Seeds workspace-scoped intelligence commands when a new workspace is created.
- * Same pattern as ensureDefaultViews.
  *
  * MVP commands (Default Command Pack v1 — subset):
  * - Create view from description

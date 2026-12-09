@@ -1104,6 +1104,10 @@
                     "maxItems": 8
                   },
                   "allowOther": { "type": "boolean" },
+                  "presentation": {
+                    "type": "string",
+                    "enum": ["recommendation"]
+                  },
                   "lookedAt": {
                     "type": "array",
                     "items": {
@@ -3238,7 +3242,8 @@
               "data-changes",
               "hand-offs",
               "knowledge",
-              "bookkeeping"
+              "bookkeeping",
+              "heads-up"
             ],
             "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
           },
@@ -3505,7 +3510,8 @@
           "ackState": {
             "type": "string",
             "enum": ["applied", "proposed", "duplicate-ignored"]
-          }
+          },
+          "result": {}
         },
         "required": [
           "status",
@@ -7567,6 +7573,10 @@
             "required": ["id", "name"]
           },
           "wakesAgents": { "type": "boolean" },
+          "takes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["code", "work-folder"] }
+          },
           "leaseMs": { "type": "integer" },
           "agents": {
             "type": "array",
@@ -7591,9 +7601,10 @@
                     "type": "object",
                     "properties": {
                       "id": { "type": "string" },
-                      "resume": { "type": "boolean", "enum": [true] }
+                      "resume": { "type": "boolean", "enum": [true] },
+                      "running": { "type": "boolean" }
                     },
-                    "required": ["id"]
+                    "required": ["id", "running"]
                   }
                 }
               },
@@ -7612,6 +7623,7 @@
         "required": [
           "computer",
           "wakesAgents",
+          "takes",
           "leaseMs",
           "agents",
           "unreadable"
@@ -7691,6 +7703,72 @@
           "agentType": { "type": "string", "minLength": 1, "maxLength": 64 }
         },
         "required": ["agentUserId"]
+      },
+      "AgentTemplateLean": {
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "harness": { "type": "string" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "worker": { "type": "boolean" },
+          "tried": { "type": "boolean" },
+          "detect": {},
+          "mcp": {},
+          "accepts": {
+            "type": ["array", "null"],
+            "items": { "type": "string" }
+          },
+          "requires": {},
+          "run": {},
+          "wake": {},
+          "timeoutSeconds": { "type": ["integer", "null"] }
+        },
+        "required": [
+          "slug",
+          "name",
+          "harness",
+          "aliases",
+          "worker",
+          "tried",
+          "accepts",
+          "timeoutSeconds"
+        ]
+      },
+      "AgentTemplate": {
+        "allOf": [
+          { "$ref": "#/components/schemas/AgentTemplateLean" },
+          {
+            "type": "object",
+            "properties": {
+              "practices": {
+                "type": "object",
+                "properties": {
+                  "skills": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["skills"]
+              },
+              "toolProfile": { "type": ["string", "null"] },
+              "toolGroups": { "type": "array", "items": { "type": "string" } },
+              "launch": {},
+              "reopen": {},
+              "doors": {
+                "type": ["array", "null"],
+                "items": { "type": "string" }
+              },
+              "triedAt": { "type": ["string", "null"] },
+              "version": { "type": ["string", "null"] }
+            },
+            "required": [
+              "practices",
+              "toolProfile",
+              "toolGroups",
+              "doors",
+              "triedAt",
+              "version"
+            ]
+          }
+        ]
       },
       "InstallationRequestApplied": {
         "anyOf": [
@@ -7845,6 +7923,20 @@
             "type": ["string", "null"],
             "description": "The approved snapshot's post-install block no longer passes the computer contract: why. Null when it is fine"
           },
+          "toolState": {
+            "type": ["object", "null"],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": ["running", "paused", "stopped"]
+              },
+              "reason": { "type": ["string", "null"] },
+              "since": { "type": ["string", "null"] },
+              "reportedAt": { "type": "string" }
+            },
+            "required": ["state", "reason", "since", "reportedAt"],
+            "description": "What the tool last said about itself (running, paused by the person, or stopped with its reason); null when it said nothing or what it said is older than its check window"
+          },
           "updatedAt": { "type": "string" }
         },
         "required": [
@@ -7867,6 +7959,7 @@
           "settings",
           "postInstall",
           "postInstallProblem",
+          "toolState",
           "updatedAt"
         ]
       },
@@ -15402,8 +15495,10 @@
                       "wrong_workspace",
                       "bad_data",
                       "not_relevant",
-                      "other"
-                    ]
+                      "other",
+                      "accepted"
+                    ],
+                    "description": "Why it was dropped. `accepted` = keep it as it is: an item pack never proposes it again."
                   }
                 }
               }
@@ -15537,6 +15632,98 @@
           },
           "409": {
             "description": "The proposal is no longer pending, or names no such item",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{id}/items/{itemRef}/revert": {
+      "post": {
+        "tags": ["Proposals"],
+        "summary": "Undo one applied item of an approved cleanup pack",
+        "description": "Undoes ONE item of an approved cleanup pack through its action's own undo, from what applying it recorded: the rest of the pack stays applied, and the item reads `reverted` (it is not proposed again for a while). Refused when the item was not applied, its action cannot be undone, or it was already undone. Human review only: an agent credential is refused. Delegates to the canonical `proposals.revertItem` tRPC mutation.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The item's ref in the proposal: `$opN` / an op `ref` for an entity, `$relN` for a relation, or an item pack's `items[].ref`."
+            },
+            "required": true,
+            "description": "The item's ref in the proposal: `$opN` / an op `ref` for an entity, `$relN` for a relation, or an item pack's `items[].ref`.",
+            "name": "itemRef",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Item undone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "proposalId": { "type": "string" },
+                    "ref": { "type": "string" },
+                    "outcome": { "type": "string", "enum": ["reverted"] },
+                    "revertedAt": { "type": "string" }
+                  },
+                  "required": [
+                    "success",
+                    "proposalId",
+                    "ref",
+                    "outcome",
+                    "revertedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a cleanup pack item, not applied, or its action cannot be undone",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Proposal or item not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Already undone",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -15706,11 +15893,256 @@
         }
       }
     },
+    "/chat/turns": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Run one durable AI chat turn for an app (SSE)",
+        "description": "Runs one chat turn in one of the person's AI conversations, in a workspace the app's grant reaches with `chat.stream`. Streams AI-SDK UI message stream v1 frames (`x-vercel-ai-ui-message-stream: v1`), the same as /api/chat/turns. Every frame is journaled: after a disconnect, POST again with the same `clientRequestId` (it replays; the model never runs twice) or read GET /chat/turns/{turnId}/events?after=<seq>. The AI reads under the person's Synap AI ceiling, never the app's grant. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "channelId": { "type": "string", "format": "uuid" },
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50000
+                  },
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "personality": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "deepAnalysis": { "type": "boolean" },
+                  "turnContext": {
+                    "type": "object",
+                    "properties": {
+                      "entries": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]*$"
+                            },
+                            "value": {
+                              "anyOf": [
+                                { "type": "string", "maxLength": 400 },
+                                { "type": "number" },
+                                { "type": "boolean" },
+                                { "type": "null" },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                  },
+                                  "maxItems": 12
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["key", "value"],
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 20
+                      },
+                      "session": {
+                        "type": "object",
+                        "properties": {
+                          "version": { "type": "number", "enum": [1] },
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "goal": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 400
+                          },
+                          "stage": { "type": "string", "maxLength": 64 },
+                          "progress": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "depth": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 8
+                          },
+                          "chain": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "goal": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 400
+                                }
+                              },
+                              "required": ["id", "goal"],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 8
+                          },
+                          "suspendedIntent": {
+                            "type": "string",
+                            "maxLength": 400
+                          }
+                        },
+                        "required": ["version", "id", "goal", "depth", "chain"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "clientRequestId": { "type": "string", "format": "uuid" },
+                  "newChannelId": { "type": "string", "format": "uuid" }
+                },
+                "required": ["content", "clientRequestId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream of the turn (AI-SDK UI message stream v1)",
+            "content": {
+              "application/json": { "schema": { "type": "string" } }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Outside the grant, or an agent key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected, or the clientRequestId names a turn in another conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat/turns/{turnId}/events": {
+      "get": {
+        "tags": ["Chat"],
+        "summary": "Replay an app's chat turn after a disconnect (SSE)",
+        "description": "The turn's journaled frames after `after` (exclusive event seq), as AI-SDK UI message stream v1; the stream then closes. Read again with the last seq while the turn still runs. Requires hub-protocol.read scope.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "turnId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/event-stream of the journaled frames",
+            "content": {
+              "application/json": { "schema": { "type": "string" } }
+            }
+          },
+          "400": {
+            "description": "Invalid turnId or after",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or an agent key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Chat turn not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/chat/stream": {
       "post": {
         "tags": ["Chat"],
-        "summary": "Stream one AI chat turn for an app (SSE)",
-        "description": "Streams one chat turn in a workspace the app's grant reaches with `chat.stream`. Same SSE frames as /api/external/chat/stream; every hub call the turn makes is bounded by the app's grant. Requires hub-protocol.write scope.",
+        "summary": "Stream one AI chat turn for an app (SSE, deprecated)",
+        "description": "Deprecated: use POST /chat/turns (durable, replayable, cancellable). Streams one chat turn in a workspace the app's grant reaches with `chat.stream`. Same SSE frames as /api/external/chat/stream; the AI reads under the person's Synap AI ceiling, never the app's grant. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -15761,6 +16193,85 @@
           },
           "403": {
             "description": "Outside the grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat/turns/{turnId}/cancel": {
+      "post": {
+        "tags": ["Chat"],
+        "summary": "Stop an app's running chat turn",
+        "description": "Marks the durable turn cancelled and aborts its AI call. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "turnId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancellation scheduled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "turnId": { "type": "string" },
+                    "cancelled": { "type": "boolean", "enum": [true] },
+                    "abortDelivered": { "type": "boolean" },
+                    "cancellationScheduled": {
+                      "type": "boolean",
+                      "enum": [true]
+                    }
+                  },
+                  "required": [
+                    "turnId",
+                    "cancelled",
+                    "abortDelivered",
+                    "cancellationScheduled"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid turnId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope, or an agent key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Chat turn not found or no longer active",
             "content": {
               "application/json": {
                 "schema": {
@@ -17595,6 +18106,17 @@
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 }
                             },
+                            "methods": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": {}
+                              }
+                            },
+                            "preference": {
+                              "type": "array",
+                              "items": { "type": "string" }
+                            },
                             "executor": {
                               "type": "string",
                               "enum": ["is-agent", "external-agent", "hybrid"]
@@ -17668,6 +18190,10 @@
                               "maximum": 300
                             },
                             "requires": {
+                              "type": "array",
+                              "items": { "type": "string" }
+                            },
+                            "methods": {
                               "type": "array",
                               "items": { "type": "string" }
                             }
@@ -18112,6 +18638,10 @@
                                             "maxItems": 8
                                           },
                                           "allowOther": { "type": "boolean" },
+                                          "presentation": {
+                                            "type": "string",
+                                            "enum": ["recommendation"]
+                                          },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -19011,6 +19541,10 @@
                                                 },
                                                 "allowOther": {
                                                   "type": "boolean"
+                                                },
+                                                "presentation": {
+                                                  "type": "string",
+                                                  "enum": ["recommendation"]
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -20292,6 +20826,10 @@
                                               },
                                               "allowOther": {
                                                 "type": "boolean"
+                                              },
+                                              "presentation": {
+                                                "type": "string",
+                                                "enum": ["recommendation"]
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -23523,6 +24061,10 @@
                                             "maxItems": 8
                                           },
                                           "allowOther": { "type": "boolean" },
+                                          "presentation": {
+                                            "type": "string",
+                                            "enum": ["recommendation"]
+                                          },
                                           "lookedAt": {
                                             "type": "array",
                                             "items": {
@@ -24422,6 +24964,10 @@
                                                 },
                                                 "allowOther": {
                                                   "type": "boolean"
+                                                },
+                                                "presentation": {
+                                                  "type": "string",
+                                                  "enum": ["recommendation"]
                                                 },
                                                 "lookedAt": {
                                                   "type": "array",
@@ -25703,6 +26249,10 @@
                                               },
                                               "allowOther": {
                                                 "type": "boolean"
+                                              },
+                                              "presentation": {
+                                                "type": "string",
+                                                "enum": ["recommendation"]
                                               },
                                               "lookedAt": {
                                                 "type": "array",
@@ -30000,6 +30550,17 @@
             "description": "Deprecated alias: list → entity-profile, detail → entity-detail, dashboard → collection.",
             "name": "slot",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The project the host renders inside: a project's own look beats the space's there. Ignored when you cannot read the project."
+            },
+            "required": false,
+            "description": "The project the host renders inside: a project's own look beats the space's there. Ignored when you cannot read the project.",
+            "name": "projectId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -32188,6 +32749,10 @@
                                         "maxItems": 8
                                       },
                                       "allowOther": { "type": "boolean" },
+                                      "presentation": {
+                                        "type": "string",
+                                        "enum": ["recommendation"]
+                                      },
                                       "lookedAt": {
                                         "type": "array",
                                         "items": {
@@ -33375,6 +33940,10 @@
                                       "maxItems": 8
                                     },
                                     "allowOther": { "type": "boolean" },
+                                    "presentation": {
+                                      "type": "string",
+                                      "enum": ["recommendation"]
+                                    },
                                     "lookedAt": {
                                       "type": "array",
                                       "items": {
@@ -43068,6 +43637,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -43637,7 +44210,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -45445,6 +46019,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -46145,7 +46723,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "The work graph: open work, recently settled work, every edge",
-        "description": "One read for a whole map (`services/focus-sessions/work-graph.ts`): every OPEN session, plus every session settled in the last `windowHours` (default 72), plus the far end of every edge of those, with no `kind` named every kind except CLOSED automation runs (`kind=all` keeps them; open, failed and cancelled runs stay), with the edges flat (`blocked_by`, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`), and the PRs, holds and goals its sessions point at. `trackId` narrows it to one goal's sessions, `rootSessionId` to one wave (the root and every session spawned under it); one or the other. `playbookId` narrows it to the sessions that follow a playbook: run from it, or filed in a goal whose method it is (each window node's `playbookMatch` says which: `session` or `goal`). `subjectEntityId` narrows it to the sessions on one thing (its subject, or a worker targeting it). Each goal carries its method (`playbookId`, `currentStage`, `stages`). For an unbound key, pod-wide when neither `workspaceId` nor `projectId` is given. A workspace-bound key reads its own workspace, far ends included, and another `workspaceId` is a 403. Floored at the sessions the caller can read, like the list. At most 500 window sessions, open first: `window.truncated` / `window.omitted` say when it cut. A failed edge read is `sections.<name>.status: unavailable`, never an empty list. A pod app (a key holding `session.read` that does not read every subject of the graph) gets the sessions its grant covers and the edges between them; `window.omittedByGrant` counts the sessions it does not cover, and the parts that read past its grant (next move, interactions, waits on an output, PR facts, goals; holder without `agent.read`) are `unavailable` with a reason saying they were withheld. `detail=lean` (the default) sends each node as a pod app reads it: the list row without `stageHistory`, `verificationReport`, `verdict`, `participants`, `origin` and `oneLivePerSubject`, its slots without `answer`, `answerHistory` and `satisfiedByEvidence`, its criteria without `check`, and only `runTurns` of its `metadata`; `detail=full` sends the whole row.",
+        "description": "One read for a whole map (`services/focus-sessions/work-graph.ts`): every OPEN session, plus every session settled in the last `windowHours` (default 72), plus the far end of every edge of those, with no `kind` named every kind except CLOSED automation runs (`kind=all` keeps them; open, failed and cancelled runs stay), with the edges flat (`blocked_by`, `spawned_from`, `orchestrated_by`, `waits_on_output`, `triggered`, `updated`), and the PRs, holds and goals its sessions point at. `trackId` narrows it to one goal's sessions, `rootSessionId` to one wave (the root and every session spawned under it); one or the other. `playbookId` narrows it to the sessions that follow a playbook: run from it, or filed in a goal whose method it is (each window node's `playbookMatch` says which: `session` or `goal`). `subjectEntityId` narrows it to the sessions on one thing (its subject, or a worker targeting it). `query` narrows it to the sessions found by words: topics separated by commas, every word of a topic in the session's title or goal, settled work of any age included, and to the sessions each topic MEANS (its words and the session's title and goal compared by the pod's embedding model, among the 95 open first then newest moved); `topics` says what each topic found, by words and by meaning with each similarity, and says when the meaning half could not be read. A query with no word to match is a 400. Each goal carries its method (`playbookId`, `currentStage`, `stages`). For an unbound key, pod-wide when neither `workspaceId` nor `projectId` is given. A workspace-bound key reads its own workspace, far ends included, and another `workspaceId` is a 403. Floored at the sessions the caller can read, like the list. At most 500 window sessions, open first: `window.truncated` / `window.omitted` say when it cut. A failed edge read is `sections.<name>.status: unavailable`, never an empty list. A pod app (a key holding `session.read` that does not read every subject of the graph) gets the sessions its grant covers and the edges between them; `window.omittedByGrant` counts the sessions it does not cover, and the parts that read past its grant (next move, interactions, waits on an output, PR facts, goals; holder without `agent.read`) are `unavailable` with a reason saying they were withheld. `detail=lean` (the default) sends each node as a pod app reads it: the list row without `stageHistory`, `verificationReport`, `verdict`, `participants`, `origin` and `oneLivePerSubject`, its slots without `answer`, `answerHistory` and `satisfiedByEvidence`, its criteria without `check`, and only `runTurns` of its `metadata`; `detail=full` sends the whole row.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -46209,6 +46787,12 @@
             "in": "query"
           },
           {
+            "schema": { "type": "string", "maxLength": 500 },
+            "required": false,
+            "name": "query",
+            "in": "query"
+          },
+          {
             "schema": { "type": "string", "enum": ["lean", "full"] },
             "required": false,
             "name": "detail",
@@ -46223,6 +46807,59 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "topics": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "topic": { "type": "string" },
+                          "words": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "matched": { "type": "number" },
+                          "sessionIds": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "byWords": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          },
+                          "byMeaning": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "sessionId": { "type": "string" },
+                                "similarity": { "type": "number" }
+                              },
+                              "required": ["sessionId", "similarity"]
+                            }
+                          },
+                          "meaning": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": ["ok", "unavailable"]
+                              },
+                              "reason": { "type": "string" }
+                            },
+                            "required": ["status"]
+                          }
+                        },
+                        "required": [
+                          "topic",
+                          "words",
+                          "matched",
+                          "sessionIds",
+                          "byWords",
+                          "byMeaning",
+                          "meaning"
+                        ]
+                      }
+                    },
                     "nodes": {
                       "type": "array",
                       "items": {
@@ -47036,6 +47673,7 @@
                     "items": { "type": "string" }
                   },
                   "addAgentId": { "type": "string", "minLength": 1 },
+                  "removeAgentId": { "type": "string", "minLength": 1 },
                   "outcomes": {
                     "type": "array",
                     "items": {
@@ -47450,6 +48088,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -48019,7 +48661,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -49827,6 +50470,10 @@
                                   "maxItems": 8
                                 },
                                 "allowOther": { "type": "boolean" },
+                                "presentation": {
+                                  "type": "string",
+                                  "enum": ["recommendation"]
+                                },
                                 "lookedAt": {
                                   "type": "array",
                                   "items": {
@@ -51301,6 +51948,10 @@
                             "maxItems": 8
                           },
                           "allowOther": { "type": "boolean" },
+                          "presentation": {
+                            "type": "string",
+                            "enum": ["recommendation"]
+                          },
                           "lookedAt": {
                             "type": "array",
                             "items": {
@@ -53519,6 +54170,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -53638,6 +54290,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -53841,6 +54494,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -53956,6 +54610,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -55263,7 +55918,10 @@
                 "playbook",
                 "session",
                 "document",
-                "view"
+                "view",
+                "automation",
+                "automation_run",
+                "playbook_run"
               ]
             },
             "required": true,
@@ -56077,7 +56735,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 16, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal, cell-version.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -56114,6 +56772,37 @@
                           "draftId": { "type": "string", "format": "uuid" }
                         },
                         "required": ["kind", "draftId"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["board"] },
+                          "documentId": { "type": "string", "format": "uuid" }
+                        },
+                        "required": ["kind", "documentId"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["proposal"] },
+                          "proposalId": { "type": "string", "format": "uuid" }
+                        },
+                        "required": ["kind", "proposalId"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": ["cell-version"]
+                          },
+                          "cellId": { "type": "string", "format": "uuid" },
+                          "version": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          }
+                        },
+                        "required": ["kind", "cellId", "version"]
                       }
                     ]
                   },
@@ -56123,7 +56812,12 @@
                     "type": ["string", "null"],
                     "format": "uuid"
                   },
-                  "projectId": { "type": ["string", "null"], "format": "uuid" }
+                  "projectId": { "type": ["string", "null"], "format": "uuid" },
+                  "projectFilter": {
+                    "type": ["string", "null"],
+                    "format": "uuid"
+                  },
+                  "withMyData": { "type": "boolean" }
                 },
                 "required": ["surface", "op"]
               }
@@ -59536,6 +60230,123 @@
                 "schema": {
                   "$ref": "#/components/schemas/ComputerAgentMoveRefusal"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent-templates": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "The agent templates installed on this pod (lean)",
+        "description": "A computer's own key or the person's. Every installed agent template with what a computer needs to detect, connect and run its program. `tried` is the effective one: the official catalog's, or a run that proved this wake and run on this pod.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The installed templates, by slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "templates": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTemplateLean"
+                      }
+                    }
+                  },
+                  "required": ["templates"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The templates could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent-templates/{slug}": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "One installed agent template (full record)",
+        "description": "A computer's own key or the person's. The installed template `slug` with every field the pod keeps for it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "template": { "$ref": "#/components/schemas/AgentTemplate" }
+                  },
+                  "required": ["template"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No template installed by that slug",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The template could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           }

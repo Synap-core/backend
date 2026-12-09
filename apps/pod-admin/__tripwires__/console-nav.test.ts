@@ -18,6 +18,7 @@ import {
   DIAGNOSE_DESTINATION,
   DIAGNOSE_IN_APP,
   NAV_ITEMS,
+  NAV_SECTIONS,
   navItem,
   navHref,
   pendingIssuerHref,
@@ -59,6 +60,43 @@ describe("console nav", () => {
     expect(missing).toEqual([]);
   });
 
+  it("points every section of its own at a page that exists, gated as an admin page", () => {
+    // Decision 8ec6b558: a section without a landing item has a page of its
+    // own (`/data`, `/pod`…). A missing page is a dead row; one under a
+    // self-service or matcher-excluded prefix renders with the wrong gate.
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const own = NAV_SECTIONS.filter((s) => !s.landing);
+    expect(own.length).toBeGreaterThan(3);
+    expect(
+      own
+        .filter((s) => !existsSync(join(adminDir, s.href, "page.tsx")))
+        .map((s) => s.href)
+    ).toEqual([]);
+    expect(
+      own
+        .filter(
+          (s) =>
+            isSelfService(s.href) ||
+            isMatcherExcluded(s.href) ||
+            isBannedAdminPath(s.href) ||
+            routeAccess(s.href) !== "admin"
+        )
+        .map((s) => s.href)
+    ).toEqual([]);
+  });
+
+  it("sends a member's row only to a page their session may open", () => {
+    // A member's row is their OWN self-service page (signed-in tier); an
+    // admin page there would 403 every member who clicks it.
+    const memberRows = NAV_SECTIONS.flatMap((s) =>
+      s.memberHref ? [s.memberHref] : []
+    );
+    expect(memberRows.length).toBeGreaterThan(0);
+    expect(memberRows.filter((h) => routeAccess(h) !== "signed-in")).toEqual(
+      []
+    );
+  });
+
   it("has unique ids and unique hrefs", () => {
     expect(NAV_IDS.size).toBe(NAV_ITEMS.length);
     expect(new Set(NAV_ITEMS.map((i) => i.href)).size).toBe(NAV_ITEMS.length);
@@ -73,15 +111,74 @@ describe("console nav", () => {
     expect(bad).toEqual([]);
   });
 
-  it("gives members Home, Requests, History and Settings only", () => {
+  it("gives members only the pages whose reads were audited as floored", () => {
+    // A page joins this list only after every read behind it was audited as
+    // floored on the caller (decision 8ec6b558, plan Lanes C and M; each
+    // reason sits beside its path in route-policy MEMBER_CONSOLE_PATHS),
+    // never by a nav edit alone.
     const memberIds = NAV_ITEMS.filter((i) => i.audience === "member").map(
       (i) => i.id
     );
+    expect([...memberIds].sort()).toEqual(
+      [
+        "automations",
+        "history",
+        "home",
+        "marketplace",
+        "members",
+        "processes",
+        "projects",
+        "review",
+        "rules",
+        "settings",
+        "spaces",
+        "tools",
+      ].sort()
+    );
+  });
+
+  it("never draws the pod admin's whole-pod read on a page a member opens", () => {
+    // Lane M: each opened page reads the member's floored twin when the
+    // viewer is a member (`useConsoleRole`); the admin read is gated on the
+    // role. A page that calls it unconditionally would answer a member with
+    // FORBIDDEN (or, if the gate were ever widened, a leak).
+    const adminDir = fileURLToPath(new URL("../app/(admin)", import.meta.url));
+    const gated: Array<[string, string]> = [
+      ["workspaces/page.tsx", "workspaces.adminOverview"],
+      ["projects/page.tsx", "projects.adminList"],
+      ["processes/page.tsx", "workspaces.adminListAll"],
+      ["automations/page.tsx", "workspaces.adminListAll"],
+      ["members/_lib/pod-admins-section.tsx", "workspaces.adminListAll"],
+      // The ⌘K palette searches Spaces for a member too (a member page).
+      ["components/search-modal.tsx", "workspaces.adminListAll"],
+    ];
+    for (const [file, read] of gated) {
+      const src = readFileSync(join(adminDir, file), "utf8");
+      const at = src.indexOf(`trpc.${read}.useQuery(`);
+      expect(at, `${file} still reads ${read}`).toBeGreaterThan(-1);
+      // The call's options name the role gate within the same call: an
+      // `enabled:` that requires `isAdmin` (never `!isAdmin`).
+      const call = src.slice(at, src.indexOf(");", at));
+      expect(call, `${file}: ${read} is not gated on the role`).toMatch(
+        /enabled:[^,\n]*(?<![!\w])isAdmin\b/
+      );
+    }
+  });
+
+  it("opens every member page to a member's session, and no admin page", () => {
+    // The nav and the proxy decide together: a `member` item whose path the
+    // proxy refuses sends every member to /forbidden; an `admin` item whose
+    // path the proxy opens shows a page to members that no audit opened.
+    const member = NAV_ITEMS.filter((i) => i.audience === "member");
+    expect(member.length).toBeGreaterThan(3);
     expect(
-      memberIds.every((id) =>
-        ["home", "review", "history", "settings"].includes(id)
-      )
-    ).toBe(true);
+      member.filter((i) => routeAccess(i.href) !== "signed-in").map((i) => i.id)
+    ).toEqual([]);
+    expect(
+      NAV_ITEMS.filter(
+        (i) => i.audience === "admin" && routeAccess(i.href) !== "admin"
+      ).map((i) => i.id)
+    ).toEqual([]);
   });
 
   it("turns every legacy entry into a redirect", () => {
@@ -268,6 +365,27 @@ describe("the client link contract (@synap-core/types/console)", () => {
     expect(
       consolePath({ page: "review", type: "access", focus: "iss 1" })
     ).toBe(pendingIssuerHref("iss 1"));
+  });
+
+  it("opens every grid card's own page, gated as an admin page", () => {
+    // The Spaces, Projects and Kinds grids (decision 8ec6b558) link each
+    // card to its thing's page by path: a missing page is a dead card, one
+    // outside the admin tier shows an admin read to members.
+    const doors = [
+      [navHref("spaces"), "[id]"],
+      [navHref("projects"), "[id]"],
+      [navHref("kinds"), "[slug]"],
+    ] as const;
+    for (const [list, param] of doors) {
+      expect(existsSync(join(appDir, "(admin)", list, "page.tsx")), list).toBe(
+        true
+      );
+      expect(
+        existsSync(join(appDir, "(admin)", list, param, "page.tsx")),
+        `${list}/${param}`
+      ).toBe(true);
+      expect(routeAccess(`${list}/x`), list).toBe("admin");
+    }
   });
 
   it("addresses object pages the way the console does", () => {

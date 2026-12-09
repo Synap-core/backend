@@ -68,6 +68,7 @@ import {
   isoDurationSeconds,
   releaseOrphanedInstallation,
   TOOL_REVERIFY_DEFAULT_SECONDS,
+  toolStateFresh,
   type InstallationHealthVerdict,
 } from "../host-jobs/host-jobs.js";
 import {
@@ -258,6 +259,18 @@ export interface InstallationView {
   postInstall: PostInstall | null;
   /** The approved snapshot's `postInstall` block does not pass the contract: why. */
   postInstallProblem: string | null;
+  /**
+   * What the tool last said about ITSELF (`health.tool`): running, paused by
+   * the person, or stopped with its reason. Null when it said nothing, or
+   * when what it said is older than its check window (`toolStateFresh`, the
+   * same rule the health reads), so a stale "stopped" is never shown.
+   */
+  toolState: {
+    state: "running" | "paused" | "stopped";
+    reason: string | null;
+    since: string | null;
+    reportedAt: string;
+  } | null;
   updatedAt: string;
 }
 
@@ -298,7 +311,24 @@ export function toInstallationView(
     settings: row.settings ?? {},
     postInstall,
     postInstallProblem,
+    toolState: toolStateOf(row, now),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** The tool's own word on itself while it is fresh (`toolStateFresh`); else null. */
+function toolStateOf(
+  row: Pick<InstallationRow, "health" | "manifest">,
+  now: Date
+): InstallationView["toolState"] {
+  const tool = row.health?.tool;
+  if (!tool || !toolStateFresh(tool.reportedAt, row.manifest ?? {}, now))
+    return null;
+  return {
+    state: tool.state,
+    reason: tool.reason ?? null,
+    since: tool.since ?? null,
+    reportedAt: tool.reportedAt,
   };
 }
 
@@ -782,6 +812,14 @@ export async function applyInstallationRequest(input: {
     else if (input.action === "install") kindHint = repairKindFor(live);
   }
   const jobId = await reconcileInstallation(row, { kind: kindHint });
+  // Where its data lives (a `location` setting): made ready under this same
+  // approval, on every install, update or repair, so a step that failed is
+  // tried again (each step is idempotent: one open folder job, one pending
+  // engine ask, the library kept on the installation).
+  if (input.action !== "remove") {
+    const { ensureLocations } = await import("./locations.js");
+    await ensureLocations(row);
+  }
   if (input.action === "install" && !jobId) {
     // An install that waits for a prerequisite nobody approved on this
     // computer: ONE ask, now, never one per lease.

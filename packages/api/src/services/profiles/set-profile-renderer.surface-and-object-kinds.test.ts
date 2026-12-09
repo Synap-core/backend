@@ -54,6 +54,7 @@ vi.mock("@synap/database", (importOriginal) =>
 );
 vi.mock("./renderer-binding-authz.js", () => ({
   assertMayBindRenderer: async () => undefined,
+  assertMayBindProjectRenderer: async () => ({ workspaceId: null }),
 }));
 
 import {

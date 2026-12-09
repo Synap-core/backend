@@ -1,21 +1,23 @@
 "use client";
 
 /**
- * Project page — /projects/[id] (plan d6587451, wave 3)
+ * Project page — /projects/[id] (plan d6587451, wave 3; wave eb60e1fd lane H)
  *
- * A project's page opens on its map: the `space-map` cell of the pod's
- * renderer bundle, anchored to the project, across every space it spans that
- * the viewer reads (`SpaceMap`, the project lens). `?layer=` focuses one
- * layer. `/open/project/<id>` lands here for a pod admin (`openRedirect`).
- * What needs you, sessions and goals stay in the browser and relay: this
- * page shows how the project works (decision 98be6953).
+ * A project's page opens on its Home (`ScopeHome`): what the one resolution
+ * answers for its `home` subject (a cell, a page or a bento bound to it),
+ * else an INVITATION to make one (decision 544dfb81: nothing is drawn by
+ * default). "Change Home" in the header opens the same choices. Its Map tab
+ * left (decision 573c6a88): the project's Data and Engine, from its
+ * sidebar, are its maps now, and an old map link (`?layer=`, `?tab=map`)
+ * lands there (`mapLinkDestination`). `/open/project/<id>` lands here for a
+ * pod admin (`openRedirect`).
  *
  * States: loading (the page's skeleton), not found (no Retry: the link is
- * stale), failed (Retry), then the name and the map.
+ * stale), failed (Retry), then the name and the Home.
  */
 
-import { Suspense } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
@@ -26,9 +28,16 @@ import {
   PageShell,
 } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
-import { SpaceMap } from "../../../_lib/space-map/space-map";
+import { mapLinkDestination } from "../../components/scope-nav/scope";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
+import {
+  ChangeHomeButton,
+  HomePicker,
+  ScopeHome,
+  useHomeState,
+  type HomeScope,
+} from "../../../_lib/scope-home/scope-home";
 
 export default function ProjectPage() {
   return (
@@ -40,13 +49,35 @@ export default function ProjectPage() {
 
 function ProjectPageInner() {
   const { id } = useParams<{ id: string }>();
-  const layer = parseMapLayer(useSearchParams().get("layer"));
+  const search = useSearchParams();
+  const router = useRouter();
+  // An old map link: the Map tab left, its section is the project's map now.
+  const mapLink = mapLinkDestination(
+    { kind: "project", id },
+    parseMapLayer(search.get("layer")),
+    search.get("tab")
+  );
+  useEffect(() => {
+    if (mapLink) router.replace(mapLink);
+  }, [mapLink, router]);
   const t = useT(SPACE_MAP_CATALOGS);
+  const [picking, setPicking] = useState(false);
   const query = trpc.projects.get.useQuery(
     { id },
     { retry: false, staleTime: 30_000 }
   );
   const project = query.data?.project;
+  const homeScope: HomeScope = {
+    of: "project",
+    id,
+    name: project?.name ?? "",
+    workspaceId: project?.workspaceId ?? null,
+  };
+  const home = useHomeState(homeScope);
+  // Change Home is offered once a Home is drawn. With none, the invitation is
+  // already the page's first section; with one pod admin cannot draw, the
+  // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
+  const homeIsSet = home.state === "cell" || home.state === "surface";
 
   if (query.isLoading) return <PageFallback />;
   if (!project) {
@@ -72,7 +103,13 @@ function ProjectPageInner() {
 
   const door = (
     <ExitLink
-      exit={openIn({ kind: "object", objectKind: "project", id: project.id })}
+      // `objectInApp`: a project is hosted now, so `object` would be this
+      // very page (`/open/project/<id>` sends a pod admin back here).
+      exit={openIn({
+        kind: "objectInApp",
+        objectKind: "project",
+        id: project.id,
+      })}
       label={t("project.openInApp")}
     />
   );
@@ -81,14 +118,18 @@ function ProjectPageInner() {
       <PageHeader
         title={project.name}
         description={project.description ?? undefined}
-        actions={door}
+        actions={
+          <>
+            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
+            {door}
+          </>
+        }
       />
-      <SpaceMap
-        anchor={{ kind: "project", id: project.id }}
-        workspaceId={project.workspaceId ?? null}
-        name={project.name}
-        layer={layer}
-        door={door}
+      <ScopeHome scope={homeScope} onChooseHome={() => setPicking(true)} />
+      <HomePicker
+        scope={homeScope}
+        isOpen={picking}
+        onClose={() => setPicking(false)}
       />
     </PageShell>
   );

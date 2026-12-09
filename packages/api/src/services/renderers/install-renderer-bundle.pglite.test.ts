@@ -130,7 +130,11 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 });
 
 import { sql } from "drizzle-orm";
-import { rendererBindings, widgetDefinitions } from "@synap/database/schema";
+import {
+  rendererBindings,
+  widgetDefinitions,
+  widgetDefinitionVersions,
+} from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import { cellDeclaresInput } from "@synap-core/types/cell-bridge";
 import {
@@ -145,6 +149,8 @@ import {
 } from "./install-renderer-bundle.js";
 import {
   NO_RENDERER_BUNDLE,
+  readRendererHostModuleBySha256,
+  readRendererHostModuleManifest,
   readRendererHostModules,
   readRendererStatus,
 } from "./read-renderer-bundle.js";
@@ -246,6 +252,8 @@ beforeAll(async () => {
   await h.client!.exec(M0436);
   await h.client!.exec(M0449);
   await h.client!.exec(ddlFor(widgetDefinitions as never));
+  // Every write keeps a version (0480).
+  await h.client!.exec(ddlFor(widgetDefinitionVersions as never));
   await h.client!.exec(
     `CREATE UNIQUE INDEX widget_def_type_key_workspace_uniq ON widget_definitions (type_key, workspace_id);`
   );
@@ -883,6 +891,134 @@ describe("kit layers and the live room (frame contract v6)", () => {
         knownSetSha256: def.setSha256,
       })
     ).toEqual({ notModified: true, setSha256: def.setSha256 });
+  });
+
+  it("the manifest lists every module, layers included, with the sha256 install recorded (decision a2e3315c)", async () => {
+    const def = layered();
+    await installRendererBundle(def, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    const recorded = (
+      await h.client!.query<{ module: string; sha256: string }>(
+        `select module, sha256 from renderer_host_modules order by module`
+      )
+    ).rows;
+    const manifest = await readRendererHostModuleManifest();
+    expect(manifest.setSha256).toBe(def.setSha256);
+    expect(manifest.kitExports).toEqual(["Card", "Board"]);
+    const byModule = (a: { module: string }, b: { module: string }) =>
+      a.module < b.module ? -1 : a.module > b.module ? 1 : 0;
+    // The sha the definition declared, which install recomputed and stored.
+    expect([...manifest.modules].sort(byModule)).toEqual(
+      Object.entries(def.hostModules)
+        .map(([module, m]) => ({ module, sha256: m.sha256 }))
+        .sort(byModule)
+    );
+    expect([...manifest.modules].sort(byModule)).toEqual(
+      [...recorded].sort(byModule)
+    );
+    expect(manifest.modules.map((m) => m.module)).toContain("kit:editor");
+    expect(JSON.stringify(manifest)).not.toContain(EDITOR);
+  });
+});
+
+describe("one module by its sha256 (decision a2e3315c)", () => {
+  it("with no bundle: the manifest is NOT_FOUND and no sha answers", async () => {
+    const err = await readRendererHostModuleManifest().catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("NOT_FOUND");
+    expect(reasonOf(err)).toBe(NO_RENDERER_BUNDLE);
+    expect(
+      await readRendererHostModuleBySha256(bundle().hostModules.react.sha256)
+    ).toBeNull();
+  });
+
+  it("answers a module of the active set; null for an unknown sha and for a replaced set's", async () => {
+    const first = bundle();
+    await installRendererBundle(first, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    const react = await readRendererHostModuleBySha256(
+      first.hostModules.react.sha256
+    );
+    expect(react).toEqual({
+      module: "react",
+      source: first.hostModules.react.source,
+    });
+    expect(
+      await readRendererHostModuleBySha256(first.hostModules.tokensCss.sha256)
+    ).toEqual({ module: "tokensCss", source: ":root{}" });
+    expect(await readRendererHostModuleBySha256("0".repeat(64))).toBeNull();
+
+    // An update replaces the set: its new tokens answer, the old ones no longer.
+    const next = bundle("synap-renderers", "1.1.0");
+    next.hostModules.tokensCss = mod(":root{--x:1}");
+    next.setSha256 = rendererSetSha256(
+      Object.fromEntries(
+        Object.entries(next.hostModules).map(([k, v]) => [k, v.sha256])
+      )
+    );
+    await installRendererBundle(next, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.1.0",
+    });
+    expect(
+      await readRendererHostModuleBySha256(first.hostModules.tokensCss.sha256)
+    ).toBeNull();
+    expect(
+      await readRendererHostModuleBySha256(next.hostModules.tokensCss.sha256)
+    ).toEqual({ module: "tokensCss", source: ":root{--x:1}" });
+    // A module the update did not change keeps its sha, and its URL.
+    expect(
+      await readRendererHostModuleBySha256(first.hostModules.react.sha256)
+    ).toEqual(react);
+  });
+});
+
+describe("declared reads: the bundle's read ops", () => {
+  const readsOf = async () =>
+    (
+      await h.client!.query<{ type_key: string; reads: unknown }>(
+        `select type_key, reads from widget_definitions order by type_key`
+      )
+    ).rows;
+
+  it("each cell declares the read ops of requires.bridgeOps (not its write or live ops), once", async () => {
+    await installRendererBundle(
+      {
+        ...bundle(),
+        requires: {
+          bridgeOps: [
+            "entities.list",
+            "create_entity",
+            "entities.get",
+            "entities.list",
+          ],
+        },
+      },
+      { userId: "user-1", source: "synap", version: "1.0.0" }
+    );
+    const reads = [{ op: "entities.get" }, { op: "entities.list" }];
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads },
+      { type_key: "cell:synap-renderers:entity-card", reads },
+    ]);
+  });
+
+  it("a bundle that declares no bridge ops: its cells read nothing (never undeclared)", async () => {
+    await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads: [] },
+      { type_key: "cell:synap-renderers:entity-card", reads: [] },
+    ]);
   });
 });
 

@@ -26,7 +26,7 @@ import { ProfileResolutionService } from "./profile-resolution-service.js";
  */
 interface BindingRow {
   id: string;
-  scopeKind: "user" | "workspace" | "pod";
+  scopeKind: "user" | "project" | "workspace" | "pod";
   subjectId: string | null;
   ref: { kind: "cell"; cellKey: string; props: Record<string, unknown> };
 }
@@ -167,8 +167,8 @@ describe("ProfileResolutionService.getEffectiveRendererWithSource", () => {
   // ── layer 0: renderer_bindings, the ONE store ─────────────────────────────
   //
   // The ladder, most specific first:
-  //   user·object → user·kind → workspace·object → workspace·kind
-  //   → pod·object → pod·kind
+  //   user·object → user·kind → project·object → project·kind
+  //   → workspace·object → workspace·kind → pod·object → pod·kind
   // Each case below hands the resolver a row set containing the winning rung
   // AND every rung below it, so a passing test proves ORDER and not merely
   // "the one row was found".
@@ -176,7 +176,7 @@ describe("ProfileResolutionService.getEffectiveRendererWithSource", () => {
   const LADDER: ReadonlyArray<{
     label: string;
     row: BindingRow;
-    source: "user" | "workspace" | "pod";
+    source: "user" | "project" | "workspace" | "pod";
     subjectId: string | null;
   }> = [
     {
@@ -199,6 +199,29 @@ describe("ProfileResolutionService.getEffectiveRendererWithSource", () => {
         ref: { kind: "cell", cellKey: "user-kind", props: {} },
       },
       source: "user",
+      subjectId: null,
+    },
+    // 0487: inside a project its choice beats the space's.
+    {
+      label: "project·object",
+      row: {
+        id: "project-object",
+        scopeKind: "project",
+        subjectId: "e-1",
+        ref: { kind: "cell", cellKey: "project-object", props: {} },
+      },
+      source: "project",
+      subjectId: "e-1",
+    },
+    {
+      label: "project·kind",
+      row: {
+        id: "project-kind",
+        scopeKind: "project",
+        subjectId: null,
+        ref: { kind: "cell", cellKey: "project-kind", props: {} },
+      },
+      source: "project",
       subjectId: null,
     },
     {
@@ -277,7 +300,7 @@ describe("ProfileResolutionService.getEffectiveRendererWithSource", () => {
         "task",
         "ws-1",
         "entity-detail",
-        { userId: "u-1", subjectId: "e-1" }
+        { userId: "u-1", subjectId: "e-1", projectId: "p-1" }
       );
 
       expect((result.ref as { cellKey: string }).cellKey).toBe(rung.row.id);
@@ -288,6 +311,25 @@ describe("ProfileResolutionService.getEffectiveRendererWithSource", () => {
         subjectId: rung.subjectId,
       });
     });
+  });
+
+  it("layer 0 — without a project context the project rungs never answer", async () => {
+    // Even handed a project row (a cache, a batch prefetch), the ladder skips
+    // a rung the caller has no key for: no project ⇒ the space's binding.
+    const svc = new ProfileResolutionService(
+      makeDb({}, [
+        binding({ id: "project-kind", scopeKind: "project" }),
+        binding({ id: "ws-kind", scopeKind: "workspace" }),
+      ])
+    );
+    const result = await svc.getEffectiveRendererWithSource(
+      "task",
+      "ws-1",
+      "entity-detail",
+      { userId: "u-1" }
+    );
+    expect((result.ref as { cellKey: string }).cellKey).toBe("ws-kind");
+    expect(result.source).toBe("workspace");
   });
 
   it("layer 0 — an EMPTY table resolves byte-identically to the legacy chain", async () => {

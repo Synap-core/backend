@@ -32,9 +32,10 @@ import type { OwedSlot } from "../focus-sessions/owed-outputs.js";
 import { owedSlotClassOf } from "../signals/needs-you-union.js";
 
 /**
- * Owed slots read per lens. A hit means the counts are lower bounds AND, since
- * `listOwedSlots` keeps the OLDEST under its cap, that the newest rows may be
- * missing — `countIsLowerBound` says so; it is never silently "all".
+ * Owed slots LISTED per lens. The needs-you number is counted in SQL over
+ * every owed ask (`readNeedsYouOwed`, decision a93a7086: one number with
+ * `signals.count`) and its page holds the headline first; only the draft
+ * lens, which no count reads, can still make `countIsLowerBound` true.
  */
 export const OWED_BY_PERSON_READ_CAP = 500;
 /** Session rows listed. */
@@ -95,18 +96,25 @@ export function foldOwedByPerson(p: {
   needsYou: readonly OwedSlot[];
   proposed: readonly OwedSlot[];
   truncated: boolean;
+  /**
+   * THE needs-you owed count by class, counted in SQL (`countNeedsYouOwed`):
+   * when present, the headline and folds are it, never the rows of a page.
+   */
+  owedFolds?: NeedsYouFoldCounts;
   link: (sessionId: string) => string;
   limit?: number;
   now?: Date;
 }): OwedByPerson {
   const now = p.now ?? new Date();
   const classOf = (s: OwedSlot) => owedSlotClassOf(s, now);
-  const folds = foldNeedsYouCounts(
-    p.needsYou.map((s) => ({
-      needsYouClass: classOf(s),
-      sessionId: s.sessionId,
-    }))
-  );
+  const folds =
+    p.owedFolds ??
+    foldNeedsYouCounts(
+      p.needsYou.map((s) => ({
+        needsYouClass: classOf(s),
+        sessionId: s.sessionId,
+      }))
+    );
   const headline = p.needsYou.filter((s) =>
     isNeedsYou({ needsYouClass: classOf(s) })
   );
@@ -143,7 +151,7 @@ export function foldOwedByPerson(p: {
     )
   );
   return {
-    count: headline.length + p.proposed.length,
+    count: folds.needsYou + p.proposed.length,
     reviewLater: folds.reviewLater,
     folds,
     sessions: rows.length,
@@ -162,13 +170,14 @@ export async function readOwedByPersonSlots(userId: string): Promise<{
   needsYou: OwedSlot[];
   proposed: OwedSlot[];
   truncated: boolean;
+  owedFolds: NeedsYouFoldCounts;
 }> {
   const { listOwedSlots } = await import("../focus-sessions/owed-outputs.js");
-  const { listNeedsYouOwed } = await import("../signals/needs-you-owed.js");
+  const { readNeedsYouOwed } = await import("../signals/needs-you-owed.js");
   const { resolveScope } = await import("../../utils/scope-filter.js");
   const scope = resolveScope({}, { workspaceId: [] });
   const [needsYou, onDrafts] = await Promise.all([
-    listNeedsYouOwed({ userId, scope, limit: OWED_BY_PERSON_READ_CAP }),
+    readNeedsYouOwed({ userId, scope, limit: OWED_BY_PERSON_READ_CAP }),
     listOwedSlots({
       userId,
       scope,
@@ -177,11 +186,11 @@ export async function readOwedByPersonSlots(userId: string): Promise<{
     }),
   ]);
   return {
-    needsYou,
+    needsYou: needsYou.slots,
     // A draft's asks are already in `needsYou`; never count a slot twice.
     proposed: onDrafts.filter((s) => s.ask == null),
-    truncated:
-      needsYou.length >= OWED_BY_PERSON_READ_CAP ||
-      onDrafts.length >= OWED_BY_PERSON_READ_CAP,
+    // The needs-you number is counted in SQL: only the draft page can cut.
+    truncated: onDrafts.length >= OWED_BY_PERSON_READ_CAP,
+    owedFolds: needsYou.counts.folds,
   };
 }

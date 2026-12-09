@@ -121,6 +121,14 @@ export interface SectionInput {
   attributes: Record<string, string>;
 }
 
+/** The opener line of a section: the ONE place its directive text is written. */
+export function serializeSectionOpener(
+  colons: string,
+  attributes: Record<string, string>
+): string {
+  return `${colons}${SECTION_DIRECTIVE}${serializeAttributes(attributes)}`;
+}
+
 export function serializeSection(input: SectionInput): string {
   assertSectionBody(input.body);
   // Min 4 (the report convention), and more than any colon line in the body.
@@ -132,7 +140,7 @@ export function serializeSection(input: SectionInput): string {
   const title = input.title.replace(/[\r\n]+/g, " ").trim();
   const body = input.body.replace(/\s+$/, "");
   return [
-    `${colons}${SECTION_DIRECTIVE}${serializeAttributes(attributes)}`,
+    serializeSectionOpener(colons, attributes),
     `## ${title}`,
     ...(body ? ["", body] : []),
     colons,

@@ -145,6 +145,7 @@ import {
 import { RUN_RECIPE_VERB } from "../host-jobs/hosted-verb-rules.js";
 import { filingRefusalOf } from "../proposals/can-apply.js";
 import { declaredReadOnly } from "./capability-drift.js";
+import { holdDeclaredRunMedia } from "./run-media.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
 import { meterCapabilityRun } from "./capability-metering.js";
 import {
@@ -223,6 +224,12 @@ export type ExecuteCapabilityResult =
       proposalId: string;
       reviewUrl: string;
       ackState: WriteAckState;
+      /**
+       * A SELF-GATED verb's own answer, beside the proposal it filed (what
+       * `pod_hygiene.propose_pack` filed, refused and suppressed). Absent for a
+       * generic capability.run proposal: nothing ran.
+       */
+      result?: unknown;
     }
   | {
       kind: "deny";
@@ -1264,6 +1271,12 @@ export async function executeCapability(input: {
  *   retired nothing: the founder approved "Propose retire" and got a second
  *   proposal to approve (decision 0653dca7, 29 Nov 2026).
  *
+ *   pod_hygiene.propose_pack → `proposeCleanupPack`: files ONE pending
+ *   cleanup pack of what an agent's analysis found, every item measured
+ *   again by the pod, under EVERY verdict, and applies nothing (pod health
+ *   W2). Its approval IS the pack's: a capability.run in front of it would
+ *   be a second one.
+ *
  * Tighten-only: only a `propose` verdict is handed down (a deny stays a deny,
  * a dry-run a dry-run, an unattended run with no review surface is refused
  * as before), and the handler's grant check still runs before anything. A
@@ -1278,6 +1291,7 @@ export const SELF_GATED_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   "design.apply",
   "profile.propose_retire",
   "property_def.propose_retire",
+  "pod_hygiene.propose_pack",
 ]);
 
 function isSelfGatedBuiltin(skill: { kind: string; name: string }): boolean {
@@ -1310,6 +1324,9 @@ async function runSelfGatedBuiltin(
       proposalId: result.proposalId,
       reviewUrl: openLink(result.proposalId),
       ackState: "proposed",
+      // The verb's own answer rides along: an agent filing a cleanup pack
+      // reads what was filed, refused and suppressed from it.
+      result: ran.result,
     };
   }
   // A retire door answers with the review that already waits for the same
@@ -1325,9 +1342,13 @@ async function runSelfGatedBuiltin(
       ackState: "proposed",
     };
   }
-  // Nothing to review: the kind is already retired. Said as the run it is:
-  // its result carries `status: "already_retired"`, nothing was written.
-  if (result.status === "already_retired") {
+  // Nothing to review: the kind is already retired, or nothing an agent
+  // named survived measuring (`pod_hygiene.propose_pack`: its `refused` and
+  // `suppressed` say why). Said as the run it is: nothing was written.
+  if (
+    result.status === "already_retired" ||
+    result.status === "nothing_to_file"
+  ) {
     return { ...ran, ackState: "applied" as const };
   }
   // A retire door's own refusal (the kind or field is still in use), with its
@@ -2095,6 +2116,22 @@ export async function runResolvedSkill(
 
   if (outcome.kind === "run" && outcomeDidTheWork(outcome.result)) {
     await markSkillProven(skill.id);
+    // The outside media the verb DECLARES it hands back (`metadata.media`)
+    // are held as pod files through the one door for outside media, here,
+    // once, for both doors (run-media.ts). Before the write-back; a failure
+    // is reported on the result (`heldMedia`, one failed item per media),
+    // never an error of the run: `holdDeclaredRunMedia` never throws.
+    const heldMedia = await holdDeclaredRunMedia({
+      skillName: skill.name,
+      metadata: skill.metadata,
+      parameters,
+      result: outcome.result,
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+      agentUserId: ctx.agentUserId ?? null,
+      sessionId: ctx.sessionId ?? null,
+    });
+    if (heldMedia) extras.heldMedia = heldMedia;
     // Same one place, same reason: both doors (direct run, approved proposal)
     // record the outside id on the object the run named (verb-write-back.ts).
     const writeBack = await applyVerbWriteBack({

@@ -20,6 +20,10 @@
  */
 
 import { z } from "zod";
+import {
+  CLEANUP_PACK_ACTIONS,
+  MAX_ANALYSIS_CLAIM_CHARS,
+} from "@synap-core/types/pod-hygiene";
 import { vaultSecretIdOf } from "@synap-core/types/vault";
 import { CATALOG_DETAILS } from "@synap-core/types/design-board";
 import { STORYBOOK_CHANGED_MAX } from "@synap-core/types/storybook";
@@ -115,6 +119,7 @@ import { recommendRaiseCeilingForAllAgents } from "../proposals/recommend-raise-
 import { recommendRaiseProposalCapForAllAgents } from "../proposals/recommend-raise-proposal-cap.js";
 import { recommendTightenPostureForAllChannels } from "../proposals/recommend-tighten-posture.js";
 import { scanAutomationHealth } from "../proposals/automation-health.js";
+import { HEALTH_SECTIONS } from "../health/metrics/types.js";
 import { assertPodAdmin } from "../../trpc.js";
 import { openLink } from "../../utils/deep-links.js";
 import {
@@ -4085,6 +4090,31 @@ const automationRecommendHealthHandler: BuiltinVerbHandler = async (
   return scanAutomationHealth();
 };
 
+/**
+ * pod_health.read_section — one pod health section (`work` or `reactions`),
+ * exactly as `synap_diagnose type:<section>` answers it: the marks, the KPIs
+ * and their 14-day trends, read by the SAME function
+ * (`readHealthSection` → `diagnoseHealthSection`). It exists because a
+ * playbook run on the pod's own AI names run tools, needs, intents and verbs,
+ * never `synap_diagnose` (finding 4cf42221; playbook "Analyze pod health").
+ *
+ * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing, so the gate runs it
+ * with no proposal. Read-only is not an authorization claim: the read gates
+ * itself on the diagnose rule. The pod owner or an admin (or an agent or the
+ * pod's AI acting for one) with full access reads it; a narrowed access limit
+ * is answered `{status:'withheld', section, reason, allowed}`; a plain member
+ * is refused. A failed read throws, never an empty answer.
+ */
+export const podHealthReadSectionParams = z
+  .object({ section: z.enum(HEALTH_SECTIONS) })
+  .strict();
+
+const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { section } = podHealthReadSectionParams.parse(params);
+  const { readHealthSection } = await import("../diagnose/health-section.js");
+  return readHealthSection(ctx.userId, section);
+};
+
 // ── Config REVISION half — playbook + automation ─────────────────────────────
 //
 // The substrate could BUILD config (playbook.create / automation.create) but
@@ -4784,6 +4814,72 @@ const propertyDefProposeRetireHandler: BuiltinVerbHandler = async (
   });
 };
 
+/**
+ * pod_hygiene.propose_pack — an agent files what its analysis found as ONE
+ * cleanup pack for the person (`services/pod-hygiene/propose-pack.ts`,
+ * `origin: "analysis"`). SELF-GATED (`SELF_GATED_BUILTIN_VERBS`): it files a
+ * PENDING `pod_hygiene/cleanup_pack` under every verdict and applies nothing,
+ * so a capability.run in front of it would be a second approval. Every item
+ * is measured again server-side by its action's `inspect`; suppressed refs
+ * are reported, never re-filed. Pod owner or admin, or an agent acting for
+ * one; a plain member is refused.
+ */
+export const podHygieneProposePackParams = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            action: z.enum(CLEANUP_PACK_ACTIONS),
+            subjectId: z.string().min(1).max(200),
+            qualifier: z.string().min(1).max(500).optional(),
+            params: z.record(z.string(), z.unknown()).optional(),
+            analysis: z
+              .object({
+                verdict: z.enum(["evidence", "inconclusive"]),
+                claim: z.string().trim().min(1).max(MAX_ANALYSIS_CLAIM_CHARS),
+              })
+              .strict(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(100),
+    sessionId: z.string().uuid().optional(),
+  })
+  .strict();
+
+const podHygieneProposePackHandler: BuiltinVerbHandler = async (
+  params,
+  ctx
+) => {
+  const input = podHygieneProposePackParams.parse(params);
+  const { proposeCleanupPack } = await import("../pod-hygiene/propose-pack.js");
+  const filed = await proposeCleanupPack({
+    callerUserId: ctx.userId,
+    agentUserId: getActingAgentUserId() ?? ctx.agentUserId ?? null,
+    // The caller's session is kept only when it is the person's own; the
+    // run's own session otherwise (`resolveFilingSession`).
+    sessionId: input.sessionId ?? null,
+    contextSessionId: ctx.sessionId ?? null,
+    items: input.items,
+  });
+  // A read that failed is not "nothing to tidy": a filing that could measure
+  // none of what it was asked to is a FAILED run on every path (direct or
+  // self-gated), never an applied one.
+  if (filed.status === "inspect_failed") {
+    const refs = filed.failed.map((f) => f.ref).join(", ");
+    // A refusal (`verb-refusal.ts`), so the run door answers it as a failed
+    // run with its sentence, classed `transient`: the reads may work again.
+    throw new VerbRefusal(
+      `Nothing was filed: ${filed.failed.length} candidate(s) could not be measured (${refs}); ${filed.refused.length} refused, ${filed.suppressed.length} suppressed. Try again.`,
+      "transient",
+      "INSPECT_FAILED"
+    );
+  }
+  return filed;
+};
+
 // ── Read one link ("Any link → data") ──────────────────────────────────────────
 //
 // `web.read` is the AGENT's door onto the ONE url-reader door (`readUrl`,
@@ -4990,6 +5086,22 @@ const libraryAddParams = z
     meta: z.record(z.string(), z.unknown()).optional(),
     /** Pod storage: the entity that becomes an item of the library. */
     itemId: z.string().uuid().optional(),
+    /**
+     * Computer storage, beside `path`: a file already on the computer
+     * (`{ path }`) or a POD file its runner downloads (`{ fileId }`;
+     * `temporary` = the pod deletes it once the engine confirmed the add).
+     */
+    source: z
+      .union([
+        z.object({ path: z.string().min(1).max(1000) }).strict(),
+        z
+          .object({
+            fileId: z.string().uuid(),
+            temporary: z.boolean().optional(),
+          })
+          .strict(),
+      ])
+      .optional(),
   })
   .strict();
 
@@ -5005,6 +5117,9 @@ const LIBRARY_ADD_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   BAD_LOCATION: "validation",
   NOT_A_WRITE: "validation",
   NO_JSON_ANSWER: "target_missing",
+  NO_FILE_PARAM: "target_missing",
+  NOT_YOUR_FILE: "validation",
+  RELAY_FULL: "transient",
   RECIPE_FAILED: "provider",
   ENGINE_REFUSED: "provider",
   NO_ANSWER: "provider",
@@ -5067,6 +5182,8 @@ const LIBRARY_ADD_REFUSED_AT_FILING: ReadonlySet<string> = new Set([
   "BAD_LOCATION",
   "NOT_A_WRITE",
   "NO_JSON_ANSWER",
+  "NO_FILE_PARAM",
+  "NOT_YOUR_FILE",
   "NOT_INSTALLED",
   "UNKNOWN_RECIPE",
   "BAD_PARAMS",
@@ -5299,6 +5416,40 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
     text: rendered.text,
     misses: [...rendered.misses, ...subjectMisses],
   };
+};
+
+/**
+ * document.generate: render a record's pinned document template into the
+ * record's body document, domain-blind (the template's own `template-config`
+ * binds its fields to the record). A WRITE: absent from
+ * READ_ONLY_BUILTIN_VERBS, and the body is written through THE document patch
+ * door (`applyDocumentPatch`, `checkPermissionOrPropose`), so an agent's run is
+ * a proposal. Reads, bindings, the freeze and the refusals:
+ * `services/document-generate/generate-document.ts`.
+ */
+const documentGenerateParams = z
+  .object({
+    entityId: z.string().uuid(),
+  })
+  .strict();
+
+const documentGenerateHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = documentGenerateParams.parse(params);
+  const { generateDocument } =
+    await import("../document-generate/generate-document.js");
+  return generateDocument({
+    userId: ctx.userId,
+    entityId: input.entityId,
+    // The writer, derived here only: the ambient acting agent, else the
+    // calling agent, else the agent an automation run writes as.
+    agentUserId:
+      getActingAgentUserId() ??
+      ctx.agentUserId ??
+      ctx.automationRun?.agentUserId ??
+      null,
+    sessionId: ctx.sessionId ?? ctx.automationRun?.sessionId ?? null,
+    ambientSessionId: ctx.automationRun?.sessionId ?? null,
+  });
 };
 
 // ── PDF tools (W1) — pod PDFs in, a NEW pod file out ──────────────────────────
@@ -5618,6 +5769,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
     governanceRecommendTightenPostureHandler,
   // Automation-health warden — the zero-run finding.
   "automation.recommend_health": automationRecommendHealthHandler,
+  // One pod health section, as synap_diagnose type:<section> reads it.
+  "pod_health.read_section": podHealthReadSectionHandler,
   // Config REVISION (see the section above): the substrate could build a
   // playbook/automation but never revise one, and an agent-authored automation
   // no person approved is born `draft` with no door to switch it on.
@@ -5636,6 +5789,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "playbook.archive": playbookArchiveHandler,
   "skill.update_rule": skillUpdateRuleHandler,
   "profile.propose_retire": profileProposeRetireHandler,
+  // An agent's analysis filed as one cleanup pack (self-gated: files, never applies).
+  "pod_hygiene.propose_pack": podHygieneProposePackHandler,
   "property_def.propose_retire": propertyDefProposeRetireHandler,
   // Read one link through the one url-reader door (built-in or installed reader).
   "web.read": webReadHandler,
@@ -5649,6 +5804,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "library.add_status": libraryAddStatusHandler,
   // Render a stored snippet (text with variables) once: { text, misses }.
   "snippet.render": snippetRenderHandler,
+  // Render a record's pinned template into its body (governed write).
+  "document.generate": documentGenerateHandler,
   // PDF tools (W1): pod PDFs in, a new governed pod file out (+ derived_from).
   "pdf.ocr": pdfOcrHandler,
   "pdf.compress": pdfCompressHandler,
@@ -5727,6 +5884,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "governance.recommend_tighten_posture":
     governanceRecommendTightenPostureParams,
   "automation.recommend_health": automationRecommendHealthParams,
+  "pod_health.read_section": podHealthReadSectionParams,
   "playbook.update": playbookUpdateParams,
   "automation.update": automationUpdateParams,
   "automation.activate": automationActivateParams,
@@ -5738,6 +5896,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "playbook.archive": playbookArchiveParams,
   "skill.update_rule": skillUpdateRuleParams,
   "profile.propose_retire": profileProposeRetireParams,
+  "pod_hygiene.propose_pack": podHygieneProposePackParams,
   "property_def.propose_retire": propertyDefProposeRetireParams,
   "web.read": webReadParams,
   "http.get_json": httpGetJsonParams,
@@ -5747,6 +5906,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "library.add": libraryAddParams,
   "library.add_status": libraryAddStatusParams,
   "snippet.render": snippetRenderParams,
+  "document.generate": documentGenerateParams,
   "pdf.ocr": pdfOcrParams,
   "pdf.compress": pdfCompressParams,
   "pdf.merge": pdfMergeParams,
@@ -5866,6 +6026,11 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // own gate with suppressProposal (a recipe that is not a trusted read is
   // refused, never filed). Mutates nothing in the pod.
   "library.search",
+  // pod_health.read_section — one pod health section through the diagnose
+  // read (`readHealthSection`); writes nothing. Gated on the diagnose rule
+  // itself (owner or admin, full access; a narrowed limit gets `withheld`),
+  // so read-only here is "no mutation → auto-run", never an authorization.
+  "pod_health.read_section",
   // library.add_status — reads the caller's own add job (still running when
   // library.add answered) and the library through the caller's floor. The
   // count was taken when the job closed: it writes nothing. library.add

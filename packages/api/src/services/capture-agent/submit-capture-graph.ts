@@ -139,8 +139,10 @@ import {
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
 import {
   buildMaterializedRecord,
+  materializedIdsOf,
   runMaterializationUnderReceipt,
   stampMaterialized,
+  type MaterializedIds,
 } from "../proposals/stamp-materialized.js";
 import { loadRelationTypeValidator } from "../../utils/relation-types.js";
 import {
@@ -542,7 +544,15 @@ export interface SubmitCaptureGraphResult {
    * its ref, kind and label. Pending steps carry `id: null` — ids exist only
    * once the plan applies. Omitted for a graph with no plan step.
    */
-  plan?: { steps: CapturePlanStepReceipt[] };
+  plan?: {
+    steps: CapturePlanStepReceipt[];
+    /**
+     * Applied plans only: each step's ref → the real id it produced (the
+     * map a proposal read gives once a pending plan applies). Absent while
+     * pending: refs never map to guessed ids.
+     */
+    materializedIds?: MaterializedIds;
+  };
   /** The session this proposal was filed in (its room is where it is discussed). */
   sessionId?: string | null;
   /**
@@ -826,6 +836,42 @@ export async function buildCaptureGraphOperations(
 }
 
 /**
+ * The kinds a plan defines (`define_kind` steps), by the slug a record names
+ * them with: the step's slug, and the slug the kind door stores
+ * (`slugifyPropertyKey`, the one normalisation), each with the field slugs it
+ * declares required (`checkFieldSpec`, the door's own field check).
+ */
+async function planDefinedKinds(
+  operations: CompositeProposalOperation[]
+): Promise<Map<string, { required: string[] }>> {
+  const kinds = new Map<string, { required: string[] }>();
+  const defined = operations.filter(
+    (op): op is CompositeDefineKindOp => op.op === "define_kind"
+  );
+  if (defined.length === 0) return kinds;
+  const [{ slugifyPropertyKey }, { checkFieldSpec }] = await Promise.all([
+    import("@synap/database"),
+    import("../../routers/hub-protocol/define-profile.js"),
+  ]);
+  for (const op of defined) {
+    if (typeof op.slug !== "string" || !op.slug) continue;
+    const required = (Array.isArray(op.fields) ? op.fields : []).flatMap(
+      (spec) => {
+        const checked = checkFieldSpec(spec);
+        return "field" in checked &&
+          checked.field.required === true &&
+          checked.field.defaultValue === undefined
+          ? [checked.field.slug]
+          : [];
+      }
+    );
+    kinds.set(op.slug, { required });
+    kinds.set(slugifyPropertyKey(op.slug) || op.slug, { required });
+  }
+  return kinds;
+}
+
+/**
  * PREFLIGHT: never queue what can't materialize. Validates every NEW
  * `create_entity` op against its EFFECTIVE schema with the SAME
  * `validateProperties` path the materializer runs. The ONE implementation —
@@ -862,10 +908,32 @@ export async function preflightCaptureGraphOperations(
   const invalidEntities: CaptureGraphInvalidEntity[] = [];
   const unmodeledProperties: CaptureGraphUnmodeledEntity[] = [];
   const modeledFields: CaptureGraphModeledFields = {};
+  const planKinds = await planDefinedKinds(operations);
   for (const op of operations) {
     if (op.op !== "create_entity") continue;
     // Linking an existing entity materializes nothing new — no props to check.
     if (op.existingEntityId) continue;
+    // A record of a kind THIS plan defines (report 678f3b): the kind does not
+    // exist until the plan applies (its step runs before every record), so it
+    // resolves against the plan, never against the pod. Its required fields
+    // are the ones the plan declares; the kind door judges the rest.
+    const planKind = planKinds.get(op.profileSlug);
+    if (planKind) {
+      const props = op.properties ?? {};
+      const missing = planKind.required.filter(
+        (slug) => props[slug] === undefined || props[slug] === null
+      );
+      if (missing.length > 0)
+        invalidEntities.push({
+          label: op.title || op.ref || op.profileSlug,
+          profileSlug: op.profileSlug,
+          errors: missing.map(
+            (slug) =>
+              `"${slug}" is required by the kind "${op.profileSlug}" this plan defines`
+          ),
+        });
+      continue;
+    }
     // RESERVED KINDS (e.g. `project`) are refused HERE, with the floor's own
     // wording — not filed as a proposal that `entities.create` refuses at
     // approve. A project is a plan step, never an entity.
@@ -1906,6 +1974,14 @@ export async function submitCaptureGraph(
           }
         }
 
+        // Every step's ref → the id it got, read off the record the receipt
+        // row carries (the SAME map a proposal read gives once a pending plan
+        // applies): report 251a3e.
+        const appliedIds = isPlan
+          ? materializedIdsOf({
+              materialized: buildMaterializedRecord(materialized),
+            })
+          : undefined;
         return {
           proposalId: recordId,
           entityCount: graphEntities.length,
@@ -1955,6 +2031,7 @@ export async function submitCaptureGraph(
                       ),
                     ])
                   ),
+                  ...(appliedIds ? { materializedIds: appliedIds } : {}),
                 },
               }
             : {}),

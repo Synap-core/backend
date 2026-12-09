@@ -3,7 +3,7 @@
  * source and the type. Client words (audit 110dd4ab G1): requests, never
  * proposals. The rows of the "Needs you" band are the health checks' own
  * sentences (`needs-you.ts`) and stay English for now; "Pod at a glance" is
- * the operator's (behind "All tools"). DRAFT French ("vous"), awaiting the
+ * the operator's (every admin sees it). DRAFT French ("vous"), awaiting the
  * founder's review.
  */
 import {
@@ -29,7 +29,6 @@ export const en = {
     "{n, plural, one {See the request} other {See all # requests}}",
   "requests.seeAllFloor": "See all {n}+ requests",
   "requests.open": "Open requests",
-  "requests.work": "Open Work in the desktop app",
   "requests.empty": "Nothing waits for you.",
   "requests.failed": "Couldn’t count the requests.",
   "needsYou.title": "Needs you",
@@ -95,7 +94,6 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Voir la demande} other {Voir les # demandes}}",
   "requests.seeAllFloor": "Voir les {n}+ demandes",
   "requests.open": "Ouvrir les demandes",
-  "requests.work": "Ouvrir Work dans l’app de bureau",
   "requests.empty": "Rien ne vous attend.",
   "requests.failed": "Impossible de compter les demandes.",
   "needsYou.title": "À traiter",

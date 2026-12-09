@@ -10,6 +10,12 @@
  *                `notModified` when the caller already holds
  *                `knownSetSha256`; NOT_FOUND
  *                (`reasonCode: NO_RENDERER_BUNDLE`) when none is installed
+ *   hostModuleManifest  every module of the set, kit layers included, with
+ *                the sha256 install recorded and no source; the host reads
+ *                each module at its immutable URL
+ *                `GET /api/renderers/modules/:sha256` (decision a2e3315c),
+ *                which the browser keeps across page loads. NOT_FOUND
+ *                (`NO_RENDERER_BUNDLE`) as above
  *   updates      (pod admins) what the 10-minute pass last read about the
  *                bundle's updates: the newest version, why it waits, a hold,
  *                a refusal, a pause; null = never read
@@ -26,6 +32,7 @@ import { RENDERER_HOST_MODULES_READ_MAX } from "@synap-core/types/renderables";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
 import { readRendererBundleUpdateState } from "../services/renderers/renderer-bundle-updates.js";
 import {
+  readRendererHostModuleManifest,
   readRendererHostModules,
   readRendererStatus,
 } from "../services/renderers/read-renderer-bundle.js";
@@ -63,6 +70,10 @@ export const renderersRouter = router({
         modules: input?.modules,
       })
     ),
+
+  hostModuleManifest: podProcedure.query(() =>
+    readRendererHostModuleManifest()
+  ),
 
   updates: podAdminProcedure.query(() => readRendererBundleUpdateState()),
 });

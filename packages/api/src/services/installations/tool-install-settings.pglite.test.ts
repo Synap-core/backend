@@ -76,6 +76,14 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => {
 
 // The catalog read (cached row, else the Control Plane) and its applier:
 // stubbed to `h.catalog`, so an approval that adds from the catalog is seen.
+// The person approving is the pod's admin: adding a catalog capability is
+// pod-wide, so only a pod admin approves it (finding 15f4851e,
+// `assertApproverMayInstall` in `addCatalogCapability`).
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
+
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

@@ -28,6 +28,11 @@
  * answer. An answer too large to hand over is an error too, never a cut list.
  * A read the page asks again while it runs (the SDK's retry) is read and
  * counted once, and answered once (`cellBridgeReadKey`).
+ *
+ * REVIEW MODE (`review`, `review-mode.ts`): a page that is not approved yet.
+ * A page writes nothing anyway; it reads only `review.sample`, never `read`,
+ * unless it is this pod's and the person chose "Run with my data"
+ * (`cellFrameReviewRead`).
  */
 
 import {
@@ -48,6 +53,7 @@ import {
   type CellBridgeReadOp,
 } from "./read-ops.js";
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
+import { cellFrameReviewRead, type CellFrameReview } from "./review-mode.js";
 
 /** What the host posts to: the frame's `contentWindow`. */
 export interface CellBridgeTarget {
@@ -77,6 +83,11 @@ export interface CellBridgeHostOptions {
    * page reads an error. Throws on a failed read.
    */
   context?: () => SurfaceContext | Promise<SurfaceContext>;
+  /**
+   * The page is not approved yet (`review-mode.ts`): sample data unless the
+   * person opted in to their own. Absent: the page is not in review.
+   */
+  review?: CellFrameReview;
 }
 
 /**
@@ -180,6 +191,8 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
   let inFlight = 0;
   // The reads running now, by `cellBridgeReadKey`.
   const running = new Set<string>();
+  // In review, sample data unless the person chose "Run with my data".
+  const read = cellFrameReviewRead(options.review, options.read);
   return async function onMessage(event: CellBridgeEventLike): Promise<void> {
     const frame = options.frameWindow();
     if (!frame || event.source !== frame) return;
@@ -232,7 +245,7 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
     inFlight += 1;
     running.add(key);
     try {
-      const data = await options.read(msg.operation, params);
+      const data = await read(msg.operation, params);
       reply(cellBridgeAnswer(msg.id, data));
     } catch (err) {
       reply({

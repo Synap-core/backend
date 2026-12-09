@@ -19,6 +19,9 @@
  * `intakeSource.fileSha256` (the per-user bytes ledger, so the same bytes
  * kept twice are stored once). It belongs to the item and goes with it.
  */
+import type { CopiedImageMime } from "./image-sniff.js";
+import type { CopiedVideoMime } from "./video-sniff.js";
+
 // The predicate lives in `@synap/database` (`filed-document.ts`) beside the
 // rest of "is this a filed document?", so the search indexer can use it too.
 export { notMediaCopyDocumentWhere } from "@synap/database";
@@ -31,6 +34,38 @@ export const MEDIA_COPY_UPLOAD_KIND = "media-copy";
 
 /** The metadata key naming the Library item a media copy was minted for. */
 export const LIBRARY_MEDIA_COPY_OF = "mediaCopyOfLibraryItem";
+
+/**
+ * The extension of every type a copy can hold. `satisfies` over the two
+ * inline lists: a type added to (or dropped from) either list fails the build
+ * here until it is classified.
+ */
+const EXT = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+} as const satisfies Record<CopiedImageMime | CopiedVideoMime, string>;
+
+/**
+ * A media copy's filename: the URL path's last segment, with the SNIFFED
+ * type's extension (moved here from `copy-entity-media.ts`: the byte layer
+ * names every copy it stores, `acquire-media-bytes.ts` `as: copy`).
+ */
+export function filenameFor(sourceUrl: string, mime: string): string {
+  const ext = (EXT as Record<string, string>)[mime] ?? "img";
+  let base = "image";
+  try {
+    const last = new URL(sourceUrl).pathname.split("/").filter(Boolean).pop();
+    if (last) base = decodeURIComponent(last).replace(/\.[a-z0-9]{1,5}$/i, "");
+  } catch {
+    // keep the default
+  }
+  base = base.replace(/[^\w.-]+/g, "-").slice(0, 80) || "image";
+  return `${base}.${ext}`;
+}
 
 /** `documents.metadata` of a Library item's media copy. */
 export function libraryMediaCopyMetadata(

@@ -220,3 +220,31 @@ describe("SurfacesSection", () => {
     expect(draw()).toBe("");
   });
 });
+
+describe("SurfacesSection on a project (lane G2): its Home is worn, not listed", () => {
+  it("the whiteboard in the project's detail slot is not a row, so it has no Detach", () => {
+    const P = "33333333-3333-4333-8333-333333333333";
+    const BOARD = "66666666-6666-4666-8666-666666666666";
+    read = {
+      data: {
+        rows: [
+          row({
+            id: BOARD,
+            body: "whiteboard",
+            relation: "attached",
+            slot: "detail",
+            anchor: { kind: "project", id: P },
+            title: "Launch board",
+            openUrl: `/open/project/${P}?surface=${BOARD}`,
+          }),
+        ],
+        unavailable: [],
+      },
+    };
+    const html = renderToStaticMarkup(
+      <SurfacesSection anchor={{ kind: "project", id: P }} />
+    );
+    expect(html).not.toContain("Launch board");
+    expect(html).not.toContain("Actions for");
+  });
+});

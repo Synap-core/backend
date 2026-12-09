@@ -16,7 +16,9 @@ import { db } from "../client-pg.js";
 import { events } from "../schema/events.js";
 import { entities } from "../schema/entities.js";
 import { views } from "../schema/views.js";
+import { getViewCategory } from "@synap-core/types/views";
 import { documents } from "../schema/documents.js";
+import { replicaStorageKey } from "./sync-replica-scope.js";
 import { relations } from "../schema/relations.js";
 import { profiles, ProfileScope } from "../schema/profiles.js";
 import { syncConflicts } from "../schema/sync.js";
@@ -61,7 +63,7 @@ export type SyncEvent = z.infer<typeof syncEventSchema>;
  * Parse event type to extract subject + action.
  * e.g. "entity.create.completed" -> { subject: "entity", action: "create" }
  */
-function parseEventType(type: string): {
+export function parseEventType(type: string): {
   subject: string;
   action: string;
 } | null {
@@ -280,7 +282,12 @@ export async function materializeEvent(
           ? "applied"
           : "skipped_unknown";
       case "document":
-        return (await materializeDocument(action, event.subjectId, data))
+        return (await materializeDocument(
+          action,
+          event.subjectId,
+          data,
+          opts.syncPeerId ?? null
+        ))
           ? "applied"
           : "skipped_unknown";
       case "relation":
@@ -507,7 +514,8 @@ async function materializeView(
         userId: (data.userId as string) ?? "sync",
         workspaceId: data.workspaceId as string | undefined,
         type: (data.type as string) ?? "table",
-        category: (data.category as string) ?? "structured",
+        // Derived from the type (one derivation), never taken from the peer
+        category: getViewCategory((data.type as string) ?? "table"),
         name: (data.name as string) ?? "Synced View",
         description: data.description as string | undefined,
         query: data.query ?? {},
@@ -519,7 +527,10 @@ async function materializeView(
           name: data.name as string | undefined,
           description: data.description as string | undefined,
           type: data.type as string | undefined,
-          category: data.category as string | undefined,
+          category:
+            data.type !== undefined
+              ? getViewCategory(data.type as string)
+              : undefined,
           query: data.query ?? {},
           config: data.config ?? {},
           updatedAt: new Date(),
@@ -539,9 +550,21 @@ async function materializeView(
 async function materializeDocument(
   action: string,
   subjectId: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  syncPeerId: string | null
 ): Promise<boolean> {
   if (action === "create" || action === "update") {
+    // A peer's storage pointer names an object in ITS storage; on this pod the
+    // object lives where `/receive-file` put it, under the peer's namespace
+    // (sync-replica-scope.ts). The same derivation here keeps the row and the
+    // object in step, and a peer can never point a row at an object it did
+    // not write. An unstorable key is not written at all.
+    const remoteKey =
+      typeof data.storageKey === "string" ? data.storageKey : undefined;
+    const storageKey =
+      remoteKey !== undefined && syncPeerId
+        ? (replicaStorageKey(syncPeerId, remoteKey) ?? undefined)
+        : remoteKey;
     await db
       .insert(documents)
       .values({
@@ -552,7 +575,7 @@ async function materializeDocument(
         type: (data.type as string) ?? "text",
         language: data.language as string | undefined,
         storageUrl: data.storageUrl as string | undefined,
-        storageKey: data.storageKey as string | undefined,
+        storageKey,
         size: (data.size as number) ?? 0,
         mimeType: data.mimeType as string | undefined,
         currentVersion: (data.currentVersion as number) ?? 1,
@@ -564,7 +587,7 @@ async function materializeDocument(
           type: data.type as string | undefined,
           language: data.language as string | undefined,
           storageUrl: data.storageUrl as string | undefined,
-          storageKey: data.storageKey as string | undefined,
+          storageKey,
           size: data.size as number | undefined,
           mimeType: data.mimeType as string | undefined,
           currentVersion: data.currentVersion as number | undefined,

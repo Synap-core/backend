@@ -86,16 +86,18 @@ export const en = {
   "read.signIn": "You’re signed out. Taking you to sign in…",
   "read.retry": "Try again",
   "html.reading.label": "Read this change as",
-  "html.reading.result": "Result",
-  "html.reading.side": "Before | After",
   "html.reading.lines": "Lines",
+  // One line on the one frame: the new page runs with no data door until it
+  // is approved (decision 508800cf); Before is the live page as it runs.
+  "html.afterNote": "Not approved yet: this page reads none of your data.",
+  "html.beforeNow": "The page as it is now.",
   "html.before": "Before",
   "html.after": "After",
   "html.loading": "Reading the page…",
   "html.unreadable":
     "The current page couldn’t be read, so this shows the text changes instead.",
   "html.noBefore":
-    "The previous page isn’t kept for this change, so only the result is shown.",
+    "The previous page isn’t kept for this change, so only the new page is shown.",
   "html.unchanged": "The page is the same before and after.",
   openInDesktop: "Open in the Synap desktop app",
   "decide.pickFirst": "Pick the record for each item first.",
@@ -244,6 +246,9 @@ export const en = {
   "decided.undoConfirm":
     "Undo this change? What it changed goes back to how it was.",
   "decided.undoKeep": "Keep it",
+  // The door from a decided request's line on its object to the request's
+  // own page, where everything about it is (who asked, the change, why).
+  "decided.details": "Details",
   // Once it applied, the request is the object it landed on, live; the
   // change folds under it (founder, 30 Nov and 1 Dec 2026, `LiveObject.tsx`).
   "live.title": "As it is now",
@@ -352,16 +357,17 @@ export const fr: Catalog<typeof en> = {
   "read.signIn": "Votre compte n’est plus connecté. Ouverture de la connexion…",
   "read.retry": "Réessayer",
   "html.reading.label": "Lire ce changement comme",
-  "html.reading.result": "Résultat",
-  "html.reading.side": "Avant | Après",
   "html.reading.lines": "Lignes",
+  "html.afterNote":
+    "Pas encore approuvée : cette page ne lit aucune de vos données.",
+  "html.beforeNow": "La page telle qu’elle est maintenant.",
   "html.before": "Avant",
   "html.after": "Après",
   "html.loading": "Lecture de la page…",
   "html.unreadable":
     "La page actuelle n’a pas pu être lue : voici à la place les changements du texte.",
   "html.noBefore":
-    "La page précédente n’est pas conservée pour ce changement : seul le résultat est affiché.",
+    "La page précédente n’est pas conservée pour ce changement : seule la nouvelle page est affichée.",
   "html.unchanged": "La page est identique avant et après.",
   openInDesktop: "Ouvrir dans l’application Synap pour ordinateur",
   "decide.pickFirst": "Choisissez d’abord la fiche de chaque élément.",
@@ -500,6 +506,7 @@ export const fr: Catalog<typeof en> = {
   "decided.undoConfirm":
     "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
   "decided.undoKeep": "Le garder",
+  "decided.details": "Détails",
   "live.title": "Tel qu’il est maintenant",
   "live.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",

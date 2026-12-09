@@ -111,6 +111,18 @@ describe("parseProfilePresentation", () => {
     });
     expect(r.ok).toBe(false);
   });
+
+  it("keeps a declared page lead; refuses an unknown one", () => {
+    const r = parseProfilePresentation({
+      family: "media",
+      detail: "attached-page",
+    });
+    expect(r.ok && r.value.detail).toBe("attached-page");
+    const bad = parseProfilePresentation({ family: "media", detail: "fields" });
+    expect(bad.ok ? [] : bad.issues.map((i) => i.path)).toEqual([
+      "presentation.detail",
+    ]);
+  });
 });
 
 describe("readEntityMediaCopies", () => {

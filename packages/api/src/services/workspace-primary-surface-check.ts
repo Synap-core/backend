@@ -12,19 +12,47 @@
  *     (`listRenderables`: every built-in, plus the active pod-wide and this
  *     space's installed / AI-made cells), the same catalog `synap_list_cells`
  *     lists and the bento arrange gate reads.
+ *   - `view` — the view must exist, be readable by the caller
+ *     (`viewReadableWhere`) and live in THIS space (lane H3: a view is the
+ *     space's Home, and `synap_set_start_page` takes a `viewId`). An unknown,
+ *     unreadable or foreign view gets the same refusal (no existence oracle).
  *   - every other kind passes: a url is any site, an app is resolved by the
- *     host, and a view's id is NOT checked here (a known gap: no agent door
- *     sets a view start page today).
+ *     host.
  *   - `null` (back to the space's home) always passes.
  */
 import { TRPCError } from "@trpc/server";
-import type { WorkspacePrimarySurface } from "@synap/database";
+import { and, db, eq, type WorkspacePrimarySurface } from "@synap/database";
+import { views } from "@synap/database/schema";
 import { listRenderables } from "./cells/renderables.js";
+import { viewReadableWhere } from "../utils/view-visibility.js";
 
 export async function assertPrimarySurfaceOpens(
   workspaceId: string,
-  surface: WorkspacePrimarySurface | null
+  surface: WorkspacePrimarySurface | null,
+  userId?: string
 ): Promise<void> {
+  if (surface?.kind === "view") {
+    const [row] = userId
+      ? await db
+          .select({ id: views.id })
+          .from(views)
+          .where(
+            and(
+              eq(views.id, surface.viewId),
+              eq(views.workspaceId, workspaceId),
+              viewReadableWhere(userId, undefined)
+            )
+          )
+          .limit(1)
+      : [];
+    if (row) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        `No view "${surface.viewId}" you can open in this space. Use a view ` +
+        `synap_list_views lists for this workspace.`,
+    });
+  }
   if (!surface || surface.kind !== "cell") return;
   const rows = await listRenderables(workspaceId);
   if (rows.some((row) => row.typeKey === surface.cellKey)) return;

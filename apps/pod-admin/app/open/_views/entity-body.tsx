@@ -33,6 +33,11 @@
  * Its detail (the fields and prose) is the entity-detail SLOT: when the one
  * renderer resolution picks a detail cell the pod can run (`RenderedObject`),
  * that cell draws it in the module frame; otherwise the planned fields below.
+ * When it opens on a PAGE attached to it (an HTML page in its `detail` slot,
+ * or its kind's attached page: `presentation.detail: attached-page`, a
+ * design's variants), the page RUNS full width in the isolated frame
+ * (`AttachedPageLook`), between its facts and its prose: the status and the
+ * facts first, the page, then the long text.
  *
  * Its surfaces (`SurfacesSection`, `surfaces.forObject`): the views,
  * boards, documents, HTML artifacts and cells attached to it, each a door;
@@ -43,6 +48,7 @@
  * own moves set off; omitted when none.
  */
 
+import type { ReactNode } from "react";
 import { Chip } from "@heroui/react";
 import { planEntityFields } from "@synap-core/types/property-render";
 import { objectNextOf, type ObjectNext } from "@synap-core/types/units";
@@ -50,7 +56,7 @@ import { trpc } from "../../../lib/trpc";
 import { FieldList } from "../../_lib/object/field-list";
 import { MediaView } from "../../_lib/media/media-view";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
-import { proseFields } from "../../_lib/object/field-rows";
+import { lifecycleStatusOf, proseFields } from "../../_lib/object/field-rows";
 import {
   definitionsOf,
   type WirePropertyDef,
@@ -69,10 +75,14 @@ import { nextStepOf } from "../../_lib/object/next-step-model";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import { RulesAroundSection } from "../../_lib/object/views/rules-around-section";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
-import { RenderedObject } from "../../_lib/object/content/rendered-object";
+import {
+  RenderedObject,
+  type AttachedLookToDraw,
+} from "../../_lib/object/content/rendered-object";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { SurfacesSection } from "../../_lib/object/surfaces-section";
+import type { StatusKind } from "../../(admin)/components/status-pill";
 
 /** The slice of `entities.get({ includeProfile: true })` the page reads. */
 export type EntityPayload = {
@@ -195,16 +205,79 @@ export function entityPageOf(entity: LoadedEntity, data: EntityPayload) {
   };
 }
 
+/**
+ * The record header's ONE status chip (page grammar §7): its lifecycle
+ * status when the kind declares one and it holds a value, else the mark of
+ * its next step ("Needs you"), else none. The body drawn under it is told
+ * (`statusInHeader`), so neither the facts nor the next step repeat it.
+ */
+export function entityHeaderStatus(
+  plan: ReturnType<typeof entityPageOf>["plan"],
+  id: string,
+  next: ObjectNext | null
+): { kind: StatusKind; label: string } | null {
+  return (
+    lifecycleStatusOf(plan)?.pill ??
+    nextStepOf({ kind: "entity", id }, next, "itsPage")?.pill ??
+    null
+  );
+}
+
+/**
+ * The document a record's page opens on, when its attached look is a page
+ * this body runs (an HTML page or a document); null for any other surface (a
+ * view or a board keeps the record's fields, and its own page is a door).
+ */
+export function attachedPageId(look: AttachedLookToDraw): string | null {
+  return look.surface.type === "document" &&
+    (look.body === "html" || look.body === "document")
+    ? look.surface.id
+    : null;
+}
+
+/**
+ * The page a record opens on, read on the viewer's own floor and RUN in the
+ * isolated frame (`DocumentContentSection`: Page by default, Source a toggle
+ * away, Full size). A page the reader cannot see, or that failed to load,
+ * says so with a retry: never an empty box.
+ */
+function AttachedPageLook({
+  documentId,
+  title,
+  openInApp,
+}: {
+  documentId: string;
+  title: string;
+  openInApp: ReactNode;
+}) {
+  const page = useDocumentContent(documentId);
+  return (
+    <DocumentContentSection
+      title={title}
+      content={page.content}
+      openInApp={openInApp}
+      onRetry={page.retry}
+    />
+  );
+}
+
 export function EntityBody({
   id,
   entity,
   data,
   next,
+  statusInHeader = false,
 }: {
   id: string;
   entity: LoadedEntity;
   data: EntityPayload;
   next: ObjectNext | null;
+  /**
+   * The page's header carries the record's ONE status chip
+   * (`entityHeaderStatus`): its status row leaves the facts, and the next
+   * step draws no second mark.
+   */
+  statusInHeader?: boolean;
 }) {
   const { media, bodyIsMedia } = entityPageMedia(
     { ...entity, id },
@@ -216,11 +289,31 @@ export function EntityBody({
   const roles = roleSlugs(data);
   const openInApp = <OpenInAppLink type="entity" id={id} />;
   const hasBody = Boolean(entity.documentId) && !bodyIsMedia;
+  const headerStatus = statusInHeader ? lifecycleStatusOf(plan) : null;
+  const facts = (
+    <FieldList
+      plan={plan}
+      omit={[
+        ...proseKeys,
+        ...(summary.propertySlug ? [summary.propertySlug] : []),
+        ...(headerStatus ? [headerStatus.slug] : []),
+      ]}
+    />
+  );
+  const proseBlocks = prose.map((field) => (
+    <ContentBlock
+      key={field.key}
+      title={field.label}
+      prepared={prepareContent(field.text, "markdown")}
+      openInApp={openInApp}
+    />
+  ));
 
   return (
     <>
       <NextStepBlock
         step={nextStepOf({ kind: "entity", id }, next, "itsPage")}
+        mark={!statusInHeader}
       />
       {media && (
         <MediaView
@@ -259,22 +352,22 @@ export function EntityBody({
         title={title}
         fallback={
           <>
-            <FieldList
-              plan={plan}
-              omit={[
-                ...proseKeys,
-                ...(summary.propertySlug ? [summary.propertySlug] : []),
-              ]}
-            />
-            {prose.map((field) => (
-              <ContentBlock
-                key={field.key}
-                title={field.label}
-                prepared={prepareContent(field.text, "markdown")}
+            {facts}
+            {proseBlocks}
+          </>
+        }
+        attachedLook={(look) =>
+          attachedPageId(look) ? (
+            <>
+              {facts}
+              <AttachedPageLook
+                documentId={attachedPageId(look)!}
+                title={look.title ?? title}
                 openInApp={openInApp}
               />
-            ))}
-          </>
+              {proseBlocks}
+            </>
+          ) : null
         }
       />
       <RulesAroundSection thingId={id} />

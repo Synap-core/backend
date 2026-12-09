@@ -197,6 +197,14 @@ describe("audience (admin links for admins only)", () => {
       { page: "review" },
       { page: "review", type: "changes" },
       { page: "accountSecurity" },
+      // Read-only for a member (decision 8ec6b558): reads floored on them.
+      { page: "tools" },
+      { page: "tools", focus: "c" },
+      { page: "rules" },
+      // Lane M: read-only lists floored on them; an install is a request.
+      { page: "automations" },
+      { page: "members", focus: "u" },
+      { page: "marketplace" },
     ] as ConsoleTarget[]) {
       expect(consoleTargetVisibleTo(t, "member"), t.page).toBe(true);
     }
@@ -204,7 +212,7 @@ describe("audience (admin links for admins only)", () => {
 
   it("hides admin pages, Review's Access view and object pages from members", () => {
     for (const t of [
-      { page: "members" },
+      { page: "sources" },
       { page: "keys", focus: "k" },
       { page: "review", type: "access", focus: "i" },
       { page: "computer", id: "m" },

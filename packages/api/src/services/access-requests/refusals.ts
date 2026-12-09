@@ -23,6 +23,7 @@ import {
   desc,
   drizzleSql,
   eq,
+  getNamedSessionId,
   getRequestApiKeyId,
   gt,
   GrantRepository,
@@ -32,13 +33,17 @@ import {
   accessRefusals,
   accessRequests,
   apiKeys,
+  users,
   type AccessRequestFiledBy,
 } from "@synap/database/schema";
 import {
+  agentKeyGrantPermissions,
   missingPermissions,
   normalizeRequestPermissions,
+  requestLines,
   requestPermissionsKey,
 } from "@synap-core/types/grants";
+import { isUuid } from "@synap-core/types/property-render";
 // No logger import: the write gate (`grant-write-check.ts`) imports this
 // module, and realtime bundles that gate without `@synap-core/core`.
 
@@ -109,6 +114,10 @@ export function noteAccessRefusal(
     windowByKeySet.delete(slot);
     windowByKeySet.set(slot, entry);
     const count = 1 + (seen?.pending ?? 0);
+    // The session it was made in, read HERE, inside the request: a run's
+    // turn end reads the refusals of its own session (0484).
+    const named = getNamedSessionId();
+    const sessionId = named && isUuid(named) ? named : null;
     return (
       runOutsideRequestContext(() =>
         recordRefusal({
@@ -118,6 +127,7 @@ export function noteAccessRefusal(
           count,
           fileRequest: !input.app,
           now,
+          sessionId,
         })
       )
         .then((id) => {
@@ -153,6 +163,7 @@ async function recordRefusal(args: {
   count: number;
   fileRequest: boolean;
   now: number;
+  sessionId: string | null;
 }): Promise<string | null> {
   const [key] = await db
     .select({ userId: apiKeys.userId })
@@ -172,6 +183,7 @@ async function recordRefusal(args: {
       count: args.count,
       firstSeenAt: at,
       lastSeenAt: at,
+      lastSessionId: args.sessionId,
     })
     .onConflictDoUpdate({
       target: [accessRefusals.apiKeyId, accessRefusals.permissionsKey],
@@ -180,6 +192,7 @@ async function recordRefusal(args: {
         door: args.door,
         userId: key.userId,
         lastSeenAt: at,
+        lastSessionId: args.sessionId,
       },
     });
   if (!args.fileRequest) return null;
@@ -205,6 +218,145 @@ export async function keyHeldPermissions(
   if (!reach || reach.access === "ungranted") return [];
   if (reach.access !== "granted") return null;
   return reach.grants.flatMap((g) => [...g.permissions]);
+}
+
+/**
+ * The writes an agent's LIMIT does not allow, of these permissions. The limit
+ * is `users.agent_metadata.capabilities`, read at the governance gate's rung
+ * 1 (`agentHasCapability`), a second gate after the key's grant: a key
+ * widened past its agent's limit is still refused there (ticket 3b7d2b). The
+ * limit reads as `agentKeyGrantPermissions` (full stays `*`); a read is never
+ * bounded there (the gate exempts reads), so a read is never missing.
+ */
+export function limitMissing(
+  asked: readonly string[],
+  capabilities: readonly string[] | null | undefined
+): string[] {
+  const { permissions } = agentKeyGrantPermissions(capabilities);
+  return requestLines(missingPermissions(asked, permissions))
+    .filter((l) => l.level !== "see")
+    .map((l) => l.permission);
+}
+
+/** What stands between a key and these permissions, gate by gate. */
+export interface KeyAccessGap {
+  /** What the key's grant lacks. */
+  readonly key: string[];
+  /** The key's holder, when it is an agent (or a computer): its limit's gap. */
+  readonly limit: {
+    readonly userId: string;
+    readonly missing: string[];
+  } | null;
+  /** The computer an agent runs on: its limit is judged too (the host pass). */
+  readonly hostLimit: {
+    readonly userId: string;
+    readonly missing: string[];
+  } | null;
+  /** Every permission one of the gates still refuses (key, then limits). */
+  readonly all: string[];
+}
+
+const capabilitiesOf = (meta: unknown): string[] | null => {
+  const caps = (meta as { capabilities?: unknown } | null)?.capabilities;
+  return Array.isArray(caps) ? (caps as string[]) : null;
+};
+
+/**
+ * What a key's gates hold, read once: its grant, its agent's limit and, for
+ * an agent on a computer, the computer's limit (the gate judges both). null =
+ * the key ended or is unknown (nothing to widen). Pure reading of a request
+ * against it: {@link accessGapOf}.
+ */
+export interface KeyGates {
+  readonly held: readonly string[];
+  readonly limit: {
+    readonly userId: string;
+    readonly capabilities: string[] | null;
+  } | null;
+  readonly hostLimit: {
+    readonly userId: string;
+    readonly capabilities: string[] | null;
+  } | null;
+}
+
+export async function loadKeyGates(keyId: string): Promise<KeyGates | null> {
+  const [held, [key]] = await Promise.all([
+    keyHeldPermissions(keyId),
+    db
+      .select({
+        userType: users.userType,
+        agentMetadata: users.agentMetadata,
+        hostUserId: users.hostUserId,
+        userId: users.id,
+      })
+      .from(apiKeys)
+      .innerJoin(users, eq(users.id, apiKeys.userId))
+      .where(eq(apiKeys.id, keyId))
+      .limit(1),
+  ]);
+  if (held === null) return null;
+  const agent = key?.userType === "agent" ? key : null;
+  let hostLimit: KeyGates["hostLimit"] = null;
+  if (agent?.hostUserId && agent.hostUserId !== agent.userId) {
+    const [host] = await db
+      .select({ userType: users.userType, agentMetadata: users.agentMetadata })
+      .from(users)
+      .where(eq(users.id, agent.hostUserId))
+      .limit(1);
+    if (host?.userType === "agent")
+      hostLimit = {
+        userId: agent.hostUserId,
+        capabilities: capabilitiesOf(host.agentMetadata),
+      };
+  }
+  return {
+    held,
+    limit: agent
+      ? {
+          userId: agent.userId,
+          capabilities: capabilitiesOf(agent.agentMetadata),
+        }
+      : null,
+    hostLimit,
+  };
+}
+
+/** What each gate still refuses of these permissions. Pure. */
+export function accessGapOf(
+  gates: KeyGates,
+  asked: readonly string[]
+): KeyAccessGap {
+  const keyMissing = missingPermissions(asked, gates.held);
+  const limit = gates.limit
+    ? {
+        userId: gates.limit.userId,
+        missing: limitMissing(asked, gates.limit.capabilities),
+      }
+    : null;
+  const hostLimit = gates.hostLimit
+    ? {
+        userId: gates.hostLimit.userId,
+        missing: limitMissing(asked, gates.hostLimit.capabilities),
+      }
+    : null;
+  const all = normalizeRequestPermissions([
+    ...keyMissing,
+    ...(limit?.missing ?? []),
+    ...(hostLimit?.missing ?? []),
+  ]);
+  return { key: keyMissing, limit, hostLimit, all };
+}
+
+/**
+ * Every gate a key's request crosses ({@link loadKeyGates} then
+ * {@link accessGapOf}). null = the key ended or is unknown.
+ */
+export async function keyAccessGap(
+  keyId: string,
+  asked: readonly string[]
+): Promise<KeyAccessGap | null> {
+  const gates = await loadKeyGates(keyId);
+  return gates ? accessGapOf(gates, asked) : null;
 }
 
 export type FileAccessRequestStatus =
@@ -245,10 +397,12 @@ export async function fileAccessRequest(args: {
     .where(eq(apiKeys.id, args.keyId))
     .limit(1);
   if (!key) return { status: "empty", id: null, permissions: [] };
-  const held = await keyHeldPermissions(args.keyId);
+  // Every gate: a permission the key holds but its agent's limit refuses is
+  // still asked (an Allow widens both).
+  const gap = await keyAccessGap(args.keyId, asked);
   // An ended key widens no more: nothing to file.
-  if (held === null) return { status: "empty", id: null, permissions: [] };
-  let wanted = missingPermissions(asked, held);
+  if (gap === null) return { status: "empty", id: null, permissions: [] };
+  let wanted = gap.all;
   if (wanted.length === 0) return { status: "held", id: null, permissions: [] };
   const reason = args.reason?.trim().slice(0, 500) || null;
 

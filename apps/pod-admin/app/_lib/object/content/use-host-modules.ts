@@ -3,29 +3,32 @@
 /**
  * The host modules a module frame runs on (React, its DOM, the JSX runtimes,
  * the kit and the tokens), read from the pod's installed renderer bundle
- * (`renderers.hostModules`, decision c91d26dc). Pod admin never hands a frame
- * its OWN React: the set is one build, so the frame holds one React instance
- * whatever version the console runs.
+ * (decision c91d26dc). Pod admin never hands a frame its OWN React: the set
+ * is one build, so the frame holds one React instance whatever version the
+ * console runs.
  *
- * The set is megabytes, so it is read once per page life and kept in a
- * module-level cache keyed by its `setSha256`. Every later read sends that
- * sha (`knownSetSha256`) and the pod answers `notModified` while the set is
- * the same: a round trip, not a download.
+ * The set is megabytes, so it is read by sha (decision a2e3315c): the
+ * manifest (`renderers.hostModuleManifest`: every module's name and sha256,
+ * no source) once per page life, then each module a frame needs at its
+ * immutable URL (`host-module-fetch.ts`), which the browser's HTTP cache
+ * keeps across page loads. One download per module per page, shared by
+ * every frame; a kit layer only when a cell imports it.
  *
  * States, never folded into each other:
- *   loading  the read is in flight
+ *   loading  the manifest or a module is in flight
  *   ready    the modules, from this answer or the cache it confirmed
- *   none     the pod has no renderer bundle (NOT_FOUND `NO_RENDERER_BUNDLE`)
- *   failed   any other failure, or an answer that is not a usable set: a
- *            failed read is never "none". It carries its cause (step
- *            `modules`, `draw-failure.ts`)
+ *   none     the pod has no renderer bundle (NOT_FOUND `NO_RENDERER_BUNDLE`
+ *            on the manifest)
+ *   failed   any other failure (a failed module download included: it is
+ *            never "none"), or an answer that is not a usable set. It
+ *            carries its cause (step `modules`, `draw-failure.ts`)
  *
  * A failure that looks transient (no answer, a 5xx, a busy pod) is read
  * again ONCE by itself before it shows (`HOST_MODULES_READ_RETRIES`); a
  * refusal is the same on every try, so it shows at once.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   cellModuleFrameKit,
   type CellFrameHostModules,
@@ -33,6 +36,16 @@ import {
 import { RENDERER_BUNDLE_MAX_KIT_LAYERS } from "@synap-core/types/renderables";
 import { trpc } from "../../../../lib/trpc";
 import { looksTransient, readFailure, type DrawFailure } from "./draw-failure";
+import {
+  HOST_MODULES_READ_RETRIES,
+  hostModuleDownload,
+  hostModuleDownloadsVersion,
+  hostModulesRead,
+  manifestFromWire,
+  startHostModuleDownloads,
+  subscribeHostModuleDownloads,
+  type HostModuleManifest,
+} from "./host-module-fetch";
 
 export interface HostModuleSet {
   setSha256: string;
@@ -46,8 +59,7 @@ export type HostModulesState =
   | { state: "none" }
   | { state: "failed"; failure: DrawFailure; retry?: () => void };
 
-/** How many times a transient failure of the read is tried again by itself. */
-export const HOST_MODULES_READ_RETRIES = 1;
+export { HOST_MODULES_READ_RETRIES };
 
 /**
  * The read's `retry` (TanStack Query: `failureCount` is 0 at the first
@@ -64,7 +76,7 @@ export function retryHostModulesRead(
 /** The one set this page has read (module scope: shared by every frame). */
 let cached: HostModuleSet | null = null;
 
-/** The cached set, if any (tests and the read's `knownSetSha256`). */
+/** The cached set, if any (tests). */
 export function cachedHostModules(): HostModuleSet | null {
   return cached;
 }
@@ -129,8 +141,7 @@ export interface HostModulesQuery {
 
 /**
  * The read's answer → the state a frame draws from. A full answer is
- * remembered (the cache); `notModified` is answered from the cache only when
- * it names the cached set.
+ * remembered (the cache), so every frame of one set draws from one object.
  */
 export function hostModulesState(query: HostModulesQuery): HostModulesState {
   const failed = (failure: DrawFailure): HostModulesState => ({
@@ -146,20 +157,10 @@ export function hostModulesState(query: HostModulesQuery): HostModulesState {
   }
   if (query.isLoading) return { state: "loading" };
   const answer = query.data as
-    | {
-        notModified?: unknown;
-        setSha256?: unknown;
-        modules?: unknown;
-        kitExports?: unknown;
-      }
+    | { setSha256?: unknown; modules?: unknown; kitExports?: unknown }
     | null
     | undefined;
   if (!answer || typeof answer.setSha256 !== "string") return unusable;
-  if (answer.notModified === true) {
-    return cached && cached.setSha256 === answer.setSha256
-      ? { state: "ready", ...cached }
-      : unusable;
-  }
   const modules = hostModulesFromWire(answer.modules);
   if (!modules) return unusable;
   const kitExports = Array.isArray(answer.kitExports)
@@ -176,10 +177,20 @@ export function kitLayerModule(layer: string): string {
   return `kit:${layer}`;
 }
 
+/** A module's source from an answer, only as the answer's OWN property. */
+function ownSourceOf(
+  wire: Record<string, unknown>,
+  module: string
+): string | undefined {
+  return Object.prototype.hasOwnProperty.call(wire, module)
+    ? sourceOf(wire[module])
+    : undefined;
+}
+
 /**
  * The base set with the kit LAYERS a cell imports (frame contract v6:
- * `@synap/kit/<layer>`, read on demand with `renderers.hostModules`
- * `modules`, so a page that draws no editor never downloads it).
+ * `@synap/kit/<layer>`, downloaded on demand through the manifest, so a
+ * page that draws no editor never downloads it).
  *
  *   - the base set not ready: its own state;
  *   - no layer asked: the base set;
@@ -229,49 +240,61 @@ export function withKitLayers(
   };
 }
 
-/** A module's source from an answer, only as the answer's OWN property. */
-function ownSourceOf(
-  wire: Record<string, unknown>,
-  module: string
-): string | undefined {
-  return Object.prototype.hasOwnProperty.call(wire, module)
-    ? sourceOf(wire[module])
-    : undefined;
+/** The manifest read, as `useQuery` hands it. */
+export interface HostModuleManifestQuery {
+  error: HostModulesQuery["error"];
+  data: unknown;
+  refetch: () => unknown;
 }
 
+const LOADING_READ: HostModulesQuery = {
+  isLoading: true,
+  error: null,
+  data: undefined,
+};
+
 /**
- * The base set with every kit layer a cell reaches, each read on its own
- * (frame contract 10): a failure wins (none when the pod has no bundle), then
- * loading; otherwise the layers join the base set, each checked against the
- * base's set (`withKitLayers`).
+ * The read of the modules `names` names (null = the base set), through the
+ * manifest and the shared downloads, as `hostModulesState` and
+ * `withKitLayers` take it:
+ *   - the manifest failed: its error (NOT_FOUND → none, else failed), Retry
+ *     reads the manifest again;
+ *   - no manifest yet: loading;
+ *   - an answer that is not a manifest: unusable (a broken set, not none);
+ *   - else where the downloads stand (`hostModulesRead`); Retry asks the
+ *     failed downloads again.
  */
-export function withKitLayerReads(
-  base: HostModulesState,
-  layers: readonly string[],
-  reads: readonly HostModulesQuery[]
-): HostModulesState {
-  if (base.state !== "ready" || layers.length === 0) return base;
-  const each = layers.map((layer, i) =>
-    withKitLayers(
-      base,
-      [layer],
-      reads[i] ?? { isLoading: true, error: null, data: undefined }
-    )
-  );
-  const notReady =
-    each.find((s) => s.state === "failed" || s.state === "none") ??
-    each.find((s) => s.state === "loading");
-  if (notReady) return notReady;
-  const kitLayers: Record<string, string> = {};
-  for (const s of each)
-    if (s.state === "ready") Object.assign(kitLayers, s.modules.kitLayers);
-  return { ...base, modules: { ...base.modules, kitLayers } };
+export function hostModulesReadThroughManifest(
+  manifestQuery: HostModuleManifestQuery,
+  manifest: HostModuleManifest | null,
+  names: readonly string[] | null
+): HostModulesQuery {
+  if (manifestQuery.error) {
+    return {
+      isLoading: false,
+      error: manifestQuery.error,
+      data: undefined,
+      retry: () => void manifestQuery.refetch(),
+    };
+  }
+  if (manifestQuery.data === undefined) return LOADING_READ;
+  if (!manifest) {
+    return {
+      isLoading: false,
+      error: null,
+      data: null,
+      retry: () => void manifestQuery.refetch(),
+    };
+  }
+  return {
+    ...hostModulesRead(manifest, names),
+    retry: () => startHostModuleDownloads(manifest, names, true),
+  };
 }
 
 /**
  * Why a cell reaching `layers` cannot be drawn: more layers than a bundle may
- * carry (`RENDERER_BUNDLE_MAX_KIT_LAYERS`, itself at most what one read may
- * name, `RENDERER_HOST_MODULES_READ_MAX`). Null when it can.
+ * carry (`RENDERER_BUNDLE_MAX_KIT_LAYERS`). Null when it can.
  */
 export function kitLayersReadRefusal(
   layers: readonly string[]
@@ -286,7 +309,7 @@ export function kitLayersReadRefusal(
 }
 
 /**
- * The kit layers to read for a cell (frame contract 10): the ones its code
+ * The kit layers to read for a cell (frame contract 20): the ones its code
  * names, and every one the base kit or a layer already read imports, by the
  * frame's own rule (`cellModuleFrameKit`). A layer that imports another is
  * known only once it is read.
@@ -299,28 +322,10 @@ export function kitLayersToRead(
   return cellModuleFrameKit(code, { kit, kitLayers }).layers;
 }
 
-/** The layer sources an answer carries, by layer name (own properties only). */
-export function layerSourcesOf(
-  data: unknown,
-  layers: readonly string[]
-): Record<string, string> {
-  const wire = (data as { modules?: unknown } | null | undefined)?.modules;
-  const out: Record<string, string> = {};
-  if (!wire || typeof wire !== "object") return out;
-  for (const layer of layers) {
-    const source = ownSourceOf(
-      wire as Record<string, unknown>,
-      kitLayerModule(layer)
-    );
-    if (source) out[layer] = source;
-  }
-  return out;
-}
-
 /**
  * The layers a cell reaches given what is already read (`readLayer`: a
  * layer's source if this page holds it), to a fixed point: each layer read
- * adds the layers it imports. Pure; the hook feeds it the query cache.
+ * adds the layers it imports. Pure; the hook feeds it the page's downloads.
  */
 export function kitLayersReached(
   code: string,
@@ -345,84 +350,88 @@ export function kitLayersReached(
 
 /**
  * The installed set's host modules, with every kit layer the cell's `code`
- * reaches (frame contract 10: the ones it names, and the ones its kit and
- * those layers import). Each layer is its own read (`useQueries`), cached
- * for the page: a layer one cell read is never read again for another. The
- * set is ready only once every layer the reads reveal is read too, never a
- * ready set missing one. `enabled: false` reads nothing (a cell that needs no
- * frame). The base read sends the sha cached when this frame mounted, so its
- * key stays the same for its life.
+ * reaches (frame contract 20: the ones it names, and the ones its kit and
+ * those layers import). `enabled: false` reads nothing (a cell that needs no
+ * frame). The manifest is read once per page life; each module comes from the
+ * page's shared downloads, started after the render that first needs it, the
+ * layers once the base set is ready. A layer a downloaded layer imports is
+ * started when that layer settles; the set is ready only once every layer
+ * reached is read, never a ready set missing one.
  */
 export function useHostModules(enabled = true, code = ""): HostModulesState {
-  const [known] = useState(() => cached?.setSha256);
-  const utils = trpc.useUtils();
-  const query = trpc.renderers.hostModules.useQuery(
-    known ? { knownSetSha256: known } : {},
-    { enabled, retry: retryHostModulesRead, staleTime: Infinity }
+  const manifestQuery = trpc.renderers.hostModuleManifest.useQuery(undefined, {
+    enabled,
+    retry: retryHostModulesRead,
+    staleTime: Infinity,
+  });
+  const manifest = useMemo(
+    () => manifestFromWire(manifestQuery.data),
+    [manifestQuery.data]
+  );
+  // A download that starts or settles re-renders (the reads below are
+  // synchronous over the page's downloads).
+  useSyncExternalStore(
+    subscribeHostModuleDownloads,
+    hostModuleDownloadsVersion,
+    hostModuleDownloadsVersion
   );
   const base: HostModulesState = enabled
-    ? hostModulesState({
-        isLoading: query.isLoading,
-        error: query.error,
-        data: query.data,
-        retry: () => void query.refetch(),
-      })
-    : { state: "loading" };
-  const baseSet = base.state === "ready" ? base : null;
-  const baseKit = baseSet?.modules.kit;
-  // The layers reached from what this page already read (the query cache).
-  const layers = baseSet
-    ? kitLayersReached(
-        code,
-        baseKit,
-        (layer) =>
-          layerSourcesOf(
-            utils.renderers.hostModules.getData({
-              modules: [kitLayerModule(layer)],
-            }),
-            [layer]
-          )[layer]
+    ? hostModulesState(
+        hostModulesReadThroughManifest(manifestQuery, manifest, null)
       )
+    : { state: "loading" };
+  const baseReady = base.state === "ready";
+  const baseKit = base.state === "ready" ? base.modules.kit : undefined;
+  // The layers reached from what this page already downloaded.
+  const layers = baseReady
+    ? kitLayersReached(code, baseKit, (layer) => {
+        const sha = manifest?.modules.find(
+          (m) => m.module === kitLayerModule(layer)
+        )?.sha256;
+        const d = sha ? hostModuleDownload(sha) : undefined;
+        return d?.state === "ready" ? d.source : undefined;
+      })
     : [];
   const tooMany = kitLayersReadRefusal(layers);
-  const reads = trpc.useQueries((q) =>
-    (tooMany ? [] : layers).map((layer) =>
-      q.renderers.hostModules(
-        { modules: [kitLayerModule(layer)] },
-        { retry: retryHostModulesRead, staleTime: Infinity }
-      )
-    )
+  const layersKey = tooMany ? "" : layers.join(" ");
+  const wanted = useMemo(
+    () => (layersKey ? layersKey.split(" ").map(kitLayerModule) : []),
+    [layersKey]
   );
-  const layersKey = layers.join(" ");
-  const readsKey = reads
-    .map((r) => `${r.status}:${r.dataUpdatedAt}:${r.errorUpdatedAt}`)
-    .join(" ");
+  useEffect(() => {
+    if (!enabled || !manifest) return;
+    startHostModuleDownloads(manifest, null);
+    if (baseReady && wanted.length > 0) {
+      startHostModuleDownloads(manifest, wanted);
+    }
+  }, [enabled, manifest, baseReady, wanted]);
+  const baseSet = base.state === "ready" ? base : null;
+  const layerRead = baseSet
+    ? hostModulesReadThroughManifest(manifestQuery, manifest, wanted)
+    : LOADING_READ;
   // One object per answer: the frame's srcdoc is built from it once.
   const combined = useMemo(
-    () =>
-      withKitLayerReads(
-        base,
-        layers,
-        reads.map((r) => ({
-          isLoading: r.isLoading,
-          error: r.error,
-          data: r.data,
-          retry: () => {
-            void query.refetch();
-            void r.refetch();
-          },
-        }))
-      ),
+    () => withKitLayers(base, layersKey ? layersKey.split(" ") : [], layerRead),
     // Only a READY base is memoised (below), and a ready base is its set:
-    // stable from the cache; the reads by their status and update times.
-    [baseSet?.setSha256, baseSet?.modules, layersKey, readsKey]
+    // stable from the cache. The layers' answer is one object per set and
+    // names once settled (`hostModulesRead`), and a failure keeps its error,
+    // so another frame's download never rebuilds this frame.
+    [
+      baseSet?.setSha256,
+      baseSet?.modules,
+      layersKey,
+      layerRead.isLoading,
+      layerRead.error,
+      layerRead.data,
+    ]
   );
   if (!baseSet) return base;
-  if (tooMany)
+  if (tooMany) {
     return {
       state: "failed",
       failure: tooMany,
-      retry: () => void query.refetch(),
+      retry: () => void manifestQuery.refetch(),
     };
+  }
   return combined;
 }

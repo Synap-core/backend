@@ -34,7 +34,11 @@
  *  - `attention.needsYou` with `profileSlugs` on the project: per space, per
  *    kind, a kind the pod does not hold `not_found` beside the one it does;
  *  - the log line of a project read names the project and the spaces read
- *    (2), a one-space read names neither.
+ *    (2), a one-space read names neither;
+ *  - `space.health` (frame contract 10) with `projectId: P`: each readable
+ *    space judged on its own (its own checks, its own workspaceId), B's space
+ *    not read; a space whose health read fails is `unavailable`, never a
+ *    space with no issues; with no project, one space's report.
  *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
  * same `frameRead`), and a key's grant (`canRead` with the grant: the
@@ -585,5 +589,169 @@ describe("what waits on the person and the playbooks, on a project (frame contra
       workspaceId: WA,
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("a space's health, on a space and on a project (frame contract 10)", () => {
+  type Health = {
+    workspaceId: string;
+    checks: Array<{ id: string; status: string }>;
+  };
+
+  it("space.health on one space: its own report, every check said", async () => {
+    const res = await read({
+      surface,
+      op: "space.health",
+      params: {},
+      workspaceId: WA,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Health;
+    expect(answer.workspaceId).toBe(WA);
+    expect(answer.checks.map((c) => c.id)).toEqual([
+      "playbook-overlap",
+      "playbook-budget",
+      "rule-without-reader",
+      "relation-as-property",
+      "status-without-owner",
+      "playbook-undeclared-status",
+      "always-on-skills",
+      "items-stuck",
+    ]);
+    expect(answer).not.toHaveProperty("spaces");
+  });
+
+  it("space.health on a project: one report per readable space, each its own; another person's space is not read", async () => {
+    const res = await read({
+      surface,
+      op: "space.health",
+      params: {},
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces.map((s) => [s.workspaceId, s.status])).toEqual([
+      [WA, "ok"],
+      [WC, "ok"],
+    ]);
+    expect(answer.spaces.map((s) => (s.answer as Health).workspaceId)).toEqual([
+      WA,
+      WC,
+    ]);
+    for (const space of answer.spaces) {
+      expect((space.answer as Health).checks).toHaveLength(8);
+    }
+    expect(JSON.stringify(answer)).not.toContain(WB);
+  });
+
+  it("a space whose health read fails is said, never a space with no issues", async () => {
+    h.failSpace = WC;
+    const res = await read({
+      surface,
+      op: "space.health",
+      params: {},
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces[1]).toEqual({
+      workspaceId: WC,
+      name: "A second space",
+      status: "unavailable",
+      error: "This space's read timed out.",
+    });
+    expect(answer.spaces[0]).toMatchObject({ workspaceId: WA, status: "ok" });
+  });
+});
+
+/**
+ * A project's Data and Engine maps (decision 573c6a88: pod admin's Data and
+ * Engine filtered to a project) through the real door. Rows rule out: a
+ * project lens on a map answering the home space only (or the whole floor),
+ * another person's space or thing counted, a key bound to one space reading
+ * the project's others, a project the viewer cannot see answered, and the
+ * read left unlogged.
+ */
+describe("a project's maps: one map of what the viewer reads in it", () => {
+  beforeAll(async () => {
+    // D_A (A's) and D_B (B's) are filed into P; D_C (A's, WC) is not.
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values
+         (gen_random_uuid(),$1,$2,$3,'belongs_to_project'),
+         (gen_random_uuid(),$4,$5,$3,'belongs_to_project')`,
+      [A, D_A, P, B, D_B]
+    );
+  });
+
+  it("engine.map: the parts of every space of the project A reads, as one map, logged as a project read", async () => {
+    const res = await read({
+      surface,
+      op: "engine.map",
+      params: {},
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      nodes: Array<{ id: string }>;
+      spaces?: unknown;
+    };
+    expect(answer.spaces).toBeUndefined();
+    const ids = answer.nodes.map((n) => n.id);
+    expect(ids).toContain(PB_C);
+    expect(ids).not.toContain(PB_B);
+    expect(await lastLog()).toMatchObject({
+      op: "engine.map",
+      project_id: P,
+      spaces_read: 2,
+    });
+  });
+
+  it("engine.map: a key bound to WA reads WA only", async () => {
+    const res = await read(
+      { surface, op: "engine.map", params: {}, workspaceId: WA, projectId: P },
+      A,
+      WA
+    );
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as { nodes: Array<{ id: string }> };
+    expect(answer.nodes.map((n) => n.id)).not.toContain(PB_C);
+  });
+
+  it("data.kinds: what is filed in the project that A reads, counted once", async () => {
+    const res = await read({
+      surface,
+      op: "data.kinds",
+      params: {},
+      workspaceId: null,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      kinds: Array<{ kind: string; count: number }>;
+      total: number;
+    };
+    // D_A only: D_C is not filed in P, D_B is B's.
+    expect(answer.kinds).toEqual([{ kind: "deal", count: 1 }]);
+    expect(answer.total).toBe(1);
+    expect(JSON.stringify(answer)).not.toContain(D_B);
+  });
+
+  it("a map of a project the viewer cannot see: 403, nothing read", async () => {
+    for (const op of ["engine.map", "data.kinds"]) {
+      const res = await read({
+        surface,
+        op,
+        params: {},
+        workspaceId: WA,
+        projectId: P_B,
+      });
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as { code?: string };
+      expect(body.code).toBe("FRAME_SPACE_FORBIDDEN");
+      expect(JSON.stringify(body)).not.toContain(PB_B);
+    }
   });
 });

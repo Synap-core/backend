@@ -7,7 +7,13 @@
  *           property) or a font family written by hand instead of a
  *           `var(--synap-*)` token: it ignores the reader's theme and the
  *           project's brand. A colour inside `var(--synap-…, <fallback>)` is
- *           the token's own fallback and is not counted.
+ *           the token's own fallback and is not counted. A `var(--synap-…)`
+ *           whose name no host declares (`--synap-bg`, `--synap-fg`:
+ *           `unknownFrameTokens`, `@synap-core/types/cell-bridge`) is a finding
+ *           too, with the nearest real token: it has no value in any theme.
+ *           Its `kind` is `font` for a font name, else `colour` (the shape of
+ *           a finding is unchanged; a spacing or radius guess reads as a
+ *           colour finding, its `found` names it).
  *   a11y    (HTML only) an image with no `alt`, a button or a link with no
  *           accessible name, a form field with no label, a heading that skips
  *           a level.
@@ -17,6 +23,8 @@
  * attribute) and every finding names its line so a person can judge it. It
  * never runs the code.
  */
+
+import { unknownFrameTokens } from "@synap-core/types/cell-bridge";
 
 /** One stored text a surface draws with. */
 export interface LintSource {
@@ -162,7 +170,8 @@ const LINK_ATTR_BEFORE =
   /(?:href|src|id|for|xlink:href)\s*=\s*["']?$|url\(\s*["']?$/i;
 
 export function lintTokens(source: LintSource): TokenFinding[] {
-  const text = blankSynapVars(blankComments(source.text));
+  const uncommented = blankComments(source.text);
+  const text = blankSynapVars(uncommented);
   const starts = lineStarts(text);
   const lines = text.split("\n");
   const out: TokenFinding[] = [];
@@ -221,6 +230,16 @@ export function lintTokens(source: LintSource): TokenFinding[] {
       continue;
     const valueStart = m.index + m[0].indexOf(value);
     push(valueStart, "font", value, (_p, line) => fontTokenFor(value, line));
+  }
+  // A token name no host declares: read before the `var()` calls were
+  // blanked (the offsets are the same text's).
+  for (const token of unknownFrameTokens(uncommented)) {
+    push(
+      token.index,
+      /font/.test(token.name) ? "font" : "colour",
+      `var(${token.name})`,
+      () => `var(${token.nearest})`
+    );
   }
   return out.sort((a, b) => a.line - b.line || a.column - b.column);
 }

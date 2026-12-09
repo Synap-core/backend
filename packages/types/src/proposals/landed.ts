@@ -129,6 +129,17 @@ const BY_OP_ID_KEYS = [
   "skillId",
   "automationId",
   "ruleId",
+  // A plan's other steps (report 251a3e: an applied plan maps EVERY step's
+  // ref to the id it got, goals, processes, lists and a domain included). A
+  // lifecycle is named by its status field, before the kind it belongs to.
+  "trackId",
+  "playbookId",
+  "viewId",
+  "cellId",
+  "rendererBindingId",
+  "workspaceId",
+  "propertyDefId",
+  "profileId",
 ] as const;
 
 /** One op of an applied composite, as `data.materialized.byOp` records it. */
@@ -250,7 +261,7 @@ export interface ProposalLandedRow {
 }
 
 /** A capture or import graph: its `targetId` is a correlation id, no object. */
-function isGraph(row: ProposalLandedRow): boolean {
+export function isProposalGraph(row: ProposalLandedRow): boolean {
   return (
     row.targetType === "composite" ||
     (row.proposalType ?? "").endsWith(".graph") ||
@@ -267,7 +278,7 @@ function isGraph(row: ProposalLandedRow): boolean {
 function intentObject(
   row: ProposalLandedRow
 ): { kind: ProposalLandedKind; id: string } | null {
-  if (isPlaybookSessionStartProposal(row) || isGraph(row)) return null;
+  if (isPlaybookSessionStartProposal(row) || isProposalGraph(row)) return null;
   const data = record(row.data);
   const verb = resolveProposalAction(row);
   const applied = isProposalApplied(row);

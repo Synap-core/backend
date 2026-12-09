@@ -25,6 +25,7 @@ import {
 } from "./frame-scripts.js";
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
+import { CELL_FRAME_HOTKEY_SCRIPT } from "./frame-hotkeys.js";
 import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.js";
 import {
   importsBaseKit,
@@ -72,7 +73,7 @@ export type CellFrameHostModules = {
   /**
    * Kit LAYERS by layer name (`editor` → its source), each imported as
    * `@synap/kit/<layer>` (frame contract v6). A frame embeds only the layers
-   * its code imports and, from contract 10, the layers those modules import
+   * its code imports and, from contract 20, the layers those modules import
    * (`cellModuleFrameKit`), so a host may pass every layer it holds, or only
    * the ones it read for this frame.
    */
@@ -193,7 +194,7 @@ export function cellModuleKitLayers(code: string): string[] {
 }
 
 /**
- * How a frame finds the kit modules it embeds (frame contract 10): its code's
+ * How a frame finds the kit modules it embeds (frame contract 20): its code's
  * imports, then what THOSE modules import, to a fixed point. A library the
  * kit and the layers share is one layer they all import (a bundle's
  * `kit:shared`), so a cell that names only `@synap/kit` still gets it.
@@ -223,10 +224,10 @@ export interface CellModuleFrameKit {
 }
 
 /**
- * The kit modules a frame embeds (frame contract 10): the base kit when its
+ * The kit modules a frame embeds (frame contract 20): the base kit when its
  * code imports it, the layers its code imports, and every layer or kit THOSE
  * import, read from the sources the host holds, to a fixed point. A source the
- * host does not hold adds nothing (the refusal names it). Before contract 10 a
+ * host does not hold adds nothing (the refusal names it). Before contract 20 a
  * frame embedded only what its own code named: the kit a layer imports, never
  * a layer the kit imports.
  */
@@ -333,10 +334,23 @@ export interface CellModuleFrameInput {
   themeAttributes?: string;
   /** Origins an approved cell may reach (`connect-src`, `img-src`); none by default. */
   externalHosts?: readonly string[];
+  /**
+   * The cell is not approved yet (`review-mode.ts`): its `externalHosts` are
+   * NOT written into the policy, so a candidate reaches no network. The host
+   * also runs the frame in `CELL_FRAME_REVIEW_SANDBOX` and its host with
+   * `review`.
+   */
+  review?: boolean;
   /** The host's modules (React and the kit for a react frame) and its tokens. */
   hostModules: CellFrameModuleInputs;
   /** The project's brand CSS (`SurfaceContext.brand.css`), written after the host's tokens. */
   brandCss?: string | null;
+  /**
+   * Hand the command bar's chord (⌘K / Ctrl+K) to the host (`synap:hotkey`,
+   * `frame-hotkeys.ts`). Off by default: only a host that opens its bar on
+   * the message may ask for this.
+   */
+  hotkeys?: boolean;
 }
 
 /**
@@ -421,7 +435,10 @@ export function buildCellModuleFrameSrcdoc(
     });
 `;
 
-  const csp = buildCellModuleFrameCsp(input.externalHosts ?? []);
+  // A cell in review reaches no host, whatever it would be granted once approved.
+  const csp = buildCellModuleFrameCsp(
+    input.review ? [] : (input.externalHosts ?? [])
+  );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
   // The host's tokens, then the brand's (`<\/` cannot end the element).
   const tokens = frameTokensWithBrand(hostModules.tokensCss, input.brandCss);
@@ -444,7 +461,7 @@ body {
 }
 </style>
 <script>${CELL_FRAME_CHANNEL_SCRIPT}</script>
-<script type="application/json" id="synap-frame-modules">${JSON.stringify(modulePayload)}</script>
+${input.hotkeys ? `<script>${CELL_FRAME_HOTKEY_SCRIPT}</script>\n` : ""}<script type="application/json" id="synap-frame-modules">${JSON.stringify(modulePayload)}</script>
 <script>${FRAME_BLOB_URLS_SCRIPT}</script>
 <script>${FRAME_IMPORT_MAP_SCRIPT}</script>
 <script>

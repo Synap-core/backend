@@ -180,6 +180,13 @@ export interface PatchWriter {
   isMachine: boolean;
   /** Stamped as `author` on a section this patch writes. */
   author: string;
+  /**
+   * The author's name as people read it ("Claude Code"), stamped as
+   * `authorName` beside `author` (an id), so a section's time mark says who
+   * wrote it in any host, the frame and the phone included, with no lookup.
+   * Absent when the author has no name (the pod's own writers).
+   */
+  authorName?: string;
   /** Stamped as `sessionState` on a section written into a session document. */
   sessionState?: string;
   /**
@@ -190,6 +197,13 @@ export interface PatchWriter {
    * agent's. Any other writer's upsert rewrites the attributes without it.
    */
   refresher?: string;
+  /**
+   * The request that wrote it (an approved proposal, or the receipt of one
+   * applied at once). Stamped as `proposal` on every section the patch
+   * writes, so a section's time mark ("Claude Code · 5 min ago") opens the
+   * event that wrote it (time-dimension plan 3c716c27 P1c).
+   */
+  proposal?: string;
 }
 
 /**
@@ -385,6 +399,10 @@ function applyOp(
               ? { [REFRESHER_SECTION_ATTRIBUTE]: writer.refresher }
               : {}),
             ...(op.status ? { status: op.status } : {}),
+            // Who and which event, for the section's time mark (P1c): read
+            // by every host from the text itself, with no lookup.
+            ...(writer.authorName ? { authorName: writer.authorName } : {}),
+            ...(writer.proposal ? { proposal: writer.proposal } : {}),
           },
         });
         if (written.replaced) replacedSections.push(op.id);
@@ -617,13 +635,47 @@ export function renderDocumentPatch(
     markdown = applyOp(markdown, op, writer, now, replacedSections);
   }
 
+  enforcePatchFloors(content, markdown, {
+    isMachine: writer.isMachine,
+    allowRemovingEmbeds: options.allowRemovingEmbeds,
+  });
+
+  return {
+    markdown,
+    previews: previewPatch(content, markdown),
+    replacedSections,
+    aiSectionsBefore: before.sections
+      .filter((s) => sectionOwner(s) === "ai")
+      .map((s) => ({
+        id: s.id,
+        refresher: s.attributes[REFRESHER_SECTION_ATTRIBUTE] ?? null,
+      })),
+  };
+}
+
+/**
+ * The floors every content change by the patch door is held to, judged on the
+ * text BEFORE and the text AFTER (so no op order, and no merge, can slip past
+ * them): a machine writer leaves every human-owned section byte for byte and
+ * mints none; no embed disappears unless removing it is the point; what was
+ * locatable stays locatable. `renderDocumentPatch` runs them on its result,
+ * and an approval that merges a draft with what was written since runs them
+ * again on the merged text against the document as it is now
+ * (`draft-merge.ts`): a section the person took over since is theirs.
+ */
+export function enforcePatchFloors(
+  content: string,
+  markdown: string,
+  floors: { isMachine: boolean; allowRemovingEmbeds?: boolean }
+): void {
+  const before = parseSections(content);
   const after = parseSections(markdown);
   // A patch may not break what was locatable before it.
   if (!before.unterminatedId && before.duplicateIds.length === 0) {
     refuseUnlocatable(after, "after");
   }
 
-  if (writer.isMachine) {
+  if (floors.isMachine) {
     const humanBefore = sectionBlocks(content, before).filter(
       (b) => b.owner === "human"
     );
@@ -649,7 +701,7 @@ export function renderDocumentPatch(
     }
   }
 
-  if (!options.allowRemovingEmbeds) {
+  if (!floors.allowRemovingEmbeds) {
     const removed = removedEmbeds(content, markdown);
     if (removed.length > 0) {
       throw new TRPCError({
@@ -658,18 +710,6 @@ export function renderDocumentPatch(
       });
     }
   }
-
-  return {
-    markdown,
-    previews: previewPatch(content, markdown),
-    replacedSections,
-    aiSectionsBefore: before.sections
-      .filter((s) => sectionOwner(s) === "ai")
-      .map((s) => ({
-        id: s.id,
-        refresher: s.attributes[REFRESHER_SECTION_ATTRIBUTE] ?? null,
-      })),
-  };
 }
 
 // ─── The name ────────────────────────────────────────────────────────────────

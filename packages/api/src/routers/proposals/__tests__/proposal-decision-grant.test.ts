@@ -14,7 +14,12 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ armed: false, reached: false }));
+const h = vi.hoisted(() => ({
+  armed: false,
+  reached: false,
+  /** The filer's latest key use, as the presence read answers it. */
+  filerLastSeenAt: null as string | null,
+}));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -30,6 +35,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   );
   return { ...actual, db };
 });
+// The agent reject rule's presence read (another agent's PENDING request):
+// answered here so the db tripwire still tells "refused" from "allowed".
+vi.mock("../../../services/agent-presence.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  loadAgentPresence: vi.fn(async (ids: readonly string[]) => {
+    return new Map(ids.map((id) => [id, { lastSeenAt: h.filerLastSeenAt }]));
+  }),
+}));
 vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: vi.fn(async () => false),
@@ -234,7 +247,7 @@ describe("applyProposalApproval — the shared approve core (import apply reache
 
 describe("an AGENT key rejects only what its agent authored", () => {
   const AGENT = "agent-1";
-  const proposalBy = (agentUserId: string | null) =>
+  const proposalBy = (agentUserId: string | null, status?: string) =>
     ({
       workspaceId: "ws-1",
       data: {},
@@ -243,18 +256,20 @@ describe("an AGENT key rejects only what its agent authored", () => {
       targetId: null,
       sessionId: null,
       projectId: null,
+      status,
     }) as const;
   async function review(
     agent: string | undefined,
     g: KeyGrant | null,
     author: string | null,
-    action: "reject" | "reopen" = "reject"
+    action: "reject" | "reopen" = "reject",
+    status?: string
   ) {
     h.reached = false;
     const err = await runWithActingAgent(agent, () =>
       runWithGrant(g, () =>
         assertCanReviewProposal({
-          proposal: proposalBy(author),
+          proposal: proposalBy(author, status),
           userId: "user-1",
           action,
           roster: false,
@@ -267,7 +282,7 @@ describe("an AGENT key rejects only what its agent authored", () => {
     return {
       refused:
         err?.code === "FORBIDDEN" &&
-        /^This agent may only /.test(err.message ?? ""),
+        /^This agent may (only|not) /.test(err.message ?? ""),
       reached: h.reached,
     };
   }
@@ -278,11 +293,27 @@ describe("an AGENT key rejects only what its agent authored", () => {
       reached: false,
     });
   });
-  it("refuses another agent's proposal, and reopen too", async () => {
-    expect((await review(AGENT, REJECT_ONLY, "agent-2")).refused).toBe(true);
+  it("refuses another agent's live proposal, and reopen stays own-only", async () => {
+    // The agent reject rule (report e09a9c): another agent's PENDING request
+    // whose filer was seen yesterday and whose session has not ended is a
+    // person's to decide.
+    h.filerLastSeenAt = new Date(Date.now() - 86_400_000).toISOString();
     expect(
-      (await review(AGENT, REJECT_ONLY, "agent-2", "reopen")).refused
+      await review(AGENT, REJECT_ONLY, "agent-2", "reject", "pending")
+    ).toEqual({ refused: true, reached: false });
+    // A door that passes no status gets the stricter verdict.
+    expect((await review(AGENT, REJECT_ONLY, "agent-2")).refused).toBe(true);
+    // Reopen stays own-only, even for an orphaned request.
+    h.filerLastSeenAt = new Date(Date.now() - 15 * 86_400_000).toISOString();
+    expect(
+      (await review(AGENT, REJECT_ONLY, "agent-2", "reopen", "pending")).refused
     ).toBe(true);
+  });
+  it("another agent's pending proposal, its filer inactive 14 days, goes on to the review ladder", async () => {
+    h.filerLastSeenAt = new Date(Date.now() - 15 * 86_400_000).toISOString();
+    expect(
+      await review(AGENT, REJECT_ONLY, "agent-2", "reject", "pending")
+    ).toEqual({ refused: false, reached: true });
   });
   it("its own proposal goes on to the review ladder", async () => {
     expect(await review(AGENT, REJECT_ONLY, AGENT)).toEqual({

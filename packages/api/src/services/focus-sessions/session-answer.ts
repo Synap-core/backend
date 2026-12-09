@@ -2243,6 +2243,32 @@ function withdrawKeepsPersonsStep(p: {
   );
 }
 
+/**
+ * {@link withdrawKeepsPersonsStep} for a slot read from its session: its open
+ * room question and the pod's facts are read here. The same predicate for the
+ * other door that lets an agent take back its own ask (`retireOutput`,
+ * `update-session.ts`), so the two doors keep the same steps with the person.
+ *
+ * NOT COVERED, stated: a room post names its slot by LABEL only (no key), so
+ * after a rename the question is not found here. The pod's facts are read by
+ * session and object, not label. An approval card (`confirmationId`) is filed
+ * only by the status poll, with `askCause: external_approval`, which a rename
+ * keeps (`stampAskProvenance`), so its slot is never the agent's own.
+ */
+export async function slotKeepsPersonsStep(p: {
+  sessionId: string;
+  channelId: string | null;
+  slot: ExpectedOutput;
+}): Promise<boolean> {
+  const [question, facts] = await Promise.all([
+    p.channelId
+      ? findOpenQuestion(p.channelId, { slotLabel: p.slot.label })
+      : Promise.resolve(null),
+    readRelayPodFacts(p.sessionId, p.slot),
+  ]);
+  return withdrawKeepsPersonsStep({ slot: p.slot, question, facts });
+}
+
 /** The stakes a relay to this slot / question is held to. Pure. */
 function relayStakes(p: {
   slot: ExpectedOutput | null;

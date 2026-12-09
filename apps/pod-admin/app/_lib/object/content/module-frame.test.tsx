@@ -22,6 +22,7 @@ import {
   buildCellModuleFrameCsp,
   type CellFrameHostModules,
   type CellFrameProposed,
+  type CellFrameStatus,
   type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
 
@@ -46,6 +47,7 @@ import {
   moduleFrameFailure,
   moduleFrameStatusOf,
   observeNear,
+  observeNearness,
   readsToRefresh,
   writeErrorReceipt,
   writeReceipt,
@@ -221,6 +223,7 @@ function harness(
     },
   } as unknown as BridgeClient;
   const answers: unknown[] = [];
+  const statuses: CellFrameStatus[] = [];
   const onMessage = createModuleFrameHost({
     frameWindow: () => frame,
     client,
@@ -239,6 +242,7 @@ function harness(
     mechanism: opts.mechanism,
     ...(opts.proposed ? { proposed: opts.proposed } : {}),
     onWriteAnswer: (r) => answers.push(r),
+    onStatus: (s) => statuses.push(s),
   });
 
   // The frame's document hands over its reply port first (`frame-channel.ts`
@@ -258,7 +262,7 @@ function harness(
   });
   const send = (data: unknown, source: unknown = frame, origin = "null") =>
     onMessage({ source, origin, data });
-  return { posted, calls, answers, send, frame };
+  return { posted, calls, answers, statuses, send, frame };
 }
 
 const UPDATE = {
@@ -340,6 +344,30 @@ describe("moduleFrameStatusOf — what a frame's status draws", () => {
       })
     ).toBe("not-drawn");
   });
+
+  it("a frame opened without its subject needs input, never a failure (diagnosis 906929e9)", () => {
+    expect(
+      moduleFrameStatusOf({
+        state: "error",
+        message: "This renderer was opened without anything to show.",
+        reason: "needs-subject",
+      })
+    ).toBe("needs-input");
+  });
+
+  it("the seam: a frame's synap:error with reason needs-subject reaches the host as needs input", async () => {
+    const h = harness();
+    await h.send({ type: "synap:ready" });
+    await h.send({
+      type: "synap:error",
+      message: "This renderer was opened without anything to show.",
+      reason: "needs-subject",
+    });
+    const last = h.statuses.at(-1);
+    expect(last).toMatchObject({ state: "error", reason: "needs-subject" });
+    expect(moduleFrameStatusOf(last!)).toBe("needs-input");
+    expect(moduleFrameFailure(last!)).toBeNull();
+  });
 });
 
 describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", () => {
@@ -369,6 +397,29 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
     expect(out).toContain("DOOR");
     expect(out).not.toContain("Couldn’t draw");
     expect(out).not.toContain("Retry");
+  });
+
+  it("a frame opened without its subject asks for one: Display's empty state, no failure, no Retry", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="needs-input"
+        subject="view"
+        failedContent={HANDOFF}
+        door={DOOR}
+        onRetry={() => {}}
+      />
+    );
+    expect(out).toContain('data-preview-state="empty"');
+    expect(out).toContain(
+      "This cell needs something to draw: pick a record or view"
+    );
+    expect(out).toContain("DOOR");
+    expect(out).not.toContain("Couldn’t draw");
+    expect(out).not.toContain("Retry");
+    // The page's own content stays, under the state.
+    expect(out.indexOf("This cell needs something")).toBeLessThan(
+      out.indexOf("HANDOFF-CARD")
+    );
   });
 
   it("a frame that never started names the step, its wait and its tries", () => {
@@ -421,6 +472,13 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
         state: "error",
         message: "Not a list",
         reason: "not-drawn",
+      })
+    ).toBeNull();
+    expect(
+      moduleFrameFailure({
+        state: "error",
+        message: "This renderer was opened without anything to show.",
+        reason: "needs-subject",
       })
     ).toBeNull();
   });
@@ -671,6 +729,51 @@ describe("ModuleFrame — mounts only near the viewport", () => {
     let near = 0;
     observeNear({} as Element, () => (near += 1), undefined);
     expect(near).toBe(1);
+    const seen: boolean[] = [];
+    observeNearness({} as Element, (n) => seen.push(n), undefined);
+    expect(seen).toEqual([true]);
+  });
+
+  it("observeNearness reports every enter AND leave until stopped, at its margin", () => {
+    const made: Array<{
+      fire: (hit: boolean) => void;
+      disconnected: boolean;
+      margin?: string;
+    }> = [];
+    class FakeObserver {
+      record: (typeof made)[number];
+      constructor(
+        cb: (entries: Array<{ isIntersecting: boolean }>) => void,
+        init?: { rootMargin?: string }
+      ) {
+        this.record = {
+          fire: (hit) => cb([{ isIntersecting: hit }]),
+          disconnected: false,
+          margin: init?.rootMargin,
+        };
+        made.push(this.record);
+      }
+      observe() {}
+      disconnect() {
+        this.record.disconnected = true;
+      }
+    }
+    const seen: boolean[] = [];
+    const stop = observeNearness(
+      {} as Element,
+      (n) => seen.push(n),
+      FakeObserver as unknown as typeof IntersectionObserver,
+      "0px"
+    );
+    made[0]!.fire(true);
+    made[0]!.fire(false);
+    made[0]!.fire(true);
+    // A frame that left the screen is told so: it can unmount, and mount again.
+    expect(seen).toEqual([true, false, true]);
+    expect(made[0]!.disconnected).toBe(false);
+    expect(made[0]!.margin).toBe("0px");
+    stop?.();
+    expect(made[0]!.disconnected).toBe(true);
   });
 });
 

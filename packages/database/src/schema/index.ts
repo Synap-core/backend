@@ -145,6 +145,8 @@ export * from "./knowledge-keys.js";
 
 // NEW: Dynamic Widget Registry
 export * from "./widget-definitions.js";
+// Every kept version of a cell definition (0480)
+export * from "./widget-definition-versions.js";
 
 // Frame read log: every read a framed surface asked the frame read door for (0456)
 export * from "./frame-read-log.js";

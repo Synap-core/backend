@@ -16,6 +16,10 @@
     "capture.executeWithSchema",
     "capture.thought",
     "cellInstances.duplicate",
+    "cells.versions.approve",
+    "cells.versions.revise",
+    "cells.versions.saveDraft",
+    "cells.versions.sendForReview",
     "chat.addContextItem",
     "chat.closePersonalConversation",
     "chat.deleteMessagesFrom",
@@ -36,7 +40,6 @@
     "entities.updateMany",
     "events.log",
     "feeds.updateLastFetched",
-    "focusSessions.attachAgent",
     "focusSessions.blockOutput",
     "focusSessions.grantCapability",
     "focusSessions.startOrchestrator",
@@ -81,6 +84,7 @@
     "propertyDefs.changeLifecycleOptions",
     "propertyDefs.delete",
     "propertyDefs.proposeRetire",
+    "proposals.revertItem",
     "proposals.submit",
     "proposals.withdraw",
     "realtime.roomTicket",
@@ -143,6 +147,7 @@
     "workspaces.backfillTeamPersonBridge",
     "workspaces.delete",
     "workspaces.preflightFromDefinition",
-    "workspaces.resetEntities"
+    "workspaces.resetEntities",
+    "workspaces.setHealthIgnore"
   ]
 }

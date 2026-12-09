@@ -28,6 +28,7 @@ import { en, fr } from "./_lib/copy";
 import { MembersByRoleSection } from "./_lib/members-by-role-section";
 import { PendingInvitesSection } from "./_lib/pending-invites-section";
 import { PodAdminsSection } from "./_lib/pod-admins-section";
+import { useConsoleRole } from "../components/side-nav-role";
 
 const CATALOGS = { en, fr };
 
@@ -64,6 +65,10 @@ function MembersInner() {
   const drawerDisclosure = useDisclosure();
 
   const t = useT(CATALOGS);
+  // A member reads the people of their own spaces (`listPodMembers` is
+  // floored on them), nothing more (Lane M): the pod admins list, pending
+  // invites, Add people and the member drawer are a pod admin's.
+  const isAdmin = useConsoleRole() === "admin";
 
   function openMember(member: PodMember, isPodAdmin: boolean) {
     setSelected({ member, isPodAdmin });
@@ -76,44 +81,52 @@ function MembersInner() {
         title={t("title")}
         description={t("description")}
         actions={
-          <Button
-            color="primary"
-            variant="solid"
-            radius="md"
-            size="sm"
-            startContent={<Plus className="h-3.5 w-3.5" />}
-            onPress={inviteDisclosure.onOpen}
-          >
-            {t("add")}
-          </Button>
+          isAdmin ? (
+            <Button
+              color="primary"
+              variant="solid"
+              radius="md"
+              size="sm"
+              startContent={<Plus className="h-3.5 w-3.5" />}
+              onPress={inviteDisclosure.onOpen}
+            >
+              {t("add")}
+            </Button>
+          ) : undefined
         }
       />
 
       <div className="flex flex-col gap-4">
-        <PodAdminsSection
-          podMembers={podMembersQuery.data}
-          onOpenMember={openMember}
-        />
+        {isAdmin && (
+          <PodAdminsSection
+            podMembers={podMembersQuery.data}
+            onOpenMember={openMember}
+          />
+        )}
         <MembersByRoleSection
           members={podMembersQuery.data ?? []}
           isLoading={podMembersQuery.isLoading || isAuthRedirecting}
           isError={podMembersQuery.isError}
-          onOpenMember={(m) => openMember(m, false)}
+          onOpenMember={isAdmin ? (m) => openMember(m, false) : undefined}
         />
-        <PendingInvitesSection />
+        {isAdmin && <PendingInvitesSection />}
       </div>
 
-      <MemberDrawer
-        member={selected?.member ?? null}
-        isPodAdmin={selected?.isPodAdmin ?? false}
-        isOpen={drawerDisclosure.isOpen}
-        onClose={drawerDisclosure.onClose}
-      />
+      {isAdmin && (
+        <>
+          <MemberDrawer
+            member={selected?.member ?? null}
+            isPodAdmin={selected?.isPodAdmin ?? false}
+            isOpen={drawerDisclosure.isOpen}
+            onClose={drawerDisclosure.onClose}
+          />
 
-      <AddPeopleModal
-        isOpen={inviteDisclosure.isOpen}
-        onClose={inviteDisclosure.onClose}
-      />
+          <AddPeopleModal
+            isOpen={inviteDisclosure.isOpen}
+            onClose={inviteDisclosure.onClose}
+          />
+        </>
+      )}
     </PageShell>
   );
 }

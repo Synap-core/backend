@@ -56,6 +56,8 @@ export const PDF_COPY_EN = {
     "“{file}” ({mime}) is not a file pdf.to_pdf can turn into a PDF: it takes an Office document, an image, HTML or Markdown.",
   "pdf.refusal.no_space":
     "There is no space to file the new file in: run the verb in a space (workspaceId).",
+  "pdf.refusal.not_kept":
+    "The engine made the file, but the pod did not keep it: {why}.",
 } as const;
 
 export type PdfCopyKey = keyof typeof PDF_COPY_EN;

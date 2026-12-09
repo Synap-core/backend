@@ -182,8 +182,59 @@ describe("historyRow", () => {
     expect(historyRow(proposal({ viewerCanReview: false })).undo).toBe("none");
   });
 
-  it("makes every row a door to the decision's own page", () => {
-    expect(historyRow(proposal({ id: "a b" })).href).toBe("/proposal/a%20b");
+  it("a decision about no object a page draws: a door to the decision's own page", () => {
+    const row = historyRow(proposal({ id: "a b" }));
+    expect(row.href).toBe("/proposal/a%20b");
+    expect(row.onObject).toBe(false);
+  });
+
+  it("a change to one object, or an approved create: a door straight to the object, the change named (founder, 7 Dec 2026)", () => {
+    const T = "66666666-6666-4666-8666-666666666666";
+    const update = historyRow(
+      proposal({
+        id: "p-9",
+        proposalType: "update",
+        targetType: "document",
+        targetId: T,
+      })
+    );
+    expect(update.href).toBe(`/open/document/${T}?change=p-9`);
+    expect(update.onObject).toBe(true);
+    // Refused: still the object, which draws the decided line.
+    expect(
+      historyRow(
+        proposal({
+          id: "p-9",
+          status: "rejected",
+          proposalType: "update",
+          targetType: "entity",
+          targetId: T,
+        })
+      ).href
+    ).toBe(`/open/entity/${T}?change=p-9`);
+    // An approved create opens the one object it made.
+    const made = historyRow(
+      proposal({
+        id: "p-9",
+        proposalType: "create",
+        targetType: "entity",
+        landed: [{ kind: "entity", id: T, role: "created" }],
+      })
+    );
+    expect(made.href).toBe(`/open/entity/${T}?change=p-9`);
+    expect(made.onObject).toBe(true);
+    // A failed approval: its page owns the next step.
+    expect(
+      historyRow(
+        proposal({
+          id: "p-9",
+          status: "approval_failed",
+          proposalType: "update",
+          targetType: "document",
+          targetId: T,
+        })
+      ).href
+    ).toBe("/proposal/p-9");
   });
 
   it("speaks the person's language through the vocabulary door", () => {

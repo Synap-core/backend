@@ -284,6 +284,7 @@ export const RELATION_EDGE_ROLES = {
   references: RELATED,
   works_at: RELATED,
   deal_for: RELATED,
+  deal_with_company: RELATED,
   advances: { outgoing: "servesAndBlocks", incoming: "work" },
   met_at: RELATED,
   // person --works_on--> X: a PERSON is not a worker kind, but this edge says
@@ -300,6 +301,9 @@ export const RELATION_EDGE_ROLES = {
   // new file --derived_from--> source (PDF tools W1): from the new file, the
   // source is where it came from; from the source, the copy is what it became.
   derived_from: { outgoing: "cameFrom", incoming: "became" },
+  // file --media_for--> subject (the one door for outside media): the file is
+  // a picture, video or attachment OF the subject, a plain tie both ways.
+  media_for: RELATED,
   embedded_in: RELATED,
   visualized_in: RELATED,
 } as const satisfies Readonly<Record<string, EdgeRole>>;

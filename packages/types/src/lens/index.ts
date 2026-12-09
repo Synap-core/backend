@@ -28,6 +28,7 @@ export * from "./home-brief-reads.js";
 export * from "./cell-scope.js";
 export * from "./block-props.js";
 export * from "./block-placeholder.js";
+export * from "./block-door.js";
 export {
   LENS_EMPTY_TITLE_KEY,
   LENS_EMPTY_WHY_KEY,

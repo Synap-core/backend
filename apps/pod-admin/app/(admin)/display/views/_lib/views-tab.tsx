@@ -37,23 +37,15 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../../lib/format";
 import { openIn } from "../../../../../lib/open-in";
-import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { objectMark } from "../../../../_lib/object/kind-icon";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FormModal } from "../../../components/form-modal";
-import {
-  FilterChip,
-  ListCard,
-  ListToolbar,
-} from "../../../components/list-page";
-import {
-  ListSearch,
-  useDebouncedQuery,
-} from "../../../components/list-search-box";
+import { FilterChip, ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill } from "../../../components/status-pill";
-import { DisplayToolbarEnd } from "../../_lib/display-toolbar";
+import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
 import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
 import { useUndrawnViews } from "./use-views-attention";
@@ -71,17 +63,23 @@ import {
 const LIMIT = 50;
 /** The Space chip's id for "no space"; a space id is a UUID, so no clash. */
 const POD_WIDE = "pod-wide";
-const ViewIcon = kindIcon("view");
 
 export function ViewsTab() {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const params = useSearchParams();
   const drawn = readDrawnFilter(params.get(DRAWN_PARAM));
-  const searchBox = useDebouncedQuery();
+  const query = useDisplaySearch();
   const [scope, setScope] = useState<string | null>(null);
   const [type, setType] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
+  // A new search starts the list over (adjusted while rendering, as React
+  // documents for state that follows a value).
+  const [searched, setSearched] = useState(query);
+  if (searched !== query) {
+    setSearched(query);
+    setOffset(0);
+  }
   const [renaming, setRenaming] = useState<AdminViewRow | null>(null);
   const [deleting, setDeleting] = useState<AdminViewRow | null>(null);
   const { layout } = useDisplayLayout();
@@ -115,7 +113,7 @@ export function ViewsTab() {
     {
       limit: LIMIT,
       offset,
-      ...(searchBox.query ? { search: searchBox.query } : {}),
+      ...(query ? { search: query } : {}),
       ...narrow,
       ...(workspaceId !== undefined ? { workspaceId } : {}),
     },
@@ -135,8 +133,7 @@ export function ViewsTab() {
     [matchesNothing, page.data]
   );
   const total = matchesNothing ? 0 : (page.data?.total ?? null);
-  const filtered =
-    !!searchBox.query || scope !== null || type !== null || drawn !== null;
+  const filtered = !!query || scope !== null || type !== null || drawn !== null;
 
   const invalidate = () => void utils.views.adminList.invalidate();
   const rename = trpc.views.update.useMutation({
@@ -194,72 +191,57 @@ export function ViewsTab() {
 
   return (
     <>
-      <ListToolbar
-        search={
-          <ListSearch
-            value={searchBox.input}
-            onChange={(v) => {
-              setOffset(0);
-              searchBox.setInput(v);
-            }}
-            label={t("search")}
-            className=""
+      <DisplayFilters>
+        <FilterChip
+          label={t("filter.space")}
+          allLabel={t("filter.space.all")}
+          value={scope}
+          onChange={(next) => {
+            setOffset(0);
+            setScope(next);
+          }}
+          options={[
+            { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
+            ...(spaces.data ?? []).map((s) => ({
+              id: s.id,
+              label: s.name,
+              icon: Building2,
+            })),
+          ]}
+        />
+        <FilterChip
+          label={t("filter.type")}
+          allLabel={t("filter.type.all")}
+          value={type}
+          onChange={(next) => {
+            setOffset(0);
+            setType(next);
+          }}
+          allCount={census.data?.total ?? null}
+          options={layoutOptions(typeCounts ?? []).map((c) => ({
+            id: c.type,
+            label: label(c.type),
+            count: c.count,
+          }))}
+        />
+        {!statusFailed && (
+          <FilterChip<DrawnFilter>
+            label={t("filter.drawn")}
+            allLabel={t("filter.drawn.all")}
+            value={drawn}
+            param={DRAWN_PARAM}
+            onChange={() => setOffset(0)}
+            showCount={false}
+            options={[
+              { id: "yes", label: t("filter.drawn.yes") },
+              { id: "no", label: t("filter.drawn.no") },
+            ]}
           />
-        }
-        filters={
-          <>
-            <FilterChip
-              label={t("filter.space")}
-              allLabel={t("filter.space.all")}
-              value={scope}
-              onChange={(next) => {
-                setOffset(0);
-                setScope(next);
-              }}
-              options={[
-                { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
-                ...(spaces.data ?? []).map((s) => ({
-                  id: s.id,
-                  label: s.name,
-                  icon: Building2,
-                })),
-              ]}
-            />
-            <FilterChip
-              label={t("filter.type")}
-              allLabel={t("filter.type.all")}
-              value={type}
-              onChange={(next) => {
-                setOffset(0);
-                setType(next);
-              }}
-              allCount={census.data?.total ?? null}
-              options={layoutOptions(typeCounts ?? []).map((c) => ({
-                id: c.type,
-                label: label(c.type),
-                count: c.count,
-              }))}
-            />
-            {!statusFailed && (
-              <FilterChip<DrawnFilter>
-                label={t("filter.drawn")}
-                allLabel={t("filter.drawn.all")}
-                value={drawn}
-                param={DRAWN_PARAM}
-                onChange={() => setOffset(0)}
-                showCount={false}
-                options={[
-                  { id: "yes", label: t("filter.drawn.yes") },
-                  { id: "no", label: t("filter.drawn.no") },
-                ]}
-              />
-            )}
-          </>
-        }
-        tabs={<DisplayToolbarEnd />}
-      />
+        )}
+      </DisplayFilters>
 
       <ListCard
+        variant="flat"
         title={t("list.title")}
         count={total}
         loading={page.isLoading || waitsForDrawn}
@@ -372,11 +354,14 @@ function ViewCard({
 }) {
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
+  // The view's lens mark: its own icon and colour (kanban, calendar, …).
+  const mark = objectMark("view", { subtype: row.type });
   return (
     <div data-row-id={row.id} className="contents">
       <GalleryCard
         href={openIn({ kind: "object", objectKind: "view", id: row.id }).href}
-        Icon={ViewIcon}
+        Icon={mark.Icon}
+        color={mark.color}
         title={name}
         chip={humanizeToken(row.type)}
         description={[
@@ -455,10 +440,12 @@ function ViewRowView({
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
   const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
+  const mark = objectMark("view", { subtype: row.type });
   return (
     <div data-row-id={row.id}>
       <ResourceRow
-        Icon={ViewIcon}
+        Icon={mark.Icon}
+        color={mark.color}
         primary={name}
         secondary={[
           humanizeToken(row.type),

@@ -209,6 +209,20 @@ export function registerInstallationExecutors(): void {
           throw cannotApply(
             `Couldn't apply — the settings asked for ${capabilityKey} are not valid any more: ${resolved.problems.map((p) => p.message).join("; ")}. Nothing was asked of the computer: ask again.`
           );
+        // The locations again, as they stand now: a computer that left the
+        // person's roster since the ask is refused here, never written.
+        const { locationSettingsProblems } =
+          await import("../../../services/installations/locations.js");
+        const located = await locationSettingsProblems({
+          personId: userId,
+          decl,
+          values: resolved.values,
+          installedOn: computer,
+        });
+        if (located.problems.length > 0)
+          throw cannotApply(
+            `Couldn't apply — ${located.problems.map((p) => p.message).join("; ")}. Nothing was asked of the computer: ask again.`
+          );
         settings = resolved.values;
       }
       if (addition) capability = await addCatalogCapability(addition, userId);

@@ -40,6 +40,15 @@ const TEXT_EDITS =
 const TIME_WINDOW =
   "window added to synap_get_entities for the cross-kind time window (decision 34706bfd, backend#1577), after the manifest was frozen";
 
+const RESUME_READ =
+  "the resume read (findings 94452a9c, bdd0dd30): the work graph takes a `query` and a `resume` detail, after the manifest was frozen";
+
+const ASK_PRESENTATION =
+  "a choose ask can lead with one recommendation (`presentation`, backend#1678): the one wire ask offers it, after the manifest was frozen";
+
+const WORK_FIT =
+  "an agent's accepted work is matched before a hand-off, and one agent can be taken off a session (`removeAgentId`; decision a47cab7b), after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -79,6 +88,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_run_playbook.properties.suspendedIntent.maxLength": ALIAS_INTENT_MAX,
   "synap_start_session.properties.params.additionalProperties": VACUOUS_OPEN,
   "synap_update_session.properties.params.additionalProperties": VACUOUS_OPEN,
+  "synap_update_session.properties.addAgentId.description": WORK_FIT,
+  "synap_update_session.properties.removeAgentId": WORK_FIT,
   // backend#1484 (main, after this fixture was frozen): update's criteria
   // replace the WHOLE stored list, the playbook's criteria and the session's
   // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.
@@ -86,6 +97,10 @@ const ACCEPTED: Record<string, string> = {
   // `intents` field in the brief's description.
   "synap_update_space_brief.properties.brief.description":
     "main's space-brief intents: the brief's description names `intents`",
+  // The one door for outside media (design a16285af): a URL is held under
+  // THE per-type table (C4) and an image or a video must be what its bytes are.
+  "synap_store_file.properties.sourceUrl.description":
+    "the one door for outside media: the sourceUrl text names the sniff rule; its caps are the tool's",
   "synap_update_session.properties.criteria.maxItems":
     "the stored-list cap of backend#1484: playbook criteria plus the session's own (24)",
   "synap_set_track_params.properties.params.additionalProperties": VACUOUS_OPEN,
@@ -108,6 +123,29 @@ const ACCEPTED: Record<string, string> = {
   "synap_revise_proposal.properties.patch.properties.textEdits": TEXT_EDITS,
   "synap_revise_proposal.properties.patch.required": TEXT_EDITS,
   "synap_get_entities.properties.window": TIME_WINDOW,
+  "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
+    "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  "synap_set_start_page.properties.viewId":
+    "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  "synap_create_view.properties.initialContent.description":
+    "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  ...Object.fromEntries(
+    [
+      "properties.scope.enum",
+      "properties.scope.description",
+      "properties.projectId",
+    ].map((p) => [
+      `synap_promote_cell_to_renderer.${p}`,
+      "the renderer project scope (0487, founder 7 Dec 2026): RENDERER_SCOPES gains project, with its projectId, after the manifest was frozen",
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      "properties.query",
+      "properties.detail.enum",
+      "properties.detail.description",
+    ].map((p) => [`synap_get_work_graph.${p}`, RESUME_READ])
+  ),
   ...Object.fromEntries(
     ["synap_create_rule", "synap_update_rule"].flatMap((tool) => {
       const s = `${tool}.properties.sentence.properties`;
@@ -123,6 +161,18 @@ const ACCEPTED: Record<string, string> = {
         ]),
       ];
     })
+  ),
+  ...Object.fromEntries(
+    [
+      "synap_ask_person.properties.ask",
+      "synap_post_message.properties.ask",
+      "synap_start_session.properties.outcomes.items.properties.ask",
+      "synap_update_session.properties.outcomes.items.properties.ask",
+      ...["synap_create_playbook", "synap_update_playbook"].flatMap((tool) => [
+        `${tool}.properties.expectedOutputs.items.properties.ask`,
+        `${tool}.properties.stages.items.properties.expectedOutputs.items.properties.ask`,
+      ]),
+    ].map((ask) => [`${ask}.properties.presentation`, ASK_PRESENTATION])
   ),
 };
 

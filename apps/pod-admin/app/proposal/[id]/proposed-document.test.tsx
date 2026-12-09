@@ -50,6 +50,12 @@ const { state, presses, approveCalls, revertCalls, docQueries, ids } =
         isLoading: false,
         error: null,
       })) as () => unknown,
+      /** `renderers.status`: no bundle unless a test installs one. */
+      renderers: { bundle: null, defaults: {}, installed: [] } as unknown,
+      /** The document cell's installed definition (`widgetDefinitions.get`). */
+      cell: undefined as unknown,
+      /** The bundle's host-module manifest (`renderers.hostModuleManifest`). */
+      modules: undefined as unknown,
     },
     docQueries: [] as { input: unknown; enabled: boolean | undefined }[],
     presses: new Map<string, () => void>(),
@@ -162,6 +168,39 @@ vi.mock("../../../lib/trpc", async () => ({
           data: opts?.enabled ? { effectiveProperties: state.defs } : undefined,
         }),
       },
+      getEffectiveRenderers: {
+        useQuery: () => ({ data: undefined, isLoading: false, error: null }),
+      },
+    },
+    // Which renderer draws a document (`useObjectRenderer`), its cell and
+    // the bundle's host modules (`RenderedObject`).
+    renderers: {
+      status: {
+        useQuery: () => ({
+          data: state.renderers,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
+      hostModuleManifest: {
+        useQuery: () => ({
+          data: state.modules,
+          isLoading: state.modules === undefined,
+          error: null,
+          refetch() {},
+        }),
+      },
+    },
+    widgetDefinitions: {
+      get: {
+        useQuery: () => ({
+          data: state.cell,
+          isLoading: false,
+          error: null,
+          refetch() {},
+        }),
+      },
     },
     entities: { get: { useQuery: () => ({ data: undefined }) } },
     documents: {
@@ -210,6 +249,8 @@ import { ProposalReview } from "./ProposalReview";
 import { ProposedDocumentBody } from "./ProposedDocumentBody";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
+import { forgetHostModules } from "../../_lib/object/content/use-host-modules";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 
 const text = (html: string) =>
   html
@@ -279,7 +320,7 @@ function documentCreate(status: string, content: string) {
 
 const render = () =>
   renderToStaticMarkup(
-    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" />
+    <ProposalReview proposalId={ids.PROPOSAL} identity="Grace Hopper" details />
   );
 
 beforeEach(() => {
@@ -290,6 +331,10 @@ beforeEach(() => {
   state.defs = [];
   state.role = "admin";
   state.document = () => ({ data: undefined, isLoading: false, error: null });
+  state.renderers = { bundle: null, defaults: {}, installed: [] };
+  state.cell = undefined;
+  state.modules = undefined;
+  forgetHostModules();
 });
 
 describe("a Create document request, pending", () => {
@@ -505,13 +550,25 @@ describe("an Update document request whose document is an HTML page", () => {
     expect(html).not.toContain("data-text-diff");
   });
 
-  it("offers Result, Before | After and Lines, opening on the result", () => {
+  it("the request page draws it in the same one frame, Before / After a toggle on it", () => {
     state.proposal = documentUpdate("pending");
     state.document = liveDocument("html", PAGE_BEFORE);
-    const out = text(render());
-    expect(out).toContain("Result");
-    expect(out).toContain("Before | After");
+    const html = render();
+    const panel = html.slice(html.indexOf("data-html-update"));
+    // The page frame's own panel (the one the object's page draws), opening
+    // on After, inline here (the object's page draws it full size).
+    expect(html).toContain('data-html-side="after"');
+    expect(panel).toContain('aria-label="Read this change as"');
+    const out = text(panel);
+    expect(out).toContain("Before");
+    expect(out).toContain("After");
     expect(out).toContain("Lines");
+    // The preview tabs are gone: no Result, no two boxes side by side.
+    expect(out).not.toContain("Result");
+    expect(out).not.toContain("Before | After");
+    expect(html).not.toContain("data-html-preview");
+    expect(iframes(panel)).toHaveLength(1);
+    expect(html).not.toContain("data-frame-fill");
   });
 
   it("reads the document by its id, in its raw form", () => {
@@ -528,9 +585,9 @@ describe("an Update document request whose document is an HTML page", () => {
     state.proposal = documentUpdate("approved", { stamped: true });
     // The document is now the AFTER: it must not be taken for the "before".
     state.document = liveDocument("html", PAGE_AFTER);
-    const out = text(render());
-    expect(out).toContain("Before | After");
-    expect(out).not.toContain("only the result is shown");
+    const html = render();
+    expect(html).toContain('aria-label="Read this change as"');
+    expect(text(html)).not.toContain("only the new page is shown");
   });
 
   it("an approved change with nothing stamped shows the result and says why not more", () => {
@@ -538,8 +595,8 @@ describe("an Update document request whose document is an HTML page", () => {
     state.document = liveDocument("html", PAGE_AFTER);
     const html = render();
     const out = text(html);
-    expect(out).toContain("only the result is shown");
-    expect(out).not.toContain("Before | After");
+    expect(out).toContain("only the new page is shown");
+    expect(html).not.toContain('aria-label="Read this change as"');
     expect(iframes(html.slice(html.indexOf("data-html-update")))).toHaveLength(
       1
     );
@@ -694,6 +751,109 @@ describe("a Create document request, drawn as the document in a proposed frame",
     expect(html).not.toMatch(/>\s*Content\s*</);
     // Still to decide: no decided line.
     expect(html).not.toContain("data-decided-line");
+  });
+});
+
+/* Time-dimension plan 3c716c27 P1 (founder, 4 Dec 2026): a proposed
+   document opens as the real document, drawn by the document's own renderer
+   (frame contract 11: the cell is handed the proposed body), never a card. */
+const DOC_CELL = "cell:synap-renderers:document";
+const WITH_DOCUMENT_CELL = {
+  bundle: {
+    slug: "synap-renderers",
+    version: "1",
+    setSha256: "s1",
+    reactVersion: "19.2.3",
+  },
+  defaults: { document: "document" },
+  installed: [
+    {
+      key: DOC_CELL,
+      runtime: "frame",
+      contentKind: "document",
+      viewTypes: [],
+    },
+  ],
+};
+/** The bundle's host modules, read through its manifest (decision a2e3315c). */
+const MODULES = {
+  react: "r",
+  reactDom: "rd",
+  reactDomClient: "rdc",
+  jsxRuntime: "jsx",
+  tokensCss: ":root{}",
+};
+const documentCell = (config?: unknown) => ({
+  typeKey: DOC_CELL,
+  rendererType: "frame",
+  rendererSource: "export default function Doc() { return null; }",
+  workspaceId: null,
+  ...(config === undefined ? {} : { defaultConfig: config }),
+});
+
+describe("a Create document request, drawn by the document's own renderer", () => {
+  beforeEach(async () => {
+    state.renderers = WITH_DOCUMENT_CELL;
+    state.modules = await installHostModulesForTest(MODULES);
+  });
+
+  it("pending: a document cell that declared the proposed input draws it, in the frame, instead of the preview", () => {
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = documentCreate("pending", longBody());
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(frame).toContain("data-proposed-document-rendered");
+    expect(iframes(frame)).toHaveLength(1);
+    // The page's own preview is not drawn beside it: one document, not two.
+    expect(frame).not.toContain("data-proposed-document-body");
+    expect(text(frame)).not.toContain("Read the whole document");
+    // Deciding stays this page's bar, around the frame.
+    expect(text(html)).toContain("Approve");
+  });
+
+  it("a document cell that did not declare it never runs: the page's preview", () => {
+    state.cell = documentCell();
+    state.proposal = documentCreate("pending", longBody());
+    const html = render();
+    const frame = html.slice(html.indexOf('data-proposed-frame="proposed"'));
+    expect(iframes(frame)).toHaveLength(0);
+    expect(frame).toContain('data-proposed-document-body="preview"');
+    expect(text(frame)).toContain("Read the whole document");
+  });
+
+  it("no bundle on the pod: the page's preview, as before", () => {
+    state.renderers = { bundle: null, defaults: {}, installed: [] };
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = documentCreate("pending", longBody());
+    const html = render();
+    expect(iframes(html)).toHaveLength(0);
+    expect(html).toContain('data-proposed-document-body="preview"');
+  });
+
+  it("a whole HTML page never goes to a cell, declared or not: its preview reads nothing", () => {
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = documentCreate(
+      "pending",
+      "<!doctype html><html><body>REPORT</body></html>"
+    );
+    const html = render();
+    expect(html).not.toContain("data-proposed-document-rendered");
+  });
+
+  it("approved: the landed document is drawn by the same renderer, live, its change folded", () => {
+    state.cell = documentCell({ inputs: ["proposed"] });
+    state.proposal = decidedCreate("approved");
+    state.document = liveDocument("markdown", "# Note\n\nBody as it is now.");
+    const html = render();
+    const live = html.slice(
+      html.indexOf("data-live-object"),
+      html.indexOf("data-what-changed")
+    );
+    expect(iframes(live)).toHaveLength(1);
+    // The fold keeps the request as it was asked, never a second cell.
+    const fold = html.slice(html.indexOf("data-what-changed"));
+    expect(fold).not.toContain("data-proposed-document-rendered");
+    expect(text(fold)).toContain("Body as approved.");
   });
 });
 
@@ -1187,7 +1347,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     const fold = foldOf(html);
     expect(text(fold)).toContain("What changed");
     expect(fold).toContain("data-html-update");
-    expect(text(fold)).toContain("Before | After");
+    expect(fold).toContain('aria-label="Read this change as"');
     expect(text(fold)).toContain("The change as it was asked.");
     // A preview in the fold still reads nothing.
     expect(iframes(fold).length).toBeGreaterThan(0);
@@ -1204,7 +1364,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     expect(html).not.toContain("data-what-changed");
     expect(html).toContain('data-proposed-frame="proposed"');
     expect(text(html)).toContain(
-      "Preview. It reads nothing from your pod until approved."
+      "Not approved yet: this page reads none of your data."
     );
     expect(iframes(html).length).toBeGreaterThan(0);
     for (const f of iframes(html)) {
