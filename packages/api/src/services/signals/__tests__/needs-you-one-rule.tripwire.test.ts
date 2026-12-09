@@ -13,7 +13,9 @@
  *
  * DERIVED, never hand-listed: every runner word (`RUNNER_STATES`, plus none)
  * × every stored session status (`SESSION_STATUSES`) × owed / pending /
- * awaiting review, for an accepted session and for an agent's draft. For each,
+ * awaiting review, for an accepted session and for an agent's draft, and, on
+ * an active session (the only status THE rule reads, `nobody-running.ts`),
+ * handed to an agent nobody runs (0497, `notRunning`) or not. For each,
  * the session's ONE row through the per-session rule must equal the union's
  * count of the same session, and "needs you" must agree with "count > 0".
  *
@@ -25,7 +27,9 @@
  * Negative control: the per-session rule without its terminal-wait clause
  * (`needsYouItems` / `needsYouReason` before M1) turns every
  * `needs_permission` / `needs_answer` case red; the scan's old status
- * prefilter (`OPEN_SESSION_STATUSES`) turns the `stale` cases red.
+ * prefilter (`OPEN_SESSION_STATUSES`) turns the `stale` cases red; the rule
+ * without `notRunning` (before the review of #1753) turns every
+ * `notRunning` case with no terminal wait red.
  *
  * NO DATABASE: both sides are pure over the facts.
  */
@@ -59,6 +63,8 @@ interface Case {
   decisions: number;
   awaitingReview: boolean;
   draft: boolean;
+  /** Handed to an agent nobody runs (0497): only ever true on an active session. */
+  notRunning: boolean;
 }
 
 function cases(): Case[] {
@@ -69,14 +75,18 @@ function cases(): Case[] {
         for (const owed of draft ? [0] : [0, 2])
           for (const decisions of draft ? [0] : [0, 1])
             for (const awaitingReview of draft ? [false] : [false, true])
-              out.push({
-                status,
-                runnerState,
-                owed,
-                decisions,
-                awaitingReview,
-                draft,
-              });
+              for (const notRunning of status === "active"
+                ? [false, true]
+                : [false])
+                out.push({
+                  status,
+                  runnerState,
+                  owed,
+                  decisions,
+                  awaitingReview,
+                  draft,
+                  notRunning,
+                });
   return out;
 }
 
@@ -88,6 +98,7 @@ function rowFacts(c: Case): NeedsYouFacts {
     awaitingReview: c.awaitingReview,
     draft: c.draft,
     runnerWait: { status: c.status, runnerState: c.runnerState },
+    notRunning: c.notRunning,
   };
 }
 
@@ -126,9 +137,22 @@ function unionCount(c: Case): number {
   )
     ? terminalWaitOf({ status: c.status, state: c.runnerState })
     : null;
+  // `listSessionsWaitingOnYouToRun`: the terminal wait, else nobody runs
+  // its agent — one row per session.
   const permissionSessions: PermissionSessionSignalInput[] = word
     ? [{ id: S, title: "S", goal: "S", runnerState: word, since: NOW }]
-    : [];
+    : c.notRunning
+      ? [
+          {
+            id: S,
+            title: "S",
+            goal: "S",
+            runnerState: null,
+            notRunning: { agentUserId: "agent-1", agentName: "Agent" },
+            since: NOW,
+          },
+        ]
+      : [];
   // The review scan keeps a row `needsYouReason` calls "review".
   const review = needsYouReason(facts) === "review" ? 1 : 0;
   const clusters = Array.from({ length: c.decisions }, (_, i) => cluster(i));
@@ -148,7 +172,7 @@ function unionCount(c: Case): number {
 }
 
 const label = (c: Case) =>
-  `${c.draft ? "draft" : "accepted"} ${c.status} runner=${c.runnerState ?? "none"} owed=${c.owed} decisions=${c.decisions} review=${c.awaitingReview}`;
+  `${c.draft ? "draft" : "accepted"} ${c.status} runner=${c.runnerState ?? "none"} owed=${c.owed} decisions=${c.decisions} review=${c.awaitingReview}${c.notRunning ? " not-running" : ""}`;
 
 describe("needs you: the session's row and the Inbox count ONE number (M1)", () => {
   const all = cases();
@@ -167,6 +191,9 @@ describe("needs you: the session's row and the Inbox count ONE number (M1)", () 
     expect(waiting.some((c) => c.runnerState === "needs_answer")).toBe(true);
     expect(waiting.some((c) => c.status === "stale")).toBe(true);
     expect(waiting.some((c) => c.draft)).toBe(true);
+    expect(waiting.some((c) => c.notRunning && c.runnerState === null)).toBe(
+      true
+    );
     expect(
       all.some(
         (c) => c.runnerState === "needs_permission" && unionCount(c) === 0
@@ -185,6 +212,17 @@ describe("needs you: the session's row and the Inbox count ONE number (M1)", () 
   it("a failed runner read is not zero: the row's count is unknown", () => {
     expect(
       needsYouItems({ owedFromYou: 0, pendingDecisions: 0, runnerWait: null })
+    ).toBeNull();
+  });
+
+  it("a failed nobody-running read is not zero: the row's count is unknown", () => {
+    expect(
+      needsYouItems({
+        owedFromYou: 0,
+        pendingDecisions: 0,
+        runnerWait: { status: "active", runnerState: null },
+        notRunning: null,
+      })
     ).toBeNull();
   });
 });

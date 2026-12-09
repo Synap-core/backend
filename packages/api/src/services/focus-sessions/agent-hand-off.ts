@@ -51,16 +51,29 @@ import {
   route,
   routeRefusalLine,
 } from "../agent-dispatch/route.js";
+import {
+  readSessionWorkShape,
+  workMisfit,
+} from "../agent-dispatch/work-fit.js";
+import type { SessionWorkShape } from "@synap-core/types/agents";
+import { resolveRouteRefusalLine } from "@synap-core/types/vocabulary";
 
 /**
  * Why `agentId` cannot take `ownerId`'s work, as one sentence the caller can
  * relay — or `null` when the route admits it (or it is a pod agent, see
  * above). An unknown id reads as "does not act for you", like a foreign one.
+ *
+ * With the `session` handed (its shape: `readSessionWorkShape`), the work
+ * must also FIT the agent (decision a47cab7b, `work-fit.ts`): the session's
+ * work protocol is one its template accepts and its computer takes, or the
+ * hand-off is refused here (`wrong_work`), before any person is asked. A
+ * GOAL hand-off passes no session: there is no session's work to match.
  */
 export async function handOffRefusal(p: {
   ownerId: string;
   agentId: string;
   agentName?: string | null;
+  session?: SessionWorkShape | null;
 }): Promise<string | null> {
   const r = await route({
     ownerId: p.ownerId,
@@ -68,13 +81,19 @@ export async function handOffRefusal(p: {
     selector: { agentUserId: p.agentId },
     pool: "owned",
   });
-  if (r.kind !== "refused" || r.reason === "wrong_reach") return null;
+  if (r.kind === "refused" && r.reason === "wrong_reach") return null;
   const who = p.agentName?.trim() || "This agent";
-  return `${routeRefusalLine(r.reason, who)} ${
-    r.reason === "paused"
-      ? "Say so, or hand this to another agent (synap_list_agents)."
-      : "Hand it to one of their agents (synap_list_agents)."
-  }`;
+  if (r.kind === "refused") {
+    return `${routeRefusalLine(r.reason, who)} ${
+      r.reason === "paused"
+        ? "Say so, or hand this to another agent (synap_list_agents)."
+        : "Hand it to one of their agents (synap_list_agents)."
+    }`;
+  }
+  if (!p.session) return null;
+  const misfit = await workMisfit({ agentId: p.agentId, session: p.session });
+  if (!misfit) return null;
+  return `${resolveRouteRefusalLine({ reason: "wrong_work", who, ...misfit })} Hand it to an agent that takes it (synap_list_agents).`;
 }
 
 /** The agents in `agentIds` that are NOT the acting agent (a hand-off), deduped. */
@@ -149,10 +168,14 @@ export async function gateAgentHandOff(p: {
     .from(users)
     .where(eq(users.id, p.agentId))
     .limit(1);
+  // A session hand-off is matched against the session's work; a goal's is not.
+  const session =
+    !p.track && p.sessionId ? await readSessionWorkShape(p.sessionId) : null;
   const refused = await handOffRefusal({
     ownerId: p.userId,
     agentId: p.agentId,
     agentName: agent?.name,
+    session,
   });
   if (refused) return { status: "denied", agentId: p.agentId, reason: refused };
   const perm = p.track
@@ -195,6 +218,65 @@ export async function gateAgentHandOff(p: {
           ...(p.slot ?? {}),
         },
       });
+  if ("denied" in perm && perm.denied) {
+    return { status: "denied", agentId: p.agentId, reason: perm.reason };
+  }
+  if ("proposalId" in perm) {
+    return {
+      status: "proposed",
+      agentId: p.agentId,
+      proposalId: perm.proposalId,
+      proposalType: perm.proposalType,
+      summary: perm.summary,
+      reviewPath: perm.reviewPath,
+      reviewUrl: perm.reviewUrl,
+    };
+  }
+  return { status: "granted", agentId: p.agentId };
+}
+
+/**
+ * An agent taking ANOTHER agent off a session (`removeAgentId`): the same
+ * governed write as handing it on (`focus_session/assign_agent`, propose
+ * unless a rule says auto), so neither half of the roster moves without the
+ * person's say. The proposal carries `removeAgentId`; approving it detaches
+ * that agent (`detachSessionAgent`). An agent removing ITSELF (a worker
+ * refusing a session) and a person never reach this gate. No route question:
+ * taking work away from an agent needs no fit.
+ */
+export async function gateAgentRemoval(p: {
+  userId: string;
+  agentUserId: string;
+  workspaceId: string | null | undefined;
+  sessionId: string;
+  goal: string | null | undefined;
+  title?: string | null;
+  agentId: string;
+  reasoning?: string;
+}): Promise<AgentHandOffDecision> {
+  const [agent] = await db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, p.agentId))
+    .limit(1);
+  const perm = await checkPermissionOrPropose({
+    userId: p.userId,
+    agentUserId: p.agentUserId,
+    workspaceId: p.workspaceId ?? undefined,
+    subjectType: "focus_session",
+    action: "assign_agent",
+    source: "intelligence",
+    ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+    sessionId: p.sessionId,
+    sessionSource: "explicit",
+    data: {
+      id: p.sessionId,
+      goal: p.goal ?? null,
+      ...sessionNameField({ title: p.title, goal: p.goal }),
+      removeAgentId: p.agentId,
+      agentName: agent?.name ?? null,
+    },
+  });
   if ("denied" in perm && perm.denied) {
     return { status: "denied", agentId: p.agentId, reason: perm.reason };
   }

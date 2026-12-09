@@ -269,6 +269,10 @@ export function expandCatalogReference(
  * installing onto `targetWorkspaceId` is an update of THAT space, so RBAC
  * checks the caller's role on it.
  *
+ * A person who is not a pod admin, or their agent, proposes too: a template
+ * reaches the whole pod, so the gate files it as a request only a pod admin
+ * approves (its template rung, `services/capabilities/install-scope.ts`;
+ * finding e5d12f7d).
  * An agent (`agentUserId`) always proposes: `workspace/create` is floored for
  * agents (governance rung 2.09) and `workspace/update` is an ADMIN action.
  * An update stays a proposal even when the agent's key grant leaves out

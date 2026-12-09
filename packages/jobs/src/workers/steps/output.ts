@@ -137,11 +137,9 @@ export async function executeOutputStep(
   // firing a HUMAN-owned automation PROPOSES the THEN-action instead of
   // auto-executing it ungoverned. Absent → owner-only governance, unchanged.
   producerAgentUserId?: string | null,
-  // The run's session opener (founder decision d475fb8c R9): a run opens its
-  // session only when a person must work in it. An entity write hands it to
-  // the governance gate, which opens the session only to file a PROPOSAL; a
-  // write that applies directly opens none. Absent → the proposal carries
-  // `automationContext.focusSessionId` as before.
+  // The run's session opener, handed to the governance gate (decision
+  // d475fb8c R9). Absent → the proposal carries
+  // `automationContext.focusSessionId`.
   openRunSession?: () => Promise<string | undefined>
 ): Promise<Record<string, unknown>> {
   // Deep-resolve all template variables in config

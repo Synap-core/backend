@@ -81,8 +81,8 @@ describe("agent wake refusal fixes", () => {
 
   it.each([
     ["no_template", /Marketplace's Agents tab/],
-    ["no_computer", /Run the Synap worker/],
-    ["no_waker", /Run the Synap worker/],
+    ["no_computer", /Install the waker/],
+    ["no_waker", /Install the waker/],
     ["computer_offline", /Turn it on/],
     ["paused", /Resume it/],
   ])("%s says what to do", (why, words) => {

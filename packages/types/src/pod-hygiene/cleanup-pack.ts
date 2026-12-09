@@ -61,6 +61,7 @@ export const CLEANUP_PACK_ACTIONS = [
   "merge_playbooks",
   "add_link",
   "retire_agent",
+  "move_agent",
   "widen_auto_approve",
   "propose_reaction",
 ] as const;
@@ -89,6 +90,7 @@ export const CLEANUP_ACTION_SUBJECT_KIND = {
   merge_playbooks: "playbook",
   add_link: "entity",
   retire_agent: "agent",
+  move_agent: "agent",
   widen_auto_approve: "agent",
   propose_reaction: "kind",
 } as const satisfies Record<CleanupPackAction, string>;
@@ -147,7 +149,7 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   Record<CleanupPackAction, boolean>
 > = {
   close_session: false,
-  // A withdrawn ask is kept as "Withdrawn"; no door owes it again.
+  // No door owes a withdrawn ask again.
   withdraw_ask: false,
   // `automation.activate` revives an archived row, but no surface offers it
   // on an archived automation yet.
@@ -163,6 +165,8 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   add_link: true,
   // Undo: resume the agent (`agentUsers.setPaused`).
   retire_agent: true,
+  // No door takes an agent off a computer again: the move is one way.
+  move_agent: false,
   // Undo: withdraw the rule request it filed, or revoke the rule it led to.
   widen_auto_approve: true,
   // Undo: re-link with the reactions the link had before.
@@ -194,6 +198,8 @@ export interface CleanupActionParams {
   /** A link `relationType` (a relation def slug) from the subject to `targetId`. */
   add_link: { relationType: string; targetId: string; targetName: string };
   retire_agent: Record<string, never>;
+  /** The agent that runs on no computer moves onto `computerId` (the move door). */
+  move_agent: { computerId: string; computerName: string };
   widen_auto_approve: { rule: CleanupWidenRule };
   /**
    * A reaction declared on the pair `profileRelationId` (`profile_relations`,
@@ -392,7 +398,7 @@ const ACTION_PHRASE: Record<
   withdraw_ask: {
     verb: "withdraw",
     noun: "ask",
-    qualify: (n) => `${n} left on ended or idle sessions`,
+    qualify: (n) => `${n} nobody is waiting on`,
   },
   archive_automation: {
     verb: "archive",
@@ -418,6 +424,11 @@ const ACTION_PHRASE: Record<
     verb: "retire",
     noun: "agent",
     qualify: (n) => `idle ${n}`,
+  },
+  move_agent: {
+    verb: "move",
+    noun: "agent",
+    qualify: (n) => `${n} onto its computer`,
   },
   widen_auto_approve: {
     verb: "grant",
@@ -535,12 +546,30 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
   const str = (v: unknown): string => (typeof v === "string" ? v : "");
   switch (item.action) {
     case "close_session":
-    case "retire_agent":
       return idleLine(evidence, now);
+    case "retire_agent": {
+      // The measured why: a computer the person revoked, or no runner ever
+      // served it. Anything else (and every older item) is plain idleness.
+      const fact = (key: string) =>
+        evidence.facts?.find((f) => f.key === key)?.value;
+      const computer = resolveObjectNoun("machine").toLowerCase();
+      if (fact("why") === "host_revoked") {
+        const host = fact("hostName");
+        return `Its ${computer}${typeof host === "string" && host ? ` ${host}` : ""} was revoked · it cannot work`;
+      }
+      if (fact("why") === "never_served") {
+        return `Nothing has ever run it · no call in ${daysPhrase(Number(fact("daysIdle") ?? 0))}`;
+      }
+      return idleLine(evidence, now);
+    }
+    case "move_agent": {
+      const name = typeof p.computerName === "string" ? p.computerName : "";
+      return `Runs on no ${resolveObjectNoun("machine").toLowerCase()} · its calls come from ${name}`;
+    }
     case "withdraw_ask": {
       // Its session ended, or the reaper marked it idle: either way the
       // evidence is when it was last active.
-      return `No activity on its session for ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} · owed since ${shortDate(evidence.createdAt, now)}`;
+      return `Quiet for ${daysPhrase(wholeDaysBetween(evidence.lastActivityAt ?? evidence.createdAt, now))} · owed since ${shortDate(evidence.createdAt, now)}`;
     }
     case "archive_automation": {
       return `Never ran · created ${daysPhrase(wholeDaysBetween(evidence.createdAt, now))} ago`;
@@ -666,6 +695,12 @@ function paramsReadable(action: CleanupPackAction, params: unknown): boolean {
         isObj(params) &&
         isText(params.winnerId) &&
         typeof params.winnerName === "string"
+      );
+    case "move_agent":
+      return (
+        isObj(params) &&
+        isText(params.computerId) &&
+        typeof params.computerName === "string"
       );
     case "merge_playbooks":
       return (

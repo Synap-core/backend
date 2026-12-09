@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   RENDERER_TARGETS,
-  bindingLensFor,
   bindingSubjectKindFor,
   bindingSubjectKinds,
   isPerObjectBindingKind,
@@ -84,10 +83,10 @@ describe("rendererTargetProblem", () => {
 });
 
 describe("isPerObjectBindingKind", () => {
-  it("is exactly the subject kinds per-object targets are stored under in renderer_bindings", () => {
+  it("is exactly the subject kinds per-object targets are named by (every one but a capability's page-set)", () => {
     const targets = Object.entries(RENDERER_TARGETS)
       .filter(
-        ([, d]) => d.subject === "object" && d.store === "renderer_bindings"
+        ([, d]) => d.subject === "object" && d.store !== "capability_pages"
       )
       .map(([k]) => k)
       .sort();
@@ -95,7 +94,7 @@ describe("isPerObjectBindingKind", () => {
     const stored = targets
       .flatMap((k) => bindingSubjectKinds(k as RendererTargetKind))
       .sort();
-    // A home is stored under the kind its id opens as, never as `home`.
+    // A home is named by the kind its id opens as, never as `home`.
     expect(stored).toEqual([
       "automation",
       "playbook",
@@ -126,12 +125,12 @@ describe("isPerObjectBindingKind", () => {
     expect(bindingSubjectKindFor("run", "playbook_run")).toBe("run");
   });
 
-  it("a space's Home resolves in that space; every other subject keeps the host's lens", () => {
-    expect(bindingLensFor("workspace", "w-1", null)).toBe("w-1");
-    expect(bindingLensFor("workspace", "w-1", "w-2")).toBe("w-1");
-    expect(bindingLensFor("workspace", undefined, "w-2")).toBe("w-2");
-    expect(bindingLensFor("project", "p-1", "w-2")).toBe("w-2");
-    expect(bindingLensFor("playbook", "pb-1", null)).toBeNull();
+  it("a Home is the surface in the scope's detail slot, shared: no personal Home", () => {
+    expect(RENDERER_TARGETS.home.store).toBe("scope_home");
+    expect(rendererTargetProblem("home", "detail", "workspace")).toBeNull();
+    expect(rendererTargetProblem("home", "detail", "user")).toMatch(
+      /Its scopes: workspace, pod, project/
+    );
   });
 });
 

@@ -22,6 +22,11 @@
  * could not be read, nothing is offered and the page says why.
  */
 
+import {
+  isSpaceManageRole,
+  isSpaceWriteRole,
+} from "@synap-core/types/workspaces";
+
 /** Where a kept version stands (`cells.versions.list`, derived on the pod). */
 export type CellVersionState =
   "live" | "superseded" | "draft" | "in_review" | "approved";
@@ -46,11 +51,6 @@ export interface CellAuthority {
   approver: "space" | "pod";
 }
 
-/** The space roles that make a cell version live (the pod's `CELL_LIVE_ROLES`). */
-const LIVE_ROLES: ReadonlySet<string> = new Set(["owner", "admin"]);
-/** The space roles that may write there, so keep a draft. */
-const DRAFT_ROLES: ReadonlySet<string> = new Set(["owner", "admin", "editor"]);
-
 /**
  * What the viewer may do on a cell of `workspaceId` (null = pod-wide), from
  * their role in that space (`workspaces.list`, their memberships) and whether
@@ -72,10 +72,20 @@ export function cellAuthority(input: {
   }
   const role = input.roles.roleIn(input.workspaceId) ?? "";
   return {
-    draft: DRAFT_ROLES.has(role) ? "yes" : "no",
-    approve: LIVE_ROLES.has(role) ? "yes" : "no",
+    // A space writer keeps drafts; a space manager makes a version live
+    // (the pod's `CELL_LIVE_ROLES` is the same list).
+    draft: isSpaceWriteRole(role) ? "yes" : "no",
+    approve: isSpaceManageRole(role) ? "yes" : "no",
     approver: "space",
   };
+}
+
+/**
+ * The number the next saved draft gets: one past the newest kept version (the
+ * pod numbers it so, `cell-versions.ts`), 1 for a cell that keeps none yet.
+ */
+export function nextDraftVersion(rows: readonly CellVersionRow[]): number {
+  return rows.reduce((max, r) => Math.max(max, r.version), 0) + 1;
 }
 
 /**
@@ -110,7 +120,8 @@ export function versionMark(state: CellVersionState): {
 }
 
 export type CellMove =
-  | { kind: "save" }
+  /** Keep the form as a new draft: `version` is the number it will get (null: unknown). */
+  | { kind: "save"; version: number | null }
   | { kind: "send"; version: number }
   /** Make a draft live with no review: an approver's own draft. */
   | { kind: "approve-now"; version: number }
@@ -141,6 +152,8 @@ export function cellMoves(input: {
   authority: CellAuthority;
   /** The cell is made for a kind's card or detail ("Use it for…" applies). */
   appliesToKind: boolean;
+  /** The number a saved draft gets (`nextDraftVersion`); null when the versions are unread. */
+  nextVersion: number | null;
 }): CellMoves {
   const { selected, authority } = input;
   const roleUnknown =
@@ -148,7 +161,11 @@ export function cellMoves(input: {
   // Unsaved changes: saving them is the only move until they are kept.
   if (input.dirty) {
     return authority.draft === "yes"
-      ? { primary: { kind: "save" }, menu: [], waits: null }
+      ? {
+          primary: { kind: "save", version: input.nextVersion },
+          menu: [],
+          waits: null,
+        }
       : { primary: null, menu: [], waits: roleUnknown ? "unknown" : null };
   }
   if (!selected) {
@@ -214,6 +231,23 @@ export function cellMoves(input: {
   }
 }
 
+/**
+ * Is the header's move the page's ONE filled button now? Not while a step
+ * the page opened carries its own filled button: the "Use it for…" sheet the
+ * move opened (the move then shows pressed), or the "Run with my data"
+ * permissions card in the preview (ui-composition: one filled button).
+ */
+export function headerMoveFilled(input: {
+  move: CellMove["kind"] | null;
+  /** The "Use it for…" sheet is open. */
+  applying: boolean;
+  /** The preview's permissions card is open. */
+  askingToRun: boolean;
+}): boolean {
+  if (input.askingToRun) return false;
+  return !(input.move === "apply" && input.applying);
+}
+
 /** Revise a kept version into a new draft: offered to anyone who keeps drafts. */
 export function mayRevise(
   row: CellVersionRow,
@@ -225,7 +259,7 @@ export function mayRevise(
 /** The settings a draft can change from this page, as the form holds them. */
 export interface CellDraftForm {
   name: string;
-  /** "What this cell should do": the cell's description (what the AI drafts from). */
+  /** The cell's description (what it shows, for whom). */
   description: string;
   /** The cell's source, as text. */
   source: string;
@@ -287,6 +321,12 @@ function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
   } catch {
     return { ok: false };
   }
+}
+
+/** The person's JSON when it parses (empty: null), else what the version keeps. */
+export function parsedOr(text: string, kept: unknown): unknown {
+  const parsed = parseJson(text);
+  return parsed.ok ? (parsed.value ?? null) : kept;
 }
 
 /**

@@ -3242,7 +3242,8 @@
               "data-changes",
               "hand-offs",
               "knowledge",
-              "bookkeeping"
+              "bookkeeping",
+              "heads-up"
             ],
             "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
           },
@@ -7572,6 +7573,10 @@
             "required": ["id", "name"]
           },
           "wakesAgents": { "type": "boolean" },
+          "takes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["code", "work-folder"] }
+          },
           "leaseMs": { "type": "integer" },
           "agents": {
             "type": "array",
@@ -7596,9 +7601,10 @@
                     "type": "object",
                     "properties": {
                       "id": { "type": "string" },
-                      "resume": { "type": "boolean", "enum": [true] }
+                      "resume": { "type": "boolean", "enum": [true] },
+                      "running": { "type": "boolean" }
                     },
-                    "required": ["id"]
+                    "required": ["id", "running"]
                   }
                 }
               },
@@ -7617,6 +7623,7 @@
         "required": [
           "computer",
           "wakesAgents",
+          "takes",
           "leaseMs",
           "agents",
           "unreadable"
@@ -7696,6 +7703,72 @@
           "agentType": { "type": "string", "minLength": 1, "maxLength": 64 }
         },
         "required": ["agentUserId"]
+      },
+      "AgentTemplateLean": {
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "harness": { "type": "string" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "worker": { "type": "boolean" },
+          "tried": { "type": "boolean" },
+          "detect": {},
+          "mcp": {},
+          "accepts": {
+            "type": ["array", "null"],
+            "items": { "type": "string" }
+          },
+          "requires": {},
+          "run": {},
+          "wake": {},
+          "timeoutSeconds": { "type": ["integer", "null"] }
+        },
+        "required": [
+          "slug",
+          "name",
+          "harness",
+          "aliases",
+          "worker",
+          "tried",
+          "accepts",
+          "timeoutSeconds"
+        ]
+      },
+      "AgentTemplate": {
+        "allOf": [
+          { "$ref": "#/components/schemas/AgentTemplateLean" },
+          {
+            "type": "object",
+            "properties": {
+              "practices": {
+                "type": "object",
+                "properties": {
+                  "skills": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["skills"]
+              },
+              "toolProfile": { "type": ["string", "null"] },
+              "toolGroups": { "type": "array", "items": { "type": "string" } },
+              "launch": {},
+              "reopen": {},
+              "doors": {
+                "type": ["array", "null"],
+                "items": { "type": "string" }
+              },
+              "triedAt": { "type": ["string", "null"] },
+              "version": { "type": ["string", "null"] }
+            },
+            "required": [
+              "practices",
+              "toolProfile",
+              "toolGroups",
+              "doors",
+              "triedAt",
+              "version"
+            ]
+          }
+        ]
       },
       "InstallationRequestApplied": {
         "anyOf": [
@@ -47585,6 +47658,7 @@
                     "items": { "type": "string" }
                   },
                   "addAgentId": { "type": "string", "minLength": 1 },
+                  "removeAgentId": { "type": "string", "minLength": 1 },
                   "outcomes": {
                     "type": "array",
                     "items": {
@@ -54081,6 +54155,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54200,6 +54275,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54403,6 +54479,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -54518,6 +54595,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -60137,6 +60215,123 @@
                 "schema": {
                   "$ref": "#/components/schemas/ComputerAgentMoveRefusal"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent-templates": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "The agent templates installed on this pod (lean)",
+        "description": "A computer's own key or the person's. Every installed agent template with what a computer needs to detect, connect and run its program. `tried` is the effective one: the official catalog's, or a run that proved this wake and run on this pod.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The installed templates, by slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "templates": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTemplateLean"
+                      }
+                    }
+                  },
+                  "required": ["templates"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The templates could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent-templates/{slug}": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "One installed agent template (full record)",
+        "description": "A computer's own key or the person's. The installed template `slug` with every field the pod keeps for it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "template": { "$ref": "#/components/schemas/AgentTemplate" }
+                  },
+                  "required": ["template"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No template installed by that slug",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The template could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           }

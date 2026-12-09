@@ -318,7 +318,7 @@ const spaceIntentWire = z.object({
   kind: z.enum(["producing", "library"]),
   produces: z.array(producedKindWire),
   /**
-   * The kinds it declares it makes (`intent.produces`, then its own
+   * The kinds it declares it makes (`intent.produces`, then the space's
    * playbooks' output kinds) that have NO lifecycle (founder decision D4):
    * no pipeline, only what was made in the window. Absent = none.
    */

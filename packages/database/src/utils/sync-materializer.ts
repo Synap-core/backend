@@ -63,7 +63,7 @@ export type SyncEvent = z.infer<typeof syncEventSchema>;
  * Parse event type to extract subject + action.
  * e.g. "entity.create.completed" -> { subject: "entity", action: "create" }
  */
-function parseEventType(type: string): {
+export function parseEventType(type: string): {
   subject: string;
   action: string;
 } | null {

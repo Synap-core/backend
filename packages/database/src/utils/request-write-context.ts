@@ -20,7 +20,14 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { RUNNER_STATES, type RunnerState } from "@synap-core/types/units";
+import {
+  RUN_VERDICTS,
+  RUNNER_STATES,
+  type RunLauncher,
+  type RunnerState,
+  type RunVerdict,
+} from "@synap-core/types/units";
+import { isUuid } from "@synap-core/types/property-render";
 import { sql, type SQL } from "drizzle-orm";
 import { PROBE_KEY_SCOPE } from "../schema/api-keys.js";
 import { entities } from "../schema/entities.js";
@@ -64,6 +71,8 @@ export interface RequestWriteContext {
   readonly runnerState?: RunnerStateReport;
   /** 0389 — the model and provider the calling client says it runs on. */
   readonly reportedModel?: ReportedModel;
+  /** 0497 — what a worker's run says about itself (session, live runs, end). */
+  readonly runReport?: RunReport;
   /** W1 — what the calling key may touch (absent = a key with no grant). */
   readonly grant?: KeyGrant;
   /** B4 — the sessions this request's writes were FILED under (see below). */
@@ -856,6 +865,113 @@ export function reportedModelColumns(own: {
   };
 }
 
+// ═══ Concern: RUN REPORT (0497) ══════════════════════════════════════════════
+//
+// What a worker's run says about itself on any key-auth call, parsed HERE once
+// for both doors (MCP and Hub REST). Header names are case-insensitive (the
+// doors read them through Hono). Telemetry: recorded on the run's
+// `session_runners` rows (`services/focus-sessions/session-runners.ts`) and
+// read by the served stamp (`worker-served.ts`); it never enters the client key.
+//
+//   X-Synap-Session      the focus session the run works (its MCP config)
+//   X-Synap-Running      the worker's poll: every live run's X-Synap-Process
+//   X-Synap-Run-Exit     the run's exit code, or its signal name (with `ended`)
+//   X-Synap-Run-Verdict  done | blocked | failed (with `ended`)
+//   X-Synap-Runner       `<program>/<version>`: which program launched it
+//   X-Synap-Runner-Mode  `once`: a one-shot worker, which never stamps the
+//                        agent's served time
+
+export const SESSION_HEADER = "x-synap-session";
+export const RUNNING_HEADER = "x-synap-running";
+export const RUN_EXIT_HEADER = "x-synap-run-exit";
+export const RUN_VERDICT_HEADER = "x-synap-run-verdict";
+export const RUNNER_PROGRAM_HEADER = "x-synap-runner";
+export const RUNNER_MODE_HEADER = "x-synap-runner-mode";
+
+/** The most processes one poll may name (a worker runs a handful at most). */
+export const RUNNING_MAX = 32;
+
+/** The program half of `X-Synap-Runner`, as a launcher (`RUN_LAUNCHERS`). */
+const LAUNCHER_OF: Readonly<Record<string, RunLauncher>> = {
+  "synap-worker": "worker",
+  "synap-waker": "waker",
+  "synap-bridge": "bridge",
+};
+
+/** An exit code (`0`, `137`, `-1`) or a signal name (`SIGTERM`). */
+const EXIT_RE = /^(?:-?\d{1,5}|SIG[A-Z0-9]{2,12})$/;
+
+export interface RunReport {
+  /** The session the run works (`X-Synap-Session`), a uuid. */
+  sessionId?: string;
+  /** The live runs a worker's poll names (`X-Synap-Running`), normalised process keys. */
+  running?: string[];
+  /** How the run's process ended (`X-Synap-Run-Exit`). */
+  exitCode?: string;
+  /** The run's verdict (`X-Synap-Run-Verdict`). */
+  verdict?: RunVerdict;
+  /** The program that launched it (`X-Synap-Runner`). */
+  launchedBy?: RunLauncher;
+  /** A one-shot worker (`X-Synap-Runner-Mode: once`). */
+  once?: boolean;
+}
+
+/**
+ * The run report in a request's headers, or undefined when it says nothing
+ * usable. `read` returns one header's value (any case of its name). A value
+ * that does not parse is dropped, never stored.
+ */
+export function parseRunReport(
+  read: (name: string) => string | null | undefined
+): RunReport | undefined {
+  const clean = (name: string) => {
+    const v = read(name)?.trim();
+    // eslint-disable-next-line no-control-regex
+    return v && v.length <= 2048 && !/[\x00-\x1F\x7F]/.test(v) ? v : "";
+  };
+  const session = clean(SESSION_HEADER);
+  const running = [
+    ...new Set(
+      clean(RUNNING_HEADER)
+        .split(",")
+        .map((p) => parseProcessIdentity(p)?.key)
+        .filter((k): k is string => !!k)
+    ),
+  ].slice(0, RUNNING_MAX);
+  const exit = clean(RUN_EXIT_HEADER);
+  const verdict = RUN_VERDICTS.find(
+    (v) => v === clean(RUN_VERDICT_HEADER).toLowerCase()
+  );
+  const program = clean(RUNNER_PROGRAM_HEADER).split("/")[0] ?? "";
+  const launchedBy = Object.hasOwn(LAUNCHER_OF, program)
+    ? LAUNCHER_OF[program]
+    : undefined;
+  const once = clean(RUNNER_MODE_HEADER).toLowerCase() === "once";
+  const report: RunReport = {
+    ...(isUuid(session) ? { sessionId: session.toLowerCase() } : {}),
+    ...(running.length > 0 ? { running } : {}),
+    ...(EXIT_RE.test(exit) ? { exitCode: exit } : {}),
+    ...(verdict ? { verdict } : {}),
+    ...(launchedBy ? { launchedBy } : {}),
+    ...(once ? { once: true } : {}),
+  };
+  return Object.keys(report).length > 0 ? report : undefined;
+}
+
+/** Run `fn` with the request's run report; nothing usable enters no scope. */
+export function runWithRunReport<T>(
+  read: (name: string) => string | null | undefined,
+  fn: () => T
+): T {
+  const runReport = parseRunReport(read);
+  return runReport ? runWithPatch({ runReport }, fn) : fn();
+}
+
+/** What the calling run says about itself, when it said anything (0497). */
+export function getRequestRunReport(): RunReport | undefined {
+  return storage.getStore()?.runReport;
+}
+
 // ═══ Concern: WHERE THE WRITES LANDED (B4 2026-10-21) ═════════════════════════
 //
 // The MCP door answers every write with the session it was filed under (id +
@@ -872,9 +988,21 @@ export interface WriteSessionFiling {
   readonly projectId: string | null;
 }
 
+/**
+ * One PENDING proposal this request filed (or was handed back as the identical
+ * one already pending), and the session its row names. Read by the MCP door to
+ * hand the agent ONE review link for its pending set (`reviewSetUrl`).
+ */
+export interface FiledProposal {
+  readonly id: string;
+  readonly sessionId: string | null;
+}
+
 /** Mutable on purpose: one ledger per request, appended to by the gate. */
 export interface WriteSessionLedger {
   readonly filings: WriteSessionFiling[];
+  /** The pending proposals this request filed, in filing order, each once. */
+  readonly proposals: FiledProposal[];
 }
 
 /** Run `fn` with an empty ledger the gate fills; read it with {@link getWriteSessionFilings}. */
@@ -882,7 +1010,7 @@ export function runWithWriteSessionLedger<T>(fn: () => T): {
   ledger: WriteSessionLedger;
   result: T;
 } {
-  const ledger: WriteSessionLedger = { filings: [] };
+  const ledger: WriteSessionLedger = { filings: [], proposals: [] };
   const result = runWithPatch({ writeSessions: ledger }, fn);
   return { ledger, result };
 }
@@ -906,6 +1034,20 @@ export function recordWriteSessionFiling(
     return;
   }
   ledger.filings.push({ sessionId, projectId: project });
+}
+
+/**
+ * Record that this request filed the pending proposal `id` (the insert door,
+ * `insertPendingProposal`, calls it for a new row and for a dedup hit alike).
+ * A no-op outside a ledger scope (every door but MCP), and each id once.
+ */
+export function recordFiledProposal(
+  id: string,
+  sessionId: string | null | undefined
+): void {
+  const ledger = storage.getStore()?.writeSessions;
+  if (!ledger || ledger.proposals.some((p) => p.id === id)) return;
+  ledger.proposals.push({ id, sessionId: sessionId ?? null });
 }
 
 // ═══ Concern: A FILING THAT REPLACES A FAILED PROPOSAL (plan 8032a127 D3) ════

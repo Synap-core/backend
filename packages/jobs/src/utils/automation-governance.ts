@@ -45,6 +45,7 @@ import {
   verifyPermission,
   ProposalStatus,
   insertPendingProposal,
+  findExistingPendingDuplicate,
   deriveProposalProjectId,
   proposals,
   entities,
@@ -162,10 +163,9 @@ export interface AutomationGovernanceOpts {
    *  the created proposal so it groups under the session's reviewable card. */
   sessionId?: string;
   /**
-   * Opens the run's session when it has none yet (founder decision d475fb8c
-   * R9: a run opens a session only when a person or agent must work in it).
-   * Called only to file a PENDING proposal, after its step-run dedup; a write
-   * that is granted or denied never opens one.
+   * Opens the run's session when it has none yet (decision d475fb8c R9).
+   * Called only to file a NEW pending proposal; a write that is granted,
+   * denied or deduped opens none.
    */
   openSession?: () => Promise<string | undefined>;
   /** Workflow attribution (D3a): the executing step run + flow node id, stamped
@@ -800,10 +800,6 @@ async function proposeAutomationWrite(opts: {
     }
   }
 
-  // A person must review this write: the run opens its session now, if it
-  // has none yet, so the proposal groups under it (decision d475fb8c R9).
-  const sessionId = opts.sessionId ?? (await opts.openSession?.());
-
   const singularType = subjectType.endsWith("s")
     ? subjectType.slice(0, -1)
     : subjectType;
@@ -828,6 +824,51 @@ async function proposeAutomationWrite(opts: {
   // at the top level, so every existing reader of those keys is unaffected — the
   // only keys that moved are the write payload's own, which is exactly what the
   // approve side was already looking for one level down.
+  const proposalData: Record<string, unknown> = {
+    targetType: singularType,
+    targetId,
+    changeType: action,
+    data,
+    source: "automation",
+    agentUserId,
+    // autonomous: an agent acted on its own (no human in the loop for
+    // automation runs). Mirrors deriveAuthorshipMode(undefined, agentUserId).
+    authorshipMode: "autonomous",
+    // No placeholder WHY: "matched no auto-approve rule" describes the
+    // mechanism, not a cause (`automationWriteSentence` in
+    // @synap-core/types/proposals recognises it on rows written before).
+    ...(reasoning ? { reasoning } : {}),
+    ...(policyReason ? { policyReason } : {}),
+    correlationId: resolvedCorrelationId,
+    ...(automationRunId ? { automationRunId } : {}),
+  };
+
+  // Only a NEW pending proposal opens the run's session (decision d475fb8c
+  // R9). A change already pending (the same webhook event again: the run id
+  // is not in the fingerprint) is returned and opens nothing. Two runs racing
+  // past this peek both open one; the loser's insert returns the winner's row.
+  if (!opts.sessionId && opts.openSession) {
+    const pending = await findExistingPendingDuplicate(
+      {
+        workspaceId,
+        targetType: singularType,
+        targetId,
+        proposalType: action,
+        data: proposalData,
+        agentUserId,
+      },
+      db
+    );
+    if (pending) {
+      logger.info(
+        { proposalId: pending.id, agentUserId, workspaceId, deduped: true },
+        "Automation write matched an existing pending proposal (deduped)"
+      );
+      return { proposed: true, proposalId: pending.id, deduped: true };
+    }
+  }
+  const sessionId = opts.sessionId ?? (await opts.openSession?.());
+
   // OWNER FLOOR (0248) — the EFFECTIVE USER of the acting principal. An
   // automation run has no request context, so unlike every other door there is
   // no `ctx.userId` to read. This door's own RBAC ladder already answers it:
@@ -876,24 +917,7 @@ async function proposeAutomationWrite(opts: {
     targetType: singularType,
     targetId,
     proposalType: action,
-    data: {
-      targetType: singularType,
-      targetId,
-      changeType: action,
-      data,
-      source: "automation",
-      agentUserId,
-      // autonomous: an agent acted on its own (no human in the loop for
-      // automation runs). Mirrors deriveAuthorshipMode(undefined, agentUserId).
-      authorshipMode: "autonomous",
-      // No placeholder WHY: "matched no auto-approve rule" describes the
-      // mechanism, not a cause (`automationWriteSentence` in
-      // @synap-core/types/proposals recognises it on rows written before).
-      ...(reasoning ? { reasoning } : {}),
-      ...(policyReason ? { policyReason } : {}),
-      correlationId: resolvedCorrelationId,
-      ...(automationRunId ? { automationRunId } : {}),
-    },
+    data: proposalData,
     createdBy: agentUserId,
     agentUserId,
     subjectUserId,

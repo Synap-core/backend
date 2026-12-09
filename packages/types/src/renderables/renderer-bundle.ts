@@ -208,7 +208,7 @@ export interface RendererBundleDefaults {
   views?: Record<string, string>;
   /** The cell that draws a text document (`contentKind: "document"`, contract v6). */
   document?: string;
-  /** The cells that draw an engine page (`ENGINE_PAGE_DEFAULT_SLOTS`, contract v15). */
+  /** The cells that draw an engine page (`ENGINE_PAGE_DEFAULT_SLOTS`, contract v16). */
   playbook?: string;
   automation?: string;
   run?: string;
@@ -218,7 +218,7 @@ export interface RendererBundleDefaults {
  * The defaults keys of the engine pages (a playbook, an automation, a run).
  * Each names a cell of the bundle whose contentKind is `entity-detail`, the
  * page slot the pod reads engine pages under. Part of the frame contract's
- * shape (contract 15).
+ * shape (contract 16).
  */
 export const ENGINE_PAGE_DEFAULT_SLOTS = [
   "playbook",

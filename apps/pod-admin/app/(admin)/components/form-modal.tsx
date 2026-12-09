@@ -46,7 +46,11 @@ export function FormModal({
       hideCloseButton={isPending}
     >
       <ModalContent>
+        {/* noValidate: the browser never blocks a submit on its own
+            constraint check; each form's door validates (the pod answers
+            with its problems), and the fields say so in words. */}
         <form
+          noValidate
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
             if (canSubmit && !isPending) onSubmit();

@@ -37,7 +37,7 @@ export const en = {
   "settings.type": "Type",
   "settings.space": "Lives in",
   "settings.changed": "Changed",
-  "reads.title": "What it may read",
+  "reads.title": "What it can read",
   "reads.none": "No pod data: it reads nothing.",
   "reads.any": "Anything you can read",
   "reads.failed": "Couldn’t read what this page may read.",

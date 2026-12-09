@@ -25,7 +25,14 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import { createPageFrameHost } from "./html-frame";
-import { readThroughFrameDoor, type FrameSurface } from "./frame-read-door";
+import {
+  frameReviewKey,
+  frameSurfaceKey,
+  frameSurfaceOfKey,
+  readThroughFrameDoor,
+  reviewLens,
+  type FrameSurface,
+} from "./frame-read-door";
 import type { BridgeClient } from "./html-bridge-reads";
 
 const DOC = "11111111-1111-4111-8111-111111111111";
@@ -196,5 +203,44 @@ describe("the host's project filter rides the door for a cell in a space only", 
       { workspaceId: WS }
     );
     expect(none).not.toHaveProperty("projectFilter");
+  });
+});
+
+describe("one surface key and one review opt-in, for both frames (review round, 8 Dec 2026)", () => {
+  it("a surface goes to its key and back, whatever its id holds", () => {
+    const surfaces: FrameSurface[] = [
+      { kind: "cell", typeKey: "generated:company-card" },
+      { kind: "document", id: "11111111-1111-4111-8111-111111111111" },
+      { kind: "cell-version", cellId: "c@1", version: 4 },
+    ];
+    for (const surface of surfaces) {
+      expect(frameSurfaceOfKey(frameSurfaceKey(surface))).toEqual(surface);
+    }
+    // The page frame's mark keeps its spelling.
+    expect(frameSurfaceKey(surfaces[0]!)).toBe("cell:generated:company-card");
+    expect(frameSurfaceKey(surfaces[2]!)).toBe("cell-version:c@1@4");
+    for (const bad of ["", "cell:", "view:v1", "cell-version:c@0", "x"]) {
+      expect(frameSurfaceOfKey(bad)).toBeNull();
+    }
+  });
+
+  it("only this pod's candidate, with the person's yes, runs on their data", () => {
+    const sample = async () => ({});
+    expect(frameReviewKey(null)).toBe("");
+    expect(frameReviewKey({ source: "pod", sample })).toBe("pod:sample");
+    expect(frameReviewKey({ source: "pod", sample, withMyData: true })).toBe(
+      "pod:mine"
+    );
+    expect(frameReviewKey({ source: "outside", sample })).toBe(
+      "outside:sample"
+    );
+    expect(reviewLens({ source: "pod", sample, withMyData: true })).toEqual({
+      withMyData: true,
+    });
+    expect(reviewLens({ source: "pod", sample, withMyData: false })).toEqual(
+      {}
+    );
+    expect(reviewLens({ source: "outside", sample })).toEqual({});
+    expect(reviewLens(undefined)).toEqual({});
   });
 });

@@ -33,17 +33,23 @@
  *
  * THE SWITCH. `POD_ADMIN_FRAME_CSP` (deploy/.env, read per request, so a
  * restart of the console applies it; no rebuild):
- *   report-only (default)  `Content-Security-Policy-Report-Only`: nothing is
- *                          blocked; a page that tries to leave is reported in
- *                          the reader's browser console.
- *   enforce                `Content-Security-Policy`: the navigation is
- *                          refused.
- *   off                    no header (the state before this file).
- * An unknown value falls back to the default, report-only.
+ *   enforce (default)  `Content-Security-Policy`: the navigation is refused.
+ *   report-only        `Content-Security-Policy-Report-Only`: nothing is
+ *                      blocked; a page that tries to leave is reported in the
+ *                      reader's browser console.
+ *   off                no header (the state before this file).
+ * An unknown value falls back to the default, enforce: a typo never lowers
+ * the protection.
+ *
+ * ENFORCED BY DEFAULT (founder, 8 Dec 2026): every pod is protected without
+ * anyone setting anything. Proven in a real browser (Chromium; Firefox and
+ * WebKit not run): off and report-only let a stored page's frame navigate
+ * out, enforce refuses it with a frame-src violation, and the srcdoc frames
+ * work in all three.
  *
  * ROLLBACK, one switch: `synap config set POD_ADMIN_FRAME_CSP off`, then
- * restart the pod-admin container. Enforcement is opt-in the same way, with
- * `enforce`.
+ * restart the pod-admin container. `report-only` stays selectable the same
+ * way.
  *
  * Not covered: published pages (rendered by the consuming site, report gap
  * G3), and pages excluded from the proxy matcher (`/login`, `/setup`, ...),
@@ -55,7 +61,7 @@ export const FRAME_CSP_ENV = "POD_ADMIN_FRAME_CSP" as const;
 export const FRAME_CSP_MODES = ["report-only", "enforce", "off"] as const;
 export type FrameCspMode = (typeof FRAME_CSP_MODES)[number];
 
-export const FRAME_CSP_DEFAULT_MODE: FrameCspMode = "report-only";
+export const FRAME_CSP_DEFAULT_MODE: FrameCspMode = "enforce";
 
 /** The policy text: every source a child frame of the console may load. */
 export const FRAME_CSP_POLICY = "frame-src 'none'";

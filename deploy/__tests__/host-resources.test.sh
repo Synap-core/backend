@@ -48,7 +48,7 @@ cat > "$TMP/bin/df" <<'D'
 p="${@: -1}"; f="$FAKE/df.$(basename "$p")"
 [ -f "$f" ] || { echo "df: $p: No such file or directory" >&2; exit 1; }
 echo "Filesystem 1-blocks Used Available Capacity Mounted on"
-echo "/dev/fake $(cat "$f") /"
+echo "/dev/fake-$(basename "$p") $(cat "$f") /"
 D
 cat > "$TMP/bin/curl" <<'D'
 #!/usr/bin/env bash
@@ -136,10 +136,25 @@ v="$(violations "$SCHEMA" "$DEPLOY/state/resources.json")"
 [ "$(R '[.disks[] | [.label, .totalBytes, .usedBytes, .availBytes, .usedPct]]')" = '[["data",100000000000,60000000000,40000000000,60],["docker",200000000000,150000000000,30000000000,83.3]]' ] \
   && [ "$(R '.disks[0].path')" = "\"$(cd "$DEPLOY" && pwd -P)\"" ] && [ "$(R '.disks[1].path')" = "\"$FAKE/docker-root\"" ] \
   && ok "full: disks of the deploy dir (data) and Docker's root (docker), df's Use%" || bad "full: disks $(R .disks)"
-[ "$(R '.docker | [.buildCacheBytes, .imagesReclaimableBytes]')" = '[3000000000,3500000000]' ] && R .docker.sampledAt | grep -q T \
-  && ok "full: docker build cache 3 GB (shared not counted), 3.5 GB of images reclaimable (the CLI's formula)" || bad "full: docker $(R .docker)"
+[ "$(R '[.disks[].device]')" = '["/dev/fake-deploy","/dev/fake-docker-root"]' ] \
+  && ok "full: each disk names its device (df's Filesystem column), so one filesystem under two labels is one disk" || bad "full: devices $(R '[.disks[].device]')"
+[ "$(R '.docker | [.buildCacheBytes, .imagesReclaimableBytes, .imagesBytes]')" = '[3000000000,3500000000,5000000000]' ] && R .docker.sampledAt | grep -q T \
+  && ok "full: docker build cache 3 GB (shared not counted), 3.5 GB of images reclaimable (the CLI's formula), 5 GB of images in all" || bad "full: docker $(R .docker)"
 [ "$(stat -c %a "$DEPLOY/state/resources.json" 2>/dev/null || stat -f %Lp "$DEPLOY/state/resources.json")" = 644 ] && [ ! -e "$DEPLOY/state/resources.json.tmp" ] \
   && ok "full: written 0644 (the backend's uid reads it) through a tmp + mv" || bad "full: mode/tmp"
+
+# ── A2. the backup copies on their own disk (finding 411cc554) ──────────────
+# A second disk mounted at backups/postgres (a Proxmox mp0): sampled as its
+# own disk, with its own device, beside data and docker.
+setup mounts
+mkdir -p "$DEPLOY/backups/postgres"
+echo "4000000000000 900000000000 3100000000000" > "$FAKE/df.postgres"   # the HDD: 22.5 %
+FAKE_VIRT_C=lxc heal; rc=$?
+v="$(violations "$SCHEMA" "$DEPLOY/state/resources.json")"
+[ "$rc" = 0 ] && [ -z "$v" ] && ok "mounts: three disks, still valid" || bad "mounts: rc=$rc $v"
+[ "$(R '[.disks[] | [.label, .device, .totalBytes, .usedPct]]')" = '[["data","/dev/fake-deploy",100000000000,60],["docker","/dev/fake-docker-root",200000000000,83.3],["backups","/dev/fake-postgres",4000000000000,22.5]]' ] \
+  && [ "$(R '.disks[2].path')" = "\"$(cd "$DEPLOY" && pwd -P)/backups/postgres\"" ] \
+  && ok "mounts: the backup copies' disk (backups/postgres) is sampled as its own disk, with its device" || bad "mounts: disks $(R .disks)"
 
 # ── B. what cannot be read is null, never 0 ──────────────────────────────────
 setup nulls

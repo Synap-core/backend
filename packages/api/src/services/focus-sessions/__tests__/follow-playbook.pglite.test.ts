@@ -772,8 +772,6 @@ describe("the PROPOSED path is not a silent no-op", () => {
 
 // Decision a93a7086 Q4 (founder, 8 Dec 2026): E3 holds on the follow path,
 // and a param's owed slot retires when its value arrives (finding 08c8dd19).
-// Live before it: 35 of the 200 oldest owed asks were "began following"
-// param cards an agent's follow had filed in the founder's Needs you.
 describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
   const AUDIENCE = {
     name: "audience",

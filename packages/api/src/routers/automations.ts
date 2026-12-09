@@ -22,7 +22,6 @@ import {
 } from "../utils/permission-check.js";
 import { stableStringify } from "../utils/stable-stringify.js";
 import { stampPlaybookRunIds } from "../services/automations/playbook-run-ids.js";
-import { syncPlaybookRunStarters } from "../services/playbooks/playbook-automation-links.js";
 import { normalizeEventSource } from "../lib/event-helpers.js";
 import { getDefaultActiveService } from "../utils/intelligence-routing.js";
 // Import from events/unified sub-path because tsup's code-splitting drops
@@ -110,6 +109,8 @@ import {
   automationDefinitionHash,
   setAutomationStatus,
   withCronTimezone,
+  playbookRunTargets,
+  syncPlaybookRunStarters,
 } from "@synap/database";
 import type {
   AutomationColumnsPatch,
@@ -1054,14 +1055,16 @@ async function insertAutomationAfterGovernance(
     stableId,
   });
   // The playbooks its flow starts, as `starter` join rows (the Process read's
-  // one link). Only for the row written with THIS flow: a same-name survivor
-  // (`created: false`, no stable id) keeps its own flow and rows.
-  if (inserted && (inserted.created || stableId)) {
+  // one link). Only for the row written with THIS flow: this insert's, or
+  // the caller's own row on a retry of its stable id. A same-name survivor
+  // (another automation, returned when the name is taken, with or without a
+  // stable id) keeps its own flow and rows.
+  if (inserted && (inserted.created || inserted.id === stableId)) {
     await syncPlaybookRunStarters(
       database,
       inserted.id,
       input.flowDefinition,
-      null
+      "new"
     );
   }
   return inserted;
@@ -3063,33 +3066,48 @@ export const automationsRouter = router({
         updates.approvedDefinitionHash = null;
       }
 
-      if (input.status !== undefined) {
-        const moved = await setAutomationStatus(database, {
-          id: input.id,
-          from: existing.status,
-          to: input.status,
-          set: updates,
-        });
-        if (moved.length === 0) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: automationStatusConflict(existing.status),
+      const persist = async (writer: typeof database) => {
+        if (input.status !== undefined) {
+          const moved = await setAutomationStatus(writer, {
+            id: input.id,
+            from: existing.status,
+            to: input.status,
+            set: updates,
           });
+          if (moved.length === 0) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: automationStatusConflict(existing.status),
+            });
+          }
+        } else {
+          await writer
+            .update(automations)
+            .set(updates)
+            .where(eq(automations.id, input.id));
         }
+      };
+      // The `starter` rows follow the flow (`syncPlaybookRunStarters`), in
+      // the same transaction as the flow's write: the automation row's lock
+      // orders two concurrent saves, so the rows end as the last flow says.
+      // A flow change where neither flow starts a playbook writes no row and
+      // needs no transaction.
+      const flowStartsPlaybooks =
+        updates.flowDefinition !== undefined &&
+        (playbookRunTargets(updates.flowDefinition).length > 0 ||
+          playbookRunTargets(existing.flowDefinition).length > 0);
+      if (flowStartsPlaybooks) {
+        await database.transaction(async (tx) => {
+          await persist(tx as unknown as typeof database);
+          await syncPlaybookRunStarters(
+            tx,
+            input.id,
+            updates.flowDefinition,
+            existing.flowDefinition
+          );
+        });
       } else {
-        await database
-          .update(automations)
-          .set(updates)
-          .where(eq(automations.id, input.id));
-      }
-      // The playbooks the new flow starts (`starter` rows follow the flow).
-      if (updates.flowDefinition !== undefined) {
-        await syncPlaybookRunStarters(
-          database,
-          input.id,
-          updates.flowDefinition,
-          existing.flowDefinition
-        );
+        await persist(database);
       }
 
       return {

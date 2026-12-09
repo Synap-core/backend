@@ -18,9 +18,11 @@ vi.mock("../../../../_lib/object/content/rendered-object", () => ({
   RenderedObject: (p: {
     subject: { slot: string; entityId: string; profileSlug: string };
     fallback?: ReactNode;
+    sayTooLarge?: boolean;
   }) => (
     <div>
       <p
+        data-say-too-large={p.sayTooLarge ? "" : undefined}
         data-rendered={p.subject.slot}
         data-entity={p.subject.entityId}
         data-kind={p.subject.profileSlug}
@@ -36,9 +38,9 @@ vi.mock("../console/cell-preview", () => ({
 }));
 
 import { en as shell } from "../copy";
-import { en } from "./copy";
+import { en, kindLooksT } from "./copy";
 import type { KindLookRow, PartLook } from "./kind-looks-model";
-import { LookCanvas } from "./look-console";
+import { LookCanvas, lookSummary } from "./look-console";
 
 const part = (name: string, cellKey: string | null): PartLook => ({
   name,
@@ -123,6 +125,8 @@ describe("an open look's canvas", () => {
     expect(out.match(/data-entity="e-1"/g)).toHaveLength(2);
     expect(out.match(/data-kind="account"/g)).toHaveLength(2);
     expect(out).not.toContain("data-preview");
+    // An editor checks the look here: a card too large to run says so.
+    expect(out.match(/data-say-too-large=""/g)).toHaveLength(2);
   });
 
   it("names a chosen cell pod admin cannot draw; only an unchosen part says Synap's default", () => {
@@ -191,5 +195,16 @@ describe("an open look's canvas", () => {
       "utf8"
     );
     expect(source).toMatch(/useState<LookView>\("preview"\)/);
+  });
+});
+
+describe("the look page's summary says what draws the kind (review round, 8 Dec 2026)", () => {
+  it("names its card and detail, never the Looks list's hint again", () => {
+    const t = kindLooksT();
+    const said = lookSummary(ROW.look, t);
+    expect(said).toBe("Card: Account KPI card · Detail: Synap default");
+    expect(said).not.toBe(en["section.hint"]);
+    expect(lookSummary(null, t)).toBeUndefined();
+    expect(lookSummary("failed", t)).toBeUndefined();
   });
 });
