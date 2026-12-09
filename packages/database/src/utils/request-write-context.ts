@@ -27,6 +27,7 @@ import {
   type RunnerState,
   type RunVerdict,
 } from "@synap-core/types/units";
+import { isUuid } from "@synap-core/types/property-render";
 import { sql, type SQL } from "drizzle-orm";
 import { PROBE_KEY_SCOPE } from "../schema/api-keys.js";
 import { entities } from "../schema/entities.js";
@@ -897,8 +898,6 @@ const LAUNCHER_OF: Readonly<Record<string, RunLauncher>> = {
   "synap-bridge": "bridge",
 };
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An exit code (`0`, `137`, `-1`) or a signal name (`SIGTERM`). */
 const EXIT_RE = /^(?:-?\d{1,5}|SIG[A-Z0-9]{2,12})$/;
 
@@ -948,7 +947,7 @@ export function parseRunReport(
     : undefined;
   const once = clean(RUNNER_MODE_HEADER).toLowerCase() === "once";
   const report: RunReport = {
-    ...(UUID_RE.test(session) ? { sessionId: session.toLowerCase() } : {}),
+    ...(isUuid(session) ? { sessionId: session.toLowerCase() } : {}),
     ...(running.length > 0 ? { running } : {}),
     ...(EXIT_RE.test(exit) ? { exitCode: exit } : {}),
     ...(verdict ? { verdict } : {}),
