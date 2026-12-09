@@ -28,6 +28,9 @@ import {
   capabilitiesListAnswer,
   dataKindsAnswer,
   dataMapAnswer,
+  mergeEngineMaps,
+  type DataKindsAnswer,
+  type EngineMapAnswer,
   DATA_MAP_MAX_NODES,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
@@ -853,4 +856,42 @@ export async function runAcrossProjectSpaces(
     spaces: out,
     omitted: Math.max(0, spaces.length - read.length),
   };
+}
+
+/**
+ * Data's map of a project (decision 573c6a88): what is FILED in the
+ * project (`getSystemMapOverview`'s project narrow, the cross-cutting data
+ * lens), read ONCE over the viewer's whole floor. One read, not one per
+ * space: a thing homed in one space that wears a role in another is
+ * counted once, and a link between two of its spaces is kept.
+ */
+export async function readProjectDataKinds(
+  ctx: Context,
+  projectId: string
+): Promise<DataKindsAnswer> {
+  const { graphRouter } = await import("../../routers/graph.js");
+  return dataKindsAnswer(
+    await graphRouter
+      .createCaller(ctx)
+      .getSystemMapOverview({ allData: true, projectId })
+  );
+}
+
+/**
+ * Engine's map of a project (decision 573c6a88): `engine.map` run in every
+ * space of the project the caller reads (at most
+ * `CELL_BRIDGE_PROJECT_MAX_SPACES`, together), answered as ONE map
+ * (`mergeEngineMaps`: a pod-wide part kept once). A space whose read fails
+ * fails the read: a merged map cannot say which part is missing, so it
+ * never draws a partial project as the whole. Spaces past the cap make it
+ * cut.
+ */
+export async function runEngineAcrossProjectSpaces(
+  spaces: readonly string[],
+  run: (workspaceId: string) => Promise<unknown>
+): Promise<EngineMapAnswer> {
+  const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
+  const answers = await Promise.all(read.map((ws) => run(ws)));
+  const merged = mergeEngineMaps(answers as EngineMapAnswer[]);
+  return spaces.length > read.length ? { ...merged, cut: true } : merged;
 }

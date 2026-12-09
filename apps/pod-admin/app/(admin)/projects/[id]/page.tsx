@@ -6,18 +6,18 @@
  * A project's page opens on its Home (`ScopeHome`): what the one resolution
  * answers for its `home` subject (a cell, a page or a bento bound to it),
  * else an INVITATION to make one (decision 544dfb81: nothing is drawn by
- * default). "Change Home" in the header opens the same choices. Its map is
- * the next tab: the `space-map` cell of the pod's renderer bundle, anchored
- * to the project, across every space it spans that the viewer reads
- * (`SpaceMap`, the project lens); `?layer=` focuses one layer.
- * `/open/project/<id>` lands here for a pod admin (`openRedirect`).
+ * default). "Change Home" in the header opens the same choices. Its Map tab
+ * left (decision 573c6a88): the project's Data and Engine, from its
+ * sidebar, are its maps now, and an old map link (`?layer=`, `?tab=map`)
+ * lands there (`mapLinkDestination`). `/open/project/<id>` lands here for a
+ * pod admin (`openRedirect`).
  *
  * States: loading (the page's skeleton), not found (no Retry: the link is
- * stale), failed (Retry), then the name, the Home and the map.
+ * stale), failed (Retry), then the name and the Home.
  */
 
-import { Suspense } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
@@ -28,8 +28,7 @@ import {
   PageShell,
 } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
-import { UrlTabs } from "../../components/url-tabs";
-import { SpaceMap } from "../../../_lib/space-map/space-map";
+import { mapLinkDestination } from "../../components/scope-nav/scope";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import {
@@ -40,8 +39,6 @@ import {
   useHomeState,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
-import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
-import { projectLandingTab } from "../../../_lib/scope-home/model";
 
 export default function ProjectPage() {
   return (
@@ -53,9 +50,18 @@ export default function ProjectPage() {
 
 function ProjectPageInner() {
   const { id } = useParams<{ id: string }>();
-  const layer = parseMapLayer(useSearchParams().get("layer"));
+  const search = useSearchParams();
+  const router = useRouter();
+  // An old map link: the Map tab left, its section is the project's map now.
+  const mapLink = mapLinkDestination(
+    { kind: "project", id },
+    parseMapLayer(search.get("layer")),
+    search.get("tab")
+  );
+  useEffect(() => {
+    if (mapLink) router.replace(mapLink);
+  }, [mapLink, router]);
   const t = useT(SPACE_MAP_CATALOGS);
-  const th = useT(SCOPE_HOME_CATALOGS);
   const query = trpc.projects.get.useQuery(
     { id },
     { retry: false, staleTime: 30_000 }
@@ -120,32 +126,7 @@ function ProjectPageInner() {
           </>
         }
       />
-      <UrlTabs
-        param="tab"
-        ariaLabel={th("home.tabs.label")}
-        // A map link (`?layer=`) opens on the map, focused.
-        defaultKey={projectLandingTab(layer)}
-        tabs={[
-          {
-            key: "home",
-            label: th("home.tab"),
-            content: <ScopeHome scope={homeScope} control={homeControl} />,
-          },
-          {
-            key: "map",
-            label: t("map.tab"),
-            content: (
-              <SpaceMap
-                anchor={{ kind: "project", id: project.id }}
-                workspaceId={project.workspaceId ?? null}
-                name={project.name}
-                layer={layer}
-                door={door}
-              />
-            ),
-          },
-        ]}
-      />
+      <ScopeHome scope={homeScope} control={homeControl} />
       <HomePicker scope={homeScope} control={homeControl} />
     </PageShell>
   );

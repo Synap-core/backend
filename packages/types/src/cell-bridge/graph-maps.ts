@@ -674,3 +674,47 @@ export function parseMapSelection(
   }
   return { type: type as MapSelectionType, id };
 }
+
+// ── Engine's map across a project's spaces (decision 573c6a88) ─────────────
+
+/**
+ * Engine's map of a project: the `engine.map` answers of each of its
+ * spaces as ONE answer. A pod-wide part (a playbook or a tool with no
+ * space) shows in every space's read: kept once, by id, and so is each
+ * edge. Cut when any was.
+ */
+export function mergeEngineMaps(
+  answers: readonly EngineMapAnswer[]
+): EngineMapAnswer {
+  const nodes = new Map<string, EngineMapNode>();
+  const edges = new Map<string, EngineMapEdge>();
+  let cut = false;
+  for (const a of answers) {
+    for (const n of a.nodes) if (!nodes.has(n.id)) nodes.set(n.id, n);
+    for (const e of a.edges) if (!edges.has(e.id)) edges.set(e.id, e);
+    cut = cut || a.cut;
+  }
+  // The one-space caps hold for the merged map too.
+  const kept: EngineMapNode[] = [];
+  const perType = new Map<EngineMapNodeType, number>();
+  for (const n of nodes.values()) {
+    const max =
+      n.type === "tool" ? ENGINE_MAP_MAX_TOOLS : ENGINE_MAP_MAX_PER_TYPE;
+    const count = perType.get(n.type) ?? 0;
+    if (count >= max) {
+      cut = true;
+      continue;
+    }
+    perType.set(n.type, count + 1);
+    kept.push(n);
+  }
+  const ids = new Set(kept.map((n) => n.id));
+  const edgeRows = [...edges.values()].filter(
+    (e) => ids.has(e.source) && ids.has(e.target)
+  );
+  return {
+    nodes: kept,
+    edges: edgeRows.slice(0, ENGINE_MAP_MAX_EDGES),
+    cut: cut || edgeRows.length > ENGINE_MAP_MAX_EDGES,
+  };
+}

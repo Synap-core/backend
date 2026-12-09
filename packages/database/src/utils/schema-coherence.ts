@@ -902,6 +902,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "last_session_id",
     addedBy: "0484_access_refusal_session.sql",
   },
+  // Several ways to connect (0491): the capability installer writes a method
+  // row per way to connect, tied to its anchor tool; a missing column fails
+  // every install of a capability that declares methods[].
+  {
+    table: "tools",
+    column: "method_of",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "tools",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
+  {
+    table: "secrets",
+    column: "auth_method",
+    addedBy: "0491_tool_auth_methods.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {
@@ -2854,6 +2872,58 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "agent_templates",
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
+  },
+  // The run fields a computer reads and the per-pod tried mark (0496): every
+  // agent_templates select reads them, so their absence would 500 the roster.
+  {
+    table: "agent_templates",
+    column: "mcp",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "accepts",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "run",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "requires",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "timeout_seconds",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "launch",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "reopen",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "doors",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_hash",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_at",
+    addedBy: "0496_agent_template_run_fields.sql",
   },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {

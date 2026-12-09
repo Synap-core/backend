@@ -151,6 +151,31 @@ export function parseRunnerClientKey(
 }
 
 /**
+ * THIS request's runner: the client key it is recorded under, and its parts.
+ * A client that named its conversation is that conversation. A worker's run
+ * that never got one (it died before its harness printed its id, 0497) is
+ * still a runner when it names its session (`X-Synap-Session`) and its
+ * process: its row is keyed on the KEY (`key:<apiKeyId>`) with no
+ * conversation (harness and conversation `''`, which no resume reads), so its
+ * end is recorded too. `null` = neither.
+ */
+function requestRunner(): {
+  clientKey: string;
+  parsed: ParsedRunnerKey;
+} | null {
+  const clientKey = getRequestClientKey();
+  const parsed = parseRunnerClientKey(clientKey);
+  if (clientKey && parsed) return { clientKey, parsed };
+  const apiKeyId = getRequestApiKeyId()?.toLowerCase();
+  if (!apiKeyId || !getRequestProcess() || !getRequestRunReport()?.sessionId)
+    return null;
+  return {
+    clientKey: `key:${apiKeyId}`,
+    parsed: { apiKeyId, harness: "", conversationId: "" },
+  };
+}
+
+/**
  * Record that THIS request's client conversation holds `sessionId`'s wait.
  * Reads the client key and cwd the key-auth door entered for the request; a
  * request with no named conversation stamps nothing. Returns whether a row was
@@ -173,9 +198,9 @@ export async function stampSessionRunner(p: {
   /** Claim the run handed to the agent (default true): an ended run does not. */
   claim?: boolean;
 }): Promise<boolean> {
-  const clientKey = getRequestClientKey();
-  const parsed = parseRunnerClientKey(clientKey);
-  if (!clientKey || !parsed) return false;
+  const runner = requestRunner();
+  if (!runner) return false;
+  const { clientKey, parsed } = runner;
   const cwd = getRequestConversationCwd() ?? null;
   const proc = getRequestProcess();
   const report = getRequestRunnerState();
@@ -301,15 +326,22 @@ export async function stampWritingRunner(p: {
   /** The person whose data is in scope (the gate's `userId`). */
   ownerId: string;
   agentUserId?: string | null;
+  /**
+   * The state the request reports, when the stamp is a run NAMING its
+   * session (0497, {@link reportRunnerState}): a new state is read at once,
+   * past this process's minute, and an `ended` run claims nothing.
+   */
+  state?: RunnerState;
   database?: typeof db;
   nowMs?: number;
 }): Promise<boolean> {
+  let key: string | undefined;
   try {
     if (!p.sessionId) return false;
     const proc = getRequestProcess();
-    const clientKey = getRequestClientKey();
-    if (!proc || !clientKey || !parseRunnerClientKey(clientKey)) return false;
-    const key = `${p.sessionId}\u0000${clientKey}\u0000${proc.key}`;
+    const runner = requestRunner();
+    if (!proc || !runner) return false;
+    key = `${p.sessionId}\u0000${runner.clientKey}\u0000${proc.key}${p.state ? `\u0000${p.state}` : ""}`;
     const nowMs = p.nowMs ?? Date.now();
     const last = lastWriteStamp.get(key);
     if (
@@ -328,16 +360,25 @@ export async function stampWritingRunner(p: {
         )
       )
       .limit(1);
-    if (!owned) return false;
+    if (!owned) {
+      logger.info(
+        { sessionId: p.sessionId, personId: p.ownerId },
+        "the session is not the key's person's: no runner recorded"
+      );
+      return false;
+    }
     return await stampSessionRunner({
       sessionId: p.sessionId,
       ownerId: p.ownerId,
       agentUserId: p.agentUserId ?? null,
+      // An ended run claims nothing: it is no longer working the session.
+      claim: p.state !== "ended",
     });
   } catch (err) {
-    // Called with `void` by the gate: it must never reject. A failed stamp
-    // is not remembered, so the next write tries again.
-    lastWriteStamp.clear();
+    // Called with `void` by the gate: it must never reject. The failed stamp
+    // is not remembered, so the next write tries again; every OTHER
+    // throttle stands.
+    if (key !== undefined) lastWriteStamp.delete(key);
     logger.warn(
       { err, sessionId: p.sessionId },
       "writing runner stamp failed (non-fatal)"
@@ -394,6 +435,7 @@ export async function reportRunnerState(
     nowMs?: number;
   } = {}
 ): Promise<number> {
+  let debounceKey: string | undefined;
   try {
     const run = getRequestRunReport();
     const nowMs = opts.nowMs ?? Date.now();
@@ -405,13 +447,16 @@ export async function reportRunnerState(
       });
     }
     const report = getRequestRunnerState();
-    const clientKey = getRequestClientKey();
-    if (!report || !clientKey || !parseRunnerClientKey(clientKey)) return 0;
+    const runner = requestRunner();
+    if (!report || !runner) return 0;
+    const { clientKey } = runner;
     const processKey = getRequestProcess()?.key ?? "";
     if (run?.sessionId && processKey && opts.personId) {
-      await stampNamedSession({
+      // The run's own row, created when it has none yet: a run that died
+      // before its first call is recorded by its end report.
+      await stampWritingRunner({
         sessionId: run.sessionId,
-        personId: opts.personId,
+        ownerId: opts.personId,
         agentUserId: opts.agentUserId ?? null,
         state: report.state,
         database: opts.database,
@@ -423,7 +468,7 @@ export async function reportRunnerState(
     // The debounce: a runner repeats its state on EVERY call; the same word
     // from the same process inside the window costs no query. An end that
     // names its exit or verdict is never skipped.
-    const debounceKey = `${clientKey}\u0000${processKey}`;
+    debounceKey = `${clientKey}\u0000${processKey}`;
     const last = lastReported.get(debounceKey);
     if (
       !endSaid &&
@@ -442,6 +487,8 @@ export async function reportRunnerState(
         stateReportedAt: report.reportedAt,
         ...(ended && run?.exitCode ? { exitCode: run.exitCode } : {}),
         ...(ended && run?.verdict ? { verdict: run.verdict } : {}),
+        // Which program launched it, when this call says (0497).
+        ...(run?.launchedBy ? { launchedBy: run.launchedBy } : {}),
       })
       .where(
         and(
@@ -464,64 +511,13 @@ export async function reportRunnerState(
       .returning({ sessionId: sessionRunners.sessionId });
     return moved.length;
   } catch (err) {
-    // Called with `void` by the doors: it must never reject. A failed write
-    // must not be debounced: the next call tries again.
-    lastReported.clear();
-    lastWriteStamp.clear();
+    // Called with `void` by the doors: it must never reject. The failed write
+    // must not be debounced: the next call tries again. Only ITS key is
+    // forgotten; every other process's debounce and write throttle stand.
+    if (debounceKey !== undefined) lastReported.delete(debounceKey);
     logger.warn({ err }, "runner state report failed (non-fatal)");
     return 0;
   }
-}
-
-/**
- * The row of the session a worker's run NAMES (0497, `X-Synap-Session`):
- * created or refreshed through {@link stampSessionRunner} when the session is
- * `personId`'s, else refused (logged). At most one owner read per (session,
- * conversation, process, state) a minute in this pod process; a new state is
- * read at once. Returns whether a row was written.
- */
-async function stampNamedSession(p: {
-  sessionId: string;
-  personId: string;
-  agentUserId: string | null;
-  state: RunnerState;
-  database?: typeof db;
-  nowMs: number;
-}): Promise<boolean> {
-  const clientKey = getRequestClientKey() ?? "";
-  const proc = getRequestProcess()?.key ?? "";
-  const key = `${p.sessionId}\u0000${clientKey}\u0000${proc}\u0000${p.state}`;
-  const last = lastWriteStamp.get(key);
-  if (
-    last !== undefined &&
-    p.nowMs - last < RUNNER_STAMP_INTERVAL_SECONDS * 1000
-  )
-    return false;
-  rememberWriteStamp(key, p.nowMs);
-  const [owned] = await (p.database ?? db)
-    .select({ id: focusSessions.id })
-    .from(focusSessions)
-    .where(
-      and(
-        eq(focusSessions.id, p.sessionId),
-        eq(focusSessions.userId, p.personId)
-      )
-    )
-    .limit(1);
-  if (!owned) {
-    logger.info(
-      { sessionId: p.sessionId, personId: p.personId },
-      "run report names a session that is not the key's person's: no runner recorded"
-    );
-    return false;
-  }
-  return stampSessionRunner({
-    sessionId: p.sessionId,
-    ownerId: p.personId,
-    agentUserId: p.agentUserId,
-    // An ended run claims nothing: it is no longer working the session.
-    claim: p.state !== "ended",
-  });
 }
 
 /**
@@ -643,6 +639,14 @@ export interface SessionRunner {
   lastSeenAt: string;
   /** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
   live: boolean;
+  /**
+   * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
+   * `X-Synap-Run-Verdict`): the exit code (text, so a signal name fits) and
+   * the verdict (`RUN_VERDICTS`). `null` = it said none; absent on a row not
+   * built by the loader.
+   */
+  exitCode?: string | null;
+  verdict?: string | null;
   /** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
   conversation: AgentConversationRef | null;
 }
@@ -697,6 +701,8 @@ export async function loadSessionRunnersFor(
       provider: sessionRunners.provider,
       firstSeenAt: sessionRunners.firstSeenAt,
       lastSeenAt: sessionRunners.lastSeenAt,
+      exitCode: sessionRunners.exitCode,
+      verdict: sessionRunners.verdict,
       rank: drizzleSql<number>`row_number() OVER (PARTITION BY ${sessionRunners.sessionId} ORDER BY ${sessionRunners.lastSeenAt} DESC)`.as(
         "runner_rank"
       ),
@@ -742,6 +748,8 @@ export async function loadSessionRunnersFor(
       firstSeenAt: asDate(r.firstSeenAt).toISOString(),
       lastSeenAt: lastSeenAt.toISOString(),
       live,
+      exitCode: r.exitCode ?? null,
+      verdict: r.verdict ?? null,
       conversation: resolveAgentConversation({
         clientKey: r.clientKey,
         conversationCwd: r.cwd,

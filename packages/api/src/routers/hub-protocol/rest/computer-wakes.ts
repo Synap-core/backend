@@ -22,6 +22,11 @@
  * live `session_runners` row of the agent, 0497), so the waker skips a
  * session already being run and starts the others: dedupe per session, not
  * per agent.
+ * It also says what the computer TAKES (`takes`, its `agentMetadata.takes`,
+ * every work protocol when absent; decision a47cab7b) and leaves out each
+ * session whose work protocol the agent may not be handed there (its
+ * template's `accepts` ∩ the computer's `takes`, `work-fit.ts`): the waker
+ * never starts a run the worker would refuse.
  *
  * Checks a hub scope (`hub-protocol.read`, every computer key holds it) and,
  * because the poll stamps the key (`apiKeys.workerServedAt`), refuses a
@@ -33,7 +38,15 @@
 
 import { and, db, eq } from "@synap/database";
 import { users } from "@synap/database/schema";
-import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
+import {
+  MACHINE_AGENT_TYPE,
+  WORK_PROTOCOLS,
+  computerTakesOf,
+} from "@synap-core/types/agents";
+import {
+  readAllowedWork,
+  readSessionWorkProtocols,
+} from "../../../services/agent-dispatch/work-fit.js";
 import {
   hasScope,
   logger,
@@ -63,6 +76,8 @@ const ComputerWakesSchema = z
   .object({
     computer: z.object({ id: z.string(), name: z.string().nullable() }),
     wakesAgents: z.boolean(),
+    /** The work protocols this computer takes (every one when it sets none). */
+    takes: z.array(z.enum(WORK_PROTOCOLS)),
     leaseMs: z.number().int(),
     agents: z.array(
       z.object({
@@ -168,10 +183,12 @@ export function registerComputerWakesRoutes(app: HubHono): void {
 
     const wakesAgents = wakesAgentsOf(machine.meta);
     const computer = { id: machine.id, name: machine.name ?? null };
+    const takes = computerTakesOf(machine.meta) ?? [...WORK_PROTOCOLS];
     if (!wakesAgents) {
       return c.json({
         computer,
         wakesAgents: false,
+        takes,
         leaseMs: WAKE_LEASE_MS,
         agents: [],
         unreadable: [],
@@ -213,17 +230,22 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       handedTo.push({ a, items: handed.items });
     }
     // Which of those sessions a run of the agent is on now: ONE read of their
-    // runners. A failed read fails the poll (503), never "nothing runs".
-    let runners;
-    try {
-      runners = await loadSessionRunnersFor(
-        handedTo.flatMap((h) => h.items.map((s) => s.id))
-      );
-    } catch (err) {
+    // runners. And whether each fits the agent here (its template's accepts ∩
+    // this computer's takes): ONE read of the agents, ONE of the sessions. A
+    // failed read fails the poll (503), never "nothing runs" or "it fits".
+    const sessionIds = handedTo.flatMap((h) => h.items.map((s) => s.id));
+    const reads = await Promise.all([
+      loadSessionRunnersFor(sessionIds),
+      readAllowedWork(handedTo.map((h) => h.a.agentUserId)),
+      readSessionWorkProtocols(sessionIds),
+    ]).catch((err: unknown) => {
       logger.warn(
         { err, machineId: machine.id },
-        "computer wakes: runners unreadable"
+        "computer wakes: runners or work fit unreadable"
       );
+      return null;
+    });
+    if (!reads) {
       return c.json(
         {
           code: "ROSTER_UNAVAILABLE",
@@ -232,23 +254,37 @@ export function registerComputerWakesRoutes(app: HubHono): void {
         503
       );
     }
-    const agents = handedTo.map(({ a, items }) => ({
-      agentUserId: a.agentUserId,
-      name: a.name,
-      agentType: a.agentType,
-      template: a.template,
-      wake: a.wake,
-      sessions: items.map((s) => ({
-        id: s.id,
-        ...("resume" in s && s.resume ? { resume: true as const } : {}),
-        running: (runners.get(s.id) ?? []).some(
-          (r) => r.live && r.agentUserId === a.agentUserId
-        ),
-      })),
-    }));
+    const [runners, allowed, protocols] = reads;
+    // A session whose protocol the agent may not be handed here is left out;
+    // one whose row was not found keeps its place (the worker reads it).
+    const fits = (agentUserId: string, sessionId: string) => {
+      const work = protocols.get(sessionId);
+      return !work || (allowed.get(agentUserId) ?? []).includes(work);
+    };
+    const agents = handedTo
+      .map(({ a, items }) => ({
+        a,
+        items: items.filter((s) => fits(a.agentUserId, s.id)),
+      }))
+      .filter(({ items }) => items.length > 0)
+      .map(({ a, items }) => ({
+        agentUserId: a.agentUserId,
+        name: a.name,
+        agentType: a.agentType,
+        template: a.template,
+        wake: a.wake,
+        sessions: items.map((s) => ({
+          id: s.id,
+          ...("resume" in s && s.resume ? { resume: true as const } : {}),
+          running: (runners.get(s.id) ?? []).some(
+            (r) => r.live && r.agentUserId === a.agentUserId
+          ),
+        })),
+      }));
     return c.json({
       computer,
       wakesAgents: true,
+      takes,
       leaseMs: WAKE_LEASE_MS,
       agents,
       unreadable,

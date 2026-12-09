@@ -4,8 +4,8 @@
  * dropping them, and refuses what it would have to guess about.
  */
 import { describe, it, expect } from "vitest";
-import { parseAgentTemplateSpec } from "./agent-template.js";
-import { MCP_TOOL_GROUP_NAMES } from "./tool-surface.js";
+import { parseAgentTemplateSpec } from "./index.js";
+import { MCP_TOOL_GROUP_NAMES } from "../agents/tool-surface.js";
 
 const base = { harness: "hermes", worker: false, tried: true };
 const parse = (extra: Record<string, unknown>) =>
@@ -24,10 +24,8 @@ const refusal = (extra: Record<string, unknown>) => {
 describe("agent template tool surface", () => {
   it("absent: no profile, no groups (the pod's default applies)", () => {
     expect(spec({})).toMatchObject({ toolProfile: null, toolGroups: [] });
-    expect(spec({ toolProfile: null, toolGroups: null })).toMatchObject({
-      toolProfile: null,
-      toolGroups: [],
-    });
+    // Absent means left out: null is not a value the catalog publishes.
+    expect(refusal({ toolProfile: null })).toMatch(/^toolProfile: /);
   });
 
   it("Hermes: entry + read is kept", () => {

@@ -147,14 +147,17 @@ export const CELL_BRIDGE_READ_OPS = {
   // narrowed to one `kind` when asked, one page of at most 250 things.
   // `engine.map`: the playbooks, automations and tools, an automation linked
   // to each playbook it runs and a playbook to each tool it is granted. In
-  // the host's space when it names one, else the viewer's whole floor.
+  // the host's space when it names one, else the viewer's whole floor;
+  // `engine.map` on a project: one map of its spaces
+  // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "kinds.map": [],
   "data.map": ["kind", "limit", "offset"],
   "engine.map": [],
   // What the pod holds, BY KIND (frame contract 19): each kind's count and
   // how the things of two kinds link, with how many links
   // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
-  // host's space when it names one, else the viewer's whole floor.
+  // host's space when it names one, else the viewer's whole floor; on a
+  // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "data.kinds": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
@@ -216,6 +219,18 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
     "capabilities.list",
     "space.health",
   ]);
+
+/**
+ * The pod's maps a project lens answers as ONE map of the op's own shape
+ * (decision 573c6a88: a project's Data and Engine), never per space, so a
+ * map cell draws a project as it draws a space. `data.kinds`: what is filed
+ * in the project, read once over the caller's floor (a thing counted once,
+ * a link between two of its spaces kept). `engine.map`: run in every space
+ * of the project the caller reads, merged (`mergeEngineMaps`); a space
+ * whose read fails fails the read.
+ */
+export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["data.kinds", "engine.map"]);
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;

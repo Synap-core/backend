@@ -540,12 +540,14 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       label: "Claude Code",
       version: null,
       wake: null,
+      run: null,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
       slug: "codex",
       label: "Codex",
       version: null,
       wake: null,
+      run: null,
     });
     // A type that names no template: none, never a guess.
     for (const id of [HOUSE, BOUND, NEVER]) expect(row(id).template).toBeNull();
@@ -711,6 +713,35 @@ describe("readAgentsForHandoff — parity with the route", () => {
         admitted: a.canTakeYourWork,
       });
       expect(r.kind === "refused" ? r.reason : null).toBe(a.whyNot);
+    }
+  });
+});
+
+// Rules out (decision a47cab7b): a picker offering an agent the pod then
+// refuses `wrong_work`. The roster says what each agent may be handed, from
+// the same reader the refusal uses (`readAllowedWork`).
+describe("readAgentsForHandoff — the work each agent may be handed", () => {
+  it("an agent on a computer that takes one protocol reads that one; one on none reads every protocol", async () => {
+    const meta = await q<{ agent_metadata: unknown }>(
+      `select agent_metadata from users where id = $1`,
+      [DEVBOX]
+    );
+    const before = JSON.stringify(meta.rows[0]?.agent_metadata ?? {});
+    await q(
+      `update users set agent_metadata = coalesce(agent_metadata, '{}'::jsonb) || '{"takes":["work-folder"]}'::jsonb where id = $1`,
+      [DEVBOX]
+    );
+    try {
+      const fresh = await readAgentsForHandoff(OWNER, { now: NOW });
+      const of = (id: string) =>
+        fresh.agents.find((a) => a.agentUserId === id)!.allowedWork;
+      expect(of(ON_DEVBOX)).toEqual(["work-folder"]);
+      expect(of(NEVER)).toEqual(["code", "work-folder"]);
+    } finally {
+      await q(`update users set agent_metadata = $2::jsonb where id = $1`, [
+        DEVBOX,
+        before,
+      ]);
     }
   });
 });

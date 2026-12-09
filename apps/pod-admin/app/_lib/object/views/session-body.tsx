@@ -27,7 +27,9 @@
  * Layout A (founder, 2026-10-28): the body at a document's width with a rail
  * beside it, in both frames (`ObjectPage`'s `rail`). The main column, top →
  * down: who started it, the session it is part of, and where it lives
- * (chips, each a door); what it waits
+ * (chips, each a door); who runs it now — the agent, its computer, since
+ * when, or nobody and what to do about it (`session-run.tsx`, from the
+ * packet's `holder`); what it waits
  * on the owner for — the agents' questions and blockers, answered in place,
  * and the changes it proposed, each a door to its review
  * (`session-needs-you.tsx`), led by where its run stands — the stages, the
@@ -85,6 +87,7 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { sessionWorkProtocol } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { openIn, publisherExit } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
@@ -138,6 +141,7 @@ import {
   type SessionStarter,
 } from "../session-status";
 import { objectViewsT } from "./copy";
+import { SessionRunSection } from "./session-run";
 import { useSessionMoves } from "../use-session-moves";
 import {
   CriterionGrade,
@@ -532,6 +536,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           </p>
         )}
 
+        <SessionRunSection
+          sessionId={id}
+          work={sessionWorkProtocol(session)}
+          holder={session.continuation.holder}
+          owner={owner}
+          onRetry={() => void query.refetch()}
+        />
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
         {owner && (
           <NeedsYouSection

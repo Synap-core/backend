@@ -89,6 +89,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
+  db,
   focusSessions,
   users,
   messages,
@@ -1316,6 +1317,137 @@ describe("a worker's run on its runner row (0497)", () => {
       exit_code: "0",
       verdict: "done",
     });
+  });
+
+  it("a run that died before its first call: its end report creates its row, with how it ended and who launched it", async () => {
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-runner": "synap-worker/1.4.0",
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "failed",
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      exit_code: "1",
+      verdict: "failed",
+      launched_by: "worker",
+      agent_user_id: AGENT,
+    });
+  });
+
+  it("…and one that never got a conversation id: its row is keyed on the key and the process", async () => {
+    const { sessionId } = await seed();
+    // No X-Synap-Conversation: the door's client key names no conversation.
+    await runWithCallingKey(KEY_ID, () =>
+      runWithClientKey(
+        `key:${KEY_ID}|call:${randomUUID()}`,
+        () =>
+          runWithRunReport(
+            (name) =>
+              ({
+                "x-synap-session": sessionId,
+                "x-synap-runner": "synap-worker/1.4.0",
+                "x-synap-run-exit": "SIGKILL",
+                "x-synap-run-verdict": "failed",
+              })[name],
+            report(OWNER)
+          ),
+        undefined,
+        RUN,
+        "ended"
+      )
+    );
+    const rows = await q<{
+      client_key: string;
+      harness: string;
+      conversation_id: string;
+      state: string | null;
+      exit_code: string | null;
+      verdict: string | null;
+      launched_by: string | null;
+    }>(
+      `select client_key, harness, conversation_id, state, exit_code, verdict, launched_by
+       from session_runners where session_id = $1 and process_key = $2`,
+      [sessionId, RUN]
+    );
+    expect(rows.rows).toEqual([
+      {
+        client_key: `key:${KEY_ID}`,
+        harness: "",
+        conversation_id: "",
+        state: "ended",
+        exit_code: "SIGKILL",
+        verdict: "failed",
+        launched_by: "worker",
+      },
+    ]);
+    const [r] = await loadSessionRunners(sessionId);
+    expect(r).toMatchObject({
+      state: "ended",
+      live: false,
+      conversation: null,
+    });
+  });
+
+  it("an end from an older worker that names its launcher fills launched_by on the row it never named", async () => {
+    const { sessionId } = await seed();
+    await call(() => stampSessionRunner({ sessionId, ownerId: OWNER }), {
+      state: "busy",
+    });
+    expect((await ledger(sessionId))!.launched_by).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: { "x-synap-runner": "synap-waker/0.3.0" },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      launched_by: "waker",
+    });
+  });
+
+  it("one transient failure forgets only its own key: every other write throttle stands", async () => {
+    const { sessionId } = await seed();
+    let ownerReads = 0;
+    const counted = {
+      select: (...a: Parameters<typeof db.select>) => {
+        ownerReads++;
+        return db.select(...a);
+      },
+    } as unknown as typeof db;
+    const writeStamp = () =>
+      call(
+        () =>
+          stampWritingRunner({
+            sessionId,
+            ownerId: OWNER,
+            agentUserId: AGENT,
+            database: counted,
+          }),
+        { state: "busy" }
+      );
+    await writeStamp();
+    expect(ownerReads).toBe(1);
+    // Another write of the same process fails once (a reset connection).
+    const broken = {
+      update: () => {
+        throw new Error("connection reset");
+      },
+    } as unknown as typeof db;
+    expect(
+      await call(() => reportRunnerState({ database: broken }), {
+        state: "idle",
+      })
+    ).toBe(0);
+    // The write stamp's minute still holds: no second owner read.
+    await writeStamp();
+    expect(ownerReads).toBe(1);
+    // The failed report itself was not debounced: the next one is written.
+    expect(await call(() => reportRunnerState(), { state: "idle" })).toBe(1);
   });
 
   it("the poll's heartbeat keeps the calling key's live runs live, never an ended one", async () => {

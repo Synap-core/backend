@@ -196,6 +196,8 @@ import {
   workspaces,
   workspaceMembers,
   apiKeys,
+  grants,
+  links,
   sessionRunners,
   playbookRuns,
   profiles,
@@ -267,6 +269,8 @@ const TABLES = [
   workspaces,
   workspaceMembers,
   apiKeys,
+  grants,
+  links,
   sessionRunners,
   playbookRuns,
   profiles,
@@ -488,6 +492,11 @@ describe("retire_agent", () => {
     });
 
     await q(`update users set created_at = $2 where id = $1`, [AG, ago(120)]);
+    // A runner served it once: not the "never served" rule, so activity counts.
+    await q(`update api_keys set worker_served_at = $2 where user_id = $1`, [
+      AG,
+      ago(45),
+    ]);
     await q(
       `insert into playbook_runs (id, playbook_id, executor, status, created_by, agent_user_id, started_at)
        values ($1, $2, 'is-agent', 'completed', $3, $4, $5)`,
@@ -574,6 +583,249 @@ describe("retire_agent", () => {
     await expect(revert(out.proposalId, RETIRE_REF)).rejects.toThrow(
       /Paused again since/
     );
+  });
+
+  // ── roster cleanup: a computer revoked, a pull agent nobody ever ran ──────
+
+  const HOST = "machine-host";
+  async function hostMachine(key: "live" | "revoked" | "none") {
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, created_at, updated_at)
+       values ($1, 'host@x.test', 'devbox', 'agent', 'machine', $2, $3, $3)`,
+      [HOST, A, ago(200)]
+    );
+    if (key === "none") return;
+    await q(
+      `insert into api_keys (id, user_id, key_type, is_active, revoked_at, created_at)
+       values ($1, $2, 'hub_inbound', $3, $4, $5)`,
+      [
+        randomUUID(),
+        HOST,
+        key === "live",
+        key === "revoked" ? ago(3) : null,
+        ago(100),
+      ]
+    );
+  }
+
+  it("offers an agent whose computer was revoked, even a recent one that was just active", async () => {
+    await hostMachine("revoked");
+    await idleAgent();
+    await q(
+      `update users set host_user_id = $2, created_at = $3 where id = $1`,
+      [AG, HOST, ago(5)]
+    );
+    await q(`update api_keys set last_used_at = $2 where user_id = $1`, [
+      AG,
+      ago(1),
+    ]);
+    const out = await inspect("retire_agent", AG, {});
+    expect(out).toMatchObject({ ok: true });
+    if (!out.ok) return;
+    const facts = Object.fromEntries(
+      out.evidence.facts!.map((f) => [f.key, f.value])
+    );
+    expect(facts.why).toBe("host_revoked");
+    expect(facts.hostName).toBe("devbox");
+
+    // Filed and approved: paused through the door, never deleted.
+    const filed = await file("retire_agent", AG);
+    if (filed.status !== "proposed") throw new Error("not filed");
+    await approve(filed.proposalId, A);
+    expect(
+      (await row(filed.proposalId)).data.outcomes[RETIRE_REF].outcome
+    ).toBe("applied");
+    const agent = (await q(`select * from users where id = $1`, [AG])).rows[0]!;
+    expect(agent.agent_paused_at).not.toBeNull();
+  });
+
+  it("does not offer a recent agent on a live or a key-less computer", async () => {
+    await hostMachine("live");
+    await idleAgent();
+    await q(
+      `update users set host_user_id = $2, created_at = $3 where id = $1`,
+      [AG, HOST, ago(5)]
+    );
+    expect(await inspect("retire_agent", AG, {})).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/^Made less than/),
+    });
+    await q(`delete from api_keys where user_id = $1`, [HOST]);
+    expect(await inspect("retire_agent", AG, {})).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/^Made less than/),
+    });
+  });
+
+  it("offers a pull agent no runner ever served whose keys sat unused for 30 days, whatever else it did", async () => {
+    await idleAgent();
+    // A recent run: it does not make a never-served agent work.
+    await q(
+      `insert into playbook_runs (id, playbook_id, executor, status, created_by, agent_user_id, started_at)
+       values ($1, $2, 'is-agent', 'completed', $3, $4, $5)`,
+      [randomUUID(), randomUUID(), A, AG, ago(2)]
+    );
+    const out = await inspect("retire_agent", AG, {});
+    expect(out).toMatchObject({ ok: true });
+    if (!out.ok) return;
+    const facts = Object.fromEntries(
+      out.evidence.facts!.map((f) => [f.key, f.value])
+    );
+    expect(facts.why).toBe("never_served");
+    expect(facts.daysIdle).toBe(45);
+
+    // A runner served it once: the rule no longer applies.
+    await q(`update api_keys set worker_served_at = $2 where user_id = $1`, [
+      AG,
+      ago(45),
+    ]);
+    expect(await inspect("retire_agent", AG, {})).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/^Active in the last/),
+    });
+  });
+
+  it("does not offer a never-served pull agent whose key was used within 30 days", async () => {
+    await idleAgent();
+    await q(`update api_keys set last_used_at = $2 where user_id = $1`, [
+      AG,
+      ago(10),
+    ]);
+    expect(await inspect("retire_agent", AG, {})).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/^Active in the last/),
+    });
+  });
+});
+
+// ── move_agent ───────────────────────────────────────────────────────────────
+
+const MOVE_REF = stableItemRef("move_agent", AG);
+const BOX = "machine-box";
+const MAC = "machine-mac";
+const NO_PARAMS = { computerId: "", computerName: "" };
+
+async function twin(labels: string[]) {
+  await q(
+    `insert into users (id, email, name, user_type, agent_type, created_by_user_id, created_at, updated_at)
+     values ($1, 'twin@x.test', 'Claude Code', 'agent', 'claude-code', $2, $3, $3)`,
+    [AG, A, ago(120)]
+  );
+  for (const label of labels) {
+    await q(
+      `insert into api_keys (id, user_id, key_type, instance_label, last_used_at, is_active)
+       values ($1, $2, 'hub_inbound', $3, $4, true)`,
+      [randomUUID(), AG, label, ago(3)]
+    );
+  }
+}
+
+async function computer(id: string, name: string, hostname?: string) {
+  await q(
+    `insert into users (id, email, name, user_type, agent_type, created_by_user_id, agent_metadata, created_at, updated_at)
+     values ($1, $2, $3, 'agent', 'machine', $4, $5::jsonb, $6, $6)`,
+    [
+      id,
+      `${id}@x.test`,
+      name,
+      A,
+      JSON.stringify(hostname ? { hostname } : {}),
+      ago(200),
+    ]
+  );
+  await q(
+    `insert into api_keys (id, user_id, key_type, is_active, created_at)
+     values ($1, $2, 'hub_inbound', true, $3)`,
+    [randomUUID(), id, ago(100)]
+  );
+}
+
+describe("move_agent", () => {
+  it("offers the move when its key's label names exactly one computer, and moves the SAME agent through the move door", async () => {
+    await computer(BOX, "devbox");
+    await computer(MAC, "MacBook");
+    await twin(["Devbox"]);
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toMatchObject({
+      ok: true,
+      params: { computerId: BOX, computerName: "devbox" },
+    });
+
+    const filed = await file("move_agent", AG);
+    if (filed.status !== "proposed") throw new Error("not filed");
+    expect((await row(filed.proposalId)).data.items[0].reversible).toBe(false);
+    await approve(filed.proposalId, A);
+    expect((await row(filed.proposalId)).data.outcomes[MOVE_REF].outcome).toBe(
+      "applied"
+    );
+    const moved = (await q(`select * from users where id = $1`, [AG])).rows[0]!;
+    expect(moved.host_user_id).toBe(BOX);
+  });
+
+  it("matches a computer by its hostname too", async () => {
+    await computer(BOX, "the build box", "devbox.local");
+    await twin(["devbox"]);
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toMatchObject({
+      ok: true,
+      params: { computerId: BOX },
+    });
+  });
+
+  it("refuses when the keys name two computers, none, or no label", async () => {
+    await computer(BOX, "devbox");
+    await computer(MAC, "MacBook");
+    await twin(["devbox", "macbook"]);
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toEqual({
+      ok: false,
+      reason: "Its keys name more than one computer",
+    });
+    await q(
+      `update api_keys set instance_label = 'laptop' where user_id = $1`,
+      [AG]
+    );
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toEqual({
+      ok: false,
+      reason: "No computer of this person has that name",
+    });
+    await q(`update api_keys set instance_label = null where user_id = $1`, [
+      AG,
+    ]);
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toEqual({
+      ok: false,
+      reason: "Its keys name no computer",
+    });
+  });
+
+  it("refuses an agent already on a computer, and a place another agent holds there", async () => {
+    await computer(BOX, "devbox");
+    await twin(["devbox"]);
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, created_at, updated_at)
+       values ('agent-holder', 'h@x.test', 'Claude Code on devbox', 'agent', 'claude-code', $1, $2, $3, $3)`,
+      [A, BOX, ago(50)]
+    );
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/^Another agent already runs there/),
+    });
+    await q(`delete from users where id = 'agent-holder'`);
+    await q(`update users set host_user_id = $2 where id = $1`, [AG, BOX]);
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toEqual({
+      ok: false,
+      reason: "Not a computer-less agent of this person",
+    });
+  });
+
+  it("refuses a computer that was revoked", async () => {
+    await computer(BOX, "devbox");
+    await q(
+      `update api_keys set is_active = false, revoked_at = now() where user_id = $1`,
+      [BOX]
+    );
+    await twin(["devbox"]);
+    expect(await inspect("move_agent", AG, NO_PARAMS)).toEqual({
+      ok: false,
+      reason: "That computer was revoked",
+    });
   });
 });
 

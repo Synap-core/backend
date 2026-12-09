@@ -2722,24 +2722,36 @@ export interface SessionPostRef {
 	/** For `slot`: the slot's declared label. */
 	label?: string;
 }
-declare const AGENT_WAKE_PARAM_TYPES: readonly [
-	"text",
-	"model",
-	"path"
-];
-export type AgentWakeParamType = (typeof AGENT_WAKE_PARAM_TYPES)[number];
-/** How a computer starts the program on handed work: data, never a shell line. */
-export interface AgentTemplateWake {
-	program: string;
-	args: string[];
-	params?: Record<string, {
-		required?: boolean;
-		type: AgentWakeParamType;
+declare const agentWakeSchema: z.ZodObject<{
+	args: z.ZodArray<z.ZodString>;
+	env: z.ZodOptional<z.ZodObject<{
+		strip: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	}, z.core.$strict>>;
+	params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			model: "model";
+			path: "path";
+			text: "text";
+		}>;
+	}, z.core.$strict>>>;
+	program: z.ZodString;
+}, z.core.$strict>;
+export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
+declare const agentRunSchema: z.ZodObject<{
+	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	output: z.ZodEnum<{
+		"stream-json": "stream-json";
+		text: "text";
 	}>;
-	env?: {
-		strip?: string[];
-	};
-}
+	resumeArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	sessionArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	verdict: z.ZodEnum<{
+		"exit-code": "exit-code";
+		"worker-result-line": "worker-result-line";
+	}>;
+}, z.core.$strict>;
+export type AgentTemplateRun = z.infer<typeof agentRunSchema>;
 declare const AGENT_WAKE_STATES: readonly [
 	"awake",
 	"can_wake",
@@ -2786,6 +2798,11 @@ export interface AgentTemplateRef {
 	 * (the pod holds no wake block for it).
 	 */
 	wake: AgentTemplateWake | null;
+	/**
+	 * How a run of that wake is read (`agent_templates.run`), as installed;
+	 * `null` = the installed template declares none, or it is built in.
+	 */
+	run: AgentTemplateRun | null;
 }
 /** What a person can choose: Synap AI, or one of their agents. */
 export type RunChoice = {
@@ -2941,6 +2958,11 @@ export interface PlaybookRunChoice {
 	/** What the next run would do, by the same rule the run uses. */
 	next: RunOn;
 }
+declare const WORK_PROTOCOLS: readonly [
+	"code",
+	"work-folder"
+];
+export type WorkProtocol = (typeof WORK_PROTOCOLS)[number];
 export type AgentDirection = "external" | "house";
 /**
  * How one agent's writes land (founder, 2026-09-28: "reversible writes act"):
@@ -3110,6 +3132,14 @@ export interface AgentMetadata {
 	 * Absent = off, the default.
 	 */
 	wakesAgents?: boolean;
+	/**
+	 * COMPUTER principals only: the work this computer takes, by work protocol
+	 * (`code`, `work-folder`; decision a47cab7b; `machines.setTakes`). Absent =
+	 * every protocol, the default. A hand-off of a session to an agent on it is
+	 * refused before the person approves it when the session's protocol is not
+	 * here or not in the agent's template `accepts` (`computerTakesOf`).
+	 */
+	takes?: WorkProtocol[];
 	/**
 	 * How many pushes a day this agent's work may send its person (founder
 	 * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written
@@ -10208,6 +10238,26 @@ declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 		}, {}, {
 			$type: ToolAuthBinding;
 		}>;
+		authMethod: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "auth_method";
+			notNull: false;
+			tableName: "tools";
+		}, {}, {}>;
 		capabilities: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgJsonb";
@@ -10415,6 +10465,23 @@ declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			isPrimaryKey: false;
 			name: "metadata";
 			notNull: true;
+			tableName: "tools";
+		}, {}, {}>;
+		methodOf: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgUUID";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: undefined;
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "method_of";
+			notNull: false;
 			tableName: "tools";
 		}, {}, {}>;
 		name: import("drizzle-orm/pg-core").PgColumn<{
@@ -15661,6 +15728,14 @@ export interface WorkReleaseRead {
 	/** Present only when the caller's grant narrowed the read. */
 	narrowed?: WorkReleaseNarrowing;
 }
+declare const ROUTE_REFUSAL_REASONS: readonly [
+	"paused",
+	"not_owned",
+	"wrong_reach",
+	"not_member",
+	"wrong_work"
+];
+export type RouteRefusalReason = (typeof ROUTE_REFUSAL_REASONS)[number];
 declare const WORK_GRAPH_EDGE_KINDS: readonly [
 	"blocked_by",
 	"spawned_from",
@@ -20575,6 +20650,104 @@ export interface CapabilityNextAction {
 	/** Present exactly when `url` is. See `CapabilityActionSurface`. */
 	opensIn?: CapabilityActionSurface;
 }
+declare const settingsDeclarationSchema: z.ZodObject<{
+	fields: z.ZodArray<z.ZodObject<{
+		boundBy: z.ZodOptional<z.ZodEnum<{
+			freeSpace: "freeSpace";
+		}>>;
+		choicesFrom: z.ZodOptional<z.ZodObject<{
+			recipe: z.ZodString;
+		}, z.core.$strict>>;
+		default: z.ZodOptional<z.ZodUnknown>;
+		description: z.ZodOptional<z.ZodString>;
+		engine: z.ZodOptional<z.ZodObject<{
+			itemKind: z.ZodOptional<z.ZodString>;
+			setting: z.ZodString;
+		}, z.core.$strict>>;
+		integer: z.ZodOptional<z.ZodBoolean>;
+		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				type: z.ZodLiteral<"choice">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				type: z.ZodLiteral<"app">;
+			}, z.core.$strict>,
+			z.ZodObject<{
+				fields: z.ZodArray<z.ZodObject<{
+					default: z.ZodOptional<z.ZodUnknown>;
+					description: z.ZodOptional<z.ZodString>;
+					integer: z.ZodOptional<z.ZodBoolean>;
+					key: z.ZodString;
+					label: z.ZodString;
+					max: z.ZodOptional<z.ZodNumber>;
+					min: z.ZodOptional<z.ZodNumber>;
+					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+						icon: z.ZodOptional<z.ZodString>;
+						label: z.ZodOptional<z.ZodString>;
+						value: z.ZodString;
+					}, z.core.$strict>>>;
+					required: z.ZodOptional<z.ZodBoolean>;
+					type: z.ZodEnum<{
+						boolean: "boolean";
+						choice: "choice";
+						number: "number";
+						text: "text";
+					}>;
+				}, z.core.$strict>>;
+				type: z.ZodLiteral<"object">;
+			}, z.core.$strict>
+		], "type">>;
+		key: z.ZodString;
+		label: z.ZodString;
+		max: z.ZodOptional<z.ZodNumber>;
+		maxItems: z.ZodOptional<z.ZodNumber>;
+		min: z.ZodOptional<z.ZodNumber>;
+		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodOptional<z.ZodString>;
+			value: z.ZodString;
+		}, z.core.$strict>>>;
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			app: "app";
+			boolean: "boolean";
+			choice: "choice";
+			duration: "duration";
+			folder: "folder";
+			list: "list";
+			location: "location";
+			number: "number";
+			size: "size";
+			text: "text";
+		}>;
+		unit: z.ZodOptional<z.ZodEnum<{
+			GB: "GB";
+			MB: "MB";
+			TB: "TB";
+			hours: "hours";
+			minutes: "minutes";
+			seconds: "seconds";
+		}>>;
+	}, z.core.$strict>>;
+	version: z.ZodOptional<z.ZodNumber>;
+}, z.core.$strict>;
+export type SettingsDeclaration = z.infer<typeof settingsDeclarationSchema>;
+/** One problem with a set of values, by setting key (`null` = the whole set). */
+export interface SettingsProblem {
+	key: string | null;
+	message: string;
+}
+declare const COMPUTER_OSES: readonly [
+	"darwin",
+	"linux",
+	"win32"
+];
+export type ComputerOs = (typeof COMPUTER_OSES)[number];
+declare const osPostInstallSchema: z.ZodObject<{
+	steps: z.ZodArray<z.ZodString>;
+	url: z.ZodOptional<z.ZodString>;
+}, z.core.$strict>;
+export type PostInstall = z.infer<typeof osPostInstallSchema>;
 export type CapabilityCardStatus = "available" | "connected" | "draft" | "needs_connection" | "partial" | "ready" | "unavailable";
 export interface CapabilityCardConnection {
 	required: boolean;
@@ -24140,6 +24313,14 @@ export interface SessionRunner {
 	lastSeenAt: string;
 	/** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
 	live: boolean;
+	/**
+	 * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
+	 * `X-Synap-Run-Verdict`): the exit code (text, so a signal name fits) and
+	 * the verdict (`RUN_VERDICTS`). `null` = it said none; absent on a row not
+	 * built by the loader.
+	 */
+	exitCode?: string | null;
+	verdict?: string | null;
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
@@ -24203,6 +24384,13 @@ export interface HolderRunner {
 	lastSeenAt: string | null;
 	/** Stamped recently and not ended: it is running now. */
 	live: boolean;
+	/**
+	 * How it ended, as its last call said (0497): the exit code (a number or a
+	 * signal name, as text) and the verdict (`RUN_VERDICTS`). `null` = it said
+	 * none, or it has not ended.
+	 */
+	exitCode: string | null;
+	verdict: string | null;
 }
 export interface SessionHolder {
 	/** Whose move: the ball of `waitKind` (`agent` → agent, `me` → person); nobody when none. */
@@ -25795,104 +25983,6 @@ export interface AskResult {
 	 */
 	queue?: AskQueueBlock;
 }
-declare const settingsDeclarationSchema: z.ZodObject<{
-	fields: z.ZodArray<z.ZodObject<{
-		boundBy: z.ZodOptional<z.ZodEnum<{
-			freeSpace: "freeSpace";
-		}>>;
-		choicesFrom: z.ZodOptional<z.ZodObject<{
-			recipe: z.ZodString;
-		}, z.core.$strict>>;
-		default: z.ZodOptional<z.ZodUnknown>;
-		description: z.ZodOptional<z.ZodString>;
-		engine: z.ZodOptional<z.ZodObject<{
-			itemKind: z.ZodOptional<z.ZodString>;
-			setting: z.ZodString;
-		}, z.core.$strict>>;
-		integer: z.ZodOptional<z.ZodBoolean>;
-		items: z.ZodOptional<z.ZodDiscriminatedUnion<[
-			z.ZodObject<{
-				type: z.ZodLiteral<"choice">;
-			}, z.core.$strict>,
-			z.ZodObject<{
-				type: z.ZodLiteral<"app">;
-			}, z.core.$strict>,
-			z.ZodObject<{
-				fields: z.ZodArray<z.ZodObject<{
-					default: z.ZodOptional<z.ZodUnknown>;
-					description: z.ZodOptional<z.ZodString>;
-					integer: z.ZodOptional<z.ZodBoolean>;
-					key: z.ZodString;
-					label: z.ZodString;
-					max: z.ZodOptional<z.ZodNumber>;
-					min: z.ZodOptional<z.ZodNumber>;
-					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-						icon: z.ZodOptional<z.ZodString>;
-						label: z.ZodOptional<z.ZodString>;
-						value: z.ZodString;
-					}, z.core.$strict>>>;
-					required: z.ZodOptional<z.ZodBoolean>;
-					type: z.ZodEnum<{
-						boolean: "boolean";
-						choice: "choice";
-						number: "number";
-						text: "text";
-					}>;
-				}, z.core.$strict>>;
-				type: z.ZodLiteral<"object">;
-			}, z.core.$strict>
-		], "type">>;
-		key: z.ZodString;
-		label: z.ZodString;
-		max: z.ZodOptional<z.ZodNumber>;
-		maxItems: z.ZodOptional<z.ZodNumber>;
-		min: z.ZodOptional<z.ZodNumber>;
-		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-			icon: z.ZodOptional<z.ZodString>;
-			label: z.ZodOptional<z.ZodString>;
-			value: z.ZodString;
-		}, z.core.$strict>>>;
-		required: z.ZodOptional<z.ZodBoolean>;
-		type: z.ZodEnum<{
-			app: "app";
-			boolean: "boolean";
-			choice: "choice";
-			duration: "duration";
-			folder: "folder";
-			list: "list";
-			location: "location";
-			number: "number";
-			size: "size";
-			text: "text";
-		}>;
-		unit: z.ZodOptional<z.ZodEnum<{
-			GB: "GB";
-			MB: "MB";
-			TB: "TB";
-			hours: "hours";
-			minutes: "minutes";
-			seconds: "seconds";
-		}>>;
-	}, z.core.$strict>>;
-	version: z.ZodOptional<z.ZodNumber>;
-}, z.core.$strict>;
-export type SettingsDeclaration = z.infer<typeof settingsDeclarationSchema>;
-/** One problem with a set of values, by setting key (`null` = the whole set). */
-export interface SettingsProblem {
-	key: string | null;
-	message: string;
-}
-declare const COMPUTER_OSES: readonly [
-	"darwin",
-	"linux",
-	"win32"
-];
-export type ComputerOs = (typeof COMPUTER_OSES)[number];
-declare const osPostInstallSchema: z.ZodObject<{
-	steps: z.ZodArray<z.ZodString>;
-	url: z.ZodOptional<z.ZodString>;
-}, z.core.$strict>;
-export type PostInstall = z.infer<typeof osPostInstallSchema>;
 /**
  * What can start agents on a computer: its runner, online or not, and the
  * computer's "Wakes agents" switch. `null` = nothing on it can start agents.
@@ -25942,6 +26032,11 @@ export interface MachineView {
 	runsScripts: boolean;
 	/** "Wakes agents" is on: the pod may count on this computer's waker. */
 	wakesAgents: boolean;
+	/**
+	 * The work it takes, by work protocol (`agentMetadata.takes`,
+	 * `computerTakesOf`): `null` = every protocol, the default.
+	 */
+	takes: WorkProtocol[] | null;
 	/**
 	 * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
 	 * waker ever ran on it; `online` = it polled within the wake lease.
@@ -29495,8 +29590,10 @@ export type AssignmentTarget = (typeof ASSIGNMENT_TARGETS)[number];
  *                them (pull);
  *   not_member   the pool is a room and the agent is not in it;
  *   paused       a person paused it.
+ * (`wrong_work` is the hand-off's own refusal, `handOffRefusal`: the route
+ * reads no session.)
  */
-export type RouteRefusal = "not_member" | "not_owned" | "paused" | "wrong_reach";
+export type RouteRefusal = Exclude<RouteRefusalReason, "wrong_work">;
 export interface HandoffComputer {
 	/**
 	 * The computer's own principal. Always set since 29 Nov 2026: a key
@@ -29583,6 +29680,13 @@ export interface HandoffAgent {
 	 * wake lease and its "Wakes agents" switch is on (`computer-waker.ts`).
 	 */
 	wake: AgentWake;
+	/**
+	 * The work it may be handed (`readAllowedWork`: its template's `accepts` ∩
+	 * its computer's `takes`, decision a47cab7b): a session hand-off fits when
+	 * the session's protocol (`sessionWorkProtocol`) is in it, else the
+	 * hand-off is refused `wrong_work`.
+	 */
+	allowedWork: WorkProtocol[];
 	/** direct = lands on the roster now; asks_you = the person approves first. */
 	handOff: HandOffPreview;
 	/** Why it asks or is blocked (the resolver's or the route's words). */
@@ -30728,6 +30832,71 @@ export interface StorageUsage {
 	hostSampledAt: string | null;
 	disks: StorageDisk[];
 }
+declare const BACKUP_EVERY_MINUTES: readonly [
+	15,
+	60,
+	360,
+	1440
+];
+export type BackupEveryMinutes = (typeof BACKUP_EVERY_MINUTES)[number];
+declare const DRILL_EVERY_DAYS: readonly [
+	7,
+	14,
+	30
+];
+export type DrillEveryDays = (typeof DRILL_EVERY_DAYS)[number];
+export interface BackupScopePlan {
+	enabled: boolean;
+	/**
+	 * Ids of off-host destinations (`BackupDestination.id`). `null`: not known,
+	 * because the host has not said where its off-site copies go (no
+	 * base.json, or an unreadable one: finding cfb51850). Unknown is never
+	 * "none": the host then keeps doing what `.env` says.
+	 */
+	destinations: string[] | null;
+}
+export interface BackupPlan {
+	version: 1;
+	/** The master switch. */
+	enabled: boolean;
+	database: BackupScopePlan & {
+		everyMinutes: BackupEveryMinutes;
+	};
+	/** Files are copied with each database run, never on their own clock. */
+	files: BackupScopePlan;
+	drill: {
+		everyDays: DrillEveryDays;
+	};
+}
+/** An off-host place the host has (today: the repository in `.env`). */
+export interface BackupDestination {
+	id: string;
+	/** `synap`: Synap's vault (a CP-registered pod's b2 repository). */
+	kind: "repository" | "synap";
+	/** The repository URL with any user:password removed. */
+	display: string | null;
+}
+/** What the backup loop reports it has (`state/backup-plan/base.json`). */
+export interface BackupBase {
+	/** When the loop last wrote it. */
+	sampledAt: string;
+	destinations: BackupDestination[];
+}
+/** A move that weakens what is copied (decision D2): each needs a fresh sign-in. */
+export type WeakeningMove = "backups_off" | "database_last_offsite_removed" | "database_off" | "files_last_offsite_removed" | "files_off";
+export interface PlanView {
+	plan: BackupPlan;
+	/** `default`: nothing saved yet, this is what the host does by default. */
+	source: "default" | "saved";
+	/**
+	 * null when the backup loop has not said where its off-site copies go (a
+	 * fresh pod, or base.json unreadable): the places are then unknown, never
+	 * "none" (finding cfb51850).
+	 */
+	base: BackupBase | null;
+	/** false with `base: null`: the page says the places are not known yet. */
+	placesKnown: boolean;
+}
 /**
  * Broker trust diagnostics — WHY a Control-Plane-brokered pod can or cannot
  * broker connections, as non-secret facts.
@@ -31171,6 +31340,14 @@ export interface SessionUnitCounts {
 		runnerState: string | null;
 		status: string;
 	} | null;
+	/**
+	 * Handed to an agent nobody runs (0497, `listSessionsNobodyRuns`, the
+	 * Inbox's own read, wait kind `agent_not_running`): THE rule's other
+	 * permission input (`waitsOnYouToRun`). `null` = that read FAILED. Always
+	 * set by `attachPathSections`; absent on a member row (`withViewerRole`):
+	 * starting the agent is the owner's.
+	 */
+	notRunning?: boolean | null;
 }
 export type SessionInteractionType = "triggered" | "updated";
 export interface SessionInteraction {
@@ -38817,6 +38994,81 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				message: string;
 				status: string;
+			};
+		}>;
+	}>>;
+	backups: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		getPlan: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PlanView;
+		}>;
+		setPlan: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				confirmed?: boolean | undefined;
+				plan: {
+					database: {
+						destinations: string[] | null;
+						enabled: boolean;
+						everyMinutes: 60 | 15 | 1440 | 360;
+					};
+					drill: {
+						everyDays: 7 | 30 | 14;
+					};
+					enabled: boolean;
+					files: {
+						destinations: string[] | null;
+						enabled: boolean;
+					};
+					version: 1;
+				};
+			};
+			meta: object;
+			output: {
+				base: BackupBase | null;
+				moves: WeakeningMove[];
+				placesKnown: boolean;
+				plan: BackupPlan;
+				reauth?: undefined;
+				source: "default" | "saved";
+				status: "saved";
+			} | {
+				moves: WeakeningMove[];
+				reauth: boolean;
+				status: "confirm_required";
+			} | {
+				moves: WeakeningMove[];
+				reauth?: undefined;
+				status: "reauth_required";
 			};
 		}>;
 	}>>;
@@ -46829,11 +47081,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentId: string;
 				id: string;
+				removeAgentId?: string | undefined;
 			};
 			meta: object;
 			output: {
 				added: boolean;
 				agentIds: string[];
+				removed: boolean;
 			};
 		}>;
 		attachInput: import("@trpc/server").TRPCMutationProcedure<{
@@ -54289,6 +54543,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "updated";
 			};
 		}>;
+		setTakes: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				takes: ("code" | "work-folder")[] | null;
+			};
+			meta: object;
+			output: {
+				proposalId: string;
+				status: "proposed";
+				takes?: undefined;
+			} | {
+				proposalId?: undefined;
+				status: "updated";
+				takes: ("code" | "work-folder")[] | null;
+			};
+		}>;
 		setWakesAgents: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				enabled: boolean;
@@ -59579,7 +59879,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -65305,6 +65605,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
+					authMethod: string | null;
 					capabilities: ToolVerbCatalogEntry[];
 					config: unknown;
 					createdAt: Date;
@@ -65316,6 +65617,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					inputSchema: unknown;
 					kind: ToolKind;
 					metadata: unknown;
+					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
 					updatedAt: Date;
@@ -67641,6 +67943,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				inputSchema?: Record<string, unknown> | undefined;
 				kind: "api" | "builtin" | "external" | "mcp" | "provider" | "script";
 				metadata?: Record<string, unknown> | undefined;
+				methods?: {
+					acts?: "bot" | "person" | null | undefined;
+					authBinding?: "per_agent" | "per_entity" | "per_user" | "static" | undefined;
+					config?: Record<string, unknown> | undefined;
+					credentialRef: string;
+					gives?: string[] | undefined;
+					key: string;
+					label?: string | null | undefined;
+					podWide?: boolean | undefined;
+					rank: number;
+				}[] | undefined;
 				name: string;
 				reasoning?: string | undefined;
 				source?: string | undefined;
@@ -67729,6 +68042,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId: string | null;
 				approved: boolean;
 				authBinding: ToolAuthBinding;
+				authMethod: string | null;
 				capabilities: ToolVerbCatalogEntry[];
 				config: unknown;
 				createdAt: Date;
@@ -67740,6 +68054,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				inputSchema: unknown;
 				kind: ToolKind;
 				metadata: unknown;
+				methodOf: string | null;
 				name: string;
 				status: "active" | "error" | "inactive";
 				updatedAt: Date;
@@ -67820,6 +68135,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
+					authMethod: string | null;
 					capabilities: ToolVerbCatalogEntry[];
 					config: unknown;
 					createdAt: Date;
@@ -67831,6 +68147,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					inputSchema: unknown;
 					kind: ToolKind;
 					metadata: unknown;
+					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
 					updatedAt: Date;

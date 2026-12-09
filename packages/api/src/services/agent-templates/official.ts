@@ -115,6 +115,8 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
           entry.name ||
           entry.slug,
         definition,
+        // Listed by the official source and its vendor is checked above.
+        official: true,
       });
       if (res.status === "installed") report.installed.push(entry.slug);
       else if (res.status === "exists") report.existing.push(entry.slug);
@@ -126,7 +128,11 @@ export async function installOfficialAgentTemplates(): Promise<OfficialAgentTemp
       });
     }
   }
-  if (report.installed.length > 0 || report.failed.length > 0) {
+  if (
+    report.installed.length > 0 ||
+    report.failed.length > 0 ||
+    report.skipped.length > 0
+  ) {
     logger.info(report, "Official agent templates installed by the catalog");
   }
   return report;

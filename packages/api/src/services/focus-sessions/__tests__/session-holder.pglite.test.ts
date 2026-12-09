@@ -62,9 +62,13 @@ import {
 import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
 import { attachSessionHolder, readSessionHolder } from "../session-holder.js";
 import { attachSessionLiveness } from "../session-list-rows.js";
+import { attachNextMove } from "../session-path-sections.js";
+import { readAgentsForHandoff } from "../../agent-dispatch/agents-for-handoff.js";
+import { needsYouItems, needsYouReason } from "@synap-core/types/units";
 import { projectContinuationPacket } from "../continuation-packet.js";
 import {
   NOBODY_RUNNING_AFTER_MS,
+  listSessionsNobodyRuns,
   nobodyRunningSince,
 } from "../../agent-dispatch/nobody-running.js";
 import { listSessionsWaitingOnYouToRun } from "../../signals/permission-sessions.js";
@@ -81,6 +85,8 @@ const DEVBOX = randomUUID();
 const WORKER = randomUUID();
 /** On DEVBOX; its worker last served it two hours ago. */
 const STALE = randomUUID();
+/** On DEVBOX too, as stale: a second agent the person could be waiting on. */
+const STALE_2 = randomUUID();
 
 const S_RUNNING = randomUUID();
 const S_NOBODY_RUNS = randomUUID();
@@ -89,6 +95,10 @@ const S_UNASSIGNED = randomUUID();
 const S_CLOSED = randomUUID();
 const S_ANSWER = randomUUID();
 const S_RUNNER_ENDED = randomUUID();
+/** Handed to STALE_2, nobody runs it. */
+const S_NOBODY_RUNS_2 = randomUUID();
+/** STALE started it itself: its conversation's, never handed work. */
+const S_SELF_STARTED = randomUUID();
 /** The bound test's sessions: plain, unassigned. */
 const BULK = Array.from({ length: 500 }, () => randomUUID());
 
@@ -164,6 +174,8 @@ beforeAll(async () => {
     );
   await key(WORKER, ago(30_000));
   await key(STALE, ago(PULL_LIVE_WINDOW_MS + 3_600_000));
+  await agent(STALE_2, "Gemini", "gemini", DEVBOX);
+  await key(STALE_2, ago(PULL_LIVE_WINDOW_MS + 3_600_000));
 
   // 1. Held by a running worker: its runner is live and says busy.
   await session(S_RUNNING, { agentIds: [WORKER] });
@@ -180,6 +192,12 @@ beforeAll(async () => {
   );
   // 2. Held, but nothing runs the agent now.
   await session(S_NOBODY_RUNS, { agentIds: [STALE] });
+  await session(S_NOBODY_RUNS_2, { agentIds: [STALE_2] });
+  await session(S_SELF_STARTED, { agentIds: [STALE] });
+  await q(
+    `update focus_sessions set metadata = jsonb_build_object('startedByAgentId', $2::text) where id = $1`,
+    [S_SELF_STARTED, STALE]
+  );
   // 3. Handed back: the agent asked for a credential and stopped.
   await session(S_HANDED_BACK, {
     agentIds: [WORKER],
@@ -556,6 +574,166 @@ describe("nobody is running it (0497)", () => {
       await q(`update focus_sessions set started_at = now() where id = $1`, [
         S_NOBODY_RUNS,
       ]);
+    }
+  });
+});
+
+/** Run `fn`, counting the SQL statements it sends (and keeping their text). */
+async function counting<T>(
+  fn: () => Promise<T>
+): Promise<{ out: T; n: number; sqls: string[] }> {
+  const original = client.query.bind(client);
+  const sqls: string[] = [];
+  client.query = ((...args: Parameters<typeof original>) => {
+    sqls.push(String(args[0]));
+    return original(...args);
+  }) as typeof client.query;
+  try {
+    const out = await fn();
+    return { out, n: sqls.length, sqls };
+  } finally {
+    client.query = original;
+  }
+}
+
+/** A waker holds DEVBOX's lease with "Wakes agents" on: its agents can_wake. */
+async function withWaker(fn: () => Promise<void>): Promise<void> {
+  const wakerKey = randomUUID();
+  await q(
+    `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, worker_served_at, created_at)
+     values ($1, $2, 'user_pat', $3, true, now(), now())`,
+    [wakerKey, DEVBOX, OWNER]
+  );
+  await q(
+    `update users set agent_metadata = '{"wakesAgents": true}'::jsonb where id = $1`,
+    [DEVBOX]
+  );
+  try {
+    await fn();
+  } finally {
+    await q(`delete from api_keys where id = $1`, [wakerKey]);
+    await q(`update users set agent_metadata = null where id = $1`, [DEVBOX]);
+  }
+}
+
+describe("nobody is running it: the review round of #1753", () => {
+  it("SCAN: 201 idle sessions agents started themselves never hide a session really handed", async () => {
+    const own: string[] = Array.from({ length: 201 }, () => randomUUID());
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, title, goal, status, origin, agent_ids, expected_outputs, metadata, started_at, created_at, updated_at)
+       select id, $2, $3, 'Its own', 'Its own', 'active', 'agent', array[$4]::text[], '[]'::jsonb,
+              jsonb_build_object('startedByAgentId', $4::text), now(), now(), now() + interval '1 hour'
+       from unnest($1::uuid[]) as id`,
+      [own, OWNER, W, STALE]
+    );
+    try {
+      const { sessions, truncated } = await listSessionsNobodyRuns({
+        userId: OWNER,
+      });
+      expect(sessions.map((s) => s.id)).toContain(S_NOBODY_RUNS);
+      expect(sessions.map((s) => s.id)).not.toContain(S_SELF_STARTED);
+      expect(sessions.some((s) => own.includes(s.id))).toBe(false);
+      expect(truncated).toBe(false);
+    } finally {
+      await q(`delete from focus_sessions where id = any($1::uuid[])`, [own]);
+    }
+  });
+
+  it("COST: a session its agent started costs one query, no roster; two waiting agents cost one facts read, not one each", async () => {
+    // Measured first and printed, so the PR's before / after numbers come
+    // from the same test on both trees (a red run still prints them).
+    const self = await counting(() =>
+      listSessionsNobodyRuns({ userId: OWNER, sessionIds: [S_SELF_STARTED] })
+    );
+    const two = await counting(() =>
+      listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S_NOBODY_RUNS, S_NOBODY_RUNS_2],
+      })
+    );
+    // The facts read is the one that selects the sessions' titles.
+    const factsReads = two.sqls.filter(
+      (x) => /from "focus_sessions"/.test(x) && /"title"/.test(x)
+    );
+    // What a get_session costs (the packet), for the PR's numbers.
+    const roster = await counting(() => readAgentsForHandoff(OWNER));
+    const packet = async (id: string) => {
+      const r = await row(id);
+      await projectContinuationPacket(r, { userId: OWNER });
+      return (
+        await counting(() => projectContinuationPacket(r, { userId: OWNER }))
+      ).n;
+    };
+    console.info(
+      `[nobody-running cost] roster ${roster.n} queries; self-started ${self.n}; two handed ${two.n} (facts reads ${factsReads.length}); get_session packet: handed ${await packet(S_NOBODY_RUNS)} queries, self-started ${await packet(S_SELF_STARTED)} queries`
+    );
+
+    expect(self.out.sessions).toEqual([]);
+    expect(self.n).toBe(1);
+    expect(two.out.sessions.map((s) => s.id).sort()).toEqual(
+      [S_NOBODY_RUNS, S_NOBODY_RUNS_2].sort()
+    );
+    expect(factsReads).toHaveLength(1);
+  });
+
+  it("GRACE: a late hand of an old session counts from the agent's entry in its room, not from the session's start", async () => {
+    const S_LATE = randomUUID();
+    const room = randomUUID();
+    await session(S_LATE, { agentIds: [STALE] });
+    await q(
+      `update focus_sessions set channel_id = $2, started_at = now() - interval '2 hours', created_at = now() - interval '2 hours' where id = $1`,
+      [S_LATE, room]
+    );
+    // `attachSessionAgent` enrols the agent in the room as it appends it.
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role, added_by, created_at)
+       values ($1, $2, $3, 'ai_agent', 'member', $4, now())`,
+      [randomUUID(), room, STALE, OWNER]
+    );
+    try {
+      await withWaker(async () => {
+        // Handed just now, to an agent that can be woken: not yet.
+        expect(await read(S_LATE)).toMatchObject({
+          status: "ok",
+          holder: { kind: "agent", waitKind: "agent_stopped" },
+        });
+        // Handed past the lease and the claim window: the person's.
+        await q(
+          `update channel_members set created_at = now() - make_interval(secs => $2) where channel_id = $1`,
+          [room, NOBODY_RUNNING_AFTER_MS / 1000 + 60]
+        );
+        expect(await read(S_LATE)).toMatchObject({
+          status: "ok",
+          holder: { kind: "person", waitKind: "agent_not_running" },
+        });
+      });
+    } finally {
+      await q(`delete from channel_members where channel_id = $1`, [room]);
+      await q(`delete from focus_sessions where id = $1`, [S_LATE]);
+    }
+  });
+
+  it("HEADER = INBOX: the row's own needs-you facts count a session nobody runs, as the Inbox does", async () => {
+    const rows = await attachNextMove(
+      await Promise.all([S_NOBODY_RUNS, S_RUNNING, S_SELF_STARTED].map(row)),
+      { userId: OWNER }
+    );
+    const [handed, running, self] = rows;
+    expect(handed!.unitFacts.notRunning).toBe(true);
+    expect(needsYouReason(handed!.unitFacts)).toBe("permission");
+    expect(needsYouItems(handed!.unitFacts)).toBe(1);
+    expect(running!.unitFacts.notRunning).toBe(false);
+    expect(self!.unitFacts.notRunning).toBe(false);
+    // The same sessions the Inbox draws.
+    const { sessions } = await listSessionsWaitingOnYouToRun({
+      userId: OWNER,
+    });
+    const inbox = new Set(sessions.map((s) => s.id));
+    for (const r of rows) {
+      expect({ id: r.id, notRunning: r.unitFacts.notRunning }).toEqual({
+        id: r.id,
+        notRunning: inbox.has(r.id),
+      });
     }
   });
 });

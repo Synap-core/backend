@@ -19,7 +19,9 @@
  *       it) plus the live claim window (a started run calls the pod within
  *       it). Principled default, named so it can be overridden;
  *     - never while a runner serves the agent (`awake`): that runner takes it.
- * Handed at: the run's `holder.assignedAt`, else the session's start.
+ * Handed at: the latest of the run's `holder.assignedAt`, the agent's entry
+ * in the session's room (written by the one roster-append door,
+ * `attachSessionAgent`) and the session's start.
  *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
  * hand-off roster `readAgentsForHandoff`); nothing here re-derives it. The
@@ -114,17 +116,25 @@ export async function listSessionsNobodyRuns(q: {
     ...(q.sessionIds ? { ids: q.sessionIds } : {}),
   });
   if (q.sessionId) conditions.push(eq(focusSessions.id, q.sessionId));
-  const lastAgent = drizzleSql`${focusSessions.agentIds}[array_upper(${focusSessions.agentIds}, 1)]`;
-  // 1. The candidates, with no roster read: active sessions handed to an
-  // agent with no live run of it and no claimed run. Most reads stop here.
+  const lastAgent = drizzleSql<
+    string | null
+  >`${focusSessions.agentIds}[array_upper(${focusSessions.agentIds}, 1)]`;
+  // 1. The candidates, with no roster read: active sessions HANDED to an
+  // agent (the last on the roster, and it did not start the session itself:
+  // its own session is its conversation's, not handed work) with no live run
+  // of it and no claimed run. Most reads stop here. The started-by test is
+  // HERE, before the limit: idle sessions agents started themselves are
+  // common, and filtered after the limit they would fill it and hide a
+  // session really handed (review of #1753).
   const candidates = await database
-    .select({ id: focusSessions.id })
+    .select({ id: focusSessions.id, agentUserId: lastAgent })
     .from(focusSessions)
     .where(
       and(
         ...conditions,
         eq(focusSessions.status, "active"),
         drizzleSql`${lastAgent} IS NOT NULL`,
+        not(sessionStartedByAgentSql(lastAgent)),
         drizzleSql`NOT EXISTS (
           SELECT 1 FROM session_runners sr
           WHERE sr.session_id = ${focusSessions.id}
@@ -141,77 +151,89 @@ export async function listSessionsNobodyRuns(q: {
     .limit(NOBODY_RUNNING_SCAN_LIMIT + 1);
   if (candidates.length === 0) return { sessions: [], truncated: false };
   const truncatedScan = candidates.length > NOBODY_RUNNING_SCAN_LIMIT;
-  const ids = candidates.slice(0, NOBODY_RUNNING_SCAN_LIMIT).map((c) => c.id);
+  const scanned = candidates.slice(0, NOBODY_RUNNING_SCAN_LIMIT);
 
   // 2. The agents that could be waiting on, by THE wake rule. Imported at
   // call time: the roster reads the agent-users router, which a static
-  // import from here would close into a module cycle.
+  // import from here would close into a module cycle. No smaller read
+  // derives an agent's wake: the roster is THE door for it.
   const { readAgentsForHandoff } = await import("./agents-for-handoff.js");
   const roster = await readAgentsForHandoff(q.userId);
-  const waiting = roster.agents.filter(
-    (a) =>
-      a.reach === "pull" &&
-      a.canTakeYourWork &&
-      !a.paused &&
-      (a.wake.state === "cant_wake" || a.wake.state === "can_wake")
+  const waiting = new Map(
+    roster.agents
+      .filter(
+        (a) =>
+          a.reach === "pull" &&
+          a.canTakeYourWork &&
+          !a.paused &&
+          (a.wake.state === "cant_wake" || a.wake.state === "can_wake")
+      )
+      .map((a) => [a.agentUserId, a] as const)
   );
-  if (waiting.length === 0) return { sessions: [], truncated: false };
+  if (waiting.size === 0) return { sessions: [], truncated: false };
+  const handed = scanned.filter(
+    (c) => c.agentUserId !== null && waiting.has(c.agentUserId)
+  );
+  if (handed.length === 0) return { sessions: [], truncated: truncatedScan };
 
-  // The run of the session, newest first: when it was handed.
-  const handedAt = drizzleSql<Date | string | null>`coalesce(
+  // When it was handed: the LATEST trace of the hand. Its run's assignment
+  // (`holder.assignedAt`), the agent's entry in the session's room — which
+  // the one roster-append door (`attachSessionAgent`, behind `addAgentId`
+  // and the hand-off approval) writes in the same transaction, so a late
+  // hand of an old session counts from then, not from the session's start —
+  // else the session's start.
+  const handedAt = drizzleSql<Date | string | null>`greatest(
     (SELECT (pr.holder ->> 'assignedAt')::timestamptz FROM playbook_runs pr
       WHERE pr.session_id = ${focusSessions.id}
       ORDER BY pr.started_at DESC NULLS LAST LIMIT 1),
-    ${focusSessions.startedAt}, ${focusSessions.createdAt})`;
+    (SELECT cm.created_at FROM channel_members cm
+      WHERE cm.channel_id = ${focusSessions.channelId}
+        AND cm.member_id = ${lastAgent}),
+    coalesce(${focusSessions.startedAt}, ${focusSessions.createdAt}))`;
 
-  // 3. Per waiting agent, the candidates handed to it that it did not start.
-  const perAgent = await Promise.all(
-    waiting.map((a) =>
-      database
-        .select({
-          id: focusSessions.id,
-          title: focusSessions.title,
-          goal: focusSessions.goal,
-          projectId: focusSessions.projectId,
-          workspaceId: focusSessions.workspaceId,
-          handedAt,
-        })
-        .from(focusSessions)
-        .where(
-          and(
-            inArray(focusSessions.id, ids),
-            // Handed to THIS agent: the last id on the roster.
-            drizzleSql`${lastAgent} = ${a.agentUserId}`,
-            // Its own session is its conversation's, not handed work.
-            not(sessionStartedByAgentSql(a.agentUserId))
-          )
-        )
-        .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.id))
-        .then((rows) => ({ a, rows }))
+  // 3. The handed candidates' facts, in ONE read.
+  const rows = await database
+    .select({
+      id: focusSessions.id,
+      title: focusSessions.title,
+      goal: focusSessions.goal,
+      projectId: focusSessions.projectId,
+      workspaceId: focusSessions.workspaceId,
+      handedAt,
+    })
+    .from(focusSessions)
+    .where(
+      inArray(
+        focusSessions.id,
+        handed.map((c) => c.id)
+      )
     )
+    .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.id));
+  const agentOf = new Map(
+    handed.map((c) => [c.id, waiting.get(c.agentUserId!)!])
   );
 
   const sessions: NobodyRunningSession[] = [];
-  for (const { a, rows } of perAgent) {
-    for (const r of rows) {
-      const at = r.handedAt ? new Date(r.handedAt) : null;
-      const since = nobodyRunningSince({
-        wake: a.wake.state,
-        handedAt: at && Number.isFinite(at.getTime()) ? at : null,
-        now,
-      });
-      if (!since) continue;
-      sessions.push({
-        id: r.id,
-        title: r.title ?? null,
-        goal: r.goal ?? null,
-        projectId: r.projectId ?? null,
-        workspaceId: r.workspaceId ?? null,
-        agentUserId: a.agentUserId,
-        agentName: a.name,
-        since,
-      });
-    }
+  for (const r of rows) {
+    const a = agentOf.get(r.id);
+    if (!a) continue;
+    const at = r.handedAt ? new Date(r.handedAt) : null;
+    const since = nobodyRunningSince({
+      wake: a.wake.state,
+      handedAt: at && Number.isFinite(at.getTime()) ? at : null,
+      now,
+    });
+    if (!since) continue;
+    sessions.push({
+      id: r.id,
+      title: r.title ?? null,
+      goal: r.goal ?? null,
+      projectId: r.projectId ?? null,
+      workspaceId: r.workspaceId ?? null,
+      agentUserId: a.agentUserId,
+      agentName: a.name,
+      since,
+    });
   }
   return { sessions, truncated: truncatedScan };
 }

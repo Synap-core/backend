@@ -60,7 +60,6 @@ import {
   agentTemplates,
 } from "@synap/database/schema";
 import type { CatalogKind } from "@synap/jobs";
-import { parseAgentTemplateSpec } from "@synap-core/types/agents";
 
 import {
   readMarketSource,
@@ -71,11 +70,19 @@ import {
   type MarketSource,
   type ThreeWayMergeResult,
 } from "./market-source.js";
-import { lookupCatalogEntry } from "./marketplace-install.js";
+import {
+  lookupCatalogEntry,
+  type CatalogCacheRowFull,
+} from "./marketplace-install.js";
 import { admitOfficialDefinition } from "./official-catalog-trust.js";
 import { skillElementOf } from "./package-element.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
-import { agentTemplateElementOf } from "../agent-templates/install.js";
+import {
+  AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+  agentTemplateElementOf,
+  isOfficialAgentTemplate,
+  readAgentTemplateSpec,
+} from "../agent-templates/install.js";
 import type { Context } from "../../types/context.js";
 import {
   recordPackageUpdateReceipt,
@@ -185,10 +192,12 @@ export interface KindAdapter {
    * they stay waiting in the update plan until a person applies them.
    */
   manualFields?: readonly string[];
-  /** Find the row's element within a fetched package definition (by name). */
+  /** Find the row's element within a fetched package definition (by name).
+   *  `entry` is the catalog row it was read from (its source and vendor). */
   findElement(
     def: Record<string, unknown>,
-    rowName: string
+    rowName: string,
+    entry: CatalogCacheRowFull
   ): Record<string, unknown> | null;
   /** Persist `merged` fields + advanced `metadata` through the GOVERNED router
    *  `.update` caller. Returns whether the write LANDED or was PROPOSED for
@@ -337,8 +346,10 @@ const ADAPTERS: KindAdapter[] = [
   {
     kind: "agent",
     catalogKind: "agent",
-    // What a computer runs on handed work is a person's to change.
-    manualFields: ["wake"],
+    // What a computer runs, how, and where the pod's key is written are a
+    // person's to change: the ONE person-only list the update door also
+    // reads, so the start-up pass holds them for a person's apply.
+    manualFields: AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
     async loadRows(ids) {
       const q = db.select().from(agentTemplates);
       return (ids && ids.length > 0
@@ -355,17 +366,20 @@ const ADAPTERS: KindAdapter[] = [
       }
       return owner;
     },
-    findElement(def) {
+    findElement(def, _rowName, entry) {
       const el = agentTemplateElementOf(def);
       if (!el || typeof el !== "object") return null;
       // The parsed spec, as install wrote it, so the diff compares like with
       // like. An element the pod refuses is compared as published; the write
       // refuses it (`updateAgentTemplate`).
-      const parsed = parseAgentTemplateSpec(el);
+      const parsed = readAgentTemplateSpec(el, entry.slug);
       return {
         ...(parsed.ok ? parsed.spec : (el as Record<string, unknown>)),
         // The name is the definition's own, as install reads it.
         ...(typeof def.name === "string" && def.name ? { name: def.name } : {}),
+        // Only Synap's own templates bring `tried` from the catalog, as at
+        // install: any other one is never tried by the catalog's word.
+        ...(isOfficialAgentTemplate(entry) ? {} : { tried: false }),
       } as Record<string, unknown>;
     },
     async applyUpdate({ ctx, id, merged, metadata }) {
@@ -483,7 +497,7 @@ export async function resolveInstalledRow(
   });
   if (!admission.admitted) return { ok: false, reason: admission.reason };
 
-  const element = adapter.findElement(def, name);
+  const element = adapter.findElement(def, name, cacheRow);
   if (!element) {
     return {
       ok: false,

@@ -26,8 +26,16 @@ import {
   type ComputerKeyState,
 } from "@synap-core/types/computers";
 import { computersT } from "./copy";
-import { AGENT_CONNECT_COMMAND } from "@synap-core/types/agents";
-import { resolveComputerBelongsToLabel } from "@synap-core/types/vocabulary";
+import {
+  AGENT_CONNECT_COMMAND,
+  WORK_PROTOCOLS,
+  type WorkProtocol,
+} from "@synap-core/types/agents";
+import {
+  resolveComputerBelongsToLabel,
+  resolveWorkProtocolLabel,
+  sentenceCaseLabel,
+} from "@synap-core/types/vocabulary";
 import type { SubjectEventLike } from "../../../_lib/object/subject-activity";
 import type { StatusKind } from "../../components/status-pill";
 
@@ -82,6 +90,8 @@ export interface ComputerLike {
   waker?: { online: boolean; wakesAgents: boolean } | null;
   /** Whose computer it is (0388): the person's own, an agent's, or shared. */
   belongsTo?: ComputerBelongsTo | null;
+  /** The work it takes, by work protocol (`machines.setTakes`): null = all. */
+  takes?: readonly WorkProtocol[] | null;
   agents: ComputerAgentLike[];
   owner?: { id: string; name: string } | null;
 }
@@ -511,4 +521,71 @@ export function wakerWords(c: ComputerLike): WakerWords {
         ? `The waker installs as a service on macOS and Linux only. On ${os}, keep it running (a service manager can start it at boot).`
         : "Keep it running (a service manager can start it at boot).",
   };
+}
+
+// ─── Takes (decision a47cab7b) ───────────────────────────────────────
+
+/** What it takes, as one choice: all work, one protocol, or (set elsewhere) none. */
+export type TakesChoice = "all" | "none" | WorkProtocol;
+
+/** Its `takes` as the one choice it reads as; absent or every protocol = all. */
+export function takesChoice(
+  takes: readonly WorkProtocol[] | null | undefined
+): TakesChoice {
+  if (!takes) return "all";
+  const named = WORK_PROTOCOLS.filter((p) => takes.includes(p));
+  if (named.length === WORK_PROTOCOLS.length) return "all";
+  return named[0] ?? "none";
+}
+
+/**
+ * The choices the card offers: all work, or one protocol only. Never none
+ * (`machines.setTakes` takes at least one).
+ */
+export function takesChoices(): Array<{
+  key: "all" | WorkProtocol;
+  label: string;
+}> {
+  const t = computersT();
+  return [
+    { key: "all", label: t("takes.choice.all") },
+    ...WORK_PROTOCOLS.map((p) => ({
+      key: p,
+      label: sentenceCaseLabel(resolveWorkProtocolLabel(p)),
+    })),
+  ];
+}
+
+/** What `machines.setTakes` is sent for a choice: all work is `null` (the default). */
+export function takesInput(
+  choice: "all" | WorkProtocol
+): WorkProtocol[] | null {
+  return choice === "all" ? null : [choice];
+}
+
+/** The card's sentence: what it takes, and what that refuses. */
+export function takesLine(c: Pick<ComputerLike, "name" | "takes">): string {
+  const t = computersT();
+  const choice = takesChoice(c.takes);
+  if (choice === "all") return t("takes.all", { computer: c.name });
+  if (choice === "none") return t("takes.none", { computer: c.name });
+  return t("takes.one", {
+    computer: c.name,
+    work: resolveWorkProtocolLabel(choice),
+  });
+}
+
+/** The receipt once it is changed. */
+export function takesSavedLine(
+  name: string,
+  takes: readonly WorkProtocol[] | null
+): string {
+  const t = computersT();
+  const choice = takesChoice(takes);
+  return choice === "all" || choice === "none"
+    ? t("takes.savedAll", { computer: name })
+    : t("takes.savedOne", {
+        computer: name,
+        work: resolveWorkProtocolLabel(choice),
+      });
 }
