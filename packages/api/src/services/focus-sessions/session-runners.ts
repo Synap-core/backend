@@ -422,13 +422,6 @@ export async function reportRunnerState(
     }
     const ended = report.state === "ended";
     const endSaid = !!(run?.exitCode || run?.verdict);
-    // A run that ended `done` proves its template's wake and run on this pod.
-    if (ended && run?.verdict === "done") {
-      await stampTemplateTriedOnRunEnd({
-        agentUserId: opts.agentUserId,
-        verdict: run.verdict,
-      });
-    }
     // The debounce: a runner repeats its state on EVERY call; the same word
     // from the same process inside the window costs no query. An end that
     // names its exit or verdict is never skipped.
@@ -471,6 +464,16 @@ export async function reportRunnerState(
         )
       )
       .returning({ sessionId: sessionRunners.sessionId });
+    // A run that ended `done` proves its template's wake and run on this pod;
+    // the stamp reads the ledger row, so it holds only for an owned session.
+    if (ended && run?.verdict === "done") {
+      await stampTemplateTriedOnRunEnd({
+        personId: opts.personId,
+        agentUserId: opts.agentUserId,
+        clientKey,
+        processKey,
+      });
+    }
     return moved.length;
   } catch (err) {
     // Called with `void` by the doors: it must never reject. A failed write

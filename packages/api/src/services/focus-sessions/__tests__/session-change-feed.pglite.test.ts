@@ -1422,6 +1422,72 @@ describe("a worker's run on its runner row (0497)", () => {
       expect(await triedOf()).toEqual(first);
     });
 
+    it("done said about another person's session stamps nothing", async () => {
+      const { sessionId } = await seed();
+      await call(report(TEAMMATE), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "done",
+        },
+      });
+      expect(await ledger(sessionId)).toBeUndefined();
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("done with no session of its own (an interactive request) stamps nothing", async () => {
+      await call(report(OWNER), {
+        state: "ended",
+        headers: { "x-synap-run-exit": "0", "x-synap-run-verdict": "done" },
+      });
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("an agent that is not on the session's roster stamps nothing", async () => {
+      const { sessionId } = await seed();
+      await q(`update focus_sessions set agent_ids = '{}' where id = $1`, [
+        sessionId,
+      ]);
+      await call(report(OWNER), {
+        state: "busy",
+        headers: { "x-synap-session": sessionId },
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      await call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "done",
+        },
+      });
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
+    it("a template edited while the run was going is not tried by it", async () => {
+      const { sessionId } = await seed();
+      await call(report(OWNER), {
+        state: "busy",
+        headers: { "x-synap-session": sessionId },
+      });
+      // The wake changes mid-run: the run proved the old one, not this one.
+      await new Promise((r) => setTimeout(r, 20));
+      await q(
+        `update agent_templates set wake = $1::jsonb, updated_at = now() where slug = 'claude-code'`,
+        [JSON.stringify({ ...WAKE, argv: ["claude", "-p", "--new"] })]
+      );
+      await call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "done",
+        },
+      });
+      expect(await triedOf()).toEqual({ tried_hash: null, tried_at: null });
+    });
+
     it("a run of an agent with no template stamps nothing", async () => {
       await q(
         `update users set agent_template_slug = null, agent_type = 'custom-bot' where id = $1`,

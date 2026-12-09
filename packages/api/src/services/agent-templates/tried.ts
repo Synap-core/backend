@@ -8,8 +8,13 @@
  * already held is not written again, so the first success keeps its time.
  */
 
-import { and, db, eq, drizzleSql } from "@synap/database";
-import { agentTemplates, users } from "@synap/database/schema";
+import { and, db, eq, lte, drizzleSql } from "@synap/database";
+import {
+  agentTemplates,
+  focusSessions,
+  sessionRunners,
+  users,
+} from "@synap/database/schema";
 import { templateRunHash } from "@synap-core/types/agent-template";
 import { createLogger } from "@synap-core/core";
 import { resolveAgentTemplate } from "../agent-dispatch/agent-wake.js";
@@ -18,17 +23,43 @@ import { loadInstalledAgentTemplates } from "./installed.js";
 const logger = createLogger({ module: "agent-templates-tried" });
 
 /**
- * Stamp the template of `agentUserId` tried when its run ended with
- * `verdict`. Uses THE template seam (`resolveAgentTemplate`: the agent's link,
- * else the installed template of its type). Returns whether a row was
- * stamped. Never throws: a run's end report must not fail on it.
+ * Stamp the template of `agentUserId` tried, for the run process
+ * (`clientKey`, `processKey`) whose end the pod just recorded. Only a run the
+ * ledger itself holds as `ended` + `done` counts, and only when it is THIS
+ * key's own row on a session of `personId` that has the agent on its roster:
+ * a request that merely says "done" about a session that is not its person's
+ * stamps nothing. Only when the template did not change since the run started
+ * (`updated_at` not after the row's `first_seen_at`): a run on an older wake
+ * never proves a newer one. Uses THE template seam (`resolveAgentTemplate`).
+ * Returns whether a row was stamped. Never throws: a run's end report must
+ * not fail on it.
  */
 export async function stampTemplateTriedOnRunEnd(p: {
+  personId: string | null | undefined;
   agentUserId: string | null | undefined;
-  verdict: string | null | undefined;
+  clientKey: string;
+  processKey: string;
 }): Promise<boolean> {
-  if (p.verdict !== "done" || !p.agentUserId) return false;
+  if (!p.personId || !p.agentUserId) return false;
   try {
+    const [run] = await db
+      .select({ firstSeenAt: sessionRunners.firstSeenAt })
+      .from(sessionRunners)
+      .innerJoin(focusSessions, eq(focusSessions.id, sessionRunners.sessionId))
+      .where(
+        and(
+          eq(sessionRunners.clientKey, p.clientKey),
+          eq(sessionRunners.processKey, p.processKey),
+          eq(sessionRunners.userId, p.personId),
+          eq(sessionRunners.agentUserId, p.agentUserId),
+          eq(sessionRunners.state, "ended"),
+          eq(sessionRunners.verdict, "done"),
+          eq(focusSessions.userId, p.personId),
+          drizzleSql`${p.agentUserId} = ANY(${focusSessions.agentIds})`
+        )
+      )
+      .limit(1);
+    if (!run) return false;
     const [agent] = await db
       .select({
         agentType: users.agentType,
@@ -53,7 +84,8 @@ export async function stampTemplateTriedOnRunEnd(p: {
       .where(
         and(
           eq(agentTemplates.slug, template.slug),
-          drizzleSql`${agentTemplates.triedHash} IS DISTINCT FROM ${hash}`
+          drizzleSql`${agentTemplates.triedHash} IS DISTINCT FROM ${hash}`,
+          lte(agentTemplates.updatedAt, run.firstSeenAt)
         )
       )
       .returning({ slug: agentTemplates.slug });
