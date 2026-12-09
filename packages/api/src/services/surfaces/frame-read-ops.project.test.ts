@@ -26,8 +26,8 @@ import { CELL_BRIDGE_PROJECT_MAX_SPACES } from "@synap-core/types/cell-bridge";
 import {
   FRAME_BATCH_CONCURRENCY,
   runAcrossProjectSpaces,
+  runEngineAcrossProjectSpaces,
   runFrameBatch,
-  runMergedAcrossProjectSpaces,
 } from "./frame-read-ops.js";
 
 const P = "project-1";
@@ -204,38 +204,43 @@ describe("runFrameBatch", () => {
 });
 
 /**
- * A project's map (decision 573c6a88): `data.kinds` and `engine.map` on a
- * project are ONE map of its spaces. Rows rule out: the map of one space
- * shown as the project's, a failed space hidden in a partial map, and
- * spaces past the cap dropped without the map saying it was cut.
+ * A project's Engine map (decision 573c6a88): `engine.map` on a project is
+ * ONE map of its spaces. Rows rule out: one space's map shown as the
+ * project's, a failed space hidden in a partial map, and spaces past the
+ * cap dropped without the map saying it was cut. (Data's map of a project
+ * is one read of what is filed in it: driven through the door in
+ * `routers/hub-protocol/rest/frame-read.project.pglite.test.ts`.)
  */
-describe("runMergedAcrossProjectSpaces", () => {
-  const kinds = (kind: string, count: number) => ({
-    kinds: [{ kind, count }],
-    links: [],
-    total: count,
+describe("runEngineAcrossProjectSpaces", () => {
+  const part = (id: string, ws: string) => ({
+    nodes: [
+      {
+        id,
+        type: "automation" as const,
+        name: id,
+        status: null,
+        subtype: null,
+        workspaceId: ws,
+      },
+    ],
+    edges: [],
     cut: false,
   });
 
   it("merges every space's map into one of the same shape", async () => {
-    const merged = await runMergedAcrossProjectSpaces(
-      "data.kinds",
+    const merged = await runEngineAcrossProjectSpaces(
       ["w1", "w2"],
-      async (ws) => (ws === "w1" ? kinds("lead", 2) : kinds("lead", 3))
+      async (ws) => part(`${ws}-a`, ws)
     );
-    expect(merged).toEqual({
-      kinds: [{ kind: "lead", count: 5 }],
-      links: [],
-      total: 5,
-      cut: false,
-    });
+    expect(merged.nodes.map((n) => n.id)).toEqual(["w1-a", "w2-a"]);
+    expect(merged.cut).toBe(false);
   });
 
   it("fails the read when a space fails: never a partial project drawn whole", async () => {
     await expect(
-      runMergedAcrossProjectSpaces("engine.map", ["w1", "w2"], async (ws) => {
+      runEngineAcrossProjectSpaces(["w1", "w2"], async (ws) => {
         if (ws === "w2") throw new Error("the read timed out");
-        return { nodes: [], edges: [], cut: false };
+        return part("a", ws);
       })
     ).rejects.toThrow("the read timed out");
   });
@@ -246,14 +251,10 @@ describe("runMergedAcrossProjectSpaces", () => {
       (_, i) => `w${i}`
     );
     const asked: string[] = [];
-    const merged = await runMergedAcrossProjectSpaces(
-      "data.kinds",
-      spaces,
-      async (ws) => {
-        asked.push(ws);
-        return kinds("note", 1);
-      }
-    );
+    const merged = await runEngineAcrossProjectSpaces(spaces, async (ws) => {
+      asked.push(ws);
+      return part(`${ws}-a`, ws);
+    });
     expect(asked).toHaveLength(CELL_BRIDGE_PROJECT_MAX_SPACES);
     expect(merged.cut).toBe(true);
   });

@@ -157,7 +157,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // how the things of two kinds link, with how many links
   // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
   // host's space when it names one, else the viewer's whole floor; on a
-  // project, one map of its spaces (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "data.kinds": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
@@ -221,12 +221,13 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
   ]);
 
 /**
- * The pod's maps a project lens reads in every space of the project the
- * caller reads, answered as ONE map of the same shape (decision 573c6a88:
- * a project's Data and Engine): the spaces' answers merged
- * (`mergeDataKinds`, `mergeEngineMaps`), never answered per space, so a map
- * cell draws a project as it draws a space. A space whose read fails fails
- * the whole read: a merged map cannot say which part is missing.
+ * The pod's maps a project lens answers as ONE map of the op's own shape
+ * (decision 573c6a88: a project's Data and Engine), never per space, so a
+ * map cell draws a project as it draws a space. `data.kinds`: what is filed
+ * in the project, read once over the caller's floor (a thing counted once,
+ * a link between two of its spaces kept). `engine.map`: run in every space
+ * of the project the caller reads, merged (`mergeEngineMaps`); a space
+ * whose read fails fails the read.
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>(["data.kinds", "engine.map"]);

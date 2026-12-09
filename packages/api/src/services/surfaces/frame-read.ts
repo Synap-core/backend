@@ -167,8 +167,9 @@ import {
 import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   runAcrossProjectSpaces,
+  readProjectDataKinds,
+  runEngineAcrossProjectSpaces,
   runFrameReadOp,
-  runMergedAcrossProjectSpaces,
 } from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
 import { TRPCError } from "@trpc/server";
@@ -1050,15 +1051,18 @@ export async function frameRead(
         : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
+  // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data is what is
+  // filed in the project, read once; Engine one map of its spaces.
   if (
     projectSpaces &&
     input.projectId &&
-    (op === "data.kinds" || op === "engine.map")
+    CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
   ) {
-    // A project's map: one map of its spaces (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
-    return runMergedAcrossProjectSpaces(op, projectSpaces.ids, (ws) =>
-      runFrameReadOp(ctx, op, params, ws)
-    );
+    return op === "data.kinds"
+      ? readProjectDataKinds(ctx, input.projectId)
+      : runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
+          runFrameReadOp(ctx, op, params, ws)
+        );
   }
   if (projectSpaces && input.projectId) {
     return runAcrossProjectSpaces(

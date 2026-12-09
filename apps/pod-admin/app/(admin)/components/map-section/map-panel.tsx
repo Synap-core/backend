@@ -250,7 +250,13 @@ export function ScopedRest({
   onRetryMap: () => void;
 }) {
   const t = useT(CATALOGS);
-  const shown = name ?? "";
+  // The scope's name while it is read, or when its read failed: the scope's
+  // own word ("this space"), never a blank in the sentence or the chip.
+  const shown =
+    name ??
+    t(
+      scope.kind === "workspace" ? "scope.this.workspace" : "scope.this.project"
+    );
   const home =
     scope.kind === "workspace"
       ? `/workspaces/${encodeURIComponent(scope.id)}`
@@ -264,10 +270,6 @@ export function ScopedRest({
         )
       : dash.pageName(navItem(key));
   const cards = answer ? scopedCards(answer, scope) : null;
-  const empty =
-    answer?.section === "data" &&
-    answer.answer.kinds.length === 0 &&
-    scope.kind === "workspace";
   return (
     <div
       className="flex flex-col gap-6"
@@ -310,22 +312,7 @@ export function ScopedRest({
         </div>
       </header>
 
-      {empty && (
-        <Section title={t("scope.invite.title")}>
-          <Button
-            as={Link}
-            href={`${navHref("kinds")}?scope=${encodeURIComponent(`${scope.kind}:${scope.id}`)}`}
-            color="primary"
-            size="sm"
-            radius="md"
-            className="self-start"
-          >
-            {t("scope.invite.action")}
-          </Button>
-        </Section>
-      )}
-
-      {cards && cards.length > 0 && !empty && (
+      {cards && cards.length > 0 && (
         <Section title={t("scope.now")}>
           <ul className="grid grid-cols-2 gap-2">
             {cards.map((card) => {

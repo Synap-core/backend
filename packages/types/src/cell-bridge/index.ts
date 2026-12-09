@@ -182,7 +182,6 @@ export {
   hostShowsMapSelection,
   kindsMapAnswer,
   mapSelectionMeta,
-  mergeDataKinds,
   mergeEngineMaps,
   parseMapSelection,
   type DataKindsAnswer,

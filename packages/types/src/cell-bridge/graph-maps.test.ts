@@ -20,6 +20,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ENGINE_MAP_MAX_PER_TYPE,
   MAP_HOST_SELECTS,
   dataKindsAnswer,
   dataMapAnswer,
@@ -27,7 +28,6 @@ import {
   hostShowsMapSelection,
   kindsMapAnswer,
   mapSelectionMeta,
-  mergeDataKinds,
   mergeEngineMaps,
   parseMapSelection,
 } from "./graph-maps.js";
@@ -668,62 +668,12 @@ describe("a map's selected node", () => {
 });
 
 /**
- * A project's map (decision 573c6a88): its spaces' answers as one. Rows rule
- * out a pod-wide part counted once per space, a kind's things or a link's
- * count taken from one space only, and a cut space hidden in the merge.
+ * A project's Engine map (decision 573c6a88): its spaces' answers as one.
+ * Rows rule out a pod-wide part counted once per space, and a merged map
+ * past the one-space caps (it is cut, and keeps no edge to a part it
+ * dropped).
  */
 describe("a map across a project's spaces", () => {
-  it("data: sums each kind and each link by id, and the totals", () => {
-    const a = {
-      kinds: [
-        { kind: "lead", count: 3 },
-        { kind: "note", count: 1 },
-      ],
-      links: [
-        {
-          id: "r:lead:note:mentions",
-          source: "lead",
-          target: "note",
-          relation: "mentions",
-          via: "relation" as const,
-          count: 2,
-        },
-      ],
-      total: 4,
-      cut: false,
-    };
-    const b = {
-      kinds: [{ kind: "lead", count: 5 }],
-      links: [
-        {
-          id: "r:lead:note:mentions",
-          source: "lead",
-          target: "note",
-          relation: "mentions",
-          via: "relation" as const,
-          count: 1,
-        },
-      ],
-      total: 5,
-      cut: true,
-    };
-    expect(mergeDataKinds([a, b])).toEqual({
-      kinds: [
-        { kind: "lead", count: 8 },
-        { kind: "note", count: 1 },
-      ],
-      links: [{ ...a.links[0], count: 3 }],
-      total: 9,
-      cut: true,
-    });
-    expect(mergeDataKinds([])).toEqual({
-      kinds: [],
-      links: [],
-      total: 0,
-      cut: false,
-    });
-  });
-
   it("engine: keeps a pod-wide part and an edge once", () => {
     const pb = {
       id: "pb",
@@ -768,5 +718,37 @@ describe("a map across a project's spaces", () => {
     expect(merged.nodes.map((n) => n.id)).toEqual(["pb", "a1", "a2"]);
     expect(merged.edges.map((e) => e.id)).toEqual(["runs:a1:pb", "runs:a2:pb"]);
     expect(merged.cut).toBe(false);
+  });
+
+  it("engine: holds the one-space caps, cut, with no edge to a dropped part", () => {
+    const many = (ws: string, n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `${ws}-a${i}`,
+        type: "automation" as const,
+        name: `A${i}`,
+        status: null,
+        subtype: null,
+        workspaceId: ws,
+      }));
+    const w1 = many("w1", ENGINE_MAP_MAX_PER_TYPE);
+    const w2 = many("w2", 1);
+    const merged = mergeEngineMaps([
+      { nodes: w1, edges: [], cut: false },
+      {
+        nodes: w2,
+        edges: [
+          {
+            id: "uses:w2-a0:x",
+            source: "w2-a0",
+            target: "w1-a0",
+            relation: "uses",
+          },
+        ],
+        cut: false,
+      },
+    ]);
+    expect(merged.nodes).toHaveLength(ENGINE_MAP_MAX_PER_TYPE);
+    expect(merged.edges).toEqual([]);
+    expect(merged.cut).toBe(true);
   });
 });

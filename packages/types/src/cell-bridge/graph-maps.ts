@@ -675,50 +675,7 @@ export function parseMapSelection(
   return { type: type as MapSelectionType, id };
 }
 
-// ── A map read across a project's spaces (decision 573c6a88) ───────────────
-
-/**
- * Data's map of a project: the `data.kinds` answers of each of its spaces
- * the caller reads, as ONE answer of the same shape (each kind's things
- * summed, each link's count summed by its id, the totals summed, cut when
- * any was). A thing lives in one space, so a sum counts it once.
- */
-export function mergeDataKinds(
-  answers: readonly DataKindsAnswer[]
-): DataKindsAnswer {
-  const kinds = new Map<string, number>();
-  const links = new Map<string, DataKindsLink>();
-  let total = 0;
-  let cut = false;
-  for (const a of answers) {
-    for (const k of a.kinds)
-      kinds.set(k.kind, (kinds.get(k.kind) ?? 0) + k.count);
-    for (const l of a.links) {
-      const seen = links.get(l.id);
-      links.set(
-        l.id,
-        seen ? { ...seen, count: seen.count + l.count } : { ...l }
-      );
-    }
-    total += a.total;
-    cut = cut || a.cut;
-  }
-  const kindRows = [...kinds.entries()]
-    .map(([kind, count]) => ({ kind, count }))
-    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind));
-  const linkRows = [...links.values()].sort(
-    (a, b) => b.count - a.count || a.id.localeCompare(b.id)
-  );
-  return {
-    kinds: kindRows.slice(0, DATA_KINDS_MAX_KINDS),
-    links: linkRows.slice(0, DATA_KINDS_MAX_LINKS),
-    total,
-    cut:
-      cut ||
-      kindRows.length > DATA_KINDS_MAX_KINDS ||
-      linkRows.length > DATA_KINDS_MAX_LINKS,
-  };
-}
+// ── Engine's map across a project's spaces (decision 573c6a88) ─────────────
 
 /**
  * Engine's map of a project: the `engine.map` answers of each of its
@@ -737,9 +694,26 @@ export function mergeEngineMaps(
     for (const e of a.edges) if (!edges.has(e.id)) edges.set(e.id, e);
     cut = cut || a.cut;
   }
-  const edgeRows = [...edges.values()];
+  // The one-space caps hold for the merged map too.
+  const kept: EngineMapNode[] = [];
+  const perType = new Map<EngineMapNodeType, number>();
+  for (const n of nodes.values()) {
+    const max =
+      n.type === "tool" ? ENGINE_MAP_MAX_TOOLS : ENGINE_MAP_MAX_PER_TYPE;
+    const count = perType.get(n.type) ?? 0;
+    if (count >= max) {
+      cut = true;
+      continue;
+    }
+    perType.set(n.type, count + 1);
+    kept.push(n);
+  }
+  const ids = new Set(kept.map((n) => n.id));
+  const edgeRows = [...edges.values()].filter(
+    (e) => ids.has(e.source) && ids.has(e.target)
+  );
   return {
-    nodes: [...nodes.values()],
+    nodes: kept,
     edges: edgeRows.slice(0, ENGINE_MAP_MAX_EDGES),
     cut: cut || edgeRows.length > ENGINE_MAP_MAX_EDGES,
   };
