@@ -35,9 +35,11 @@ import { isPodAdmin } from "../../utils/workspace-role.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { FENCED_CLASS_MODES } from "./fenced-modes.js";
 import {
+  judgeSection,
   metricsOf,
   readMetric,
   sectionMark,
+  sectionTrend,
 } from "../health/metrics/registry.js";
 import {
   HEALTH_SECTIONS,
@@ -132,6 +134,7 @@ export async function diagnoseHealthSection(
 
   const readings = metrics.map((m) => live.get(m.key) ?? latest.get(m.key)!);
   const { status, reason } = sectionMark(readings);
+  const { measured } = judgeSection(readings);
   const checkedAt = readings.reduce<string | null>(
     (newest, r) => (newest === null || r.at > newest ? r.at : newest),
     null
@@ -142,6 +145,12 @@ export async function diagnoseHealthSection(
     reason,
     checkedAt,
     source: missing.length > 0 ? "live" : "stored",
+    measured,
+    trend: sectionTrend(
+      keys.map((k) => trends.get(k) ?? []),
+      now,
+      TREND_DAYS
+    ),
     metrics: readings.map((r) => ({ ...r, trend: trends.get(r.key) ?? [] })),
   };
   return {
@@ -221,4 +230,75 @@ export async function readHealthSection(
   if ("error" in report)
     throw new TRPCError({ code: "FORBIDDEN", message: report.error });
   return { status: "ok", section, report };
+}
+
+// ── pod.health: the frame read (frame contract 25) ──────────────────────────
+
+/** PURE: whether `v` names a health section. */
+export function isHealthSection(v: unknown): v is HealthSectionKey {
+  return (
+    typeof v === "string" && (HEALTH_SECTIONS as readonly string[]).includes(v)
+  );
+}
+
+/**
+ * The frame read `pod.health` (pod health W3), before its allowlist
+ * (`podHealthAnswer`). No `section`: the index, the registry's sections and
+ * their names, with no metric read. A `section`: that section through
+ * `readHealthSection`, the ONE read diagnose and the verb make, said as the
+ * frame reads it (its mark, measured count and 14-day strip from the report).
+ * A pod admin's read: anyone else gets FORBIDDEN; a section the registry does
+ * not list is the caller's error (BAD_REQUEST); a read that fails throws,
+ * never an empty "ok".
+ */
+export async function readPodHealthForFrame(
+  userId: string,
+  section: string | undefined,
+  deps: Parameters<typeof readHealthSection>[2] = {}
+): Promise<unknown> {
+  if (section === undefined) {
+    if (!(await (deps.isPodAdmin ?? isPodAdmin)(userId))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: HEALTH_FORBIDDEN_MESSAGE,
+      });
+    }
+    return {
+      kind: "index",
+      sections: HEALTH_SECTIONS.map((key) => ({
+        key,
+        name: HEALTH_SECTION_NAMES[key],
+      })),
+    };
+  }
+  if (!isHealthSection(section)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `"${section}" is not a health section (${HEALTH_SECTIONS.join(", ")}).`,
+    });
+  }
+  const read = await readHealthSection(userId, section, deps);
+  if (read.status === "withheld") {
+    return {
+      kind: "section",
+      status: "withheld",
+      section,
+      name: HEALTH_SECTION_NAMES[section],
+      reason: read.reason,
+    };
+  }
+  const report = read.report.detail as unknown as HealthSectionReport;
+  return {
+    kind: "section",
+    status: "ok",
+    section,
+    name: HEALTH_SECTION_NAMES[section],
+    mark: report.status,
+    reason: report.reason,
+    checkedAt: report.checkedAt,
+    source: report.source,
+    measured: report.measured,
+    trend: report.trend,
+    metrics: report.metrics,
+  };
 }

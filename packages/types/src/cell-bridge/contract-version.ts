@@ -126,5 +126,10 @@
  *      `capability`, `tool`, `skill` or `automation` (`FRAME_OPEN_KINDS`).
  *      `synap:surface:open` is THE door a frame opens an object through;
  *      `synap:navigate` stays a clicked link (an href).
+ *  25  the pod's health by section: `pod.health` (`section`; with none, the
+ *      index of sections; with one, its mark, reason, measured count, 14-day
+ *      mark strip and metrics, the same read as `synap_diagnose
+ *      type:<section>`; lean through `podHealthAnswer`), a pod admin's
+ *      pod-wide read
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 24;
+export const CELL_BRIDGE_CONTRACT_VERSION = 25;
