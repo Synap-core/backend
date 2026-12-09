@@ -20,7 +20,6 @@
  * DB is mocked, as in `playbooks.run-pod-wide.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { TRPCError } from "@trpc/server";
 
 const WS_A = "00000000-0000-4000-8000-00000000000a";
 const WS_B = "00000000-0000-4000-8000-00000000000b";
@@ -34,7 +33,6 @@ const {
   mockCheckPermission,
   mockRunPlaybook,
   mockFindUnenabled,
-  mockEntitiesFindFirst,
   mockWorkspacesFindFirst,
 } = vi.hoisted(() => {
   const entitiesFindFirst = vi.fn();
