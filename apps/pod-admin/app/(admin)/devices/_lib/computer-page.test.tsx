@@ -325,3 +325,88 @@ describe("/devices/[id] — the Installs from the pod card", () => {
     expect(page).not.toContain("Stop installing from the pod");
   });
 });
+
+// Rules out (decision a47cab7b): `machines.setTakes` owed a screen
+// (person-doors.json), a computer that takes one protocol read as taking
+// everything, and the switch offered on a revoked computer.
+describe("/devices/[id] — the Takes card", () => {
+  const render = (over: Record<string, unknown>) => {
+    h.answers.set("machines.adminList", [computer(over)]);
+    return text(renderToStaticMarkup(<ComputerPage />));
+  };
+
+  it("says what it takes, with one door to change it through machines.setTakes", () => {
+    const page = render({ takes: null });
+    expect(page).toContain("Takes");
+    expect(page).toContain("Build box takes all work handed to its agents.");
+    expect(page).toContain("Change");
+    expect(h.mutations).toContain("machines.setTakes");
+  });
+
+  it("one protocol reads that one, and what it refuses", () => {
+    const page = render({ takes: ["code"] });
+    expect(page).toContain(
+      "Build box takes code work only. A hand-off of other work to its agents is refused."
+    );
+  });
+
+  it("a revoked computer offers no Takes card", () => {
+    const page = render({ takes: ["code"], key: { state: "revoked" } });
+    expect(page).not.toContain("takes code work only");
+  });
+});
+
+// Rules out: an agent's live run left off its computer's page, another
+// agent's run marked on it, and a failed read drawn as "nothing runs".
+describe("/devices/[id] — what each agent runs now", () => {
+  const S1 = "5e551011-0000-4000-8000-000000000001";
+  const S9 = "5e551011-0000-4000-8000-000000000009";
+  const agent = (id: string, name: string) => ({
+    id,
+    agentType: "claude-code",
+    name,
+    displayName: `${name} on Build box`,
+    lastSeenAt: null,
+    key: null,
+  });
+  const live = (sessionId: string, agentUserId: string, title: string) => ({
+    id: sessionId,
+    title,
+    holder: {
+      status: "ok",
+      holder: {
+        waitKind: "agent_work",
+        since: null,
+        agent: {
+          agentUserId,
+          name: null,
+          displayName: "x",
+          computer: { agentUserId: h.id, name: "Build box" },
+        },
+        runner: {
+          live: true,
+          state: "busy",
+          stateSince: null,
+          lastSeenAt: null,
+        },
+      },
+    },
+  });
+
+  it("marks the agent running, a door to its session; the other agent unmarked", () => {
+    h.answers.set("machines.adminList", [
+      computer({ agents: [agent("ag-1", "Claude"), agent("ag-2", "Codex")] }),
+    ]);
+    h.answers.set("focusSessions.list", [
+      live(S1, "ag-1", "Ship the takes card"),
+      live(S9, "ag-elsewhere", "Not on this computer"),
+    ]);
+    const html = renderToStaticMarkup(<ComputerPage />);
+    const page = text(html);
+    expect(page).toContain("Working");
+    expect(page).toContain("Ship the takes card");
+    expect(html).toContain(`href="/open/session/${S1}"`);
+    expect(page).not.toContain("Not on this computer");
+    h.answers.delete("focusSessions.list");
+  });
+});

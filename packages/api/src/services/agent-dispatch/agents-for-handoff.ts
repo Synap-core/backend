@@ -57,6 +57,7 @@ import {
   type AgentReach,
   type AgentTemplateRef,
   type AgentWake,
+  type WorkProtocol,
 } from "@synap-core/types/agents";
 import {
   plainComputerName,
@@ -70,6 +71,7 @@ import { loadAgentDispatchSummaries } from "./agent-binding.js";
 import { deriveAgentWake, resolveAgentTemplate } from "./agent-wake.js";
 import { loadInstalledAgentTemplates } from "../agent-templates/installed.js";
 import { listAgentDuties } from "../agent-duties.js";
+import { readAllowedWork } from "./work-fit.js";
 import type { AgentDuty } from "@synap-core/types/agents";
 import {
   computerWakerOf,
@@ -169,6 +171,13 @@ export interface HandoffAgent {
    * wake lease and its "Wakes agents" switch is on (`computer-waker.ts`).
    */
   wake: AgentWake;
+  /**
+   * The work it may be handed (`readAllowedWork`: its template's `accepts` ∩
+   * its computer's `takes`, decision a47cab7b): a session hand-off fits when
+   * the session's protocol (`sessionWorkProtocol`) is in it, else the
+   * hand-off is refused `wrong_work`.
+   */
+  allowedWork: WorkProtocol[];
   /** direct = lands on the roster now; asks_you = the person approves first. */
   handOff: HandOffPreview;
   /** Why it asks or is blocked (the resolver's or the route's words). */
@@ -257,6 +266,7 @@ export async function readAgentsForHandoff(
     installedTemplates,
     wakerSeenAt,
     duties,
+    allowedWork,
   ] = await Promise.all([
     loadAgentPresence(agentIds, now),
     loadAgentDispatchSummaries(agentIds),
@@ -280,6 +290,7 @@ export async function readAgentsForHandoff(
     agentRows.some((r) => kindOf.get(r.id)?.role)
       ? listAgentDuties().catch((): AgentDuty[] => [])
       : Promise.resolve<AgentDuty[]>([]),
+    readAllowedWork(agentIds),
   ]);
   const dutyOf = (role: string | null | undefined) => {
     if (!role) return null;
@@ -413,6 +424,7 @@ export async function readAgentsForHandoff(
       open: resolveAgentLaunch({ agentType: kindOf.get(r.id)?.agentType }),
       template,
       wake,
+      allowedWork: allowedWork.get(r.id) ?? [],
       ...preview,
     };
   });

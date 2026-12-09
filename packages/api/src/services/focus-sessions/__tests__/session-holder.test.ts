@@ -364,6 +364,28 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
       stateSince: ago(30_000),
       lastSeenAt: ago(10_000),
       live: true,
+      exitCode: null,
+      verdict: null,
+    });
+  });
+
+  it("an ended runner carries how it ended: its exit code and its verdict", () => {
+    const h = deriveSessionHolder(
+      facts({
+        runners: [
+          {
+            ...at(A, "ended", false, "claude-code", "claude-opus-4"),
+            exitCode: "SIGTERM",
+            verdict: "failed",
+          },
+        ],
+      })
+    );
+    expect(h.runner).toMatchObject({
+      live: false,
+      state: "ended",
+      exitCode: "SIGTERM",
+      verdict: "failed",
     });
   });
 

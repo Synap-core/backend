@@ -138,6 +138,13 @@ export interface HolderRunner {
   lastSeenAt: string | null;
   /** Stamped recently and not ended: it is running now. */
   live: boolean;
+  /**
+   * How it ended, as its last call said (0497): the exit code (a number or a
+   * signal name, as text) and the verdict (`RUN_VERDICTS`). `null` = it said
+   * none, or it has not ended.
+   */
+  exitCode: string | null;
+  verdict: string | null;
 }
 
 export interface SessionHolder {
@@ -185,7 +192,13 @@ export type HolderFactRunner = Pick<
   Partial<
     Pick<
       SessionRunner,
-      "harness" | "model" | "provider" | "machineUserId" | "processHost"
+      | "harness"
+      | "model"
+      | "provider"
+      | "machineUserId"
+      | "processHost"
+      | "exitCode"
+      | "verdict"
     >
   >;
 
@@ -201,6 +214,8 @@ function holderRunnerOf(r: HolderFactRunner): HolderRunner {
     stateSince: r.stateSince ?? null,
     lastSeenAt: r.lastSeenAt ?? null,
     live: r.live,
+    exitCode: r.exitCode ?? null,
+    verdict: r.verdict ?? null,
   };
 }
 

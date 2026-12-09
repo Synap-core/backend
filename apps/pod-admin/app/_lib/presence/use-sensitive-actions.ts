@@ -247,6 +247,17 @@ export function useSetMachineWakesAgents(
   );
 }
 
+/** "Takes": the work this computer takes, by work protocol (decision a47cab7b). */
+export function useSetMachineTakes(
+  defaults?: ActionHandlers<typeof trpc.machines.setTakes.useMutation>
+) {
+  return useSensitiveAction(
+    "machines.setTakes",
+    trpc.machines.setTakes.useMutation(),
+    defaults
+  );
+}
+
 /** Whose computer this is (backend#828), sensitive since W3 slice 3 (#827). */
 export function useSetMachineBelongsTo(
   defaults?: ActionHandlers<typeof trpc.machines.setBelongsTo.useMutation>

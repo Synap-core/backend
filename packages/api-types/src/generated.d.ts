@@ -24313,6 +24313,14 @@ export interface SessionRunner {
 	lastSeenAt: string;
 	/** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
 	live: boolean;
+	/**
+	 * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
+	 * `X-Synap-Run-Verdict`): the exit code (text, so a signal name fits) and
+	 * the verdict (`RUN_VERDICTS`). `null` = it said none; absent on a row not
+	 * built by the loader.
+	 */
+	exitCode?: string | null;
+	verdict?: string | null;
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
 }
@@ -24376,6 +24384,13 @@ export interface HolderRunner {
 	lastSeenAt: string | null;
 	/** Stamped recently and not ended: it is running now. */
 	live: boolean;
+	/**
+	 * How it ended, as its last call said (0497): the exit code (a number or a
+	 * signal name, as text) and the verdict (`RUN_VERDICTS`). `null` = it said
+	 * none, or it has not ended.
+	 */
+	exitCode: string | null;
+	verdict: string | null;
 }
 export interface SessionHolder {
 	/** Whose move: the ball of `waitKind` (`agent` → agent, `me` → person); nobody when none. */
@@ -29665,6 +29680,13 @@ export interface HandoffAgent {
 	 * wake lease and its "Wakes agents" switch is on (`computer-waker.ts`).
 	 */
 	wake: AgentWake;
+	/**
+	 * The work it may be handed (`readAllowedWork`: its template's `accepts` ∩
+	 * its computer's `takes`, decision a47cab7b): a session hand-off fits when
+	 * the session's protocol (`sessionWorkProtocol`) is in it, else the
+	 * hand-off is refused `wrong_work`.
+	 */
+	allowedWork: WorkProtocol[];
 	/** direct = lands on the roster now; asks_you = the person approves first. */
 	handOff: HandOffPreview;
 	/** Why it asks or is blocked (the resolver's or the route's words). */
@@ -47059,11 +47081,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentId: string;
 				id: string;
+				removeAgentId?: string | undefined;
 			};
 			meta: object;
 			output: {
 				added: boolean;
 				agentIds: string[];
+				removed: boolean;
 			};
 		}>;
 		attachInput: import("@trpc/server").TRPCMutationProcedure<{
