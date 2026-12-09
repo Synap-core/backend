@@ -105,11 +105,16 @@ export interface MediaActor {
   expectedLabel?: string;
 }
 
-/** Why the bytes came in: written on the file and in the log. */
+/**
+ * Why the bytes came in: written on the file and in the log. `backfill`: an
+ * operator's pass over media the pod kept as links before this door existed
+ * (`backfill-fal-bookmark-media.ts`); no run, no verb, only the provider.
+ */
 export type MediaOrigin =
   | { kind: "agent-store" }
   | { kind: "capability"; verb: string; provider?: string }
-  | { kind: "connector"; provider: string };
+  | { kind: "connector"; provider: string }
+  | { kind: "backfill"; provider: string };
 
 /** What this call accepts. Every field narrows, except `bufferedMaxBytes` (a connector's raise of the buffered bound). */
 export interface MediaPolicy {
@@ -414,7 +419,7 @@ function fileProperties(
     props.sourceVerb = input.origin.verb;
     if (input.origin.provider) props.sourceProvider = input.origin.provider;
   }
-  if (input.origin.kind === "connector") {
+  if (input.origin.kind === "connector" || input.origin.kind === "backfill") {
     props.sourceProvider = input.origin.provider;
   }
   const role = source.role ?? input.policy?.role;

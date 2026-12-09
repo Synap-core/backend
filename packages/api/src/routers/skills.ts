@@ -413,6 +413,7 @@ export async function insertSkillGoverned(
     (values.scope ?? "pod") === "pod" &&
     !(await holdsSkillAuthority(values.userId, {
       workspaceId: values.workspaceId,
+      scope: "pod",
     }))
   ) {
     return { status: "denied", reason: POD_SKILL_PUBLISH_MESSAGE };
@@ -1382,6 +1383,7 @@ export const skillsRouter = router({
         isDefinitionApplier(ctx) ||
         (await holdsSkillAuthority(userId, {
           workspaceId: input.workspaceId,
+          scope: "pod",
         }));
       if (input.scope === "pod" && !mayPublishPod) {
         throw new TRPCError({
@@ -1751,7 +1753,10 @@ export const skillsRouter = router({
       if (
         input.scope === "pod" &&
         existingSkill.scope !== "pod" &&
-        !(await holdsSkillAuthority(userId, existingSkill))
+        !(await holdsSkillAuthority(userId, {
+          workspaceId: existingSkill.workspaceId,
+          scope: "pod",
+        }))
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",

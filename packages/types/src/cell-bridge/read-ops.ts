@@ -147,14 +147,17 @@ export const CELL_BRIDGE_READ_OPS = {
   // narrowed to one `kind` when asked, one page of at most 250 things.
   // `engine.map`: the playbooks, automations and tools, an automation linked
   // to each playbook it runs and a playbook to each tool it is granted. In
-  // the host's space when it names one, else the viewer's whole floor.
+  // the host's space when it names one, else the viewer's whole floor;
+  // `engine.map` on a project: one map of its spaces
+  // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "kinds.map": [],
   "data.map": ["kind", "limit", "offset"],
   "engine.map": [],
   // What the pod holds, BY KIND (frame contract 19): each kind's count and
   // how the things of two kinds link, with how many links
   // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
-  // host's space when it names one, else the viewer's whole floor.
+  // host's space when it names one, else the viewer's whole floor; on a
+  // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "data.kinds": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
@@ -216,6 +219,18 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
     "capabilities.list",
     "space.health",
   ]);
+
+/**
+ * The pod's maps a project lens answers as ONE map of the op's own shape
+ * (decision 573c6a88: a project's Data and Engine), never per space, so a
+ * map cell draws a project as it draws a space. `data.kinds`: what is filed
+ * in the project, read once over the caller's floor (a thing counted once,
+ * a link between two of its spaces kept). `engine.map`: run in every space
+ * of the project the caller reads, merged (`mergeEngineMaps`); a space
+ * whose read fails fails the read.
+ */
+export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["data.kinds", "engine.map"]);
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
@@ -1816,6 +1831,17 @@ export interface PodForecastPoint {
   value: number;
 }
 
+/**
+ * One step in the history too big and too sudden to be growth (a cleanup, a
+ * move, a restore): left out of the growth a day and said as an event
+ * ("freed 22 GB on 5 Dec"). `change` < 0 = freed.
+ */
+export interface PodForecastEvent {
+  /** The reading after the step. */
+  at: string;
+  change: number;
+}
+
 /** One measured trend: a value, its limit, its growth and when it reaches the limit. */
 export interface PodForecast {
   /** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
@@ -1833,7 +1859,7 @@ export interface PodForecast {
   free: number | null;
   /** The value as a share of the limit (0-100), the threshold's measure. */
   percent: number | null;
-  /** Growth a day over the history (least squares); negative = shrinking. */
+  /** Growth a day over the history, its `events` left out; negative = shrinking. */
   growthPerDay: number | null;
   /** Whole days until the limit at that rate; null with a `gap`. */
   daysLeft: number | null;
@@ -1842,6 +1868,8 @@ export interface PodForecast {
   gap: PodForecastGap | null;
   /** The history the trend was fitted to, oldest first. */
   history: PodForecastPoint[];
+  /** The steps the trend left out, oldest first (an older pod sends none). */
+  events: PodForecastEvent[];
 }
 
 /** The `pod.forecasts` answer. */
@@ -1862,6 +1890,8 @@ const numberOrNull = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 /** The most history points one forecast carries (14 days at 6 h = 57). */
 export const POD_FORECAST_MAX_POINTS = 120;
+/** The most events one forecast carries. */
+export const POD_FORECAST_MAX_EVENTS = 12;
 
 /**
  * The `pod.forecasts` answer: an ALLOWLIST over the pod-health forecasts
@@ -1905,6 +1935,20 @@ export function podForecastsAnswer(answer: unknown): PodForecastsAnswer {
           return at && value !== null ? [{ at, value }] : [];
         })
         .slice(-POD_FORECAST_MAX_POINTS),
+      events: (Array.isArray(f.events) ? f.events : [])
+        .map(recordOf)
+        .flatMap((e) => {
+          const at = isoOrNull(e.at);
+          const change = numberOrNull(e.change);
+          // An event is said with its day: one that has none is dropped.
+          return at &&
+            !Number.isNaN(Date.parse(at)) &&
+            change !== null &&
+            change !== 0
+            ? [{ at, change }]
+            : [];
+        })
+        .slice(-POD_FORECAST_MAX_EVENTS),
     })),
   };
 }

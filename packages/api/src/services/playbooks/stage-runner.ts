@@ -61,6 +61,7 @@ import {
 } from "@synap/database/schema";
 import {
   passedOverLine,
+  sessionWorkProtocol,
   type RunOn,
   type RunnerPassedOver,
 } from "@synap-core/types/agents";
@@ -515,6 +516,8 @@ async function enterStageUnsafe(p: {
       status: true,
       playbookId: true,
       metadata: true,
+      expectedOutputs: true,
+      stages: true,
     },
     where: eq(focusSessions.id, p.sessionId),
   });
@@ -619,6 +622,8 @@ async function enterStageUnsafe(p: {
       runner,
       requires,
       synapAiAllowed: true,
+      // Only an agent that takes this session's kind of work is picked.
+      work: sessionWorkProtocol(session),
     });
     passedOver = resolved.passedOver;
     const chosen = resolved.chosen;

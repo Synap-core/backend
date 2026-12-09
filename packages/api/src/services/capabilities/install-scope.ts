@@ -13,9 +13,13 @@
  *     space.
  * Every install door asks the same two questions through this module: the
  * direct path (`runMarketInstall`, `capabilities.install`, Hub
- * `/capabilities/apply`), the approval of a request (the install rung of the
- * review ladder, `routers/proposals/review-authority.ts`) and the executor
- * that applies an approved request.
+ * `/capabilities/apply`, the template doors, `skills.create`), the approval
+ * of a request (the install rung of the review ladder,
+ * `routers/proposals/review-authority.ts`) and the executor that applies an
+ * approved request. A template always reaches the pod: someone who is not a
+ * pod admin, or their agent, files it as a request (the governance gate's
+ * template rung, `utils/permission-check.ts`), which only a pod admin
+ * approves.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -98,7 +102,17 @@ export function capabilityInstallReach(definition: unknown): InstallReach {
  */
 export function skillInstallReach(definition: unknown): InstallReach {
   if (!definition || typeof definition !== "object") return "pod";
-  const scope = skillElementOf(definition as Record<string, unknown>).scope;
+  return skillScopeReach(
+    skillElementOf(definition as Record<string, unknown>).scope
+  );
+}
+
+/**
+ * A skill row's reach from its `scope`: `pod`, and no scope at all (the
+ * column default), are read by every agent of the pod whatever space the row
+ * names (`visibleSkillsWhere`); `workspace` and `user` are not.
+ */
+export function skillScopeReach(scope: unknown): InstallReach {
   return scope === "workspace" || scope === "user" ? "space" : "pod";
 }
 
@@ -169,6 +183,109 @@ export async function assertMayApplyCapabilityDefinition(input: {
   });
 }
 
+/**
+ * A template install (founder, 8 Dec 2026, on session 0fbe15f1: "It is a
+ * request: a pod admin approves it"; decision 8ec6b558; finding e5d12f7d).
+ * A template reaches the pod whatever space it names or makes
+ * (`installReachOfKind("template")`): its capabilities are applied by the
+ * definition applier, which writes pod-scoped skills and tools, and its kinds
+ * may be pod-wide. So only a pod admin installs one, or approves a request
+ * for one; anyone else's install is a request.
+ */
+export async function mayInstallTemplate(userId: string): Promise<boolean> {
+  return mayInstallAt(userId, POD_INSTALL_SCOPE);
+}
+
+/** Why a person's template install is filed as a request (the gate's reason). */
+export const TEMPLATE_INSTALL_REQUEST_REASON =
+  "Installing a template reaches the whole pod (its tools, skills and kinds), so a pod admin approves it.";
+
+/**
+ * Refuse a template install, or the approval of one, by someone who is not a
+ * pod admin. For the doors whose reply cannot carry a request (the tRPC
+ * template doors) and the executors that apply an approved request.
+ */
+export async function assertMayInstallTemplate(
+  userId: string,
+  purpose: "install" | "approve" = "install"
+): Promise<void> {
+  if (await mayInstallTemplate(userId)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      purpose === "approve"
+        ? "Only a pod admin can approve a template install: a template reaches the whole pod (its tools, skills and kinds)."
+        : "Only a pod admin can install a template: it reaches the whole pod (its tools, skills and kinds). Ask to install it from the Marketplace, and a pod admin approves it.",
+    cause: { code: "INSTALL_SCOPE_FORBIDDEN", scope: "pod" },
+  });
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function nonEmptyString(value: unknown): boolean {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/** What a definition may carry and still make only a blank, named space. */
+const DEFINITION_NAMING_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "workspaceName",
+  "description",
+  "workspaceType",
+  "proposalId",
+]);
+
+/** A value that brings something: not null, not an empty list or object. */
+function bringsContent(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return true;
+}
+
+/**
+ * Does this workspace write (a gate call, or the proposal it files) apply a
+ * template? An adopt always does (it takes a catalog template). A create or an
+ * update does when it carries a definition with content (anything beyond a
+ * name, a description, a type and its key; an empty list brings nothing: the
+ * blank space of `create_workspace_blank` sends `profiles: []`), or names a
+ * package
+ * (`packageSlug`, `templateId`, `templateSlug`), or comes from the template
+ * apply door (`source: "packages.apply"`): what the approve executor
+ * (`routers/proposals/executors/workspace.ts`) applies through the one
+ * template apply. A plain create (a name, an empty definition) and every
+ * other update (rename, brief, retire-into, move, settings) do not. Read at
+ * the envelope's top level or in its nested `data`, as the executor reads it.
+ */
+export function workspaceWriteAppliesTemplate(
+  action: string | null | undefined,
+  data: unknown
+): boolean {
+  const verb = action?.startsWith("workspace.")
+    ? action.slice("workspace.".length)
+    : action;
+  if (verb === "adopt") return true;
+  if (verb != null && verb !== "create" && verb !== "update") return false;
+  const top = recordOf(data);
+  if (!top) return false;
+  const inner = recordOf(top.data) ?? top;
+  const definition = recordOf(inner.definition);
+  return (
+    (!!definition &&
+      Object.entries(definition).some(
+        ([k, v]) => !DEFINITION_NAMING_KEYS.has(k) && bringsContent(v)
+      )) ||
+    inner.source === "packages.apply" ||
+    nonEmptyString(inner.packageSlug) ||
+    nonEmptyString(inner.templateId) ||
+    nonEmptyString(inner.templateSlug)
+  );
+}
+
 /** The proposal fields the install rung reads. */
 export type InstallProposalFacts = {
   workspaceId: string | null;
@@ -177,12 +294,6 @@ export type InstallProposalFacts = {
   targetType?: string | null;
   targetId?: string | null;
 };
-
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 /**
  * Does an `installation/request` add a capability from the catalog when it
@@ -203,12 +314,20 @@ export function requestAddsCatalogCapability(data: unknown): boolean {
  *   - a proposal about a marketplace target (`targetType` "capability",
  *     `targetId` "market:…") whose type is not given: the stricter verdict,
  *     never a wider one (as the cell rung reads a cell without a type);
- *   - an `installation/request` that adds a capability from the catalog.
+ *   - an `installation/request` that adds a capability from the catalog;
+ *   - a workspace create, update or adopt that applies a template
+ *     (`workspaceWriteAppliesTemplate`): a pod admin's alone.
  */
 export function proposalInstallsPackage(
   proposal: Omit<InstallProposalFacts, "workspaceId">
 ): boolean {
   if (proposal.proposalType === "capability.install") return true;
+  if (
+    proposal.targetType === "workspace" &&
+    workspaceWriteAppliesTemplate(proposal.proposalType, proposal.data)
+  ) {
+    return true;
+  }
   if (
     proposal.proposalType == null &&
     proposal.targetType === "capability" &&
@@ -230,7 +349,8 @@ export function proposalInstallsPackage(
  * proposal is a marketplace install whose reach was stamped `space` when it
  * was filed (`data.installReach`, pinned against revision) or whose kind
  * stays in a space by construction, and it names that space. Everything
- * else (a catalog addition, no stamp, an unknown kind) is pod-wide.
+ * else (a catalog addition, a template, no stamp, an unknown kind) is
+ * pod-wide.
  */
 export function installProposalScope(
   proposal: InstallProposalFacts
@@ -238,6 +358,8 @@ export function installProposalScope(
   const data = recordOf(proposal.data);
   if (
     proposal.targetType === "installation" ||
+    // A template install reaches the pod, whatever space it names.
+    proposal.targetType === "workspace" ||
     !proposal.workspaceId ||
     !data
   ) {

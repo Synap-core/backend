@@ -8,7 +8,10 @@
  * `…RefusalLabel`). No client derives a wake state.
  */
 
-import type { AgentTemplateWake } from "./agent-template.js";
+import type {
+  AgentTemplateRun,
+  AgentTemplateWake,
+} from "../agent-template/index.js";
 import type {
   AGENT_WAKE_HOW_LABELS,
   AGENT_WAKE_REFUSAL_FIXES,
@@ -66,6 +69,11 @@ export interface AgentTemplateRef {
    * (the pod holds no wake block for it).
    */
   wake: AgentTemplateWake | null;
+  /**
+   * How a run of that wake is read (`agent_templates.run`), as installed;
+   * `null` = the installed template declares none, or it is built in.
+   */
+  run: AgentTemplateRun | null;
 }
 
 // Coverage floors: a state, path or reason without its words fails the build,

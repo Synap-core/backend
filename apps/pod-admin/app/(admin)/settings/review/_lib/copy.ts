@@ -22,7 +22,7 @@ export const en = {
   "groupBy.unread":
     "Your saved choice couldn’t be read; requests are grouped by kind of decision until it can.",
   "groupBy.hint.package":
-    "By the decision each request asks: questions first, then access, releases, rules, changes, hand-offs, knowledge and bookkeeping.",
+    "By the decision each request asks: questions first, then access, releases, rules, changes, hand-offs, knowledge, bookkeeping and heads-up.",
   "groupBy.hint.work":
     "Each piece of work shows its questions and its changes together.",
   "groupBy.hint.agent": "Each AI shows what it asks for.",
@@ -96,7 +96,7 @@ export const fr: Catalog<typeof en> = {
   "groupBy.unread":
     "Votre choix n’a pas pu être lu ; les demandes sont regroupées par type de décision en attendant.",
   "groupBy.hint.package":
-    "Selon la décision demandée : les questions d’abord, puis les accès, les mises en service, les règles, les modifications, les passations, les connaissances et le suivi.",
+    "Selon la décision demandée : les questions d’abord, puis les accès, les mises en service, les règles, les modifications, les passations, les connaissances, le suivi et les nouvelles.",
   "groupBy.hint.work":
     "Chaque travail montre ses questions et ses modifications ensemble.",
   "groupBy.hint.agent": "Chaque IA montre ce qu’elle demande.",

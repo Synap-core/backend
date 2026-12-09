@@ -39,11 +39,19 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push() {}, replace() {} }),
 }));
 
-import { ToolSettingsForm } from "./settings-form";
+import { CONTROLS, ToolSettingsForm } from "./settings-form";
+import { FORM_FIELD_TYPES, type FormField } from "@synap-core/types/form-spec";
+import type { SettingsDeclaration } from "@synap-core/types/capability-manifest";
 import { ToolConsent } from "./consent";
 import { Installer } from "./tool-installer";
 import { InstalledHere, InstalledHereBody } from "./installed-here";
-import { initialDraft, type InstallConsent, type ToolPlacement } from "./model";
+import {
+  initialDraft,
+  type Draft,
+  type InstallConsent,
+  type LocationTarget,
+  type ToolPlacement,
+} from "./model";
 import { DECL, row } from "./test-fixtures";
 
 const text = (html: string) =>
@@ -104,15 +112,65 @@ describe("ToolSettingsForm — every field type", () => {
           problems={problems}
           firstInstall
           consent={CONSENT}
+          targets={TARGETS}
+          computerId="pc-1"
         />
       )
     );
 
-  it("draws each field by its label", () => {
+  // Rules out: a form over the 15-control budget drawn whole at rest, or
+  // folding a field the person must fill (required, or no default).
+  it("over its budget: what the tool sets by itself waits behind one door", () => {
     const page = render();
-    for (const f of DECL.fields) expect(page).toContain(f.label);
+    const folded = [
+      "mode",
+      "spoolLimitMb",
+      "paused",
+      "screen",
+      "keepFree",
+      "buffer",
+    ];
+    for (const f of DECL.fields) {
+      if (folded.includes(f.key)) expect(page).not.toContain(f.label);
+      else expect(page).toContain(f.label);
+    }
+    expect(page).toContain("6 more settings");
     // a list of objects: its sub-fields' add button
     expect(page).toContain("Add");
+  });
+
+  // Rules out: a refused field hidden behind the door, the person told to
+  // fix what they cannot see.
+  it("a folded field the pod refused stays in view", () => {
+    const page = render([{ key: "mode", message: "Mode is not allowed" }]);
+    expect(page).toContain("Mode");
+    expect(page).toContain("Mode is not allowed");
+    expect(page).toContain("5 more settings");
+  });
+
+  it("a form within its budget folds nothing", () => {
+    const small: SettingsDeclaration = {
+      version: 2,
+      fields: DECL.fields.filter((f) =>
+        ["storage", "mode", "spoolLimitMb"].includes(f.key)
+      ),
+    };
+    const page = text(
+      renderToStaticMarkup(
+        <ToolSettingsForm
+          declaration={small}
+          draft={initialDraft(small, null)}
+          onChange={() => undefined}
+          firstInstall
+          consent={CONSENT}
+          targets={TARGETS}
+          computerId="pc-1"
+        />
+      )
+    );
+    expect(page).toContain("Mode");
+    expect(page).toContain("Local spool limit (MB)");
+    expect(page).not.toContain("more setting");
   });
 
   it("a choicesFrom field says its choices appear once installed", () => {
@@ -125,8 +183,26 @@ describe("ToolSettingsForm — every field type", () => {
     expect(page).toContain("Never a whole disk or your whole home folder.");
   });
 
-  it("a default is said", () => {
-    expect(render()).toContain("Default: 5000");
+  it("a default is said; a choice's by its option's label", () => {
+    const page = text(
+      renderToStaticMarkup(
+        <ToolSettingsForm
+          declaration={{
+            version: 2,
+            fields: DECL.fields.filter((f) =>
+              ["mode", "spoolLimitMb"].includes(f.key)
+            ),
+          }}
+          draft={initialDraft(DECL, null)}
+          onChange={() => undefined}
+          firstInstall
+          consent={null}
+          targets={TARGETS}
+        />
+      )
+    );
+    expect(page).toContain("Default: 5000");
+    expect(page).toContain("Default: Record everything");
   });
 
   // Rules out: INVALID_SETTINGS shown as one banner the person must map to a field.
@@ -142,6 +218,7 @@ describe("ToolSettingsForm — every field type", () => {
         ]}
         firstInstall
         consent={CONSENT}
+        targets={TARGETS}
       />
     );
     const page = text(html);
@@ -150,7 +227,299 @@ describe("ToolSettingsForm — every field type", () => {
     // The field's message comes after its label and before the next field's.
     const at = page.indexOf("Storage folder is required");
     expect(at).toBeGreaterThan(page.indexOf("Storage folder"));
-    expect(at).toBeLessThan(page.indexOf("Mode"));
+    expect(at).toBeLessThan(page.indexOf("Label"));
+  });
+});
+
+const TARGETS: LocationTarget[] = [
+  {
+    id: "pc-1",
+    name: "Studio Mac",
+    os: "darwin",
+    online: true,
+    runnerSeenAt: "2026-12-08T10:00:00.000Z",
+    folders: [
+      {
+        computerId: "pc-1",
+        path: "/Users/me/Movies",
+        ready: true,
+        freeBytes: 120e9,
+        totalBytes: 500e9,
+        checkedAt: "2026-12-08T09:00:00.000Z",
+      },
+    ],
+  },
+  {
+    id: "pc-2",
+    name: "Library box",
+    os: "linux",
+    online: false,
+    runnerSeenAt: null,
+    folders: [
+      {
+        computerId: "pc-2",
+        path: "/data",
+        ready: true,
+        freeBytes: 40e9,
+        totalBytes: 2000e9,
+        checkedAt: "2026-12-07T09:00:00.000Z",
+      },
+    ],
+  },
+];
+
+/** A tiny PNG as a data URL: an icon the pod accepts. */
+const PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+describe("the controls — one per member of the shared form vocabulary", () => {
+  const draw = (
+    decl: SettingsDeclaration,
+    over: {
+      draft?: Partial<Draft>;
+      targets?: LocationTarget[] | null;
+      computerId?: string;
+      firstInstall?: boolean;
+    } = {}
+  ) =>
+    renderToStaticMarkup(
+      <ToolSettingsForm
+        declaration={decl}
+        draft={{ ...initialDraft(decl, null), ...over.draft } as Draft}
+        onChange={() => undefined}
+        firstInstall={over.firstInstall ?? true}
+        consent={null}
+        targets={over.targets === undefined ? TARGETS : over.targets}
+        computerId={over.computerId ?? "pc-1"}
+      />
+    );
+  const one = (field: SettingsDeclaration["fields"][number]) =>
+    ({ version: 2, fields: [field] }) as SettingsDeclaration;
+
+  // Derived from the vocabulary itself: a type added to FORM_FIELD_TYPES
+  // with no control fails here (and the `satisfies` floor fails the build).
+  it("every FORM_FIELD_TYPES member has exactly one control", () => {
+    expect(Object.keys(CONTROLS).sort()).toEqual([...FORM_FIELD_TYPES].sort());
+    for (const type of FORM_FIELD_TYPES)
+      expect(typeof CONTROLS[type]).toBe("function");
+  });
+
+  // Rules out: a size typed in bytes with no end, or an end that ignores the
+  // disk it applies to.
+  it("size: a slider and a number in its unit, capped by the free space where it applies", () => {
+    const decl = one({
+      key: "keepFree",
+      label: "Keep free",
+      type: "size",
+      unit: "GB",
+      boundBy: "freeSpace",
+      default: 5_000_000_000,
+    });
+    const html = draw(decl);
+    const page = text(html);
+    expect(page).toContain("Keep free");
+    expect(page).toContain("GB");
+    expect(page).toMatch(/free in \/Users\/me\/Movies on Studio Mac/);
+    // The slider's end is the free space in GB (120), not unbounded.
+    expect(html).toMatch(
+      /type="range"[^>]*max="120"|max="120"[^>]*type="range"/
+    );
+    expect(page).not.toContain("More than the");
+    const over = text(draw(decl, { draft: { keepFree: "500" } }));
+    expect(over).toContain("More than the");
+  });
+
+  // Rules out: an unread list of computers said as "no free space" or a
+  // capped slider drawn from nothing.
+  it("size: computers not read is said, and no slider is drawn without an end", () => {
+    const decl = one({
+      key: "keepFree",
+      label: "Keep free",
+      type: "size",
+      boundBy: "freeSpace",
+    });
+    const html = draw(decl, { targets: null });
+    expect(text(html)).toContain("Your computers could not be read here.");
+    expect(html).not.toContain('type="range"');
+    expect(text(draw(decl, { targets: [] }))).toContain(
+      "Free space there is not known yet"
+    );
+  });
+
+  // Rules out: the "over the free space" warning on a size the free space
+  // does not bound (it would mark a valid value as wrong).
+  it("size with no boundBy: never 'over the free space', no slider from the disk", () => {
+    const html = draw(
+      one({ key: "chunk", label: "Chunk size", type: "size", unit: "GB" }),
+      { draft: { chunk: "500" } }
+    );
+    const page = text(html);
+    expect(page).toContain("Chunk size");
+    expect(page).not.toContain("More than the");
+    expect(page).not.toContain("free in");
+    expect(html).not.toContain('type="range"');
+    expect(html).not.toMatch(/<input[^>]*type="number"[^>]*max=/);
+  });
+
+  // Rules out: a native max read off the disk on the typed number (a kept
+  // value above today's free space blocked every save).
+  it("size bound by the free space: the typed number carries no max, any step", () => {
+    const html = draw(
+      one({
+        key: "keepFree",
+        label: "Keep free",
+        type: "size",
+        unit: "GB",
+        boundBy: "freeSpace",
+      })
+    );
+    const input = html.match(/<input[^>]*type="number"[^>]*>/)?.[0] ?? "";
+    expect(input).not.toBe("");
+    expect(input).not.toMatch(/\smax=/);
+    expect(input).toContain('step="any"');
+  });
+
+  // The types no tool setting maps to today, drawn by their control directly.
+  const control = (field: FormField, value: string) => {
+    const Control = CONTROLS[field.type];
+    return renderToStaticMarkup(
+      <Control
+        field={field}
+        value={value}
+        onChange={() => undefined}
+        problems={[]}
+        ctx={{
+          firstInstall: true,
+          consent: null,
+          folders: new Set<string>(),
+          defaults: {},
+          targets: TARGETS,
+          free: { state: "unknown" },
+          isDisabled: false,
+          locale: "en",
+        }}
+      />
+    );
+  };
+
+  // Rules out: a secret typed in clear on the screen.
+  it("secret: a password input", () => {
+    const html = control({ key: "token", label: "Token", type: "secret" }, "");
+    expect(html).toMatch(/<input[^>]*type="password"/);
+  });
+
+  // Rules out: a status drawn as its raw token (a hand-written label map's
+  // gap): an option with no label reads through the vocabulary door.
+  it("status: an option with no label is said by the vocabulary", () => {
+    const page = text(
+      control(
+        {
+          key: "state",
+          label: "State",
+          type: "status",
+          constraints: { options: [{ value: "auto_approved" }] },
+        },
+        "auto_approved"
+      )
+    );
+    expect(page).toContain("Auto-approved");
+  });
+
+  it("duration: a number in its declared unit", () => {
+    const page = text(
+      draw(
+        one({
+          key: "buffer",
+          label: "Buffer",
+          type: "duration",
+          unit: "hours",
+          default: 7200,
+        })
+      )
+    );
+    expect(page).toContain("Buffer");
+    expect(page).toContain("hours");
+  });
+
+  // Rules out: an app list drawn as bare ids with no pictures, or an icon
+  // the pod would refuse drawn anyway.
+  it("app: picked apps as chips with their icons; an icon the pod refuses is not drawn", () => {
+    const html = draw(
+      one({
+        key: "apps",
+        label: "Apps to record",
+        type: "list",
+        items: { type: "app" },
+        options: [
+          { value: "com.apple.mail", label: "Mail", icon: PNG },
+          {
+            value: "com.evil",
+            label: "Evil",
+            icon: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+          },
+        ],
+        default: ["com.apple.mail", "com.evil"],
+      })
+    );
+    const page = text(html);
+    expect(page).toContain("Mail");
+    expect(page).toContain("Evil");
+    expect(html).toContain("Add an app");
+    expect(html).toContain(`src="${PNG}"`);
+    expect(html).not.toContain("data:image/svg+xml");
+  });
+
+  it("app read from the computer: typed values with the note, before install", () => {
+    const page = text(
+      draw(
+        one({
+          key: "apps",
+          label: "Apps to record",
+          type: "list",
+          items: { type: "app" },
+          choicesFrom: { recipe: "list-apps" },
+          default: ["com.apple.mail"],
+        })
+      )
+    );
+    expect(page).toContain("com.apple.mail");
+    expect(page).toContain("Its choices appear once it is installed.");
+  });
+
+  const LOCATION = one({
+    key: "storeOn",
+    label: "Store recordings on",
+    type: "location",
+    engine: { setting: "storage" },
+  });
+
+  // Rules out: a failed or missing read of the person's computers drawn as
+  // "you have no computer" (EMPTY and FAILED are different facts).
+  it("computer-folder: EMPTY invites the person's computers; NOT READ says so", () => {
+    const empty = text(draw(LOCATION, { targets: [] }));
+    expect(empty).toContain("You have no computer connected yet.");
+    expect(draw(LOCATION, { targets: [] })).toContain('href="/my-devices"');
+    const unread = text(draw(LOCATION, { targets: null }));
+    expect(unread).toContain("Your computers could not be read here.");
+    expect(unread).not.toContain("You have no computer connected yet.");
+  });
+
+  it("computer-folder: the picked computer, the folder rules and its free space", () => {
+    const html = draw(LOCATION, {
+      draft: { storeOn: { computerId: "pc-2", path: "/data/screen" } },
+    });
+    const page = text(html);
+    // The picked computer is named; the others sit in the closed list.
+    expect(page).toContain("Library box");
+    expect(page).toContain("starting with /");
+    expect(page).toMatch(/free in \/data on Library box/);
+    expect(page).not.toContain("This folder will be refused");
+    const tilde = text(
+      draw(LOCATION, {
+        draft: { storeOn: { computerId: "pc-2", path: "~/clips" } },
+      })
+    );
+    expect(tilde).toContain("This folder will be refused on that computer.");
   });
 });
 
@@ -308,6 +677,43 @@ describe("Installer — the computer picker", () => {
     expect(at("installed")).toContain("Save its settings on Studio Mac");
     expect(at("failed")).toContain("Install on Studio Mac");
     expect(at("failed")).not.toContain("Save its settings");
+  });
+
+  // Rules out: the call site folding an unread `locationTargets` (null)
+  // into an empty list, drawn as "You have no computer connected yet."
+  it("a location with the computers not read says so, never 'no computer'", () => {
+    const located = {
+      ...PLACEMENT,
+      settings: {
+        version: 2,
+        fields: [
+          {
+            key: "storeOn",
+            label: "Store recordings on",
+            type: "location",
+            engine: { setting: "storage" },
+          },
+        ],
+      } as SettingsDeclaration,
+    };
+    const unread = text(
+      renderToStaticMarkup(
+        <Installer
+          placement={{ ...located, locationTargets: null } as ToolPlacement}
+        />
+      )
+    );
+    expect(unread).toContain("Store recordings on");
+    expect(unread).toContain("Your computers could not be read here.");
+    expect(unread).not.toContain("You have no computer connected yet.");
+    const empty = text(
+      renderToStaticMarkup(
+        <Installer
+          placement={{ ...located, locationTargets: [] } as ToolPlacement}
+        />
+      )
+    );
+    expect(empty).toContain("You have no computer connected yet.");
   });
 
   it("no computer: says so and opens the person's computers", () => {

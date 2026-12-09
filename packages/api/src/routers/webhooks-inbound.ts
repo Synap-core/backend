@@ -53,6 +53,9 @@ import {
   calBookingIdempotencyKey,
 } from "../services/calcom/booking-graph.js";
 import { mapMailgunInboundToMessage } from "../services/mailgun/map-inbound-to-message.js";
+import { bodyLimit } from "hono/body-limit";
+import { collectMailgunAttachments } from "../services/mailgun/collect-mailgun-attachments.js";
+import { holdMailgunAttachments } from "../services/mailgun/hold-mailgun-attachments.js";
 import { resolveToolByWebhookToken } from "../services/webhooks/resolve-tool-by-webhook-token.js";
 import {
   postizWebhookPayload,
@@ -103,6 +106,14 @@ function redeemWebhookSecret(
 // `app.use("*", rateLimitMiddleware)` — multi-class crud default 500/15m per
 // Bearer-hash or IP — already throttles.)
 const MAX_INBOUND_WEBHOOK_BODY = 1 * 1024 * 1024; // 1 MB
+/**
+ * Mailgun's parsed POST carries the email's files in the body. The per-file
+ * ceiling is the door's (25 MB, `CONNECTOR_ATTACHMENT_POLICY`); Mailgun
+ * documents no inbound size cap (25 MB is its SENDING cap), so this is OUR
+ * bound: one 25 MB message plus the parsed copies of its text and headers.
+ * Beyond it the request is refused (413) before anything is read.
+ */
+const MAX_MAILGUN_INBOUND_BODY = 40 * 1024 * 1024; // 40 MB
 
 // Senders sign the SAME way (`sha256=<hex>` HMAC-SHA256 of the raw body with
 // the subscription secret) but under different header names. Synap's own name
@@ -731,13 +742,27 @@ interface MailgunWebhookConfig {
   seen?: Record<string, string>;
 }
 
+// The Content-Length check in the handler stops a declared oversize cheaply,
+// before any lookup; this cuts a CHUNKED body (no Content-Length) at the same
+// bound. Form parsing buffers the whole body, and the bound is 40x the other
+// webhooks' (the email's files ride it), so it must hold for every body.
+webhooksInboundRouter.use(
+  // A wildcard path, not the token route's own: the inbound-webhook-providers
+  // tripwire reads every token-route literal in this file as a provider route.
+  "/mailgun/*",
+  bodyLimit({
+    maxSize: MAX_MAILGUN_INBOUND_BODY,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  })
+);
+
 webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   const token = c.req.param("token");
 
   const contentLength = c.req.header("content-length");
   if (
     contentLength &&
-    Number.parseInt(contentLength, 10) > MAX_INBOUND_WEBHOOK_BODY
+    Number.parseInt(contentLength, 10) > MAX_MAILGUN_INBOUND_BODY
   ) {
     return c.json({ error: "Payload too large" }, 413);
   }
@@ -833,6 +858,8 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     fallbackMessageId
   );
 
+  const attachments = collectMailgunAttachments(form);
+
   // Dedup: already ingested (seen-map keyed on Message-Id) → ack no-op.
   if (cfg.seen && cfg.seen[mapped.messageId]) {
     return c.json({ received: true, deduped: true }, 200);
@@ -896,6 +923,21 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
   // Mark seen via the shared race-safe single-leaf writer.
   if (result.recorded) {
     await markWebhookSeen(mgTool.id, "mailgun", mapped.messageId);
+    // The email's own files (no fetch): held through the one door, bound to
+    // this channel + message, AFTER the message is recorded and marked seen
+    // (a Mailgun retry then dedups instead of holding twice). A refused file
+    // is a visible `heldFailure` on the message.
+    if (attachments.files.length + attachments.overCap > 0) {
+      if (result.messageRowId) {
+        await holdMailgunAttachments({
+          channelId: result.channelId,
+          messageId: result.messageRowId,
+          userId: ownerUserId,
+          workspaceId,
+          collected: attachments,
+        });
+      }
+    }
   }
 
   return c.json({ received: true, deduped: !result.recorded }, 200);

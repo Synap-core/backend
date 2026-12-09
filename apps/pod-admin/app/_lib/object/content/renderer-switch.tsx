@@ -16,6 +16,13 @@
  *
  * Drawn only when there is something to choose (a cell can draw it here).
  * Shaping in `renderer-switch-model.ts`; this file reads and writes.
+ *
+ * Two placements. `chip` (a reader bar): the named button on the row, the
+ * mark, Save and Reset beside it. `menu` (an object page's header, page
+ * grammar §5: a configuration door lives in the overflow menu, never as a
+ * header chip): the switch IS the header's ⋯ menu; the choices, then the
+ * mark as a section title with Save and Reset as its items, and a dot on ⋯
+ * while the look is not the default.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -30,7 +37,7 @@ import {
   Tooltip,
   addToast,
 } from "@heroui/react";
-import { Check, ChevronDown, Layers } from "lucide-react";
+import { Check, ChevronDown, Layers, MoreHorizontal } from "lucide-react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
@@ -57,6 +64,14 @@ function choiceKey(pick: RendererPick): string {
   return pick.kind === "basic" ? "basic" : `cell:${pick.cellKey}`;
 }
 
+/** Where the switch draws: a chip on a bar, or as the header's ⋯ menu. */
+export type RendererSwitchPlacement = "chip" | "menu";
+
+/** The ⋯ menu's own items (never a choice's key: those start `basic`/`cell:`). */
+const MENU_SAVE = "menu:save";
+const MENU_RESET = "menu:reset";
+const MENU_SENT = "menu:sent";
+
 /**
  * The switch as drawn, from its state: the button, and when the person's
  * pick is not the default, the mark with Save and Reset. No reads.
@@ -68,6 +83,7 @@ export function RendererSwitchView({
   onSave,
   onReset,
   saving = false,
+  placement = "chip",
 }: {
   sw: RendererSwitchState;
   subjectKind: RendererSubject["kind"];
@@ -75,6 +91,7 @@ export function RendererSwitchView({
   onSave: () => void;
   onReset: () => void;
   saving?: boolean;
+  placement?: RendererSwitchPlacement;
 }) {
   const t = rendererSwitchT();
   const basicName = t("switch.basic");
@@ -109,6 +126,91 @@ export function RendererSwitchView({
     const c = sw.choices.find((x) => choiceKey(x.pick) === String(key));
     if (c) onChoose(c);
   };
+  if (placement === "menu") {
+    const canSave = sw.overridden && sw.savable && !sw.sentForReview;
+    const own = sw.overridden
+      ? [
+          ...(sw.sentForReview
+            ? [
+                <DropdownItem
+                  key={MENU_SENT}
+                  href={navHref("review", { focus: sw.sentForReview })}
+                >
+                  {t("mark.sent.review")}
+                </DropdownItem>,
+              ]
+            : []),
+          ...(canSave
+            ? [
+                <DropdownItem
+                  key={MENU_SAVE}
+                  description={t("save.tip", {
+                    door: subjectKind === "entity" ? "kind" : subjectKind,
+                    name,
+                  })}
+                  isDisabled={saving}
+                >
+                  {t("save")}
+                </DropdownItem>,
+              ]
+            : []),
+          <DropdownItem key={MENU_RESET} description={t("reset.aria")}>
+            {t("reset")}
+          </DropdownItem>,
+        ]
+      : [];
+    return (
+      <Dropdown placement="bottom-end">
+        <DropdownTrigger>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="light"
+            radius="md"
+            aria-label={t(
+              sw.overridden ? "menu.aria.notDefault" : "menu.aria",
+              { name }
+            )}
+            className="relative shrink-0"
+            data-renderer-switch="menu"
+          >
+            <MoreHorizontal className="h-4 w-4" aria-hidden />
+            {sw.overridden && (
+              <span
+                aria-hidden
+                className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning"
+              />
+            )}
+          </Button>
+        </DropdownTrigger>
+        <DropdownMenu
+          aria-label={t("switch.menu")}
+          onAction={(key) => {
+            if (key === MENU_SAVE) onSave();
+            else if (key === MENU_RESET) onReset();
+            else if (key !== MENU_SENT) choose(key);
+          }}
+          variant="flat"
+        >
+          <DropdownSection title={t("switch.menu")} showDivider={!!basic}>
+            {cells.map(item)}
+          </DropdownSection>
+          <DropdownSection showDivider={own.length > 0}>
+            {basic ? [item(basic)] : []}
+          </DropdownSection>
+          <DropdownSection
+            title={
+              sw.overridden
+                ? t(sw.sentForReview ? "mark.sent" : "mark.notDefault")
+                : undefined
+            }
+          >
+            {own}
+          </DropdownSection>
+        </DropdownMenu>
+      </Dropdown>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-2" data-renderer-switch="">
       {sw.overridden &&
@@ -181,10 +283,13 @@ export function RendererSwitch({
   subject,
   workspaceId,
   viewConfig,
+  placement = "chip",
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
   viewConfig?: unknown;
+  /** `menu`: drawn as an object header's ⋯ menu (`RendererSwitchView`). */
+  placement?: RendererSwitchPlacement;
 }) {
   const t = rendererSwitchT();
   const utils = trpc.useUtils();
@@ -297,6 +402,7 @@ export function RendererSwitch({
       onSave={() => void save()}
       onReset={pick.reset}
       saving={saving}
+      placement={placement}
     />
   );
 }

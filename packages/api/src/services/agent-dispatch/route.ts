@@ -44,6 +44,10 @@
  */
 
 import type { AgentReach } from "@synap-core/types/agents";
+import {
+  resolveRouteRefusalLine,
+  type RouteRefusalReason,
+} from "@synap-core/types/vocabulary";
 import { db, and, eq, inArray, isNotNull, links, users } from "@synap/database";
 import {
   listDispatchableAgentIds,
@@ -94,22 +98,17 @@ export interface Routed {
  *                them (pull);
  *   not_member   the pool is a room and the agent is not in it;
  *   paused       a person paused it.
+ * (`wrong_work` is the hand-off's own refusal, `handOffRefusal`: the route
+ * reads no session.)
  */
-export type RouteRefusal =
-  "wrong_reach" | "not_owned" | "not_member" | "paused";
+export type RouteRefusal = Exclude<RouteRefusalReason, "wrong_work">;
 
-/** A refusal as the sentence a person (or the AI relaying it) reads. */
+/**
+ * A refusal as the sentence a person (or the AI relaying it) reads: the
+ * vocabulary door's words (`resolveRouteRefusalLine`), never a copy here.
+ */
 export function routeRefusalLine(reason: RouteRefusal, who: string): string {
-  switch (reason) {
-    case "paused":
-      return `${who} is paused: it takes no new work until a person resumes it.`;
-    case "not_owned":
-      return `${who} does not act for the person whose work this is, so it would never pick it up.`;
-    case "wrong_reach":
-      return `${who} is run by the pod: it answers in rooms when asked, it never picks work up.`;
-    case "not_member":
-      return `${who} is not in this room.`;
-  }
+  return resolveRouteRefusalLine({ reason, who });
 }
 
 export type RouteResult =

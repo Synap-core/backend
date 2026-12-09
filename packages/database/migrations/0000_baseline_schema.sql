@@ -2552,7 +2552,8 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
--- `tool_profile` + `tool_groups`: 0407.
+-- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
+-- `tried_at`: 0496.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2567,6 +2568,16 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "practices"    jsonb   NOT NULL DEFAULT '{"skills":[]}',
   "tool_profile" text,
   "tool_groups"  jsonb   NOT NULL DEFAULT '[]',
+  "mcp"          jsonb,
+  "accepts"      jsonb,
+  "run"          jsonb,
+  "requires"     jsonb,
+  "timeout_seconds" integer,
+  "launch"       jsonb,
+  "reopen"       jsonb,
+  "doors"        jsonb,
+  "tried_hash"   text,
+  "tried_at"     timestamp with time zone,
   "metadata"     jsonb   NOT NULL DEFAULT '{}',
   "created_at"   timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"   timestamp with time zone NOT NULL DEFAULT now()
@@ -3072,6 +3083,7 @@ CREATE TABLE IF NOT EXISTS "secrets" (
   "granted_scopes"         text[],
   "scopes_source"          text,
   "scopes_read_at"         timestamp with time zone,
+  "auth_method"            text,
   "deleted_at"             timestamp with time zone,
   "deleted_by"             text,
   "created_at"             timestamp with time zone NOT NULL DEFAULT now(),
@@ -3141,6 +3153,8 @@ ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "last_auth_error_at" timestamp wi
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "granted_scopes" text[];
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_source"  text;
 ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "scopes_read_at" timestamp with time zone;
+-- Which way to connect a credential serves (0491).
+ALTER TABLE "secrets" ADD COLUMN IF NOT EXISTS "auth_method" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_secrets_capability_default" ON "secrets" ("capability_id", "is_pod_wide") WHERE "is_default" AND "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_capability" ON "secrets" ("capability_id") WHERE "capability_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_secrets_context" ON "secrets" ("context_type", "context_id");
@@ -4534,6 +4548,11 @@ CREATE INDEX IF NOT EXISTS "idx_tools_agent_user_id" ON "tools" ("agent_user_id"
 DROP INDEX IF EXISTS "idx_tools_provider_cred";
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_tools_podwide_credential_ref" ON "tools" ("credential_ref")
   WHERE credential_ref IS NOT NULL AND workspace_id IS NULL;
+-- Several ways to connect (mig 0491): a method row points at its anchor tool.
+ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "method_of" uuid REFERENCES "tools"("id") ON DELETE CASCADE;
+ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "auth_method" text;
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_tools_method_of_auth_method" ON "tools" ("method_of", "auth_method")
+  WHERE method_of IS NOT NULL;
 
 -- Capability CONTAINERS (mig 0147) — named bundles grouping tools/skills/built-ins.
 -- Parts attach via `links`: part --member_of--> capability. Born NOT approved.
@@ -6103,7 +6122,7 @@ END $$;
 -- session × client conversation holding its change-feed wait). Telemetry,
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
--- + 0384 (state) + 0389 (model, provider).
+-- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6122,6 +6141,9 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "state_reported_at"  timestamptz,
   "model"              text,
   "provider"           text,
+  "exit_code"          text,
+  "verdict"            text,
+  "launched_by"        text,
   "first_seen_at"   timestamptz NOT NULL DEFAULT now(),
   "last_seen_at"    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("session_id", "client_key", "process_key")

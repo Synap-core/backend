@@ -12,13 +12,19 @@
  * The header is a client's claim, so it only ever writes to the calling key's
  * own row: a key can say "I am a runner", never "that key is".
  *
+ * A ONE-SHOT worker (`synap worker --once`, `X-Synap-Runner-Mode: once`,
+ * parsed in `request-write-context.ts`) never stamps: it runs what is handed
+ * now and exits, so it must not read as a runner serving the agent for the
+ * next 15 minutes (the computer's waker would then skip the agent's next
+ * hand-off, `deriveAgentWake`).
+ *
  * Throttled like `recordKeyUse`: at most one write per key per minute
  * (`PULL_LIVE_WINDOW_MS` is 15 minutes). Fire-and-forget: a failed stamp never
  * fails the request; the presence read then reads it older, never newer.
  */
 
 import { createLogger } from "@synap-core/core";
-import { apiKeys, db, eq } from "@synap/database";
+import { apiKeys, db, eq, getRequestRunReport } from "@synap/database";
 
 const logger = createLogger({ module: "worker-served" });
 
@@ -61,7 +67,7 @@ export function workerRunnerVersion(
  * Stamp `worker_served_at` on `keyId` when `header` names the CLI worker (an
  * agent's key) or a computer's waker (the computer's key: its wake lease).
  * Resolves `true` when it wrote, `false` when there was nothing to write
- * (another runner, no header, or throttled). Never rejects.
+ * (another runner, no header, a one-shot worker, or throttled). Never rejects.
  */
 export async function recordWorkerServed(
   keyId: string | null | undefined,
@@ -69,6 +75,8 @@ export async function recordWorkerServed(
   now: Date = new Date()
 ): Promise<boolean> {
   if (!keyId) return false;
+  // A one-shot run serves nothing after it exits (0497).
+  if (getRequestRunReport()?.once) return false;
   const version = workerRunnerVersion(header);
   if (version === undefined) return false;
   const at = now.getTime();

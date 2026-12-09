@@ -14,3 +14,6 @@ import "./add-link.js";
 import "./retire-agent.js";
 import "./widen-auto-approve.js";
 import "./propose-reaction.js";
+
+// Roster cleanup: a computer-less twin moves onto the computer its keys name.
+import "./move-agent.js";
