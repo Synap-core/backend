@@ -130,6 +130,59 @@ export function findAskSlot(
   return owed.length === 1 ? pick(owed[0]!) : "ambiguous";
 }
 
+/**
+ * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
+ * contract 21): the session's title and status, the viewer's role, the asker
+ * and the ONE slot the reference names, its key stamped, in the shape
+ * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
+ * this instead of the whole session; `askEmbedRead` over it says what it
+ * says over the whole session (the seam test). `session` is the viewer's own
+ * `focusSessions` read (owner floored server-side); `null` when the reference
+ * names no slot, or several (never a guess): the door answers that as an
+ * error, never as an empty question.
+ */
+export interface AskSlotAnswer {
+  title: string | null;
+  status: string | null;
+  /** `owner` | `member`: only the owner answers. */
+  viewerRole: string | null;
+  /** The asking agent only, when the session names it. */
+  participants: Array<{ id: string; name: string }>;
+  /** The one slot, as stored, with its key. */
+  expectedOutputs: [StoredAskSlot];
+}
+
+export function askSlotAnswer(
+  session: unknown,
+  ref: string
+): AskSlotAnswer | null {
+  if (!session || typeof session !== "object") return null;
+  const s = session as {
+    title?: unknown;
+    status?: unknown;
+    viewerRole?: unknown;
+    participants?: unknown;
+    expectedOutputs?: unknown;
+  };
+  const found = findAskSlot(s.expectedOutputs, ref);
+  if (!found || found === "ambiguous") return null;
+  const asker = (Array.isArray(s.participants) ? s.participants : []).find(
+    (p: { id?: unknown }) => p?.id === found.slot.askedBy
+  ) as { id?: unknown; name?: unknown } | undefined;
+  return {
+    title: str(s.title),
+    status: str(s.status),
+    viewerRole: str(s.viewerRole),
+    participants:
+      asker && typeof asker.id === "string" && typeof asker.name === "string"
+        ? [{ id: asker.id, name: asker.name }]
+        : [],
+    // The key the WHOLE session derives (`deriveSlotKeys`), stamped: alone,
+    // a legacy slot would derive another one when its label is shared.
+    expectedOutputs: [{ ...found.slot, key: found.key }],
+  };
+}
+
 export function askEmbedRead(
   query: {
     isLoading: boolean;

@@ -489,6 +489,17 @@ export async function runFrameReadOp(
         .createCaller(ctx)
         .getLean({ id: required(op, "an id", str(p.id)) });
     }
+    // One question of one session (frame contract 21): the read an ask card
+    // draws from, on the viewer's floor; no slot is the procedure's
+    // NOT_FOUND, never an empty question.
+    case "sessions.ask": {
+      const { focusSessionsRouter } =
+        await import("../../routers/focus-sessions.js");
+      return focusSessionsRouter.createCaller(ctx).askSlot({
+        id: required(op, "an id", str(p.id)),
+        slot: required(op, "a slot", str(p.slot)),
+      });
+    }
     case "playbook.process": {
       // By id, whatever the lens: the process reads the playbook on the
       // caller's floor and each part in the playbook's OWN space.

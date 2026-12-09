@@ -10,6 +10,7 @@ import {
   CELL_BRIDGE_MAX_IN_FLIGHT,
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_REFUSED,
+  CELL_FRAME_NO_ACTS,
   CELL_FRAME_NO_READS,
   CELL_FRAME_NO_WRITES,
   CELL_FRAME_PROPOSED_WRITE_REFUSED,
@@ -612,6 +613,114 @@ describe("writes", () => {
       id: "m1",
       status: "denied",
       error: "FORBIDDEN: not yours",
+    });
+  });
+});
+
+describe("a block's action: act, as the person (frame contract 21)", () => {
+  const act = (id = "a1") => ({
+    type: "synap:mutate",
+    id,
+    operation: "act",
+    payload: {
+      action: "answer-ask",
+      subjectId: ENTITY,
+      input: { slot: "budget", value: { type: "confirm", confirmed: true } },
+      fingerprint: "f1",
+      workspaceId: "forged",
+    },
+  });
+
+  it("a host that does not let its frame act denies it, and asks the pod nothing", async () => {
+    const { posted, write, send } = setup();
+    await send(act());
+    expect(write).not.toHaveBeenCalled();
+    expect(posted[0]!.message).toEqual({
+      type: "synap:mutate:result",
+      id: "a1",
+      status: "denied",
+      error: CELL_FRAME_NO_ACTS,
+    });
+    // The same frame's entity writes are untouched by it.
+    await send({
+      type: "synap:mutate",
+      id: "m1",
+      operation: "create_entity",
+      payload: { profileSlug: "task" },
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("a host that lets it act stamps it like any write and answers what the pod said", async () => {
+    const { posted, send } = setup({
+      acts: true,
+      write: async () => ({ status: "approved", data: { result: "applied" } }),
+    });
+    await send(act());
+    expect(posted[0]!.message).toEqual({
+      type: "synap:mutate:result",
+      id: "a1",
+      status: "approved",
+      data: { result: "applied" },
+    });
+  });
+
+  it("checked and stamped: the lens is the host's, never the frame's", async () => {
+    const { write, send } = setup({ acts: true });
+    await send(act());
+    expect(write).toHaveBeenCalledWith({
+      op: "act",
+      payload: {
+        action: "answer-ask",
+        subjectId: ENTITY,
+        input: { slot: "budget", value: { type: "confirm", confirmed: true } },
+        fingerprint: "f1",
+      },
+      viewContext: { typeKey: "cell:acme:board", viewId: VIEW },
+      source: "user",
+      lens: { workspaceId: SPACE },
+    });
+  });
+
+  it("a page never acts, a cell in review or drawing a proposed state does not either, even when its host lets it", async () => {
+    const page = setup({ acts: true, mechanism: "page" });
+    await page.send(act());
+    expect(page.posted[0]!.message.error).toBe(CELL_BRIDGE_WRITE_REFUSED);
+    const review = setup({
+      acts: true,
+      review: { source: "pod", sample: SAMPLE },
+    });
+    await review.send(act());
+    expect(review.posted[0]!.message.error).toBe(
+      CELL_FRAME_REVIEW_WRITE_REFUSED
+    );
+    const proposed = setup({
+      acts: true,
+      init: () => ({
+        workspaceId: SPACE,
+        theme: "dark" as const,
+        proposed: { op: "delete" as const, fields: [] },
+      }),
+    });
+    await proposed.send(act());
+    expect(proposed.posted[0]!.message.error).toBe(
+      CELL_FRAME_PROPOSED_WRITE_REFUSED
+    );
+    for (const h of [page, review, proposed])
+      expect(h.write).not.toHaveBeenCalled();
+  });
+
+  it("an act with no fingerprint is refused whole, before the pod", async () => {
+    const { posted, write, send } = setup({ acts: true });
+    const message = act();
+    delete (message.payload as Record<string, unknown>).fingerprint;
+    await send(message);
+    expect(write).not.toHaveBeenCalled();
+    expect(posted[0]!.message).toEqual({
+      type: "synap:mutate:result",
+      id: "a1",
+      status: "denied",
+      error: '"act" needs fingerprint.',
     });
   });
 });

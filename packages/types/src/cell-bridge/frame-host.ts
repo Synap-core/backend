@@ -39,6 +39,8 @@
  *     (`pickBridgeWritePayload`), stamped by the HOST with
  *     `viewContext`, `source: "user"` and its lens; the frame reads what the
  *     pod answered (approved, proposed or denied), never an optimistic yes;
+ *     a person-gesture op (`act`, frame contract 21) only from a frame its
+ *     host lets act (`acts`), every other frame is denied `CELL_FRAME_NO_ACTS`;
  *   - `synap:context` → the host's context (`context()`, frame contract v3),
  *     or an error when the host gives none;
  *   - REVIEW MODE (`review`, `review-mode.ts`): a cell not approved yet.
@@ -80,6 +82,7 @@ import {
   type CellBridgeReadOp,
 } from "./read-ops.js";
 import {
+  CELL_BRIDGE_PERSON_WRITE_OPS,
   cellBridgeWriteRefusal,
   pickBridgeWritePayload,
   type CellBridgeMutateResult,
@@ -154,6 +157,15 @@ export interface CellFrameHostOptions {
   /** One checked write, through the pod's governed door. Absent: every write is denied. */
   write?: (request: CellFrameWriteRequest) => Promise<CellBridgeMutateResult>;
   /**
+   * The frame may send a person-gesture op (`act`,
+   * `CELL_BRIDGE_PERSON_WRITE_OPS`: a block's action, such as answering a
+   * question, done AS the person at a door that resolves no view trust).
+   * A host sets it only for a cell that declares `act`, which only a
+   * renderer bundle from Synap may (`parseDeclaredWrites`). Absent: every
+   * such op is denied (`CELL_FRAME_NO_ACTS`), and nothing reaches the pod.
+   */
+  acts?: boolean;
+  /**
    * The frame runs a cell that is not approved yet (`review-mode.ts`): no
    * write, no link, and sample reads unless the person opted in to their own
    * data. Absent: the frame is not in review.
@@ -191,6 +203,8 @@ export interface CellFrameHostOptions {
 export const CELL_FRAME_NO_READS = "This view cannot read here.";
 /** What a frame reads when its host has no write door. */
 export const CELL_FRAME_NO_WRITES = "This view cannot make changes here.";
+/** What a frame reads when it sends `act` and its host does not let it act. */
+export const CELL_FRAME_NO_ACTS = "This view cannot act for you here.";
 const BUSY = "Too many requests at once. Wait for the others to finish.";
 const STATUSES = new Set<unknown>(["approved", "proposed", "denied"]);
 
@@ -380,6 +394,11 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           return;
         }
         const op = msg.operation as CellBridgeWriteOp;
+        // A person-gesture op only from a frame its host lets act.
+        if (CELL_BRIDGE_PERSON_WRITE_OPS.has(op) && options.acts !== true) {
+          deny(CELL_FRAME_NO_ACTS);
+          return;
+        }
         const picked = pickBridgeWritePayload(op, msg.payload);
         if (!picked.ok) {
           deny(picked.error);
