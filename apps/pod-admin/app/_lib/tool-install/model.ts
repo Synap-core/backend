@@ -290,17 +290,9 @@ export function foldedKeys(
   if (total <= FORM_CONTROL_BUDGET) return new Set();
   const out = new Set<string>();
   for (const r of rows) {
-    if (
-      r.kind === "objectList" ||
-      (r.kind === "field" && r.field.type === "computer-folder")
-    )
-      continue;
-    const key = r.kind === "field" ? r.field.key : r.setting.key;
-    const required =
-      r.kind === "field"
-        ? r.field.required === true
-        : r.setting.required === true;
-    if (Object.hasOwn(defaults, key) && !required) out.add(key);
+    if (r.kind === "objectList" || r.field.type === "computer-folder") continue;
+    const { key, required } = r.field;
+    if (Object.hasOwn(defaults, key) && required !== true) out.add(key);
   }
   return out;
 }
