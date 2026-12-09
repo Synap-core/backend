@@ -1090,6 +1090,34 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // TODO(E-wave W-d, proposals and configuration objects): the other app
+  // lifecycle verbs (`APP_EVENT_ACTIONS`: issue_key, revoke, rename,
+  // remove_for_good) are catalogued here when a door the scan reads writes them.
+  APP_REQUESTED: {
+    type: "app.request.completed",
+    label: "App access requested",
+    domain: "Apps",
+    description:
+      "An app asked for access to the pod (a connect request, pending review).",
+    subject: { type: "app", id: "the app (its public id is `appId`)" },
+    payload: P.AppLifecyclePayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
+  APP_APPROVED: {
+    type: "app.approve.completed",
+    label: "App access approved",
+    domain: "Apps",
+    description: "A person approved an app's access request.",
+    subject: { type: "app", id: "the app (its public id is `appId`)" },
+    payload: P.AppLifecyclePayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // ── Waits (`database/src/services/waits/waits-service.ts`, one door) ─────
   WAIT_CREATED: {
     type: "wait.created",

@@ -491,6 +491,26 @@ export const WaitChangedPayload = z.looseObject({
   cause: z.unknown().optional(),
 });
 
+/**
+ * An app's lifecycle line (`app.request.completed`, `app.approve.completed`,
+ * `subjectType: "app"`, `appId` = its public id; `services/app-access-ask.ts`,
+ * `routers/proposals/executors/app.ts`).
+ */
+export const AppLifecyclePayload = z.looseObject({
+  name: z.string().optional(),
+  publicId: z.string().optional(),
+  proposalId: id.optional(),
+  /** What the app asked for, per grant. */
+  requests: z.unknown().optional(),
+  /** What the person approved (an approval). */
+  access: z.unknown().optional(),
+  /** `add` when the request adds to an app that is already connected. */
+  mode: z.string().optional(),
+  /** What raised the request (an access ask). */
+  via: z.string().optional(),
+  rederivedKeys: z.unknown().optional(),
+});
+
 export const InboxItemReceivedPayload = z.object({
   provider: z.string(),
   account: z.string().optional(),
