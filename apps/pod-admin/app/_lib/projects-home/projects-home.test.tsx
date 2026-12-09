@@ -278,6 +278,39 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
   });
 
+  it("every card of the row has the same fixed width, whatever its name and its needs-you mark", async () => {
+    pod.reads["projects.adminList"] = {
+      data: [
+        project(1),
+        project(2, {
+          name: "A project whose name is much longer than its card is wide",
+        }),
+      ],
+    };
+    const html = await drawHome();
+    // Reached from each card drawn: the row item that holds it.
+    const items = [
+      ...html.matchAll(/<li class="([^"]*)"><div data-row-id="([^"]+)"/g),
+    ].map((m) => ({ id: m[2], classes: (m[1] ?? "").split(/\s+/) }));
+    expect(items.map((i) => i.id)).toEqual([uuid(2), uuid(1)]);
+    for (const item of items) {
+      // A fixed width that the row never squeezes…
+      expect(item.classes.some((c) => /^w-\[\d+px\]$/.test(c))).toBe(true);
+      expect(item.classes).toContain("shrink-0");
+      // …and a column that may be narrower than its content: without it the
+      // card grows to its longest line and covers the next card.
+      expect(item.classes).toContain("grid-cols-[minmax(0,1fr)]");
+    }
+    expect(items[0]?.classes).toEqual(items[1]?.classes);
+    // The long name is cut on its one line, beside the needs-you mark.
+    const title = html.match(
+      /<div class="([^"]*)"><a[^>]*class="([^"]*)"[^>]*>A project whose name/
+    );
+    expect(title?.[1]?.split(/\s+/)).toContain("min-w-0");
+    expect(title?.[2]?.split(/\s+/)).toContain("truncate");
+    expect(html).toContain("4 need you");
+  });
+
   it("a card says how many of its pillars are moving, read from the cards themselves", async () => {
     const html = await drawHome();
     expect(html).toContain("2 of 3 pillars moving");
