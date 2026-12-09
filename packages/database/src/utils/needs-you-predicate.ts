@@ -166,63 +166,54 @@ export function sessionAgentEventClocks(
   // Bounded: the recent rows of every session, plus every row of a session
   // with no start (its old clock decides stopped). UNION ALL, so the bounded
   // arm keeps its plain time predicate (chunk exclusion on `events`). The
-  // first arm is aliased as the pass reads it (`ny_ev_ee`, `ny_ev_mm`): the
-  // planner names an Append's columns after its first arm, and the plan
-  // test finds each grouped pass by that name.
+  // planner names an Append's columns after its FIRST arm (`ny_ev_eb`,
+  // `ny_ev_mb`): the plan test finds the grouped passes by those names.
+  // Unbounded: the plain read the clocks always made, plan unchanged.
   const noStart = (): SQL => drizzleSql`(
     SELECT ny_ev_ns.id FROM focus_sessions ny_ev_ns
      WHERE ny_ev_ns.id IN (${ids()}) AND ny_ev_ns.started_at IS NULL
   )`;
-  const agentEvents = since
+  const eventsFrom = since
     ? drizzleSql`(
-        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
-          FROM events ny_ev_ee
-         WHERE ny_ev_ee.agent_user_id IS NOT NULL
-           AND ny_ev_ee.session_id IN (${ids()})
-           AND ny_ev_ee.timestamp >= ${since}
+        SELECT ny_ev_eb.session_id, ny_ev_eb.timestamp, ny_ev_eb.type
+          FROM events ny_ev_eb
+         WHERE ny_ev_eb.agent_user_id IS NOT NULL
+           AND ny_ev_eb.session_id IN (${ids()})
+           AND ny_ev_eb.timestamp >= ${since}
         UNION ALL
         SELECT ny_ev_eo.session_id, ny_ev_eo.timestamp, ny_ev_eo.type
           FROM events ny_ev_eo
          WHERE ny_ev_eo.agent_user_id IS NOT NULL
            AND ny_ev_eo.session_id IN ${noStart()}
            AND ny_ev_eo.timestamp < ${since}
-      )`
-    : // Unbounded: a plain subquery the planner pulls up, aliased as the
-      // pass reads it, so the plan is the one the clocks always had.
-      drizzleSql`(
-        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
-          FROM events ny_ev_ee
-         WHERE ny_ev_ee.agent_user_id IS NOT NULL
-           AND ny_ev_ee.session_id IN (${ids()})
-      )`;
+      ) ny_ev_ee`
+    : drizzleSql`events ny_ev_ee
+           WHERE ny_ev_ee.agent_user_id IS NOT NULL
+             AND ny_ev_ee.session_id IN (${ids()})`;
   const rooms = (sessions: SQL): SQL => drizzleSql`(
     SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
      WHERE ny_ev_c.id IN ${sessions}
   )`;
-  const agentPosts = (m: string, bound: SQL | null, sessions: SQL): SQL => {
+  const agentPostsWhere = (m: string, sessions: SQL): SQL => {
     const a = drizzleSql.raw(m);
-    return drizzleSql`SELECT ${a}.channel_id, ${a}.timestamp, ${a}.metadata
-          FROM messages ${a}
-         WHERE ${a}.author_type = ${MessageAuthorType.AI_AGENT}
+    return drizzleSql`${a}.author_type = ${MessageAuthorType.AI_AGENT}
            AND ${notCoordinationPost(m)}
-           AND ${a}.channel_id IN ${rooms(sessions)}
-           ${bound ?? drizzleSql``}`;
+           AND ${a}.channel_id IN ${rooms(sessions)}`;
   };
-  const posts = since
+  const postsFrom = since
     ? drizzleSql`(
-        ${agentPosts(
-          "ny_ev_mm",
-          drizzleSql`AND ny_ev_mm.timestamp >= ${since}`,
-          drizzleSql`(${ids()})`
-        )}
+        SELECT ny_ev_mb.channel_id, ny_ev_mb.timestamp, ny_ev_mb.metadata
+          FROM messages ny_ev_mb
+         WHERE ${agentPostsWhere("ny_ev_mb", drizzleSql`(${ids()})`)}
+           AND ny_ev_mb.timestamp >= ${since}
         UNION ALL
-        ${agentPosts(
-          "ny_ev_mo",
-          drizzleSql`AND ny_ev_mo.timestamp < ${since}`,
-          noStart()
-        )}
-      )`
-    : drizzleSql`(${agentPosts("ny_ev_mm", null, drizzleSql`(${ids()})`)})`;
+        SELECT ny_ev_mo.channel_id, ny_ev_mo.timestamp, ny_ev_mo.metadata
+          FROM messages ny_ev_mo
+         WHERE ${agentPostsWhere("ny_ev_mo", noStart())}
+           AND ny_ev_mo.timestamp < ${since}
+      ) ny_ev_mm`
+    : drizzleSql`messages ny_ev_mm
+           WHERE ${agentPostsWhere("ny_ev_mm", drizzleSql`(${ids()})`)}`;
   // The page's clocks are a MATERIALIZED CTE inside the joined subquery, so
   // they are computed ONCE per query. A plain subquery is flattened into the
   // caller's query, and the planner may then join each caller row to
@@ -241,7 +232,7 @@ export function sessionAgentEventClocks(
                  max(ny_ev_ee.timestamp) AS write_at,
                  max(ny_ev_ee.timestamp)
                    FILTER (WHERE ny_ev_ee.type NOT IN (${ASKING_EVENTS})) AS work_at
-            FROM ${agentEvents} ny_ev_ee
+            FROM ${eventsFrom}
            GROUP BY ny_ev_ee.session_id
         ) ny_ev_e ON ny_ev_e.session_id = ny_ev_s.id
         LEFT JOIN (
@@ -249,7 +240,7 @@ export function sessionAgentEventClocks(
                  max(ny_ev_mm.timestamp) AS post_at,
                  max(ny_ev_mm.timestamp)
                    FILTER (WHERE (ny_ev_mm.metadata->'roomPost'->>'kind') IS DISTINCT FROM ${NEEDS_YOU_QUESTION_POST_KIND}) AS work_post_at
-            FROM ${posts} ny_ev_mm
+            FROM ${postsFrom}
            GROUP BY ny_ev_mm.channel_id
         ) ny_ev_m ON ny_ev_m.channel_id = ny_ev_s.channel_id
        WHERE ny_ev_s.id IN (${ids()})

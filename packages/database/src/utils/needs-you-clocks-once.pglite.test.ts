@@ -149,19 +149,21 @@ async function plan(sql: SQL): Promise<PlanNode> {
 /** The grouped passes: the rooms one (by channel), the events one (by session). */
 function groupedPasses(root: PlanNode) {
   const all = nodes(root);
-  const pass = (key: string) =>
+  // Bounded (`since`), a pass groups a UNION ALL, whose columns the planner
+  // names after its first arm (`ny_ev_eb`, `ny_ev_mb`).
+  const pass = (...keys: string[]) =>
     all.filter(
       ({ node }) =>
         node["Node Type"] === "Aggregate" &&
-        (node["Group Key"] ?? []).some((k) => k.includes(key))
+        (node["Group Key"] ?? []).some((k) => keys.includes(k))
     );
   return {
     // Every Aggregate's group key: said on a miss, so a renamed pass is seen.
     keys: all
       .filter(({ node }) => node["Node Type"] === "Aggregate")
       .map(({ node }) => (node["Group Key"] ?? []).join(",")),
-    rooms: pass("ny_ev_mm.channel_id"),
-    events: pass("ny_ev_ee.session_id"),
+    rooms: pass("ny_ev_mm.channel_id", "ny_ev_mb.channel_id"),
+    events: pass("ny_ev_ee.session_id", "ny_ev_eb.session_id"),
   };
 }
 
