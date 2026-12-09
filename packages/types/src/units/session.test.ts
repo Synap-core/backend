@@ -659,12 +659,15 @@ describe("card vs rule parity: one session, one answer", () => {
     expect(card === "working").toBe(cls === "working");
   });
 
-  it("non-vacuity: the fixtures reach every slot class but review later", () => {
+  // The closed-session deliverable reads Review later since decision
+  // a93a7086 (an ask on ended work is never the headline), so every class
+  // is reached.
+  it("non-vacuity: the fixtures reach every slot class", () => {
     const seen = new Set(
       FIXTURES.map((f) => classifyOwedAsk(f.slot, f.session, NOW_P))
     );
     expect([...seen].sort()).toEqual(
-      ["from_system", "needs_you", "stopped", "working"].sort()
+      ["from_system", "needs_you", "review_later", "stopped", "working"].sort()
     );
   });
 });

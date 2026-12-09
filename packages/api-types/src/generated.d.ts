@@ -5885,7 +5885,8 @@ declare const REVIEW_PACKAGES: readonly [
 	"data-changes",
 	"hand-offs",
 	"knowledge",
-	"bookkeeping"
+	"bookkeeping",
+	"heads-up"
 ];
 export type ReviewPackage = (typeof REVIEW_PACKAGES)[number];
 declare const REVIEW_GROUP_BYS: readonly [
@@ -23488,6 +23489,34 @@ export interface OwedSlot {
 	 */
 	blockedThing?: NeedsYouBlocks;
 }
+/**
+ * THE needs-you owed count, by class (decision a93a7086, founder 8 Dec 2026):
+ * every owed ask of the needs-you lens is CLASSIFIED AND COUNTED IN SQL
+ * (`needsYouSlotClassSql`, the rule's twin, held equal by its PGlite parity
+ * test), never by counting the rows of a capped page. The page kept the 100
+ * OLDEST asks, so on the founder's pod (about 262 owed) the headline read 1
+ * while 112 needed the person.
+ *
+ * Read in three steps over ONE population (`owedSessionConditions`, the
+ * page's own): the sessions that owe (ids only, no cap), whether each holds
+ * an open PR (one read, the caller's shared one when given), then one grouped
+ * pass that classifies every owed slot with the page's event clocks over
+ * those sessions. A draft counts only the slots that ask (`SLOT_HAS_ASK_SQL`,
+ * the twin of the page's filter). Returns the counts in the rule's folds
+ * (`changesToReview` 0: proposals are not slots), the HEADLINE slots (the
+ * page's `leadSlotKeys`) and the open-PR sessions (the page's PR fact, so it
+ * is never read twice). A failed read THROWS: never zero.
+ */
+export interface NeedsYouOwedCounts {
+	/** Owed asks by the rule's class; `needsYou` = the headline asks. */
+	folds: NeedsYouFoldCounts;
+	/** Every owed ask the lens counts, whatever its class. */
+	total: number;
+	/** The headline asks, keyed by {@link owedSlotKey}. */
+	headline: ReadonlySet<string>;
+	/** Owing sessions that hold an open PR (the rule's `blocksOpenPr`). */
+	openPrSessionIds: ReadonlySet<string>;
+}
 /** Where the person finds a session's asks in their Inbox. */
 export type OwedInbox = "needs-you" | "proposed";
 export interface OwedByPerson {
@@ -30343,9 +30372,12 @@ export interface NotificationDef {
 	 *   neither is true, because whatever it announced has been resolved. A
 	 *   pointer row's `sourceId` must be the session id.
 	 * - `"from_system"` — no real asker raised it: news the pod wrote on nobody's
-	 *   behalf (a blocker closed). Never a headline row: it sits in the needs-you
-	 *   rule's `from_system` fold (`needsYouClass: "from_system"`), counted in
-	 *   `count.folds.fromSystem`, never dropped.
+	 *   behalf (a blocker closed, a status signal, an automation that stopped or
+	 *   spoke). Never a headline row: it sits in the needs-you rule's
+	 *   `from_system` fold (`needsYouClass: "from_system"`), counted in
+	 *   `count.folds.fromSystem`, never dropped, and files under the `heads-up`
+	 *   review package, never `questions` (decision a93a7086 Q9: notifications
+	 *   leave Needs-you and the questions package for a Heads-up lane).
 	 * - `"suggestion"` — something an AI offered on its own initiative (a nudge,
 	 *   an insight, a briefing). It NEVER counts toward needs-you. It goes to
 	 *   its own sibling bucket instead: `signals.list({ lens: "suggestions" })`
@@ -59291,6 +59323,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+							"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -59344,6 +59377,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+					"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -59359,6 +59393,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+						"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -62273,7 +62308,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				objectRefs?: Record<string, ProposalObjectRef>;
 				onBehalfOfName?: string;
 				originChannelName?: string;
-				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 				playbookName?: string;
 				policyReason?: string;
 				principal?: ProposalPrincipal;
@@ -62330,7 +62365,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				classifyNeedsYou?: boolean | undefined;
 				excludeDraftSessions?: boolean | undefined;
 				limit?: number | undefined;
-				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
+				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				scanLimit?: number | undefined;
@@ -62374,7 +62409,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				excludeBookkeeping?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
-				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
+				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				proposalIds?: string[] | undefined;
@@ -62431,7 +62466,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					objectRefs?: Record<string, ProposalObjectRef>;
 					onBehalfOfName?: string;
 					originChannelName?: string;
-					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -62526,7 +62561,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					objectRefs?: Record<string, ProposalObjectRef>;
 					onBehalfOfName?: string;
 					originChannelName?: string;
-					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -64935,6 +64970,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					owed: (OwedSlotSignalInput & {
 						workspaceId: string | null;
 					})[];
+					owedCounts: NeedsYouOwedCounts | null;
 					owedTruncated: boolean;
 					permission: {
 						sessions: PermissionSessionSignalInput[];
