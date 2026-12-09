@@ -2958,6 +2958,11 @@ export interface PlaybookRunChoice {
 	/** What the next run would do, by the same rule the run uses. */
 	next: RunOn;
 }
+declare const WORK_PROTOCOLS: readonly [
+	"code",
+	"work-folder"
+];
+export type WorkProtocol = (typeof WORK_PROTOCOLS)[number];
 export type AgentDirection = "external" | "house";
 /**
  * How one agent's writes land (founder, 2026-09-28: "reversible writes act"):
@@ -3127,6 +3132,14 @@ export interface AgentMetadata {
 	 * Absent = off, the default.
 	 */
 	wakesAgents?: boolean;
+	/**
+	 * COMPUTER principals only: the work this computer takes, by work protocol
+	 * (`code`, `work-folder`; decision a47cab7b; `machines.setTakes`). Absent =
+	 * every protocol, the default. A hand-off of a session to an agent on it is
+	 * refused before the person approves it when the session's protocol is not
+	 * here or not in the agent's template `accepts` (`computerTakesOf`).
+	 */
+	takes?: WorkProtocol[];
 	/**
 	 * How many pushes a day this agent's work may send its person (founder
 	 * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written
@@ -15678,6 +15691,14 @@ export interface WorkReleaseRead {
 	/** Present only when the caller's grant narrowed the read. */
 	narrowed?: WorkReleaseNarrowing;
 }
+declare const ROUTE_REFUSAL_REASONS: readonly [
+	"paused",
+	"not_owned",
+	"wrong_reach",
+	"not_member",
+	"wrong_work"
+];
+export type RouteRefusalReason = (typeof ROUTE_REFUSAL_REASONS)[number];
 declare const WORK_GRAPH_EDGE_KINDS: readonly [
 	"blocked_by",
 	"spawned_from",
@@ -25960,6 +25981,11 @@ export interface MachineView {
 	/** "Wakes agents" is on: the pod may count on this computer's waker. */
 	wakesAgents: boolean;
 	/**
+	 * The work it takes, by work protocol (`agentMetadata.takes`,
+	 * `computerTakesOf`): `null` = every protocol, the default.
+	 */
+	takes: WorkProtocol[] | null;
+	/**
 	 * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
 	 * waker ever ran on it; `online` = it polled within the wake lease.
 	 */
@@ -29512,8 +29538,10 @@ export type AssignmentTarget = (typeof ASSIGNMENT_TARGETS)[number];
  *                them (pull);
  *   not_member   the pool is a room and the agent is not in it;
  *   paused       a person paused it.
+ * (`wrong_work` is the hand-off's own refusal, `handOffRefusal`: the route
+ * reads no session.)
  */
-export type RouteRefusal = "not_member" | "not_owned" | "paused" | "wrong_reach";
+export type RouteRefusal = Exclude<RouteRefusalReason, "wrong_work">;
 export interface HandoffComputer {
 	/**
 	 * The computer's own principal. Always set since 29 Nov 2026: a key
@@ -54314,6 +54342,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "updated";
 			};
 		}>;
+		setTakes: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				takes: ("code" | "work-folder")[] | null;
+			};
+			meta: object;
+			output: {
+				proposalId: string;
+				status: "proposed";
+				takes?: undefined;
+			} | {
+				proposalId?: undefined;
+				status: "updated";
+				takes: ("code" | "work-folder")[] | null;
+			};
+		}>;
 		setWakesAgents: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				enabled: boolean;
@@ -59604,7 +59678,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {

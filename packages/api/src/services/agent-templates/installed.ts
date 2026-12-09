@@ -15,6 +15,7 @@ import {
 } from "@synap-core/types/agents";
 import {
   templateRunHash,
+  type AgentAccept,
   type AgentTemplateRun,
   type AgentTemplateWake,
 } from "@synap-core/types/agent-template";
@@ -31,6 +32,8 @@ export interface InstalledAgentTemplate {
   wake: AgentTemplateWake | null;
   /** How a run of that wake is read, as installed (served with it). */
   run: AgentTemplateRun | null;
+  /** The work it accepts (`agent_templates.accepts`); `null` = every protocol. */
+  accepts: AgentAccept[] | null;
   /** The catalog version it was installed (or last converged) at. */
   version: string | null;
 }
@@ -47,6 +50,7 @@ export async function loadInstalledAgentTemplates(): Promise<
       worker: agentTemplates.worker,
       wake: agentTemplates.wake,
       run: agentTemplates.run,
+      accepts: agentTemplates.accepts,
       metadata: agentTemplates.metadata,
     })
     .from(agentTemplates);
@@ -59,6 +63,7 @@ export async function loadInstalledAgentTemplates(): Promise<
     wakes: r.wake != null,
     wake: r.wake ?? null,
     run: r.run ?? null,
+    accepts: r.accepts ?? null,
     version: readMarketSource(r.metadata)?.packageVersion ?? null,
   }));
 }

@@ -16,6 +16,7 @@ import type {
   AgentReach,
   AgentTemplateRef,
   AgentWake,
+  WorkProtocol,
 } from "@synap-core/types/agents";
 
 /**
@@ -25,6 +26,12 @@ import type {
 export interface ResolvedAgentTemplate extends AgentTemplateRef {
   /** The template carries a `wake` block: a runner could start it. */
   wakes: boolean;
+  /**
+   * The work it accepts (`accepts`, decision a47cab7b); `null` = every
+   * protocol (none declared, or built in). Read by the hand-off's work fit
+   * (`work-fit.ts`), never served on the roster.
+   */
+  accepts: readonly WorkProtocol[] | null;
 }
 
 /**
@@ -66,6 +73,7 @@ export function resolveAgentTemplate(
     wakes: t.wakes,
     wake: t.wake,
     run: t.run,
+    accepts: t.accepts,
   });
   if (agent.templateSlug) {
     const linked = installed.find((t) => t.slug === agent.templateSlug);
@@ -85,6 +93,7 @@ export function resolveAgentTemplate(
     // Built in: the pod holds no wake block to serve (a runner falls back to its own catalog copy).
     wake: null,
     run: null,
+    accepts: null,
   };
 }
 

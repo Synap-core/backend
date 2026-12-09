@@ -47,6 +47,8 @@ import {
   MACHINE_AGENT_TYPE,
   agentDisplayName,
   type AgentEffectiveWriteMode,
+  computerTakesOf,
+  type WorkProtocol,
 } from "@synap-core/types/agents";
 import { readEffectiveAgentWriteMode } from "@synap/database/agent-governance";
 import type { ComputerBelongsTo } from "@synap-core/types/computers";
@@ -141,6 +143,11 @@ export interface MachineView {
   runsScripts: boolean;
   /** "Wakes agents" is on: the pod may count on this computer's waker. */
   wakesAgents: boolean;
+  /**
+   * The work it takes, by work protocol (`agentMetadata.takes`,
+   * `computerTakesOf`): `null` = every protocol, the default.
+   */
+  takes: WorkProtocol[] | null;
   /**
    * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
    * waker ever ran on it; `online` = it polled within the wake lease.
@@ -395,6 +402,7 @@ async function loadMachineViews(
         accessName: labels.length > 0 ? [...new Set(labels)].join(", ") : null,
         runsScripts: meta.runsScripts === true,
         wakesAgents: wakesAgentsOf(meta),
+        takes: computerTakesOf(meta),
         waker: computerWakerOf(
           {
             wakerSeenAt: newest(own.map((k) => k.workerServedAt)),
@@ -560,6 +568,29 @@ export async function setMachineWakesAgents(
       agentMetadata: enabled
         ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || '{"wakesAgents": true}'::jsonb`
         : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'wakesAgents'`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(eq(users.id, machineUserId), eq(users.agentType, MACHINE_AGENT_TYPE))
+    );
+}
+
+/**
+ * "Takes" (decision a47cab7b): the work protocols this computer takes, or
+ * `null` for every protocol (the key is removed). Recorded on the computer
+ * (`agentMetadata.takes`); the hand-off refusal (`handOffRefusal`) and the
+ * waker's work list read it. A setting only: no key changes.
+ */
+export async function setMachineTakes(
+  machineUserId: string,
+  takes: readonly WorkProtocol[] | null
+): Promise<void> {
+  await db
+    .update(users)
+    .set({
+      agentMetadata: takes
+        ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('takes', ${JSON.stringify(takes)}::jsonb)`
+        : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'takes'`,
       updatedAt: new Date(),
     })
     .where(
