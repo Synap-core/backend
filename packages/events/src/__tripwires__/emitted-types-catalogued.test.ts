@@ -33,7 +33,9 @@
  *     listed in the failure message when the count grows (55 today). The ceiling may
  *     only go down; a new door with a variable type should take a constant.
  *   - the `BaseRepository.emitCompleted` echo (`${config.subjectType}…`,
- *     plural subjects): retired by plan decision E3, not catalogued;
+ *     plural subjects): KNOWN DEBT, not catalogued. Its `append(synapEvent)`
+ *     is one of the unresolved `event.append` sites the ceiling counts, and
+ *     a case below names it; wave W-c retires it (plan decision E3);
  *   - connector dispatch families `<provider>.send.completed` /
  *     `<scheme>.action.completed` (`recordExternalAction`): one type per
  *     provider, not enumerable from source.
@@ -404,6 +406,19 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
       CATALOG_BY_TYPE.get(type)?.reach,
       `"${type}" is passed to emitSideEffects / recordDomainMutation, so reactions and automations receive it: its entry must say reach: "fan-out".`
     ).toBe("fan-out");
+  });
+
+  it("counts the BaseRepository echo as known debt (retired in wave W-c)", () => {
+    // Its type is `${config.subjectType}.${action}.completed` (plural
+    // subjects), so the scan cannot resolve it and nothing catalogues it.
+    // When W-c retires the echo this case goes red: delete it and lower the
+    // `event.append` ceiling by one.
+    expect(
+      (result.unresolved.get("event.append") ?? []).some((w) =>
+        w.startsWith("packages/database/src/repositories/base-repository.ts:")
+      ),
+      "The BaseRepository echo is gone: delete this case and lower UNRESOLVED_CEILING['event.append'] by one."
+    ).toBe(true);
   });
 
   it("unresolved call sites do not grow (ceiling per door)", () => {
