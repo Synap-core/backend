@@ -143,6 +143,7 @@ import {
   type DoorError,
   type ProvideControlProps,
 } from "./ask-kit";
+import { OwnWords } from "./own-words";
 import { SecretFacts, SecretProvide } from "./secret-provide";
 import { SecretHandedOver } from "./secret-handed-over";
 import { RefuseSheet, RefuseTrigger } from "../../../_lib/request/refuse-sheet";
@@ -631,6 +632,12 @@ export function AskAnswer({
                 })
               }
               askedWhatFor={asked}
+              onAskAbout={(note) => {
+                setFailure(null);
+                askAbout.mutate({ ...slotCall(seen), note });
+              }}
+              askingAbout={askAbout.isPending}
+              askSentAt={askAbout.isSuccess ? askAbout.submittedAt : 0}
             />
           )}
         </>
@@ -1049,9 +1056,10 @@ function DidThisPair({
 
 /**
  * Yes / No and "Not now…" on one row; what each answer does, one line each,
- * under it. The agent's pick is the solid button. "Something else…" says it
- * in the person's own words: a confirm takes only yes or no, so the words go
- * back as the reason the ask is turned down, and the AI picks its next step.
+ * under it. The agent's pick is the solid button. A confirm takes only yes or
+ * no, so "Something else…" is the person's message to the AI in the session
+ * room ("Yes, but only on staging"): the request stays open, and the AI
+ * revises its question or answers there.
  */
 function ConfirmControl({
   answers,
@@ -1059,6 +1067,9 @@ function ConfirmControl({
   pending,
   onAnswer,
   refuse,
+  onAskAbout,
+  askingAbout,
+  askSentAt,
 }: ControlsProps & { answers: AskCardAnswer[] }) {
   const rt = useT(REQUEST_CATALOGS);
   const [picked, setPicked] = useState<boolean | null>(null);
@@ -1109,70 +1120,16 @@ function ConfirmControl({
           ))}
         </ul>
       )}
-      <OwnWords
-        busy={busy}
-        onSend={(words) => onAnswer({ type: "declined", reason: words })}
-      />
+      {onAskAbout && (
+        <OwnWords
+          // A sent message clears the field and folds it back.
+          key={askSentAt ?? 0}
+          busy={busy}
+          pending={askingAbout}
+          onSend={onAskAbout}
+        />
+      )}
     </fieldset>
-  );
-}
-
-/**
- * "Something else…": ONE quiet door; the field and Send open only when it is
- * tapped. The person's words go to `onSend`.
- */
-function OwnWords({
-  busy,
-  pending = false,
-  onSend,
-}: {
-  busy: boolean;
-  pending?: boolean;
-  onSend: (words: string) => void;
-}) {
-  const rt = useT(REQUEST_CATALOGS);
-  const [open, setOpen] = useState(false);
-  const [words, setWords] = useState("");
-  if (!open) {
-    return (
-      <div>
-        <Button
-          size="sm"
-          variant="light"
-          className="-ml-2 min-h-8 text-foreground/80"
-          isDisabled={busy}
-          onPress={() => setOpen(true)}
-          data-ask-other-door=""
-        >
-          {rt("ask.other")}
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div data-ask-other="" className="flex flex-col gap-2">
-      <Textarea
-        size="sm"
-        minRows={1}
-        label={rt("ask.ownAnswer")}
-        value={words}
-        onValueChange={setWords}
-        isDisabled={busy}
-        autoFocus
-      />
-      <div>
-        <Button
-          size="sm"
-          variant="bordered"
-          className="min-h-8"
-          isLoading={pending}
-          isDisabled={busy || words.trim().length === 0}
-          onPress={() => onSend(words.trim())}
-        >
-          {rt("ask.send")}
-        </Button>
-      </div>
-    </div>
   );
 }
 

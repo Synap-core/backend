@@ -60,6 +60,12 @@ export interface ControlsProps {
   onAskWhatFor?: () => void;
   /** That question is in the room. */
   askedWhatFor?: boolean;
+  /** The person's own words to the AI, into the session room (the ask stays open). */
+  onAskAbout?: (note: string) => void;
+  /** That message is on its way. */
+  askingAbout?: boolean;
+  /** When the last one landed (0: none): a landed message folds the field. */
+  askSentAt?: number;
   /**
    * "Refuse…", drawn beside the control's own verb (a secret's Give) or in
    * the row under it — the same trigger on every mode.

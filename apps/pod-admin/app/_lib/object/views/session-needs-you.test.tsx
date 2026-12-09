@@ -29,6 +29,7 @@ const {
   proposalElsewhere,
   calls,
   buttons,
+  ownWords,
   seen,
 } = vi.hoisted(() => {
   const SESSION_ID = "6f1c2c1e-0000-4000-8000-000000000001";
@@ -145,6 +146,8 @@ const {
     ),
     calls: [] as Array<[string, unknown]>,
     buttons: [] as Array<{ children?: unknown; onPress?: () => void }>,
+    /** Each "Something else…" drawn, with where it sends the words. */
+    ownWords: [] as Array<{ onSend: (words: string) => void }>,
     /** What the reads return, per test. */
     seen: {
       /** `focusSessions.provideOptions`: null = still loading. */
@@ -186,6 +189,20 @@ vi.mock("react", async (importOriginal) => {
       init === "" && seen.replyDraft !== null
         ? [seen.replyDraft, () => {}]
         : real.useState(init)) as unknown as typeof real.useState,
+  };
+});
+
+// "Something else…" (its own test: own-words.test.tsx), drawn as its door and
+// handing the test where its words go — node cannot open its field.
+vi.mock("../../../(admin)/review/_lib/own-words", async () => {
+  const { createElement } = await import("react");
+  const { en } = await import("../../request/copy");
+  return {
+    OwnWords: (props: { onSend: (words: string) => void }) => {
+      ownWords.push(props);
+      buttons.push({ children: en["ask.other"] });
+      return createElement("button", { type: "button" }, en["ask.other"]);
+    },
   };
 });
 
@@ -354,6 +371,7 @@ afterEach(() => {
 function render(node: ReactElement): string {
   calls.length = 0;
   buttons.length = 0;
+  ownWords.length = 0;
   return renderToStaticMarkup(node);
 }
 
@@ -461,6 +479,44 @@ describe("Needs you — the session's own asks, answered in place", () => {
       { color?: string; variant?: string; startContent?: unknown } | undefined;
     expect(yes).toMatchObject({ color: "success", variant: "solid" });
     expect(yes?.startContent).toBeTruthy();
+  });
+
+  it("a confirm's own words go to the AI in the session room; the request stays open", () => {
+    const slot = {
+      sessionId: SESSION_ID,
+      label: "Ship it on Friday?",
+      sessionTitle: "Launch plan",
+      ask: { mode: "confirm", prompt: "Ship it on Friday?" },
+      why: null,
+      claimedDone: false,
+      blockedReason: "decision",
+      owedSince: null,
+      askerName: null,
+      askCause: null,
+    };
+    render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+      />
+    );
+    expect(ownWords).toHaveLength(1);
+    calls.length = 0;
+    ownWords[0]!.onSend("Yes, but only on staging");
+    // The person's message, never an answer and never a refusal.
+    expect(calls).toEqual([
+      [
+        "focusSessions.askAboutSlot",
+        {
+          sessionId: SESSION_ID,
+          expectedLabel: "Ship it on Friday?",
+          askFingerprint: askFingerprint(slot.ask as unknown as Ask),
+          note: "Yes, but only on staging",
+        },
+      ],
+    ]);
   });
 
   it("answering sends the answer door Review uses, with the slot and the ask the reader saw", () => {
