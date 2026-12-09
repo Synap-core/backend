@@ -25,11 +25,13 @@
  *      a distinct subject: CREATE it, with the create door's one bypass of the
  *      weak same-name gate, the `separate` identity resolution. A row with no
  *      strong signal reaches 3 only through rule 4.
- *   4. an earlier row of this import that came from a DIFFERENT source file
- *      is never a name match (rule 2): two `README.md` notes in two folders
- *      are two notes, and folding the second dropped its body (the fold keeps
- *      the first row's `content`). A strong-signal match (rule 1) still folds.
- *      Pod candidates are unchanged: a pod entity has no source file here.
+ *   4. an earlier row of this import read from a DIFFERENT file (both rows
+ *      read one per file) is never a name match (rule 2): two `README.md`
+ *      notes in two folders are two notes, and folding the second dropped its
+ *      body (the fold keeps the first row's `content`). A strong-signal match
+ *      (rule 1) still folds. Rows of a table or export (CSV, bookmarks,
+ *      connector records) have no file of their own and fold by name as
+ *      before. Pod candidates are unchanged: a pod entity has no file here.
  * A pod link also fills what the row knows and the existing entity lacks (an
  * empty property only — never overwrites) through a visible `update_entity` op.
  *
@@ -130,9 +132,10 @@ export function planImportIdentities(args: {
   /** op ref → pod entity the strong-signal index already holds for the row. */
   signalHits: ReadonlyMap<string, PodIdentityCandidate>;
   /**
-   * op ref → the source the row came from (`ProposedItem.sourceRef`: its
-   * folder path and file name). Two rows with different sources never fold by
-   * name (rule 4). Absent: every row is treated as the same source, as before.
+   * op ref → the file the row was read from (`ProposedItem.sourceFile`), for
+   * rows read one per file only. Two rows that BOTH have a file, and not the
+   * same one, never fold by name (rule 4). A row with none (a CSV or bookmark
+   * row, a connector record) folds by name exactly as before.
    */
   sourceByRef?: ReadonlyMap<string, string>;
 }): ImportIdentityPlan {

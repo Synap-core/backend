@@ -822,6 +822,12 @@ export const applicationConnectionStatusRateLimitMiddleware = rateLimiter({
  * refused here before the schema could read it. Path-scoped so the rest of the
  * surface stays at 10MB.
  */
+/** The corpus import door at both Hub mounts (apps/api/src/index.ts). */
+const CORPUS_IMPORT_PATHS: ReadonlySet<string> = new Set([
+  "/api/hub/import/enqueue-corpus",
+  "/api/hub-protocol/import/enqueue-corpus",
+]);
+
 export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
   const contentLength = c.req.header("content-length");
 
@@ -834,7 +840,9 @@ export const requestSizeLimit: MiddlewareHandler = async (c, next) => {
       path.endsWith("/source-file") ||
       path.includes("/import/store-unit") ||
       path === "/api/media/transcribe";
-    const isCorpusImport = path.includes("/import/enqueue-corpus");
+    // Exact route, at both Hub mounts (apps/api/src/index.ts): a substring
+    // match would widen any path that merely contains it (the auth proxies).
+    const isCorpusImport = CORPUS_IMPORT_PATHS.has(path.replace(/\/$/, ""));
     const maxSize = isCorpusImport
       ? 48 * 1024 * 1024 // 48MB — the corpus schema's text budget
       : isBulkMedia

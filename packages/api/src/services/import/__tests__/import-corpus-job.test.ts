@@ -81,7 +81,7 @@ describe("runImportCorpusJob — the run session hears about the run", () => {
     });
   });
 
-  it("a failed run says why in the room, then still fails the job", async () => {
+  it("a failed run says so in the room without the raw error, then still fails the job", async () => {
     const notice = vi.fn(async () => {});
     await expect(
       runImportCorpusJob(
@@ -90,17 +90,21 @@ describe("runImportCorpusJob — the run session hears about the run", () => {
         {
           notice,
           analyze: async () => {
-            throw new Error("Intelligence service unreachable");
+            throw new Error('relation "pgboss.job" password=hunter2 failed');
           },
         }
       )
-    ).rejects.toThrow("Intelligence service unreachable");
+    ).rejects.toThrow("hunter2");
 
     expect(notice).toHaveBeenLastCalledWith(
       SESSION,
-      "Import did not finish: Intelligence service unreachable",
+      `Import did not finish (job ${JOB}); the reason is in the pod's log.`,
       `import-corpus:${JOB}:failed`
     );
+    // Internal error text never reaches the room.
+    for (const call of notice.mock.calls as unknown[][]) {
+      expect(String(call[1])).not.toContain("hunter2");
+    }
   });
 
   it("a re-run that lands on the earlier proposal says no second one was filed", async () => {

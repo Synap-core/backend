@@ -63,6 +63,7 @@ import {
   describeCorpusWait,
   readCorpusQueueCounts,
 } from "../../../services/import/corpus-job-wait.js";
+import { readCorpusJob } from "../../../services/import/corpus-job-read.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
 import {
@@ -490,18 +491,15 @@ export function registerCaptureRoutes(app: HubHono): void {
     const { userId } = acting;
 
     try {
-      // includeArchive: a completed job moves to the archive table within
-      // minutes, and "completed" is exactly the state a poller waits for.
-      const job = await getBoss().getJobById<{ userId?: string }>(
-        IMPORT_CORPUS_QUEUE,
-        jobId,
-        { includeArchive: true }
-      );
+      // The job row WITHOUT its payload (the corpus, up to 48 MB), live or
+      // archived: a completed job moves to the archive table within minutes,
+      // and "completed" is exactly the state a poller waits for.
+      const job = await readCorpusJob(jobId);
 
       // Ownership floor: a jobId is guessable-adjacent and the payload carries
       // the corpus. Only the submitter may read it — an unrelated caller gets
       // the same 404 as a nonexistent job (no existence oracle).
-      if (!job || job.data?.userId !== userId) {
+      if (!job || job.userId !== userId) {
         return c.json({ error: "No such corpus-import job" }, 404);
       }
 

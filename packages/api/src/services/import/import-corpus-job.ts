@@ -8,7 +8,8 @@
  * The run session is the import's room, ensured before enqueue. The job says
  * in it when the run starts, when it finishes and when it fails, through the
  * pod's one room-notice door (`postSessionNotice`, as box runs and hosted verbs
- * do), keyed by the job id so a line is never posted twice. A notice is
+ * do), keyed by the job id so a line is never posted twice. A failure posts a
+ * plain line naming the job; the error itself goes to the log. A notice is
  * best-effort: one that cannot post never fails the import. The proposal
  * itself carries the session id (`createEventBackedProposal`), which is how a
  * session lists the proposals it filed.
@@ -22,9 +23,6 @@ import type {
 } from "@synap/jobs/workers/import-corpus-worker.js";
 
 const logger = createLogger({ module: "import-corpus-job" });
-
-/** Characters of an error message carried into the room. */
-const ERROR_TEXT_CAP = 300;
 
 /** The part of analyzeLarge's return this job reads. */
 export interface ImportCorpusAnalyzeResult {
@@ -129,10 +127,15 @@ export async function runImportCorpusJob(
   try {
     res = await analyze(p);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    // The error itself stays in the log: its text can carry database or
+    // internal detail that does not belong in the room.
+    logger.error(
+      { err, jobId: meta.jobId, sessionId: p.sessionId ?? null },
+      "import corpus: run failed"
+    );
     await notice(
       p.sessionId ?? null,
-      `Import did not finish: ${message.slice(0, ERROR_TEXT_CAP)}`,
+      `Import did not finish (job ${meta.jobId}); the reason is in the pod's log.`,
       `${key}:failed`
     );
     // Rethrown: pg-boss fails the job, and the poller reads `failed`.

@@ -152,8 +152,8 @@ describe("planImportIdentities", () => {
       podCandidates: new Map(),
       signalHits: new Map(),
       sourceByRef: new Map([
-        ["t1", "alpha/README"],
-        ["t2", "beta/README"],
+        ["t1", "alpha/README.md"],
+        ["t2", "beta/README.md"],
       ]),
     });
     const creates = plan.operations.filter(
@@ -180,8 +180,8 @@ describe("planImportIdentities", () => {
       podCandidates: new Map(),
       signalHits: new Map(),
       sourceByRef: new Map([
-        ["t1", "people/Hal Same"],
-        ["t2", "clients/Hal Same"],
+        ["t1", "people/Hal Same.md"],
+        ["t2", "clients/Hal Same.md"],
       ]),
     });
     expect(
@@ -191,22 +191,26 @@ describe("planImportIdentities", () => {
     expect(plan.identityResolutionByRef).toEqual({});
   });
 
-  it("same-name rows from the SAME source (a CSV's rows) still fold by name", () => {
+  it("rows with no file of their own (a CSV's rows) still fold on the normalised name", () => {
+    // Titles differing only by case and spacing: the name key folds them. A
+    // rule that read the TITLE as the row's source would split them into two
+    // entities and bypass the same-name gate.
     const plan = planImportIdentities({
       operations: [
-        person("t1", "Ivo Same", { role: "x" }),
-        person("t2", "Ivo Same", { phoneNote: "y" }),
+        person("t1", "Acme  Inc", { role: "x" }),
+        person("t2", "ACME Inc", { note: "y" }),
+        person("t3", "Ivo Same", { role: "x" }),
+        person("t4", "Ivo Same", { note: "y" }),
       ],
       podCandidates: new Map(),
       signalHits: new Map(),
-      sourceByRef: new Map([
-        ["t1", "Ivo Same"],
-        ["t2", "Ivo Same"],
-      ]),
+      // Only file-read rows have an entry; table rows have none.
+      sourceByRef: new Map(),
     });
     expect(
       plan.operations.filter((o) => o.op === "create_entity")
-    ).toHaveLength(1);
-    expect(plan.matchedByName.map((d) => d.ref)).toEqual(["t2"]);
+    ).toHaveLength(2);
+    expect(plan.matchedByName.map((d) => d.ref)).toEqual(["t2", "t4"]);
+    expect(plan.identityResolutionByRef).toEqual({});
   });
 });

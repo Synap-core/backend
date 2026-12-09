@@ -99,6 +99,27 @@ describe("requestSizeLimit — a corpus import gets the budget its schema declar
     );
   });
 
+  it("the second Hub mount gets the same budget, and a trailing slash too", async () => {
+    for (const path of [
+      "/api/hub-protocol/import/enqueue-corpus",
+      "/api/hub/import/enqueue-corpus/",
+    ]) {
+      const res = await post(makeApp(), path, 40 * MB);
+      expect(res.status, path).toBe(200);
+    }
+  });
+
+  it("a path that only CONTAINS the route (an auth proxy) stays at 10MB", async () => {
+    for (const path of [
+      "/.ory/kratos/public/import/enqueue-corpus",
+      "/self-service/import/enqueue-corpus",
+      "/api/hub/import/enqueue-corpus/extra",
+    ]) {
+      const res = await post(makeApp(), path, 20 * MB);
+      expect(res.status, path).toBe(413);
+    }
+  });
+
   it("the per-file analyze route keeps the 10MB default (non-vacuity)", async () => {
     const res = await post(makeApp(), "/api/hub/import/analyze", 20 * MB);
     expect(res.status).toBe(413);

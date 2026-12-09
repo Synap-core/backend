@@ -30,7 +30,9 @@ const JOB_ID = "22222222-2222-4222-8222-222222222222";
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
 const sendMock = vi.fn(async () => JOB_ID);
-const getJobByIdMock = vi.fn();
+// The poll's lean job read (services/import/corpus-job-read.ts): the row
+// without its payload. Its SQL runs against pgboss on a live pod only.
+const readJobMock = vi.fn();
 // pg-boss `getQueueSize(name, { before })`: the import queue's counts the
 // `waiting` reason is read from. Keyed by `before` ("active" = created+retry,
 // "completed" = created+retry+active).
@@ -43,9 +45,12 @@ const getQueueSizeMock = vi.fn(
 vi.mock("@synap/jobs", () => ({
   getBoss: () => ({
     send: sendMock,
-    getJobById: getJobByIdMock,
     getQueueSize: getQueueSizeMock,
   }),
+}));
+
+vi.mock("../../../services/import/corpus-job-read.js", () => ({
+  readCorpusJob: (...args: unknown[]) => readJobMock(...args),
 }));
 
 // The REAL queue name and send options: the options are under test.
@@ -154,7 +159,7 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     expect(res.status).toBe(400);
     // The load-bearing assertion: a client mistake must not become a 500. It
     // only stays a 400 if the shape check happens BEFORE the uuid query.
-    expect(getJobByIdMock).not.toHaveBeenCalled();
+    expect(readJobMock).not.toHaveBeenCalled();
   });
 
   it("rejects a truncated (display-shortened) uuid with 400", async () => {
@@ -162,13 +167,13 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     const res = await app.request(`/import/corpus-job/${JOB_ID.slice(0, 8)}`);
 
     expect(res.status).toBe(400);
-    expect(getJobByIdMock).not.toHaveBeenCalled();
+    expect(readJobMock).not.toHaveBeenCalled();
   });
 
   it("accepts a well-formed uuid and forwards it to the queue lookup", async () => {
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "completed",
-      data: { userId: USER_ID },
+      userId: USER_ID,
       createdOn: null,
       completedOn: null,
     });
@@ -181,9 +186,7 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
       jobId: JOB_ID,
       state: "completed",
     });
-    expect(getJobByIdMock).toHaveBeenCalledWith("import-corpus", JOB_ID, {
-      includeArchive: true,
-    });
+    expect(readJobMock).toHaveBeenCalledWith(JOB_ID);
   });
 
   it("returns the job output — the file-level outcome the CLI reports", async () => {
@@ -204,9 +207,9 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
         },
       ],
     };
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "completed",
-      data: { userId: USER_ID },
+      userId: USER_ID,
       createdOn: null,
       completedOn: null,
       output,
@@ -224,9 +227,9 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
   });
 
   it("reports a missing output as null (older pod / unfinished job), never as success", async () => {
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "active",
-      data: { userId: USER_ID },
+      userId: USER_ID,
       createdOn: null,
       completedOn: null,
     });
@@ -242,9 +245,9 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
   });
 
   it("404s another user's job without revealing that it exists", async () => {
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "active",
-      data: { userId: OTHER_USER_ID },
+      userId: OTHER_USER_ID,
     });
 
     const app = buildTestApp();
@@ -258,16 +261,16 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     const res = await app.request(`/import/corpus-job/${JOB_ID}`);
 
     expect(res.status).toBe(403);
-    expect(getJobByIdMock).not.toHaveBeenCalled();
+    expect(readJobMock).not.toHaveBeenCalled();
   });
 });
 
 describe("GET /import/corpus-job/:jobId — why a job has not started", () => {
   const MIN = 60_000;
   function queued(state: string, agoMs: number, startedOn: Date | null = null) {
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state,
-      data: { userId: USER_ID },
+      userId: USER_ID,
       createdOn: new Date(Date.now() - agoMs),
       startedOn,
       completedOn: null,

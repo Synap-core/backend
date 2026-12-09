@@ -175,4 +175,27 @@ describe("the default import keeps same-title files apart", () => {
       readmes.map((op) => op.properties?.content ?? op.content).sort()
     ).toEqual(["Alpha body", "Beta body"]);
   });
+
+  it("CSV rows whose names differ only by case and spacing still fold into one", async () => {
+    // A CSV row has no file of its own: rule 4 must not read its title as
+    // its source and split "Acme  Inc" from "ACME Inc".
+    const out = await orchestrator().analyze({
+      source: "csv",
+      items: [
+        {
+          path: "companies.csv",
+          content: "name,city\nAcme  Inc,Berlin\nACME Inc,Paris\n",
+        },
+      ],
+      csvTablePlan: false,
+      previewOnly: true,
+    });
+    const acme = out.operations.filter(
+      (op) =>
+        op.op === "create_entity" &&
+        typeof op.title === "string" &&
+        op.title.toLowerCase().replace(/\s+/g, " ") === "acme inc"
+    );
+    expect(acme).toHaveLength(1);
+  });
 });
