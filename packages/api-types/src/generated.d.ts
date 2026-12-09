@@ -3754,6 +3754,10 @@ export interface StatusOfWorkNextMove {
 	proposalId?: string;
 	sessionId?: string;
 	url?: string;
+	/** A `step` move: the status its next step moves the thing to. */
+	to?: string;
+	/** A `step` move only a person may take (`humanOnly`): the reader takes it in place. */
+	personOnly?: boolean;
 }
 /**
  * A criterion that checks a declared output (it names it by `outputKey`, the
@@ -4045,6 +4049,12 @@ export interface ObjectNext {
 	proposalId?: string;
 	/** A thing's or a session's next move, in the status read's words. */
 	label?: string;
+	/**
+	 * A thing's next step only a person may take (its next status is
+	 * `humanOnly`): the status it moves to, taken in place through the governed
+	 * status door. Absent on every other step.
+	 */
+	moveTo?: string;
 }
 /**
  * The kind of object on one end of a relation edge.
