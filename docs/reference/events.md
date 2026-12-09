@@ -93,14 +93,14 @@ The pod's fact catalog: the 167 event types its doors emit or log. 86 reach reac
 | Event type                  | Name             | Description                        | Subject                  | Reach   | Waitable | Filter keys   |
 | --------------------------- | ---------------- | ---------------------------------- | ------------------------ | ------- | -------- | ------------- |
 | `document.create.completed` | Document created | Fires after a document is created. | `document`: the document | fan-out | yes      |               |
-| `document.update.completed` | Document updated | Fires after a document is updated. | `document`: the document | fan-out | yes      | `profileSlug` |
+| `document.update.completed` | Document updated | Fires after a document is updated. | `document`: the document | fan-out | yes      | `id`, `title` |
 | `document.delete.completed` | Document deleted | Fires after a document is deleted. | `document`: the document | fan-out | yes      | `id`, `title` |
 
 ### Capture
 
 | Event type                     | Name              | Description                                     | Subject                                            | Reach   | Waitable | Filter keys                    |
 | ------------------------------ | ----------------- | ----------------------------------------------- | -------------------------------------------------- | ------- | -------- | ------------------------------ |
-| `capture.complete.completed`   | Capture completed | A capture finished processing.                  | `capture`: the capture run's own id                | fan-out | yes      | `profileSlug`                  |
+| `capture.complete.completed`   | Capture completed | A capture finished processing.                  | `capture`: the capture run's own id                | fan-out | yes      | `profileSlugs`                 |
 | `hydration.imported.completed` | Import reviewed   | An import was reviewed and its records written. | `hydration`: a fresh id per import (no stored row) | fan-out | no       | `totalCreated`, `totalMatched` |
 
 ### Commands

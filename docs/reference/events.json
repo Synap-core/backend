@@ -1220,7 +1220,7 @@
       "reach": "fan-out",
       "reachesMatcher": true,
       "waitable": true,
-      "filterKeys": ["profileSlug"],
+      "filterKeys": ["id", "title"],
       "payloadSchema": {
         "type": "object",
         "properties": {
@@ -1242,7 +1242,7 @@
       "reach": "fan-out",
       "reachesMatcher": true,
       "waitable": true,
-      "filterKeys": ["profileSlug"],
+      "filterKeys": ["profileSlugs"],
       "payloadSchema": {
         "type": "object",
         "properties": {
