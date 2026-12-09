@@ -347,7 +347,7 @@ describe("the start-up pass", () => {
     });
     expect(report.updated).toEqual([]);
     expect(report.skipped.map((e) => e.reason)).toEqual([
-      `${HELD_FOR_A_PERSON}: [tried,wake]`,
+      `${HELD_FOR_A_PERSON}: [wake,tried]`,
     ]);
 
     const r = await row(CLAUDE_ID);
@@ -615,13 +615,13 @@ describe("a person's apply", () => {
       ),
     });
     expect((await row(HERMES_ID)).aliases).toEqual([]);
-    // The start-up pass reports it, never forces it.
+    // aliases is a person's field: the start-up pass holds it, never forces it.
     const report = await reconcileStandaloneConfigsToTemplates({
       packageSlugs: ["hermes"],
     });
-    expect(report.conflicts[0]!.reason).toContain(
-      "aliases.0: an alias must be a kebab-case slug"
-    );
+    expect(report.skipped.map((e) => e.reason)).toEqual([
+      `${HELD_FOR_A_PERSON}: [aliases]`,
+    ]);
     expect((await row(HERMES_ID)).aliases).toEqual([]);
   });
 });
