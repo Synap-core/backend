@@ -471,6 +471,12 @@ export {
 export { runEntityMediaCopy } from "./services/media-copy/copy-entity-media.js";
 export { backfillEntityMediaCopies } from "./services/media-copy/backfill-media-copy.js";
 export { backfillLibraryItemMedia } from "./services/media-copy/backfill-library-media.js";
+export {
+  backfillFalBookmarkMedia,
+  FAL_BOOKMARK_BACKFILL_RUN_CEILING,
+  FAL_BOOKMARK_BACKFILL_RUN_MAX,
+  type FalBookmarkBackfillReport,
+} from "./services/media-copy/backfill-fal-bookmark-media.js";
 export { backfillDocumentTitleHeadings } from "./services/document-title/backfill-title-heading.js";
 export { registerEntityMediaCopyReactor } from "./services/media-copy/media-copy-reactor.js";
 // An automation's `record_observation` step reaches the ONE observation writer
