@@ -2,9 +2,8 @@
  * A project's console page (plan d6587451, wave 3): `/open/project/<id>`
  * lands a pod admin here (`openRedirect`), it is a pod-admin page like the
  * space page. It opens on the project's Home (wave eb60e1fd lane H: what is
- * bound, else the invitation to make one), and its map is the next tab: the
- * bundle's `space-map` cell anchored to the project (so its reads take the
- * project lens), with the link's `?layer=` focus.
+ * bound, else the invitation to make one). Its Map tab left (decision
+ * 573c6a88): an old map link lands on the project's Data or Engine.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -25,15 +24,15 @@ describe("the project page", () => {
     expect(routeAccess(to!)).toBe("admin");
   });
 
-  it("opens on its Home, the project's map a tab away, focused by ?layer=", () => {
-    expect(page).toContain("<ScopeHome scope={homeScope} />");
-    expect(page.indexOf('key: "home"')).toBeLessThan(
-      page.indexOf('key: "map"')
-    );
+  it("opens on its Home; an old map link goes to the project's section (decision 573c6a88)", () => {
+    // The Home is mounted on the page's scope, with the picker as its door
+    // (an undrawable Home's "Choose another Home"; lane H3).
     expect(page).toMatch(
-      /<SpaceMap\s+anchor=\{\{ kind: "project", id: project\.id \}\}/
+      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
     );
-    expect(page).toContain('parseMapLayer(useSearchParams().get("layer"))');
-    expect(page).toContain("layer={layer}");
+    expect(page).not.toContain("<SpaceMap");
+    expect(page).not.toContain('key: "map"');
+    expect(page).toMatch(/mapLinkDestination\(\s*\{ kind: "project", id \}/);
+    expect(page).toContain("router.replace(mapLink)");
   });
 });

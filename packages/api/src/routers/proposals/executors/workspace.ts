@@ -7,6 +7,7 @@ import {
   transitionProposal,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { createLogger } from "@synap-core/core";
 import { workspaceRuntimePrimarySurfaceSchema } from "../../../schemas/workspace-primary-surface.js";
 import {
@@ -14,6 +15,10 @@ import {
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
+import {
+  assertMayInstallTemplate,
+  workspaceWriteAppliesTemplate,
+} from "../../../services/capabilities/install-scope.js";
 import type { Context } from "../../../context.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-workspace" });
@@ -70,6 +75,14 @@ async function executeTemplateApplyApproval({
         workspaceId: inner.id,
         updatePreview: inner.updatePreview,
       });
+  }
+
+  // A template reaches the whole pod: only a pod admin applies an approved
+  // install of one (finding e5d12f7d). The install rung already admits no
+  // one else to approve it; this is the backstop where it lands. A plain
+  // create (a name, no package) is not a template install.
+  if (workspaceWriteAppliesTemplate(proposal.proposalType, proposal.data)) {
+    await assertMayInstallTemplate(userId, "approve");
   }
 
   const { applyTemplate } =
@@ -889,7 +902,7 @@ export function registerWorkspaceExecutors(): void {
           });
         }
 
-        // The workspace's home binding (canonical) and its `primarySurface`
+        // The workspace's Home (the one Home store) and its `primarySurface`
         // mirror, the same write as the direct door (`workspace-start-page.ts`).
         const { applyWorkspaceStartPage } =
           await import("../../../services/workspace-start-page.js");
@@ -897,6 +910,7 @@ export function registerWorkspaceExecutors(): void {
           workspaceId: targetWorkspaceId,
           primarySurface: parsedSurface.data,
           userId,
+          agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
         });
 
@@ -944,6 +958,26 @@ export function registerWorkspaceExecutors(): void {
       // APPROVER — the additive reconcile, the same layer 2, then the
       // `--onto` identity's stamp / the pack's version, only on convergence.
       const definition = (inner.definition ?? {}) as Record<string, unknown>;
+      // A package composed onto a space reaches the pod: a pod admin's. The
+      // apply runs as the approver and writes into the space (layer 1, then
+      // layer 2), so the approver also needs write access to it: a pod admin
+      // outside a member's private space is told so before anything is
+      // written (finding e5d12f7d; a decision is asked on its session).
+      if (workspaceWriteAppliesTemplate("update", proposal.data)) {
+        await assertMayInstallTemplate(userId, "approve");
+        const membership = await getWorkspaceMembership(
+          db,
+          targetWorkspaceId,
+          userId
+        );
+        if (!membership || !isSpaceWriteRole(membership.role)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "To approve an install onto this space you need to be one of its members with write access: ask its owner to add you, then approve it.",
+          });
+        }
+      }
       const { applyTemplate } =
         await import("../../../services/template-apply/index.js");
       const applied = await approveTemplateApply(() =>
@@ -1040,6 +1074,9 @@ export function registerWorkspaceExecutors(): void {
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
       }
+
+      // Adopting a template reaches the whole pod: a pod admin's.
+      await assertMayInstallTemplate(userId, "approve");
 
       const { resolveWorkspaceTemplate } =
         await import("../../../services/capabilities/resolve-workspace-template.js");

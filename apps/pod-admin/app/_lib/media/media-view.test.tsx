@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MediaFrame } from "./media-view";
+import { InlinePicture, MediaFrame } from "./media-view";
 import { MediaSignError } from "./stored-media-model";
 import { signStoredMedia } from "./use-stored-media";
 
@@ -265,5 +265,30 @@ describe("signStoredMedia — one signing on the reader's own cookie", () => {
       async () => new Response("<html>", { status: 200 })
     ).catch((e: unknown) => e);
     expect(notJson).toBeInstanceOf(MediaSignError);
+  });
+});
+
+describe("InlinePicture — an inline picture through the same door", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
+  it("draws an allowlisted raster data URL, decorative and sized", () => {
+    const out = html(<InlinePicture value={PNG} edge={16} />);
+    expect(out).toContain(`src="${PNG}"`);
+    expect(out).toContain('alt=""');
+    expect(out).toContain('width="16"');
+  });
+
+  // Rules out: an SVG or an outside address drawn because a value carried it.
+  it("draws the fallback, never an <img>, for anything else", () => {
+    for (const value of [
+      "data:image/svg+xml;base64,PHN2Zz4=",
+      "https://evil.example/a.png",
+      null,
+    ]) {
+      const out = html(
+        <InlinePicture value={value} edge={16} fallback={<span>M</span>} />
+      );
+      expect(out).not.toContain("<img");
+      expect(out).toBe("<span>M</span>");
+    }
   });
 });

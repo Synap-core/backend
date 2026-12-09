@@ -20,10 +20,16 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ENGINE_MAP_MAX_PER_TYPE,
+  MAP_HOST_SELECTS,
   dataKindsAnswer,
   dataMapAnswer,
   engineMapAnswer,
+  hostShowsMapSelection,
   kindsMapAnswer,
+  mapSelectionMeta,
+  mergeEngineMaps,
+  parseMapSelection,
 } from "./graph-maps.js";
 import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
@@ -609,5 +615,140 @@ describe("dataKindsAnswer", () => {
     expect(() =>
       dataKindsAnswer({ ...overview, relationBundles: null })
     ).toThrow(/links between kinds could not be read/);
+  });
+});
+
+/**
+ * The selected node of a map (decision 573c6a88): the frame names it in a
+ * context-update's meta and the host reads it back. Rows rule out: a
+ * malformed selection read as "cleared" (it would close the panel the
+ * person opened), an unknown type selected, another meta key read as a
+ * selection, and a host filter other than the one value read as "the host
+ * shows the selection" (the frame would stop drilling for a host with no
+ * panel).
+ */
+describe("a map's selected node", () => {
+  it("round-trips through the context-update meta", () => {
+    const sel = { type: "kind", id: "note" } as const;
+    expect(parseMapSelection(mapSelectionMeta(sel))).toEqual(sel);
+    expect(
+      parseMapSelection(mapSelectionMeta({ type: "automation", id: "a-1" }))
+    ).toEqual({ type: "automation", id: "a-1" });
+  });
+
+  it("reads null as cleared and nothing else as cleared", () => {
+    expect(parseMapSelection(mapSelectionMeta(null))).toBeNull();
+    expect(parseMapSelection({ mapSelection: { type: "kind" } })).toBe(
+      undefined
+    );
+    expect(parseMapSelection({ mapSelection: "note" })).toBe(undefined);
+    expect(parseMapSelection({ mapSelection: { type: "kind", id: "" } })).toBe(
+      undefined
+    );
+    expect(
+      parseMapSelection({ mapSelection: { type: "kind", id: "x".repeat(201) } })
+    ).toBe(undefined);
+  });
+
+  it("ignores an unknown type and a meta that names no selection", () => {
+    expect(
+      parseMapSelection({ mapSelection: { type: "space", id: "a" } })
+    ).toBe(undefined);
+    expect(parseMapSelection({ title: "Data" })).toBe(undefined);
+    expect(parseMapSelection(null)).toBe(undefined);
+    expect(parseMapSelection([{ mapSelection: null }])).toBe(undefined);
+  });
+
+  it("is shown by the host only under its one filter value", () => {
+    expect(hostShowsMapSelection(MAP_HOST_SELECTS)).toBe(true);
+    expect(hostShowsMapSelection({ selection: "frame" })).toBe(false);
+    expect(hostShowsMapSelection({})).toBe(false);
+    expect(hostShowsMapSelection(undefined)).toBe(false);
+  });
+});
+
+/**
+ * A project's Engine map (decision 573c6a88): its spaces' answers as one.
+ * Rows rule out a pod-wide part counted once per space, and a merged map
+ * past the one-space caps (it is cut, and keeps no edge to a part it
+ * dropped).
+ */
+describe("a map across a project's spaces", () => {
+  it("engine: keeps a pod-wide part and an edge once", () => {
+    const pb = {
+      id: "pb",
+      type: "playbook" as const,
+      name: "Qualify",
+      status: null,
+      subtype: null,
+      workspaceId: null,
+    };
+    const a1 = {
+      id: "a1",
+      type: "automation" as const,
+      name: "On lead",
+      status: null,
+      subtype: null,
+      workspaceId: "w1",
+    };
+    const a2 = {
+      id: "a2",
+      type: "automation" as const,
+      name: "On deal",
+      status: null,
+      subtype: null,
+      workspaceId: "w2",
+    };
+    const merged = mergeEngineMaps([
+      {
+        nodes: [pb, a1],
+        edges: [
+          { id: "runs:a1:pb", source: "a1", target: "pb", relation: "runs" },
+        ],
+        cut: false,
+      },
+      {
+        nodes: [pb, a2],
+        edges: [
+          { id: "runs:a2:pb", source: "a2", target: "pb", relation: "runs" },
+        ],
+        cut: false,
+      },
+    ]);
+    expect(merged.nodes.map((n) => n.id)).toEqual(["pb", "a1", "a2"]);
+    expect(merged.edges.map((e) => e.id)).toEqual(["runs:a1:pb", "runs:a2:pb"]);
+    expect(merged.cut).toBe(false);
+  });
+
+  it("engine: holds the one-space caps, cut, with no edge to a dropped part", () => {
+    const many = (ws: string, n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `${ws}-a${i}`,
+        type: "automation" as const,
+        name: `A${i}`,
+        status: null,
+        subtype: null,
+        workspaceId: ws,
+      }));
+    const w1 = many("w1", ENGINE_MAP_MAX_PER_TYPE);
+    const w2 = many("w2", 1);
+    const merged = mergeEngineMaps([
+      { nodes: w1, edges: [], cut: false },
+      {
+        nodes: w2,
+        edges: [
+          {
+            id: "uses:w2-a0:x",
+            source: "w2-a0",
+            target: "w1-a0",
+            relation: "uses",
+          },
+        ],
+        cut: false,
+      },
+    ]);
+    expect(merged.nodes).toHaveLength(ENGINE_MAP_MAX_PER_TYPE);
+    expect(merged.edges).toEqual([]);
+    expect(merged.cut).toBe(true);
   });
 });

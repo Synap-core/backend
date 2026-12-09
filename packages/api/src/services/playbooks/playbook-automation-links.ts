@@ -16,7 +16,8 @@
  *   - a by-name `playbook_run` node is resolved to an id at save
  *     (`routers/automations.ts`, `injectPlaybookIdsFromNames`), and each
  *     playbook a flow starts by id is the join row with role `starter`,
- *     kept in step by that door (`syncPlaybookRunStarters`; backfill 0489).
+ *     kept in step by every flow write (`syncPlaybookRunStarters`,
+ *     `@synap/database`; backfill 0489, heal 0494).
  *
  * `playbooks.flow_automation_id` is only CLEARED beside the join row (nothing
  * writes a driver any more; the browser still reads it). The legacy
@@ -27,13 +28,10 @@ import {
   and,
   asc,
   eq,
-  inArray,
   playbookAutomations,
   playbooks,
   type getDb,
 } from "@synap/database";
-import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
-import { isUuid } from "@synap-core/types/property-render";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 /** A transaction passes too: it is the same database surface. */
@@ -94,88 +92,6 @@ export async function unlinkRetiredScheduleAutomation(
     .update(playbooks)
     .set({ flowAutomationId: null, updatedAt: new Date() })
     .where(eq(playbooks.id, playbookId));
-}
-
-/**
- * The role of an automation whose OWN flow starts the playbook (a
- * `playbook_run` node naming it by id). Written and removed only by
- * `syncPlaybookRunStarters`. It references the playbook; it is not one of its
- * parts: a playbook's move does not carry it and a merge still counts it as a
- * dependent (`move-to-space.ts`, `merge-playbooks.ts`), and the trigger
- * matcher does not widen it to the playbook's sessions.
- */
-export const STARTER_ROLE = STARTER_AUTOMATION_ROLE;
-
-/**
- * PURE: the playbook ids a flow starts, from its `playbook_run` nodes that
- * carry an id (a by-name node is stamped with its id at save,
- * `stampPlaybookRunIds`; one left by name names no row). Lower-cased, unique.
- */
-export function playbookRunTargets(flow: unknown): string[] {
-  const nodes = (flow as { nodes?: unknown } | null)?.nodes;
-  if (!Array.isArray(nodes)) return [];
-  const out = new Set<string>();
-  for (const node of nodes) {
-    const n = node as { type?: unknown; data?: unknown } | null;
-    if (n?.type !== "playbook_run") continue;
-    const id = (n.data as { playbookId?: unknown } | null)?.playbookId;
-    const trimmed = typeof id === "string" ? id.trim() : "";
-    if (isUuid(trimmed)) out.add(trimmed.toLowerCase());
-  }
-  return [...out];
-}
-
-/**
- * Keep an automation's `starter` rows in step with its flow: one row per
- * playbook its `playbook_run` nodes start; the row of a playbook the previous
- * flow started and the new one no longer does is removed. A row of ANOTHER
- * role for the same pair is kept as it is (an activator's automation stays
- * `activator`). Idempotent.
- *
- * A starter row exists only for a playbook a stored flow starts (this door
- * and backfill 0489 write no other), so the previous flow says which rows can
- * exist: `previousFlow` null = a new automation (nothing to remove), `flow`
- * null = the automation is gone. A save whose flows start no playbook writes
- * nothing at all.
- */
-export async function syncPlaybookRunStarters(
-  db: Pick<Db, "insert" | "delete">,
-  automationId: string,
-  flow: unknown,
-  previousFlow: unknown
-): Promise<void> {
-  const targets = playbookRunTargets(flow);
-  const stale = playbookRunTargets(previousFlow).filter(
-    (id) => !targets.includes(id)
-  );
-  if (targets.length > 0) {
-    await db
-      .insert(playbookAutomations)
-      .values(
-        targets.map((playbookId) => ({
-          playbookId,
-          automationId,
-          role: STARTER_ROLE,
-        }))
-      )
-      .onConflictDoNothing({
-        target: [
-          playbookAutomations.playbookId,
-          playbookAutomations.automationId,
-        ],
-      });
-  }
-  if (stale.length > 0) {
-    await db
-      .delete(playbookAutomations)
-      .where(
-        and(
-          eq(playbookAutomations.automationId, automationId),
-          eq(playbookAutomations.role, STARTER_ROLE),
-          inArray(playbookAutomations.playbookId, stale)
-        )
-      );
-  }
 }
 
 /** Compose an automation into a playbook (the join row; the legacy link is no longer written). */

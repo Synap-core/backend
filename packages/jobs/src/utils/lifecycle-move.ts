@@ -171,6 +171,8 @@ export async function moveStatusFromAutomation(input: {
   stepRunId?: string;
   nodeId?: string;
   producerAgentUserId?: string | null;
+  /** Opens the run's session when the move is PROPOSED (decision d475fb8c R9). */
+  openSession?: () => Promise<string | undefined>;
 }): Promise<AutomationStatusMoveResult> {
   const resolved = await resolveStatusMoveTarget(db, {
     entityId: input.entityId,
@@ -242,6 +244,7 @@ export async function moveStatusFromAutomation(input: {
     automationRunId: ctx?.automationRunId,
     correlationId: ctx?.rootRunId,
     sessionId: ctx?.focusSessionId ?? undefined,
+    openSession: input.openSession,
     stepRunId: input.stepRunId,
     nodeId: input.nodeId,
     producerAgentUserId: input.producerAgentUserId ?? undefined,

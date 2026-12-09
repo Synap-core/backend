@@ -3799,7 +3799,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Update an in-flight focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one), roster (`addAgentId` appends one agent, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` — what the session still owes (ungraded criteria, `currentStage` unset, outputs owed by the person, once: playbooks that fit an unbound session) and `readyToClose` once everything declared is produced and nothing is owed (grade, then synap_complete_session); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
+      "description": "Update an in-flight focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one), roster (`addAgentId` appends one agent, `removeAgentId` takes one off, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` — what the session still owes (ungraded criteria, `currentStage` unset, outputs owed by the person, once: playbooks that fit an unbound session) and `readyToClose` once everything declared is produced and nothing is owed (grade, then synap_complete_session); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
       "parameters": [
         {
           "name": "sessionId",
@@ -3960,7 +3960,13 @@
           "name": "addAgentId",
           "type": "string",
           "required": false,
-          "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs)."
+          "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
+        },
+        {
+          "name": "removeAgentId",
+          "type": "string",
+          "required": false,
+          "description": "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent."
         },
         {
           "name": "followPlaybookId",
@@ -4335,7 +4341,11 @@
             "type": "string"
           },
           "addAgentId": {
-            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs).",
+            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run).",
+            "type": "string"
+          },
+          "removeAgentId": {
+            "description": "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent.",
             "type": "string"
           },
           "followPlaybookId": {
@@ -5326,7 +5336,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker, live work no agent is working on right now, under 7 days old or a commitment. Everything else is in a named fold, never dropped: `working` (an agent is on it: it asks when they can), `stopped` (no agent moved the session for 7 days: resume or close it), `review_later` (a real ask over 7 days), `from_system` (no real asker raised it), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
+      "description": "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
       "parameters": [
         {
           "name": "workspaceId",
@@ -6075,7 +6085,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live`, `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.",
+      "description": "Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.",
       "parameters": [
         {
           "name": "limit",
@@ -11539,13 +11549,19 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Set what a Space opens on: a cell (cellKey, from synap_list_cells for that workspace: e.g. an app cell made with synap_create_cell), a website (url; with podAppClientId when it is a pod app signing in with Synap), or clear:true for the space's own home. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+      "description": "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
       "parameters": [
         {
           "name": "workspaceId",
           "type": "string",
           "required": true,
           "description": "Workspace UUID"
+        },
+        {
+          "name": "viewId",
+          "type": "string",
+          "required": false,
+          "description": "The view to open on: a bento, board or whiteboard."
         },
         {
           "name": "cellKey",
@@ -11594,6 +11610,10 @@
         "type": "object",
         "properties": {
           "workspaceId": { "type": "string", "description": "Workspace UUID" },
+          "viewId": {
+            "description": "The view to open on: a bento, board or whiteboard.",
+            "type": "string"
+          },
           "cellKey": {
             "description": "The cell to open on, e.g. 'cell:crm:pipeline' or 'generated:lead-desk'.",
             "type": "string"

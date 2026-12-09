@@ -209,6 +209,12 @@ export const secrets = pgTable(
     scopesSource: text("scopes_source"),
     scopesReadAt: timestamp("scopes_read_at", { withTimezone: true }),
 
+    // ── Which way to connect this credential serves (0491) ──
+    // The method key (`tools.auth_method`) of a capability tool that declares
+    // several ways to connect, when this row is that method's credential.
+    // NULL = not tied to one method (a plain tool's credential, or not said).
+    authMethod: text("auth_method"),
+
     // Soft delete
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     deletedBy: text("deleted_by"),

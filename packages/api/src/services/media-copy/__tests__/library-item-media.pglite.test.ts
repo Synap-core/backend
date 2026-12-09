@@ -352,6 +352,43 @@ describe("copyLibraryItemMedia", () => {
     expect(view?.mediaFailed).toBeUndefined();
   });
 
+  // Founder, 8 Dec 2026: a Library image may be 25 MB. Fails with the fix
+  // reverted (no `bufferedMaxBytes` on the copy call): the 15 MB image is a
+  // too_large again, and the 26 MB one proves the 25 MB cap is still enforced.
+  it("a 15 MB image is copied; a 26 MB one is recorded too_large", async () => {
+    const big = (mb: number) => {
+      const out = Buffer.alloc(mb * 1024 * 1024);
+      Buffer.from(png(10, 10)).copy(out);
+      return out;
+    };
+    const id = await item(A);
+    const net = web({
+      [IMG1]: () => respond([big(15)], { type: "image/png" }),
+      [IMG2]: () => respond([big(26)], { type: "image/png" }),
+    });
+    const h = harness(net);
+
+    const result = await copyLibraryItemMedia(
+      {
+        userId: A,
+        itemId: id,
+        media: media([IMG1, "image", 0], [IMG2, "image", 1]),
+      },
+      h.deps
+    );
+
+    expect(result).toEqual({
+      status: "copied",
+      copied: 1,
+      reused: 0,
+      failed: 1,
+    });
+    const m = await metaOf(id);
+    expect(
+      m.importMediaFailures.map((f: any) => [f.sourceUrl, f.reason])
+    ).toEqual([[IMG2, "too_large"]]);
+  });
+
   it("SVG disguised as PNG and HTML disguised as mp4 are refused, recorded, and never stored", async () => {
     const id = await item(A);
     const net = web({

@@ -21,7 +21,10 @@
 
 import { defineCell } from "./define-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
-import type { CellBridgeDeclaredWrites } from "@synap-core/types/cell-bridge";
+import type {
+  CellBridgeDeclaredReads,
+  CellBridgeDeclaredWrites,
+} from "@synap-core/types/cell-bridge";
 import {
   CONTENT_KINDS,
   isPackageCellRendererType,
@@ -152,6 +155,12 @@ export interface InstallCellFromDefinitionInput {
    */
   tx?: DbOrTx;
   /**
+   * Renderer bundles only (`installRendererBundle`): the reads the cell's
+   * frame declares (`[]` = none allowed; the frame read door refuses an
+   * undeclared op). Absent: left as stored (omit-is-silence).
+   */
+  reads?: CellBridgeDeclaredReads;
+  /**
    * Renderer bundles only (`installRendererBundle`): the writes the cell's
    * frame declares, `null` for none. Absent: left as stored (omit-is-silence).
    */
@@ -236,6 +245,7 @@ export async function installCellFromDefinition(
     // directly (`resolveViewTrust`).
     trustLevel: "installed",
     tx: input.tx,
+    ...(input.reads !== undefined ? { reads: input.reads } : {}),
     ...(input.writes !== undefined ? { writes: input.writes } : {}),
     ...(input.liveRoomAllowed ? { liveRoomAllowed: true as const } : {}),
     ...(input.defaultConfig !== undefined

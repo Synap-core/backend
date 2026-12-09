@@ -184,6 +184,28 @@ describe("pod.forecasts", () => {
     expect(JSON.stringify(answer)).not.toContain("/opt/synap");
   });
 
+  // Catches (live, 8 Dec 2026): a one-off cleanup fitted as the trend
+  // ("not filling, 13.3 GB less a day"). It reaches the frame as an event and
+  // the days left are the growth's.
+  it("a one-off drop: an event, and the days left of the growth around it", async () => {
+    const points = history(10, 2 * GB, 100 * GB).map((p, i) =>
+      i >= 20 ? { ...p, usedBytes: p.usedBytes - 22 * GB } : p
+    );
+    const used = points[points.length - 1].usedBytes;
+    h.read = async () => ({
+      evaluation: evaluation(
+        10,
+        { usedBytes: used, availBytes: 40 * GB },
+        points
+      ),
+    });
+    const [f] = (await read()).forecasts;
+    expect(f).toMatchObject({ growthPerDay: 2 * GB, daysLeft: 20, gap: null });
+    expect(f.events).toEqual([
+      { at: points[20].at, change: -22 * GB + 0.5 * GB },
+    ]);
+  });
+
   it("a day of history: no days left, the gap says why", async () => {
     const points = history(1, 2 * GB, 100 * GB);
     h.read = async () => ({

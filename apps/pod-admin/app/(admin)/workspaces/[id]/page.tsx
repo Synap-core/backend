@@ -7,11 +7,12 @@
  * one resolution answers for its `home` subject (a cell, a page or a bento
  * bound as its start page), else an INVITATION to make one (decision
  * 544dfb81: nothing is drawn by default). "Change Home" in the header opens
- * the same choices. The space map (the `space-map` cell of the pod's
- * renderer bundle, `SpaceMap`) is the next tab; `?layer=` focuses one layer.
- * Then Overview · Members · API Keys · Connections · Governance.
+ * the same choices. Then Overview · Members · API Keys · Connections ·
+ * Governance. The Map tab left (decision 573c6a88): the space's Data and
+ * Engine, from its sidebar, are its maps now, and an old map link
+ * (`?layer=`, `?tab=map`) lands there (`mapLinkDestination`).
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
- * the default (`SPACE_TABS`). The map reads at the project page's width,
+ * the default (`SPACE_TABS`). The Home reads at the project page's width,
  * the other tabs at the console's (`spacePageWidth`).
  *
  * States: loading (the header's and tabs' skeletons), not found (no Retry:
@@ -20,7 +21,7 @@
  */
 
 import { ArrowLeft } from "lucide-react";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
@@ -36,7 +37,7 @@ import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { SpaceMap } from "../../../_lib/space-map/space-map";
+import { mapLinkDestination } from "../../components/scope-nav/scope";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import {
@@ -135,7 +136,15 @@ function WorkspaceDetailInner() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const layer = parseMapLayer(searchParams.get("layer"));
+  // An old map link: the Map tab left, its section is the space's map now.
+  const mapLink = mapLinkDestination(
+    { kind: "workspace", id },
+    parseMapLayer(searchParams.get("layer")),
+    searchParams.get("tab")
+  );
+  useEffect(() => {
+    if (mapLink) router.replace(mapLink);
+  }, [mapLink, router]);
   const width = spacePageWidth(searchParams.get("tab"));
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
@@ -155,12 +164,10 @@ function WorkspaceDetailInner() {
     workspaceId: id,
   };
   const home = useHomeState(homeScope);
-  // Change Home is offered once a Home is set; with none, the invitation is
-  // already the page's first section.
-  const homeIsSet =
-    home.state === "cell" ||
-    home.state === "surface" ||
-    home.state === "undrawable";
+  // Change Home is offered once a Home is drawn. With none, the invitation is
+  // already the page's first section; with one pod admin cannot draw, the
+  // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
+  const homeIsSet = home.state === "cell" || home.state === "surface";
   const status = ws ? deriveStatus(ws) : null;
   const markLabel = {
     archived: t("space.mark.archived"),
@@ -174,20 +181,9 @@ function WorkspaceDetailInner() {
     home: {
       key: "home",
       label: th("home.tab"),
-      content: body(ws && <ScopeHome scope={homeScope} />),
-    },
-    map: {
-      key: "map",
-      label: t("map.tab"),
       content: body(
         ws && (
-          <SpaceMap
-            anchor={{ kind: "workspace", id: ws.id }}
-            workspaceId={ws.id}
-            name={ws.name}
-            layer={layer}
-            door={<DesktopExit workspaceId={ws.id} />}
-          />
+          <ScopeHome scope={homeScope} onChooseHome={() => setPicking(true)} />
         )
       ),
     },

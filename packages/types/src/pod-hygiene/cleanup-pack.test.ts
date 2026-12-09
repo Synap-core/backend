@@ -292,7 +292,7 @@ describe("describeCleanupAction (moved from api, same output)", () => {
       "Retire 12 unused kinds"
     );
     expect(describeCleanupAction("withdraw_ask", 3)).toBe(
-      "Withdraw 3 asks left on ended sessions"
+      "Withdraw 3 asks nobody is waiting on"
     );
     expect(describeCleanupAction("archive_automation", 1)).toBe(
       "Archive 1 automation that never ran"
@@ -358,9 +358,9 @@ describe("cleanupItemReason", () => {
     expect(cleanupItemReason(bare, NOW)).toBe("Created 64 days ago");
   });
 
-  it("ask: when its session ended and since when it is owed", () => {
+  it("ask: how long its session (ended or idle) has been quiet, and since when it is owed", () => {
     expect(cleanupItemReason(askItem("s1", "brief"), NOW)).toBe(
-      "Its session ended 12 days ago · owed since 3 Aug"
+      "Quiet for 12 days · owed since 3 Aug"
     );
   });
 
@@ -653,6 +653,9 @@ describe("cleanup pack v3", () => {
     expect(describeCleanupAction("retire_agent", 1)).toBe(
       "Retire 1 idle agent"
     );
+    expect(describeCleanupAction("move_agent", 1)).toBe(
+      "Move 1 agent onto its computer"
+    );
     expect(describeCleanupAction("widen_auto_approve", 2)).toBe(
       "Grant 2 auto-approve rules"
     );
@@ -675,5 +678,63 @@ describe("cleanup pack v3", () => {
     expect(cleanupItemReason(sessionItem("s1"), NOW)).toBe(
       "Idle 42 days · no activity since 3 Aug"
     );
+  });
+});
+
+// ── roster cleanup: the measured why of an agent item ───────────────────────
+
+describe("retire_agent and move_agent reasons", () => {
+  const agentItem = (
+    why: string,
+    extra: CleanupPackItemV3["evidence"]["facts"] = []
+  ): CleanupPackItemV3 => ({
+    ref: stableItemRef("retire_agent", "ag1"),
+    action: "retire_agent",
+    subject: { kind: "agent", id: "ag1", name: "Claude Code" },
+    evidence: {
+      createdAt: "2026-06-01T00:00:00Z",
+      lastActivityAt: "2026-08-01T00:00:00Z",
+      facts: [{ key: "why", value: why }, ...(extra ?? [])],
+    },
+    reversible: true,
+    risk: "low",
+    snapshot: { updatedAt: "2026-08-01T00:00:00Z", fingerprint: "f" },
+    params: {},
+  });
+
+  it("says a revoked computer, a never-served agent, or plain idleness", () => {
+    expect(
+      cleanupItemReason(
+        agentItem("host_revoked", [{ key: "hostName", value: "devbox" }]),
+        NOW
+      )
+    ).toBe("Its computer devbox was revoked · it cannot work");
+    expect(
+      cleanupItemReason(
+        agentItem("never_served", [{ key: "daysIdle", value: 45 }]),
+        NOW
+      )
+    ).toBe("Nothing has ever run it · no call in 45 days");
+    expect(cleanupItemReason(agentItem("idle"), NOW)).toMatch(/^Idle 44 days/);
+  });
+
+  it("reads a move_agent item back, and refuses one with no computer", () => {
+    const item: CleanupPackItemV3 = {
+      ...agentItem("label_names_one_computer"),
+      ref: stableItemRef("move_agent", "ag1"),
+      action: "move_agent",
+      reversible: false,
+      params: { computerId: "m1", computerName: "devbox" },
+    };
+    expect(cleanupItemReason(item, NOW)).toBe(
+      "Runs on no computer · its calls come from devbox"
+    );
+    const ok = readPackItems({ schema: 3, items: [item] });
+    expect(ok.unreadable).toBe(0);
+    const bad = readPackItems({
+      schema: 3,
+      items: [{ ...item, params: {} }],
+    });
+    expect(bad.unreadable).toBe(1);
   });
 });

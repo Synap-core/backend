@@ -17,7 +17,7 @@
  *     (api `record-observation.ts`) sends this queue `devFact` = that ref
  *     when a fact that may be it is recorded, and the sweep re-checks
  *     every dev hold (a fact recorded while the queue was down, or before
- *     the pause). Either way the ONE rule decides (`holdDevRefMet`,
+ *     the pause). Either way the ONE rule decides (`holdSettled`,
  *     `@synap-core/types`) over the facts the hold's owner recorded.
  *   - `until.moves` = `ai:available`: the pod's pull of its AI availability
  *     (`cp-entitlement-sync`) wakes this queue (`wakeAiHolds`) when it sees
@@ -207,7 +207,9 @@ export interface HoldResumeJobData {
 async function readDevFactRows(
   holds: ReadonlyArray<{ ref: HoldDevEventRef; h: CurrentHold }>
 ): Promise<DevLoopEventRowLike[][]> {
+  // `id`: the fact's row, so the resume can name the event that ended it.
   const select = {
+    id: events.id,
     userId: events.userId,
     type: events.type,
     timestamp: events.timestamp,

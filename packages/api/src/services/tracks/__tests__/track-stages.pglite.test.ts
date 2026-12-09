@@ -283,6 +283,7 @@ async function sessionRow(id: string) {
 let trackId: string;
 /** A fresh track for M2/M5 (M1/M3 file sessions at every stage of `trackId`). */
 let stageTrack: string;
+let stageSession: string;
 
 beforeAll(async () => {
   await h.client!.exec(
@@ -629,6 +630,34 @@ describe("M2 startStageSession + offer", () => {
     expect(
       row.expected_outputs.find((o) => o.kind === PARAM_SLOT_KIND)
     ).toMatchObject({ label: "Answer: Audience", owner: "human" });
+    stageSession = data.id as string;
+  });
+
+  it("the value answered ON THE GOAL retires that owed slot (decision a93a7086 Q4, finding 08c8dd19)", async () => {
+    const done = await setTrackParams({
+      trackId: stageTrack,
+      params: { audience: "founders" },
+      actor: human,
+    });
+    if (done.status === "proposed") throw new Error("unexpected proposal");
+    const slot = (await sessionRow(stageSession)).expected_outputs.find(
+      (o) => o.kind === PARAM_SLOT_KIND
+    );
+    expect(slot).toMatchObject({
+      paramName: "audience",
+      retiredReason: "param_supplied",
+    });
+    expect(typeof slot!.retiredAt).toBe("string");
+    // The session itself is still open work: only the question left.
+    expect((await sessionRow(stageSession)).status).not.toBe("closed");
+    // Cleared again: the later starts on this goal still owe `audience`.
+    const cleared = await setTrackParams({
+      trackId: stageTrack,
+      params: { audience: null },
+      actor: human,
+    });
+    if (cleared.status === "proposed") throw new Error("unexpected proposal");
+    expect(cleared.track.params).toEqual({ budget: 500 });
   });
 
   it("is IDEMPOTENT: the open session filed at the stage comes back as `existing`", async () => {
@@ -795,6 +824,73 @@ describe("M5 stage history", () => {
       human
     );
     expect(view.stages.find((s) => s.key === "discover")!.sessionCount).toBe(1);
+  });
+});
+
+describe("a goal param answers the same-named playbook param", () => {
+  it("retires the followed playbook's card and its run reads the goal's value", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1, $2, null, 'Launch', 'active')`,
+      [project, USER]
+    );
+    const started = await startTrack({
+      projectId: project,
+      playbookId: METHOD,
+      params: { budget: 500 },
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unexpected proposal");
+    // A session on the goal that follows a playbook declaring its own
+    // `audience`: the follow owed the person that card.
+    const sessionId = randomUUID();
+    const card = {
+      kind: PARAM_SLOT_KIND,
+      key: "answer-audience",
+      label: "Answer: Audience",
+      owner: "human",
+      blockedReason: "decision",
+      owedSince: "2026-12-01T00:00:00.000Z",
+      paramName: "audience",
+    };
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, project_id, track_id, criteria, expected_outputs, agent_ids, metadata)
+       values ($1, $2, 'Write the launch post', 'active', $3, $4, '[]'::jsonb, $5::jsonb, '{}', $6::jsonb)`,
+      [
+        sessionId,
+        USER,
+        project,
+        started.track.id,
+        JSON.stringify([card]),
+        JSON.stringify({ params: { tone: "plain" } }),
+      ]
+    );
+
+    const done = await setTrackParams({
+      trackId: started.track.id,
+      params: { audience: "founders" },
+      actor: human,
+    });
+    if (done.status === "proposed") throw new Error("unexpected proposal");
+
+    const [row] = (
+      await q<{
+        expected_outputs: Array<Record<string, unknown>>;
+        metadata: Record<string, unknown>;
+      }>(
+        `select expected_outputs, metadata from focus_sessions where id = $1`,
+        [sessionId]
+      )
+    ).rows;
+    expect(row!.expected_outputs[0]).toMatchObject({
+      paramName: "audience",
+      retiredReason: "param_supplied",
+    });
+    // What the run reads (`metadata.params`): the goal's value, its own kept.
+    expect(row!.metadata.params).toEqual({
+      tone: "plain",
+      audience: "founders",
+    });
   });
 });
 

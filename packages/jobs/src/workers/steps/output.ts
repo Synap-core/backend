@@ -136,7 +136,11 @@ export async function executeOutputStep(
   // write below is resolved against that agent — so an agent-produced trigger
   // firing a HUMAN-owned automation PROPOSES the THEN-action instead of
   // auto-executing it ungoverned. Absent → owner-only governance, unchanged.
-  producerAgentUserId?: string | null
+  producerAgentUserId?: string | null,
+  // The run's session opener, handed to the governance gate (decision
+  // d475fb8c R9). Absent → the proposal carries
+  // `automationContext.focusSessionId`.
+  openRunSession?: () => Promise<string | undefined>
 ): Promise<Record<string, unknown>> {
   // Deep-resolve all template variables in config
   const config = deepResolveTemplates(data.config, context) as Record<
@@ -291,6 +295,7 @@ export async function executeOutputStep(
         automationRunId: automationContext.automationRunId,
         correlationId: automationContext.rootRunId,
         sessionId: automationContext.focusSessionId,
+        openSession: openRunSession,
         stepRunId: attribution?.stepRunId,
         nodeId: attribution?.nodeId,
         producerAgentUserId,
@@ -492,6 +497,7 @@ export async function executeOutputStep(
             stepRunId: attribution?.stepRunId,
             nodeId: attribution?.nodeId,
             producerAgentUserId,
+            openSession: openRunSession,
           });
           if (statusMove.status === "denied") {
             throw new PolicyBlockedError(
@@ -554,6 +560,7 @@ export async function executeOutputStep(
         automationRunId: automationContext.automationRunId,
         correlationId: automationContext.rootRunId,
         sessionId: automationContext.focusSessionId,
+        openSession: openRunSession,
         stepRunId: attribution?.stepRunId,
         nodeId: attribution?.nodeId,
         producerAgentUserId,

@@ -591,6 +591,9 @@ export const SENSITIVE_ACTIONS = {
   "machines.setRunsScripts": "setup",
   "machines.setHostsServices": "setup",
   "machines.setWakesAgents": "setup",
+  // What work the computer takes (decision a47cab7b): which hand-offs to its
+  // agents the pod lets through.
+  "machines.setTakes": "setup",
   "machines.setBelongsTo": "setup",
   // A tool put on, or changed on, one of the person's computers from pod admin
   // (`installations.request`: install or update with its settings, folders it
@@ -678,6 +681,7 @@ export const SENSITIVE_ACTION_TOKENS = {
   "machines.setRunsScripts": { action: "update", objectKind: "machine" },
   "machines.setHostsServices": { action: "update", objectKind: "machine" },
   "machines.setWakesAgents": { action: "update", objectKind: "machine" },
+  "machines.setTakes": { action: "update", objectKind: "machine" },
   "machines.setBelongsTo": { action: "update", objectKind: "machine" },
   "installations.request": { action: "install", objectKind: "installation" },
   "secretsVault.reveal": { action: "see", objectKind: "secret" },

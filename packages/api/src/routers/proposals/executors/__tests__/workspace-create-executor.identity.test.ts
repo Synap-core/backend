@@ -19,6 +19,13 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   materializeArgs: [] as Array<Record<string, unknown>>,
+  admins: new Set<string>(["human-1"]),
+}));
+
+// The approver of a template install is a pod admin (finding e5d12f7d).
+vi.mock("../../../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => h.admins.has(userId),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -56,7 +63,10 @@ import { proposalExecRegistry } from "../../execution-registry.js";
 import type { ProposalExecutorArgs } from "../../execution-registry.js";
 import { registerWorkspaceExecutors } from "../workspace.js";
 
-function args(data: Record<string, unknown>): ProposalExecutorArgs {
+function args(
+  data: Record<string, unknown>,
+  userId = "human-1"
+): ProposalExecutorArgs {
   return {
     proposal: {
       id: "row-123",
@@ -71,7 +81,7 @@ function args(data: Record<string, unknown>): ProposalExecutorArgs {
       data: { data },
     },
     payload: null,
-    userId: "human-1",
+    userId,
     input: { proposalId: "row-123" },
     ctx: {} as ProposalExecutorArgs["ctx"],
     deps: {} as ProposalExecutorArgs["deps"],
@@ -144,5 +154,30 @@ describe("workspace/create approve — template identity", () => {
     ).rejects.toThrow("SENTINEL_MATERIALIZED");
     expect(h.materializeArgs[0]).toMatchObject({ proposalId: "row-123" });
     expect(h.materializeArgs[0].packageSlug).toBeUndefined();
+  });
+});
+
+describe("workspace/create approve — a template is a pod admin's (finding e5d12f7d)", () => {
+  it("a member who is not a pod admin is refused before anything is materialized", async () => {
+    await expect(
+      executor().execute(
+        args(
+          {
+            name: "CRM",
+            packageSlug: "crm",
+            source: "packages.apply",
+            definition: { _meta: { slug: "crm" }, profiles: [] },
+          },
+          "member-1"
+        )
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.materializeArgs).toEqual([]);
+  });
+
+  it("a plain create (a name, no package) still applies for them", async () => {
+    await expect(
+      executor().execute(args({ name: "Scratch", definition: {} }, "member-1"))
+    ).rejects.toThrow("SENTINEL_MATERIALIZED");
   });
 });
