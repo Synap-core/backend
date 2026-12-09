@@ -318,6 +318,9 @@ describe("content is drawn, never injected", () => {
     expect(html.mounters).toEqual(
       [
         join("app", "_lib", "space-map", "space-map.tsx"),
+        // The work map (a project's goals, one goal's sessions): the bundle's
+        // `work-map` cell, placed directly (`work-map.test.tsx`).
+        join("app", "_lib", "work-map", "work-map.tsx"),
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
         // The pod's maps on /data, /engine and /kinds: the bundle's map
         // cells, placed directly (`graph-cell.test.tsx`).
@@ -426,6 +429,9 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
+        // The work map on the project's goals page and the goal page: one
+        // frame per page, anchored to the project (`work-map.test.tsx`).
+        join("app", "_lib", "work-map", "work-map.tsx"),
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),

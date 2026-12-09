@@ -17,6 +17,14 @@
  * `focusSessions.list({ trackId })`. Writes: `tracks.acceptCriterion`,
  * `tracks.setStatus` (with `expectedStatus`), `tracks.reopen`. Editing the
  * goal, staffing it and its loop stay in the app ("Open in app").
+ *
+ * Where it sits (founder, 9 Dec 2026; `goal-standing.tsx`): the goal it is
+ * part of and its pillars as doors, its KPI ("stated by <who>, not
+ * measured") among the facts, and the rollup line (stuck, waiting on) above
+ * "Done when". Its work is THE WORK MAP (`WorkMap`, the bundle's `work-map`
+ * cell reading this goal's sessions); the session list is what is drawn when
+ * the pod's bundle has no such cell (an older bundle: the page as it was),
+ * and under a failed renderer read.
  */
 
 import {
@@ -70,6 +78,9 @@ import {
   goalSummaryText,
   goalWriteNotice,
 } from "../goal-page-model";
+import { RendererSkeleton } from "../content/module-frame";
+import { WorkMap } from "../../work-map/work-map";
+import { GoalRollup, useGoalStanding } from "./goal-standing";
 import type { ObjectFrame } from "./object-frame";
 
 export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
@@ -94,6 +105,14 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
 
   const goal = query.data;
   const viewerId = me.data?.id ?? null;
+  const sits = useGoalStanding({
+    goalId: id,
+    projectId,
+    kpi: goal?.kpi ?? null,
+    viewerId,
+    participants: goal?.participants ?? null,
+    enabled: query.isSuccess,
+  });
   const view = useMemo(
     () =>
       goal
@@ -198,6 +217,22 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     />
   );
   const moving = setStatus.isPending;
+  // The goal's sessions as a list: the page before the map, drawn when the
+  // pod's bundle has no `work-map` cell and under a failed renderer read.
+  const sessionList = sessions.isLoading ? (
+    <ResourceRowSkeleton count={2} />
+  ) : sessions.isError ? (
+    <ResourceRowError
+      message="Its sessions couldn’t be loaded."
+      onRetry={() => void sessions.refetch()}
+    />
+  ) : (
+    <GoalSessions
+      rows={goalSessionRows(sessions.data ?? [])}
+      onOpen={openSession}
+      appExit={appExit}
+    />
+  );
   const reopening = reopen.isPending;
 
   return (
@@ -273,6 +308,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 },
               ]
             : []),
+          ...sits.facts,
           ...(header.owner?.label
             ? [{ label: header.owner.role, value: header.owner.name ?? "" }]
             : []),
@@ -296,6 +332,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 ))}
               </div>
             )}
+            <GoalRollup standing={sits.standing} onRetry={sits.retry} />
             <DoneWhen view={view} onJudge={judge} onOpenSession={openSession} />
             {view.dropConditions && (
               <section className="flex flex-col gap-2">
@@ -314,18 +351,18 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               <h2 className="text-[13px] font-medium text-foreground">
                 Sessions
               </h2>
-              {sessions.isLoading ? (
-                <ResourceRowSkeleton count={2} />
-              ) : sessions.isError ? (
-                <ResourceRowError
-                  message="Its sessions couldn’t be loaded."
-                  onRetry={() => void sessions.refetch()}
-                />
+              {project.isLoading ? (
+                // The map's lens starts from the project's space: wait for it.
+                <RendererSkeleton subject="cell" />
               ) : (
-                <GoalSessions
-                  rows={goalSessionRows(sessions.data ?? [])}
-                  onOpen={openSession}
-                  appExit={appExit}
+                <WorkMap
+                  scope={{
+                    projectId: goal.projectId,
+                    workspaceId: project.data?.project.workspaceId ?? null,
+                    goalId: id,
+                    name: goal.name,
+                  }}
+                  fallback={sessionList}
                 />
               )}
             </section>
