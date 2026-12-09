@@ -29,6 +29,8 @@ import {
   type EntityMediaCopy,
   type ProfilePresentation,
 } from "@synap-core/types/presentation";
+import type { MediaIntakeFailure } from "@synap-core/types/capability-media";
+import type { LibraryMediaFailureReason } from "@synap-core/types/imports";
 import type { ImageFetchFailure } from "./fetch-image.js";
 import { PERMANENT_FETCH_FAILURES } from "./remote-fetch.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -64,6 +66,57 @@ export interface MediaCopyFailure {
   reason: ImageFetchFailure | "store_failed" | "store_unavailable";
   attempts: number;
   lastAttemptAt: string;
+}
+
+/**
+ * A refusal of the byte layer (`acquireMediaBytes`) in the copies' STORED
+ * vocabulary (`MediaCopyFailure`, `LIBRARY_MEDIA_FAILURE_REASONS`, which
+ * clients read): one complete table, so a new door reason stops the build
+ * until it is placed. "What the bytes are" refusals read as the copy's kind
+ * (`not_image` / `not_video`); a host off a list reads `blocked`; the door's
+ * own policy and entity reasons, which a copy never asks for, read as
+ * `store_failed`.
+ */
+const COPY_FAILURE = {
+  blocked: "blocked",
+  expired: "expired",
+  http_4xx: "http_4xx",
+  http_retry_later: "http_retry_later",
+  http_5xx: "http_5xx",
+  too_large: "too_large",
+  empty: "empty",
+  timeout: "timeout",
+  fetch_failed: "fetch_failed",
+  not_image: "kind",
+  not_video: "kind",
+  type_mismatch: "kind",
+  type_not_allowed: "kind",
+  blocked_host: "blocked",
+  too_many: "store_failed",
+  rate_limited: "store_failed",
+  store_failed: "store_failed",
+  store_unavailable: "store_unavailable",
+  no_workspace: "store_failed",
+  denied: "store_failed",
+} as const satisfies Record<
+  MediaIntakeFailure,
+  Exclude<LibraryMediaFailureReason, "not_image" | "not_video"> | "kind"
+>;
+
+export function copyFailureReason(
+  reason: MediaIntakeFailure,
+  kind: "image"
+): MediaCopyFailure["reason"];
+export function copyFailureReason(
+  reason: MediaIntakeFailure,
+  kind: "image" | "video"
+): LibraryMediaFailureReason;
+export function copyFailureReason(
+  reason: MediaIntakeFailure,
+  kind: "image" | "video"
+): LibraryMediaFailureReason {
+  const r = COPY_FAILURE[reason];
+  return r === "kind" ? (kind === "video" ? "not_video" : "not_image") : r;
 }
 
 const HTTP_URL = /^https?:\/\/\S+$/i;

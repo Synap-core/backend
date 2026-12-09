@@ -8,10 +8,16 @@
  * it is connected to) is the one entity body (`entity-body.tsx`), the one an
  * approved request that landed on it draws too.
  *
+ * Its header (page grammar §5, §7): ONE status chip (`entityHeaderStatus`:
+ * the lifecycle status, else the next step's mark), its one "Open in app",
+ * and the ⋯ menu, which holds the renderer choice (`RendererSwitch`
+ * `placement="menu"`), never a header chip.
+ *
  * The changes waiting on it (wave 7 slice 4): the history line's chip opens
  * the oldest IN PLACE of the body, decided there through the request's own
  * body and bar (`proposed-changes.tsx`); once decided, the entity is read
- * again.
+ * again and one line says it. A request decided earlier, reached by its
+ * address, draws nothing above the entity: the history line holds it.
  *
  * `entities.get` re-checks access server-side; no admin role is involved.
  *
@@ -35,6 +41,7 @@ import {
   EntityBody,
   entityBodyDocumentId,
   entityDetailSubject,
+  entityHeaderStatus,
   entityPageOf,
   useEntityRead,
 } from "./entity-body";
@@ -58,6 +65,9 @@ export function EntityView({
   const { query, data, next } = useEntityRead(id);
   const proposed = useProposedChanges(id, {
     onLanded: () => void query.refetch(),
+    // Its header holds the history line: a request decided earlier is that
+    // line's entry, nothing is drawn above the entity.
+    historyLine: true,
   });
 
   if (query.isLoading) return frame.loading("Loading entity…");
@@ -71,7 +81,7 @@ export function EntityView({
   }
 
   const entity = data.entity;
-  const { title, profileSlug, summary, summaryShownBelow, definitions } =
+  const { title, profileSlug, summary, summaryShownBelow, definitions, plan } =
     entityPageOf(entity, data);
   const noun = data.profile?.displayName?.trim() || undefined;
   const properties = entity.properties ?? {};
@@ -86,18 +96,23 @@ export function EntityView({
       noun,
       title,
       summary: summaryShownBelow ? null : summary.text,
-      primaryAction: <OpenInAppLink type="entity" id={id} />,
-      // The renderer drawing its page, and the door to pick another or
-      // its fields (absent when no renderer can draw it here).
-      // Then Export, when it has a text body to export (its "Content").
+      status: entityHeaderStatus(plan, id, next),
+      // A door out, not a next step: a record has no header primary. Then
+      // Export, when it has a text body to export (its "Content").
       secondaryActions: (
         <>
-          <RendererSwitch
-            subject={entityDetailSubject(id, profileSlug, entity)}
-            workspaceId={entity.workspaceId ?? null}
-          />
+          <OpenInAppLink type="entity" id={id} />
           {bodyDocumentId && <ExportMenu documentId={bodyDocumentId} />}
         </>
+      ),
+      // The renderer drawing its page, and the door to pick another or
+      // its fields, as the ⋯ menu (absent when no renderer can draw it).
+      overflow: (
+        <RendererSwitch
+          subject={entityDetailSubject(id, profileSlug, entity)}
+          workspaceId={entity.workspaceId ?? null}
+          placement="menu"
+        />
       ),
       // Its history, on the header's provenance line (it says "Updated …
       // by …", so the Updated fact it replaces is not drawn twice).
@@ -124,7 +139,13 @@ export function EntityView({
     },
     children: (
       <ProposedChangesDoor changes={proposed} chip={false}>
-        <EntityBody id={id} entity={entity} data={data} next={next} />
+        <EntityBody
+          id={id}
+          entity={entity}
+          data={data}
+          next={next}
+          statusInHeader
+        />
       </ProposedChangesDoor>
     ),
   });

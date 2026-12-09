@@ -1,6 +1,6 @@
 /**
  * TEST SUPPORT — the tables and columns `foldAnchorsIntoAttachments` (Surfaces
- * P3, `p3.surfaces.*`) reads and writes, for the conversion PGlite harnesses
+ * P3, `p3.surfaces.*`; lane H3, `h3.surfaces.scope-home`) reads and writes, for the conversion PGlite harnesses
  * that hand-write their schema and run those ops. Additive and idempotent, like
  * `LIFECYCLE_PROJECTION_TEST_SCHEMA`: append it; a table or column the harness
  * already has is left as it is.
@@ -51,8 +51,38 @@ CREATE TABLE IF NOT EXISTS links (
   link_type text NOT NULL,
   metadata jsonb NOT NULL DEFAULT '{}',
   created_by text,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  state text NOT NULL DEFAULT 'active',
+  updated_at timestamptz DEFAULT now(),
+  released_at timestamptz,
+  released_by text,
+  release_reason text,
+  settled jsonb,
+  replaced_by_link_id uuid,
+  valid_from timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_links_unique_edge
   ON links (from_type, from_id, to_type, to_id, link_type);
+ALTER TABLE renderer_bindings ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+CREATE TABLE IF NOT EXISTS workspaces (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'system';
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS settings jsonb DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS projects (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS workspace_id uuid;
+CREATE TABLE IF NOT EXISTS documents (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+CREATE TABLE IF NOT EXISTS widget_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS type_key text;
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "timestamp" timestamptz NOT NULL DEFAULT now(),
+  type text NOT NULL,
+  subject_id text NOT NULL,
+  subject_type text NOT NULL,
+  data jsonb NOT NULL,
+  metadata jsonb,
+  source text DEFAULT 'api',
+  user_id text NOT NULL
+);
 `;

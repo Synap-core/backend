@@ -270,6 +270,9 @@ export function capabilityRunVerbId(data: unknown): string | null {
 export const CLASS_LIFETIME_HOURS: Record<ProposalClass, number | null> = {
   ephemeral: 24,
   curatorial: null,
+  // No moment that passes; still, a pending request nobody touched for 14
+  // days ends unanswered (plan W5: `agesOutUnanswered`,
+  // `expireUnansweredRequests` in `expire-lapsed-proposals.ts`).
   objectWork: null,
   governance: null,
   // NEVER. An access request that silently expires is strictly worse than one

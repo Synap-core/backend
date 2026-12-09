@@ -162,6 +162,7 @@ vi.mock("../../../_lib/console/object-console", () => ({
   ),
 }));
 
+import { en as openEn } from "../../../../../open/copy";
 import { en } from "./copy";
 import { CellConsole } from "./cell-console";
 import type { CellRow } from "./cells-model";
@@ -251,11 +252,12 @@ describe("the cell page's header: the selected version and its next move", () =>
     h.versions = [version(3, "draft"), version(2, "live")];
     const out = draw();
     expect(out).toContain(fill(en["cells.version.state.draft"], { n: 3 }));
-    expect(out).toContain(en["cells.move.send"]);
+    // The move names the version it sends (review round, 8 Dec 2026).
+    expect(out).toContain("Send v3 for review");
     expect(out).toContain('data-menu="approve-now"');
     h.role = "editor";
     const asEditor = draw();
-    expect(asEditor).toContain(en["cells.move.send"]);
+    expect(asEditor).toContain("Send v3 for review");
     expect(asEditor).not.toContain('data-menu="approve-now"');
   });
 
@@ -265,7 +267,7 @@ describe("the cell page's header: the selected version and its next move", () =>
     const out = draw();
     expect(out).toContain('data-badge="healthy"');
     expect(out).toContain(en["cells.mark.used"]);
-    expect(out).not.toContain(en["cells.move.send"]);
+    expect(out).not.toContain("for review");
   });
 });
 
@@ -274,7 +276,9 @@ describe("the cell page leads with where it is used (design f1979d03, state a)",
     const out = draw();
     const tabs = [...out.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(tabs).toEqual(["used", "settings", "props"]);
-    expect(out).toContain(fill(en["cells.tab.usedInCount"], { n: 2 }));
+    expect(out).toContain(fill(openEn["cell.placed.count"], { n: 2 }));
+    // One noun set: the console and the cell's own page say "Used in".
+    expect(out).toContain("Used in · 2");
   });
 
   it("a live card cell offers Use it for… as its one move, even when it is already used", () => {

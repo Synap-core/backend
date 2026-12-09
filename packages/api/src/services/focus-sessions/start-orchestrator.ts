@@ -50,6 +50,7 @@ import {
   focusSessions,
   getRequestGrant,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   users,
   readWorkspacePlacementRung,
   setSessionStatus,
@@ -355,6 +356,9 @@ export async function startOrchestrator(p: {
       ownerId: p.userId,
       agentId: input.agentId,
       agentName,
+      // The orchestrator session it is handed runs no playbook
+      // (`applyOrchestration`, `templateId: null`): code work.
+      session: { playbookId: null },
     });
     if (refused) throw new TRPCError({ code: "BAD_REQUEST", message: refused });
   }
@@ -558,15 +562,7 @@ export async function applyOrchestration(p: {
         metadata: p.proposalId ? { proposalId: p.proposalId } : {},
       }))
     )
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    });
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT);
 
   // 3. The holds. A session already paused keeps the hold it has.
   const hold = orchestratorHold(orchestrator.id);

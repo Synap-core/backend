@@ -47,7 +47,7 @@ vi.mock("next/navigation", () => ({
 // The Home, the map and the rail are their own tested pieces: record what
 // the page hands each of them.
 vi.mock("../../_lib/scope-home/scope-home", () => ({
-  ScopeHome: (props: unknown) => {
+  ScopeHomeWithPicker: (props: unknown) => {
     h.homes.push(props);
     return <div data-home="" />;
   },

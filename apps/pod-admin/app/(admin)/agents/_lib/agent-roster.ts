@@ -27,6 +27,11 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { computerHref, navHref } from "../../../../lib/console-nav";
+import { WAKER_INSTALL_COMMAND } from "../../devices/_lib/computer-model";
+import {
+  wakeFixDoor,
+  type WakeFixDoorKind,
+} from "../../../_lib/object/agent-runs";
 import type { StatusKind } from "../../components/status-pill";
 import { AGENT_MARK_STATUS } from "../../components/status-tone";
 
@@ -328,8 +333,10 @@ export type AgentWakeView =
       fix: string | null;
       /** The command the fix names, with this agent's name in it. */
       command: string | null;
-      /** The page the fix names (its computer), when there is one. */
+      /** The page the fix names (`wakeFixDoor`), when there is one. */
       fixHref: string | null;
+      /** Which page that is, for its words. */
+      fixKind: WakeFixDoorKind | null;
     };
 
 /** Index the roster's agents by id: the join this page makes with `list`. */
@@ -346,10 +353,8 @@ export function agentWakeSource(read: {
   };
 }
 
-/** The reasons whose fix is to run the Synap worker for it on a computer. */
+/** The reasons whose fix is to install the waker on a computer. */
 const WORKER_FIX = new Set(["no_computer", "no_waker"]);
-/** The reasons whose fix is on its computer's page. */
-const COMPUTER_FIX = new Set(["computer_offline", "wakes_off"]);
 
 /**
  * One agent's wake, in words, with the door its fix names. The state and
@@ -366,6 +371,14 @@ export function agentWakeView(
   if (!read) return { kind: "unknown" };
   const cantWake = read.wake.state === "cant_wake";
   const why = cantWake ? read.wake.why : null;
+  // THE map (`wakeFixDoor`); on its own page an agent needs no door to itself.
+  const door = wakeFixDoor(why, {
+    agentHref: null,
+    computerHref,
+    computerId: row.hostComputer?.id ?? null,
+    marketplaceHref: navHref("marketplace"),
+    computersHref: navHref("computers"),
+  });
   return {
     kind: "known",
     template: read.template?.label ?? null,
@@ -373,11 +386,9 @@ export function agentWakeView(
     cantWake,
     why: why ? resolveAgentWakeRefusalLabel(why) : null,
     fix: why ? resolveAgentWakeRefusalFix(why) : null,
-    command:
-      why && WORKER_FIX.has(why) && row.name
-        ? `synap worker --agent ${row.name}`
-        : null,
-    fixHref: why && COMPUTER_FIX.has(why) ? hostComputerHref(row) : null,
+    command: why && WORKER_FIX.has(why) ? WAKER_INSTALL_COMMAND : null,
+    fixHref: door?.href ?? null,
+    fixKind: door?.kind ?? null,
   };
 }
 

@@ -226,6 +226,8 @@ import {
 import {
   gateAgentHandOff,
   handedOffAgentIds,
+  removeSessionAgent,
+  sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "../utils.js";
@@ -662,6 +664,11 @@ const UpdateBodySchema = z.object({
   // cannot lose a concurrent attach; the two may be sent together, in which
   // case the wholesale assignment lands first and the append is applied on top.
   addAgentId: z.string().min(1).optional(),
+  // Take ONE agent off the roster, through the ONE detach door
+  // (`detachSessionAgent`), never the wholesale `agentIds`. A person, and an
+  // agent removing ITSELF, apply at once; an agent removing ANOTHER agent
+  // asks its own door (`focus_session/remove_agent`, `gateAgentRemoval`).
+  removeAgentId: z.string().min(1).optional(),
   // What the session must yield: UPSERTED by key onto the stored lists,
   // then written through `expectedOutputs` / `criteria` below (one merge).
   outcomes: outcomeDeclarationsSchema.optional(),
@@ -2715,6 +2722,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A held (proposed) agent is dropped from this patch — approval attaches
       // it; when nothing else was asked for, the proposal IS the answer.
       const handOffs: AgentHandOffDecision[] = [];
+      if (!agentUserId && patch.addAgentId !== undefined) {
+        // A PERSON's own add: no governance, but THE route's refusal for the
+        // session (`sessionHandOffRefusal`, the MCP and tRPC doors' rule).
+        const refused = await sessionHandOffRefusal({
+          ownerId: userId,
+          sessionId: id,
+          agentId: patch.addAgentId.trim(),
+        });
+        if (refused) return c.json({ error: refused.line }, 400);
+      }
       if (agentUserId) {
         const roster = Array.isArray(existing.agentIds)
           ? existing.agentIds
@@ -2772,6 +2789,53 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               session: null,
             });
           }
+        }
+      }
+
+      // Step 2d': ROSTER REMOVAL — one agent off the roster (`removeAgentId`),
+      // decided and applied here as its own act (the MCP door's rule,
+      // `updateFocusSession`): a person, or an agent removing ITSELF (a worker
+      // refusing the session), at once; an agent removing ANOTHER agent asks
+      // its own door. Nothing else asked ⇒ its outcome answers.
+      let removal: AgentHandOffDecision | undefined;
+      if (patch.removeAgentId !== undefined) {
+        // The one removal path (`removeSessionAgent`), the MCP door's own.
+        const removed = await removeSessionAgent({
+          userId,
+          agentUserId,
+          session: existing,
+          agentId: patch.removeAgentId,
+          reasoning: patch.reasoning,
+        });
+        delete patch.removeAgentId;
+        removal = removed.removal;
+        const roster = removed.agentIds;
+        if (removal?.status === "denied") {
+          return c.json({ error: removal.reason }, 403);
+        }
+        if (!patchAsksForMore(patch, roster)) {
+          if (removal?.status === "proposed") {
+            return jsonGoverned(c, {
+              status: "proposed",
+              message: proposedMessageFor(
+                removal.proposalType,
+                "Taking an agent off this session was proposed for review"
+              ),
+              proposalId: removal.proposalId,
+              summary: removal.summary,
+              reviewPath: removal.reviewPath,
+              reviewUrl: removal.reviewUrl,
+              removal,
+              ...(handOffs.length > 0 ? { handOffs } : {}),
+              session: null,
+            });
+          }
+          return c.json({
+            ...existing,
+            agentIds: roster,
+            ...(removal ? { removal } : {}),
+            ...(handOffs.length > 0 ? { handOffs } : {}),
+          });
         }
       }
 
@@ -3320,6 +3384,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         // Which hand-offs to other agents this patch asked for, and which are
         // waiting on a person (not on the roster yet).
         ...(handOffs.length > 0 ? { handOffs } : {}),
+        // Taking another agent off, waiting on a person: still on the roster.
+        ...(removal ? { removal } : {}),
         // An agent's filing waiting on a person: NOT applied with the rest.
         ...(filing ? { filing } : {}),
         ...(blockGuidelines ? { blockGuidelines } : {}),

@@ -14,6 +14,11 @@
  *   3. Coming up     — what is set to happen, only when something is.
  *   4. Earlier       — one quiet link to the Audit log.
  *
+ * Data and Engine are drawn around their map instead (decision 573c6a88,
+ * `map-section/map-section-page.tsx`): their panel reads this same
+ * dashboard (`useSectionDashboard`) and draws its parts (`NeedsRows`,
+ * `NowCardView`, `EarlierLink`).
+ *
  * What each part says is decided by the pure `buildSectionDashboard`
  * (`section-dashboard-model.ts`); this file only reads and draws. Every read
  * is one pod admin already makes, enabled only when a card of this section
@@ -21,10 +26,10 @@
  * read" with Retry on the card that needs it, never a 0.
  */
 
-import type { ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { ChevronRight, CircleCheck } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { formatNumber, formatRelative } from "@synap-core/types/value-format";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 
@@ -55,8 +60,10 @@ import {
   type NowCard,
   type ReadKey,
   type ReadState,
+  type SectionDashboard,
   type SectionReads,
 } from "./section-dashboard-model";
+import type { NeedsYouRow } from "../home/_lib/needs-you";
 import { en, fr } from "./section-hub-copy";
 import { StatusDot, type StatusKind } from "./status-pill";
 import { useConsoleRole } from "./side-nav-role";
@@ -155,14 +162,8 @@ function useSectionReads(want: ReadonlySet<ReadKey>): {
   };
 }
 
-export function SectionHub({
-  id,
-  map,
-}: {
-  id: HubSectionId;
-  /** The section's map, after Now: a cell of the renderer bundle (`GraphMapSection`). */
-  map?: ReactNode;
-}) {
+/** A section's dashboard as this viewer sees it: its reads, words and model. */
+export function useSectionDashboard(id: HubSectionId) {
   const role = useConsoleRole();
   const locale = useConsoleLocale();
   const t = useT(CATALOGS);
@@ -180,10 +181,35 @@ export function SectionHub({
     item.kind
       ? resolveObjectNounPlural(item.kind, locale)
       : ts(`nav.page.${item.id}` as keyof typeof shellEn);
+  return {
+    role,
+    pages,
+    title,
+    about: t(`about.${id}`),
+    dashboard,
+    retry,
+    pageName,
+  };
+}
+
+export function SectionHub({
+  id,
+  before,
+  after,
+}: {
+  id: HubSectionId;
+  /** Drawn above the dashboard (what cannot wait: a security ask). */
+  before?: ReactNode;
+  /** Drawn under the dashboard (this section's own longer read-outs). */
+  after?: ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  const { pages, title, about, dashboard, retry, pageName } =
+    useSectionDashboard(id);
 
   return (
     <PageShell>
-      <PageHeader title={title} description={t(`about.${id}`)} />
+      <PageHeader title={title} description={about} />
       {pages.length === 0 ? (
         // Only reachable in an admin's member preview: the proxy refuses a
         // member this page. Say so rather than draw an empty dashboard.
@@ -192,34 +218,17 @@ export function SectionHub({
         </p>
       ) : (
         <div className="flex flex-col gap-8">
+          {before}
           <section className="flex flex-col gap-2">
             <h2 className="text-[14px] font-medium tracking-tight text-foreground">
               {t("needs.title")}
             </h2>
-            {dashboard.needsRead === "loading" ? (
-              <ResourceRowSkeleton count={2} />
-            ) : dashboard.needs.length > 0 ? (
-              <div className="-mx-2 divide-y divide-foreground/[0.05]">
-                {dashboard.needs.map((row) => (
-                  <NeedsYouRowView key={row.key} row={row} />
-                ))}
-              </div>
-            ) : dashboard.needsRead === "failed" ? null : (
-              <p className="flex items-center gap-2 text-[12.5px] text-foreground/65">
-                <CircleCheck
-                  className="h-4 w-4 text-status-healthy"
-                  strokeWidth={2}
-                  aria-hidden
-                />
-                {t("needs.none", { section: title })}
-              </p>
-            )}
-            {dashboard.needsRead === "failed" && (
-              <ResourceRowError
-                message={t("needs.failed")}
-                onRetry={() => retry(["diagnose"])}
-              />
-            )}
+            <NeedsRows
+              dashboard={dashboard}
+              rows={dashboard.needs}
+              title={title}
+              onRetry={retry}
+            />
           </section>
 
           <section className="flex flex-col gap-2">
@@ -238,8 +247,6 @@ export function SectionHub({
               ))}
             </ul>
           </section>
-
-          {map}
 
           {dashboard.next.length > 0 && (
             <section className="flex flex-col gap-2">
@@ -262,16 +269,8 @@ export function SectionHub({
             </section>
           )}
 
-          {dashboard.earlier && (
-            <Link
-              href={dashboard.earlier.href}
-              prefetch={false}
-              className="inline-flex min-h-8 items-center gap-1 self-start rounded-md text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              {t("earlier.link")}
-              <ChevronRight className="h-3 w-3" aria-hidden />
-            </Link>
-          )}
+          {dashboard.earlier && <EarlierLink href={dashboard.earlier.href} />}
+          {after}
         </div>
       )}
     </PageShell>
@@ -279,10 +278,73 @@ export function SectionHub({
 }
 
 /**
+ * Needs you now's rows: a skeleton while the health checks run, the rows,
+ * "nothing needs you" once answered with none, and the failure with Retry
+ * (any row already built still shows above it).
+ */
+export function NeedsRows({
+  dashboard,
+  rows,
+  title,
+  onRetry,
+}: {
+  dashboard: SectionDashboard;
+  /** The rows to draw (the panel's are capped). */
+  rows: readonly NeedsYouRow[];
+  title: string;
+  onRetry: (keys: readonly ReadKey[]) => void;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <>
+      {dashboard.needsRead === "loading" ? (
+        <ResourceRowSkeleton count={2} />
+      ) : rows.length > 0 ? (
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {rows.map((row) => (
+            <NeedsYouRowView key={row.key} row={row} />
+          ))}
+        </div>
+      ) : dashboard.needsRead === "failed" ? null : (
+        <p className="flex items-center gap-2 text-[12.5px] text-foreground/65">
+          <CircleCheck
+            className="h-4 w-4 text-status-healthy"
+            strokeWidth={2}
+            aria-hidden
+          />
+          {t("needs.none", { section: title })}
+        </p>
+      )}
+      {dashboard.needsRead === "failed" && (
+        <ResourceRowError
+          message={t("needs.failed")}
+          onRetry={() => onRetry(["diagnose"])}
+        />
+      )}
+    </>
+  );
+}
+
+/** The past, one quiet link (the Audit log). */
+export function EarlierLink({ href }: { href: string }) {
+  const t = useT(CATALOGS);
+  return (
+    <Link
+      href={href}
+      prefetch={false}
+      className="inline-flex min-h-8 items-center gap-1 self-start rounded-md text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {t("earlier.link")}
+      <ChevronRight className="h-3 w-3" aria-hidden />
+    </Link>
+  );
+}
+
+/**
  * One page of the section, now. The whole card is ONE door to the page (its
  * name, stretched); Retry sits above the stretched link as its own control.
  */
-function NowCardView({
+export function NowCardView({
   card,
   name,
   onRetry,

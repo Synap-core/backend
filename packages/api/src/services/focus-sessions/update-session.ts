@@ -171,6 +171,8 @@ import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
+  removeSessionAgent,
+  sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { archivedAnswerHistory } from "./answer-history.js";
@@ -282,6 +284,15 @@ export interface UpdateFocusSessionParams {
    * `attachSessionAgent` — never by assigning `set.agentIds` here.
    */
   addAgentId?: string;
+  /**
+   * Take ONE agent off the session roster, through the ONE detach door
+   * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
+   * and an agent removing ITSELF (a worker refusing a session), apply at once;
+   * an agent removing ANOTHER agent asks its own door
+   * (`focus_session/remove_agent`, `gateAgentRemoval`). Decided before the
+   * rest of the patch, as its own act.
+   */
+  removeAgentId?: string;
   expectedOutputs?: ExpectedOutput[];
   /**
    * Re-point the entity this session is ABOUT (the subject-spine anchor), or
@@ -346,10 +357,8 @@ export interface UpdateFocusSessionParams {
   followPlaybookId?: string | null;
   /**
    * Answers to the FOLLOWED playbook's declared params — only meaningful with
-   * `followPlaybookId`. Validated against the declaration, stored on
-   * `metadata.params` (merged over what the session already carried) and, for
-   * an unanswered required one, filed as an owed slot. See
-   * `FollowPlaybookParams.params`.
+   * `followPlaybookId`, stored on `metadata.params`. See
+   * `FollowPlaybookParams.params` (E3, decision a93a7086 Q4).
    */
   params?: Record<string, unknown>;
   /**
@@ -524,6 +533,13 @@ export type UpdateFocusSessionResult =
        * patch landed); `granted` ⇒ it was attached with the rest.
        */
       handOff?: AgentHandOffDecision;
+      /**
+       * An agent's `removeAgentId` naming ANOTHER agent, decided by its own
+       * gate (`gateAgentRemoval`). Present only when the patch carried one:
+       * `proposed` ⇒ the agent stays on until a person approves; `granted` ⇒
+       * it was taken off.
+       */
+      removal?: AgentHandOffDecision;
       /**
        * An agent's filing (project, space, track) is its OWN proposal
        * (`session-filing-gate.ts`). Present only when the patch carried one:
@@ -3244,6 +3260,18 @@ export async function updateFocusSession(
   // from this patch (the proposal carries it; approval attaches it) and,
   // when nothing else was asked for, the proposal IS the answer.
   let handOff: AgentHandOffDecision | undefined;
+  if (params.addAgentId !== undefined && !agentUserId) {
+    // A PERSON's own add asks no governance, but THE route's refusal for the
+    // session, as the person's tRPC door does (`sessionHandOffRefusal`): an
+    // agent that does not take the session's work is refused by name, never
+    // put on to read as "agent not running".
+    const refused = await sessionHandOffRefusal({
+      ownerId: userId,
+      sessionId,
+      agentId: params.addAgentId.trim(),
+    });
+    if (refused) return { status: "denied", reason: refused.line };
+  }
   if (params.addAgentId !== undefined) {
     const [handedTo] = handedOffAgentIds(agentUserId, [params.addAgentId]);
     if (handedTo && agentUserId) {
@@ -3272,6 +3300,46 @@ export async function updateFocusSession(
           };
         }
       }
+    }
+  }
+
+  // ROSTER REMOVAL — one agent off the roster (`removeAgentId`), decided and
+  // applied here as its own act, so it never rides the update membrane: a
+  // person, or an agent removing ITSELF (a worker refusing the session),
+  // applies at once; an agent removing ANOTHER agent asks its own door
+  // (`focus_session/remove_agent`: propose unless a rule for it says auto).
+  // One path with the Hub PATCH door (`removeSessionAgent`). When nothing
+  // else was asked for, its outcome IS the answer.
+  let removal: AgentHandOffDecision | undefined;
+  if (params.removeAgentId !== undefined) {
+    const removed = await removeSessionAgent({
+      userId,
+      agentUserId,
+      session: existing,
+      agentId: params.removeAgentId,
+    });
+    params = { ...params, removeAgentId: undefined };
+    removal = removed.removal;
+    const roster = removed.agentIds;
+    if (removal?.status === "denied") {
+      return { status: "denied", reason: removal.reason };
+    }
+    if (!patchAsksForMore(params, criteriaChange)) {
+      if (removal?.status === "proposed") {
+        return {
+          status: "proposed",
+          proposalId: removal.proposalId,
+          proposalType: removal.proposalType,
+          summary: removal.summary,
+          reviewPath: removal.reviewPath,
+          reviewUrl: removal.reviewUrl,
+        };
+      }
+      return {
+        status: "updated",
+        session: { ...existing, agentIds: roster },
+        ...(removal ? { removal } : {}),
+      };
     }
   }
 
@@ -4151,6 +4219,7 @@ export async function updateFocusSession(
     ...(sentBack ? { sentBack } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(handOff ? { handOff } : {}),
+    ...(removal ? { removal } : {}),
     ...(filing ? { filing } : {}),
     ...(subSessionsFiled && subSessionsFiled.length > 0
       ? { subSessionsFiled }

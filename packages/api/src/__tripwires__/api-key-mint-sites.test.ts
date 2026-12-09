@@ -58,6 +58,8 @@ const MINT_SITES: Record<string, string> = {
     "the device door (MACHINE-IDENTITY-PLAN W2): mints the computer's user_pat (AI — read & propose grant) ONLY at collection by the device code, after a signed-in person approved (tRPC refuses any key or agent caller); hosted agents mint through provisionSurfaceAgentKey.",
   "packages/api/src/routers/hub-protocol/rest/mcp-redeem.ts":
     "/mcp/redeem — CP-asserted one-time code → provisionSurfaceAgentKey.",
+  "packages/api/src/services/agent-add.ts":
+    "agent_add (0498, decision 6d3306dd): a signed-in person adds an agent to their OWN computer (machines.addAgent, proof of presence; tRPC refuses any key, an AI asks through agent/connect); the agent's key is minted ONLY when that computer's host runner collects it, once, while it runs the job (claimed before the mint) → provisionSurfaceAgentKey.",
   "packages/api/src/routers/oauth/routes.ts":
     "OAuth /token — an MCP (DCR) client's authorization code → provisionSurfaceAgentKey; a pod app's code or refresh token (PB3, refresh.ts) goes to app-connect's mintAppOAuthAccessKey (which hands every pod app to app-person-token's mintPodAppPersonToken).",
   "packages/api/src/routers/hub-protocol/rest/agent-users.ts":
@@ -177,6 +179,8 @@ const PRIVILEGED_SCOPE_RULE: Record<keyof typeof MINT_SITES, PrivilegedRule> = {
     'SETUP_AGENT_HUB_SCOPES + `box.runner` only when the person turned on "Runs scripts", and `host.runner` only when they turned on "Installs from the pod", for their OWN computer (server-chosen).',
   "packages/api/src/routers/hub-protocol/rest/mcp-redeem.ts":
     "scopes from the consent code, through mapCpScopesToPodScopes (drops every privileged scope).",
+  "packages/api/src/services/agent-add.ts":
+    "provisionSurfaceAgentKey with no scopes given: SETUP_AGENT_HUB_SCOPES (server-chosen, none privileged).",
   "packages/api/src/routers/oauth/routes.ts":
     "the OAuth `scope` parameter, through mapCpScopesToPodScopes (drops every privileged scope); app keys: server-chosen.",
   "packages/api/src/routers/hub-protocol/rest/agent-users.ts":

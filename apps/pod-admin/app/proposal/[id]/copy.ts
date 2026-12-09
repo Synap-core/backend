@@ -25,6 +25,9 @@ export const en = {
   "session.goal": "Files it into the goal",
   "session.progress": "Progress",
   "session.progressValue": "{n}%",
+  // A hand-off (`assign_agent`) and its other half (`remove_agent`).
+  "session.handTo": "Hands it to",
+  "session.takeOff": "Takes off",
   "session.unchanged":
     "{n, plural, one {# check unchanged} other {# checks unchanged}}",
   "session.added": "Added",
@@ -246,6 +249,9 @@ export const en = {
   "decided.undoConfirm":
     "Undo this change? What it changed goes back to how it was.",
   "decided.undoKeep": "Keep it",
+  // The door from a decided request's line on its object to the request's
+  // own page, where everything about it is (who asked, the change, why).
+  "decided.details": "Details",
   // Once it applied, the request is the object it landed on, live; the
   // change folds under it (founder, 30 Nov and 1 Dec 2026, `LiveObject.tsx`).
   "live.title": "As it is now",
@@ -295,6 +301,8 @@ export const fr: Catalog<typeof en> = {
   "session.goal": "La classe dans l’objectif",
   "session.progress": "Avancement",
   "session.progressValue": "{n} %",
+  "session.handTo": "La confie à",
+  "session.takeOff": "En retire",
   "session.unchanged":
     "{n, plural, one {# contrôle inchangé} other {# contrôles inchangés}}",
   "session.added": "Ajouté",
@@ -503,6 +511,7 @@ export const fr: Catalog<typeof en> = {
   "decided.undoConfirm":
     "Annuler ce changement ? Ce qu’il a modifié revient à l’état d’avant.",
   "decided.undoKeep": "Le garder",
+  "decided.details": "Détails",
   "live.title": "Tel qu’il est maintenant",
   "live.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : {objG, select, f {elle n’est pas affichée} other {il n’est pas affiché}} ici.",

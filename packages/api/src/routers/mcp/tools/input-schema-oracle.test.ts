@@ -46,6 +46,12 @@ const RESUME_READ =
 const ASK_PRESENTATION =
   "a choose ask can lead with one recommendation (`presentation`, backend#1678): the one wire ask offers it, after the manifest was frozen";
 
+const E3_PARAMS =
+  "E3 (decision a93a7086 Q4): an agent's start or follow missing a required param is refused; only a person's owes it (backend#1723), after the manifest was frozen";
+
+const WORK_FIT =
+  "an agent's accepted work is matched before a hand-off, and one agent can be taken off a session (`removeAgentId`; decision a47cab7b), after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -85,6 +91,10 @@ const ACCEPTED: Record<string, string> = {
   "synap_run_playbook.properties.suspendedIntent.maxLength": ALIAS_INTENT_MAX,
   "synap_start_session.properties.params.additionalProperties": VACUOUS_OPEN,
   "synap_update_session.properties.params.additionalProperties": VACUOUS_OPEN,
+  "synap_start_session.properties.params.description": E3_PARAMS,
+  "synap_update_session.properties.params.description": E3_PARAMS,
+  "synap_update_session.properties.addAgentId.description": WORK_FIT,
+  "synap_update_session.properties.removeAgentId": WORK_FIT,
   // backend#1484 (main, after this fixture was frozen): update's criteria
   // replace the WHOLE stored list, the playbook's criteria and the session's
   // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.
@@ -120,6 +130,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026): RENDERER_TARGET_KINDS, after the manifest was frozen",
+  "synap_set_start_page.properties.viewId":
+    "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
   ...Object.fromEntries(

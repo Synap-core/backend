@@ -36,6 +36,7 @@ import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertCellBindable } from "../renderers/renderer-target-checks.js";
 import { materializeApprovedDocument } from "../proposals/materialize-approved-document.js";
 import { checkHtmlPage } from "@synap/database";
+import { readHtmlPage } from "../document-patch/html-page-check.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import {
   anchorWorkspaceId,
@@ -43,6 +44,7 @@ import {
   attachmentMetaProblem,
   insertAttachment,
   replaceSlot,
+  isScopeHomeSlot,
   surfaceShapeProblem,
   type SurfaceActor,
   type SurfaceDenied,
@@ -50,7 +52,17 @@ import {
 } from "./attach.js";
 
 export type CreateOutcome =
-  CreateSurfaceResult | SurfaceRefusal | SurfaceDenied;
+  | (CreateSurfaceResult & {
+      /**
+       * An html body's advisory page warnings (what will not run in a frame,
+       * a `synap.query` call with no declared reads): the same sentences the
+       * `synap_create_document` receipt carries (`readHtmlPage`). Never a
+       * refusal; absent when there are none.
+       */
+      warnings?: string[];
+    })
+  | SurfaceRefusal
+  | SurfaceDenied;
 
 const TITLE_MAX = 200;
 
@@ -75,6 +87,25 @@ function htmlPageCheck(spec: SurfaceSpec) {
     content: typeof spec.content === "string" ? spec.content : "",
     reads: spec.reads,
   });
+}
+
+/**
+ * An html body's warnings for the receipt, through the page door's reader
+ * (`readHtmlPage`: the undeclared-query sentence and `diagnoseHtmlPage`), as
+ * `{warnings}` to spread, or `{}` when there are none or the body is not html.
+ */
+function htmlPageWarnings(
+  body: CreatableSurfaceBody,
+  spec: SurfaceSpec
+): { warnings?: string[] } {
+  if (body !== "html") return {};
+  const verdict = readHtmlPage({
+    content: typeof spec.content === "string" ? spec.content : "",
+    reads: spec.reads,
+  });
+  return verdict.ok && verdict.warnings.length > 0
+    ? { warnings: verdict.warnings }
+    : {};
 }
 
 /** One sentence naming what the spec lacks for its body, or null. */
@@ -144,6 +175,7 @@ export async function createSurface(
   if (specProblem) return refuse(400, specProblem);
   const metaProblem = attachmentMetaProblem(input);
   if (metaProblem) return refuse(400, metaProblem);
+  const pageWarnings = htmlPageWarnings(input.body, spec);
 
   const anchorRefusal = await checkLinkEndpointVisible(
     input.anchor.kind,
@@ -180,7 +212,12 @@ export async function createSurface(
     bodyWorkspaceId: bodyWs,
     ...(input.slot ? { slot: input.slot } : {}),
     ...(input.label?.trim() ? { label: input.label.trim() } : {}),
-    ...(options.replaceSlot && input.slot ? { replaceSlot: true } : {}),
+    // A space's or a project's Home (its `detail` slot) holds one look: a
+    // surface made there always replaces the one it had (lane H3).
+    ...((options.replaceSlot || isScopeHomeSlot(input.anchor, input.slot)) &&
+    input.slot
+      ? { replaceSlot: true }
+      : {}),
   };
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,
@@ -201,6 +238,7 @@ export async function createSurface(
       proposalId: perm.proposalId,
       ...(perm.reviewPath ? { reviewPath: perm.reviewPath } : {}),
       ...(perm.reviewUrl ? { reviewUrl: perm.reviewUrl } : {}),
+      ...pageWarnings,
     };
   }
   const receiptId = "granted" in perm ? perm.autoApprovedProposalId : undefined;
@@ -220,6 +258,7 @@ export async function createSurface(
     status: "created",
     surface: applied.surface,
     openUrl: attachedSurfaceOpenUrl(input.anchor, applied.surface.id),
+    ...pageWarnings,
   };
 }
 

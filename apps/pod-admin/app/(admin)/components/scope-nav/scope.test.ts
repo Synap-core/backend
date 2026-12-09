@@ -1,12 +1,20 @@
 /**
  * Which sidebar the console draws, and where a scope's rows lead (plan
- * c3968cb8 S2). The cases that matter: a space's and a project's own pages
- * turn the sidebar; a row that opens a console page keeps it; a `?space=`
- * FILTER never does; one row, the most specific, marks where you are.
+ * c3968cb8 S2; decision 573c6a88: Display, Data and Engine inside the
+ * scope). The cases that matter: a space's and a project's own pages turn
+ * the sidebar; a section row keeps it and filters the page to the scope; a
+ * `?space=` FILTER alone never turns it; one row marks where you are.
  */
 import { describe, expect, it } from "vitest";
-import { spaceNav } from "@synap-core/types/space-nav";
-import { activeRowKey, scopeHref, scopeOf } from "./scope";
+import { SPACE_NAV_SECTIONS, spaceNav } from "@synap-core/types/space-nav";
+import { navSection, sectionFor } from "../../../../lib/console-nav";
+import {
+  activeRowKey,
+  scopeHref,
+  scopedSectionView,
+  scopeOf,
+  sectionOfPath,
+} from "./scope";
 
 const WS = "808939d1-86b3-4c52-a153-ae06ece2c54e";
 const PR = "d4b84ad8-6fbe-4c09-9cee-5715be1637d9";
@@ -54,40 +62,37 @@ describe("scopeOf", () => {
 
 describe("scopeHref", () => {
   const ws = { kind: "workspace", id: WS } as const;
+  const pr = { kind: "project", id: PR } as const;
 
-  it("keeps the space's sidebar on the console pages a row opens, and the href reads back as the same scope", () => {
-    for (const target of [
-      { kind: "kind", profileSlug: "lead" },
-      { kind: "all-kinds" },
-      { kind: "process", id: "p1" },
-      { kind: "all-processes" },
-      { kind: "add-kind" },
-    ] as const) {
-      const href = scopeHref(ws, target);
-      const [path, query] = href.split("?");
-      expect(scopeOf(path, q(query ?? "")), href).toEqual(ws);
+  it("opens Data and Engine with the scope, and the href reads back as the same scope", () => {
+    for (const scope of [ws, pr]) {
+      for (const section of ["display", "data", "engine"] as const) {
+        const href = scopeHref(scope, { kind: "section", section });
+        const [path, query] = href.split("?");
+        expect(scopeOf(path, q(query ?? "")), href).toEqual(scope);
+      }
     }
-  });
-
-  it("opens a kind's records and a space's processes filtered to the space", () => {
-    expect(scopeHref(ws, { kind: "kind", profileSlug: "lead" })).toBe(
-      `/entities?space=${WS}&kind=lead&scope=workspace%3A${WS}`
+    expect(scopeHref(ws, { kind: "section", section: "data" })).toBe(
+      `/data?scope=workspace%3A${WS}`
     );
-    expect(scopeHref(ws, { kind: "all-processes" })).toBe(
-      `/processes?space=${WS}&scope=workspace%3A${WS}`
+    expect(scopeHref(pr, { kind: "section", section: "engine" })).toBe(
+      `/engine?scope=project%3A${PR}`
     );
   });
 
-  it("opens objects, goals and chats at their /open pages, and a project's space as that space", () => {
-    expect(scopeHref(ws, { kind: "view", id: "v1" })).toBe("/open/view/v1");
-    expect(scopeHref(ws, { kind: "document", id: "d1" })).toBe(
-      "/open/document/d1"
-    );
+  it("opens Display filtered to a space (its first section, never the redirect that drops the query)", () => {
+    const href = scopeHref(ws, { kind: "section", section: "display" });
+    expect(href).toMatch(/^\/display\/[a-z]/);
+    expect(q(href.split("?")[1]).get("space")).toBe(WS);
+    // A project: Display has no project filter yet: unfiltered, sidebar kept.
+    const projectHref = scopeHref(pr, { kind: "section", section: "display" });
+    expect(q(projectHref.split("?")[1]).get("space")).toBeNull();
+  });
+
+  it("opens goals and chats at their /open pages, and a project's space as that space", () => {
     expect(scopeHref(ws, { kind: "goal", id: "g1" })).toBe("/open/track/g1");
     expect(scopeHref(ws, { kind: "chat", id: "c1" })).toBe("/open/channel/c1");
-    expect(
-      scopeHref({ kind: "project", id: PR }, { kind: "space", id: WS })
-    ).toBe(`/workspaces/${WS}`);
+    expect(scopeHref(pr, { kind: "space", id: WS })).toBe(`/workspaces/${WS}`);
   });
 
   it("puts a space's settings on its page's settings tab", () => {
@@ -101,37 +106,111 @@ describe("scopeHref", () => {
 describe("activeRowKey", () => {
   const nav = spaceNav({
     scope: { kind: "workspace", id: WS },
-    intent: { produces: ["lead", "company"] },
-    heldKinds: [],
-    sidebarItems: [],
-    processes: [{ id: "p1", name: "Find leads", subjectKind: "lead" }],
-    views: [],
-    chats: [],
+    chats: [{ id: "c1", title: "Team" }],
   });
 
-  it("marks Home on the space's page and its map, Settings on any other tab", () => {
+  it("marks Home on the space's page, Settings on any other tab", () => {
     expect(activeRowKey(nav, `/workspaces/${WS}`, q(""))).toBe("home");
-    expect(
-      activeRowKey(nav, `/workspaces/${WS}`, q("tab=map&layer=data"))
-    ).toBe("home");
     expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=overview"))).toBe(
       "settings"
     );
     expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=members"))).toBe(
       "settings"
     );
+    // An old map link shows the Home, where the map is now.
+    expect(activeRowKey(nav, `/workspaces/${WS}`, q("tab=map"))).toBe("home");
   });
 
-  it("marks the one kind whose records are open, and a process under it", () => {
-    expect(
-      activeRowKey(
-        nav,
-        "/entities",
-        q(`space=${WS}&kind=company&scope=workspace:${WS}`)
-      )
-    ).toBe("kind:company");
-    expect(activeRowKey(nav, "/processes/p1", q(`scope=workspace:${WS}`))).toBe(
-      "process:p1"
+  it("marks the section a console page belongs to", () => {
+    const scoped = q(`scope=workspace:${WS}`);
+    expect(activeRowKey(nav, "/data", scoped)).toBe("section:data");
+    expect(activeRowKey(nav, "/entities", scoped)).toBe("section:data");
+    expect(activeRowKey(nav, "/engine", scoped)).toBe("section:engine");
+    expect(activeRowKey(nav, "/processes/p1", scoped)).toBe("section:engine");
+    expect(activeRowKey(nav, "/display/kinds", scoped)).toBe("section:display");
+    expect(sectionOfPath("/database")).toBeNull();
+  });
+});
+
+describe("scopedSectionView: the pod sidebar's sections, inside the scope", () => {
+  const ws = { kind: "workspace", id: WS } as const;
+  const pr = { kind: "project", id: PR } as const;
+  const pod = (id: (typeof SPACE_NAV_SECTIONS)[number]) =>
+    sectionFor(navSection(id), "admin")!;
+
+  it("lists the very pages the pod's sidebar lists, in its order (one table, never a copy)", () => {
+    for (const id of SPACE_NAV_SECTIONS) {
+      const view = scopedSectionView(ws, pod(id));
+      expect(view.section).toBe(pod(id).section);
+      expect(view.pages.map((p) => p.id)).toEqual(
+        pod(id).pages.map((p) => p.id)
+      );
+      expect(view.pages.length, id).toBeGreaterThan(0);
+    }
+    // What the founder named: Data › Kinds, Entities; Engine › Processes,
+    // Automations, Tools.
+    expect(pod("data").pages.map((p) => p.id)).toEqual(["kinds", "entities"]);
+    expect(pod("engine").pages.map((p) => p.id)).toEqual([
+      "processes",
+      "automations",
+      "tools",
+    ]);
+  });
+
+  it("opens every row and page with the scope, so the scope's sidebar stays", () => {
+    for (const scope of [ws, pr]) {
+      for (const id of SPACE_NAV_SECTIONS) {
+        const view = scopedSectionView(scope, pod(id));
+        for (const href of [view.href, ...view.pages.map((p) => p.href)]) {
+          const [path, query] = href.split("?");
+          expect(scopeOf(path, q(query ?? "")), href).toEqual(scope);
+          // A page opened inside the scope lights its own section.
+          expect(sectionOfPath(path), href).toBe(id);
+        }
+      }
+    }
+    expect(scopedSectionView(ws, pod("data")).href).toBe(
+      `/data?scope=workspace%3A${WS}`
     );
+  });
+
+  it("filters to a space the pages whose list reads ?space=, and only those", () => {
+    const space = (
+      scope: typeof ws | typeof pr,
+      id: "data" | "engine" | "display"
+    ) =>
+      Object.fromEntries(
+        scopedSectionView(scope, pod(id)).pages.map((p) => [
+          p.id,
+          q(p.href.split("?")[1]).get("space"),
+        ])
+      );
+    expect(space(ws, "data")).toEqual({ kinds: null, entities: WS });
+    expect(space(ws, "engine")).toEqual({
+      processes: WS,
+      automations: null,
+      tools: null,
+    });
+    // Views and boards keeps its own Space chip, never read from the
+    // address: it opens whole; Pages, Looks and Building blocks filter.
+    expect(space(ws, "display")).toEqual({
+      displayViews: null,
+      displayPages: WS,
+      displayLooks: WS,
+      displayBlocks: WS,
+    });
+    // A project: no list filters by project yet, every page opens whole.
+    for (const id of ["data", "engine", "display"] as const) {
+      expect(Object.values(space(pr, id)).every((v) => v === null)).toBe(true);
+    }
+  });
+
+  it("links a Display tab with parts to its first part (its bare address redirects and drops the query)", () => {
+    const hrefs = scopedSectionView(ws, pod("display")).pages.map(
+      (p) => p.href.split("?")[0]
+    );
+    expect(hrefs).not.toContain("/display/looks");
+    expect(hrefs).not.toContain("/display/blocks");
+    expect(hrefs[0]).toBe("/display/views");
   });
 });

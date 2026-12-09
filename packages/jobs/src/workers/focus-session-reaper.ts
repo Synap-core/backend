@@ -245,11 +245,12 @@ const ABANDONED_BATCH = 200;
 
 /**
  * Mark abandoned agent sessions `stale` — only the agent's own: a session a
- * person ever wrote on is never touched. Its asks stay owed, never retired:
- * the agent sees the session in orient's `looseEnds`, and once it has been
- * stale for 30 days the weekly cleanup pack proposes closing it, then
- * withdrawing what it still owes. `updatedAt` is left alone, as in the main
- * sweep. A failed person-touch read stales nothing (it throws).
+ * person ever wrote on is never touched. Its asks stay owed, never retired
+ * here: the agent sees the session in orient's `looseEnds`, the weekly cleanup
+ * pack proposes withdrawing what it still owes (`withdraw_ask` takes a stale
+ * session, founder decision a93a7086 Q8), and once it has been stale for 30
+ * days, closing it. `updatedAt` is left alone, as in the main sweep. A failed
+ * person-touch read stales nothing (it throws).
  */
 export async function staleAbandonedAgentSessions(): Promise<number> {
   const candidates = await db

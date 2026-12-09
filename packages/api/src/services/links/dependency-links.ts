@@ -61,6 +61,7 @@ import {
   or,
   inArray,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   entities,
   focusSessions,
   projectTracks,
@@ -202,15 +203,7 @@ export async function insertDependencyEdge(input: {
       createdBy: input.createdBy,
       metadata: input.metadata ?? {},
     })
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    })
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning({ id: links.id });
   const linkId = inserted[0]?.id;
   if (linkId) {

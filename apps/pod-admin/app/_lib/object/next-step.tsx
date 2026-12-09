@@ -6,7 +6,13 @@
  */
 
 import Link from "next/link";
-import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { Button } from "@heroui/react";
+import {
+  resolveActionLabel,
+  resolveStatusMoveLabel,
+} from "@synap-core/types/vocabulary";
+import { trpc } from "../../../lib/trpc";
+import { objectPage } from "./content/markdown-model";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { OpenInAppLink } from "./open-in-app-link";
 import { TurnOnButton, useProcessStatus } from "./use-process-status";
@@ -30,6 +36,79 @@ function TurnOnAct({
   );
 }
 
+/**
+ * A thing's move to a status only a person may give it (a design's
+ * approval), pressed in place: the kind's lifecycle names the status and the
+ * property it lives in (`lifecycle.get`), and the move goes through the
+ * governed status door (`entities.update` with the lifecycle key and the
+ * status the page read, `expectedStatus`). The ONE filled button of the
+ * step. A move the pod files for review says so; a failed one says nothing
+ * changed, with its reason.
+ */
+function MoveAct({
+  act,
+  name,
+}: {
+  act: Extract<NextStepAct, { kind: "move" }>;
+  name?: string;
+}) {
+  const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const lifecycle = trpc.lifecycle.get.useQuery(
+    { profileSlug: act.profileSlug },
+    { retry: false, staleTime: 60_000 }
+  );
+  const move = trpc.entities.update.useMutation({
+    onSuccess: () =>
+      Promise.all([
+        utils.entities.get.invalidate({ id: act.entityId }),
+        utils.lifecycle.statusOf.invalidate(),
+      ]),
+  });
+  const declared = lifecycle.data;
+  const option = declared?.options.find((o) => o.key === act.to);
+  // Nothing to press until the kind says where the status lives; an
+  // unreadable lifecycle keeps the step's words (the line above) only.
+  if (!declared || !option) return null;
+  const proposed =
+    move.data && (move.data as { status?: string }).status === "proposed";
+  if (proposed) {
+    return (
+      <span className="text-[13px] text-foreground/70">
+        {t("nextStep.move.proposed")}
+      </span>
+    );
+  }
+  const label = resolveStatusMoveLabel(option.label);
+  return (
+    <span className="flex flex-col items-end gap-1">
+      <Button
+        aria-label={
+          name ? t("nextStep.actOn", { act: label, name }) : undefined
+        }
+        size="sm"
+        color="primary"
+        radius="md"
+        isLoading={move.isPending}
+        onPress={() =>
+          move.mutate({
+            id: act.entityId,
+            properties: { [declared.property]: act.to },
+            expectedStatus: act.from,
+          })
+        }
+      >
+        {label}
+      </Button>
+      {move.isError && (
+        <span role="alert" className="text-[12px] text-danger">
+          {t("nextStep.move.failed")} {move.error.message}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** The ONE act of a next step; `name` names the object in a list. */
 export function NextStepAction({
   act,
@@ -39,6 +118,7 @@ export function NextStepAction({
   name?: string;
 }) {
   if (act.kind === "turn_on") return <TurnOnAct act={act} name={name} />;
+  if (act.kind === "move") return <MoveAct act={act} name={name} />;
   if (act.kind === "in_app") {
     return <OpenInAppLink type={act.objectKind} id={act.id} />;
   }
@@ -58,10 +138,25 @@ export function NextStepAction({
   );
 }
 
-/** What an object page leads with while the object needs the reader. */
-export function NextStepBlock({ step }: { step: NextStep | null }) {
+/**
+ * What an object page leads with while the object needs the reader. Its act
+ * on a session opens that session's page here (pod admin is the one app):
+ * the page's own header keeps its single "Open in app". `mark={false}`: the
+ * page's header already carries the object's one status chip.
+ */
+export function NextStepBlock({
+  step,
+  mark = true,
+}: {
+  step: NextStep | null;
+  mark?: boolean;
+}) {
   if (!step) return null;
   const t = objectViewsT();
+  const sessionPage =
+    step.act?.kind === "in_app" && step.act.objectKind === "session"
+      ? objectPage("session", step.act.id)
+      : null;
   return (
     <section
       aria-labelledby="next-step-title"
@@ -76,16 +171,25 @@ export function NextStepBlock({ step }: { step: NextStep | null }) {
           {t("nextStep.title")}
         </span>
         <span className="flex flex-wrap items-center gap-2">
-          <StatusPill kind={step.pill.kind} label={step.pill.label} />
+          {mark && <StatusPill kind={step.pill.kind} label={step.pill.label} />}
           {step.line && (
             <span className="text-[13px] text-foreground/85">{step.line}</span>
           )}
         </span>
       </span>
-      {step.act && (
-        <span className="shrink-0">
-          <NextStepAction act={step.act} />
-        </span>
+      {sessionPage ? (
+        <Link
+          href={sessionPage}
+          className="shrink-0 text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+        >
+          {t("nextStep.openSession")}
+        </Link>
+      ) : (
+        step.act && (
+          <span className="shrink-0">
+            <NextStepAction act={step.act} />
+          </span>
+        )
       )}
     </section>
   );

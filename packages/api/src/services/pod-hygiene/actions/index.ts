@@ -9,3 +9,11 @@ export * from "./registry.js";
 import "./merge-entities.js";
 import "./merge-playbooks.js";
 import "./add-link.js";
+
+// Pod health W2 lane C: the config items.
+import "./retire-agent.js";
+import "./widen-auto-approve.js";
+import "./propose-reaction.js";
+
+// Roster cleanup: a computer-less twin moves onto the computer its keys name.
+import "./move-agent.js";

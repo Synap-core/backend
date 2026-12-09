@@ -467,7 +467,7 @@ describe("the themed base: the host owns the frame, the author owns the content"
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, the whole graph, the work graph, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -509,6 +509,9 @@ describe("the read allowlist", () => {
         "kinds.map",
         "data.map",
         "engine.map",
+        "data.kinds",
+        "graph.skeleton",
+        "work.graph",
       ].sort()
     );
   });
@@ -1479,6 +1482,7 @@ describe("what a space connects to: lean answers (the outside layer)", () => {
         },
       ],
       ignoredTotal: 1,
+      unjudged: { missing: 3, cannot_tell: 1 },
       ignoreProblems: [
         "an ignore on no-such:finding matches no current finding",
       ],
@@ -1535,9 +1539,12 @@ describe("what a space connects to: lean answers (the outside layer)", () => {
         },
       ],
       ignoredTotal: 1,
+      unjudged: { missing: 3, cannot_tell: 1 },
       shed: false,
     });
     expect(JSON.stringify(answer)).not.toContain("no-such:finding");
+    // A pod older than `unjudged` does not say: left out, never "0 not judged".
+    expect(spaceHealthAnswer({ checks: [] })).not.toHaveProperty("unjudged");
     // Not a health read: an error, never "no issues".
     expect(() => spaceHealthAnswer({ tiers: { error: 0 } })).toThrow(
       /could not be read/
@@ -1582,6 +1589,11 @@ describe("what the pod forecasts (frame contract 14)", () => {
             { at: "bad", value: "1" },
             { at: "2026-12-07T10:00:00.000Z", value: 62e9 },
           ],
+          events: [
+            { at: "2026-12-05T10:00:00.000Z", change: -22e9, why: "x" },
+            { at: "2026-12-05T16:00:00.000Z", change: 0 },
+            { at: "bad", change: 5e9 },
+          ],
         },
       ],
     });
@@ -1609,6 +1621,7 @@ describe("what the pod forecasts (frame contract 14)", () => {
             { at: "2026-11-24T10:00:00.000Z", value: 50e9 },
             { at: "2026-12-07T10:00:00.000Z", value: 62e9 },
           ],
+          events: [{ at: "2026-12-05T10:00:00.000Z", change: -22e9 }],
         },
       ],
     });

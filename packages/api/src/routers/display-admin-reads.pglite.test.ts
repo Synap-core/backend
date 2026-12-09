@@ -326,3 +326,67 @@ describe("documents.adminListPages", () => {
     ).toEqual([D.html]);
   });
 });
+
+describe("views.adminList { hideEmptyAutoBoards } (the Home picker's list)", () => {
+  const W_AUTO = randomUUID();
+  const AUTO: Record<string, string> = {};
+
+  async function board(
+    key: string,
+    opts: { edited?: boolean; blocks?: unknown[]; scoped?: boolean }
+  ) {
+    const id = randomUUID();
+    AUTO[key] = id;
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, category, scope_profile_ids, query, config, metadata, created_at, updated_at)
+       values ($1, $2, $3, $4, 'bento', 'structured', '{}'::uuid[], '{}'::jsonb, $5::jsonb, $6::jsonb, now(), now() + ($7 || ' minutes')::interval)`,
+      [
+        id,
+        W_AUTO,
+        MEMBER,
+        key,
+        JSON.stringify({ blocks: opts.blocks ?? [] }),
+        JSON.stringify(opts.scoped === false ? {} : { scopedSurface: "true" }),
+        opts.edited ? "5" : "0",
+      ]
+    );
+  }
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Auto',$2,'{}'::jsonb)`,
+      [W_AUTO, MEMBER]
+    );
+    await board("auto-empty", {});
+    await board("auto-edited-empty", { edited: true });
+    await board("auto-with-blocks", { blocks: [{ id: "b1" }] });
+    await board("hand-made-empty", { scoped: false });
+  });
+
+  const ids = async (input: Record<string, unknown>) =>
+    (await listViews({ workspaceId: W_AUTO, ...input })).items
+      .map((v) => v.id)
+      .sort();
+
+  it("an empty, never-edited auto-made board is absent; an edited one, one with blocks and a hand-made one stay", async () => {
+    expect(await ids({ hideEmptyAutoBoards: true })).toEqual(
+      [
+        AUTO["auto-edited-empty"],
+        AUTO["auto-with-blocks"],
+        AUTO["hand-made-empty"],
+      ]
+        .map((x) => x!)
+        .sort()
+    );
+    const page = await listViews({
+      workspaceId: W_AUTO,
+      hideEmptyAutoBoards: true,
+    });
+    expect(page.total).toBe(3);
+  });
+
+  it("without the flag the admin's tidy-up list keeps every row", async () => {
+    expect(await ids({})).toContain(AUTO["auto-empty"]);
+    expect((await listViews({ workspaceId: W_AUTO })).total).toBe(4);
+  });
+});

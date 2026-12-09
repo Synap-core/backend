@@ -328,6 +328,7 @@ export function deriveThingNextMove(
         label: `Your move: ${next.label}`,
         reason: `Its next step is "${next.label}", and only a person may move it there.`,
         to: next.key,
+        personOnly: true,
       }
     : {
         kind: "step",

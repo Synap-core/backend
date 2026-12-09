@@ -47,6 +47,8 @@ import {
   MACHINE_AGENT_TYPE,
   agentDisplayName,
   type AgentEffectiveWriteMode,
+  computerTakesOf,
+  type WorkProtocol,
 } from "@synap-core/types/agents";
 import { readEffectiveAgentWriteMode } from "@synap/database/agent-governance";
 import type { ComputerBelongsTo } from "@synap-core/types/computers";
@@ -82,6 +84,8 @@ interface KeyRow {
   /** On a COMPUTER's key: its waker's last poll (the wake lease, `computer-waker.ts`). */
   workerServedAt: Date | null;
   createdAt: Date;
+  /** What the key may do (`host.runner`, `box.runner`, ...). */
+  scope: string[] | null;
 }
 
 export function machineKeyState(
@@ -142,12 +146,25 @@ export interface MachineView {
   /** "Wakes agents" is on: the pod may count on this computer's waker. */
   wakesAgents: boolean;
   /**
+   * The work it takes, by work protocol (`agentMetadata.takes`,
+   * `computerTakesOf`): `null` = every protocol, the default.
+   */
+  takes: WorkProtocol[] | null;
+  /**
    * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
    * waker ever ran on it; `online` = it polled within the wake lease.
    */
   waker: ComputerWaker | null;
   /** "Installs from the pod" is on: the computer installs software on itself. */
   hostsServices: boolean;
+  /**
+   * One of its live keys carries `host.runner` (`liveKeyCarriesHostRunner`):
+   * what the host-job door reads. The switch on with this false = installs
+   * wait (the key predates the switch; a switch toggle or a reconnect fixes it).
+   */
+  hostRunnerKey: boolean;
+  /** When its host runner last leased (`hostRunnerSeenAt`); null = never. */
+  hostRunnerSeenAt: Date | null;
   /** Whose computer it is (0388). Null only on a row written before it. */
   belongsTo: ComputerBelongsTo | null;
   agents: HostedAgentView[];
@@ -169,10 +186,101 @@ function pickKey(rows: KeyRow[], now: number): KeyRow | null {
   );
 }
 
+/**
+ * Whether a computer's newest key reads "revoked" (`machineKeyState`, the
+ * roster's one rule). A computer with a live, expired or no key at all is
+ * not: only a revoked one is measured, never a missing key.
+ */
+export async function isMachineRevoked(
+  machineUserId: string,
+  now: number = Date.now()
+): Promise<boolean> {
+  const keys = await db
+    .select({
+      id: apiKeys.id,
+      userId: apiKeys.userId,
+      isActive: apiKeys.isActive,
+      expiresAt: apiKeys.expiresAt,
+      revokedAt: apiKeys.revokedAt,
+      lastUsedAt: apiKeys.lastUsedAt,
+      workerServedAt: apiKeys.workerServedAt,
+      createdAt: apiKeys.createdAt,
+      scope: apiKeys.scope,
+    })
+    .from(apiKeys)
+    .where(eq(apiKeys.userId, machineUserId));
+  return machineKeyState(pickKey(keys, now), now) === "revoked";
+}
+
 function newest(dates: Array<Date | null>): Date | null {
   let best: Date | null = null;
   for (const d of dates) if (d && (!best || d > best)) best = d;
   return best;
+}
+
+/**
+ * Does one of these keys, live (not revoked, active, not expired), carry
+ * `host.runner`? The ONE rule for "its key takes installs": the host-job
+ * door (`resolveHostRunner`) reads the calling key's scope, so the switch
+ * (`hostsServices`) alone can say "on" while no key may lease a job.
+ */
+export function liveKeyCarriesHostRunner(
+  keys: ReadonlyArray<
+    Pick<KeyRow, "isActive" | "expiresAt" | "revokedAt" | "scope">
+  >,
+  now: number = Date.now()
+): boolean {
+  return keys.some((k) => {
+    const state = machineKeyState(k, now);
+    return (
+      (state === "active" || state === "expiring") &&
+      (k.scope ?? []).includes(HOST_RUNNER_SCOPE)
+    );
+  });
+}
+
+/**
+ * The computers among `machineIds` whose live key carries `host.runner`, in
+ * ONE read (for the reads that do not go through the roster).
+ */
+export async function loadHostRunnerKeyHolders(
+  machineIds: readonly string[]
+): Promise<Set<string>> {
+  const unique = [...new Set(machineIds)];
+  if (unique.length === 0) return new Set();
+  const rows = await db
+    .select({
+      userId: apiKeys.userId,
+      isActive: apiKeys.isActive,
+      expiresAt: apiKeys.expiresAt,
+      revokedAt: apiKeys.revokedAt,
+      scope: apiKeys.scope,
+    })
+    .from(apiKeys)
+    .where(and(inArray(apiKeys.userId, unique), isNull(apiKeys.revokedAt)));
+  const now = Date.now();
+  return new Set(
+    unique.filter((id) =>
+      liveKeyCarriesHostRunner(
+        rows.filter((r) => r.userId === id),
+        now
+      )
+    )
+  );
+}
+
+/**
+ * When the computer's host runner (`synap worker`) last leased, as the lease
+ * door notes it (`noteHostRunner`: `agentMetadata.hostRunner.seenAt`); null
+ * when it never did.
+ */
+export function hostRunnerSeenAt(agentMetadata: unknown): Date | null {
+  const seen = (
+    (agentMetadata ?? {}) as { hostRunner?: { seenAt?: unknown } | null }
+  ).hostRunner?.seenAt;
+  if (typeof seen !== "string") return null;
+  const d = new Date(seen);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 const keyView = (k: KeyRow | null, now: number): MachineKeyView | null =>
@@ -323,6 +431,7 @@ async function loadMachineViews(
       lastUsedAt: apiKeys.lastUsedAt,
       workerServedAt: apiKeys.workerServedAt,
       createdAt: apiKeys.createdAt,
+      scope: apiKeys.scope,
     })
     .from(apiKeys)
     .where(inArray(apiKeys.userId, principalIds));
@@ -370,6 +479,7 @@ async function loadMachineViews(
         accessName: labels.length > 0 ? [...new Set(labels)].join(", ") : null,
         runsScripts: meta.runsScripts === true,
         wakesAgents: wakesAgentsOf(meta),
+        takes: computerTakesOf(meta),
         waker: computerWakerOf(
           {
             wakerSeenAt: newest(own.map((k) => k.workerServedAt)),
@@ -378,6 +488,8 @@ async function loadMachineViews(
           new Date(now)
         ),
         hostsServices: meta.hostsServices === true,
+        hostRunnerKey: liveKeyCarriesHostRunner(own, now),
+        hostRunnerSeenAt: hostRunnerSeenAt(m.meta),
         belongsTo: m.belongsTo ?? null,
         agents: hosted
           .filter((a) => a.hostUserId === m.id)
@@ -535,6 +647,29 @@ export async function setMachineWakesAgents(
       agentMetadata: enabled
         ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || '{"wakesAgents": true}'::jsonb`
         : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'wakesAgents'`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(eq(users.id, machineUserId), eq(users.agentType, MACHINE_AGENT_TYPE))
+    );
+}
+
+/**
+ * "Takes" (decision a47cab7b): the work protocols this computer takes, or
+ * `null` for every protocol (the key is removed). Recorded on the computer
+ * (`agentMetadata.takes`); the hand-off refusal (`handOffRefusal`) and the
+ * waker's work list read it. A setting only: no key changes.
+ */
+export async function setMachineTakes(
+  machineUserId: string,
+  takes: readonly WorkProtocol[] | null
+): Promise<void> {
+  await db
+    .update(users)
+    .set({
+      agentMetadata: takes
+        ? drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) || jsonb_build_object('takes', ${JSON.stringify(takes)}::jsonb)`
+        : drizzleSql`coalesce(${users.agentMetadata}, '{}'::jsonb) - 'takes'`,
       updatedAt: new Date(),
     })
     .where(

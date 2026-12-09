@@ -672,8 +672,10 @@ const REENTRY_CLASS: Record<string, Classification> = {
   // PDF tools (W1): each handler builds the relations caller and hands it to
   // `runPdfVerb` (services/pdf/run-pdf-verb.ts), which links each new file
   // `derived_from` its source through `relations.create` (one-hop escape).
-  // The new FILE goes through `createGovernedFileEntityFromBuffer` →
-  // `entities.create`, a governed door this scan does not see (limitation b).
+  // The new FILE goes through the one door for outside media
+  // (`holdExternalMedia` → `createGovernedFileEntityForStoredDocument` →
+  // `entities.create`), a governed door this scan does not see (limitation b);
+  // the door's link step calls the caller the handler built.
   // `pdf.merge` is HIGH-RISK by name ("merge" is a destructive action word),
   // although it deletes nothing: the sources are kept.
   "pdf.ocr": "gated",

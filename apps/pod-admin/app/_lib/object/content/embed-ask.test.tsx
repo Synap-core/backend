@@ -190,6 +190,7 @@ describe("an open ask", () => {
     expect(html).toContain('aria-label="Question waiting for your answer"');
     expect(html).toContain('aria-live="polite"');
     expect(text(html)).not.toContain("Message the AI");
+    expect(text(html)).not.toContain("Open the conversation");
     expect(text(html)).toContain("Your answer");
   });
 
@@ -241,7 +242,10 @@ describe("an open ask", () => {
       />
     );
     expect(answered()).toBe(1);
-    expect(text(html)).toContain("Message the AI");
+    // The default card's door to the conversation (under More), which the
+    // embed leaves out; no "Message the AI" on any card.
+    expect(text(html)).toContain("Open the conversation");
+    expect(text(html)).not.toContain("Message the AI");
   });
 
   it("each way the shared card settles passes its kind (attest, hand-back, refusal, answer)", () => {

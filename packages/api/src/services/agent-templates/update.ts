@@ -14,35 +14,35 @@
  *  3. `checkPermissionOrPropose` (`agentTemplate/update`). A change of `wake`
  *     or `harness` is a person's: an agent's write of one always proposes.
  *  4. One UPDATE of the changed columns; `metadata` is shallow-merged onto
- *     the row's bag, as the other kinds' update doors do.
+ *     the row's bag, as the other kinds' update doors do. A change of what a
+ *     computer runs (`templateRunHash` of wake + run) clears the run mark
+ *     (`tried_hash`, `tried_at`): the template is not tried here until it
+ *     runs again (decision 99fec634), even if a later update brings the old
+ *     wake back.
  */
 
 import { TRPCError } from "@trpc/server";
 import { db, eq, getActingAgentUserId } from "@synap/database";
 import { agentTemplates } from "@synap/database/schema";
-import { parseAgentTemplateSpec } from "@synap-core/types/agents";
+import {
+  AGENT_TEMPLATE_FIELDS,
+  AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+  readAgentTemplateSpec,
+} from "./install.js";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import type { WriteOutcome } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
+import { templateRunHash } from "@synap-core/types/agent-template";
 
-/** The columns install writes and baselines (`install.ts`). */
-export const AGENT_TEMPLATE_FIELDS = [
-  "name",
-  "harness",
-  "aliases",
-  "worker",
-  "tried",
-  "detect",
-  "wake",
-  "practices",
-  "toolProfile",
-  "toolGroups",
-] as const;
-
-/** Changed only by a person: an agent's write of one always proposes. */
-export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = ["wake", "harness"] as const;
+// The field lists live beside the install that writes them (`install.ts`),
+// so the reconcile reads the same person-only list without importing this
+// door; re-exported here for its readers.
+export {
+  AGENT_TEMPLATE_FIELDS,
+  AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+} from "./install.js";
 
 /** The program a `wake` starts, or null when there is none. */
 function programOf(wake: unknown): string | null {
@@ -59,18 +59,12 @@ function assertValidAfter(name: string, next: Record<string, unknown>): void {
       message: `The update of the agent template "${name}" is refused: it needs a name. Nothing was written.`,
     });
   }
-  const parsed = parseAgentTemplateSpec({
-    harness: next.harness,
-    aliases: next.aliases,
-    worker: next.worker,
-    tried: next.tried,
-    // Stored as null when absent; the parser reads an absent field.
-    detect: next.detect ?? undefined,
-    wake: next.wake ?? undefined,
-    practices: next.practices,
-    toolProfile: next.toolProfile ?? undefined,
-    toolGroups: next.toolGroups ?? undefined,
-  });
+  // Stored as null when absent; the schema reads an absent field.
+  const spec: Record<string, unknown> = {};
+  for (const k of AGENT_TEMPLATE_FIELDS) {
+    if (k !== "name" && next[k] != null) spec[k] = next[k];
+  }
+  const parsed = readAgentTemplateSpec(spec, name);
   if (!parsed.ok) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -156,10 +150,15 @@ export async function updateAgentTemplate(
     return { status: "proposed", proposalId: perm.proposalId };
   }
 
+  const runChanged =
+    ("wake" in patch || "run" in patch) &&
+    (await templateRunHash({ ...live, ...patch } as typeof row)) !==
+      (await templateRunHash(row));
   await db
     .update(agentTemplates)
     .set({
       ...(patch as Partial<typeof agentTemplates.$inferInsert>),
+      ...(runChanged ? { triedHash: null, triedAt: null } : {}),
       ...(input.metadata
         ? { metadata: { ...(row.metadata ?? {}), ...input.metadata } }
         : {}),

@@ -439,9 +439,9 @@ describe("content is drawn, never injected", () => {
         // Storage's disk forecast: the bundle's `forecast` cell, placed by
         // the page (`storage-view.test.tsx`).
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
-        // The pod's maps: the bundle's `data-map`, `engine-map` and
-        // `kinds-map` cells, one frame per page (/data, /engine, /kinds in
-        // its map view): `graph-cell.test.tsx`.
+        // The pod's maps: the bundle's `data-map`, `engine-map`,
+        // `kinds-map` and `entity-graph` cells, one frame per page (/data,
+        // /engine, /kinds in its map view, /entities): `graph-cell.test.tsx`.
         join("app", "_lib", "graph-cell", "graph-cell.tsx"),
         join("app", "proposal", "[id]", "ProposedRendered.tsx"),
         // A pending request to create a document, drawn by the document
@@ -505,6 +505,18 @@ describe("content is drawn, never injected", () => {
         // one body frame at most (`engine-home-renderer.test.ts`).
         join("app", "(admin)", "automations", "[id]", "page.tsx"),
         join("app", "(admin)", "processes", "[id]", "page.tsx"),
+        // Data and Engine (decision 573c6a88): the section's map as the
+        // screen (`GraphMapView`), one frame per page (`graph-cell.test.tsx`).
+        join(
+          "app",
+          "(admin)",
+          "components",
+          "map-section",
+          "map-section-page.tsx"
+        ),
+        // The Entities page (decision 2329f2e0): the whole graph as the
+        // screen of its map view (`GraphMapView`), one frame per page.
+        join("app", "(admin)", "entities", "entity-graph-view.tsx"),
         join("app", "_lib", "beside", "beside-panel.tsx"),
         join("app", "open", "_views", "automation-view.tsx"),
         join("app", "open", "_views", "capability-view.tsx"),

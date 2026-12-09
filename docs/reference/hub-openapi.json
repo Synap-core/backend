@@ -3242,7 +3242,8 @@
               "data-changes",
               "hand-offs",
               "knowledge",
-              "bookkeeping"
+              "bookkeeping",
+              "heads-up"
             ],
             "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
           },
@@ -7572,6 +7573,10 @@
             "required": ["id", "name"]
           },
           "wakesAgents": { "type": "boolean" },
+          "takes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["code", "work-folder"] }
+          },
           "leaseMs": { "type": "integer" },
           "agents": {
             "type": "array",
@@ -7596,9 +7601,10 @@
                     "type": "object",
                     "properties": {
                       "id": { "type": "string" },
-                      "resume": { "type": "boolean", "enum": [true] }
+                      "resume": { "type": "boolean", "enum": [true] },
+                      "running": { "type": "boolean" }
                     },
-                    "required": ["id"]
+                    "required": ["id", "running"]
                   }
                 }
               },
@@ -7617,6 +7623,7 @@
         "required": [
           "computer",
           "wakesAgents",
+          "takes",
           "leaseMs",
           "agents",
           "unreadable"
@@ -7696,6 +7703,72 @@
           "agentType": { "type": "string", "minLength": 1, "maxLength": 64 }
         },
         "required": ["agentUserId"]
+      },
+      "AgentTemplateLean": {
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "harness": { "type": "string" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "worker": { "type": "boolean" },
+          "tried": { "type": "boolean" },
+          "detect": {},
+          "mcp": {},
+          "accepts": {
+            "type": ["array", "null"],
+            "items": { "type": "string" }
+          },
+          "requires": {},
+          "run": {},
+          "wake": {},
+          "timeoutSeconds": { "type": ["integer", "null"] }
+        },
+        "required": [
+          "slug",
+          "name",
+          "harness",
+          "aliases",
+          "worker",
+          "tried",
+          "accepts",
+          "timeoutSeconds"
+        ]
+      },
+      "AgentTemplate": {
+        "allOf": [
+          { "$ref": "#/components/schemas/AgentTemplateLean" },
+          {
+            "type": "object",
+            "properties": {
+              "practices": {
+                "type": "object",
+                "properties": {
+                  "skills": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["skills"]
+              },
+              "toolProfile": { "type": ["string", "null"] },
+              "toolGroups": { "type": "array", "items": { "type": "string" } },
+              "launch": {},
+              "reopen": {},
+              "doors": {
+                "type": ["array", "null"],
+                "items": { "type": "string" }
+              },
+              "triedAt": { "type": ["string", "null"] },
+              "version": { "type": ["string", "null"] }
+            },
+            "required": [
+              "practices",
+              "toolProfile",
+              "toolGroups",
+              "doors",
+              "triedAt",
+              "version"
+            ]
+          }
+        ]
       },
       "InstallationRequestApplied": {
         "anyOf": [
@@ -7864,6 +7937,27 @@
             "required": ["state", "reason", "since", "reportedAt"],
             "description": "What the tool last said about itself (running, paused by the person, or stopped with its reason); null when it said nothing or what it said is older than its check window"
           },
+          "waiting": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "INSTALLS_OFF",
+                  "INSTALLS_KEY_MISSING",
+                  "PREREQUISITE",
+                  "NOT_QUEUED",
+                  "RUNNER_NEVER_SEEN",
+                  "RUNNER_QUIET",
+                  "QUEUED"
+                ]
+              },
+              "text": { "type": "string" },
+              "since": { "type": ["string", "null"] }
+            },
+            "required": ["reason", "text", "since"],
+            "description": "Why a planned installation has not started: the switch is off (INSTALLS_OFF), it is on but no live key of the computer carries it (INSTALLS_KEY_MISSING), no job of it is queued because it waits for a prerequisite (PREREQUISITE) or nothing queued it (NOT_QUEUED), the computer's runner never asked for work (RUNNER_NEVER_SEEN) or not since `since` (RUNNER_QUIET), else QUEUED; `text` is the sentence for the person. Null when it is not planned or a job of it is running"
+          },
           "updatedAt": { "type": "string" }
         },
         "required": [
@@ -7887,6 +7981,7 @@
           "postInstall",
           "postInstallProblem",
           "toolState",
+          "waiting",
           "updatedAt"
         ]
       },
@@ -18033,6 +18128,17 @@
                               "type": "array",
                               "items": { "type": "string", "minLength": 1 }
                             },
+                            "methods": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": {}
+                              }
+                            },
+                            "preference": {
+                              "type": "array",
+                              "items": { "type": "string" }
+                            },
                             "executor": {
                               "type": "string",
                               "enum": ["is-agent", "external-agent", "hybrid"]
@@ -18106,6 +18212,10 @@
                               "maximum": 300
                             },
                             "requires": {
+                              "type": "array",
+                              "items": { "type": "string" }
+                            },
+                            "methods": {
                               "type": "array",
                               "items": { "type": "string" }
                             }
@@ -44122,7 +44232,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -47584,6 +47695,7 @@
                     "items": { "type": "string" }
                   },
                   "addAgentId": { "type": "string", "minLength": 1 },
+                  "removeAgentId": { "type": "string", "minLength": 1 },
                   "outcomes": {
                     "type": "array",
                     "items": {
@@ -48571,7 +48683,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -54079,6 +54192,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54198,6 +54312,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54401,6 +54516,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -54516,6 +54632,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -60141,6 +60258,123 @@
         }
       }
     },
+    "/agent-templates": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "The agent templates installed on this pod (lean)",
+        "description": "A computer's own key or the person's. Every installed agent template with what a computer needs to detect, connect and run its program. `tried` is the effective one: the official catalog's, or a run that proved this wake and run on this pod.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The installed templates, by slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "templates": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTemplateLean"
+                      }
+                    }
+                  },
+                  "required": ["templates"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The templates could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent-templates/{slug}": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "One installed agent template (full record)",
+        "description": "A computer's own key or the person's. The installed template `slug` with every field the pod keeps for it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "template": { "$ref": "#/components/schemas/AgentTemplate" }
+                  },
+                  "required": ["template"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No template installed by that slug",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The template could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/installations/request": {
       "post": {
         "tags": ["Installations"],
@@ -60308,7 +60542,7 @@
       "post": {
         "tags": ["HostJobs"],
         "summary": "Lease the next host job of an installation on this computer",
-        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
+        "description": "Answers `{ job: null }` when nothing is due. The job names the installation's kind (`service` | `tool`), its approved manifest and version; an `agent_add` job (leased only when `jobKinds` names it) has no installation, its `spec` says which agent to add. Every lease is also the computer reporting: `manifest` (optional, the device manifest v1) is stored on its device, and `device` says what was recorded (`manifest`: accepted, absent or refused with `error`); it never fails the lease. `waitSeconds` (0 to 25) holds an empty lease open until a job for this computer is queued, or that long (a long poll): the job starts in about a second instead of at the runner's next pass. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -60332,6 +60566,15 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 25
+                  },
+                  "jobKinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32
+                    },
+                    "maxItems": 20
                   }
                 },
                 "additionalProperties": {}
@@ -60639,14 +60882,14 @@
         },
         "responses": {
           "200": {
-            "description": "Stored",
+            "description": "Stored (`installationId` null for an `agent_add`)",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "installationId": { "type": "string" },
-                    "status": { "type": "string" }
+                    "installationId": { "type": ["string", "null"] },
+                    "status": { "type": ["string", "null"] }
                   },
                   "required": ["installationId", "status"]
                 }
@@ -60814,6 +61057,125 @@
         }
       }
     },
+    "/host-jobs/{id}/agent-key": {
+      "post": {
+        "tags": ["HostJobs"],
+        "summary": "Collect the key of the agent an agent_add job adds, once",
+        "description": "Only for a running `agent_add` job (after its `running` heartbeat), and only once: a second call is 409 `ALREADY_COLLECTED`. The key is minted at this call (never before), live at once, and replaces the agent's earlier keys. Write it into the agent's MCP config; never log it. Only a connected computer's own key holding `host.runner` (\"Installs from the pod\" on that computer); any other caller, an agent hosted on the computer included, is refused `NOT_A_COMPUTER` (403).",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "leaseId": { "type": "string", "format": "uuid" }
+                },
+                "required": ["leaseId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The agent and its key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agentUserId": { "type": "string" },
+                    "agentType": { "type": "string" },
+                    "templateSlug": { "type": "string" },
+                    "role": { "type": ["string", "null"] },
+                    "seat": { "type": ["string", "null"] },
+                    "displayName": { "type": "string" },
+                    "apiKey": { "type": "string" },
+                    "keyId": { "type": "string" },
+                    "expiresAt": { "type": ["string", "null"] }
+                  },
+                  "required": [
+                    "agentUserId",
+                    "agentType",
+                    "templateSlug",
+                    "role",
+                    "seat",
+                    "displayName",
+                    "apiKey",
+                    "keyId",
+                    "expiresAt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer, or no host.runner scope",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job for an installation on this computer",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The lease is no longer held",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "The key could not be made",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/host-jobs/{id}/finish": {
       "post": {
         "tags": ["HostJobs"],
@@ -60972,7 +61334,7 @@
                       "type": "string",
                       "enum": ["done", "failed", "stopped"]
                     },
-                    "installationStatus": { "type": "string" },
+                    "installationStatus": { "type": ["string", "null"] },
                     "files": {
                       "type": "array",
                       "items": { "type": "object", "additionalProperties": {} }

@@ -21,6 +21,7 @@ import {
   type AgentWakeInput,
 } from "../agent-wake.js";
 import type { InstalledAgentTemplate } from "../../agent-templates/installed.js";
+import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 
 const CLAUDE = resolveAgentTemplate({ agentType: "claude-code" })!;
 const CLAUDE_WAKE: AgentTemplateWake = {
@@ -33,6 +34,12 @@ const HERMES_WAKE: AgentTemplateWake = {
   program: "hermes",
   args: ["chat", "-q", "{prompt}"],
   params: { prompt: { type: "text", required: true } },
+};
+/** How a Claude Code run is read, as an installed template carries it. */
+const CLAUDE_RUN = {
+  output: "stream-json" as const,
+  verdict: "worker-result-line" as const,
+  mcpArgs: ["--mcp-config", "{mcpConfig}"],
 };
 const CURSOR = resolveAgentTemplate({ agentType: "cursor" })!;
 
@@ -56,12 +63,29 @@ describe("resolveAgentTemplate — the one template seam", () => {
       label: "Claude Code",
       version: null,
       wakes: true,
-      // Built in: the pod holds no wake block to serve a runner.
-      wake: null,
+      // Built in: the official template's wake, as the catalog publishes it
+      // (a runner needs no copy of its own).
+      wake: officialAgentTemplateOf("claude-code")!.spec.wake,
+      run: null,
+      // Built in: declares no accepts, so every work protocol.
+      accepts: null,
     });
+    expect(CLAUDE.wake?.program).toBe("claude");
     expect(resolveAgentTemplate({ agentType: "codex" })).toMatchObject({
       label: "Codex",
       wakes: true,
+      wake: { program: "codex" },
+    });
+  });
+
+  it("whether a built-in template wakes is the official yaml's wake, not a hand list", () => {
+    // Hermes: official, never in the old hand list of wakeable harnesses.
+    expect(resolveAgentTemplate({ agentType: "hermes" })).toMatchObject({
+      slug: "hermes",
+      label: "Hermes Agent",
+      version: null,
+      wakes: true,
+      wake: { program: "hermes" },
     });
   });
 
@@ -80,6 +104,11 @@ describe("resolveAgentTemplate — the one template seam", () => {
         worker: true,
         wakes: true,
         wake: CLAUDE_WAKE,
+        run: CLAUDE_RUN,
+        accepts: ["code"],
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-0123456789ab",
       },
       {
@@ -90,6 +119,11 @@ describe("resolveAgentTemplate — the one template seam", () => {
         worker: true,
         wakes: true,
         wake: HERMES_WAKE,
+        run: null,
+        accepts: null,
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-ba9876543210",
       },
     ];
@@ -101,12 +135,15 @@ describe("resolveAgentTemplate — the one template seam", () => {
       version: "h-0123456789ab",
       wakes: true,
       wake: CLAUDE_WAKE,
+      // How its run is read is served with its wake: a runner needs no copy.
+      run: CLAUDE_RUN,
+      // What it accepts is the installed template's.
+      accepts: ["code"],
     });
-    // A type the built-in registry never had: only the catalog names it.
-    expect(resolveAgentTemplate({ agentType: "hermes" })).toBeNull();
-    expect(resolveAgentTemplate({ agentType: "hermes" }, installed)?.slug).toBe(
-      "hermes"
-    );
+    // Installed, its catalog version names it, over the floor's built-in row.
+    expect(
+      resolveAgentTemplate({ agentType: "hermes" }, installed)
+    ).toMatchObject({ slug: "hermes", version: "h-ba9876543210" });
     // The wake block a runner starts the agent with is the installed one, as installed.
     expect(
       resolveAgentTemplate({ agentType: "hermes" }, installed)?.wake
@@ -123,6 +160,11 @@ describe("resolveAgentTemplate — the one template seam", () => {
         worker: true,
         wakes: true,
         wake: CLAUDE_WAKE,
+        run: CLAUDE_RUN,
+        accepts: ["code"],
+        launch: null,
+        reopen: null,
+        doors: null,
         version: "h-0123456789ab",
       },
     ];

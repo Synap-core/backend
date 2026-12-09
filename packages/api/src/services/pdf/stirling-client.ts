@@ -69,6 +69,7 @@ export const PDF_REFUSAL_CODES = {
   unsupportedType: "UNSUPPORTED_TYPE",
   documentNotReadable: "DOCUMENT_NOT_READABLE",
   notATextDocument: "NOT_A_TEXT_DOCUMENT",
+  resultNotKept: "PDF_RESULT_NOT_KEPT",
 } as const;
 
 /**

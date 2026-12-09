@@ -58,6 +58,7 @@ const ROLE_AWARE_KINDS: ReadonlySet<string> = new Set([
   "workspace",
   "project",
   "playbook",
+  "automation",
   "capability",
   "agent",
 ]);

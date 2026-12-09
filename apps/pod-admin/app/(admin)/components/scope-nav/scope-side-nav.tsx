@@ -10,15 +10,23 @@
  *   ‹ Your pod         back to the console (its nav comes back)
  *   <name>
  *   Home
- *   Leads              a kind, its plural noun
- *     Find leads       a process that works it
- *   Processes ›  Views ›  Goals ›  Spaces ›  Chats ›   (doors, empty ones omitted)
+ *   Goals ›  Spaces ›  (a project; empty ones omitted)
+ *   Display ›  Data ›  Engine ›   the pod's sections, filtered to the scope
+ *   Chats ›            (a space; always shown)
  *   Settings           (a space)
+ *
+ * Display, Data and Engine ARE the pod sidebar's sections (founder, 9 Dec
+ * 2026: "reuse the same capabilities already done by the main product
+ * sidebar"): the same section views (`sectionFor`, console-nav), the same
+ * row and arrow (`SidebarSection`, `DrawerSection`), the same words and
+ * the same open lists, every door carrying the scope (`scopedSectionView`).
+ * Chats cannot be hidden (founder, 9 Dec 2026: "The chat part should be
+ * kept"); the per-browser hide #1755 kept is forgotten on mount.
  *
  * Widths: ≥ md a 224px column; < md the same rows in a left drawer (a
  * sheet) opened from the top bar's menu button, with 44px rows. States:
- * loading (row skeletons), not found (no Retry), failed (Retry), an empty
- * space INVITES to add a kind, a part that failed says so with Retry.
+ * loading (row skeletons), not found (no Retry), failed (Retry), a part
+ * that failed says so with Retry.
  */
 import {
   Button,
@@ -29,63 +37,88 @@ import {
 } from "@heroui/react";
 import type {
   SpaceNav,
+  SpaceNavGroup,
   SpaceNavGroupKey,
   SpaceNavRow,
   SpaceNavScope,
+  SpaceNavSection,
   SpaceNavTarget,
 } from "@synap-core/types/space-nav";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import {
-  Boxes,
   Building2,
   ChevronLeft,
-  FileText,
   House,
-  LayoutDashboard,
   MessagesSquare,
   PanelRight,
   PanelRightDashed,
-  Plus,
   Settings,
   Target,
-  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useState, type ReactNode } from "react";
-import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  activeNavId,
+  activeSectionId,
+  navSection,
+  sectionFor,
+  type NavSectionView,
+} from "../../../../lib/console-nav";
+import { useT } from "../../../../lib/i18n/locale-provider";
 import { useBeside } from "../../../_lib/beside/beside-host";
 import { CATALOGS as BESIDE_CATALOGS } from "../../../_lib/beside/copy";
+import {
+  DrawerSection,
+  SidebarSection,
+  useNavWords,
+  useOpenSections,
+} from "../side-nav";
+import { useConsoleRole } from "../side-nav-role";
+import { NAV_ICONS } from "../nav-icons";
 import { SCOPE_NAV_CATALOGS } from "./copy";
-import { activeRowKey, scopeHref } from "./scope";
+import { activeRowKey, scopeHref, scopedSectionView } from "./scope";
 import { useScopeNav, type ScopeNavState } from "./use-scope-nav";
 
-const ICONS: Record<SpaceNavTarget["kind"], LucideIcon> = {
-  home: House,
-  settings: Settings,
-  "add-kind": Plus,
-  kind: Boxes,
-  "all-kinds": Boxes,
-  process: Workflow,
-  "all-processes": Workflow,
-  view: LayoutDashboard,
-  document: FileText,
-  goal: Target,
-  chat: MessagesSquare,
-  space: Building2,
-};
+/**
+ * Where #1755 kept a hidden Chats group, per browser. Never read again:
+ * Chats always show, and the key is removed so nothing is left behind.
+ */
+export const RETIRED_HIDDEN_CHATS_KEY = "pod-console.scope-nav.hidden.chats";
+
+/** Forget the retired hide (a storage that throws keeps nothing anyway). */
+export function forgetHiddenChats(
+  storage: Pick<Storage, "removeItem"> | null | undefined
+): void {
+  try {
+    storage?.removeItem(RETIRED_HIDDEN_CHATS_KEY);
+  } catch {
+    // Nothing to forget in a storage that cannot be reached.
+  }
+}
+
+function iconOf(target: SpaceNavTarget): LucideIcon {
+  switch (target.kind) {
+    case "home":
+      return House;
+    case "settings":
+      return Settings;
+    case "section":
+      // The pod sidebar's own icon (console-nav NAV_GROUPS).
+      return NAV_ICONS[navSection(target.section).icon];
+    case "goal":
+      return Target;
+    case "chat":
+      return MessagesSquare;
+    case "space":
+      return Building2;
+  }
+}
 
 const GROUP_WORD: Record<
-  Exclude<SpaceNavGroupKey, "kinds">,
-  | "scope.group.processes"
-  | "scope.group.views"
-  | "scope.group.goals"
-  | "scope.group.spaces"
-  | "scope.group.chats"
+  SpaceNavGroupKey,
+  "scope.group.goals" | "scope.group.spaces" | "scope.group.chats"
 > = {
-  processes: "scope.group.processes",
-  views: "scope.group.views",
   goals: "scope.group.goals",
   spaces: "scope.group.spaces",
   chats: "scope.group.chats",
@@ -266,6 +299,7 @@ export function ScopeNavView({
           nav={state.nav}
           retry={state.retry}
           size={size}
+          pathname={pathname}
           active={activeRowKey(state.nav, pathname, search)}
           onNavigate={onNavigate}
         />
@@ -279,6 +313,7 @@ function ReadyNav({
   nav,
   retry,
   size,
+  pathname,
   active,
   onNavigate,
 }: {
@@ -286,11 +321,18 @@ function ReadyNav({
   nav: SpaceNav;
   retry: () => void;
   size: Size;
+  pathname: string;
   active: string | null;
   onNavigate?: () => void;
 }) {
   const t = useT(SCOPE_NAV_CATALOGS);
-  const locale = useConsoleLocale();
+  useEffect(() => {
+    try {
+      forgetHiddenChats(window.localStorage);
+    } catch {
+      // No storage: nothing was kept.
+    }
+  }, []);
   const word = (row: SpaceNavRow): string => {
     if (row.label) return row.label;
     switch (row.target.kind) {
@@ -298,31 +340,41 @@ function ReadyNav({
         return t("scope.row.home");
       case "settings":
         return t("scope.row.settings");
-      case "add-kind":
-        return t("scope.row.addKind");
-      case "document":
-        return resolveObjectNoun("document", locale);
       default:
         return "";
     }
   };
-  const row = (r: SpaceNavRow, child = false) => (
+  const row = (r: SpaceNavRow) => (
     <NavRow
       key={r.key}
       href={scopeHref(nav.scope, r.target)}
       label={word(r)}
-      Icon={child ? null : ICONS[r.target.kind]}
+      Icon={iconOf(r.target)}
       active={active === r.key}
       size={size}
-      child={child}
       onNavigate={onNavigate}
+    />
+  );
+  const group = (g: SpaceNavGroup) => (
+    <NavGroup
+      key={g.key}
+      title={t(GROUP_WORD[g.key])}
+      rows={g.rows}
+      cap={g.cap}
+      activeKey={active}
+      renderRow={(r) => <li key={r.key}>{row(r)}</li>}
+      size={size}
     />
   );
 
   return (
     <>
+      {/* `shrink-0`: a truncating line in the scrolling column would shrink
+          under the rows below once the nav is taller than the window, and
+          the Home row would cover the space's name. */}
       <p
-        className="truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
+        className="shrink-0 truncate px-2.5 pb-2 pt-3 text-[15px] font-semibold leading-normal text-foreground"
+        data-scope-title=""
         style={{ fontFamily: "var(--synap-font-heading)" }}
         title={name}
       >
@@ -332,41 +384,18 @@ function ReadyNav({
         <li>{row(nav.home)}</li>
       </ul>
 
-      {nav.groups.map((group) => (
-        <NavGroup
-          key={group.key}
-          title={group.key === "kinds" ? null : t(GROUP_WORD[group.key])}
-          rows={group.rows}
-          cap={group.cap}
-          allHref={group.all ? scopeHref(nav.scope, group.all) : null}
-          activeKey={active}
-          renderRow={(r) => (
-            <li key={r.key}>
-              {row(r)}
-              {r.children && r.children.length > 0 && (
-                <ul className="mb-1 ml-[18px] mt-px flex flex-col gap-px border-l border-foreground/[0.08] pl-2">
-                  {r.children.map((c) => (
-                    <li key={c.key}>{row(c, true)}</li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          )}
-          size={size}
-          onNavigate={onNavigate}
-        />
-      ))}
+      {nav.before.map(group)}
 
-      {nav.invite && (
-        <div className="mt-3 flex flex-col gap-1">
-          <p className="px-2.5 text-[12px] text-foreground/65">
-            {t("scope.addKind.hint")}
-          </p>
-          <ul className="flex flex-col gap-px">
-            <li>{row(nav.invite)}</li>
-          </ul>
-        </div>
-      )}
+      <div className="h-2" aria-hidden />
+      <ScopeSections
+        scope={nav.scope}
+        sections={nav.sections}
+        pathname={pathname}
+        size={size}
+        onNavigate={onNavigate}
+      />
+
+      {nav.after.map(group)}
 
       {nav.unavailable.length > 0 && (
         <div className="mt-3 flex flex-col items-start gap-2 px-2.5">
@@ -389,61 +418,97 @@ function ReadyNav({
   );
 }
 
+/**
+ * Display, Data and Engine as the pod's sidebar draws them: its section
+ * views for this viewer (`sectionFor`: a section they cannot open is not
+ * drawn), its row and arrow, its words, its open lists (one memory for both
+ * sidebars), each door opened inside the scope. Lit by the pod sidebar's
+ * own reading of the path. No badge: the pod's counts are pod-wide, not the
+ * scope's.
+ */
+function ScopeSections({
+  scope,
+  sections,
+  pathname,
+  size,
+  onNavigate,
+}: {
+  scope: SpaceNavScope;
+  sections: SpaceNavRow[];
+  pathname: string;
+  size: Size;
+  onNavigate?: () => void;
+}) {
+  const role = useConsoleRole();
+  const words = useNavWords();
+  const activeSection = activeSectionId(pathname);
+  const activePage = activeNavId(pathname);
+  const [listOpen, toggle] = useOpenSections(activeSection);
+  const views = sections
+    .map((r) => (r.target.kind === "section" ? r.target.section : null))
+    .filter((id): id is SpaceNavSection => id !== null)
+    .map((id) => sectionFor(navSection(id), role))
+    .filter((v): v is NavSectionView => v !== null)
+    .map((v) => scopedSectionView(scope, v));
+  return (
+    <ul className="flex flex-col gap-px">
+      {views.map((view) => {
+        const id = view.section.id;
+        const label = words.section(view.section);
+        const shared = {
+          view,
+          label,
+          pageLabel: words.page,
+          toggleLabel: words.toggle(listOpen(id), label),
+          activeSection,
+          activePage,
+          badge: undefined,
+          open: listOpen(id),
+          onToggle: () => toggle(id),
+        };
+        return (
+          <li key={id} data-scope-section={id}>
+            {size === "sheet" ? (
+              <DrawerSection {...shared} onNavigate={onNavigate ?? noop} />
+            ) : (
+              <SidebarSection {...shared} rail={false} fit="wide" />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const noop = () => {};
+
 function NavGroup({
   title,
   rows,
   cap,
-  allHref,
   activeKey,
   renderRow,
   size,
-  onNavigate,
 }: {
-  title: string | null;
+  title: string;
   rows: SpaceNavRow[];
   cap: number;
-  allHref: string | null;
   activeKey: string | null;
   renderRow: (r: SpaceNavRow) => ReactNode;
   size: Size;
-  onNavigate?: () => void;
 }) {
   const t = useT(SCOPE_NAV_CATALOGS);
-  // The row you are on is never hidden behind "Show all".
-  const activeHidden = rows
-    .slice(cap)
-    .some(
-      (r) => r.key === activeKey || r.children?.some((c) => c.key === activeKey)
-    );
+  // The row you are on is never hidden behind "Show more".
+  const activeHidden = rows.slice(cap).some((r) => r.key === activeKey);
   const [open, setOpen] = useState(activeHidden);
   const shown = open ? rows : rows.slice(0, cap);
   const hidden = rows.length - cap;
   return (
     <div>
-      {title ? (
-        <p className={HEADING}>{title}</p>
-      ) : (
-        <div className="h-2" aria-hidden />
-      )}
+      <p className={HEADING}>{title}</p>
       <ul className="flex flex-col gap-px">
         {shown.map(renderRow)}
-        {hidden > 0 && allHref && !open && (
-          <li>
-            <Link
-              href={allHref}
-              onClick={onNavigate}
-              className={[
-                "flex items-center rounded-lg text-foreground/65",
-                CHILD_ROW[size],
-                FOCUS,
-                "hover:bg-content2/50 hover:text-foreground",
-              ].join(" ")}
-            >
-              {t("scope.showAll")}
-            </Link>
-          </li>
-        )}
-        {hidden > 0 && !allHref && (
+        {hidden > 0 && (
           <li>
             <button
               type="button"
@@ -471,15 +536,13 @@ function NavRow({
   Icon,
   active,
   size,
-  child,
   onNavigate,
 }: {
   href: string;
   label: string;
-  Icon: LucideIcon | null;
+  Icon: LucideIcon;
   active: boolean;
   size: Size;
-  child: boolean;
   onNavigate?: () => void;
 }) {
   return (
@@ -490,14 +553,12 @@ function NavRow({
       title={label}
       className={[
         "flex items-center rounded-lg tracking-tight transition-colors",
-        child ? CHILD_ROW[size] : ROW[size],
+        ROW[size],
         FOCUS,
         ROW_STATE(active),
       ].join(" ")}
     >
-      {Icon && (
-        <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-      )}
+      <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
       <span className="truncate">{label}</span>
     </Link>
   );

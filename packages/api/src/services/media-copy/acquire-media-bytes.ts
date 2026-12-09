@@ -1,10 +1,12 @@
 /**
  * THE byte layer of the one door for outside media (design "one door for
  * outside media", pod document a16285af): the ONLY place a remote fetch and a
- * store meet. `hold-external-media.ts` is its one caller in this PR; the
- * `external-media-one-door` tripwire fails any other file that references
- * both a fetcher and a store (the Library and cover copies are its ratchet
- * baseline until they move here, PR 3).
+ * store meet. Its callers: the door (`hold-external-media.ts`, a new pod file
+ * or provenance of an entity) and the two media COPIES, whose records stay
+ * their own (`as: copy`): the Library item copy (`copy-library-item-media.ts`)
+ * and the entity cover copy (`copy-entity-media.ts`, a cache of a property,
+ * not a file). The `external-media-one-door` tripwire fails any other file
+ * that references both a fetcher and a store.
  *
  *   guarded fetch  → every hop SSRF-guarded (`safePublicFetch`), https under
  *                    `httpsOnly`, and the declared hosts checked on EVERY hop
@@ -33,12 +35,16 @@
  *                    "a run's capture" to the pod).
  *   ledger reuse   → a live `file` of the same person, in the same space,
  *                    already holding the same bytes and type is REUSED:
- *                    nothing is stored.
+ *                    nothing is stored. A copy that asks for reuse reads the
+ *                    copies' own ledger instead (`intakeSource.fileSha256`,
+ *                    `findStoredDocumentBySha256`).
  *   store          → a `documents` row stamped with the sha (a file to be
- *                    minted by the governed create), or a STAGED source blob
+ *                    minted by the governed create), a STAGED source blob
  *                    (bytes kept as provenance of an existing entity: no
  *                    ledger stamp, it is never reused, and the discard of a
- *                    refused attach must find nothing that keeps it).
+ *                    refused attach must find nothing that keeps it), or a
+ *                    media COPY (`system` provenance, marked with the
+ *                    caller's own metadata, never a file entity).
  *
  * Never throws: every refusal is a typed reason from the shared vocabulary
  * (`@synap-core/types/capability-media`). Never logs a URL: the caller logs
@@ -88,15 +94,20 @@ import {
   storeDocumentFromBuffer,
   type StoredDocument,
 } from "../../routers/file-upload.js";
-import {
+// Type-only: the staging door is loaded when a call stages (below), so the
+// byte layer's static graph never pulls the permission check and, through it,
+// `@synap/jobs` (its crons) into every module that imports a copy.
+import type {
   stageSourceBlob,
-  type StagedSourceBlob,
+  StagedSourceBlob,
 } from "../../utils/store-entity-source-blob.js";
 import {
   fileSha256Of,
   findHeldFileBySha256,
+  findStoredDocumentBySha256,
   heldMediaMetadata,
 } from "../intake/known-source-hashes.js";
+import { filenameFor } from "./media-copy-documents.js";
 
 // Coverage floor: every reason the guarded download can give is a word of
 // the door's vocabulary — a new one stops the build until it is named there.
@@ -159,13 +170,15 @@ interface AcquireStoreDeps {
   /** Adopt a streamed object as a `documents` row. */
   adoptStoredObject: (args: {
     userId: string;
-    workspaceId: string;
+    workspaceId: string | null;
     storageKey: string;
     size: number;
     mimeType: string;
     filename: string;
     title?: string;
     agentUserId?: string;
+    /** A media copy: the pod stored it in the background (`system`). */
+    storedBySystem?: boolean;
     metadata: Record<string, unknown>;
   }) => Promise<StoredDocument>;
   removeObject: (key: string) => Promise<void>;
@@ -177,6 +190,12 @@ interface AcquireStoreDeps {
     fileSha256: string;
     mimeType: string;
   }) => Promise<{ fileEntityId: string; documentId: string } | null>;
+  /** The copies' ledger: a document of this person holding these bytes. */
+  findStoredDocument: (args: {
+    userId: string;
+    fileSha256: string;
+    mimeType: string;
+  }) => Promise<{ documentId: string } | null>;
 }
 
 export interface AcquireDeps {
@@ -206,7 +225,11 @@ function resolveStoreDeps(deps: AcquireDeps): AcquireStoreDeps {
     storeBuffer: deps.store?.storeBuffer ?? storeDocumentFromBuffer,
     stageSource:
       deps.store?.stageSource ??
-      ((input) => stageSourceBlob({ database, ...input })),
+      (async (input) => {
+        const { stageSourceBlob: stage } =
+          await import("../../utils/store-entity-source-blob.js");
+        return stage({ database, ...input });
+      }),
     uploadStream:
       deps.store?.uploadStream ??
       (async (key, body, contentType) => {
@@ -234,7 +257,9 @@ function resolveStoreDeps(deps: AcquireDeps): AcquireStoreDeps {
           },
           provenance: a.agentUserId
             ? { createdByKind: "ai_agent", createdByUserId: a.agentUserId }
-            : { createdByKind: "human", createdByUserId: a.userId },
+            : a.storedBySystem
+              ? { createdByKind: "system", createdByUserId: a.userId }
+              : { createdByKind: "human", createdByUserId: a.userId },
         });
         const documentId = result.documentId as string;
         return {
@@ -254,6 +279,9 @@ function resolveStoreDeps(deps: AcquireDeps): AcquireStoreDeps {
     findHeldFile:
       deps.store?.findHeldFile ??
       ((a) => findHeldFileBySha256({ database, ...a })),
+    findStoredDocument:
+      deps.store?.findStoredDocument ??
+      ((a) => findStoredDocumentBySha256({ database, ...a })),
   };
 }
 
@@ -335,7 +363,16 @@ const notDeclared = (
 });
 
 type Judged =
-  { ok: true; mime: string; kind: MediaKind } | ({ ok: false } & Refusal);
+  | { ok: true; mime: string; kind: MediaKind; size: ImageSize | null }
+  | ({ ok: false } & Refusal);
+
+type ImageSize = { width: number; height: number };
+
+/** An image's pixel size, when its bytes prove a type the sniffer reads. */
+function imageSizeOf(bytes: Buffer, mime: string): ImageSize | null {
+  const image = sniffImageType(bytes.subarray(0, VIDEO_SNIFF_HEAD_BYTES));
+  return image && image === mime ? sniffImageSize(bytes, image) : null;
+}
 
 const isMediaType = (mime: string | null): mime is string =>
   !!mime && (mime.startsWith("image/") || mime.startsWith("video/"));
@@ -399,14 +436,12 @@ function judgeDownloaded(
   } else if (!isAllowedMimeType(mime)) {
     return { ok: false, ...typeNotAllowed(mime) };
   }
-  if (image && image === mime) {
-    // The decoder bounds of an image (a tiny header can claim a huge canvas).
-    const size = sniffImageSize(bytes, image);
-    if (size && exceedsImageBounds(size)) {
-      return { ok: false, reason: "too_large" };
-    }
+  const size = image && image === mime ? sniffImageSize(bytes, image) : null;
+  // The decoder bounds of an image (a tiny header can claim a huge canvas).
+  if (size && exceedsImageBounds(size)) {
+    return { ok: false, reason: "too_large" };
   }
-  return { ok: true, mime, kind: mediaKindOfMime(mime) };
+  return { ok: true, mime, kind: mediaKindOfMime(mime), size };
 }
 
 /**
@@ -447,22 +482,47 @@ export interface AcquireMediaInput {
   maxBytes?: number;
   /**
    * RAISES the buffered bound for this call (default
-   * `FILE_BUFFERED_MAX_BYTES`): only a connector's attachments pass it
-   * (`CONNECTOR_BUFFERED_MAX_BYTES`). A type's own smaller ceiling still holds.
+   * `FILE_BUFFERED_MAX_BYTES`): only a connector's attachments
+   * (`CONNECTOR_BUFFERED_MAX_BYTES`), the PDF verbs' engine output and the
+   * Library / cover image copies (`COPY_IMAGE_MAX_BYTES`) pass it (the door's
+   * `MediaPolicy.bufferedMaxBytes`). A type's own smaller ceiling still holds.
    */
   bufferedMaxBytes?: number;
   httpsOnly: boolean;
   /** Host patterns every hop must match (`*.fal.media`). */
   hosts?: readonly string[];
   accept?: AcceptTypes;
-  /** A new pod file (with ledger reuse), or provenance of an existing entity. */
-  as:
-    | { kind: "file"; reuse: boolean; title?: string }
-    | { kind: "source-of"; entityId: string };
-  owner: { userId: string; agentUserId?: string; workspaceId: string };
+  /**
+   * A new pod file (with ledger reuse), provenance of an existing entity, or
+   * a media COPY whose record is the caller's own.
+   */
+  as: AcquireFileAs | AcquireSourceOfAs | AcquireCopyAs;
+  /**
+   * Whose bytes. `workspaceId` null (pod-personal) is for a copy, or a file
+   * stored owner-only (never reused); a source blob without a space is
+   * refused `no_workspace`.
+   */
+  owner: { userId: string; agentUserId?: string; workspaceId: string | null };
   /** Epoch ms past which nothing is fetched or retried (`timeout`). */
   deadlineAt?: number;
 }
+
+export type AcquireFileAs = { kind: "file"; reuse: boolean; title?: string };
+export type AcquireSourceOfAs = { kind: "source-of"; entityId: string };
+/**
+ * A media copy (the Library item copy, the entity cover copy): a `documents`
+ * row stored by the pod in the background (`system` provenance), marked with
+ * the caller's own `metadata` (given the bytes' sha256), named after the URL
+ * with the sniffed type's extension (`filenameFor`). Never a file entity and
+ * never the door's `heldMedia` ledger: its record stays the caller's.
+ */
+export type AcquireCopyAs = {
+  kind: "copy";
+  metadata: (sha256: string) => Record<string, unknown>;
+  /** Reuse a document of this person already holding these bytes (`findStoredDocumentBySha256`). */
+  reuse: boolean;
+  title?: string;
+};
 
 interface AcquiredFacts {
   kind: MediaKind;
@@ -471,7 +531,19 @@ interface AcquiredFacts {
   sha256: string;
   filename: string;
   attempts: number;
+  /** An image's pixel size, when its bytes prove a type the sniffer reads. */
+  width?: number;
+  height?: number;
 }
+
+export type AcquireFailure = {
+  ok: false;
+  reason: MediaIntakeFailure;
+  /** The door's own words (the types involved; never a URL). */
+  message?: string;
+  attempts: number;
+  cause?: unknown;
+};
 
 export type AcquireResult =
   | ({
@@ -482,14 +554,13 @@ export type AcquireResult =
     } & AcquiredFacts)
   | ({ ok: true; outcome: "stored"; document: StoredDocument } & AcquiredFacts)
   | ({ ok: true; outcome: "staged"; staged: StagedSourceBlob } & AcquiredFacts)
-  | {
-      ok: false;
-      reason: MediaIntakeFailure;
-      /** The door's own words (the types involved; never a URL). */
-      message?: string;
-      attempts: number;
-      cause?: unknown;
-    };
+  | AcquireFailure;
+
+/** What an `as: copy` call answers: a document stored, or one reused. */
+export type AcquireCopyResult =
+  | ({ ok: true; outcome: "stored"; document: StoredDocument } & AcquiredFacts)
+  | ({ ok: true; outcome: "reused"; documentId: string } & AcquiredFacts)
+  | AcquireFailure;
 
 /** The call's own type policy on what the bytes are: its kinds and type patterns. */
 function typePolicyRefusal(
@@ -558,16 +629,24 @@ function expectedKind(
 }
 
 /**
- * One source → bytes held by the pod (stored, staged or reused). The caller
+ * One source → bytes held by the pod (stored, staged or reused). The door
  * (`holdExternalMedia`) has already checked the first URL's scheme and host;
- * the socket checks every redirect again. Never throws: a store that throws
- * is `store_failed` (or `store_unavailable` when the pod has no usable
- * storage), with its cause for the caller's log.
+ * a copy hands its URL as the reader found it; the socket checks every hop.
+ * Never throws: a store that throws is `store_failed` (or `store_unavailable`
+ * when the pod has no usable storage), with its cause for the caller's log.
  */
+export function acquireMediaBytes(
+  input: AcquireMediaInput & { as: AcquireCopyAs },
+  deps?: AcquireDeps
+): Promise<AcquireCopyResult>;
+export function acquireMediaBytes(
+  input: AcquireMediaInput & { as: AcquireFileAs | AcquireSourceOfAs },
+  deps?: AcquireDeps
+): Promise<AcquireResult>;
 export async function acquireMediaBytes(
   input: AcquireMediaInput,
   deps: AcquireDeps = {}
-): Promise<AcquireResult> {
+): Promise<AcquireResult | AcquireCopyResult> {
   const store = resolveStoreDeps(deps);
   const sleep =
     deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
@@ -575,13 +654,19 @@ export async function acquireMediaBytes(
   const accept = input.accept ?? "store-allowed";
   const left = timeLeft(input, deps);
   if (left() <= 0) return { ok: false, reason: "timeout", attempts: 0 };
+  // A source blob lives in a space; a copy or a file may be pod-personal (a
+  // file only when the caller names it: the door's owner-only home).
+  if (input.as.kind === "source-of" && input.owner.workspaceId === null) {
+    return { ok: false, reason: "no_workspace", attempts: 0 };
+  }
 
   const urlKind = "url" in src ? expectedKind(src, input.kinds) : undefined;
-  // A video for a new file streams straight into storage: never buffered.
-  // The stream's sniffer knows MP4 and WebM only: under `any-inert`, a video
-  // it cannot confirm (a QuickTime from a phone) is read like any other inert
-  // file, through the buffered path below (same policy, the buffered bound).
-  if ("url" in src && urlKind === "video" && input.as.kind === "file") {
+  // A video for a new file (or a copy) streams straight into storage: never
+  // buffered. The stream's sniffer knows MP4 and WebM only: under
+  // `any-inert`, a video it cannot confirm (a QuickTime from a phone) is read
+  // like any other inert file, through the buffered path below (same policy,
+  // the buffered bound).
+  if ("url" in src && urlKind === "video" && input.as.kind !== "source-of") {
     const streamed = await acquireStreamedVideo(
       input,
       src,
@@ -602,6 +687,7 @@ export async function acquireMediaBytes(
   let bytes: Buffer;
   let mime: string;
   let kind: MediaKind;
+  let size: ImageSize | null;
   let attempts = 1;
   if ("url" in src) {
     const socket = guardedSocket(input, deps);
@@ -649,16 +735,36 @@ export async function acquireMediaBytes(
         attempts,
       };
     }
-    ({ mime, kind } = judged);
+    ({ mime, kind, size } = judged);
     bytes = result.bytes;
   } else {
-    // Bytes in hand are the caller's own (an agent's inline file): the
-    // store's type rule, as at the upload doors; no sniff.
     bytes = src.bytes;
-    mime = baseMimeType(src.mime) ?? "";
-    kind = src.kind ?? mediaKindOfMime(mime);
-    if (!isAllowedMimeType(mime)) {
-      return { ok: false, ...typeNotAllowed(mime), attempts };
+    if (accept === "any-inert") {
+      // An untrusted party's own bytes (a connector's attachment: an email's
+      // file part): the SAME rule as downloaded bytes, the declared type
+      // being the hint (a runnable type is refused, an image or a video is
+      // what its bytes prove). The store's allow-list alone would admit
+      // `text/html`.
+      const judged = judgeDownloaded(
+        bytes,
+        null,
+        baseMimeType(src.mime),
+        accept
+      );
+      if (!judged.ok) {
+        const { ok: _ok, ...refusal } = judged;
+        return { ok: false, ...refusal, attempts };
+      }
+      ({ mime, kind, size } = judged);
+    } else {
+      // Bytes in hand are the caller's own (an agent's inline file): the
+      // store's type rule, as at the upload doors; no sniff.
+      mime = baseMimeType(src.mime) ?? "";
+      kind = src.kind ?? mediaKindOfMime(mime);
+      if (!isAllowedMimeType(mime)) {
+        return { ok: false, ...typeNotAllowed(mime), attempts };
+      }
+      size = imageSizeOf(bytes, mime);
     }
   }
   const refused = bufferedPolicyRefusal(input, kind, mime, bytes.length);
@@ -669,11 +775,48 @@ export async function acquireMediaBytes(
     mime,
     bytes: bytes.length,
     sha256: fileSha256Of(bytes),
-    filename: mediaFilename(src.name, "url" in src ? src.url : undefined),
+    filename:
+      input.as.kind === "copy" && "url" in src
+        ? filenameFor(src.url, mime)
+        : mediaFilename(src.name, "url" in src ? src.url : undefined),
     attempts,
+    ...(size ?? {}),
   };
+  const space = input.owner.workspaceId;
   try {
+    if (input.as.kind === "copy") {
+      if (input.as.reuse) {
+        const known = await store.findStoredDocument({
+          userId: input.owner.userId,
+          fileSha256: facts.sha256,
+          mimeType: mime,
+        });
+        if (known) {
+          return {
+            ok: true,
+            outcome: "reused",
+            documentId: known.documentId,
+            ...facts,
+          };
+        }
+      }
+      const document = await store.storeBuffer({
+        userId: input.owner.userId,
+        workspaceId: space,
+        buffer: bytes,
+        mimeType: mime,
+        filename: facts.filename,
+        ...(input.as.title ? { title: input.as.title } : {}),
+        // Nobody uploaded this: the pod copied it in the background.
+        storedBySystem: true,
+        metadata: input.as.metadata(facts.sha256),
+      });
+      return { ok: true, outcome: "stored", document, ...facts };
+    }
     if (input.as.kind === "source-of") {
+      if (space === null) {
+        return { ok: false, reason: "no_workspace", attempts };
+      }
       // No ledger stamp: staged provenance is never reused, and a refused
       // attach must leave nothing that keeps the blob (`discardSourceBlob`).
       const staged = await store.stageSource({
@@ -681,15 +824,17 @@ export async function acquireMediaBytes(
         buffer: bytes,
         mimeType: mime,
         filename: facts.filename,
-        workspaceId: input.owner.workspaceId,
+        workspaceId: space,
         keyScope: input.as.entityId,
       });
       return { ok: true, outcome: "staged", staged, ...facts };
     }
-    if (input.as.reuse) {
+    // An owner-only file (no space) is never reused: the ledger is floored on
+    // a space (`findHeldFileBySha256`).
+    if (input.as.reuse && space !== null) {
       const held = await store.findHeldFile({
         userId: input.owner.userId,
-        workspaceId: input.owner.workspaceId,
+        workspaceId: space,
         fileSha256: facts.sha256,
         mimeType: mime,
       });
@@ -697,7 +842,7 @@ export async function acquireMediaBytes(
     }
     const document = await store.storeBuffer({
       userId: input.owner.userId,
-      workspaceId: input.owner.workspaceId,
+      workspaceId: space,
       buffer: bytes,
       mimeType: mime,
       filename: facts.filename,
@@ -721,7 +866,8 @@ export async function acquireMediaBytes(
 const STORAGE_SHA256 = /^sha256:([0-9a-f]{64})$/;
 
 /**
- * A video for a new file: guarded, sniffed, streamed into storage, adopted.
+ * A video for a new file or a copy: guarded, sniffed, streamed into storage,
+ * adopted.
  *
  * Judged BEFORE the body is read: a call that accepts no video is refused
  * with no request at all; the sniffed head is checked against the declared
@@ -737,7 +883,7 @@ async function acquireStreamedVideo(
   deps: AcquireDeps,
   sleep: (ms: number) => Promise<void>,
   left: () => number
-): Promise<AcquireResult> {
+): Promise<AcquireResult | AcquireCopyResult> {
   if (!input.kinds.includes("video")) {
     return {
       ok: false,
@@ -745,8 +891,10 @@ async function acquireStreamedVideo(
       attempts: 0,
     };
   }
-  const asFile = input.as as Extract<AcquireMediaInput["as"], { kind: "file" }>;
-  const filename = mediaFilename(src.name, src.url);
+  const as = input.as as AcquireFileAs | AcquireCopyAs;
+  const space = input.owner.workspaceId;
+  // A copy is named after its sniffed type (set in the sink, once known).
+  let filename = mediaFilename(src.name, src.url);
   const declared = baseMimeType(src.mime);
   const socket = guardedSocket(input, deps);
   let key = "";
@@ -770,7 +918,8 @@ async function acquireStreamedVideo(
               `video refused before storing: ${head.refused.reason}`
             );
           }
-          key = `files/${input.owner.workspaceId}/${randomUUID()}/${filename}`;
+          if (as.kind === "copy") filename = filenameFor(src.url, mime);
+          key = `files/${space ?? "pod"}/${randomUUID()}/${filename}`;
           return store.uploadStream(key, body, mime);
         },
         {
@@ -830,10 +979,26 @@ async function acquireStreamedVideo(
     attempts,
   };
   try {
-    if (asFile.reuse) {
+    if (as.kind === "copy" && as.reuse) {
+      const known = await store.findStoredDocument({
+        userId: input.owner.userId,
+        fileSha256: sha,
+        mimeType: got.mime,
+      });
+      if (known) {
+        await discard();
+        return {
+          ok: true,
+          outcome: "reused",
+          documentId: known.documentId,
+          ...facts,
+        };
+      }
+    }
+    if (as.kind === "file" && as.reuse && space !== null) {
       const held = await store.findHeldFile({
         userId: input.owner.userId,
-        workspaceId: input.owner.workspaceId,
+        workspaceId: space,
         fileSha256: sha,
         mimeType: got.mime,
       });
@@ -844,16 +1009,20 @@ async function acquireStreamedVideo(
     }
     const document = await store.adoptStoredObject({
       userId: input.owner.userId,
-      workspaceId: input.owner.workspaceId,
+      workspaceId: space,
       storageKey: key,
       size: got.bytes,
       mimeType: got.mime,
       filename,
-      ...(asFile.title ? { title: asFile.title } : {}),
-      ...(input.owner.agentUserId
-        ? { agentUserId: input.owner.agentUserId }
-        : {}),
-      metadata: heldMediaMetadata(sha),
+      ...(as.title ? { title: as.title } : {}),
+      ...(as.kind === "copy"
+        ? { storedBySystem: true, metadata: as.metadata(sha) }
+        : {
+            ...(input.owner.agentUserId
+              ? { agentUserId: input.owner.agentUserId }
+              : {}),
+            metadata: heldMediaMetadata(sha),
+          }),
     });
     return { ok: true, outcome: "stored", document, ...facts };
   } catch (err) {

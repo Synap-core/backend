@@ -199,6 +199,10 @@ export async function createGovernedFileEntityForStoredDocument(
       storageKey: stored.storageKey,
     }),
     ...(pin ? { targetWorkspaceId: pin } : {}),
+    // No space at all: pod-wide on purpose. Without it `entities.create` may
+    // place the file by ontology (an installed space that claims the kind),
+    // which would home a private file in that space.
+    ...(workspaceId === null ? { global: true } : {}),
     ...(homeWorkspaceId ? { homeWorkspaceId } : {}),
     ...(agentUserId ? { agentUserId } : {}),
     ...(params.expectedLabel ? { expectedLabel: params.expectedLabel } : {}),

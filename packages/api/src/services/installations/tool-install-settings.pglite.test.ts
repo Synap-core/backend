@@ -76,6 +76,14 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => {
 
 // The catalog read (cached row, else the Control Plane) and its applier:
 // stubbed to `h.catalog`, so an approval that adds from the catalog is seen.
+// The person approving is the pod's admin: adding a catalog capability is
+// pod-wide, so only a pod admin approves it (finding 15f4851e,
+// `assertApproverMayInstall` in `addCatalogCapability`).
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
+
 vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -117,6 +125,7 @@ import {
 } from "./installations.js";
 import { requestInstallation } from "./request-installation.js";
 import { askForPrerequisites } from "./self-heal-notice.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../__tests__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const RECORDER = JSON.parse(
@@ -176,6 +185,7 @@ beforeAll(async () => {
       }),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   // On the pod as the applier stores it: the computer blocks under
   // `metadata.computer` (create-from-definition.computer-blocks.test.ts).
   await q(

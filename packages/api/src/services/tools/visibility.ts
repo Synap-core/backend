@@ -21,9 +21,23 @@
  * tools. `approved` gates EXECUTION — the dispatcher refuses an unapproved tool
  * at `connectors/external-dispatch.ts` — never visibility.
  */
-import { ne, type SQL } from "@synap/database";
+import { isNull, ne, type SQL } from "@synap/database";
 import { tools } from "@synap/database/schema";
 
 export function toolNotRetiredWhere(): SQL {
   return ne(tools.status, "inactive");
+}
+
+/**
+ * "Is this row a tool in its own right?" A tool that declares several ways to
+ * connect (migration 0491) installs as ONE anchor plus one row per method
+ * (`methodOf` = the anchor's id, named `<tool>:<key>`). A method row is part
+ * of its anchor, never a tool to list, govern or turn on by itself: the gate
+ * runs on the anchor (the dispatcher's method pick, slice M2). Every read that
+ * ENUMERATES tools for a person (`tools.list`, the capability registry) ANDs
+ * this in beside `toolNotRetiredWhere()`; reads by id stay unfiltered so a
+ * method row remains inspectable, and `setToolApproved` refuses to turn one on.
+ */
+export function toolNotMethodRowWhere(): SQL {
+  return isNull(tools.methodOf);
 }

@@ -2233,7 +2233,8 @@ export const focusSessionsRouter = router({
     }),
 
   /**
-   * APPEND one agent to the session's roster.
+   * APPEND one agent to the session's roster — a person staffing their own
+   * session (relay "Give to agent", pod admin "Hand to another agent").
    *
    * Separate from `update` on purpose. `update.agentIds` REPLACES the array —
    * the only shape the column ever had, and the reason nothing could staff a
@@ -2241,21 +2242,64 @@ export const focusSessionsRouter = router({
    * list (a lost-update race between any two callers). This door appends, is
    * idempotent, and is the ONE writer that may do so; see
    * `services/focus-sessions/attach-session-agent.ts`.
+   *
+   * THE route's refusal first (`sessionHandOffRefusal`, the rule every hand-off
+   * door asks): a paused agent, one that does not act for the person, or one
+   * whose template and computer do not take this session's work
+   * (`wrong_work`) is refused by name, its reason as `data.reasonCode`, and
+   * nothing is written.
+   *
+   * `removeAgentId` HANDS OVER: the agent it replaces (the one nobody runs)
+   * comes off the roster in the same act, through the ONE detach door
+   * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
+   * applies directly there too), after the append.
    */
   attachAgent: protectedProcedure
     .input(
       z.object({
         id: z.string().uuid(),
         agentId: z.string().min(1),
+        removeAgentId: z.string().min(1).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const { attachSessionAgent } =
+      const userId = requireUserId(ctx.userId);
+      const [owned] = await db
+        .select({ id: focusSessions.id })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, input.id), eq(focusSessions.userId, userId))
+        )
+        .limit(1);
+      if (!owned) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.id} not found`,
+        });
+      }
+      const { sessionHandOffRefusal } =
+        await import("../services/focus-sessions/agent-hand-off.js");
+      const refused = await sessionHandOffRefusal({
+        ownerId: userId,
+        sessionId: input.id,
+        agentId: input.agentId,
+      });
+      if (refused) {
+        // The typed reason rides `data.reasonCode` (init-trpc.ts), so a
+        // person's surface words it (`resolveRouteRefusalLine`, en + fr);
+        // the message stays the agent-facing sentence for other callers.
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: refused.line,
+          cause: { reasonCode: refused.reason },
+        });
+      }
+      const { attachSessionAgent, detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
       const result = await attachSessionAgent({
         sessionId: input.id,
         agentId: input.agentId,
-        userId: ctx.userId,
+        userId,
       });
       if (result.status === "not_found") {
         throw new TRPCError({
@@ -2263,7 +2307,26 @@ export const focusSessionsRouter = router({
           message: `Focus session ${input.id} not found`,
         });
       }
-      return { agentIds: result.agentIds, added: result.added };
+      const removing = input.removeAgentId?.trim();
+      if (!removing || removing === input.agentId.trim()) {
+        return {
+          agentIds: result.agentIds,
+          added: result.added,
+          removed: false,
+        };
+      }
+      const detached = await detachSessionAgent({
+        sessionId: input.id,
+        agentId: removing,
+        userId,
+      });
+      return detached.status === "detached"
+        ? {
+            agentIds: detached.agentIds,
+            added: result.added,
+            removed: detached.removed,
+          }
+        : { agentIds: result.agentIds, added: result.added, removed: false };
     }),
 
   /**

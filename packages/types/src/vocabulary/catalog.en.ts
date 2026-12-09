@@ -10,7 +10,7 @@
  *   `action.<token>.imperative|past|progressive|present`, `status.<token>`,
  *   `needsYou.count.<kind>`, `runner.<state>`, `waitKind.<kind>`,
  *   `stepRunner.<kind>`, `deviceStatus.<status>`, `need.<slug>`,
- *   `intent.<slug>`. A row added to a table is a key of this
+ *   `intent.<slug>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`. A row added to a table is a key of this
  *   catalog, and `Catalog<VocabularyEn>` then refuses every translation
  *   without it;
  * - the SENTENCES the door used to splice by hand (titles, button labels,
@@ -34,6 +34,8 @@ import type {
   DeviceStatusLabelRows,
   NeedLabelRows,
   IntentLabelRows,
+  AgentWakeRefusalLabelRows,
+  AgentWakeRefusalFixRows,
 } from "./index.js";
 import type { ObjectKindRows } from "./object-kinds.js";
 
@@ -65,6 +67,9 @@ type StepRunnerKey = `stepRunner.${keyof StepRunnerKindLabelRows & string}`;
 type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
+type AgentWakeRefusalKey =
+  | `agentWake.refusal.${keyof AgentWakeRefusalLabelRows & string}`
+  | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
 
 /**
  * The door's sentences. Each English text reproduces what the door returned
@@ -134,6 +139,26 @@ export const vocabularySentencesEn = {
   "vocabulary.refusal.doNotContact.reason":
     "Nothing was sent: {name} is marked do not contact ({reason}).",
   "vocabulary.refusal.doNotContact.unnamed": "this person",
+  // `resolveRouteRefusalLine`: why a NAMED agent cannot take a person's work
+  // (THE route's refusal, `route.ts`), one sentence per reason; `{who}` is
+  // the agent. `wrong_work`: the session's work protocol is not one the
+  // agent's template accepts and its computer takes (decision a47cab7b);
+  // `{work}` and `{takes}` are `vocabulary.workProtocol.*`.
+  "vocabulary.refusal.route.paused":
+    "{who} is paused: it takes no new work until a person resumes it.",
+  "vocabulary.refusal.route.not_owned":
+    "{who} does not act for the person whose work this is, so it would never pick it up.",
+  "vocabulary.refusal.route.wrong_reach":
+    "{who} is run by the pod: it answers in rooms when asked, it never picks work up.",
+  "vocabulary.refusal.route.not_member": "{who} is not in this room.",
+  "vocabulary.refusal.route.wrong_work":
+    "{who} does not take {work}: it takes {takes} only.",
+  "vocabulary.refusal.route.wrong_work.none":
+    "{who} does not take {work}: what its program accepts and what its computer takes have nothing in common.",
+  // `resolveWorkProtocolLabel`: a work protocol (`WORK_PROTOCOLS`) as the
+  // work it names, mid-sentence.
+  "vocabulary.workProtocol.code": "code work",
+  "vocabulary.workProtocol.work-folder": "playbook runs over pod data",
   // `resolveRunnerStateLabelFor`: a runner's wait read by someone other than
   // the person it waits on (a room member): never "your".
   "vocabulary.runner.needs_permission.named": "Waiting for {name}'s permission",
@@ -269,7 +294,8 @@ export type VocabularyEn = Readonly<
     | StepRunnerKey
     | DeviceStatusKey
     | NeedKey
-    | IntentKey,
+    | IntentKey
+    | AgentWakeRefusalKey,
     string
   >
 > &
@@ -291,6 +317,8 @@ export interface VocabularyTables {
   readonly deviceStatuses: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
+  readonly agentWakeRefusals: Readonly<Record<string, string>>;
+  readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
 }
 
 /**
@@ -342,6 +370,12 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [slug, label] of Object.entries(tables.intents)) {
     words[`intent.${slug}`] = label;
+  }
+  for (const [why, label] of Object.entries(tables.agentWakeRefusals)) {
+    words[`agentWake.refusal.${why}`] = label;
+  }
+  for (const [why, fix] of Object.entries(tables.agentWakeRefusalFixes)) {
+    words[`agentWake.fix.${why}`] = fix;
   }
   return { ...words, ...vocabularySentencesEn } as VocabularyEn;
 }

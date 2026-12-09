@@ -21,6 +21,7 @@ import {
 import {
   commandBarEnabled,
   commandBarRole,
+  handedQuery,
   returnFocus,
 } from "./command-bar-model";
 
@@ -54,15 +55,10 @@ function draw(signedIn: boolean, role: ConsoleRole): string {
   );
 }
 
-const ADMIN_DOORS = [
-  "workspace",
-  "person",
-  "agent",
-  "computer",
-  "issuer",
-  "api-key",
-  "audit",
-];
+// Spaces and Members are member pages since Lane M: a member searches their
+// own spaces (`workspaces.list`) and the people of their spaces
+// (`listPodMembers`), never the admin reads.
+const ADMIN_DOORS = ["agent", "computer", "issuer", "api-key", "audit"];
 
 describe("who gets the bar", () => {
   it("a member on an /open page (the proxy did not ask the role: member) gets it, searching only what a member may open", () => {
@@ -77,6 +73,7 @@ describe("who gets the bar", () => {
     expect(out).toContain('data-trigger="on"');
     const searches = /data-searches="([^"]*)"/.exec(out)![1]!.split(",");
     expect(searches).toContain("proposal");
+    expect(searches).toEqual(expect.arrayContaining(["workspace", "person"]));
     for (const door of ADMIN_DOORS) expect(searches).not.toContain(door);
   });
 
@@ -102,6 +99,23 @@ describe("who gets the bar", () => {
     // An /open page whose probe found an admin.
     expect(commandBarRole("member", "admin")).toBe("admin");
     expect(commandBarRole("member", null)).toBe("member");
+  });
+});
+
+describe("what the bar opens on", () => {
+  it("the words handed over (Home's pill), and nothing else: the chord and a press open it empty", () => {
+    expect(handedQuery("crm")).toBe("crm");
+    expect(handedQuery(undefined)).toBe("");
+    expect(handedQuery({ type: "click" })).toBe("");
+  });
+
+  it("the provider hands the bar what `open` was given, through that rule", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("./command-bar.tsx", import.meta.url)),
+      "utf8"
+    );
+    expect(src).toContain("setInitialQuery(handedQuery(query))");
+    expect(src).toContain("bar({ isOpen, onClose: close, initialQuery })");
   });
 });
 

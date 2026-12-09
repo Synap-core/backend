@@ -127,7 +127,7 @@ const WRITE: Record<
   renderer_bindings: async (target, slot, cellKey) => {
     // A per-object target must be an object the writer can open (the write
     // door checks it, `assertRendererBindingTarget`): the writer's own
-    // pod-wide playbook, automation or run, personal view, or own space.
+    // pod-wide playbook, automation or run, or personal view.
     if (target.kind !== "profile") {
       await OBJECT[target.kind as PerObjectBindingTargetKind](target.id);
     }
@@ -135,13 +135,30 @@ const WRITE: Record<
       userId: USER,
       workspaceId: null,
       // What the door passes (`synap_promote_cell_to_renderer`): the row's
-      // subject kind, a home's being the kind its id opens as.
+      // subject kind.
       profileSlug: await bindingSubjectKindOf(target, USER),
       subjectId: target.kind === "profile" ? null : target.id,
       slot,
       ref: { kind: "cell", cellKey, props: {} },
       // A personal binding: no role floor to stand up, same store and reader.
       scope: "user",
+    });
+  },
+  // A Home (lane H3): the write door's home alias puts the cell in the
+  // scope's `detail` slot. It has no personal rung (founder, 8 Dec 2026): it
+  // is written for the space itself, whose owner the writer is (`OBJECT.home`).
+  scope_home: async (target, slot, cellKey) => {
+    const id = (target as { id: string }).id;
+    await OBJECT.home(id);
+    await setProfileRenderer({
+      userId: USER,
+      workspaceId: id,
+      // The kind its id opens as: a space here.
+      profileSlug: await bindingSubjectKindOf(target, USER),
+      subjectId: id,
+      slot,
+      ref: { kind: "cell", cellKey, props: {} },
+      scope: "workspace",
     });
   },
   capability_pages: async (target, slot, cellKey) => {
@@ -160,6 +177,22 @@ const WRITE: Record<
   },
 };
 
+/** The cell key of the Home attached in a scope's `detail` slot, if any. */
+async function detailCellOf(
+  kind: "workspace" | "project",
+  id: string
+): Promise<string | null> {
+  const rows = (
+    await q(
+      `select c.cell_type from links l join cell_instances c on c.id::text = l.to_id
+       where l.from_type = $1 and l.from_id = $2 and l.link_type = 'attaches'
+         and l.to_type = 'cell_instance' and l.metadata->>'slot' = 'detail'`,
+      [kind, id]
+    )
+  ).rows as Array<{ cell_type: string }>;
+  return rows[0]?.cell_type ?? null;
+}
+
 function targetFor(
   kind: (typeof RENDERER_TARGET_KINDS)[number]
 ): RendererTarget {
@@ -170,6 +203,12 @@ function targetFor(
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The one production constraint the attachment write's ON CONFLICT names
+  // (`idx_links_unique_edge`): a Home lands as an attachment (lane H3), and
+  // the generated DDL carries tables, not indexes.
+  await h.client!.exec(
+    `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type)`
+  );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'renderer-targets@x.test', 'Renderer targets', 'human')`,
     [USER]
@@ -177,7 +216,7 @@ beforeAll(async () => {
 });
 
 describe("renderer targets have a resolver", () => {
-  it("the derivation is not vacuous: seven targets, both stores", () => {
+  it("the derivation is not vacuous: seven targets, three stores", () => {
     expect([...RENDERER_TARGET_KINDS].sort()).toEqual(
       expect.arrayContaining([
         "automation",
@@ -195,6 +234,7 @@ describe("renderer targets have a resolver", () => {
     expect([...stores].sort()).toEqual([
       "capability_pages",
       "renderer_bindings",
+      "scope_home",
     ]);
   });
 
@@ -247,57 +287,78 @@ describe("renderer targets have a resolver", () => {
         workspaceId: null,
       });
       expect(bound?.ref).toMatchObject({ kind: "cell", cellKey });
+      if (target.kind === "home") {
+        // The ONE Home store (lane H3): the cell attached in the scope's
+        // `detail` slot, never a binding row.
+        expect(await detailCellOf("workspace", target.id)).toBe(cellKey);
+        expect(
+          (
+            await q(
+              `select count(*)::int as n from renderer_bindings where subject_id = $1`,
+              [target.id]
+            )
+          ).rows[0]
+        ).toEqual({ n: 0 });
+      }
     }
   );
 
-  it("a home is stored under the kind its id opens as: a project's under `project`, never `home`", async () => {
+  it("a project's Home lands in the project's detail slot, never a binding; no personal Home; a project's id is never a space's Home", async () => {
+    const space = randomUUID();
+    await OBJECT.home(space);
     const project = randomUUID();
     await q(
       `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
-       values ($1, $2, null, 'Renderer target project', 'active', now(), now())`,
-      [project, USER]
+       values ($1, $2, $3, 'Renderer target project', 'active', now(), now())`,
+      [project, USER, space]
     );
     const target = { kind: "home" as const, id: project };
     expect(await bindingSubjectKindOf(target, USER)).toBe("project");
     await setProfileRenderer({
       userId: USER,
-      workspaceId: null,
+      workspaceId: space,
       profileSlug: "project",
       subjectId: project,
       slot: "detail",
       ref: { kind: "cell", cellKey: "generated:project-home", props: {} },
-      scope: "user",
+      scope: "workspace",
     });
-    const rows = (
-      await q(
-        `select subject_kind from renderer_bindings where subject_id = $1 and revoked_at is null`,
-        [project]
-      )
-    ).rows as Array<{ subject_kind: string }>;
-    expect(rows.map((r) => r.subject_kind)).toEqual(["project"]);
     expect(
       (
-        await readBoundRenderer({
-          target,
-          slot: "detail",
-          userId: USER,
-          workspaceId: null,
-        })
-      )?.ref
-    ).toMatchObject({ kind: "cell", cellKey: "generated:project-home" });
+        await q(
+          `select count(*)::int as n from renderer_bindings where subject_id = $1 and revoked_at is null`,
+          [project]
+        )
+      ).rows[0]
+    ).toEqual({ n: 0 });
+    expect(await detailCellOf("project", project)).toBe(
+      "generated:project-home"
+    );
     // `home` itself is no subject kind: a person's own kind named "home"
     // stays a whole-kind profile binding.
     expect(isPerObjectBindingKind("home")).toBe(false);
-    // A project's id is never a space's Home.
+    // No personal Home (refused by design, not by accident).
     await expect(
       setProfileRenderer({
         userId: USER,
-        workspaceId: null,
-        profileSlug: "workspace",
+        workspaceId: space,
+        profileSlug: "project",
         subjectId: project,
         slot: "detail",
         ref: { kind: "cell", cellKey: "generated:project-home", props: {} },
         scope: "user",
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // A project's id is never a space's Home.
+    await expect(
+      setProfileRenderer({
+        userId: USER,
+        workspaceId: space,
+        profileSlug: "workspace",
+        subjectId: project,
+        slot: "detail",
+        ref: { kind: "cell", cellKey: "generated:project-home", props: {} },
+        scope: "workspace",
       })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });

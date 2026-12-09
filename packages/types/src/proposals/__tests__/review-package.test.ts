@@ -80,6 +80,21 @@ describe("needs-you rows that are not proposals", () => {
     expect(reviewPackageOf({ kind: "access-request" })).toBe("access");
     expect(reviewPackageOf({ kind: "space-invite" })).toBe("access");
   });
+  it("a notification that asks nothing is heads-up, never questions (decision a93a7086 Q9)", () => {
+    expect(reviewPackageOf({ kind: "notification", headsUp: true })).toBe(
+      "heads-up"
+    );
+    // One fact away: a notification that still asks is a question.
+    expect(reviewPackageOf({ kind: "notification" })).toBe("questions");
+    // A proposal never files by the flag (it is decided by its write).
+    expect(
+      reviewPackageOf({
+        proposalType: "section_update",
+        targetType: "document",
+        headsUp: true,
+      })
+    ).toBe("data-changes");
+  });
 });
 
 describe("a held-writes pack files by its writes", () => {

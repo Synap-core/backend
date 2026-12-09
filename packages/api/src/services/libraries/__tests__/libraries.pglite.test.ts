@@ -817,3 +817,212 @@ describe("discovery (P1)", () => {
     expect(hint).toBeUndefined();
   });
 });
+
+/**
+ * Synap report 6a08a7e3: a library in a space whose item kind carries that
+ * space's property OVERLAYS (Content OS screens: `screen`, `screen-theme`…).
+ * The filters are checked and compiled against the kind's EFFECTIVE fields in
+ * the library's own space (pod-wide defs plus its overlays), and the caller's
+ * lens adds its own; a field no lens declares is still refused.
+ */
+describe("search_library and workspace property overlays", () => {
+  const STUDIO = randomUUID(); // the library's space
+  const OTHER_SPACE = randomUUID(); // another space with its own overlay
+  const SHOTS = randomUUID();
+  const shots: Array<{
+    id: string;
+    screen: string;
+    format: string;
+    angle: string;
+  }> = [];
+
+  beforeAll(async () => {
+    const db = (await h.init()) as never;
+    await q(
+      `insert into workspaces (id, owner_id, name) values ($1, $3, 'Studio'), ($2, $3, 'Other space')`,
+      [STUDIO, OTHER_SPACE, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner'), ($4, $5, $3, 'owner')`,
+      [randomUUID(), STUDIO, OWNER, randomUUID(), OTHER_SPACE]
+    );
+    const profileRepo = new ProfileRepository(db);
+    const defRepo = new PropertyDefRepository(db);
+    const linkRepo = new ProfilePropertyRepository(db);
+    const kind = await profileRepo.create({
+      slug: "shot",
+      displayName: "Shot",
+      scope: ProfileScope.SYSTEM,
+      origin: "core",
+    });
+    // `format` pod-wide; `screen` an overlay of the library's space only;
+    // `angle` an overlay of another space only.
+    for (const [i, [slug, workspaceId]] of (
+      [
+        ["format", null],
+        ["screen", STUDIO],
+        ["angle", OTHER_SPACE],
+      ] as const
+    ).entries()) {
+      const def = await defRepo.create({
+        slug,
+        valueType: PropertyValueType.STRING,
+        profileId: kind.id,
+        workspaceId,
+      });
+      await linkRepo.link({
+        profileId: kind.id,
+        propertyDefId: def.id,
+        displayOrder: i,
+      });
+    }
+    const [role] = (
+      await q<{ id: string }>(`select id from profiles where slug = 'library'`)
+    ).rows;
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, preview, properties) values ($1, $2, $3, 'note', 'Product screens', 'Screens of the admin', '{}')`,
+      [SHOTS, OWNER, STUDIO]
+    );
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties) values ($1, $2, $3, $4, $5, $6)`,
+      [
+        randomUUID(),
+        SHOTS,
+        role!.id,
+        OWNER,
+        STUDIO,
+        JSON.stringify({
+          itemKind: "shot",
+          storage: "pod",
+          engine: "text",
+          // The role's own filter fields: an overlay one first.
+          filterFields: ["screen", "format"],
+        }),
+      ]
+    );
+    const seed = [
+      ["home", "desktop", "front"],
+      ["home", "mobile", "side"],
+      ["settings", "desktop", "front"],
+      ["login", "mobile", "front"],
+    ] as const;
+    for (const [n, [screen, format, angle]] of seed.entries()) {
+      const shot = { id: randomUUID(), screen, format, angle };
+      shots.push(shot);
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title, preview, properties) values ($1, $2, $3, 'shot', $4, null, $5)`,
+        [
+          shot.id,
+          OWNER,
+          STUDIO,
+          `Shot ${n}`,
+          JSON.stringify({ screen, format, angle }),
+        ]
+      );
+      await q(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1, $2, $3, $4, $5, 'part_of')`,
+        [randomUUID(), OWNER, STUDIO, shot.id, SHOTS]
+      );
+    }
+  }, 60_000);
+
+  const idsWhere = (pick: (s: (typeof shots)[number]) => boolean) =>
+    shots
+      .filter(pick)
+      .map((s) => s.id)
+      .sort();
+
+  it("an overlay field of the library's own space filters its items", async () => {
+    const r = await searchLibrary(
+      {
+        userId: OWNER,
+        library: SHOTS,
+        filters: [{ field: "screen", operator: "equals", value: "home" }],
+        limit: 50,
+      },
+      { hybrid: noRecall }
+    );
+    if (!r.ok) throw new Error(r.error);
+    const expected = idsWhere((s) => s.screen === "home");
+    expect(expected).toHaveLength(2);
+    expect(r.rows.map((row) => row.itemId).sort()).toEqual(expected);
+  });
+
+  it("a pod-wide field still filters, beside an overlay one", async () => {
+    const r = await searchLibrary(
+      {
+        userId: OWNER,
+        library: SHOTS,
+        // The caller's lens is the library's space: the same answer.
+        workspaceId: STUDIO,
+        filters: [
+          { field: "format", operator: "equals", value: "mobile" },
+          { field: "screen", operator: "equals", value: "home" },
+        ],
+        limit: 50,
+      },
+      { hybrid: noRecall }
+    );
+    if (!r.ok) throw new Error(r.error);
+    expect(r.rows.map((row) => row.itemId)).toEqual(
+      idsWhere((s) => s.format === "mobile" && s.screen === "home")
+    );
+    const podWide = await searchLibrary(
+      {
+        userId: OWNER,
+        library: SHOTS,
+        filters: [{ field: "format", operator: "equals", value: "desktop" }],
+        limit: 50,
+      },
+      { hybrid: noRecall }
+    );
+    if (!podWide.ok) throw new Error(podWide.error);
+    expect(podWide.rows.map((row) => row.itemId).sort()).toEqual(
+      idsWhere((s) => s.format === "desktop")
+    );
+  });
+
+  it("a field no space declares is refused with every valid field, the role's first", async () => {
+    const r = await searchLibrary(
+      {
+        userId: OWNER,
+        library: SHOTS,
+        filters: [{ field: "duration", operator: "equals", value: "x" }],
+      },
+      { hybrid: noRecall }
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatch(/Unknown field "duration" on shot/);
+    // The role's filterFields are checked against the same effective fields:
+    // the overlay one is kept, in the role's order.
+    expect(r.validFields?.slice(0, 2)).toEqual(["screen", "format"]);
+    expect(r.validFields).toContain("title");
+    // Another space's overlay is not this library's field.
+    expect(r.validFields).not.toContain("angle");
+  });
+
+  it("another space's overlay counts only through the caller's lens", async () => {
+    const filters = [
+      { field: "angle", operator: "equals", value: "front" },
+      { field: "screen", operator: "equals", value: "home" },
+    ];
+    const without = await searchLibrary(
+      { userId: OWNER, library: SHOTS, filters },
+      { hybrid: noRecall }
+    );
+    expect(without).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/Unknown field "angle"/),
+    });
+    const lensed = await searchLibrary(
+      { userId: OWNER, library: SHOTS, workspaceId: OTHER_SPACE, filters },
+      { hybrid: noRecall }
+    );
+    if (!lensed.ok) throw new Error(lensed.error);
+    // Each clause compiled in the lens that declares it: both apply.
+    expect(lensed.rows.map((row) => row.itemId)).toEqual(
+      idsWhere((s) => s.angle === "front" && s.screen === "home")
+    );
+  });
+});

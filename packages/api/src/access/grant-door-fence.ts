@@ -1508,6 +1508,15 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // other key (a person's, an agent's, an app's) is refused there before a
   // row is read, so no grant makes a key a computer's waker.
   [/^\/computers\/me\/wakes\/?$/, SEAMED],
+  // The installed agent templates (`rest/agent-templates.ts`): pod-wide
+  // catalog rows (no space, no grant subject) a computer reads to run the
+  // program it hosts. Its device-flow key is a scoped key (see the waker poll
+  // above), so refusing the door here would refuse every real computer. The
+  // ROUTE admits only a computer's own key or the person's (a person's key or
+  // session), holding `hub-protocol.read`; an agent's, an app's or a
+  // service's key is refused there before a row is read.
+  [/^\/agent-templates\/?$/, SEAMED],
+  [/^\/agent-templates\/.+$/, SEAMED],
   [
     /^\/errors\/[^/]+\/?$/,
     REFUSED("Pod internals: the cause of every server error on the pod."),

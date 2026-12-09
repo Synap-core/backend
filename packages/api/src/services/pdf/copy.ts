@@ -60,6 +60,8 @@ export const PDF_COPY_EN = {
     "The document {documentId} was not found, or it is not one you can read, so nothing was sent.",
   "pdf.refusal.not_a_text_document":
     "“{document}” is a {type} document, not text: pdf.from_document prints Markdown or plain text. A stored file goes through pdf.to_pdf with its file id.",
+  "pdf.refusal.not_kept":
+    "The engine made the file, but the pod did not keep it: {why}.",
 } as const;
 
 export type PdfCopyKey = keyof typeof PDF_COPY_EN;

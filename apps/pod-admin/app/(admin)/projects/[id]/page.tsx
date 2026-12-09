@@ -6,17 +6,19 @@
  * A project's page opens on its Home (`ScopeHome`): what the one resolution
  * answers for its `home` subject (a cell, a page or a bento bound to it),
  * else an INVITATION to make one (decision 544dfb81: nothing is drawn by
- * default). "Change Home" in the header opens the same choices. Its map is
- * the next tab: the `space-map` cell of the pod's renderer bundle, anchored
+ * default). "Change Home" in the header opens the same choices. Its map sits
+ * under it on the Home (founder, 9 Dec 2026: "I really wanted to back the
+ * map view"): the `space-map` cell of the pod's renderer bundle, anchored
  * to the project, across every space it spans that the viewer reads
- * (`SpaceMap`, the project lens); `?layer=` focuses one layer.
- * `/open/project/<id>` lands here for a pod admin (`openRedirect`).
+ * (`SpaceMap`, the project lens, as its Map tab drew it before #1755);
+ * `?layer=` focuses one layer, and an old `?tab=map` link lands on this
+ * Home. `/open/project/<id>` lands here for a pod admin (`openRedirect`).
  *
  * States: loading (the page's skeleton), not found (no Retry: the link is
  * stale), failed (Retry), then the name, the Home and the map.
  */
 
-import { Suspense, useState } from "react";
+import { Suspense } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -28,7 +30,6 @@ import {
   PageShell,
 } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
-import { UrlTabs } from "../../components/url-tabs";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
@@ -36,11 +37,10 @@ import {
   ChangeHomeButton,
   HomePicker,
   ScopeHome,
+  useHomeControl,
   useHomeState,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
-import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
-import { projectLandingTab } from "../../../_lib/scope-home/model";
 
 export default function ProjectPage() {
   return (
@@ -54,8 +54,6 @@ function ProjectPageInner() {
   const { id } = useParams<{ id: string }>();
   const layer = parseMapLayer(useSearchParams().get("layer"));
   const t = useT(SPACE_MAP_CATALOGS);
-  const th = useT(SCOPE_HOME_CATALOGS);
-  const [picking, setPicking] = useState(false);
   const query = trpc.projects.get.useQuery(
     { id },
     { retry: false, staleTime: 30_000 }
@@ -68,12 +66,11 @@ function ProjectPageInner() {
     workspaceId: project?.workspaceId ?? null,
   };
   const home = useHomeState(homeScope);
-  // Change Home is offered once a Home is set; with none, the invitation is
-  // already the page's first section.
-  const homeIsSet =
-    home.state === "cell" ||
-    home.state === "surface" ||
-    home.state === "undrawable";
+  const homeControl = useHomeControl(homeScope);
+  // Change Home is offered once a Home is drawn. With none, the invitation is
+  // already the page's first section; with one pod admin cannot draw, the
+  // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
+  const homeIsSet = home.state === "cell" || home.state === "surface";
 
   if (query.isLoading) return <PageFallback />;
   if (!project) {
@@ -116,42 +113,35 @@ function ProjectPageInner() {
         description={project.description ?? undefined}
         actions={
           <>
-            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
+            {homeIsSet && (
+              <ChangeHomeButton scope={homeScope} control={homeControl} />
+            )}
             {door}
           </>
         }
       />
-      <UrlTabs
-        param="tab"
-        ariaLabel={th("home.tabs.label")}
-        // A map link (`?layer=`) opens on the map, focused.
-        defaultKey={projectLandingTab(layer)}
-        tabs={[
-          {
-            key: "home",
-            label: th("home.tab"),
-            content: <ScopeHome scope={homeScope} />,
-          },
-          {
-            key: "map",
-            label: t("map.tab"),
-            content: (
-              <SpaceMap
-                anchor={{ kind: "project", id: project.id }}
-                workspaceId={project.workspaceId ?? null}
-                name={project.name}
-                layer={layer}
-                door={door}
-              />
-            ),
-          },
-        ]}
-      />
-      <HomePicker
-        scope={homeScope}
-        isOpen={picking}
-        onClose={() => setPicking(false)}
-      />
+      <div className="flex flex-col gap-6">
+        <ScopeHome scope={homeScope} control={homeControl} />
+        <section
+          aria-labelledby="scope-home-map"
+          className="flex flex-col gap-2"
+        >
+          <h2
+            id="scope-home-map"
+            className="text-small font-medium text-foreground"
+          >
+            {t("map.tab")}
+          </h2>
+          <SpaceMap
+            anchor={{ kind: "project", id: project.id }}
+            workspaceId={project.workspaceId ?? null}
+            name={project.name}
+            layer={layer}
+            door={door}
+          />
+        </section>
+      </div>
+      <HomePicker scope={homeScope} control={homeControl} />
     </PageShell>
   );
 }

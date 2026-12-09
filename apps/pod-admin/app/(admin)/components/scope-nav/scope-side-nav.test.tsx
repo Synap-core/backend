@@ -4,14 +4,19 @@
  * everywhere else; each state says what it is (loading, not found, failed
  * with Retry, a part failed, an empty space invites).
  *
+ * Display, Data and Engine are the pod sidebar's own sections (its row,
+ * its arrow, its pages, its words), each door carrying the scope; Chats
+ * always show (founder, 9 Dec 2026), and #1755's per-browser hide is
+ * forgotten.
+ *
  * Not covered: the reads themselves (`use-scope-nav.ts`, mocked here; the
  * seam from their answers is `scope-shape.test.ts`), the phone drawer's
- * opening (HeroUI's Drawer draws nothing on the server), and the click.
+ * opening (HeroUI's Drawer draws nothing on the server), and the clicks
+ * (the arrows: `side-nav-sections.test.tsx` holds `useOpenSections`).
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { spaceNav } from "@synap-core/types/space-nav";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 
 const at = vi.hoisted(() => ({ path: "/home", search: "" }));
 vi.mock("next/navigation", () => ({
@@ -19,15 +24,23 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace() {}, push() {} }),
   useSearchParams: () => new URLSearchParams(at.search),
 }));
-vi.mock("../side-nav", () => ({
+vi.mock("../side-nav", async (actual) => ({
+  ...(await actual<typeof import("../side-nav")>()),
   SideNav: () => <nav data-nav="pod" />,
   NavDrawer: () => null,
 }));
+vi.mock("../side-nav-badges", () => ({ useConsoleBadges: () => ({}) }));
 const state = vi.hoisted(() => ({ current: { status: "loading" } as unknown }));
 vi.mock("./use-scope-nav", () => ({ useScopeNav: () => state.current }));
 
 import { en } from "./copy";
-import { ScopeNavView } from "./scope-side-nav";
+import { en as shell } from "../copy";
+import { ConsoleRoleProvider } from "../side-nav-role";
+import {
+  forgetHiddenChats,
+  RETIRED_HIDDEN_CHATS_KEY,
+  ScopeNavView,
+} from "./scope-side-nav";
 import { ShellSideNav } from "./shell-nav";
 import type { ScopeNavState } from "./use-scope-nav";
 
@@ -45,12 +58,25 @@ function ready(
     retry,
   };
 }
-const draw = (s: ScopeNavState) =>
-  renderToStaticMarkup(<ScopeNavView scope={scope} state={s} size="column" />);
+const draw = (s: ScopeNavState, size: "column" | "sheet" = "column") =>
+  renderToStaticMarkup(
+    <ConsoleRoleProvider role="admin">
+      <ScopeNavView scope={scope} state={s} size={size} />
+    </ConsoleRoleProvider>
+  );
+
+/** The `<a>` tag with this href, or null. */
+function link(html: string, href: string): string | null {
+  return (
+    (html.match(/<a [^>]*>/g) ?? []).find((a) =>
+      a.includes(`href="${href.replace(/&/g, "&amp;")}"`)
+    ) ?? null
+  );
+}
 
 describe("the shell's side nav", () => {
   it("is the space's own on its page, and the pod's again once you leave", () => {
-    state.current = ready({ scope, intent: { produces: ["lead"] } });
+    state.current = ready({ scope, chats: [] });
     at.path = `/workspaces/${WS}`;
     at.search = "";
     const inside = renderToStaticMarkup(<ShellSideNav />);
@@ -78,26 +104,19 @@ describe("the shell's side nav", () => {
 });
 
 describe("the scope's sidebar, by state", () => {
-  it("ready: back to the pod, the name, Home, the kinds with their processes, the doors, Settings", () => {
+  it("ready, a space: back to the pod, the name, Home, Display, Data, Engine, its chats, Settings", () => {
     at.path = `/workspaces/${WS}`;
     at.search = "";
     const html = draw(
-      ready({
-        scope,
-        intent: { produces: ["lead"] },
-        processes: [{ id: "p1", name: "Find leads", subjectKind: "lead" }],
-        views: [{ id: "v1", name: "Pipeline" }],
-        chats: [{ id: "c1", title: "Sales team" }],
-      })
+      ready({ scope, chats: [{ id: "c1", title: "Sales team" }] })
     );
     const order = [
       en["scope.back"],
       "Sales",
       en["scope.row.home"],
-      resolveObjectNounPlural("lead", "en"),
-      "Find leads",
-      en["scope.group.views"],
-      "Pipeline",
+      shell["nav.section.display"],
+      shell["nav.section.data"],
+      shell["nav.section.engine"],
       en["scope.group.chats"],
       "Sales team",
       en["scope.row.settings"],
@@ -108,33 +127,79 @@ describe("the scope's sidebar, by state", () => {
     ).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).toContain('href="/home"');
-    expect(html).toContain('href="/open/view/v1"');
-    expect(html).toContain(`href="/processes/p1?scope=workspace%3A${WS}"`);
+    expect(html).toContain(`href="/data?scope=workspace%3A${WS}"`);
+    expect(html).toContain(`href="/engine?scope=workspace%3A${WS}"`);
+    expect(html).toContain('href="/open/channel/c1"');
+    // The chats cannot be hidden: no close on their heading, no way back
+    // needed at the foot.
+    expect(html).not.toMatch(/aria-label="Hide [^"]*"/);
+    expect(html).not.toContain(">Show Chats<");
+    // Display, Data and Engine carry the pod sidebar's arrow, closed here.
+    for (const section of ["display", "data", "engine"]) {
+      expect(html).toMatch(
+        new RegExp(
+          `data-scope-section="${section}"[\\s\\S]*?aria-expanded="false"`
+        )
+      );
+    }
     // Where you are: Home, marked once.
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html).not.toContain(en["scope.partial"]);
   });
 
-  it("an empty space invites to add a kind", () => {
-    const html = draw(
-      ready({
-        scope,
-        intent: { produces: [] },
-        heldKinds: [],
-        sidebarItems: [],
-      })
+  it("opens the section a console page inside the space belongs to, its page current and scoped", () => {
+    at.path = "/processes";
+    at.search = `space=${WS}&scope=workspace:${WS}`;
+    const scoped = `scope=workspace%3A${WS}`;
+    for (const size of ["column", "sheet"] as const) {
+      const html = draw(ready({ scope, chats: [] }), size);
+      // Engine's list is open, the pod sidebar's pages in it, each scoped.
+      expect(link(html, `/processes?space=${WS}&${scoped}`)).toContain(
+        'aria-current="page"'
+      );
+      expect(link(html, `/automations?${scoped}`), size).not.toBeNull();
+      expect(link(html, `/tools?${scoped}`), size).not.toBeNull();
+      // Its row is not the page you are on; Data's list stays closed.
+      expect(link(html, `/engine?${scoped}`)).not.toContain("aria-current");
+      expect(link(html, `/kinds?${scoped}`), size).toBeNull();
+    }
+    at.path = "/entities";
+    at.search = `space=${WS}&scope=workspace:${WS}`;
+    const data = draw(ready({ scope, chats: [] }));
+    expect(link(data, `/kinds?${scoped}`)).not.toBeNull();
+    expect(link(data, `/entities?space=${WS}&${scoped}`)).toContain(
+      'aria-current="page"'
     );
-    expect(html).toContain(en["scope.addKind.hint"]);
-    expect(html).toContain(`>${en["scope.row.addKind"]}<`);
+    expect(data).toContain(`>${shell["nav.page.kinds"]}<`);
+    at.path = `/workspaces/${WS}`;
+    at.search = "";
+  });
+
+  it("always draws the chats, and forgets the hide #1755 kept in this browser", () => {
+    const html = draw(
+      ready({ scope, chats: [{ id: "c1", title: "Sales team" }] })
+    );
+    expect(html).toContain(`>${en["scope.group.chats"]}<`);
+    expect(html).toContain('href="/open/channel/c1"');
+
+    const kept = new Map([[RETIRED_HIDDEN_CHATS_KEY, "1"]]);
+    forgetHiddenChats({ removeItem: (k) => void kept.delete(k) });
+    expect(kept.has(RETIRED_HIDDEN_CHATS_KEY)).toBe(false);
+    // A storage that throws is left alone, quietly.
+    expect(() =>
+      forgetHiddenChats({
+        removeItem: () => {
+          throw new Error("denied");
+        },
+      })
+    ).not.toThrow();
   });
 
   it("a part that failed says so, with Retry, and the rest still draws", () => {
-    const html = draw(
-      ready({ scope, intent: { produces: ["lead"] }, views: null })
-    );
+    const html = draw(ready({ scope, chats: null }));
     expect(html).toContain(en["scope.partial"]);
     expect(html).toContain(`>${en["scope.retry"]}<`);
-    expect(html).toContain(`>${resolveObjectNounPlural("lead", "en")}<`);
+    expect(html).toContain(`>${shell["nav.section.data"]}<`);
   });
 
   it("loading, failed and not found keep the way back, and only failed offers Retry", () => {
@@ -160,20 +225,18 @@ describe("the scope's sidebar, by state", () => {
     expect(draw({ status: "notFound" })).not.toContain(en["scope.retry"]);
   });
 
-  it("caps a long group, with Show all where a page lists them", () => {
+  it("caps a long group, with Show more in place", () => {
     const html = draw(
       ready({
         scope,
-        heldKinds: Array.from({ length: 11 }, (_, i) => ({
-          profileSlug: `k${i}`,
-          count: 20 - i,
+        chats: Array.from({ length: 11 }, (_, i) => ({
+          id: `c${i}`,
+          title: `Room ${i}`,
         })),
       })
     );
-    expect(html).toContain(`>${en["scope.showAll"]}<`);
-    expect(html).toContain(
-      `href="/entities?space=${WS}&amp;scope=workspace%3A${WS}"`
-    );
-    expect(html).not.toContain(`>${resolveObjectNounPlural("k10", "en")}<`);
+    expect(html).toContain(">Room 7<");
+    expect(html).not.toContain(">Room 8<");
+    expect(html).toContain(">Show 3 more<");
   });
 });

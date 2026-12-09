@@ -7,8 +7,14 @@
  * agents on THIS computer that the roster reads `can_wake` AND that have work
  * handed to them, and a handed read that failed is said, never dropped.
  *
- * The roster and the handed read are their own doors (tested where they live):
- * stubbed here, with what the route passes them recorded.
+ * It says what the computer takes and leaves out each session the agent may
+ * not be handed there (decision a47cab7b).
+ *
+ * The roster (with what each agent may be handed), the handed read and the
+ * sessions' work protocols are their own doors (tested where they live; the fit in
+ * `agent-hand-off.pglite.test.ts`, the poll's real cost in
+ * `computer-wakes.cost.pglite.test.ts`): stubbed here, with what the route
+ * passes them recorded.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -22,6 +28,12 @@ const h = vi.hoisted(() => ({
   roster: { agents: [] as unknown[], computers: [] as unknown[] },
   rosterCalls: [] as Array<{ userId: string; stampedFirst: boolean }>,
   handed: new Map<string, unknown>(),
+  /** Each session's work protocol (absent: no such row). */
+  protocols: new Map<string, string>(),
+  /** What the route asked the work fit for besides the sessions' protocols. */
+  fitCalls: 0,
+  /** What the route handed the roster besides the person. */
+  rosterOpts: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -35,7 +47,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: h.db, getDb: async () => h.db };
 });
 vi.mock("../../../services/agent-dispatch/agents-for-handoff.js", () => ({
-  readAgentsForHandoff: async (userId: string) => {
+  readAgentsForHandoff: async (userId: string, opts: unknown) => {
+    h.rosterOpts.push(opts);
     const r = await h.client!.query<{ n: number }>(
       `select count(*)::int as n from api_keys where user_id = 'machine-1' and worker_served_at is not null`
     );
@@ -52,6 +65,19 @@ vi.mock("../../../services/discover/start-here.js", () => ({
     },
 }));
 
+vi.mock("../../../services/agent-dispatch/work-fit.js", () => ({
+  readAllowedWork: async () => {
+    h.fitCalls += 1;
+    return new Map();
+  },
+  readSessionWorkProtocols: async (ids: string[]) =>
+    new Map(
+      ids.flatMap((id) =>
+        h.protocols.has(id) ? [[id, h.protocols.get(id)!] as const] : []
+      )
+    ),
+}));
+
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerComputerWakesRoutes } from "./computer-wakes.js";
 import type { HubHono, HubVariables } from "./_shared.js";
@@ -63,6 +89,11 @@ const PERSON = "person-a";
 const MACHINE = "machine-1";
 const OTHER_MACHINE = "machine-2";
 const KEY = "00000000-0000-4000-8000-000000000001";
+// Session ids are uuids: the runners read (`session_runners.session_id`) is one.
+const S1 = "00000000-0000-4000-8000-0000000000a1";
+const S2 = "00000000-0000-4000-8000-0000000000a2";
+const S3 = "00000000-0000-4000-8000-0000000000a3";
+const S4 = "00000000-0000-4000-8000-0000000000a4";
 
 function appAs(vars: {
   userId: string;
@@ -87,8 +118,14 @@ const get = (app: HubHono) =>
     headers: { "x-synap-runner": "synap-waker/0.9.9" },
   });
 
-const agentRow = (id: string, machine: string, state: string) => ({
+const agentRow = (
+  id: string,
+  machine: string,
+  state: string,
+  allowedWork: string[] = ["code", "work-folder"]
+) => ({
   agentUserId: id,
+  allowedWork,
   name: id,
   agentType: "claude-code",
   computer: { agentUserId: machine, name: "devbox", belongsTo: "person" },
@@ -107,6 +144,19 @@ beforeAll(async () => {
       created_by_user_id text, agent_metadata jsonb);
     CREATE TABLE api_keys (id uuid PRIMARY KEY, user_id text NOT NULL,
       worker_served_at timestamptz, worker_served_version text);
+    CREATE TABLE session_runners (session_id uuid NOT NULL, client_key text NOT NULL,
+      user_id text NOT NULL, agent_user_id text, api_key_id uuid, harness text NOT NULL,
+      conversation_id text NOT NULL, cwd text, machine_user_id text,
+      process_key text NOT NULL DEFAULT '', process_host text, process_started_at timestamptz,
+      state text, state_since timestamptz, state_reported_at timestamptz, model text,
+      provider text, exit_code text, verdict text, launched_by text,
+      first_seen_at timestamptz NOT NULL DEFAULT now(),
+      last_seen_at timestamptz NOT NULL DEFAULT now());
+    -- The runners' reopen door reads the installed agent templates.
+    CREATE TABLE agent_templates (slug text PRIMARY KEY, name text NOT NULL,
+      harness text NOT NULL, aliases jsonb NOT NULL DEFAULT '[]', worker boolean,
+      wake jsonb, run jsonb, accepts jsonb, launch jsonb, reopen jsonb, doors jsonb,
+      metadata jsonb NOT NULL DEFAULT '{}');
   `);
   await q(
     `INSERT INTO users VALUES ($1, 'person', NULL, NULL, NULL), ($2, 'devbox', 'machine', $1, '{"wakesAgents": true}'), ($3, 'laptop', 'machine', $1, NULL), ('agent-x', 'Claude', 'claude-code', $1, NULL)`,
@@ -116,8 +166,11 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(() => {
+  h.rosterOpts = [];
+  h.fitCalls = 0;
   h.rosterCalls = [];
   h.handed = new Map();
+  h.protocols = new Map();
 });
 
 describe("GET /computers/me/wakes", () => {
@@ -164,9 +217,9 @@ describe("GET /computers/me/wakes", () => {
       count: 2,
       countIsLowerBound: false,
       items: [
-        { id: "s-1", goal: "g", startedAt: null },
+        { id: S1, goal: "g", startedAt: null },
         {
-          id: "s-2",
+          id: S2,
           goal: "g",
           startedAt: null,
           resume: true,
@@ -177,14 +230,36 @@ describe("GET /computers/me/wakes", () => {
     h.handed.set("awake-here", {
       count: 1,
       countIsLowerBound: false,
-      items: [{ id: "s-3", goal: "g", startedAt: null }],
+      items: [{ id: S3, goal: "g", startedAt: null }],
     });
     h.handed.set("cc-elsewhere", {
       count: 1,
       countIsLowerBound: false,
-      items: [{ id: "s-4", goal: "g", startedAt: null }],
+      items: [{ id: S4, goal: "g", startedAt: null }],
     });
     h.handed.set("broken-read", { status: "unavailable" });
+    // A run of cc-here is on S2 now; S1 has only an ended run of cc-here and
+    // another agent's live run: S1 is not being run by cc-here.
+    const runner = (
+      session: string,
+      agent: string,
+      proc: string,
+      extra: string
+    ) =>
+      q(
+        `INSERT INTO session_runners (session_id, client_key, user_id, agent_user_id, harness, conversation_id, process_key, state, last_seen_at)
+         VALUES ($1, 'key:k|conv:claude-code:c', $2, $3, 'claude-code', 'c', $4, ${extra})`,
+        [session, PERSON, agent, proc]
+      );
+    await runner(S2, "cc-here", "devbox:1:1761600000000", "'busy', now()");
+    await runner(S1, "cc-here", "devbox:2:1761600000000", "'ended', now()");
+    await runner(
+      S1,
+      "cc-here",
+      "devbox:3:1761600000000",
+      "'busy', now() - interval '10 minutes'"
+    );
+    await runner(S1, "idle-here", "devbox:4:1761600000000", "'busy', now()");
 
     const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
     expect(res.status).toBe(200);
@@ -197,9 +272,11 @@ describe("GET /computers/me/wakes", () => {
     expect(body.wakesAgents).toBe(true);
     expect(body.leaseMs).toBe(120_000);
     expect(body.agents.map((a) => a.agentUserId)).toEqual(["cc-here"]);
+    // `running`: a live run of THAT agent is on the session (0497): the
+    // waker skips S2 and starts S1, per session, not per agent.
     expect(body.agents[0]!.sessions).toEqual([
-      { id: "s-1" },
-      { id: "s-2", resume: true },
+      { id: S1, running: false },
+      { id: S2, resume: true, running: true },
     ]);
     expect(body.unreadable).toEqual(["broken-read"]);
     // The roster was read for the computer's person, AFTER this read renewed the lease.
@@ -217,6 +294,8 @@ describe("GET /computers/me/wakes", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       wakesAgents: false,
+      // No takes set: every work protocol.
+      takes: ["code", "work-folder"],
       agents: [],
       why: expect.stringContaining("Wakes agents"),
     });
@@ -225,5 +304,62 @@ describe("GET /computers/me/wakes", () => {
       `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
       [MACHINE]
     );
+  });
+
+  it("says what the computer takes and leaves out the sessions the agent may not be handed here", async () => {
+    await q(
+      `UPDATE users SET agent_metadata = '{"wakesAgents": true, "takes": ["work-folder"]}' WHERE id = $1`,
+      [MACHINE]
+    );
+    const S5 = "00000000-0000-4000-8000-0000000000a5";
+    const S6 = "00000000-0000-4000-8000-0000000000a6";
+    const S7 = "00000000-0000-4000-8000-0000000000a7";
+    h.roster = {
+      agents: [
+        // What each may be handed here: the roster's (`allowedWork`).
+        agentRow("folder-agent", MACHINE, "can_wake", ["work-folder"]),
+        agentRow("code-only-work", MACHINE, "can_wake", ["work-folder"]),
+      ],
+      computers: [],
+    };
+    h.handed.set("folder-agent", {
+      count: 2,
+      countIsLowerBound: false,
+      items: [
+        { id: S5, goal: "code", startedAt: null },
+        { id: S6, goal: "playbook run", startedAt: null },
+      ],
+    });
+    h.handed.set("code-only-work", {
+      count: 1,
+      countIsLowerBound: false,
+      items: [{ id: S7, goal: "code", startedAt: null }],
+    });
+    h.protocols.set(S5, "code");
+    h.protocols.set(S6, "work-folder");
+    h.protocols.set(S7, "code");
+    try {
+      const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        takes: string[];
+        agents: Array<{ agentUserId: string; sessions: Array<{ id: string }> }>;
+      };
+      expect(body.takes).toEqual(["work-folder"]);
+      // S5 is code work: left out. The agent whose only session is code work
+      // is not woken at all.
+      expect(
+        body.agents.map((a) => [a.agentUserId, a.sessions.map((x) => x.id)])
+      ).toEqual([["folder-agent", [S6]]]);
+      // What each may be handed is the roster's: never read a second time;
+      // the templates the poll read once are handed to the roster.
+      expect(h.fitCalls).toBe(0);
+      expect(h.rosterOpts).toEqual([{ installedTemplates: expect.any(Array) }]);
+    } finally {
+      await q(
+        `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
+        [MACHINE]
+      );
+    }
   });
 });

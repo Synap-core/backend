@@ -284,6 +284,11 @@ services:
       # dir, never state/requests/ (update, compose and archive requests stay
       # pod-agent's and the host's). Heal keeps it owned by uid 10001.
       - ./state/clean:/opt/synap/deploy/state/clean:rw
+      # The backup plan (W2a): the backend writes state/backup-plan/plan.json
+      # when a pod admin saves Backups › Settings and reads base.json, which the
+      # backup loop writes (pgdata-safety.sh `_bk_plan_base_write`). Owned by
+      # the backend's uid (the loop and heal keep it so).
+      - ./state/backup-plan:/opt/synap/deploy/state/backup-plan:rw
     depends_on:
       postgres:
         condition: service_healthy
@@ -443,6 +448,9 @@ services:
       SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Pod admin's origin: its pages open /presence (the needs-you stream,
+      # decision 9e1e17fb) and /yjs (a frame's live room) from it.
+      POD_ADMIN_URL: ${POD_ADMIN_URL:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       # Must match the backend's BRIDGE_SECRET so /bridge/emit is authenticated
       # in production. When unset, the bridge keeps its existing local-dev
@@ -523,9 +531,9 @@ services:
       # the console would grow into the RAM the backend and Postgres need.
       NODE_OPTIONS: --max-old-space-size=256
       # The console's frame policy, read per request (apps/pod-admin/lib/frame-csp.ts):
-      # report-only (default) | enforce | off. Rollback: set it to off and
+      # enforce (default) | report-only | off. Rollback: set it to off and
       # restart this container.
-      POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-report-only}
+      POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-enforce}
     # The console never takes more than this from the pod's host; above it the
     # kernel stops the console alone (restart: always brings it back) and the
     # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.
@@ -782,13 +790,15 @@ services:
       - |
         exec sh /synap-deploy/pgdata-safety.sh loop
     # Healthy = no alarm marker, and a good dump OR an "unchanged" run (a
-    # scheduled hour with nothing written: pgdata-safety.sh _bk_unchanged)
-    # within two intervals.
+    # scheduled hour with nothing written: pgdata-safety.sh _bk_unchanged) OR a
+    # run the backup plan paused (.paused: the person turned copies off,
+    # decision D2) within two intervals. The interval is the one the loop
+    # follows (.interval: the backup plan's, else BACKUP_INTERVAL_SECONDS).
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "test ! -e /backups/.alarm && test ! -e /backups/.push-failed && test ! -e /backups/.drill-failed && test ! -e /backups/.retention-failed && find /backups -maxdepth 1 \\( -name '*-auto' -o -name '*-daily' -o -name .unchanged \\) -mmin -$$(( BACKUP_INTERVAL_SECONDS / 30 )) | grep -q .",
+          "i=$$(cat /backups/.interval 2>/dev/null); i=$${i:-$$BACKUP_INTERVAL_SECONDS}; test ! -e /backups/.alarm && test ! -e /backups/.push-failed && test ! -e /backups/.drill-failed && test ! -e /backups/.retention-failed && find /backups -maxdepth 1 \\( -name '*-auto' -o -name '*-daily' -o -name .unchanged -o -name .paused \\) -mmin -$$(( i / 30 )) | grep -q .",
         ]
       interval: 10m
       timeout: 10s

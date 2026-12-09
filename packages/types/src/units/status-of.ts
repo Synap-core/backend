@@ -495,6 +495,10 @@ export interface StatusOfWorkNextMove {
   proposalId?: string;
   sessionId?: string;
   url?: string;
+  /** A `step` move: the status its next step moves the thing to. */
+  to?: string;
+  /** A `step` move only a person may take (`humanOnly`): the reader takes it in place. */
+  personOnly?: boolean;
 }
 
 /**

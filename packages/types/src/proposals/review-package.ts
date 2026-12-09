@@ -7,7 +7,7 @@
  * long a proposal stays answerable) and not a needs-you bucket (which decides
  * the order of a page): it is "these items take the same decision", so a
  * reviewer makes one kind of decision at a time instead of five in random
- * order. Eight packages, in a fixed order, by stakes:
+ * order. Nine packages, in a fixed order, by stakes:
  *
  *   questions        an agent waits on an answer (owed slots, asks, stage gates)
  *   access           who may act or see (vault, grants, keys, members, installs)
@@ -19,6 +19,11 @@
  *   knowledge        what agents learned (`import.graph`, `capture.graph`,
  *                    knowledge / decision / research creates)
  *   bookkeeping      an agent's notes on its own session
+ *   heads-up         news no one asks you to decide: a notification out of
+ *                    the headline (a status signal, an automation that
+ *                    stopped or spoke). Decision a93a7086 Q9: notifications
+ *                    leave Needs-you and the questions package for a Heads-up
+ *                    lane.
  *
  * ONE function, {@link reviewPackageOf}, decides it for every surface — the pod
  * stamps it on needs-you rows, pod-admin, browser and relay group by it — so no
@@ -51,6 +56,7 @@ export const REVIEW_PACKAGES = [
   "hand-offs",
   "knowledge",
   "bookkeeping",
+  "heads-up",
 ] as const;
 export type ReviewPackage = (typeof REVIEW_PACKAGES)[number];
 
@@ -119,6 +125,7 @@ export const REVIEW_PACKAGE_LAYOUTS: Readonly<
   "hand-offs": ["by-agent", "list"],
   knowledge: ["gallery", "list"],
   bookkeeping: ["by-session", "list"],
+  "heads-up": ["list"],
 };
 
 export function defaultReviewLayout(pkg: ReviewPackage): ReviewLayout {
@@ -217,6 +224,12 @@ export interface ReviewPackageInput {
    * which is what a pending proposal almost always is.
    */
   filedByPerson?: boolean | null;
+  /**
+   * A needs-you row that asks nothing: a notification no real asker raised
+   * (its registry role `from_system`, drawn in the From the system fold). It
+   * files under `heads-up`, never `questions` (decision a93a7086 Q9).
+   */
+  headsUp?: boolean | null;
 }
 
 /** What decided a package — `fallback` means no rule knew the item. */
@@ -285,6 +298,8 @@ const BY_PROPOSAL_TYPE: Readonly<Record<string, ReviewPackage>> = {
   "dev.plan_approval": "questions",
   "playbook.stage_gate": "questions",
   assign_agent: "hand-offs",
+  // Its other half: who works the session, an agent taken off it.
+  remove_agent: "hand-offs",
   "import.graph": "knowledge",
   "capture.graph": "knowledge",
   "vault.request": "access",
@@ -423,6 +438,7 @@ function packageOfHeldWrites(data: unknown): ReviewPackage {
 function decide(input: ReviewPackageInput): ReviewPackageDecision {
   const kind = input.kind ?? null;
   if (kind && kind !== "proposal-cluster") {
+    if (input.headsUp === true) return { package: "heads-up", rule: "signal" };
     return {
       package: ACCESS_SIGNAL_KINDS.has(kind) ? "access" : "questions",
       rule: "signal",

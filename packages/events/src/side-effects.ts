@@ -20,6 +20,7 @@ import {
   OUTREACH_TOUCH_KIND,
 } from "@synap/database/interaction-kinds";
 import type { Reactor } from "./reactors.js";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "side-effects" });
 
@@ -32,13 +33,7 @@ export interface SideEffectPayload {
   workspaceId?: string | null;
   data?: Record<string, unknown>;
   /** Automation chain tracking — prevents circular triggers */
-  automationContext?: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
-  };
+  automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the automation-trigger
    * matcher resolves the session's playbook and ALSO selects automations linked

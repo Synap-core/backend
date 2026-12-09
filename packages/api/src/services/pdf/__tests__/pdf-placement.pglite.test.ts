@@ -2,8 +2,9 @@
  * Where a PDF made on the pod lands, and who can read it (finding 3725e619),
  * plus `pdf.from_document`'s floor and what it sends the engine. Driven on
  * PGlite through the REAL runner (`runPdfFromDocument`, `runPdfVerb`), the
- * REAL document read floor (`loadReadableDocument`), the REAL governed file
- * door (`createGovernedFileEntityFromBuffer` → `entities.create`, with its
+ * REAL document read floor (`loadReadableDocument`), THE one door for outside
+ * media (`holdExternalMedia`, its `home`: owner-only or the sources' space)
+ * down to the REAL governed file create (`entities.create`, with its
  * placement and home rules) and the REAL file read floor
  * (`readableFileEntity`). Stubbed: the engine (a `fetch` that answers like
  * Stirling and records what it was sent), object storage (an in-memory map),
@@ -245,6 +246,16 @@ async function placement(entityId: string) {
   return { workspace: rows[0]!.workspace_id, home: rows[0]!.home_workspace_id };
 }
 
+/** The space of the stored document under a new file (null = pod-personal). */
+async function documentSpace(documentId: string) {
+  const { rows } = await q<{ workspace_id: string | null }>(
+    `select workspace_id from documents where id = $1`,
+    [documentId]
+  );
+  expect(rows, `document ${documentId}`).toHaveLength(1);
+  return rows[0]!.workspace_id;
+}
+
 async function counts() {
   const e = await q<{ n: number }>(`select count(*)::int as n from entities`);
   const d = await q<{ n: number }>(`select count(*)::int as n from documents`);
@@ -327,9 +338,12 @@ describe("placement: the PDF is readable by exactly its source's readers", () =>
         sourceEntityId: fileId,
         targetEntityId: src.entityId,
         type: "derived_from",
-        metadata: { verb: "pdf.from_document" },
+        metadata: { origin: "capability", verb: "pdf.from_document" },
       },
     ]);
+    // Through the media door, owner-only: the stored document has no space
+    // either (pod-personal bytes), never the caller's lens (TEAM).
+    expect(await documentSpace(out.documentId)).toBeNull();
     expect(out).toMatchObject({
       sourceDocumentId: src.documentId,
       sourceFileIds: [src.entityId],
@@ -354,7 +368,16 @@ describe("placement: the PDF is readable by exactly its source's readers", () =>
     const fileId = out.fileEntityId!;
     expect(await placement(fileId)).toEqual({ workspace: null, home: TEAM });
     expect((await readableFileEntity(MEMBER, fileId)).ok).toBe(true);
-    expect(edges[0]).toMatchObject({ workspaceId: TEAM });
+    expect(await documentSpace(out.documentId)).toBe(TEAM);
+    expect(edges).toEqual([
+      {
+        sourceEntityId: fileId,
+        targetEntityId: src.entityId,
+        type: "derived_from",
+        workspaceId: TEAM,
+        metadata: { origin: "capability", verb: "pdf.from_document" },
+      },
+    ]);
   });
 
   it("an existing file verb gets the same placement: a private PDF compressed stays private", async () => {
@@ -381,10 +404,19 @@ describe("placement: the PDF is readable by exactly its source's readers", () =>
     );
     const fileId = out.fileEntityId!;
     expect(await placement(fileId)).toEqual({ workspace: null, home: null });
+    expect(await documentSpace(out.documentId)).toBeNull();
     expect(await readableFileEntity(MEMBER, fileId)).toMatchObject({
       ok: false,
       status: 403,
     });
+    expect(edges).toEqual([
+      {
+        sourceEntityId: fileId,
+        targetEntityId: srcId,
+        type: "derived_from",
+        metadata: { origin: "capability", verb: "pdf.compress" },
+      },
+    ]);
   });
 });
 

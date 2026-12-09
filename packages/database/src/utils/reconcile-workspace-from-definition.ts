@@ -115,6 +115,7 @@ import { createLogger } from "@synap-core/core";
 import { writeTemplateState } from "./template-state.js";
 import { projectTemplateIntent } from "./workspace-intent.js";
 import { insertAutomation } from "./insert-automation.js";
+import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
   installTemplateDocuments,
   resolveDocumentSidebarItem,
@@ -1709,7 +1710,12 @@ export async function reconcileWorkspaceFromDefinition(
         eq(automations.workspaceId, workspaceId),
         drizzleSql`lower(${automations.name}) = lower(${auto.name})`
       ),
-      columns: { id: true, metadata: true, version: true },
+      columns: {
+        id: true,
+        metadata: true,
+        version: true,
+        flowDefinition: true,
+      },
     });
 
     if (!existing) {
@@ -1746,6 +1752,14 @@ export async function reconcileWorkspaceFromDefinition(
           report.automations.skipped.push(auto.name);
           continue;
         }
+        if (inserted) {
+          await syncPlaybookRunStarters(
+            dbConn,
+            inserted.id,
+            flowDefinition,
+            "new"
+          );
+        }
       }
       report.automations.created.push(auto.name);
       continue;
@@ -1778,6 +1792,13 @@ export async function reconcileWorkspaceFromDefinition(
           updatedAt: new Date(),
         })
         .where(eq(automations.id, existing.id));
+      // The `starter` rows follow the overwritten flow (the one writer).
+      await syncPlaybookRunStarters(
+        dbConn,
+        existing.id,
+        flowDefinition,
+        existing.flowDefinition
+      );
     }
   }
 

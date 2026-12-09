@@ -1192,15 +1192,19 @@ describe("expiry: the sweeper honours expires_at for GUEST proposals only", () =
     const guestLapsed = randomUUID();
     const guestLive = randomUUID();
     const agentLapsed = randomUUID();
-    const ins = (id: string, agent: string, expires: string) =>
+    // Guests' rows are 40 days old: older than the 14 days after which an
+    // unanswered request ends, which never applies to a guest's submission
+    // (its own clock is the form's retention). The agent's row is 2 days old,
+    // so only its inert legacy `expires_at` is under test.
+    const ins = (id: string, agent: string, filed: string, expires: string) =>
       q(
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, agent_user_id, created_at, expires_at)
-         values ($1::uuid,$2,'entity',$1::text,'create','{}'::jsonb,'pending',$3, now() - interval '40 days', now() + $4::interval)`,
-        [id, W, agent, expires]
+         values ($1::uuid,$2,'entity',$1::text,'create','{}'::jsonb,'pending',$3, now() - $4::interval, now() + $5::interval)`,
+        [id, W, agent, filed, expires]
       );
-    await ins(guestLapsed, actorId, "-1 day");
-    await ins(guestLive, actorId, "5 days");
-    await ins(agentLapsed, AG, "-1 day");
+    await ins(guestLapsed, actorId, "40 days", "-1 day");
+    await ins(guestLive, actorId, "40 days", "5 days");
+    await ins(agentLapsed, AG, "2 days", "-1 day");
     await expireLapsedProposals(new Date());
     const rows = await q<{ id: string; status: string }>(
       `select id, status from proposals where id = any($1::uuid[]) order by id`,

@@ -101,11 +101,13 @@ import type { ConsoleRole } from "../../../lib/route-policy";
 interface SearchModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** What the bar opens on (Home's pill hands over what was typed there). */
+  initialQuery?: string;
 }
 
 type ResultCategory = SearchCategory | FoundCategory;
 
-interface SearchResult {
+export interface SearchResult {
   id: string;
   category: ResultCategory;
   primary: string;
@@ -163,7 +165,7 @@ const CATEGORY_ICON: Record<ResultCategory, LucideIcon> = {
 };
 
 /** Group heading, row chip (the destination page's nav word) and icon. */
-function categoryMeta(category: ResultCategory) {
+export function categoryMeta(category: ResultCategory) {
   if (isFoundCategory(category)) {
     const token = foundKindToken(category);
     return {
@@ -221,43 +223,40 @@ export function reachableSearchCategories(role: ConsoleRole): SearchCategory[] {
   );
 }
 
-// ─── Component ─────────────────────────────────────────────────────
+// ─── The search itself ─────────────────────────────────────────────
 
-export function SearchModal({ isOpen, onClose }: SearchModalProps) {
-  const router = useRouter();
-  const [query, setQuery] = useState("");
-  const [activeIdx, setActiveIdx] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const listboxId = useId();
-  const optionId = (idx: number) => `${listboxId}-option-${idx}`;
+/**
+ * What the pod's search answers for `query`: the ONE set of reads and the ONE
+ * result list behind every place a person types to find something, the ⌘K
+ * bar (`SearchModal`) and Home's pill (`_lib/projects-home/home-pill.tsx`).
+ * Nothing is asked while `active` is false.
+ */
+export function usePodSearch({
+  active: isOpen,
+  query,
+}: {
+  active: boolean;
+  query: string;
+}) {
   const role = useConsoleRole();
   const reachable = useMemo(() => reachableSearchCategories(role), [role]);
   const can = (c: SearchCategory) => isOpen && reachable.includes(c);
 
-  // Reset internal state every time the modal opens — operators expect a
-  // clean slate, not whatever they typed last time.
-  useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setActiveIdx(0);
-    }
-  }, [isOpen]);
+  // ─── Queries (cached 30s, only loaded while the search is active) ──────
 
-  // Auto-focus the input on open. HeroUI sometimes steals focus during
-  // its open transition; fire on a microtask to win the race.
-  useEffect(() => {
-    if (!isOpen) return;
-    const id = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(id);
-  }, [isOpen]);
-
-  // ─── Queries (cached 30s, only loaded while modal is open) ──────
-
-  const wsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
-    // Also names a proposal's workspace, so it runs for any admin search.
-    enabled: can("workspace"),
+  // Spaces: every space for a pod admin; a member's own spaces for a member
+  // (`workspaces.list`, Lane M: Spaces is a member page, its admin read is
+  // not theirs). Also names a proposal's workspace.
+  const isAdmin = role === "admin";
+  const adminWsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
+    enabled: can("workspace") && isAdmin,
     staleTime: 30_000,
   });
+  const memberWsQuery = trpc.workspaces.list.useQuery(undefined, {
+    enabled: can("workspace") && !isAdmin,
+    staleTime: 30_000,
+  });
+  const wsQuery = isAdmin ? adminWsQuery : memberWsQuery;
 
   const peopleQuery = trpc.workspaces.listPodMembers.useQuery(undefined, {
     enabled: can("person"),
@@ -333,21 +332,28 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     const cap = q ? PER_CATEGORY_WHEN_QUERIED : PER_CATEGORY_DEFAULT;
 
     // Workspaces
+    // A member's rows (`workspaces.list`) carry no member count and name
+    // their type `workspaceType`: the line says only what the row holds.
     const wsItems = (wsQuery.data ?? []) as unknown as Array<{
       id: string;
       name: string;
-      memberCount: number;
-      type: string;
+      memberCount?: number;
+      type?: string;
+      workspaceType?: string;
     }>;
     let bucket: SearchResult[] = [];
     for (const ws of wsItems) {
-      const hay = `${ws.name} ${ws.type}`.toLowerCase();
+      const type = ws.type ?? ws.workspaceType ?? "";
+      const hay = `${ws.name} ${type}`.toLowerCase();
       if (q && !hay.includes(q)) continue;
       bucket.push({
         id: ws.id,
         category: "workspace",
         primary: ws.name,
-        secondary: `${ws.memberCount} member${ws.memberCount === 1 ? "" : "s"} · ${ws.type}`,
+        secondary:
+          typeof ws.memberCount === "number"
+            ? `${ws.memberCount} member${ws.memberCount === 1 ? "" : "s"} · ${type}`
+            : type,
         href: SEARCH_DESTINATION.workspace.href(ws.id),
       });
       if (bucket.length >= cap) break;
@@ -576,6 +582,64 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     })).filter((g) => g.items.length > 0);
   }, [results]);
 
+  return {
+    reachable,
+    results,
+    groupedResults,
+    findFailed,
+    /** The whole find read failed (else `failedFind` names the catalogs). */
+    findErrored: findQuery.isError,
+    /** Words were typed and the find door has not answered them yet. */
+    searching:
+      query.trim().length >= FIND_MIN_CHARS &&
+      (settledQuery !== query.trim() || findQuery.isFetching),
+    failedFind,
+    retryFind: () => void findQuery.refetch(),
+  };
+}
+
+// ─── Component ─────────────────────────────────────────────────────
+
+export function SearchModal({
+  isOpen,
+  onClose,
+  initialQuery = "",
+}: SearchModalProps) {
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listboxId = useId();
+  const optionId = (idx: number) => `${listboxId}-option-${idx}`;
+
+  // Reset internal state every time the modal opens — operators expect a
+  // clean slate, not whatever they typed last time (Home's pill hands over
+  // what was typed there).
+  useEffect(() => {
+    if (isOpen) {
+      setQuery(initialQuery);
+      setActiveIdx(0);
+    }
+  }, [isOpen, initialQuery]);
+
+  // Auto-focus the input on open. HeroUI sometimes steals focus during
+  // its open transition; fire on a microtask to win the race.
+  useEffect(() => {
+    if (!isOpen) return;
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [isOpen]);
+
+  const {
+    reachable,
+    results,
+    groupedResults,
+    findFailed,
+    findErrored,
+    failedFind,
+    retryFind,
+  } = usePodSearch({ active: isOpen, query });
+
   // Clamp activeIdx whenever results change.
   useEffect(() => {
     if (activeIdx >= results.length) setActiveIdx(0);
@@ -704,14 +768,14 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
                 className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[11px] text-foreground/75"
               >
                 <span>
-                  {findQuery.isError
+                  {findErrored
                     ? "Couldn’t search your objects."
                     : `Couldn’t search: ${failedFind.join(", ")}.`}
                 </span>
                 <button
                   type="button"
                   className="underline underline-offset-2"
-                  onClick={() => void findQuery.refetch()}
+                  onClick={retryFind}
                 >
                   Retry
                 </button>
@@ -737,7 +801,7 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
 
 // ─── Sub-components ─────────────────────────────────────────────────
 
-function SearchRow({
+export function SearchRow({
   id,
   result,
   active,

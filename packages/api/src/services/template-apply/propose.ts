@@ -269,6 +269,10 @@ export function expandCatalogReference(
  * installing onto `targetWorkspaceId` is an update of THAT space, so RBAC
  * checks the caller's role on it.
  *
+ * A person who is not a pod admin, or their agent, proposes too: a template
+ * reaches the whole pod, so the gate files it as a request only a pod admin
+ * approves (its template rung, `services/capabilities/install-scope.ts`;
+ * finding e5d12f7d).
  * An agent (`agentUserId`) always proposes: `workspace/create` is floored for
  * agents (governance rung 2.09) and `workspace/update` is an ADMIN action.
  * An update stays a proposal even when the agent's key grant leaves out
@@ -403,7 +407,7 @@ export async function resolvePackageContents(
     }
   }
   if (definitions.size > 0) {
-    const { deriveConnection } =
+    const { deriveConnection, connectionRefOf, toolConnectRefs } =
       await import("../capabilities/capability-catalog.js");
     // No live connection state: what the capability REQUIRES, not whether
     // this person already connected it.
@@ -416,10 +420,13 @@ export async function resolvePackageContents(
     };
     for (const [key, def] of definitions) {
       const tools = Array.isArray(def.tools)
-        ? (def.tools as Array<{ credentialRef?: string | null }>)
+        ? (def.tools as Array<Parameters<typeof toolConnectRefs>[0] | null>)
         : [];
       const need = deriveConnection(
-        tools.map((t) => t?.credentialRef ?? null),
+        // Several ways to connect: judged by the one that can work.
+        tools.map((t) =>
+          t ? connectionRefOf(toolConnectRefs(t), none) : null
+        ),
         Array.isArray(def.vault) && def.vault.length > 0,
         none
       );

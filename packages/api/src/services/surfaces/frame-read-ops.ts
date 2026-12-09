@@ -26,8 +26,14 @@ import {
   capabilityGetAnswer,
   playbookGetAnswer,
   capabilitiesListAnswer,
+  dataKindsAnswer,
   dataMapAnswer,
+  mergeEngineMaps,
+  type DataKindsAnswer,
+  type EngineMapAnswer,
+  type GraphSkeletonRead,
   DATA_MAP_MAX_NODES,
+  GRAPH_SKELETON_VERSION_MAX,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
@@ -49,6 +55,7 @@ import {
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
+import { isUuid } from "@synap-core/types/property-render";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
 import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
@@ -57,6 +64,15 @@ type Params = Record<string, CellBridgeParamValue>;
 
 const str = (v: CellBridgeParamValue | undefined): string | undefined =>
   typeof v === "string" ? v : undefined;
+/** The skeleton version a host holds (`graph.skeleton`), when it is one. */
+const heldVersion = (
+  v: CellBridgeParamValue | undefined
+): string | undefined =>
+  typeof v === "string" &&
+  v.length > 0 &&
+  v.length <= GRAPH_SKELETON_VERSION_MAX
+    ? v
+    : undefined;
 const bool = (v: CellBridgeParamValue | undefined): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
 /** An integer in [min, max], or undefined (the procedure's own default). */
@@ -81,6 +97,16 @@ function badRequest(message: string): TRPCError {
 function required(op: string, name: string, v: string | undefined): string {
   if (!v) throw badRequest(`"${op}" needs ${name}.`);
   return v;
+}
+
+/** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
+function goalParam(op: string, p: Params): string | undefined {
+  const raw = p.trackId;
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !isUuid(raw)) {
+    throw badRequest(`"${op}" trackId is not a goal's id.`);
+  }
+  return raw;
 }
 
 /**
@@ -155,12 +181,17 @@ export async function runFrameBatch(
   return { items };
 }
 
+/** The most step rows read per recent run (`readRecentAutomationRuns`). */
+const AUTOMATION_FRAME_STEPS_PER_RUN = 400;
+
 /**
  * The last `AUTOMATION_FRAME_RECENT_RUNS` runs of an automation the caller
  * has already been shown (its floor is the caller's), newest first, each with
  * its step statuses: ONE bounded read of runs (named columns, never the
  * payload or the snapshot) and ONE `IN (...)` read of their steps (node id
- * and status only, never a step's inputs or output). Constant limit.
+ * and status only, never a step's inputs or output). Constant limits: the
+ * runs, and their steps (`AUTOMATION_FRAME_STEPS_PER_RUN` each, a looping
+ * flow's runaway run never reads unbounded).
  */
 async function readRecentAutomationRuns(
   automationId: string
@@ -198,7 +229,8 @@ async function readRecentAutomationRuns(
         automationStepRuns.runId,
         runs.map((r) => r.id)
       )
-    );
+    )
+    .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
   return runs.map((run) => ({
     run,
     steps: steps.filter((s) => s.runId === run.id),
@@ -756,6 +788,42 @@ export async function runFrameReadOp(
       const { readEngineMap } = await import("./frame-maps.js");
       return readEngineMap(ctx, workspaceId);
     }
+    // What the pod holds BY KIND (frame contract 19): the System Map's
+    // overview, the aggregate Library's map reads, in the same lens as
+    // `data.map` (with no space, the viewer's whole floor), folded by
+    // `dataKindsAnswer`: each kind's count and the links between kinds.
+    case "data.kinds": {
+      const { graphRouter } = await import("../../routers/graph.js");
+      return dataKindsAnswer(
+        await graphRouter.createCaller(ctx).getSystemMapOverview(
+          defined({
+            workspaceId: ws,
+            allData: ws ? undefined : true,
+          })
+        )
+      );
+    }
+    // The WHOLE GRAPH (frame contract 20): every thing the viewer reads in
+    // the lens as a columnar skeleton, in the same lens as `data.kinds`;
+    // under a project filter, what the space holds of the project.
+    case "graph.skeleton": {
+      const { readGraphSkeleton } = await import("./frame-maps.js");
+      return readGraphSkeleton(
+        ctx,
+        { workspaceId, projectId: narrowTo ?? null },
+        heldVersion(p.version)
+      );
+    }
+    // The WORK GRAPH (frame contract 21): the pod's one work graph
+    // read in the door's lens, folded for a map (`frame-work-graph.ts`).
+    case "work.graph": {
+      const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+      return readFrameWorkGraph(ctx, {
+        workspaceId,
+        projectId: null,
+        trackId: goalParam(op, p),
+      });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
@@ -831,4 +899,84 @@ export async function runAcrossProjectSpaces(
     spaces: out,
     omitted: Math.max(0, spaces.length - read.length),
   };
+}
+
+/**
+ * Data's map of a project (decision 573c6a88): what is FILED in the
+ * project (`getSystemMapOverview`'s project narrow, the cross-cutting data
+ * lens), read ONCE over the viewer's whole floor. One read, not one per
+ * space: a thing homed in one space that wears a role in another is
+ * counted once, and a link between two of its spaces is kept.
+ */
+export async function readProjectDataKinds(
+  ctx: Context,
+  projectId: string
+): Promise<DataKindsAnswer> {
+  const { graphRouter } = await import("../../routers/graph.js");
+  return dataKindsAnswer(
+    await graphRouter
+      .createCaller(ctx)
+      .getSystemMapOverview({ allData: true, projectId })
+  );
+}
+
+/**
+ * The whole graph of a project (frame contract 20): what is FILED in the
+ * project, read ONCE over the viewer's whole floor, as `data.kinds` is: a
+ * thing homed in one space that wears a role in another is drawn once, a
+ * relation between two of its spaces kept. A caller whose key is bound to a
+ * space or granted some reads only the project's spaces it reads
+ * (`inSpaces`): never wider than its single-space read.
+ */
+export async function readProjectGraphSkeleton(
+  ctx: Context,
+  projectId: string,
+  p: Params,
+  inSpaces?: readonly string[]
+): Promise<GraphSkeletonRead> {
+  const { readGraphSkeleton } = await import("./frame-maps.js");
+  return readGraphSkeleton(
+    ctx,
+    { workspaceId: null, projectId, ...(inSpaces ? { inSpaces } : {}) },
+    heldVersion(p.version)
+  );
+}
+
+/**
+ * The work graph of a project (frame contract 21): the project's
+ * sessions and every goal of it, read ONCE on the caller's floor (a key bound
+ * to a space reads that space's part of it: `readFrameWorkGraph` clamps the
+ * lens to the binding, as the Hub door does). `trackId` narrows it to one
+ * goal's sessions.
+ */
+export async function readProjectWorkGraph(
+  ctx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+  return readFrameWorkGraph(ctx, {
+    workspaceId: null,
+    projectId,
+    trackId: goalParam("work.graph", p),
+  });
+}
+
+/**
+ * Engine's map of a project (decision 573c6a88): `engine.map` run in every
+ * space of the project the caller reads (at most
+ * `CELL_BRIDGE_PROJECT_MAX_SPACES`, together), answered as ONE map
+ * (`mergeEngineMaps`: a pod-wide part kept once). A space whose read fails
+ * fails the read: a merged map cannot say which part is missing, so it
+ * never draws a partial project as the whole. Spaces past the cap make it
+ * cut.
+ */
+export async function runEngineAcrossProjectSpaces(
+  spaces: readonly string[],
+  run: (workspaceId: string) => Promise<unknown>
+): Promise<EngineMapAnswer> {
+  const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
+  const answers = await Promise.all(read.map((ws) => run(ws)));
+  const merged = mergeEngineMaps(answers as EngineMapAnswer[]);
+  return spaces.length > read.length ? { ...merged, cut: true } : merged;
 }

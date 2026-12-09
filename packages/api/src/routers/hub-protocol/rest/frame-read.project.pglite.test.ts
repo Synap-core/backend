@@ -617,6 +617,8 @@ describe("a space's health, on a space and on a project (frame contract 10)", ()
       "playbook-undeclared-status",
       "always-on-skills",
       "items-stuck",
+      "produced-vs-declared",
+      "outputs-undeclared",
     ]);
     expect(answer).not.toHaveProperty("spaces");
   });
@@ -640,7 +642,7 @@ describe("a space's health, on a space and on a project (frame contract 10)", ()
       WC,
     ]);
     for (const space of answer.spaces) {
-      expect((space.answer as Health).checks).toHaveLength(8);
+      expect((space.answer as Health).checks).toHaveLength(10);
     }
     expect(JSON.stringify(answer)).not.toContain(WB);
   });
@@ -663,5 +665,208 @@ describe("a space's health, on a space and on a project (frame contract 10)", ()
       error: "This space's read timed out.",
     });
     expect(answer.spaces[0]).toMatchObject({ workspaceId: WA, status: "ok" });
+  });
+});
+
+/**
+ * A project's Data and Engine maps (decision 573c6a88: pod admin's Data and
+ * Engine filtered to a project) through the real door. Rows rule out: a
+ * project lens on a map answering the home space only (or the whole floor),
+ * another person's space or thing counted, a key bound to one space reading
+ * the project's others, a project the viewer cannot see answered, and the
+ * read left unlogged.
+ */
+describe("a project's maps: one map of what the viewer reads in it", () => {
+  beforeAll(async () => {
+    // D_A (A's) and D_B (B's) are filed into P; D_C (A's, WC) is not.
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values
+         (gen_random_uuid(),$1,$2,$3,'belongs_to_project'),
+         (gen_random_uuid(),$4,$5,$3,'belongs_to_project')`,
+      [A, D_A, P, B, D_B]
+    );
+  });
+
+  it("engine.map: the parts of every space of the project A reads, as one map, logged as a project read", async () => {
+    const res = await read({
+      surface,
+      op: "engine.map",
+      params: {},
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      nodes: Array<{ id: string }>;
+      spaces?: unknown;
+    };
+    expect(answer.spaces).toBeUndefined();
+    const ids = answer.nodes.map((n) => n.id);
+    expect(ids).toContain(PB_C);
+    expect(ids).not.toContain(PB_B);
+    expect(await lastLog()).toMatchObject({
+      op: "engine.map",
+      project_id: P,
+      spaces_read: 2,
+    });
+  });
+
+  it("engine.map: a key bound to WA reads WA only", async () => {
+    const res = await read(
+      { surface, op: "engine.map", params: {}, workspaceId: WA, projectId: P },
+      A,
+      WA
+    );
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as { nodes: Array<{ id: string }> };
+    expect(answer.nodes.map((n) => n.id)).not.toContain(PB_C);
+  });
+
+  it("data.kinds: what is filed in the project that A reads, counted once", async () => {
+    const res = await read({
+      surface,
+      op: "data.kinds",
+      params: {},
+      workspaceId: null,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      kinds: Array<{ kind: string; count: number }>;
+      total: number;
+    };
+    // D_A only: D_C is not filed in P, D_B is B's.
+    expect(answer.kinds).toEqual([{ kind: "deal", count: 1 }]);
+    expect(answer.total).toBe(1);
+    expect(JSON.stringify(answer)).not.toContain(D_B);
+  });
+
+  it("graph.skeleton: what is filed in the project that A reads, through the door", async () => {
+    const res = await read({
+      surface,
+      op: "graph.skeleton",
+      params: {},
+      workspaceId: null,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      nodes: { id: string[] };
+      total: number;
+      version: string;
+    };
+    // D_A only: D_C is not filed in P, D_B is B's.
+    expect(answer.nodes.id).toContain(D_A);
+    expect(answer.nodes.id).not.toContain(D_C);
+    expect(JSON.stringify(answer)).not.toContain(D_B);
+    expect(typeof answer.version).toBe("string");
+    expect(await lastLog()).toMatchObject({
+      op: "graph.skeleton",
+      project_id: P,
+    });
+  });
+
+  it("graph.skeleton: a key bound to WA reads WA's part of the project only, never A's whole floor", async () => {
+    // D_C (A's, in WC) is filed in P for this case only.
+    const FILE_C = randomUUID();
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+      [FILE_C, A, D_C, P]
+    );
+    try {
+      const body = {
+        surface,
+        op: "graph.skeleton",
+        params: {},
+        workspaceId: WA,
+        projectId: P,
+      };
+      const person = await read(body);
+      expect(person.status).toBe(200);
+      const all = (await person.json()) as { nodes: { id: string[] } };
+      expect(all.nodes.id).toEqual(expect.arrayContaining([D_A, D_C]));
+      const bound = await read(body, A, WA);
+      expect(bound.status).toBe(200);
+      const text = JSON.stringify(await bound.json());
+      expect(text).toContain(D_A);
+      expect(text).not.toContain(D_C);
+    } finally {
+      await q(`delete from relations where id = $1`, [FILE_C]);
+    }
+  });
+
+  it("work.graph: the project's goals and sessions that A reads, through the door", async () => {
+    const GOAL = randomUUID();
+    const PARENT = randomUUID();
+    const SESSION = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values
+         ($1,$3,$4,'Sub goal','active'), ($2,$3,$4,'Parent goal','active')`,
+      [GOAL, PARENT, P, A]
+    );
+    await q(
+      `insert into links (from_type, from_id, to_type, to_id, link_type, metadata)
+       values ('track',$1,'track',$2,'serves','{"primary":true}'::jsonb)`,
+      [GOAL, PARENT]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, origin, workspace_id, project_id, track_id)
+       values ($1,$2,'Work','g','active','human',$3,$4,$5)`,
+      [SESSION, A, WA, P, GOAL]
+    );
+    try {
+      const body = {
+        surface,
+        op: "work.graph",
+        params: {},
+        workspaceId: null,
+        projectId: P,
+      };
+      const res = await read(body);
+      expect(res.status).toBe(200);
+      const answer = (await res.json()) as {
+        goals: Array<{ id: string; parentGoalId: string | null }>;
+        sessions: Array<{ id: string; goalId: string | null }>;
+        sections: Record<string, { status: string }>;
+      };
+      // One graph, not one entry per space.
+      expect(answer).not.toHaveProperty("spaces");
+      expect(
+        Object.fromEntries(answer.goals.map((g) => [g.id, g.parentGoalId]))
+      ).toEqual({ [GOAL]: PARENT, [PARENT]: null });
+      expect(answer.sessions.map((s) => [s.id, s.goalId])).toEqual([
+        [SESSION, GOAL],
+      ]);
+      expect(answer.sections.goals).toEqual({ status: "ok" });
+      expect(await lastLog()).toMatchObject({
+        op: "work.graph",
+        project_id: P,
+      });
+    } finally {
+      await q(`delete from focus_sessions where id = $1`, [SESSION]);
+      await q(`delete from links where from_id = $1`, [GOAL]);
+      await q(`delete from project_tracks where id in ($1,$2)`, [GOAL, PARENT]);
+    }
+  });
+
+  it("a map of a project the viewer cannot see: 403, nothing read", async () => {
+    for (const op of [
+      "engine.map",
+      "data.kinds",
+      "graph.skeleton",
+      "work.graph",
+    ]) {
+      const res = await read({
+        surface,
+        op,
+        params: {},
+        workspaceId: WA,
+        projectId: P_B,
+      });
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as { code?: string };
+      expect(body.code).toBe("FRAME_SPACE_FORBIDDEN");
+      expect(JSON.stringify(body)).not.toContain(PB_B);
+    }
   });
 });

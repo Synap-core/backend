@@ -85,5 +85,18 @@
  *      "this space, only what is filed in this project". How each op answers
  *      under it is `CELL_BRIDGE_PROJECT_FILTER_OPS` (filters, unaffected or
  *      refused), which the shape holds from 18.
+ *  19  what the pod holds by kind: `data.kinds` (each kind's count and how
+ *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
+ *      draws the tools an automation's flow calls (`uses` edges)
+ *  20  the whole graph: `graph.skeleton` (`version`), every thing the viewer
+ *      reads as a columnar skeleton and the relations between two of them
+ *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
+ *      host holds is current; read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
+ *  21  the work graph: `work.graph` (`trackId`), the goals (each with the
+ *      goal it sits under), the sessions and the `serves`, `blocked_by` and
+ *      `spawned_from` links between them, folded from the pod's one work
+ *      graph read (`work-graph.ts`); read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 18;
+export const CELL_BRIDGE_CONTRACT_VERSION = 21;

@@ -1676,3 +1676,15 @@ describe("the one-line aim of a sitting (D3, 2026-10-23)", () => {
     expect(AIM_LABEL.toLowerCase()).not.toMatch(/^outcome/);
   });
 });
+
+// A type-less marker (`[[<id>|Ana]]`, markdown-core's `object` reference kind)
+// with no label reads as this noun until the lookup names it. It humanized to
+// "Object" in every locale before; its row gives it its French.
+describe("the `object` noun (a reference whose kind nobody wrote)", () => {
+  it("reads Object / Objet through the one door", () => {
+    expect(resolveObjectNoun("object")).toBe("Object");
+    expect(resolveObjectNounPlural("object")).toBe("Objects");
+    expect(resolveObjectNoun("object", "fr")).toBe("Objet");
+    expect(resolveObjectNounPlural("object", "fr")).toBe("Objets");
+  });
+});

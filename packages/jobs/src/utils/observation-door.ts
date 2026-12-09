@@ -15,6 +15,7 @@
  * FAIL-CLOSED: unfilled, it THROWS — a step that could not reach the writer
  * fails visibly instead of reporting a fact it never recorded.
  */
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 
 export interface AutomationObservation {
   /** `<namespace>.<rest>` (`dev.pr_merged`), refused like the door refuses it. */
@@ -29,12 +30,7 @@ export interface AutomationObservation {
   /** The automation's own workspace — never a value read from the config. */
   workspaceId: string;
   /** The recording run's chain, so the trigger hop's cycle guard sees it. */
-  automationContext: {
-    automationRunId: string;
-    automationId: string;
-    chainDepth: number;
-    rootRunId?: string;
-    chainAutomationIds?: string[];
+  automationContext: AutomationChainCause & {
     /** The authoring agent, null for a person's own. */
     actorAgentUserId?: string | null;
   };

@@ -12,21 +12,19 @@
  *               would say "nothing is set" when the answer is unknown
  *   cell        a cell draws it (an installed frame cell), anchored to the
  *               space or the project
- *   undrawable  a cell is bound that pod admin cannot run here: said, with
- *               Change Home
  *   surface     a view (a page, a bento) or a document opens as the Home
  *   unbound     nothing is bound: the invitation
+ *   undrawable  a cell is the Home that pod admin cannot draw here
+ *               (`isDrawableHomeCell`): EXPLAIN with "Choose another Home",
+ *               never a dead block and never another surface in its place
  *
- * The write: ONE door per owner, the ones that already store a Home.
- *   a space    `workspaces.setPrimarySurface` (governed), which writes the
- *              Home binding and the `primarySurface` mirror
- *              (`applyWorkspaceStartPage`): the agent's `synap_set_start_page`
- *              is the same setting
- *   a project  `profiles.setProfileRendererOverride` on the project's Home
- *              row (`RENDERER_TARGETS.home`: profileSlug `project`, the
- *              project as `subjectId`, slot `detail`), at the pod scope until
- *              bindings get a project rung (lane F3): a project's Home is the
- *              same in every space's lens
+ * The store: ONE, the surface attached to the space or the project in its
+ * `detail` slot (lane H3, design "Home: one door"). Every choice is written
+ * through the ONE surface door (`surfaces.attach` for a view, `surfaces.create`
+ * for a cell or a whiteboard, slot `detail`), governed in the ANCHOR's space:
+ * a project's editor who is not a pod admin can set it, and the slot's look is
+ * REPLACED, never added to. No other door (`setPrimarySurface`,
+ * `setProfileRendererOverride`) is called from here.
  */
 import type {
   HomeOwnerKind,
@@ -34,8 +32,11 @@ import type {
 } from "@synap-core/types/renderer-resolution";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { DrawFailure } from "../object/content/draw-failure";
-import { isInstalledCell } from "../object/content/renderer-switch-model";
-import type { ObjectRendererState } from "../object/content/use-object-renderer";
+import {
+  bundleCellKey,
+  type ObjectRendererState,
+  type RenderersStatus,
+} from "../object/content/use-object-renderer";
 
 /** The Home subject of a space or a project. */
 export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
@@ -46,7 +47,11 @@ export type HomeState =
   | { state: "loading" }
   | { state: "failed"; failure: DrawFailure; retry?: () => void }
   | { state: "cell"; cellKey: string }
-  | { state: "undrawable" }
+  | {
+      state: "undrawable";
+      /** The Home's own title when it carries one; absent when unknown. */
+      title?: string;
+    }
   | {
       state: "surface";
       surface: { type: "view" | "document" | "cell_instance"; id: string };
@@ -54,6 +59,34 @@ export type HomeState =
       title: string | null;
     }
   | { state: "unbound" };
+
+/**
+ * Whether pod admin can DRAW a cell as a Home: a positive check of what this
+ * host runs, never "it is installed" (lane H3, finding 5d0bc7be: Builder's
+ * Home, a space-package module made for the desktop app, is installed and
+ * drew a dead "This block can't be shown here" tile). A Home cell draws here
+ * when it is installed AND one of:
+ *   - an HTML cell (runtime `direct`: `CellByKey` runs its page in the
+ *     isolated frame);
+ *   - the renderer bundle's own cell (`cell:<bundle slug>:<key>`, e.g. the
+ *     space map), which pod admin's frame runs;
+ *   - a frame cell that declares it is made for a page (`contentKind`
+ *     `entity-detail`).
+ * Any other frame module (a space package's, a desktop-era cell) is said,
+ * not drawn.
+ */
+export function isDrawableHomeCell(
+  status: RenderersStatus,
+  key: string
+): boolean {
+  const cell = status.installed.find((c) => c.key === key);
+  if (!cell) return false;
+  if (cell.runtime === "direct") return true;
+  const ofBundle =
+    status.bundle !== null &&
+    key.startsWith(bundleCellKey(status.bundle.slug, ""));
+  return ofBundle || cell.contentKind === "entity-detail";
+}
 
 /** The resolution's state → what the Home draws. */
 export function homeState(read: ObjectRendererState): HomeState {
@@ -68,10 +101,14 @@ export function homeState(read: ObjectRendererState): HomeState {
   const { resolution, status } = read;
   if (resolution.kind === "cell") {
     const key = resolution.ref.cellKey;
-    if (typeof key === "string" && isInstalledCell(status, key)) {
+    if (typeof key === "string" && isDrawableHomeCell(status, key)) {
       return { state: "cell", cellKey: key };
     }
-    return { state: "undrawable" };
+    const title =
+      typeof resolution.ref.title === "string"
+        ? resolution.ref.title.trim()
+        : "";
+    return { state: "undrawable", ...(title ? { title } : {}) };
   }
   if (resolution.kind === "surface") {
     return {
@@ -122,87 +159,124 @@ export type HomeChoice =
   | { kind: "view"; viewId: string; title?: string }
   | { kind: "cell"; cellKey: string };
 
-/** The one write a Home choice goes through, per owner. */
+/** The anchor a Home is attached to: the space or the project. */
+type HomeAnchor = { kind: HomeOwnerKind; id: string };
+
+/** The Home slot of a scope: the one the pod reads as its Home. */
+const HOME_SLOT = "detail";
+
+/**
+ * The one write a Home choice goes through, for either owner: the surface
+ * door, input only (the hook sends it). A view is ATTACHED (`surfaces.attach`,
+ * its name as the label); a cell is made as a new cell surface
+ * (`surfaces.create`, body `cell`, in the scope's space). Both REPLACE the
+ * `detail` slot's look.
+ */
 export type HomeWrite =
   | {
-      door: "start-page";
+      door: "attach";
       input: {
-        workspaceId: string;
-        primarySurface:
-          | { kind: "view"; viewId: string; title?: string }
-          | { kind: "cell"; cellKey: string };
+        anchor: HomeAnchor;
+        surface: { type: "view"; id: string };
+        slot: typeof HOME_SLOT;
+        label?: string;
       };
     }
   | {
-      door: "home-binding";
+      door: "create";
       input: {
-        profileSlug: "project";
-        contentKind: "entity-detail";
-        subjectId: string;
-        scope: "pod";
-        ref:
-          | { kind: "view"; viewId: string; title?: string }
-          | { kind: "cell"; cellKey: string; props: Record<string, never> };
+        anchor: HomeAnchor;
+        body: "cell";
+        title: string;
+        slot: typeof HOME_SLOT;
+        spec: { cellKey: string; workspaceId?: string };
       };
     };
+
+/** `surfaces.attach` takes a label of at most 120 characters. */
+const LABEL_MAX = 120;
 
 export function homeWrite(
   of: HomeOwnerKind,
   id: string,
-  choice: HomeChoice
+  choice: HomeChoice,
+  /** The space the scope lives in (a cell is made there). */
+  workspaceId: string | null
 ): HomeWrite {
-  const titled =
-    choice.kind === "view" && choice.title ? { title: choice.title } : {};
-  if (of === "workspace") {
+  const anchor: HomeAnchor = { kind: of, id };
+  if (choice.kind === "view") {
+    const label = choice.title?.trim().slice(0, LABEL_MAX);
     return {
-      door: "start-page",
+      door: "attach",
       input: {
-        workspaceId: id,
-        primarySurface:
-          choice.kind === "view"
-            ? { kind: "view", viewId: choice.viewId, ...titled }
-            : { kind: "cell", cellKey: choice.cellKey },
+        anchor,
+        surface: { type: "view", id: choice.viewId },
+        slot: HOME_SLOT,
+        ...(label ? { label } : {}),
       },
     };
   }
   return {
-    door: "home-binding",
+    door: "create",
     input: {
-      profileSlug: "project",
-      contentKind: "entity-detail",
-      subjectId: id,
-      scope: "pod",
-      ref:
-        choice.kind === "view"
-          ? { kind: "view", viewId: choice.viewId, ...titled }
-          : { kind: "cell", cellKey: choice.cellKey, props: {} },
+      anchor,
+      body: "cell",
+      // `surfaces.create` takes a title of 1 to 200 characters.
+      title: choice.cellKey.slice(0, 200),
+      slot: HOME_SLOT,
+      spec: {
+        cellKey: choice.cellKey,
+        ...(workspaceId ? { workspaceId } : {}),
+      },
     },
   };
 }
 
 /**
- * A project's first Home: a whiteboard made FOR the project and attached in
- * its `detail` slot (lane G2, wave 16d6efaf; founder 7 Dec 2026: a project
- * starts on a whiteboard to think it through, never a default bento). The one
- * governed door that makes a surface on an object (`surfaces.create`, which
- * MCP's `synap_create_surface` also calls); the one resolution then reads it
- * as the Home's attached look, ahead of any binding. No column: the Home IS
- * the surface in the project's `detail` slot.
+ * A whiteboard made FOR the scope and attached in its `detail` slot: a
+ * project's first Home (lane G2, wave 16d6efaf; founder 7 Dec 2026: a project
+ * starts on a whiteboard to think it through, never a default bento), and a
+ * choice on Change Home for a project or a space alike (the `detail` slot
+ * always REPLACES its look). The one governed door that makes a surface on an
+ * object (`surfaces.create`, which MCP's `synap_create_surface` also calls);
+ * the one resolution then reads it as the Home's attached look, ahead of any
+ * binding. No column: the Home IS the surface in the scope's `detail` slot.
  */
-export function projectWhiteboardHome(scope: { id: string; name: string }): {
-  anchor: { kind: "project"; id: string };
+export function homeWhiteboard(scope: {
+  of: HomeOwnerKind;
+  id: string;
+  name: string;
+}): {
+  anchor: HomeAnchor;
   body: "whiteboard";
   title: string;
-  slot: "detail";
+  slot: typeof HOME_SLOT;
 } {
   const name = scope.name.trim().slice(0, 200);
   return {
-    anchor: { kind: "project", id: scope.id },
+    anchor: { kind: scope.of, id: scope.id },
     body: "whiteboard",
-    // `surfaces.create` takes 1 to 200 characters: a project always has a
+    // `surfaces.create` takes 1 to 200 characters: a scope always has a
     // name, the fallback only keeps a blank one from being refused.
     title: name || "Whiteboard",
-    slot: "detail",
+    slot: HOME_SLOT,
+  };
+}
+
+/** Views the picker reads at most; more says so (`home.pick.views.truncated`). */
+export const HOME_VIEWS_LIMIT = 50;
+
+/**
+ * What the picker asks `views.adminList`: the scope's space, the search words
+ * SENT TO THE POD (it filters the whole list, never only the rows loaded).
+ */
+export function homeViewsInput(workspaceId: string | null, search: string) {
+  const term = search.trim();
+  return {
+    workspaceId: workspaceId ?? "",
+    limit: HOME_VIEWS_LIMIT,
+    hideEmptyAutoBoards: true as const,
+    ...(term ? { search: term } : {}),
   };
 }
 
@@ -217,10 +291,11 @@ export function projectLandingTab(layer: string | null): "home" | "map" {
 }
 
 /**
- * Whether the reader may make a project's Home: the act writes into the
- * project's space (`surfaces.create` refuses a non-member, and a viewer
- * cannot write), so it is offered only to someone who can write there
- * (`isSpaceWriteRole`, read off `workspaces.list`). A pod-personal project
+ * Whether the reader may make a Home, a space's or a project's: the act
+ * writes into the scope's space (the surface door refuses a non-member and a
+ * viewer, and a pod admin with no seat), so it is offered only to someone who
+ * can write there (`isSpaceWriteRole`, read off `workspaces.list`: the space's
+ * own id for a space, the project's space for a project). A pod-personal project
  * (no space) is its own people's: the door decides. A list still loading or
  * that failed is `unknown`, never "read-only": the act stays, and the
  * governed door answers.
@@ -247,3 +322,67 @@ export function homeWriteAccess(
  */
 export type HomeWriteState =
   { kind: "idle" } | { kind: "proposed" } | { kind: "failed"; detail: string };
+
+/** The picker's candidate keys: one per row the person can select. */
+export const WHITEBOARD_KEY = "new:whiteboard";
+export const MAP_KEY = "map";
+export const AI_KEY = "ai";
+export const viewKey = (viewId: string) => `view:${viewId}`;
+
+/**
+ * The ONE row the picker starts on, and only a DECLARED default (ui-composition
+ * section 12): a project with no Home starts on a new whiteboard (founder,
+ * 7 Dec 2026); a space with no Home starts on the start page its INSTALLED template
+ * declared (`workspaces.adminGet` `declaredHome`, computed on the pod from the
+ * package definition, never from the retired `primarySurface` mirror), and
+ * only when that is a listed, drawable candidate (a view in the
+ * list, or the map cell). A template suggests a Home and never sets one.
+ * Anything else: nothing is selected.
+ */
+export function preselectedCandidate(input: {
+  of: HomeOwnerKind;
+  /** Nothing is the Home yet (`homeState` unbound). */
+  unbound: boolean;
+  declared: HomeChoice | null;
+  viewIds: readonly string[];
+  /** The map's cell key when the bundle carries it, else null. */
+  mapCellKey: string | null;
+}): string | null {
+  if (!input.unbound) return null;
+  if (input.of === "project") return WHITEBOARD_KEY;
+  const d = input.declared;
+  if (!d) return null;
+  if (d.kind === "view") {
+    return input.viewIds.includes(d.viewId) ? viewKey(d.viewId) : null;
+  }
+  return input.mapCellKey !== null && d.cellKey === input.mapCellKey
+    ? MAP_KEY
+    : null;
+}
+
+/** Rows shown before "Show all". */
+export const HOME_VIEW_CAP = 4;
+/** A space with more views than this gets a search field. */
+export const HOME_SEARCH_MIN = 6;
+
+/**
+ * The view rows the list draws, capped at `HOME_VIEW_CAP` until expanded
+ * (a search or a selected row past the cap shows them all), with the count of
+ * what is behind "Show all". The search itself is the POD's (`homeViewsInput`):
+ * `query` here only says one is active (and still filters, for a caller that
+ * holds every row).
+ */
+export function visibleHomeViews<T extends { name: string; type: string }>(
+  choices: readonly T[],
+  opts: { query: string; expanded: boolean }
+): { rows: T[]; hidden: number } {
+  const q = opts.query.trim().toLowerCase();
+  const matched = q
+    ? choices.filter((c) => `${c.name} ${c.type}`.toLowerCase().includes(q))
+    : [...choices];
+  if (opts.expanded || q) return { rows: matched, hidden: 0 };
+  return {
+    rows: matched.slice(0, HOME_VIEW_CAP),
+    hidden: Math.max(0, matched.length - HOME_VIEW_CAP),
+  };
+}

@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   answers: new Map<string, unknown>(),
   /** Every tRPC path the page asked a mutation hook for. */
   mutations: new Set<string>(),
+  /** Paths whose read fails. */
+  failing: new Set<string>(),
 }));
 
 /** Every `trpc.<path>.useQuery` answers from `h.answers`, settled. */
@@ -22,13 +24,14 @@ vi.mock("../../../../lib/trpc", () => {
       get(_t, key: string) {
         if (key === "useQuery") {
           return () => {
-            const data = h.answers.get(path);
+            const failed = h.failing.has(path);
+            const data = failed ? undefined : h.answers.get(path);
             return {
               data,
               isLoading: false,
               isSuccess: data !== undefined,
-              isError: false,
-              error: null,
+              isError: failed,
+              error: failed ? new Error("down") : null,
               refetch: () => undefined,
             };
           };
@@ -117,7 +120,8 @@ describe("/devices/[id] — whose computer it is", () => {
 });
 
 // Rules out (backend#909 review): a command written as literal backticks in a
-// sentence, `waker install` handed to a computer it throws on (macOS only),
+// sentence, `waker install` handed to a computer it throws on (a Windows one),
+// `npx` handed to a computer that refuses to install a service from it,
 // and "installed but not running" read as "never ran".
 describe("/devices/[id] — the Wakes agents card", () => {
   const render = (over: Record<string, unknown>) => {
@@ -127,19 +131,30 @@ describe("/devices/[id] — the Wakes agents card", () => {
   };
 
   it("no waker ever ran: the command that starts one, per OS, never in backticks", () => {
+    const install =
+      ">npm install -g @synap-core/cli &amp;&amp; synap waker install</code>";
     const linux = render({ wakesAgents: true, waker: null });
     expect(linux.page).toContain("Start its waker on Build box:");
-    expect(linux.html).toContain(">npx @synap-core/cli waker</code>");
+    expect(linux.html).toContain(install);
     expect(linux.page).toContain(
-      "On Linux, keep it running (a service manager can start it at boot)."
+      "To keep it running on a server, run once: sudo loginctl enable-linger $USER"
     );
-    expect(linux.page).not.toContain("waker install");
+    expect(linux.html).not.toContain("npx @synap-core/cli waker");
     expect(linux.page).not.toContain("`");
 
     const mac = render({ platform: "darwin", wakesAgents: false, waker: null });
-    expect(mac.html).toContain(">npx @synap-core/cli waker install</code>");
+    expect(mac.html).toContain(install);
+    expect(mac.html).not.toContain("npx @synap-core/cli waker");
     expect(mac.page).not.toContain("keep it running");
+    expect(mac.page).not.toContain("loginctl");
     expect(mac.page).not.toContain("`");
+
+    const win = render({ platform: "win32", wakesAgents: true, waker: null });
+    expect(win.html).toContain(">npx @synap-core/cli waker</code>");
+    expect(win.page).toContain(
+      "The waker installs as a service on macOS and Linux only. On Windows, keep it running"
+    );
+    expect(win.page).not.toContain("synap waker install");
   });
 
   it("a waker that ran but is not running now: says so and hands over status", () => {
@@ -148,7 +163,7 @@ describe("/devices/[id] — the Wakes agents card", () => {
       waker: { online: false, wakesAgents: true },
     });
     expect(page).toContain("Build box's waker isn't running right now.");
-    expect(html).toContain(">npx @synap-core/cli waker status</code>");
+    expect(html).toContain(">synap waker status</code>");
     expect(page).not.toContain("Start its waker");
   });
 
@@ -311,5 +326,142 @@ describe("/devices/[id] — the Installs from the pod card", () => {
     expect(page).toContain("Build box");
     expect(page).not.toContain("Installs from the pod");
     expect(page).not.toContain("Stop installing from the pod");
+  });
+});
+
+// Rules out (decision a47cab7b, review of backend#1765): `machines.setTakes`
+// owed a screen (person-doors.json), a computer that takes one protocol read
+// as taking everything, the switch on a revoked computer or on one with no
+// agent to hand anything to, and a fix door landing nowhere.
+describe("/devices/[id] — the work it takes, in its Agents card", () => {
+  const AGENT = {
+    id: "ag-1",
+    agentType: "claude-code",
+    name: "Claude",
+    displayName: "Claude on Build box",
+    lastSeenAt: null,
+    key: null,
+  };
+  const render = (over: Record<string, unknown>) => {
+    h.answers.set("machines.adminList", [
+      computer({ agents: [AGENT], ...over }),
+    ]);
+    const html = renderToStaticMarkup(<ComputerPage />);
+    return { html, page: text(html) };
+  };
+
+  it("says what it takes, with one door to change it through machines.setTakes", () => {
+    const { html, page } = render({ takes: null });
+    expect(page).toContain("Work it takes");
+    expect(page).toContain("Build box takes every kind of work.");
+    expect(page).toContain("Change");
+    expect(h.mutations).toContain("machines.setTakes");
+    // The page a "no agent takes this work" door lands on.
+    expect(html).toContain('id="takes"');
+    // Inside the Agents card, after its rows.
+    expect(page.indexOf("Agents on this computer")).toBeLessThan(
+      page.indexOf("Work it takes")
+    );
+  });
+
+  it("one protocol reads that one", () => {
+    const { page } = render({ takes: ["code"] });
+    expect(page).toContain("Build box takes code work only.");
+  });
+
+  it("no agent on it: omitted; revoked: omitted", () => {
+    h.answers.set("machines.adminList", [computer({ takes: ["code"] })]);
+    expect(text(renderToStaticMarkup(<ComputerPage />))).not.toContain(
+      "Work it takes"
+    );
+    const { page } = render({ takes: ["code"], key: { state: "revoked" } });
+    expect(page).not.toContain("Work it takes");
+  });
+
+  it("the Wakes agents card is the anchor its wake fixes land on", () => {
+    const { html } = render({});
+    expect(html).toContain('id="wakes-agents"');
+  });
+});
+
+// Rules out: an agent's live run left off its computer's page, another
+// agent's run marked on it, and a failed read drawn as "nothing runs".
+describe("/devices/[id] — what each agent runs now", () => {
+  const S1 = "5e551011-0000-4000-8000-000000000001";
+  const S9 = "5e551011-0000-4000-8000-000000000009";
+  const agent = (id: string, name: string) => ({
+    id,
+    agentType: "claude-code",
+    name,
+    displayName: `${name} on Build box`,
+    lastSeenAt: null,
+    key: null,
+  });
+  const live = (sessionId: string, agentUserId: string, title: string) => ({
+    id: sessionId,
+    title,
+    holder: {
+      status: "ok",
+      holder: {
+        waitKind: "agent_work",
+        since: null,
+        agent: {
+          agentUserId,
+          name: null,
+          displayName: "x",
+          computer: { agentUserId: h.id, name: "Build box" },
+        },
+        runner: {
+          live: true,
+          state: "busy",
+          stateSince: null,
+          lastSeenAt: null,
+        },
+      },
+    },
+  });
+
+  it("marks the agent running, a door to its session; the other agent unmarked", () => {
+    h.answers.set("machines.adminList", [
+      computer({ agents: [agent("ag-1", "Claude"), agent("ag-2", "Codex")] }),
+    ]);
+    h.answers.set("focusSessions.list", [
+      live(S1, "ag-1", "Ship the takes card"),
+      live(S9, "ag-elsewhere", "Not on this computer"),
+    ]);
+    const html = renderToStaticMarkup(<ComputerPage />);
+    const page = text(html);
+    expect(page).toContain("Working");
+    expect(page).toContain("Ship the takes card");
+    expect(html).toContain(`href="/open/session/${S1}"`);
+    expect(page).not.toContain("Not on this computer");
+    h.answers.delete("focusSessions.list");
+  });
+});
+
+describe("/devices/[id] — what each agent runs now, when it cannot be read", () => {
+  it("says so under the rows, with Retry, never as nothing running", () => {
+    h.answers.set("machines.adminList", [
+      computer({
+        agents: [
+          {
+            id: "ag-1",
+            agentType: "claude-code",
+            name: "Claude",
+            displayName: "Claude on Build box",
+            lastSeenAt: null,
+            key: null,
+          },
+        ],
+      }),
+    ]);
+    h.failing.add("focusSessions.list");
+    try {
+      const page = text(renderToStaticMarkup(<ComputerPage />));
+      expect(page).toContain("What its agents are running couldn’t be read.");
+      expect(page).toContain("Retry");
+    } finally {
+      h.failing.delete("focusSessions.list");
+    }
   });
 });

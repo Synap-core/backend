@@ -50,6 +50,7 @@ import {
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
 import { resolveWorkspaceTemplate } from "../services/capabilities/resolve-workspace-template.js";
+import { declaredHomeOf } from "../services/workspace-declared-home.js";
 import { officialCatalogCondition } from "../services/capabilities/catalog-cache-query.js";
 import {
   readTemplateStanding,
@@ -692,14 +693,18 @@ const coreProcedures = {
       // would approve into a blank first screen. The check reads the space's
       // cells, so a caller the gate would deny is refused first and never
       // learns which cells the space holds (the views.create order).
-      if (input.primarySurface?.kind === "cell") {
+      if (
+        input.primarySurface?.kind === "cell" ||
+        input.primarySurface?.kind === "view"
+      ) {
         const preview = await previewPermissionDecision(gateOpts);
         if (preview.decision === "deny") {
           throw new TRPCError({ code: "FORBIDDEN", message: preview.reason });
         }
         await assertPrimarySurfaceOpens(
           input.workspaceId,
-          input.primarySurface
+          input.primarySurface,
+          ctx.userId
         );
       }
 
@@ -716,12 +721,13 @@ const coreProcedures = {
         };
       }
 
-      // The workspace's home binding (canonical, the one resolution reads it)
-      // and its `primarySurface` mirror (`workspace-start-page.ts`).
+      // The workspace's Home (the surface in its `detail` slot, the one Home
+      // store) and its `primarySurface` mirror (`workspace-start-page.ts`).
       await applyWorkspaceStartPage({
         workspaceId: input.workspaceId,
         primarySurface: input.primarySurface,
         userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
       });
 
       auditLog({
@@ -1245,10 +1251,16 @@ const coreProcedures = {
         });
       }
 
-      const memberCount = await db
-        .select({ count: drizzleSql<number>`count(*)::int` })
-        .from(workspaceMembers)
-        .where(eq(workspaceMembers.workspaceId, input.id));
+      // Independent reads, together; a failed one fails the answer.
+      const [memberCount, declaredHome] = await Promise.all([
+        db
+          .select({ count: drizzleSql<number>`count(*)::int` })
+          .from(workspaceMembers)
+          .where(eq(workspaceMembers.workspaceId, input.id)),
+        // The Home the INSTALLED template declared (the picker's suggestion),
+        // never the `layout.primarySurface` mirror: null when unknown.
+        declaredHomeOf(workspace),
+      ]);
 
       return {
         // podAdminProcedure: settings intentionally NOT projected through
@@ -1257,6 +1269,7 @@ const coreProcedures = {
         // admin UI. The projection guards the USER-facing doors (list/get).
         ...workspace,
         memberCount: memberCount[0]?.count ?? 0,
+        declaredHome,
         // Admins have no role in the workspace (they're managing it externally)
         role: "admin" as const,
       };
@@ -1296,6 +1309,17 @@ const coreProcedures = {
    * spaces (`services/workspace-admin-overview.ts`).
    */
   adminOverview: podAdminProcedure.query(() => readAdminSpaceOverview()),
+
+  /**
+   * The same cards for anyone signed in, floored on the caller (decision
+   * 8ec6b558: a pod member's Spaces grid): only the spaces they may see
+   * (`userVisibleWhere`), the entities they may read there, the projects they
+   * may see and edges between visible spaces (`readAdminSpaceOverview`'s
+   * viewer branch). `adminOverview` stays the pod admin's whole-pod read.
+   */
+  overview: protectedProcedure.query(({ ctx }) =>
+    readAdminSpaceOverview({ userId: ctx.userId })
+  ),
 
   /**
    * Admin: force-delete any workspace (pod-admin only)
@@ -1453,6 +1477,7 @@ export const workspacesRouter = router({
   adminGet: coreProcedures.adminGet,
   adminListAll: coreProcedures.adminListAll,
   adminOverview: coreProcedures.adminOverview,
+  overview: coreProcedures.overview,
   adminDelete: coreProcedures.adminDelete,
   addMember: inviteProcedures.addMember,
   listMembers: inviteProcedures.listMembers,
@@ -1687,7 +1712,10 @@ export const workspaceCatalogRouter = router({
    * catalog slug, not a hand-built definition. Resolves the FRESHEST package
    * cache-first and applies it through the ONE template apply
    * (`installTemplateFromCatalog`): same lookup, plan, layers and stamp as
-   * every other door; the tier gate runs first.
+   * every other door; the tier gate runs first. A pod admin's door: a
+   * template reaches the whole pod, so anyone else is refused here and asks
+   * through `ensureTemplate` (`install: true`) or the Marketplace, which file
+   * the request a pod admin approves (`applyTemplateForTrpc`).
    */
   installFromCatalog: credentialProcedure
     .input(
@@ -1708,10 +1736,12 @@ export const workspaceCatalogRouter = router({
    * (a domain twin, one space per domain) / `not_in_catalog` (only after a
    * complete catalog sync) / `unknown`. See `services/ensure-template.ts`.
    *
-   * The install is governed by the ONE gate: an agent or app key gets a
-   * reviewable proposal (approved through the `workspace/create` executor,
-   * which replays the catalog definition), a person installs directly through
-   * `installFromCatalog`. The definition is ALWAYS the catalog's.
+   * The install is governed by the ONE gate: an agent or app key, and a
+   * person who is not a pod admin (a template reaches the whole pod, finding
+   * e5d12f7d), get a reviewable proposal (approved through the
+   * `workspace/create` executor, which replays the catalog definition); a pod
+   * admin installs directly through `installFromCatalog`. The definition is
+   * ALWAYS the catalog's.
    *
    * The answer is floored: a space the person or the key's grant can't see is
    * never named, and a holder hidden that way is never installed over.

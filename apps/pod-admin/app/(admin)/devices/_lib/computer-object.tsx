@@ -17,11 +17,20 @@
  * through the device flow, so the page hands over the one line to run there.
  */
 
-import { Button, Radio, RadioGroup, addToast } from "@heroui/react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  Radio,
+  RadioGroup,
+  addToast,
+} from "@heroui/react";
 import { ArrowRight, Bot, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   isComputerBelongsTo,
   seenLine,
@@ -29,6 +38,8 @@ import {
 } from "@synap-core/types/computers";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import type { WorkProtocol } from "@synap-core/types/agents";
+import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { trpc } from "../../../../lib/trpc";
 import {
   formatDate,
@@ -52,10 +63,23 @@ import {
   useSetMachineBelongsTo,
   useSetMachineHostsServices,
   useSetMachineRunsScripts,
+  useSetMachineTakes,
   useSetMachineWakesAgents,
 } from "../../../_lib/presence/use-sensitive-actions";
+import {
+  TAKES_ANCHOR,
+  WAKES_AGENTS_ANCHOR,
+  runningByAgent,
+  type LiveRun,
+} from "../../../_lib/object/agent-runs";
+import { RunMark } from "../../../_lib/object/views/session-run";
+import { objectPage } from "../../../_lib/object/content/markdown-model";
 import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
-import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowEmpty,
+  ResourceRowError,
+} from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { ConfirmModal } from "../../components/confirm-modal";
 import {
@@ -85,6 +109,11 @@ import {
   revokeLine,
   scriptsOwnerWords,
   seedsRevokedLine,
+  takesChoice,
+  takesChoices,
+  takesInput,
+  takesLine,
+  takesSavedLine,
   wakerWords,
   type ComputerLike,
 } from "./computer-model";
@@ -171,6 +200,32 @@ export function ComputerObject({
       addToast({
         title: "Couldn't change this",
         description: readableError(err.message) ?? "Try again.",
+        color: "danger",
+      });
+    },
+  });
+  // "Takes" (decision a47cab7b): a sensitive action, like Wakes agents.
+  // A proposed change waits for review: said on the card, with its door.
+  const [takesProposalId, setTakesProposalId] = useState<string | null>(null);
+  const takes = useSetMachineTakes({
+    onSuccess: async (out) => {
+      if (out.status === "proposed") {
+        setTakesProposalId(out.proposalId);
+        addToast({ title: tc("takes.proposed"), color: "default" });
+      } else {
+        setTakesProposalId(null);
+        addToast({
+          title: takesSavedLine(computer?.name ?? "", out.takes),
+          color: "default",
+        });
+      }
+      await utils.machines.invalidate();
+    },
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      addToast({
+        title: tc("takes.failed"),
+        description: readableError(err.message) ?? tc("takes.failedHint"),
         color: "danger",
       });
     },
@@ -441,6 +496,22 @@ export function ComputerObject({
                     limit={AGENTS_PREVIEW}
                     agentHref={links.agentHref}
                   />
+                  {/* Which work its agents are handed (decision a47cab7b):
+                      the current choice and one door to change it. A
+                      computer with no agent is handed nothing: omitted. */}
+                  {!revoked && c.agents.length > 0 && (
+                    <TakesRow
+                      computer={c}
+                      pending={takes.isPending}
+                      proposalId={takesProposalId}
+                      onChoose={(choice) =>
+                        takes.mutate({
+                          machineId: c.id,
+                          takes: takesInput(choice),
+                        })
+                      }
+                    />
+                  )}
                 </SectionCard>
                 {accessView === "keys" && (
                   <ComputerAccessSection computer={c} />
@@ -509,39 +580,41 @@ export function ComputerObject({
                   />
                 )}
                 {!revoked && (
-                  <SectionCard title="Wakes agents">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex min-w-0 flex-1 flex-col gap-2">
-                        <p className="text-[12.5px] text-foreground/75">
-                          {waker.line}
-                        </p>
-                        {waker.command && (
-                          <CommandLine command={waker.command} />
-                        )}
-                        {waker.note && (
-                          <p className="text-[12px] text-foreground/65">
-                            {waker.note}
+                  <FixAnchor id={WAKES_AGENTS_ANCHOR}>
+                    <SectionCard title="Wakes agents">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex min-w-0 flex-1 flex-col gap-2">
+                          <p className="text-[12.5px] text-foreground/75">
+                            {waker.line}
                           </p>
-                        )}
+                          {waker.command && (
+                            <CommandLine command={waker.command} />
+                          )}
+                          {waker.note && (
+                            <p className="text-[12px] text-foreground/65">
+                              {waker.note}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          size="sm"
+                          radius="md"
+                          variant="flat"
+                          isLoading={wakesAgents.isPending}
+                          onPress={() =>
+                            wakesAgents.mutate({
+                              machineId: c.id,
+                              enabled: !c.wakesAgents,
+                            })
+                          }
+                        >
+                          {c.wakesAgents
+                            ? "Stop waking agents"
+                            : "Wake agents here"}
+                        </Button>
                       </div>
-                      <Button
-                        size="sm"
-                        radius="md"
-                        variant="flat"
-                        isLoading={wakesAgents.isPending}
-                        onPress={() =>
-                          wakesAgents.mutate({
-                            machineId: c.id,
-                            enabled: !c.wakesAgents,
-                          })
-                        }
-                      >
-                        {c.wakesAgents
-                          ? "Stop waking agents"
-                          : "Wake agents here"}
-                      </Button>
-                    </div>
-                  </SectionCard>
+                    </SectionCard>
+                  </FixAnchor>
                 )}
                 {/* 0388: set at approval, changed only here. A row from
                     before it (no `belongsTo`) shows the choices with none
@@ -705,6 +778,7 @@ function AgentRows({
   // What each agent's writes really follow (the stricter of it and this
   // computer), as a mark on its row; nothing while it is unread.
   const writes = useAgentsOnComputer(computer);
+  const running = useRunningOnComputer(computer);
   const modeMark = (agentId: string): string | null => {
     const read = writes.byId.get(agentId);
     if (!read)
@@ -725,23 +799,88 @@ function AgentRows({
     limit === undefined ? computer.agents : computer.agents.slice(0, limit);
   return (
     <div className="-mx-2 divide-y divide-foreground/[0.05]">
-      {shown.map((a) => (
-        <ResourceRow
-          key={a.id}
-          Icon={Bot}
-          primary={a.name}
-          secondary={[
-            serviceOf(a),
-            seenLine(a.lastSeenAt, (d) => formatRelative(d)),
-            modeMark(a.id),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-          status={keyStatus(a.key)}
-          onSelect={agentHref ? () => router.push(agentHref(a.id)) : undefined}
+      {shown.map((a) => {
+        const run = running.byAgent.get(a.id);
+        return (
+          <ResourceRow
+            key={a.id}
+            Icon={Bot}
+            primary={a.name}
+            secondary={[
+              serviceOf(a),
+              seenLine(a.lastSeenAt, (d) => formatRelative(d)),
+              modeMark(a.id),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            status={keyStatus(a.key)}
+            onSelect={
+              agentHref ? () => router.push(agentHref(a.id)) : undefined
+            }
+            actions={run ? <RunningMark run={run} /> : undefined}
+          />
+        );
+      })}
+      {running.failed && (
+        <ResourceRowError
+          message={t("obj.runningFailed")}
+          onRetry={running.retry}
         />
-      ))}
+      )}
     </div>
+  );
+}
+
+/**
+ * What each agent on this computer runs now, by agent id: the sessions worked
+ * on it (`focusSessions.list` narrowed to this computer, open ones, with each
+ * row's `holder`), read through `runningByAgent`. A pending read marks
+ * nothing yet; a failed one says so under the rows, never "nothing runs".
+ */
+function useRunningOnComputer(computer: ComputerLike): {
+  byAgent: Map<string, LiveRun>;
+  failed: boolean;
+  retry: () => void;
+} {
+  const read = trpc.focusSessions.list.useQuery(
+    {
+      machine: computer.name,
+      status: [...OPEN_SESSION_STATUSES] as [
+        (typeof OPEN_SESSION_STATUSES)[number],
+        ...(typeof OPEN_SESSION_STATUSES)[number][],
+      ],
+      kind: "all",
+      order: "open_first",
+      nextMove: true,
+      limit: 50,
+    },
+    { enabled: computer.agents.length > 0, staleTime: 15_000, retry: false }
+  );
+  return {
+    byAgent: runningByAgent(read.data ?? []),
+    failed: read.isError,
+    retry: () => void read.refetch(),
+  };
+}
+
+/** "● Working · <session>": the agent's live run, a door to its session. */
+function RunningMark({ run }: { run: LiveRun }) {
+  const href = objectPage("session", run.sessionId);
+  const body = (
+    <span className="inline-flex max-w-[16rem] items-center gap-1.5 text-[12px]">
+      <RunMark tone={run.tone} label={run.label} />
+      <span className="truncate text-foreground/75">{run.title}</span>
+    </span>
+  );
+  return href ? (
+    <Link
+      href={href}
+      className="rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {body}
+    </Link>
+  ) : (
+    body
   );
 }
 
@@ -758,3 +897,101 @@ function serviceOf(a: ComputerLike["agents"][number]): string | null {
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * A card a fix lands on (`wakeFixDoor`, `noTakerDoor`: `#wakes-agents`,
+ * `#takes`): an anchor that takes focus when the page opens on it, so the
+ * reader is put where the fix is made, not only scrolled near it.
+ */
+function FixAnchor({ id, children }: { id: string; children: ReactNode }) {
+  useEffect(() => {
+    if (window.location.hash !== `#${id}`) return;
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ block: "center" });
+    el?.focus();
+  }, [id]);
+  return (
+    <div
+      id={id}
+      tabIndex={-1}
+      className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {children}
+    </div>
+  );
+}
+
+/** "Work it takes": what its agents may be handed, and one door to change it. */
+function TakesRow({
+  computer,
+  pending,
+  proposalId,
+  onChoose,
+}: {
+  computer: ComputerLike;
+  pending: boolean;
+  proposalId: string | null;
+  onChoose: (choice: "all" | WorkProtocol) => void;
+}) {
+  const tc = computersT();
+  const current = takesChoice(computer.takes);
+  return (
+    <FixAnchor id={TAKES_ANCHOR}>
+      <div className="mt-2 flex flex-col gap-2 border-t border-foreground/[0.05] pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <p className="text-[12px] font-medium text-foreground">
+              {tc("takes.title")}
+            </p>
+            <p className="text-[12.5px] text-foreground/75">
+              {takesLine(computer)}
+            </p>
+          </div>
+          <Dropdown>
+            <DropdownTrigger>
+              <Button size="sm" radius="md" variant="flat" isLoading={pending}>
+                {tc("takes.change")}
+              </Button>
+            </DropdownTrigger>
+            <DropdownMenu
+              aria-label={tc("takes.title")}
+              selectionMode="single"
+              selectedKeys={new Set([current])}
+              items={takesChoices()}
+              // At HeroUI 2.8.10 (@react-aria/menu 3.21) a press calls
+              // onAction in single selection mode too (useMenuItem's
+              // performAction runs on every click).
+              onAction={(key) => {
+                const choice = takesChoices().find(
+                  (x) => x.key === String(key)
+                );
+                if (choice && choice.key !== current) onChoose(choice.key);
+              }}
+            >
+              {(choice) => (
+                <DropdownItem key={choice.key}>{choice.label}</DropdownItem>
+              )}
+            </DropdownMenu>
+          </Dropdown>
+        </div>
+        {proposalId && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2.5 ring-1 ring-inset ring-status-stale/30">
+            <p className="min-w-0 flex-1 text-[12.5px] text-foreground">
+              {tc("takes.proposed")}
+            </p>
+            <Button
+              as={Link}
+              href={navHref("review", { focus: proposalId })}
+              size="sm"
+              variant="flat"
+              radius="md"
+              endContent={<ArrowRight className="h-3.5 w-3.5" />}
+            >
+              {tc("obj.openReview")}
+            </Button>
+          </div>
+        )}
+      </div>
+    </FixAnchor>
+  );
+}

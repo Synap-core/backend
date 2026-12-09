@@ -2,7 +2,9 @@
  * The words of a space's or a project's own sidebar (plan c3968cb8 §4), as
  * catalogs (`@synap-core/types/i18n`): English is the source and the type.
  * Kind names are NOT here: they come from the vocabulary door through
- * `spaceNav`. DRAFT French ("vous"), awaiting the founder's review.
+ * `spaceNav`; Display, Data, Engine and their pages are the pod sidebar's
+ * own words (`components/copy.ts`, `nav.section.*`, `nav.page.*`). DRAFT
+ * French ("vous"), awaiting the founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
@@ -14,14 +16,9 @@ export const en = {
   "scope.open.aria": "Open the menu",
   "scope.row.home": "Home",
   "scope.row.settings": "Settings",
-  "scope.row.addKind": "Add a kind to this space",
-  "scope.addKind.hint": "This space holds no kind yet.",
-  "scope.group.processes": "Processes",
-  "scope.group.views": "Views",
   "scope.group.goals": "Goals",
   "scope.group.spaces": "Spaces",
   "scope.group.chats": "Chats",
-  "scope.showAll": "Show all",
   "scope.showMore": "{n, plural, one {Show # more} other {Show # more}}",
   "scope.showLess": "Show less",
   "scope.loading": "Loading the menu",
@@ -43,14 +40,9 @@ export const fr: Catalog<typeof en> = {
   "scope.open.aria": "Ouvrir le menu",
   "scope.row.home": "Accueil",
   "scope.row.settings": "Réglages",
-  "scope.row.addKind": "Ajoutez un type à cet espace",
-  "scope.addKind.hint": "Cet espace ne contient encore aucun type.",
-  "scope.group.processes": "Processus",
-  "scope.group.views": "Vues",
   "scope.group.goals": "Objectifs",
   "scope.group.spaces": "Espaces",
   "scope.group.chats": "Discussions",
-  "scope.showAll": "Tout afficher",
   "scope.showMore":
     "{n, plural, one {Afficher # de plus} other {Afficher # de plus}}",
   "scope.showLess": "Afficher moins",

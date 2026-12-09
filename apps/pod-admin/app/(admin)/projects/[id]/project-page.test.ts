@@ -2,9 +2,10 @@
  * A project's console page (plan d6587451, wave 3): `/open/project/<id>`
  * lands a pod admin here (`openRedirect`), it is a pod-admin page like the
  * space page. It opens on the project's Home (wave eb60e1fd lane H: what is
- * bound, else the invitation to make one), and its map is the next tab: the
- * bundle's `space-map` cell anchored to the project (so its reads take the
- * project lens), with the link's `?layer=` focus.
+ * bound, else the invitation to make one), its map under it (founder, 9 Dec
+ * 2026: "I really wanted to back the map view"): the bundle's `space-map`
+ * cell anchored to the project (so its reads take the project lens), with
+ * the link's `?layer=` focus.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -25,15 +26,20 @@ describe("the project page", () => {
     expect(routeAccess(to!)).toBe("admin");
   });
 
-  it("opens on its Home, the project's map a tab away, focused by ?layer=", () => {
-    expect(page).toContain("<ScopeHome scope={homeScope} />");
-    expect(page.indexOf('key: "home"')).toBeLessThan(
-      page.indexOf('key: "map"')
+  it("opens on its Home with the project's map under it, focused by ?layer=", () => {
+    // The Home is mounted on the page's scope, with its picker control
+    // (the invitation's and an undrawable Home's door; lane H3).
+    expect(page).toContain(
+      "<ScopeHome scope={homeScope} control={homeControl} />"
     );
     expect(page).toMatch(
       /<SpaceMap\s+anchor=\{\{ kind: "project", id: project\.id \}\}/
     );
+    expect(page.indexOf("<ScopeHome")).toBeLessThan(page.indexOf("<SpaceMap"));
     expect(page).toContain('parseMapLayer(useSearchParams().get("layer"))');
     expect(page).toContain("layer={layer}");
+    // No tabs: the map is on the Home, and an old map link stays here.
+    expect(page).not.toContain('key: "map"');
+    expect(page).not.toContain("router.replace(");
   });
 });

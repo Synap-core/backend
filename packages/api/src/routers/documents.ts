@@ -131,6 +131,14 @@ const UploadDocumentSchema = z.object({
   mimeType: z.string().optional(),
   /** Optional: when omitted, uses X-Workspace-Id header (workspaceLink). */
   workspaceId: z.string().uuid().optional(),
+  /**
+   * An html page's DECLARED reads (`CellBridgeDeclaredReads`), checked by the
+   * HTML page door against the frame-read ceiling and stored on
+   * `metadata.reads`, as the Hub `createDocument` door does. Only an html
+   * page takes it. Absent = it declares none: stored `[]`, so the frame read
+   * door refuses every read it makes.
+   */
+  reads: z.unknown().optional(),
 });
 
 const UpdateDocumentSchema = z.object({
@@ -197,6 +205,11 @@ const CreateDocumentSchema = z.object({
   scope: z.unknown().optional(),
   /** The automation bound to refresh it (0387, decision D4). */
   refreshAutomationId: z.string().uuid().nullable().optional(),
+  /**
+   * An html page's DECLARED reads, as `UploadDocumentSchema.reads`: checked
+   * by the HTML page door, stored on `metadata.reads`; absent = `[]`.
+   */
+  reads: z.unknown().optional(),
 });
 
 // ============================================================================
@@ -342,6 +355,22 @@ async function listAdminPages(input: DocumentsAdminListPagesOutput) {
   };
 }
 
+/**
+ * `reads` declares what an html page reads: a document that is not a page is
+ * refused with it (the Hub `createDocument` door's sentence), never stored
+ * with a declaration nothing enforces. Null (no page) otherwise.
+ */
+function refuseReadsOnNonPage(reads: unknown): null {
+  if (reads !== undefined && reads !== null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        '`reads` declares what an html page reads: only a `type: "html"` document takes it.',
+    });
+  }
+  return null;
+}
+
 export const documentsRouter = router({
   /**
    * Create a new empty document.
@@ -393,15 +422,20 @@ export const documentsRouter = router({
         ...(duplicatedFrom ? { metadata: { duplicatedFrom } } : {}),
         provenance: { createdByKind: "human" as const },
       };
-      if (docType === "html") assertHtmlPage({ content: createInput.content });
-      const document =
+      const page =
         docType === "html"
-          ? await createHtmlPage(db, eventRepository, createInput)
-          : await createDocumentWithContent(db, eventRepository, {
-              ...createInput,
-              type: docType,
-              mimeType: mimeTypeForDocType(docType),
-            });
+          ? assertHtmlPage({ content: createInput.content, reads: input.reads })
+          : refuseReadsOnNonPage(input.reads);
+      const document = page
+        ? await createHtmlPage(db, eventRepository, {
+            ...createInput,
+            reads: page.reads,
+          })
+        : await createDocumentWithContent(db, eventRepository, {
+            ...createInput,
+            type: docType,
+            mimeType: mimeTypeForDocType(docType),
+          });
 
       // OUTPUT LEDGER — the same writer the Hub twin and `entities.create` use.
       // `ctx.sessionId` is the VERIFIED header handle (`resolveHubSessionHeader`
@@ -461,9 +495,14 @@ export const documentsRouter = router({
         provenance: { createdByKind: "human" as const },
       };
       const isPage = isHtmlPageBody({ type: docType, mimeType });
-      if (isPage) assertHtmlPage({ content: input.content });
-      const document = isPage
-        ? await createHtmlPage(db, eventRepository, uploadInput)
+      const page = isPage
+        ? assertHtmlPage({ content: input.content, reads: input.reads })
+        : refuseReadsOnNonPage(input.reads);
+      const document = page
+        ? await createHtmlPage(db, eventRepository, {
+            ...uploadInput,
+            reads: page.reads,
+          })
         : await createDocumentWithContent(db, eventRepository, {
             ...uploadInput,
             type: docType,

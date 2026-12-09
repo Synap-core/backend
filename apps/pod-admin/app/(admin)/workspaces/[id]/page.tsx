@@ -7,11 +7,14 @@
  * one resolution answers for its `home` subject (a cell, a page or a bento
  * bound as its start page), else an INVITATION to make one (decision
  * 544dfb81: nothing is drawn by default). "Change Home" in the header opens
- * the same choices. The space map (the `space-map` cell of the pod's
- * renderer bundle, `SpaceMap`) is the next tab; `?layer=` focuses one layer.
- * Then Overview · Members · API Keys · Connections · Governance.
+ * the same choices. The space map sits under it on the Home (the
+ * `space-map` cell of the pod's renderer bundle, `SpaceMap`, as the Map tab
+ * drew it before #1755; founder, 9 Dec 2026: "I really wanted to back the
+ * map view"); `?layer=` focuses one layer, and an old `?tab=map` link lands
+ * on the Home (`spaceTabShown`). Then Overview · Members · API Keys ·
+ * Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
- * the default (`SPACE_TABS`). The map reads at the project page's width,
+ * the default (`SPACE_TABS`). The Home reads at the project page's width,
  * the other tabs at the console's (`spacePageWidth`).
  *
  * States: loading (the header's and tabs' skeletons), not found (no Retry:
@@ -20,7 +23,7 @@
  */
 
 import { ArrowLeft } from "lucide-react";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
@@ -43,6 +46,7 @@ import {
   ChangeHomeButton,
   HomePicker,
   ScopeHome,
+  useHomeControl,
   useHomeState,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
@@ -65,6 +69,9 @@ type Workspace = {
   subscriptionTier: string | null;
   subscriptionStatus: string | null;
   memberCount: number;
+  /** The Home the INSTALLED template declared (the pod computes it), else null. */
+  declaredHome?:
+    { kind: "view"; viewId: string } | { kind: "cell"; cellKey: string } | null;
   createdAt: Date | string;
   updatedAt: Date | string;
   archivedAt?: Date | string | null;
@@ -140,7 +147,6 @@ function WorkspaceDetailInner() {
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
   const locale = useConsoleLocale();
-  const [picking, setPicking] = useState(false);
 
   const wsQuery = trpc.workspaces.adminGet.useQuery(
     { id },
@@ -155,12 +161,11 @@ function WorkspaceDetailInner() {
     workspaceId: id,
   };
   const home = useHomeState(homeScope);
-  // Change Home is offered once a Home is set; with none, the invitation is
-  // already the page's first section.
-  const homeIsSet =
-    home.state === "cell" ||
-    home.state === "surface" ||
-    home.state === "undrawable";
+  const homeControl = useHomeControl(homeScope);
+  // Change Home is offered once a Home is drawn. With none, the invitation is
+  // already the page's first section; with one pod admin cannot draw, the
+  // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
+  const homeIsSet = home.state === "cell" || home.state === "surface";
   const status = ws ? deriveStatus(ws) : null;
   const markLabel = {
     archived: t("space.mark.archived"),
@@ -174,20 +179,29 @@ function WorkspaceDetailInner() {
     home: {
       key: "home",
       label: th("home.tab"),
-      content: body(ws && <ScopeHome scope={homeScope} />),
-    },
-    map: {
-      key: "map",
-      label: t("map.tab"),
       content: body(
         ws && (
-          <SpaceMap
-            anchor={{ kind: "workspace", id: ws.id }}
-            workspaceId={ws.id}
-            name={ws.name}
-            layer={layer}
-            door={<DesktopExit workspaceId={ws.id} />}
-          />
+          <div className="flex flex-col gap-6">
+            <ScopeHome scope={homeScope} control={homeControl} />
+            <section
+              aria-labelledby="scope-home-map"
+              className="flex flex-col gap-2"
+            >
+              <h2
+                id="scope-home-map"
+                className="text-small font-medium text-foreground"
+              >
+                {t("map.tab")}
+              </h2>
+              <SpaceMap
+                anchor={{ kind: "workspace", id: ws.id }}
+                workspaceId={ws.id}
+                name={ws.name}
+                layer={layer}
+                door={<DesktopExit workspaceId={ws.id} />}
+              />
+            </section>
+          </div>
         )
       ),
     },
@@ -304,7 +318,9 @@ function WorkspaceDetailInner() {
                 live in the app. That is a `synap://` link, which does
                 nothing at all when the app is not installed — so the download
                 fallback sits right beside it. */}
-            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
+            {homeIsSet && (
+              <ChangeHomeButton scope={homeScope} control={homeControl} />
+            )}
             <DesktopExit workspaceId={ws.id} />
           </div>
         ) : null}
@@ -312,8 +328,8 @@ function WorkspaceDetailInner() {
       {ws && (
         <HomePicker
           scope={homeScope}
-          isOpen={picking}
-          onClose={() => setPicking(false)}
+          control={homeControl}
+          declaredHome={ws.declaredHome ?? null}
         />
       )}
 

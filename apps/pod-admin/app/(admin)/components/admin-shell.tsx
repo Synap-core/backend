@@ -48,6 +48,7 @@ import { ShellNavDrawer, ShellSideNav } from "./scope-nav/shell-nav";
 import { MemberPreviewBanner, MemberPreviewProvider } from "./member-preview";
 import { TopNav } from "./top-nav";
 import { useConsoleRole } from "./side-nav-role";
+import { useAttentionLive } from "./use-attention-live";
 
 /**
  * Operator identity context — exposes the signed-in operator's email to
@@ -81,6 +82,9 @@ export function AdminShell({
   const closeNav = useCallback(() => setNavOpen(false), []);
   const bar = useCommandBar();
   const openSearch = useCallback(() => bar?.open(), [bar]);
+  // The needs-you reads refresh when the pod says what they count changed
+  // (one socket per tab, decision 9e1e17fb).
+  useAttentionLive();
 
   return (
     <MemberPreviewProvider realRole={role}>

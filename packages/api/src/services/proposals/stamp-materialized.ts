@@ -28,6 +28,7 @@ import {
   inArray,
   isNull,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   proposals,
   transitionProposal,
   type ProposalTransitionSet,
@@ -35,6 +36,7 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import type { ProposalMaterializedRecord } from "@synap-core/types";
 import { opRef } from "@synap-core/types/proposals";
+import { readMaterializedOps } from "@synap-core/types/proposals/landed";
 import { createLogger } from "@synap-core/core";
 import {
   readPartialMaterialization,
@@ -345,6 +347,44 @@ export function linkOpKey(link: {
 
 function unique(ids: Iterable<string>): string[] {
   return [...new Set(ids)];
+}
+
+/** Upper bound on `materializedIds` entries on a BASIC row — a list stays bounded. */
+export const PROPOSAL_MATERIALIZED_IDS_MAX = 200;
+
+/** One op's real id in an applied composite, by its ref. */
+export type MaterializedIds = Record<
+  string,
+  { op: string; id: string; linked?: true; revertedAt?: string }
+>;
+
+/**
+ * ref → the REAL id each op of an applied composite produced, lifted from the
+ * record the materializer stamps (`data.materialized.byOp`). This is how an
+ * agent that filed a plan by REF reads the ids once it applies: on a proposal
+ * read, on a revision reply, and on the receipt of a plan applied at once
+ * (report 251a3e). Before approval there is no record, so the key is absent —
+ * never a guessed id. Bounded by {@link PROPOSAL_MATERIALIZED_IDS_MAX}.
+ */
+export function materializedIdsOf(
+  data: Record<string, unknown>
+): MaterializedIds | undefined {
+  const ops = readMaterializedOps(data.materialized).slice(
+    0,
+    PROPOSAL_MATERIALIZED_IDS_MAX
+  );
+  if (ops.length === 0) return undefined;
+  return Object.fromEntries(
+    ops.map((o) => [
+      o.ref,
+      {
+        op: o.op,
+        id: o.id,
+        ...(o.linked ? { linked: true as const } : {}),
+        ...(o.revertedAt ? { revertedAt: o.revertedAt } : {}),
+      },
+    ])
+  );
 }
 
 /**
@@ -1531,15 +1571,7 @@ export async function writeProducedEdges(args: {
         }))
       )
     )
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    })
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning({ id: links.id });
   return { inserted: inserted.length };
 }

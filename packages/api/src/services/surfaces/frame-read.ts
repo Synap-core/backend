@@ -145,6 +145,7 @@ import {
   BOARD_FRAME_READS,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
+  CELL_BRIDGE_PROJECT_MERGED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
   isCellBridgeReadOp,
@@ -164,7 +165,14 @@ import {
   listProjectSpaceIds,
 } from "../../utils/project-workspace.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import { runAcrossProjectSpaces, runFrameReadOp } from "./frame-read-ops.js";
+import {
+  runAcrossProjectSpaces,
+  readProjectDataKinds,
+  readProjectGraphSkeleton,
+  readProjectWorkGraph,
+  runEngineAcrossProjectSpaces,
+  runFrameReadOp,
+} from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
 import { TRPCError } from "@trpc/server";
 import {
@@ -920,7 +928,11 @@ export async function frameRead(
     }
     // A project lens: the space ops read across the project's spaces the
     // caller reads. A project the caller cannot see reads nothing.
-    if (input.projectId && CELL_BRIDGE_PROJECT_SPACE_OPS.has(op)) {
+    if (
+      input.projectId &&
+      (CELL_BRIDGE_PROJECT_SPACE_OPS.has(op) ||
+        CELL_BRIDGE_PROJECT_MERGED_OPS.has(op))
+    ) {
       projectSpaces = await callerProjectSpaces(principal, input.projectId);
       if (!projectSpaces) {
         throw new FrameReadError(
@@ -1039,6 +1051,33 @@ export async function frameRead(
       reviewNoun && !declared
         ? `This ${reviewNoun} declares no reads, so in review it reads nothing ("${op}" refused).`
         : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
+    );
+  }
+  // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data and the whole
+  // graph are what is filed in the project, read once; Engine one map of
+  // its spaces; the work graph the project's sessions and goals, read once.
+  if (
+    projectSpaces &&
+    input.projectId &&
+    CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
+  ) {
+    if (op === "data.kinds") return readProjectDataKinds(ctx, input.projectId);
+    if (op === "graph.skeleton") {
+      // A key bound to a space or granted some reads the project's spaces it
+      // reads, never the person's whole floor narrowed to the project.
+      const limited = Boolean(principal.key) || principal.grant != null;
+      return readProjectGraphSkeleton(
+        ctx,
+        input.projectId,
+        params,
+        limited ? projectSpaces.ids : undefined
+      );
+    }
+    if (op === "work.graph") {
+      return readProjectWorkGraph(ctx, input.projectId, params);
+    }
+    return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
+      runFrameReadOp(ctx, op, params, ws)
     );
   }
   if (projectSpaces && input.projectId) {

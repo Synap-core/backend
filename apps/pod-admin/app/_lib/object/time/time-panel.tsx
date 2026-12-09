@@ -180,18 +180,35 @@ export function TimeDoor({ documentId }: { documentId: string }) {
   const door = useBeside();
   const t = useT(TIME_CATALOGS);
   const wide = useMediaQuery(LG_UP);
+  // The object door's own read (one cache answers both): a dot while a
+  // change waits, said in words for a screen reader; nothing while it loads
+  // or when the read failed (the page's chip says that failure).
+  const waiting = trpc.proposals.list.useQuery(
+    pendingChangesInput(documentId),
+    { staleTime: 30_000 }
+  );
+  const waits = (waiting.data?.items?.length ?? 0) > 0;
   if (!door || !door.on || !wide) return null;
   return (
     <Button
       size="sm"
-      variant="flat"
+      variant="light"
       radius="full"
       data-time-door=""
+      data-time-waits={waits ? "" : undefined}
       title={t("door.title")}
       startContent={<History aria-hidden className="h-3.5 w-3.5" />}
       onPress={() => void door.open("time", documentId)}
     >
       {t("door.time")}
+      {waits && (
+        <span
+          data-time-door-dot=""
+          className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-primary"
+        >
+          <span className="sr-only">{t("door.waits")}</span>
+        </span>
+      )}
     </Button>
   );
 }

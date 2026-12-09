@@ -76,6 +76,8 @@ const KEEP_ACTION: Readonly<Record<ReviewPackage, string | null>> = {
   "hand-offs": "allow",
   knowledge: "keep",
   bookkeeping: "keep",
+  // News, nothing to decide (decision a93a7086 Q9): read one at a time.
+  "heads-up": null,
 };
 
 /** A package's "all" verb, through the vocabulary door. */

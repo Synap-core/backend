@@ -26,6 +26,7 @@ import {
   SandboxedFrame,
 } from "./html-frame";
 import { prepareContent } from "./markdown-model";
+import { FIT_PAGE } from "./fit-height";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 
@@ -323,6 +324,36 @@ describe("Full size (the browser's full screen, on the frame's box)", () => {
     }
     expect(attr(inline, "class")).toContain("min-h-[420px]");
     expect(attr(filled, "class")).toBe("block h-full w-full bg-white");
+  });
+});
+
+describe("a page a record opens on fits its whole page (founder review e870b7f6)", () => {
+  const section = (fit?: typeof FIT_PAGE) =>
+    html(
+      <HtmlPageSection
+        title="Design"
+        html={PAGE}
+        bytes={PAGE.length}
+        tooLarge={false}
+        workspaceId="ws-1"
+        source={prepareContent(PAGE, "source")}
+        sourceBody={(p) => <pre>{p.text}</pre>}
+        {...(fit ? { fit } : {})}
+      />
+    );
+
+  it("starts at the page's own height floor and carries the measuring script; never the clipped inline box", () => {
+    const [frame] = iframes(section(FIT_PAGE));
+    expect(frame).toContain(`height:${FIT_PAGE.initial}px`);
+    expect(frame).not.toContain("min(80vh,900px)");
+    expect(unescape(attr(frame!, "srcdoc") ?? "")).toContain("synap:resize");
+    // Same isolation as any page.
+    expect(attr(frame!, "sandbox")).toBe("allow-scripts");
+  });
+
+  it("without fit, the titled section keeps the inline height", () => {
+    const [frame] = iframes(section());
+    expect(frame).toContain("min(80vh,900px)");
   });
 });
 

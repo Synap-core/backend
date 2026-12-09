@@ -21,8 +21,10 @@
  * REPORTED on the run result (`heldMedia`), one item per media. The door is
  * loaded lazily INSIDE that guard (this module itself is light and imported
  * statically), so even a door that fails to load is a failed item per media,
- * never a missing report. A declared `linkTo` whose parameter is missing or
- * not an entity id is a `failed` link on each held item, never silence.
+ * never a missing report. A declared `linkTo` whose parameter is GIVEN and is
+ * not an entity id is a `failed` link on each held item, never silence; an
+ * OMITTED one asked for no link (the parameter is optional on a verb that may
+ * run without a post; a required one is enforced by the gate before the run).
  *
  * BLOCKING, by design in this PR: the run's answer (and an approval's
  * executor) waits for the hold. ONE overall deadline bounds it,
@@ -31,8 +33,8 @@
  * retry: each attempt's own timeout (30 s buffered; a streamed video 30 s to
  * its headers, 60 s idle, 30 min in all) is cut to what is left, no retry
  * starts past it, and an item reached past it is reported `failed`
- * (`timeout`), never dropped. Moving a long video hold off the run is PR 3
- * (a job), not this seam.
+ * (`timeout`), never dropped. Moving a long video hold off the run is a
+ * later PR of the design (3b, a job), not this seam.
  *
  * THE ACTOR is the identity the run executed as (`ctx.agentUserId`), never
  * the run's `provenance`: an approved `capability.run` replays as the
@@ -95,19 +97,19 @@ export async function holdDeclaredRunMedia(
     declared.linkTo && typeof target === "string" && isUuid(target)
       ? [{ entityId: target, relation: declared.linkTo.relation }]
       : [];
-  // The declaration asked for a link the run's parameters cannot name.
+  // A link the run's parameters name but cannot honour: the parameter is
+  // GIVEN and is not an entity id. An OMITTED one is not a failure: no link
+  // was asked for (a verb whose post parameter is optional is run without
+  // one; a REQUIRED parameter is enforced by the gate before the run).
+  const named = target !== undefined && target !== null && target !== "";
   const unlinkable =
-    declared.linkTo && linkTo.length === 0
+    declared.linkTo && linkTo.length === 0 && named
       ? {
           // No entity id to name (the parameter is what is wrong).
           target: "",
           relation: declared.linkTo.relation,
           state: "failed" as const,
-          error: `the run's \`${declared.linkTo.entityParam}\` parameter is ${
-            target === undefined || target === null || target === ""
-              ? "missing"
-              : "not an entity id"
-          }`,
+          error: `the run's \`${declared.linkTo.entityParam}\` parameter is not an entity id`,
         }
       : null;
 

@@ -138,6 +138,7 @@ import {
   registerComputerReportRoutes,
   registerPersonalitiesRoutes,
   registerComputerAgentsRoutes,
+  registerAgentTemplatesRoutes,
   registerHostJobsRoutes,
   registerInstallationsRoutes,
   registerDiagnoseRoutes,
@@ -442,6 +443,7 @@ registerComputerWakesRoutes(app); // /computers/me/wakes — a computer's waker:
 registerComputerReportRoutes(app); // /computers/me/report — a computer describes itself (its device manifest)
 registerPersonalitiesRoutes(app); // /personalities, /personalities/:slug — what Synap AI can wear on a chat turn
 registerComputerAgentsRoutes(app); // /computers/me/agents/move — a computer binds a computer-less agent it runs
+registerAgentTemplatesRoutes(app); // /agent-templates(/:slug) — the installed agent templates a computer runs
 registerInstallationsRoutes(app); // /installations/request (static first), GET /installations — person/agent; governed installation/request
 registerHostJobsRoutes(app); // /host-jobs/lease (static first), /host-jobs/:id/{heartbeat,report,finish} — computer + host.runner; GET /:id/logs — the owner
 registerDiagnoseRoutes(app); // /diagnose — the THIRD door (mode from payload shape)

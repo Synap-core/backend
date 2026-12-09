@@ -50,9 +50,16 @@ const idList = (xs: readonly string[]) =>
     drizzleSql`, `
   );
 
+/** The count's bound (`since`): every fixture is newer, so answers match. */
+const SINCE = new Date(NOW - 7 * 24 * 60 * MIN);
+
 /** The many-session readers' query: the page's ids, the clocks joined in. */
-function pageQuery(): SQL {
-  const clocks = sessionAgentEventClocks("focus_sessions", ids);
+function pageQuery(since?: Date): SQL {
+  const clocks = sessionAgentEventClocks(
+    "focus_sessions",
+    ids,
+    since ? { since } : undefined
+  );
   return drizzleSql`
     select focus_sessions.id::text as id,
            ${sessionTurnInFlightSql("focus_sessions")} as in_flight,
@@ -64,10 +71,11 @@ function pageQuery(): SQL {
 }
 
 /** `listOwedSlots`' shape: the page is a CTE the clocks read by name. */
-function cteQuery(): SQL {
+function cteQuery(since?: Date): SQL {
   const clocks = sessionAgentEventClocks(
     "focus_sessions",
-    drizzleSql`SELECT ny_page.id FROM ny_page`
+    drizzleSql`SELECT ny_page.id FROM ny_page`,
+    since ? { since } : undefined
   );
   return drizzleSql`
     with ny_page as (select id from focus_sessions where status = 'active')
@@ -141,15 +149,21 @@ async function plan(sql: SQL): Promise<PlanNode> {
 /** The grouped passes: the rooms one (by channel), the events one (by session). */
 function groupedPasses(root: PlanNode) {
   const all = nodes(root);
-  const pass = (key: string) =>
+  // Bounded (`since`), a pass groups a UNION ALL, whose columns the planner
+  // names after its first arm (`ny_ev_eb`, `ny_ev_mb`).
+  const pass = (...keys: string[]) =>
     all.filter(
       ({ node }) =>
         node["Node Type"] === "Aggregate" &&
-        (node["Group Key"] ?? []).some((k) => k.includes(key))
+        (node["Group Key"] ?? []).some((k) => keys.includes(k))
     );
   return {
-    rooms: pass("ny_ev_mm.channel_id"),
-    events: pass("ny_ev_ee.session_id"),
+    // Every Aggregate's group key: said on a miss, so a renamed pass is seen.
+    keys: all
+      .filter(({ node }) => node["Node Type"] === "Aggregate")
+      .map(({ node }) => (node["Group Key"] ?? []).join(",")),
+    rooms: pass("ny_ev_mm.channel_id", "ny_ev_mb.channel_id"),
+    events: pass("ny_ev_ee.session_id", "ny_ev_eb.session_id"),
   };
 }
 
@@ -222,10 +236,17 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
         );
       }
       try {
-        for (const query of [pageQuery(), cteQuery()]) {
-          const { rooms, events } = groupedPasses(await plan(query));
-          expect(rooms.length).toBe(1);
-          expect(events.length).toBe(1);
+        // Bounded too (the count's and the page's form, `since`): its two
+        // arms (recent rows, a no-start session's old ones) feed ONE pass.
+        for (const query of [
+          pageQuery(),
+          cteQuery(),
+          pageQuery(SINCE),
+          cteQuery(SINCE),
+        ]) {
+          const { keys, rooms, events } = groupedPasses(await plan(query));
+          expect(rooms.length, keys.join(" | ")).toBe(1);
+          expect(events.length, keys.join(" | ")).toBe(1);
           for (const { node, under } of [...rooms, ...events]) {
             // Inside the page CTE: computed once, never pulled into the
             // caller's join, so no plan can re-run it per caller row.
@@ -250,5 +271,7 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
     expect(values.some((v) => v.activity !== v.work)).toBe(true);
     expect(byId(await run(pageQuery()))).toEqual(expected);
     expect(byId(await run(cteQuery()))).toEqual(expected);
+    expect(byId(await run(pageQuery(SINCE)))).toEqual(expected);
+    expect(byId(await run(cteQuery(SINCE)))).toEqual(expected);
   });
 });

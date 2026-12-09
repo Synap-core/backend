@@ -134,6 +134,8 @@ describe("the places offered", () => {
     expect(out).toHaveLength(1);
     expect(out[0]!.row.slug).toBe("lead");
     expect(out[0]!.pending).toBe(true);
+    // The request it waits on, so the row can open it.
+    expect(out[0]!.pendingProposalId).toBe("p1");
   });
 
   it("from a kind: the cells made for the part, except the one drawing it now", () => {

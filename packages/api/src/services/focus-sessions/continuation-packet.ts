@@ -217,6 +217,7 @@ import {
 } from "./session-runners.js";
 import {
   deriveSessionHolder,
+  withNobodyRunning,
   holderUnavailable,
   loadHolderAgents,
   nameHolder,
@@ -691,6 +692,12 @@ export interface ContinuationNextMove {
    * between it and (plan e7f753db §9), so a board keeps the next column.
    */
   to?: string;
+  /**
+   * On a `step` move: only a person may move the thing to `to` (its option
+   * is `humanOnly`), so the person reading takes it in place, through the
+   * governed status door (pod admin's next step offers the move).
+   */
+  personOnly?: boolean;
   /**
    * What kind of wait it is (`WAIT_KINDS`), on a move read off a waiting-on
    * ref (a thing's or a goal's): its ball says whose move it is.
@@ -3860,13 +3867,22 @@ async function packetHolder(
     return holderUnavailable();
   }
   try {
-    const verdict = deriveSessionHolder({
+    const derived = deriveSessionHolder({
       ...facts,
       externalAgent: s.externalAgent.agent,
       runners: s.runners,
       live: s.live,
       waitingOn: s.waitingOn.marks,
     });
+    // A handed session nobody runs is the person's (0497), as on every row.
+    const verdict =
+      (
+        await withNobodyRunning(
+          new Map([[row.id, derived]]),
+          new Map([[row.id, row.userId]]),
+          { now: new Date(s.now) }
+        )
+      ).get(row.id) ?? derived;
     const agents = verdict.agentUserId
       ? await loadHolderAgents([verdict.agentUserId], new Date(s.now))
       : new Map();

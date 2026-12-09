@@ -15,8 +15,6 @@ import {
   eq,
   and,
   inArray,
-  or,
-  isNull,
   drizzleSql,
   resolveSlugKind,
   loadFacetSlugsBatch,
@@ -29,6 +27,7 @@ import { createLogger } from "@synap-core/core";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
+import { inSpaceEntityWhere } from "./space-lens.js";
 import {
   recallWindowSeconds,
   recallWindowWhere,
@@ -276,10 +275,13 @@ export async function hybridRecall(
         conds.push(eq(entityVectors.entityType, profileSlug));
       if (projectIds)
         conds.push(inArray(entityVectors.entityId, [...projectIds]));
-      // Workspace lens, same semantics as the keyword half (workspace rows plus
-      // pod-scoped rows). `entity_vectors` has no workspace column, so constrain
-      // by the entity's own — at query time, so the `widen` budget isn't spent
-      // on other workspaces' rows.
+      // Workspace lens = what is IN the space (`space-lens.ts`): its rows, and
+      // pod-wide rows wearing a facet in it or filed for it. Never the caller's
+      // other pod-wide rows: this used to admit every `workspace_id IS NULL`
+      // row, so a space-scoped ask cited pod-wide personal records (report
+      // fd03bd6d). `entity_vectors` has no workspace column, so constrain by
+      // the entity's own — at query time, so the `widen` budget isn't spent on
+      // rows the floor below would drop.
       if (workspaceId)
         conds.push(
           inArray(
@@ -287,12 +289,7 @@ export async function hybridRecall(
             db
               .select({ id: entities.id })
               .from(entities)
-              .where(
-                or(
-                  eq(entities.workspaceId, workspaceId),
-                  isNull(entities.workspaceId)
-                )
-              )
+              .where(inSpaceEntityWhere(userId, workspaceId))
           )
         );
       if (inWindow)
@@ -375,6 +372,10 @@ export async function hybridRecall(
             ownerColumn: entities.userId,
             userId,
             facetLens: true,
+            // The space lens, exactly (`space-lens.ts`): the keyword half's
+            // index filter admits pod-wide rows, so the narrow is applied
+            // here, on the row, for both halves.
+            workspaceLens: workspaceId || undefined,
           }),
           // THE listing rule, once for BOTH halves: no probe rows, no demo
           // (sample-project) rows — unless a project lens is set (the lens is

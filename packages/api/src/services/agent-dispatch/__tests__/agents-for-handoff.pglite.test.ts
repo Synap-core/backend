@@ -63,6 +63,7 @@ import {
   type HandoffAgent,
 } from "../agents-for-handoff.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
+import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 import { AGENT_PENDING_PROPOSAL_CAP } from "../../../utils/permission-check.js";
 
@@ -311,18 +312,20 @@ describe("readAgentsForHandoff — is anything running it (servedAt)", () => {
     expect(row(ON_DEVBOX).nobodyRuns).toBe(false);
   });
 
-  it("served outside the window: nobody runs it, and `live` keeps reading key use", () => {
+  it("served outside the window: nobody runs it, so it is not live (a key use is no runner)", () => {
     expect(row(ON_LABEL).nobodyRuns).toBe(true);
     expect(row(ON_LABEL).live).toBe(false);
-    // Called 30 s ago (live), but no runner within the window.
+    // Called 30 s ago, but no runner within the window: not live (0497,
+    // decision 99fec634: live = a runner serves it).
     expect(row(PAUSED).nobodyRuns).toBe(true);
-    expect(row(PAUSED).live).toBe(true);
+    expect(row(PAUSED).live).toBe(false);
   });
 
   it("never stamped: not measured (null), never 'nobody runs it'", () => {
     expect(row(ON_LABEL_DEVBOX).servedAt).toBeNull();
     expect(row(ON_LABEL_DEVBOX).nobodyRuns).toBeNull();
-    expect(row(ON_LABEL_DEVBOX).live).toBe(true);
+    // Its key was used a minute ago, but no runner ever served it.
+    expect(row(ON_LABEL_DEVBOX).live).toBe(false);
   });
 
   it("not a pull agent on a computer: not applicable (null), never 'somebody runs it'", () => {
@@ -439,7 +442,7 @@ describe("readAgentsForHandoff — can it take your work, now", () => {
       paused: true,
       canTakeYourWork: false,
       whyNot: "paused",
-      live: true,
+      live: false,
     });
     expect(row(ON_DEVBOX)).toMatchObject({
       paused: false,
@@ -461,10 +464,10 @@ describe("readAgentsForHandoff — can it take your work, now", () => {
     });
   });
 
-  it("pull is live inside the window and not outside it", () => {
-    expect(row(ON_DEVBOX).live).toBe(true);
-    expect(row(ON_LABEL_DEVBOX).live).toBe(true); // a minute inside the edge
-    expect(row(ON_LABEL).live).toBe(false); // two hours
+  it("pull is live only while a runner serves it, never on key use alone", () => {
+    expect(row(ON_DEVBOX).live).toBe(true); // served 30 s ago
+    expect(row(ON_LABEL_DEVBOX).live).toBe(false); // key used, never served
+    expect(row(ON_LABEL).live).toBe(false); // served two hours ago
     expect(row(NEVER).live).toBe(false);
   });
 
@@ -532,18 +535,20 @@ describe("readAgentsForHandoff — what YOUR hand-off would do", () => {
 
 describe("readAgentsForHandoff — its template and whether it can be woken", () => {
   it("the template is the agent type's, built in (no catalog version yet)", () => {
-    // Built in: the pod holds no wake block to serve.
+    // Built in: the official template's wake, as the catalog publishes it.
     expect(row(ON_DEVBOX).template).toEqual({
       slug: "claude-code",
       label: "Claude Code",
       version: null,
-      wake: null,
+      wake: officialAgentTemplateOf("claude-code")!.spec.wake,
+      run: null,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
       slug: "codex",
       label: "Codex",
       version: null,
-      wake: null,
+      wake: officialAgentTemplateOf("codex")!.spec.wake,
+      run: null,
     });
     // A type that names no template: none, never a guess.
     for (const id of [HOUSE, BOUND, NEVER]) expect(row(id).template).toBeNull();
@@ -567,8 +572,8 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
     });
   });
 
-  it("key use is not a runner: live but never served is not awake", () => {
-    expect(row(ON_LABEL_DEVBOX).live).toBe(true);
+  it("key use is not a runner: a key used but never served is neither live nor awake", () => {
+    expect(row(ON_LABEL_DEVBOX).live).toBe(false);
     expect(row(ON_LABEL_DEVBOX).wake).toEqual({
       state: "cant_wake",
       how: "runner",
@@ -709,6 +714,35 @@ describe("readAgentsForHandoff — parity with the route", () => {
         admitted: a.canTakeYourWork,
       });
       expect(r.kind === "refused" ? r.reason : null).toBe(a.whyNot);
+    }
+  });
+});
+
+// Rules out (decision a47cab7b): a picker offering an agent the pod then
+// refuses `wrong_work`. The roster says what each agent may be handed, from
+// the same reader the refusal uses (`readAllowedWork`).
+describe("readAgentsForHandoff — the work each agent may be handed", () => {
+  it("an agent on a computer that takes one protocol reads that one; one on none reads every protocol", async () => {
+    const meta = await q<{ agent_metadata: unknown }>(
+      `select agent_metadata from users where id = $1`,
+      [DEVBOX]
+    );
+    const before = JSON.stringify(meta.rows[0]?.agent_metadata ?? {});
+    await q(
+      `update users set agent_metadata = coalesce(agent_metadata, '{}'::jsonb) || '{"takes":["work-folder"]}'::jsonb where id = $1`,
+      [DEVBOX]
+    );
+    try {
+      const fresh = await readAgentsForHandoff(OWNER, { now: NOW });
+      const of = (id: string) =>
+        fresh.agents.find((a) => a.agentUserId === id)!.allowedWork;
+      expect(of(ON_DEVBOX)).toEqual(["work-folder"]);
+      expect(of(NEVER)).toEqual(["code", "work-folder"]);
+    } finally {
+      await q(`update users set agent_metadata = $2::jsonb where id = $1`, [
+        DEVBOX,
+        before,
+      ]);
     }
   });
 });

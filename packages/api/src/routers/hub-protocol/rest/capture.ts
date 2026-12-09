@@ -40,6 +40,7 @@ import {
   CaptureGraphValidationError,
 } from "../../../services/capture-agent/submit-capture-graph.js";
 import { CompositePlanApplyError } from "../../../utils/materialize-composite.js";
+import { FencedPlanStepError } from "../../../services/capture-agent/fenced-capture-graph.js";
 import { validateCaptureGraphRefs } from "./_capture-graph-dedup.js";
 import {
   shouldPersistCapturePlan,
@@ -1789,6 +1790,14 @@ export function registerCaptureRoutes(app: HubHono): void {
               : {}),
           },
           400
+        );
+      }
+      // A key limited to spaces filed a plan step outside them: refused at
+      // filing, naming the step and its failure class. Nothing was filed.
+      if (err instanceof FencedPlanStepError) {
+        return c.json(
+          { error: err.message, errorClass: err.errorClass, step: err.step },
+          403
         );
       }
       // An agent-mode plan that auto-applied and did NOT apply whole: every

@@ -56,7 +56,7 @@ import { trpc } from "../../../lib/trpc";
 import { FieldList } from "../../_lib/object/field-list";
 import { MediaView } from "../../_lib/media/media-view";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
-import { proseFields } from "../../_lib/object/field-rows";
+import { lifecycleStatusOf, proseFields } from "../../_lib/object/field-rows";
 import {
   definitionsOf,
   type WirePropertyDef,
@@ -82,6 +82,8 @@ import {
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { SurfacesSection } from "../../_lib/object/surfaces-section";
+import { FIT_PAGE } from "../../_lib/object/content/fit-height";
+import type { StatusKind } from "../../(admin)/components/status-pill";
 
 /** The slice of `entities.get({ includeProfile: true })` the page reads. */
 export type EntityPayload = {
@@ -90,6 +92,8 @@ export type EntityPayload = {
     title?: string | null;
     type?: string | null;
     profileSlug?: string | null;
+    /** Its lifecycle status (the projected status column). */
+    status?: string | null;
     preview?: string | null;
     description?: string | null;
     workspaceId?: string | null;
@@ -205,6 +209,24 @@ export function entityPageOf(entity: LoadedEntity, data: EntityPayload) {
 }
 
 /**
+ * The record header's ONE status chip (page grammar §7): its lifecycle
+ * status when the kind declares one and it holds a value, else the mark of
+ * its next step ("Needs you"), else none. The body drawn under it is told
+ * (`statusInHeader`), so neither the facts nor the next step repeat it.
+ */
+export function entityHeaderStatus(
+  plan: ReturnType<typeof entityPageOf>["plan"],
+  id: string,
+  next: ObjectNext | null
+): { kind: StatusKind; label: string } | null {
+  return (
+    lifecycleStatusOf(plan)?.pill ??
+    nextStepOf({ kind: "entity", id }, next, "itsPage")?.pill ??
+    null
+  );
+}
+
+/**
  * The document a record's page opens on, when its attached look is a page
  * this body runs (an HTML page or a document); null for any other surface (a
  * view or a board keeps the record's fields, and its own page is a door).
@@ -238,6 +260,9 @@ function AttachedPageLook({
       content={page.content}
       openInApp={openInApp}
       onRetry={page.retry}
+      // The whole design, never cut under a scroll of its own: the frame
+      // takes the page's height (founder review e870b7f6).
+      fit={FIT_PAGE}
     />
   );
 }
@@ -265,11 +290,18 @@ export function EntityBody({
   entity,
   data,
   next,
+  statusInHeader = false,
 }: {
   id: string;
   entity: LoadedEntity;
   data: EntityPayload;
   next: ObjectNext | null;
+  /**
+   * The page's header carries the record's ONE status chip
+   * (`entityHeaderStatus`): its status row leaves the facts, and the next
+   * step draws no second mark.
+   */
+  statusInHeader?: boolean;
 }) {
   const { media } = entityPageMedia({ ...entity, id }, data.profile?.uiHints);
   const bodyDocumentId = entityBodyDocumentId(id, entity, data);
@@ -279,12 +311,14 @@ export function EntityBody({
   const roles = roleSlugs(data);
   const openInApp = <OpenInAppLink type="entity" id={id} />;
   const hasBody = bodyDocumentId !== null;
+  const headerStatus = statusInHeader ? lifecycleStatusOf(plan) : null;
   const facts = (
     <FieldList
       plan={plan}
       omit={[
         ...proseKeys,
         ...(summary.propertySlug ? [summary.propertySlug] : []),
+        ...(headerStatus ? [headerStatus.slug] : []),
       ]}
     />
   );
@@ -300,7 +334,12 @@ export function EntityBody({
   return (
     <>
       <NextStepBlock
-        step={nextStepOf({ kind: "entity", id }, next, "itsPage")}
+        step={nextStepOf(
+          { kind: "entity", id, profileSlug, status: entity.status ?? null },
+          next,
+          "itsPage"
+        )}
+        mark={!statusInHeader}
       />
       {media && (
         <MediaView

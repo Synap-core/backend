@@ -337,6 +337,43 @@ describe("the header's renderer switch", () => {
   });
 });
 
+describe("the switch as an object header's ⋯ menu (page grammar §5)", () => {
+  const menu = (subject: RendererSubject = kanban) =>
+    html(
+      <RendererSwitch subject={subject} workspaceId="ws-1" placement="menu" />
+    );
+
+  it("is the ⋯ button: no named chip on the row, the choices inside", () => {
+    const m = menu();
+    expect(m).toContain('data-renderer-switch="menu"');
+    expect(m).toContain("More: drawn by Board");
+    // The choices live in the menu, not as a labelled header button.
+    const row = m.slice(0, m.indexOf("data-menu"));
+    expect(row).not.toContain(">Board<");
+    expect(m.slice(m.indexOf("data-menu"))).toContain("Sprint board");
+    expect(m).not.toContain("Not your default");
+  });
+
+  it("a pick that is not the default: its mark, Save and Reset are items of the menu", async () => {
+    menu();
+    actions.onAction?.("basic");
+    const m = menu();
+    expect(m).toContain("More: drawn by Basic, not your default");
+    const items = m.slice(m.indexOf("data-menu"));
+    expect(items).toContain("Not your default");
+    expect(items).toContain("Reset");
+    // Basic is never savable.
+    expect(items).not.toContain(SAVE);
+    actions.onAction?.("menu:reset");
+    expect(menu()).not.toContain("not your default");
+  });
+
+  it("is absent when no renderer can draw the object", () => {
+    reads.status = { data: { ...STATUS, installed: [] } };
+    expect(menu()).toBe("");
+  });
+});
+
 describe("a failed draw offers the basic look", () => {
   it("when the renderers could not be read", () => {
     reads.status = {

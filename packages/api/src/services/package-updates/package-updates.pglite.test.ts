@@ -395,8 +395,8 @@ describe("the update plan", () => {
       }
     }
     expect(planned.size).toBeGreaterThan(0); // non-vacuity
-    expect([...reconciled]).toContain(`${AGT}:tried`);
-    expect([...held]).toEqual([`${AGT}:wake`]);
+    // tried and wake are a person's (AGENT_TEMPLATE_PERSON_ONLY_FIELDS).
+    expect([...held].sort()).toEqual([`${AGT}:tried`, `${AGT}:wake`]);
     expect([...planned].sort()).toEqual([...reconciled, ...held].sort());
   });
 });
