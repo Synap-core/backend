@@ -1062,7 +1062,15 @@ export async function frameRead(
   ) {
     if (op === "data.kinds") return readProjectDataKinds(ctx, input.projectId);
     if (op === "graph.skeleton") {
-      return readProjectGraphSkeleton(ctx, input.projectId, params);
+      // A key bound to a space or granted some reads the project's spaces it
+      // reads, never the person's whole floor narrowed to the project.
+      const limited = Boolean(principal.key) || principal.grant != null;
+      return readProjectGraphSkeleton(
+        ctx,
+        input.projectId,
+        params,
+        limited ? projectSpaces.ids : undefined
+      );
     }
     return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
       runFrameReadOp(ctx, op, params, ws)

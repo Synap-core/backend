@@ -11,6 +11,8 @@
  *  - Bob (a member) reads only what he reads: W's things and his own in WB,
  *    never Alice's in WA; the relation Bob made from his thing to Alice's
  *    hidden one never crosses (rules out "an edge reveals a hidden thing");
+ *    nor do Alice's edges between two things Bob reads, made in her own
+ *    space or pod-wide (rules out "the relation floor is the things'");
  *  - Alice's whole floor, no preview or property in the answer;
  *  - the space lens: in W, only W's things (no WA, no pod-wide);
  *  - the project lens (no space) and the project filter (in W): only what
@@ -133,7 +135,9 @@ beforeAll(async () => {
        ($6,$2,$3,'entity','entity',$4,$7,'belongs_to_project'),
        ($8,$2,$9,'entity','entity',$5,$10,'mentions'),
        ($11,$12,$13,'entity','entity',$14,$10,'spies_on'),
-       ($15,$12,$3,'entity','entity',$14,$4,'knows')`,
+       ($15,$12,$3,'entity','entity',$14,$4,'knows'),
+       ($16,$2,$9,'entity','entity',$4,$5,'private_link'),
+       ($17,$2,null,'entity','entity',$5,$4,'own_link')`,
     [
       randomUUID(),
       ALICE,
@@ -149,6 +153,8 @@ beforeAll(async () => {
       BOB,
       WB,
       BOBS,
+      randomUUID(),
+      randomUUID(),
       randomUUID(),
     ]
   );
@@ -172,6 +178,9 @@ describe("graph.skeleton: the access floor", () => {
     expect(text).not.toContain("Secret plan");
     expect(text).not.toContain("spies_on");
     expect(text).not.toContain("mentions");
+    // Alice's edges between two things Bob reads: her space's, and pod-wide.
+    expect(text).not.toContain("private_link");
+    expect(text).not.toContain("own_link");
     expect(a.total).toBe(4);
     expect(a.cut).toBe(false);
   });
@@ -179,7 +188,13 @@ describe("graph.skeleton: the access floor", () => {
   it("the owner reads her whole floor: ids, kinds and titles only", async () => {
     const a = await skeleton(ALICE, null);
     expect(picture(a).ids).toEqual([P, ADA, ACME, SECRET].sort());
-    expect(picture(a).links).toContain(`${ACME}>${SECRET}:mentions`);
+    expect(picture(a).links).toEqual(
+      expect.arrayContaining([
+        `${ACME}>${SECRET}:mentions`,
+        `${ADA}>${ACME}:private_link`,
+        `${ACME}>${ADA}:own_link`,
+      ])
+    );
     const at = a.nodes.id.indexOf(ACME);
     expect(a.kinds[a.nodes.kind[at]!]).toBe("company");
     expect(a.nodes.title[at]).toBe("Acme");

@@ -903,17 +903,20 @@ export async function readProjectDataKinds(
  * The whole graph of a project (frame contract 20): what is FILED in the
  * project, read ONCE over the viewer's whole floor, as `data.kinds` is: a
  * thing homed in one space that wears a role in another is drawn once, a
- * relation between two of its spaces kept.
+ * relation between two of its spaces kept. A caller whose key is bound to a
+ * space or granted some reads only the project's spaces it reads
+ * (`inSpaces`): never wider than its single-space read.
  */
 export async function readProjectGraphSkeleton(
   ctx: Context,
   projectId: string,
-  p: Params
+  p: Params,
+  inSpaces?: readonly string[]
 ): Promise<GraphSkeletonRead> {
   const { readGraphSkeleton } = await import("./frame-maps.js");
   return readGraphSkeleton(
     ctx,
-    { workspaceId: null, projectId },
+    { workspaceId: null, projectId, ...(inSpaces ? { inSpaces } : {}) },
     heldVersion(p.version)
   );
 }

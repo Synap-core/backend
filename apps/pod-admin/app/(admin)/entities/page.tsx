@@ -22,6 +22,7 @@ import { useSearchParams } from "next/navigation";
 import { entitiesFilterFrom } from "./filter-params";
 import { entitiesViewFrom, type EntitiesView } from "./view-param";
 import { EntityGraphView } from "./entity-graph-view";
+import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
 import { ENTITIES_CATALOGS } from "./copy";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { useReplaceParams } from "../../../lib/use-replace-params";
@@ -98,9 +99,13 @@ function EntitiesViewSwitch({ view }: { view: EntitiesView }) {
  * row starts from its own filters.
  */
 function EntitiesFromLink() {
+  const t = useT(ENTITIES_CATALOGS);
   const params = useSearchParams();
   const initial = entitiesFilterFrom(params);
-  const view = entitiesViewFrom(params);
+  // The map is the page only where the pod's bundle draws it.
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const drawn = bundleCellPlacement(status, "entity-graph").state !== "absent";
+  const view = entitiesViewFrom(params, drawn ? "map" : "list");
   const viewSwitch = <EntitiesViewSwitch view={view} />;
   if (view === "map") {
     return (
@@ -108,8 +113,8 @@ function EntitiesFromLink() {
         space={initial.space}
         header={
           <PageHeader
-            title="Entities"
-            description="Every entity you can read, and how they link."
+            title={t("title")}
+            description={t("map.description")}
             actions={viewSwitch}
           />
         }

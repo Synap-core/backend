@@ -33,6 +33,7 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { openIn } from "../../../lib/open-in";
 import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
+import { useReplaceParams } from "../../../lib/use-replace-params";
 import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
 import {
   GraphMapView,
@@ -42,9 +43,9 @@ import {
   FILL_MIN_HEIGHT,
   FillBottomGapContext,
   FillMinHeightContext,
+  useRemainingHeight,
 } from "../../_lib/object/content/fill-height";
 import { FrameSelectionProvider } from "../../_lib/object/content/frame-selection";
-import { useRemainingHeight } from "../components/map-section/map-section-page";
 import { ENTITIES_CATALOGS } from "./copy";
 
 /** What stays under the map on a wide window: the region's own padding. */
@@ -127,6 +128,7 @@ export function EntityGraphView({
   space: string | null;
 }) {
   const t = useT(ENTITIES_CATALOGS);
+  const replace = useReplaceParams();
   const wide = useMediaQuery(LG_UP);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const height = useRemainingHeight(rootRef);
@@ -185,6 +187,18 @@ export function EntityGraphView({
                   map="entity-graph"
                   placement={placement}
                   onRetry={() => void status.refetch()}
+                  door={
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      radius="md"
+                      onPress={() =>
+                        replace((params) => params.set("view", "list"))
+                      }
+                    >
+                      {t("graph.toList")}
+                    </Button>
+                  }
                   screen
                   scope={scope}
                 />

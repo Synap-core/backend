@@ -297,6 +297,14 @@ export interface GraphSkeletonLens {
   workspaceId: string | null;
   /** Only what is filed in this project (a project lens, or a filter in the space). */
   projectId?: string | null;
+  /**
+   * Only things and relations homed in these spaces: a project lens read by
+   * a caller whose key is bound to a space or granted some (the project's
+   * spaces that caller reads, `callerProjectSpaces`), so the read is never
+   * wider than the caller's single-space read could be. Pod-wide rows are
+   * then left out, as a space's lens leaves them out.
+   */
+  inSpaces?: readonly string[];
 }
 
 /**
@@ -310,9 +318,10 @@ export interface GraphSkeletonLens {
  *     (`listableEntityWhere`: no probe, no sample unless in the project),
  *     narrowed to the project when one is named; most recently changed
  *     first, one past the ceiling so the fold can say it was cut;
- *   - the relations between two things, under the `relations` visibility
- *     rule (`scopedDb` predicate: a space's edges follow membership, a
- *     pod-wide edge stays its author's), in the same lens.
+ *   - the relations between two of those things (both ends semi-joined to
+ *     the same floor), under the `relations` visibility rule (`scopedDb`
+ *     predicate: a space's edges follow membership, a pod-wide edge stays
+ *     its author's), in the same lens.
  *
  * The fold keeps a relation only when both its ends are things it kept, so
  * a relation to a thing the viewer does not read never crosses. `total`
@@ -335,9 +344,11 @@ export async function readGraphSkeleton(
   const workspaceLens = lens.workspaceId ?? undefined;
   const projectId = lens.projectId ?? undefined;
   const db = await getDb();
+  const inSpaces = lens.inSpaces;
   const thingsWhere = and(
     isNull(entities.deletedAt),
     entityLensWhere(userId, workspaceLens),
+    inSpaces ? inArray(entities.workspaceId, [...inSpaces]) : undefined,
     projectId
       ? and(
           projectLensWhere(entities.id, projectId),
@@ -345,6 +356,10 @@ export async function readGraphSkeleton(
         )
       : listableEntityWhere({})
   );
+  const thingIds = db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(thingsWhere);
   const relationFloor = scopedDb(
     AccessContext.from(ctx).withLens(workspaceLens)
   ).predicate(relations);
@@ -374,7 +389,13 @@ export async function readGraphSkeleton(
           eq(relations.targetKind, "entity"),
           isNotNull(relations.sourceEntityId),
           isNotNull(relations.targetEntityId),
-          relationFloor
+          relationFloor,
+          inSpaces ? inArray(relations.workspaceId, [...inSpaces]) : undefined,
+          // Only relations between two things of the lens: the read is
+          // bounded by the answer's things (a project reads its own links,
+          // not every link of the floor), and the ceiling counts them only.
+          inArray(relations.sourceEntityId, thingIds),
+          inArray(relations.targetEntityId, thingIds)
         )
       )
       .orderBy(desc(relations.createdAt), asc(relations.id))

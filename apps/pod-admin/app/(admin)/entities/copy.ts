@@ -7,6 +7,8 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  title: "Entities",
+  "map.description": "Every entity you can read, and how they link.",
   "view.label": "Entities view",
   "view.map": "Map",
   "view.list": "List",
@@ -21,9 +23,12 @@ export const en = {
   "graph.podWide": "Pod-wide",
   "graph.open": "Open",
   "graph.close": "Close",
+  "graph.toList": "Show the list",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  title: "Entités",
+  "map.description": "Chaque entité que vous pouvez lire, et leurs liens.",
   "view.label": "Vue des entités",
   "view.map": "Carte",
   "view.list": "Liste",
@@ -39,6 +44,7 @@ export const fr: Catalog<typeof en> = {
   "graph.podWide": "Tout le pod",
   "graph.open": "Ouvrir",
   "graph.close": "Fermer",
+  "graph.toList": "Afficher la liste",
 };
 
 export const ENTITIES_CATALOGS = { en, fr };
