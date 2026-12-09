@@ -94,4 +94,31 @@ describe("document/create executor", () => {
     });
     expect(h.updates).toHaveLength(1);
   });
+
+  // The writer refuses an agent's unfiled question definition only when it
+  // knows whose words these are: the executor hands it the proposal's agent
+  // (a person's proposal hands none, and keeps its bytes).
+  it("hands the writer the drafting agent, and none for a person's proposal", async () => {
+    h.materialize.mockResolvedValue({ id: DOC_ID });
+    const run = (agentUserId: string | null) =>
+      exec.execute({
+        proposal: {
+          targetType: "document",
+          proposalType: "create",
+          targetId: DOC_ID,
+          workspaceId: "w1",
+          agentUserId,
+          data: { data: { id: DOC_ID, title: "Plan", content: "# Plan" } },
+        },
+        payload: {},
+        userId: "approver",
+        input: { proposalId: "p1" },
+        deps: { emitProposalReviewed: vi.fn() },
+      } as never);
+    await run("agent-1");
+    await run(null);
+    expect(
+      h.materialize.mock.calls.map((c) => c[0].draftedByAgentUserId)
+    ).toEqual(["agent-1", null]);
+  });
 });

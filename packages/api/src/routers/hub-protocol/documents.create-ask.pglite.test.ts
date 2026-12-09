@@ -298,6 +298,20 @@ describe("hub documents.createDocument — an agent's question definition", () =
     expect(h.askSlots).toEqual([]);
   });
 
+  // The create receipt says what will not render, as the patch receipt does
+  // (`diagnoseForDocument`): a definition left unfiled is named the moment
+  // the document is written, not discovered when someone opens it.
+  it("the create receipt carries the body's diagnostics", async () => {
+    const res = (await create({})) as { diagnostics?: unknown };
+    expect(res.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.stringContaining("no question was filed"),
+        }),
+      ])
+    );
+  });
+
   it("a url document and a non-markdown type are left untouched", async () => {
     const html = await hubDocumentsRouter
       .createCaller({ userId: USER, scopes: [], ...agent() } as never)

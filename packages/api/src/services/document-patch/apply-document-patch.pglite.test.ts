@@ -569,6 +569,42 @@ describe("applyApprovedDocumentPatch — the approval half", () => {
     expect(content).toContain(human("notes", "My own notes."));
     expect(applied.revision).toBe(3);
   });
+
+  // A proposal filed before the patch door filed question definitions (step
+  // 5b) may still carry one raw: refused at approval with the fix, nothing
+  // written (`ask-definition-guard.ts`). Built from a real proposal whose ops
+  // are swapped, as such a stored row looks.
+  it("an agent's proposal still holding an unfiled question definition is refused, nothing written", async () => {
+    const id = await newDocument();
+    const proposal = await proposalFor(id, [
+      { op: "replace_text", old: "on Friday", new: "on Monday" },
+    ]);
+    const definition = [
+      ":::synap-ask",
+      "```json",
+      '{"key":"ship","ask":{"mode":"confirm"}}',
+      "```",
+      "",
+      "Ship on Monday?",
+      ":::",
+    ].join("\n");
+    const legacy = {
+      ...proposal.data,
+      ops: [{ op: "append", body: definition }],
+    };
+    const before = await row(id);
+    await expect(
+      applyApprovedDocumentPatch({ ...proposal, data: legacy }, USER)
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(
+        /never filed as a question.*synap_create_document/
+      ),
+    });
+    const after = await row(id);
+    expect(after.content).toBe(before.content);
+    expect(after.content_revision).toBe(before.content_revision);
+  });
 });
 
 // DRAFT MERGE (founder, 6 Dec 2026, decision c52814f3): an edit approved after

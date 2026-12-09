@@ -1,0 +1,174 @@
+/**
+ * The last guard against an agent's unfiled question DEFINITION
+ * (`ask-definition-guard.ts`), in the shared create door
+ * (`createDocumentWithContent`). DB-free: storage is a fake and the row write
+ * (`DocumentRepository.create`) a spy, so each row says whether the body was
+ * refused BEFORE anything was uploaded or inserted.
+ *
+ * Rows, each ruling a wrong outcome out:
+ *  - an agent's markdown with a definition: refused, no upload, no row
+ *    (rules out "the create door stores what a door forgot to refuse");
+ *  - the same body approved for a person (`draftedByAgentUserId`): refused
+ *    with the APPROVAL text (rules out "an approval of an old proposal lands
+ *    raw", and "the approval says 'this door does not file questions'");
+ *  - a person's body, a raw `verbatim` source, an html page, and the
+ *    REFERENCE form from an agent: written (rules out "the guard eats a
+ *    person's bytes" and "the guard refuses a question that WAS filed");
+ *  - a definition only inside a code fence: written (an example, not a block).
+ *
+ * Cannot see: which doors reach the writer (tripwire
+ * `agent-ask-definition-every-write-door`), the entity-body writer
+ * (`entity-body-service.test.ts`).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: vi.fn(async (key: string, body: string | Buffer) => ({
+      url: key,
+      path: key,
+      size: Buffer.byteLength(body),
+      checksum: "sha256:test",
+    })),
+  },
+}));
+
+import { storage } from "@synap/storage";
+import { DocumentRepository } from "../repositories/document-repository.js";
+import type { EventRepository } from "../repositories/event-repository.js";
+import {
+  assertNoUnfiledAskDefinition,
+  holdsAskDefinition,
+  unfiledAskDefinitionMessage,
+  UnfiledAskDefinitionError,
+} from "./ask-definition-guard.js";
+import { createDocumentWithContent } from "./claim-document-revision.js";
+
+const DEFINITION = [
+  ":::synap-ask",
+  "```json",
+  JSON.stringify({
+    key: "which-database",
+    ask: { mode: "choose", options: [{ label: "A" }, { label: "B" }] },
+  }),
+  "```",
+  "",
+  "Which database?",
+  ":::",
+].join("\n");
+const REFERENCE = [
+  ':::synap-ask{sessionId="6f1c2b0e-0a52-4c4e-9d33-2d6c0f6d9a11" slot="which-database"}',
+  "Which database?",
+  ":::",
+].join("\n");
+const IN_A_FENCE = ["````md", DEFINITION, "````"].join("\n");
+
+const events = {} as EventRepository;
+let createSpy: any;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  createSpy = vi
+    .spyOn(DocumentRepository.prototype, "create")
+    .mockImplementation(
+      async (data: any) =>
+        ({
+          id: data.id ?? "doc-1",
+          title: data.title,
+          contentRevision: 1,
+          metadata: null,
+        }) as never
+    );
+});
+
+function create(over: Record<string, unknown>) {
+  return createDocumentWithContent({}, events, {
+    ownerUserId: "person-1",
+    title: "Plan",
+    type: "markdown",
+    content: `Plan.\n\n${DEFINITION}\n`,
+    mimeType: "text/markdown",
+    provenance: { createdByKind: "human" },
+    ...over,
+  } as never);
+}
+
+describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
+  it("sees a definition, not a reference, not prose, not a fenced example", () => {
+    expect(holdsAskDefinition([DEFINITION])).toBe(true);
+    expect(holdsAskDefinition(["plain", DEFINITION])).toBe(true);
+    expect(holdsAskDefinition([REFERENCE])).toBe(false);
+    expect(holdsAskDefinition(["Which database?"])).toBe(false);
+    expect(holdsAskDefinition([IN_A_FENCE])).toBe(false);
+  });
+
+  it("throws only for an agent, with a 400 the doors map", () => {
+    expect(() =>
+      assertNoUnfiledAskDefinition([DEFINITION], null)
+    ).not.toThrow();
+    expect(() =>
+      assertNoUnfiledAskDefinition([REFERENCE], "agent-1")
+    ).not.toThrow();
+    let caught: unknown;
+    try {
+      assertNoUnfiledAskDefinition([DEFINITION], "agent-1");
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(UnfiledAskDefinitionError);
+    expect(caught).toMatchObject({
+      code: "BAD_REQUEST",
+      statusCode: 400,
+      message: unfiledAskDefinitionMessage("write"),
+    });
+    // The fix names the working route.
+    expect(unfiledAskDefinitionMessage("write")).toMatch(
+      /synap_create_document \(no `attachTo`\).*synap_attach_surface/
+    );
+  });
+});
+
+describe("createDocumentWithContent refuses an agent's unfiled definition", () => {
+  it("an agent's markdown: refused before any upload or row", async () => {
+    await expect(
+      create({
+        provenance: { createdByKind: "ai_agent", agentUserId: "agent-1" },
+      })
+    ).rejects.toThrow(unfiledAskDefinitionMessage("write"));
+    expect(storage.upload).not.toHaveBeenCalled();
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it("an agent's words approved for a person: refused with the approval text", async () => {
+    await expect(create({ draftedByAgentUserId: "agent-1" })).rejects.toThrow(
+      unfiledAskDefinitionMessage("approval")
+    );
+    expect(storage.upload).not.toHaveBeenCalled();
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it("a person's body keeps its bytes", async () => {
+    await create({});
+    expect(storage.upload).toHaveBeenCalledTimes(1);
+    const body = String(vi.mocked(storage.upload).mock.calls[0]![1]);
+    expect(body).toContain("```json");
+    expect(createSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("an agent's REFERENCE form, a fenced example, a verbatim source and an html page are written", async () => {
+    const agent = {
+      provenance: { createdByKind: "ai_agent", agentUserId: "agent-1" },
+    };
+    await create({ ...agent, content: `Plan.\n\n${REFERENCE}\n` });
+    await create({ ...agent, content: IN_A_FENCE });
+    await create({ ...agent, verbatim: true });
+    expect(createSpy).toHaveBeenCalledTimes(3);
+    // An html page is not markdown: its door judges it, this guard does not.
+    // (Refused here only for skipping the html page door, never for an ask.)
+    await expect(
+      create({ ...agent, type: "html", mimeType: "text/html" })
+    ).rejects.toThrow(/createHtmlPage/);
+  });
+});

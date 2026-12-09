@@ -9,9 +9,15 @@
  * different ask under that key is refused. Every rewrite is rehearsed before
  * a slot is filed. A question stays owed when the document write that carried
  * it is later refused or rejected; the same write sent again reuses it.
- * No per-session cap, as `synap_ask_person` has none. The entity-body writers
- * (`synap_capture`, `entity-body-service`, `promote-property-to-body`) do not
- * materialize.
+ * No per-session cap, as `synap_ask_person` has none.
+ *
+ * Only two doors call this today: Hub `createDocument` and `applyDocumentPatch`.
+ * Every other door an agent reaches (the surface door, a plan's
+ * `create_document` step, the entity-body writers, the `document.create`
+ * capability) REFUSES a definition instead, and the shared writers refuse what
+ * is left: one predicate and one refusal, `@synap/database`
+ * `ask-definition-guard.ts`. The interim contract until a question is filed
+ * at approval (decision D2, Wave 2).
  */
 
 import { TRPCError } from "@trpc/server";
@@ -22,6 +28,7 @@ import {
   scanAskDefinitions,
   type AskDefinition,
 } from "@synap-core/markdown-core/embeds";
+import { holdsAskDefinition } from "@synap/database";
 import {
   ASK_LIMITS,
   AskSchema,
@@ -197,13 +204,8 @@ export function planAskDefinitions(texts: readonly string[]): AskPlan {
   return { ok: true, plans };
 }
 
-/** True when one of `texts` holds a question definition (or a block that tried to be one). */
-export function holdsAskDefinition(texts: readonly string[]): boolean {
-  return texts.some((t) => {
-    const scan = scanAskDefinitions(t);
-    return scan.definitions.length > 0 || scan.problems.length > 0;
-  });
-}
+/** True when one of `texts` holds a question definition (one rule, in `@synap/database`). */
+export { holdsAskDefinition };
 
 function opMarkdown(op: DocumentPatchOp): string | null {
   switch (op.op) {

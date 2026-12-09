@@ -38,6 +38,13 @@ export async function materializeApprovedDocument(input: {
   fields?: DocumentScopeFields;
   /** The body's metadata (an html page's declared `reads`), already checked. */
   metadata?: Record<string, unknown>;
+  /**
+   * The agent whose words the body is (the proposal's `agentUserId`), or
+   * null for a person's words. The create door refuses an agent's markdown
+   * that still holds a question definition (a proposal filed before the agent
+   * doors refused it): `ask-definition-guard.ts`.
+   */
+  draftedByAgentUserId: string | null | undefined;
 }): Promise<{ id: string }> {
   const docRepo = new DocumentRepository(db, eventRepository);
   const title = input.title || "Untitled";
@@ -110,6 +117,7 @@ export async function materializeApprovedDocument(input: {
     ...(input.metadata ? { metadata: input.metadata } : {}),
     ...input.fields,
     provenance,
+    draftedByAgentUserId: input.draftedByAgentUserId ?? null,
   });
   return { id: input.documentId };
 }

@@ -167,6 +167,9 @@ export function registerDocumentExecutors(): void {
             workspaceId: proposal.workspaceId,
             sourceProposalId: input.proposalId,
             fields,
+            // The drafting agent: a proposal filed before its door filed or
+            // refused question definitions is refused here, never stored raw.
+            draftedByAgentUserId: proposal.agentUserId ?? null,
             // An html page's declared reads (`documents.metadata.reads`),
             // carried by the create door; re-checked against the ceiling,
             // never trusted.
