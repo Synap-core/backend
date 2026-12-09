@@ -63,6 +63,7 @@ import {
   type HandoffAgent,
 } from "../agents-for-handoff.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
+import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 import { AGENT_PENDING_PROPOSAL_CAP } from "../../../utils/permission-check.js";
 
@@ -534,19 +535,19 @@ describe("readAgentsForHandoff — what YOUR hand-off would do", () => {
 
 describe("readAgentsForHandoff — its template and whether it can be woken", () => {
   it("the template is the agent type's, built in (no catalog version yet)", () => {
-    // Built in: the pod holds no wake block to serve.
+    // Built in: the official template's wake, as the catalog publishes it.
     expect(row(ON_DEVBOX).template).toEqual({
       slug: "claude-code",
       label: "Claude Code",
       version: null,
-      wake: null,
+      wake: officialAgentTemplateOf("claude-code")!.spec.wake,
       run: null,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
       slug: "codex",
       label: "Codex",
       version: null,
-      wake: null,
+      wake: officialAgentTemplateOf("codex")!.spec.wake,
       run: null,
     });
     // A type that names no template: none, never a guess.

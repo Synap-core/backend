@@ -58,6 +58,7 @@ import {
   requestInstallation,
 } from "./request-installation.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../__tests__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FFMPEG = JSON.parse(
@@ -110,6 +111,7 @@ beforeAll(async () => {
       meta("linux", true),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   await q(
     `INSERT INTO cp_catalog_cache (source, kind, slug, name, description, version, definition)
      VALUES ($1, 'capability', 'media-ffmpeg', $2, $3, '0.35.0', $4::jsonb)`,
@@ -202,6 +204,7 @@ describe("the processor: reported by the runner, read by the roster and market.s
       `UPDATE users SET agent_metadata = agent_metadata || '{"hostsServices": true}'::jsonb WHERE id = $1`,
       [MAC]
     );
+    await q(HOST_RUNNER_KEYS_SQL);
     const mac = await searchMac();
     expect(mac).toMatchObject({ arch: null, canInstall: true });
     expect(mac.why).toMatch(/processor is not known yet/);

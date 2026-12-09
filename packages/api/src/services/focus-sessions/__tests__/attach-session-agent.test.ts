@@ -70,12 +70,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       transaction: vi.fn(async (cb: (t: unknown) => unknown) => cb(tx)),
     },
-    // Its SQL is proven on PGlite (`expire-pending-hand-offs.pglite.test.ts`);
+    // Its SQL is proven on PGlite (`retire-satisfied-proposals.hand-offs.pglite.test.ts`);
     // here: the door hands it the pair, in the locked transaction.
-    expirePendingHandOffsOfAttachedAgent: async (
-      input: unknown,
-      executor: unknown
-    ) => {
+    retireProposalsSatisfiedBy: async (input: unknown, executor: unknown) => {
       expireCalls.push({ input, executor });
       return ["handoff-1"];
     },
@@ -188,6 +185,7 @@ describe("attachSessionAgent", () => {
 
     expect(expireCalls).toHaveLength(1);
     expect(expireCalls[0]!.input).toEqual({
+      kind: "agent_attached",
       sessionId: SESSION,
       agentId: "agent-2",
       landedByProposalId: "approving-1",

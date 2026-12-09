@@ -127,7 +127,7 @@ export async function readKindsMap(
  * door's whole rows and goals are not needed), together, each up to
  * `ENGINE_MAP_MAX_PER_TYPE`; an automation's trigger, steps and run counts
  * and a process's stages and schedule are projected to the keys the map and
- * its panel read (frame contract 21: never a filter's whole object, a step's
+ * its panel read (frame contract 22: never a filter's whole object, a step's
  * parameters or a stage's goal); an automation's tools are the steps its
  * flow calls (`engineMapAnswer`); then, bounded by the
  * playbooks read, their `playbook_automations` rows and their `grants`

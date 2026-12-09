@@ -507,7 +507,10 @@ function rejectionReviewer(
  */
 export type OwnWithdrawEnd =
   | { reason: "author"; withdrawReason?: string }
-  | { reason: "superseded"; supersededBy?: string };
+  | { reason: "superseded"; supersededBy?: string }
+  /** A cleanup pack item undone by the person who approved the pack: its
+   * request ends "Cleared by a cleanup you approved", never as their words. */
+  | { reason: "cleanup_pack" };
 
 export async function withdrawOwnProposal(
   ctx: Pick<Context, "userId" | "agentUserId">,

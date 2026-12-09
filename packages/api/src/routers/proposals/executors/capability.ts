@@ -226,6 +226,10 @@ export function registerCapabilityExecutors(): void {
               | { connectionId?: string; contextObjectId?: string }
               | null
               | undefined) ?? undefined,
+          // Replay the way to connect the pick chose at propose time (several
+          // ways, design 26e884d9): the approved run acts with the identity
+          // that was reviewed, or is refused — never another way.
+          authMethod: (data.authMethod as string | null | undefined) ?? null,
           // BYPASS the capability-execution gate: a human already approved THIS
           // proposal, so this is the governed Door-2 re-entry — dispatch directly,
           // exactly once, without re-proposing (Wave 3a `alreadyApproved` contract).

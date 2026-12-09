@@ -93,13 +93,18 @@
  *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
  *      host holds is current; read once on a project
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
- *  21  Engine's When column and its panel (decision 5e8b28d8): `engine.map`
+ *  21  the work graph: `work.graph` (`trackId`), the goals (each with the
+ *      goal it sits under), the sessions and the `serves`, `blocked_by` and
+ *      `spawned_from` links between them, folded from the pod's one work
+ *      graph read (`work-graph.ts`); read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
+ *  22  Engine's When column and its panel (decision 5e8b28d8): `engine.map`
  *      answers `event` nodes (`when:<key>`, what wakes an automation or
  *      starts a process: an event, the clock, a webhook, a person) with
  *      `reacts_to` / `starts` edges, and each node carries `trigger`,
  *      `condition`, `steps`, `stages`, `writes`, `runs`, `health` and
  *      `startedBy` (`EngineMapNode`); a map selection may name an `event`
  *      (`MAP_SELECTION_TYPES`). The op tables are unchanged: the recorded
- *      shape is 20's.
+ *      shape is 21's.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 21;
+export const CELL_BRIDGE_CONTRACT_VERSION = 22;

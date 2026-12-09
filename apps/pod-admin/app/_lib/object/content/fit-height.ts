@@ -25,6 +25,27 @@ export const FIT_FRAME_INITIAL_HEIGHT = 160;
 /** The tallest a fitting frame grows. */
 export const FIT_FRAME_MAX_HEIGHT = 480;
 
+/** How a fitting frame starts and how tall it may grow. */
+export interface FitSize {
+  initial: number;
+  max: number;
+}
+
+/** A record's card: a small thing (the sizes above). */
+export const FIT_CARD: FitSize = {
+  initial: FIT_FRAME_INITIAL_HEIGHT,
+  max: FIT_FRAME_MAX_HEIGHT,
+};
+
+/**
+ * A page a record opens on (its kind's attached page: a design with its
+ * variants): it starts at the inline height's floor and grows to the whole
+ * page, so nothing of the design is cut under a scroll of its own (founder
+ * review e870b7f6: a design cut at ~735 px). A page taller than the cap
+ * scrolls inside its frame.
+ */
+export const FIT_PAGE: FitSize = { initial: 420, max: 6000 };
+
 /**
  * The in-frame half: measures the page's CONTENT and posts it when it moved,
  * on every change of size or content.
@@ -105,9 +126,15 @@ export function withFitHeight(html: string): string {
  */
 const lastFitHeight = new Map<string, number>();
 
-/** The height a fitting frame drawing `key` starts at: its last, or the initial. */
-export function fitHeightStart(key: string | null): number {
-  return (key ? lastFitHeight.get(key) : undefined) ?? FIT_FRAME_INITIAL_HEIGHT;
+/**
+ * The height a fitting frame drawing `key` starts at: its last, or `initial`
+ * (a card's by default; a page's, `FIT_PAGE`, when the frame fits a page).
+ */
+export function fitHeightStart(
+  key: string | null,
+  initial: number = FIT_FRAME_INITIAL_HEIGHT
+): number {
+  return (key ? lastFitHeight.get(key) : undefined) ?? initial;
 }
 
 /** Keep the height a fitting frame drawing `key` took, for the next one. */
@@ -118,14 +145,15 @@ export function rememberFitHeight(key: string | null, height: number): void {
 /**
  * The height a fitting frame takes from one message, or null when it is not
  * its own frame's `synap:resize` (another window, another origin, a malformed
- * height). Capped at {@link FIT_FRAME_MAX_HEIGHT}.
+ * height). Capped at `max` ({@link FIT_FRAME_MAX_HEIGHT}, a card's, by default).
  */
 export function fitHeightFrom(
   event: { source: unknown; origin: string; data: unknown },
-  frame: unknown
+  frame: unknown,
+  max: number = FIT_FRAME_MAX_HEIGHT
 ): number | null {
   if (!frame || event.source !== frame || event.origin !== "null") return null;
   const msg = parseCellFrameMessage(event.data);
   if (!msg || msg.type !== "synap:resize") return null;
-  return Math.min(Math.ceil(msg.height), FIT_FRAME_MAX_HEIGHT);
+  return Math.min(Math.ceil(msg.height), max);
 }

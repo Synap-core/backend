@@ -507,13 +507,13 @@ describe("engineMapAnswer", () => {
 });
 
 /**
- * Frame contract 21 (decision 5e8b28d8): the When column and the panel's
+ * Frame contract 22 (decision 5e8b28d8): the When column and the panel's
  * read. Rows rule out "the map shows no events", "two automations on one
  * event draw it twice", "a process started by nothing is claimed by a person
  * when an automation was left out", and "a filter's whole object or a
  * payload reaches the frame".
  */
-describe("engineMapAnswer: what wakes it, and what the panel reads (contract 21)", () => {
+describe("engineMapAnswer: what wakes it, and what the panel reads (contract 22)", () => {
   const base = {
     joins: [],
     grants: [],
@@ -755,7 +755,7 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 21)
   });
 });
 
-describe("engineMapAnswer: honest claims across spaces and caps (contract 21 review)", () => {
+describe("engineMapAnswer: honest claims across spaces and caps (contract 22 review)", () => {
   const base = { joins: [], grants: [], tools: [], capabilities: [] };
   const pb = (id: string, workspaceId: string | null) => ({
     id,
@@ -987,7 +987,7 @@ describe("engineMapWhenWords", () => {
 
 /**
  * The data map's choice at rest, shared by the frame and pod admin's panel
- * (contract 21). Rows rule out "a kind linked only to a kind left out is
+ * (contract 22). Rows rule out "a kind linked only to a kind left out is
  * drawn alone" and "a cut answer claims a kind links to nothing".
  */
 describe("dataKindsDrawn", () => {
@@ -1226,7 +1226,7 @@ describe("a map's selected node", () => {
  * past the one-space caps (it is cut, and keeps no edge to a part it
  * dropped).
  */
-/** The fields of contract 21 a hand-built engine node carries, empty. */
+/** The fields of contract 22 a hand-built engine node carries, empty. */
 const NODE_REST = {
   trigger: null,
   condition: null,

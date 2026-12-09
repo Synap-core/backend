@@ -171,6 +171,7 @@ import { pickComputerSpec } from "@synap-core/types/capability-manifest";
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { installationHandlers } from "../../routers/mcp/handlers/installations.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../__tests__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEF = JSON.parse(
@@ -215,6 +216,7 @@ beforeAll(async () => {
       }),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   // The person owns the pod: adding a catalog capability is pod-wide, which
   // only a pod admin approves (the install rung, finding 15f4851e).
   await q(

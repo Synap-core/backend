@@ -29,6 +29,7 @@
 import { Button } from "@heroui/react";
 import { ChevronRight, CircleCheck, type LucideIcon } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { formatNumber, formatRelative } from "@synap-core/types/value-format";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 
@@ -190,7 +191,17 @@ export function useSectionDashboard(id: HubSectionId) {
   };
 }
 
-export function SectionHub({ id }: { id: HubSectionId }) {
+export function SectionHub({
+  id,
+  before,
+  after,
+}: {
+  id: HubSectionId;
+  /** Drawn above the dashboard (what cannot wait: a security ask). */
+  before?: ReactNode;
+  /** Drawn under the dashboard (this section's own longer read-outs). */
+  after?: ReactNode;
+}) {
   const t = useT(CATALOGS);
   const { pages, title, about, dashboard, retry, pageName } =
     useSectionDashboard(id);
@@ -206,6 +217,7 @@ export function SectionHub({ id }: { id: HubSectionId }) {
         </p>
       ) : (
         <div className="flex flex-col gap-8">
+          {before}
           <section className="flex flex-col gap-2">
             <h2 className="text-[14px] font-medium tracking-tight text-foreground">
               {t("needs.title")}
@@ -257,6 +269,7 @@ export function SectionHub({ id }: { id: HubSectionId }) {
           )}
 
           {dashboard.earlier && <EarlierLink href={dashboard.earlier.href} />}
+          {after}
         </div>
       )}
     </PageShell>

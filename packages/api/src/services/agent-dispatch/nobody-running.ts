@@ -6,12 +6,14 @@
  * THE rule, one place (read by the needs-you population,
  * `signals/permission-sessions.ts`, and by the session holder,
  * `focus-sessions/session-holder.ts`):
- *   a session that is `active`, whose LAST roster agent (the one it was handed
- *   to) is a pull agent of the person that can take their work and is not
- *   paused, that the agent did not start itself, with no LIVE runner row of
- *   that agent on it (`session_runners`, 0497: a worker's run names its
- *   session) and no claimed run (`playbook_runs` `running`), waits on the
- *   person:
+ *   a session that is `active`, HANDED to agents (`sessionHandedAgentsSql`:
+ *   every roster agent that did not start it, the very rule orient's
+ *   `handedToYou` reads, so the waker and the worker start exactly these),
+ *   with no LIVE runner row of any of them on it (`session_runners`, 0497: a
+ *   worker's run names its session) and no claimed run (`playbook_runs`
+ *   `running`), and one of them a pull agent of the person that can take
+ *   their work and is not paused (the latest on the roster is named), waits
+ *   on the person:
  *     - at once when the agent cannot be woken (`wake.state` `cant_wake`:
  *       nothing on its computer can start it);
  *     - when it can be woken (`can_wake`), once {@link NOBODY_RUNNING_AFTER_MS}
@@ -19,8 +21,8 @@
  *       it) plus the live claim window (a started run calls the pod within
  *       it). Principled default, named so it can be overridden;
  *     - never while a runner serves the agent (`awake`): that runner takes it.
- * Handed at: the latest of the run's `holder.assignedAt`, the agent's entry
- * in the session's room (written by the one roster-append door,
+ * Handed at: the latest of the run's `holder.assignedAt`, a handed agent's
+ * entry in the session's room (written by the one roster-append door,
  * `attachSessionAgent`) and the session's start.
  *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
@@ -40,8 +42,8 @@ import {
   eq,
   focusSessions,
   inArray,
-  not,
-  sessionStartedByAgentSql,
+  sessionHandedAgentsSql,
+  sessionHandedToAgentSql,
 } from "@synap/database";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import type { AgentWake } from "@synap-core/types/agents";
@@ -116,31 +118,28 @@ export async function listSessionsNobodyRuns(q: {
     ...(q.sessionIds ? { ids: q.sessionIds } : {}),
   });
   if (q.sessionId) conditions.push(eq(focusSessions.id, q.sessionId));
-  const lastAgent = drizzleSql<
-    string | null
-  >`${focusSessions.agentIds}[array_upper(${focusSessions.agentIds}, 1)]`;
-  // 1. The candidates, with no roster read: active sessions HANDED to an
-  // agent (the last on the roster, and it did not start the session itself:
-  // its own session is its conversation's, not handed work) with no live run
-  // of it and no claimed run. Most reads stop here. The started-by test is
+  const handedAgents = sessionHandedAgentsSql();
+  // 1. The candidates, with no roster read: active sessions HANDED to agents
+  // (every roster agent that did not start the session itself: its own
+  // session is its conversation's, not handed work), with no live run of any
+  // of them and no claimed run. Most reads stop here. The handed test is
   // HERE, before the limit: idle sessions agents started themselves are
   // common, and filtered after the limit they would fill it and hide a
   // session really handed (review of #1753).
   const candidates = await database
-    .select({ id: focusSessions.id, agentUserId: lastAgent })
+    .select({ id: focusSessions.id, handedTo: handedAgents })
     .from(focusSessions)
     .where(
       and(
         ...conditions,
         eq(focusSessions.status, "active"),
-        drizzleSql`${lastAgent} IS NOT NULL`,
-        not(sessionStartedByAgentSql(lastAgent)),
+        drizzleSql`cardinality(${handedAgents}) > 0`,
         drizzleSql`NOT EXISTS (
           SELECT 1 FROM session_runners sr
           WHERE sr.session_id = ${focusSessions.id}
-            AND sr.agent_user_id = ${lastAgent}
             AND sr.state IS DISTINCT FROM 'ended'
-            AND sr.last_seen_at > now() - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS}))`,
+            AND sr.last_seen_at > now() - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS})
+            AND ${sessionHandedToAgentSql(drizzleSql`sr.agent_user_id`)})`,
         drizzleSql`NOT EXISTS (
           SELECT 1 FROM playbook_runs pr
           WHERE pr.session_id = ${focusSessions.id}
@@ -171,24 +170,26 @@ export async function listSessionsNobodyRuns(q: {
       .map((a) => [a.agentUserId, a] as const)
   );
   if (waiting.size === 0) return { sessions: [], truncated: false };
-  const handed = scanned.filter(
-    (c) => c.agentUserId !== null && waiting.has(c.agentUserId)
-  );
+  // The agent named: the latest handed one that could be waited on.
+  const handed = scanned.flatMap((c) => {
+    const a = (c.handedTo ?? []).find((id) => waiting.has(id));
+    return a ? [{ id: c.id, agentUserId: a }] : [];
+  });
   if (handed.length === 0) return { sessions: [], truncated: truncatedScan };
 
-  // When it was handed: the LATEST trace of the hand. Its run's assignment
-  // (`holder.assignedAt`), the agent's entry in the session's room — which
-  // the one roster-append door (`attachSessionAgent`, behind `addAgentId`
-  // and the hand-off approval) writes in the same transaction, so a late
-  // hand of an old session counts from then, not from the session's start —
-  // else the session's start.
+  // When it was handed: the LATEST trace of a hand. Its run's assignment
+  // (`holder.assignedAt`), a handed agent's entry in the session's room —
+  // which the one roster-append door (`attachSessionAgent`, behind
+  // `addAgentId` and the hand-off approval) writes in the same transaction,
+  // so a late hand of an old session counts from then, not from the
+  // session's start — else the session's start.
   const handedAt = drizzleSql<Date | string | null>`greatest(
     (SELECT (pr.holder ->> 'assignedAt')::timestamptz FROM playbook_runs pr
       WHERE pr.session_id = ${focusSessions.id}
       ORDER BY pr.started_at DESC NULLS LAST LIMIT 1),
-    (SELECT cm.created_at FROM channel_members cm
+    (SELECT max(cm.created_at) FROM channel_members cm
       WHERE cm.channel_id = ${focusSessions.channelId}
-        AND cm.member_id = ${lastAgent}),
+        AND cm.member_id = ANY(${handedAgents})),
     coalesce(${focusSessions.startedAt}, ${focusSessions.createdAt}))`;
 
   // 3. The handed candidates' facts, in ONE read.
@@ -210,7 +211,7 @@ export async function listSessionsNobodyRuns(q: {
     )
     .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.id));
   const agentOf = new Map(
-    handed.map((c) => [c.id, waiting.get(c.agentUserId!)!])
+    handed.map((c) => [c.id, waiting.get(c.agentUserId)!])
   );
 
   const sessions: NobodyRunningSession[] = [];

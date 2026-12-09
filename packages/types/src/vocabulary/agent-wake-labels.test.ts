@@ -105,3 +105,35 @@ describe("unknown or absent tokens", () => {
     expect(resolveAgentWakeRefusalLabel("")).toBe("");
   });
 });
+
+// Rules out: a wake refusal read in English on a French surface (pod admin's
+// "Who runs it"), and a French row missing for a reason.
+describe("agent wake refusal words, in French", () => {
+  it("the label and the fix come from the catalog", () => {
+    expect(resolveAgentWakeRefusalLabel("computer_offline", "fr")).toBe(
+      "Ordinateur hors ligne"
+    );
+    expect(resolveAgentWakeRefusalFix("paused", "fr")).toBe(
+      "Il est en pause. Reprenez-le pour qu’il accepte de nouveau du travail."
+    );
+  });
+
+  it("every reason has its French label and fix", () => {
+    for (const why of AGENT_WAKE_REFUSALS) {
+      expect(resolveAgentWakeRefusalLabel(why, "fr")).not.toBe(
+        AGENT_WAKE_REFUSAL_LABELS[why]
+      );
+      expect(resolveAgentWakeRefusalFix(why, "fr")).not.toBe(
+        AGENT_WAKE_REFUSAL_FIXES[why]
+      );
+    }
+  });
+
+  it("English is unchanged, an unknown reason still humanizes", () => {
+    expect(resolveAgentWakeRefusalLabel("paused", "en")).toBe("Paused");
+    expect(resolveAgentWakeRefusalLabel("some_new_reason", "fr")).toBe(
+      "Some new reason"
+    );
+    expect(resolveAgentWakeRefusalFix("some_new_reason", "fr")).toBeNull();
+  });
+});

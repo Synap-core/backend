@@ -29,4 +29,15 @@ describe("buildProposalSummary — handing a session to an agent", () => {
       })
     ).toBe("Hand a job to another agent");
   });
+
+  it("its other half (`remove_agent`) names who is taken off", () => {
+    expect(
+      buildProposalSummary("focus_session", "remove_agent", {
+        id: "s",
+        goal: "Fix the worker",
+        removeAgentId: "a",
+        agentName: "Claude Code devbox",
+      })
+    ).toBe('Take Claude Code devbox off job "Fix the worker"');
+  });
 });

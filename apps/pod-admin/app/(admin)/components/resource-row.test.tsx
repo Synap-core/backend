@@ -46,3 +46,42 @@ describe("ResourceRow state mark", () => {
     expect(html).not.toContain("sm:hidden");
   });
 });
+
+// Rules out (review of backend#1765): Enter on a link in the actions slot
+// (a computer row's "Working · <session>") bubbling to the row's role=button,
+// which then opened the agent instead of the session.
+describe("ResourceRow actions slot", () => {
+  type El = { props?: Record<string, unknown> & { children?: unknown } };
+  const find = (node: unknown, hit: (el: El) => boolean): El | null => {
+    if (!node || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const n of node) {
+        const f = find(n, hit);
+        if (f) return f;
+      }
+      return null;
+    }
+    const el = node as El;
+    if (hit(el)) return el;
+    return find(el.props?.children, hit);
+  };
+
+  it("keeps its keys: a key pressed in the slot never reaches the row", () => {
+    const action = <a href="/open/session/x">Working</a>;
+    const tree = ResourceRow({
+      Icon: Gauge,
+      primary: "Claude",
+      onSelect: () => undefined,
+      actions: action,
+    });
+    const slot = find(tree, (el) => el.props?.children === action);
+    expect(slot).not.toBeNull();
+    let stopped = false;
+    (slot!.props!.onKeyDown as (e: unknown) => void)({
+      stopPropagation: () => {
+        stopped = true;
+      },
+    });
+    expect(stopped).toBe(true);
+  });
+});

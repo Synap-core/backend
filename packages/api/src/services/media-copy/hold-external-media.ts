@@ -39,11 +39,13 @@
 import { TRPCError } from "@trpc/server";
 import {
   db,
+  getWorkspaceMembership,
   channelContextItems,
   ChannelContextObjectType,
   ChannelContextRelationshipType,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import {
   CONNECTOR_BUFFERED_MAX_BYTES,
   MEDIA_KINDS,
@@ -91,11 +93,30 @@ const logger = createLogger({ module: "media-intake" });
  */
 export const DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
 
+/**
+ * WHERE the file lives, when the caller must say so (`input.home`):
+ *   - `{ kind: "owner-only" }`: no space at all. The file is stored
+ *     pod-personal and minted un-homed, readable by its owner only; never
+ *     reused from the ledger, never defaulted to a space (finding 3725e619:
+ *     a private document's PDF export).
+ *   - `{ kind: "space", workspaceId }`: that space, whatever the actor's
+ *     own `workspaceId` says.
+ * Absent (`undefined`): today's behaviour, the actor's `workspaceId`, else
+ * the person's default space. A tagged object on purpose: a bare `null`
+ * cannot say "owner-only" here, because `actor.workspaceId: null` has always
+ * meant "use the default space".
+ */
+export type MediaHome =
+  { kind: "owner-only" } | { kind: "space"; workspaceId: string };
+
 /** Who asks. A person owns the file; an agent is only the actor. */
 export interface MediaActor {
   userId: string;
   agentUserId?: string;
-  /** The space the call happens in; else the person's default space. */
+  /**
+   * The space the call happens in; else the person's default space (a `null`
+   * here is "not given", NOT owner-only: that is `input.home`).
+   */
   workspaceId?: string | null;
   scopes?: string[];
   sessionId?: string | null;
@@ -169,6 +190,12 @@ export const CONNECTOR_ATTACHMENT_POLICY: MediaPolicy = {
 export interface HoldExternalMediaInput {
   sources: readonly MediaSource[];
   actor: MediaActor;
+  /**
+   * Where the file lives (see `MediaHome`). Absent: the actor's space, else
+   * the default space. Owner-only is refused for `as: source-of` (a source
+   * blob lives in a space): `no_workspace`.
+   */
+  home?: MediaHome;
   origin: MediaOrigin;
   policy?: MediaPolicy;
   /**
@@ -220,16 +247,18 @@ export interface HoldExternalMediaDeps extends AcquireDeps {
   }) => Promise<StoreEntitySourceBlobResult>;
   createRelation?: (
     input: RelationCreateInput,
-    actor: MediaActor & { workspaceId: string }
+    actor: MediaActor & { workspaceId: string | null }
   ) => Promise<unknown>;
   linkChannel?: (row: {
     channelId: string;
     messageId: string;
     fileEntityId: string;
     userId: string;
-    workspaceId: string;
+    workspaceId: string | null;
   }) => Promise<void>;
   defaultWorkspace?: (userId: string) => Promise<string | null>;
+  /** May this person write in the space? (asked for an explicit `home` only) */
+  canWriteSpace?: (userId: string, workspaceId: string) => Promise<boolean>;
   rateLimit?: (key: string) => void;
 }
 
@@ -342,7 +371,7 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
       deps.createRelation ??
       (async (
         input: RelationCreateInput,
-        actor: MediaActor & { workspaceId: string }
+        actor: MediaActor & { workspaceId: string | null }
       ) => {
         const { relationsRouter } = await import("../../routers/relations.js");
         // The acting agent rides the caller context: `relations.create`
@@ -352,7 +381,7 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
           db: deps.database ?? db,
           authenticated: true as const,
           userId: actor.userId,
-          workspaceId: actor.workspaceId,
+          workspaceId: actor.workspaceId ?? undefined,
           agentUserId: actor.agentUserId ?? null,
           sessionId: actor.sessionId ?? null,
         } as unknown as Context);
@@ -377,6 +406,16 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
             workspaceId: row.workspaceId,
           })
           .onConflictDoNothing();
+      }),
+    canWriteSpace:
+      deps.canWriteSpace ??
+      (async (userId: string, workspaceId: string) => {
+        const member = await getWorkspaceMembership(
+          deps.database ?? db,
+          workspaceId,
+          userId
+        );
+        return !!member && isSpaceWriteRole(member.role);
       }),
     defaultWorkspace:
       deps.defaultWorkspace ??
@@ -462,10 +501,27 @@ export async function holdExternalMedia(
     }
   };
 
+  // The home: named by the caller (owner-only = no space, never defaulted),
+  // else the actor's space, else the person's default space.
+  const ownerOnlyFile = input.home?.kind === "owner-only" && as.kind === "file";
   let workspaceId: string | null;
   try {
-    workspaceId =
-      input.actor.workspaceId ?? (await d.defaultWorkspace(input.actor.userId));
+    if (input.home?.kind === "owner-only") {
+      workspaceId = null;
+    } else if (input.home?.kind === "space") {
+      workspaceId = input.home.workspaceId;
+      // The door stamps the document in this space: an explicit home is
+      // checked once against the person (an absent home is the caller's own
+      // space and stays the caller's check, as before).
+      if (!(await d.canWriteSpace(input.actor.userId, workspaceId))) {
+        failRest(0, "denied");
+        return finish(input, items);
+      }
+    } else {
+      workspaceId =
+        input.actor.workspaceId ??
+        (await d.defaultWorkspace(input.actor.userId));
+    }
   } catch (err) {
     logger.warn(
       { err, origin: input.origin.kind },
@@ -474,7 +530,9 @@ export async function holdExternalMedia(
     failRest(0, "store_failed");
     return finish(input, items);
   }
-  if (!workspaceId) {
+  // No space is a refusal unless the caller asked for owner-only; a source
+  // blob always needs a space.
+  if (!workspaceId && !ownerOnlyFile) {
     failRest(0, "no_workspace");
     return finish(input, items);
   }
@@ -559,9 +617,11 @@ export async function holdExternalMedia(
                 // Reuse is floored on the call's space (the ledger lookup);
                 // a key confined to ANOTHER space reuses nothing (its create
                 // is refused anyway, never answered with a file it cannot see).
+                // An owner-only file is never reused (no space to floor on).
                 reuse:
-                  actor.keyWorkspaceId == null ||
-                  actor.keyWorkspaceId === actor.workspaceId,
+                  actor.workspaceId !== null &&
+                  (actor.keyWorkspaceId == null ||
+                    actor.keyWorkspaceId === actor.workspaceId),
                 ...(as.title ? { title: as.title } : {}),
               },
         owner: {
@@ -593,6 +653,10 @@ export async function holdExternalMedia(
     if (acquired.outcome === "staged") {
       const target = as.kind === "source-of" ? as.entityId : "";
       let attached: StoreEntitySourceBlobResult;
+      // Invariant: only a `source-of` call stages, and it has a space.
+      if (actor.workspaceId === null) {
+        throw new Error("a staged source blob always has a space");
+      }
       try {
         attached = await d.attachSource({
           userId: actor.userId,
@@ -681,11 +745,13 @@ export async function holdExternalMedia(
           })),
           ...(input.links?.channel
             ? [
-                {
-                  target: input.links.channel.channelId,
-                  relation: "channel",
-                  state: "pending" as const,
-                },
+                ownerOnlyFile
+                  ? ownerOnlyChannelRefusal(input.links.channel.channelId)
+                  : {
+                      target: input.links.channel.channelId,
+                      relation: "channel",
+                      state: "pending" as const,
+                    },
               ]
             : []),
         ];
@@ -717,7 +783,7 @@ export async function holdExternalMedia(
             sourceEntityId: fileEntityId,
             targetEntityId: l.entityId,
             type: l.relation,
-            workspaceId: actor.workspaceId,
+            ...(actor.workspaceId ? { workspaceId: actor.workspaceId } : {}),
             // A capability's edge names its verb (the PDF verbs' `derived_from`
             // edges carried `{ verb }` before they came through this door).
             metadata: {
@@ -750,7 +816,11 @@ export async function holdExternalMedia(
         });
       }
     }
-    if (input.links?.channel) {
+    if (input.links?.channel && ownerOnlyFile) {
+      // A channel's members must never hold a reference to a file only its
+      // owner may read: the file stays held, the link is refused.
+      links.push(ownerOnlyChannelRefusal(input.links.channel.channelId));
+    } else if (input.links?.channel) {
       const { channelId, messageId } = input.links.channel;
       try {
         await d.linkChannel({
@@ -785,6 +855,17 @@ export async function holdExternalMedia(
     });
     return { ...base, ...facts, status, fileEntityId, documentId, links };
   }
+}
+
+/** The refusal of a channel link for an owner-only file (the file is kept). */
+function ownerOnlyChannelRefusal(channelId: string): HeldMediaLink {
+  return {
+    target: channelId,
+    relation: "channel",
+    state: "failed",
+    error:
+      "an owner-only file is not linked to a channel: its members could not read it",
+  };
 }
 
 /** One structured line per item (host only), then the report. */

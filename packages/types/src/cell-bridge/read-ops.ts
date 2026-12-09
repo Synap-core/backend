@@ -169,6 +169,17 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`CELL_BRIDGE_PROJECT_MERGED_OPS`); under a project filter, what the
   // space holds of the project.
   "graph.skeleton": ["version"],
+  // The WORK GRAPH (frame contract 21): the goals, the sessions and
+  // the links between them, folded for a map (`work-graph.ts`,
+  // `workGraphFrameAnswer`) from the pod's one work graph read
+  // (`focusSessions.graph`): each goal with the goal it sits under, each
+  // session with its goal and parent, the `serves`, `blocked_by` and
+  // `spawned_from` edges between two of them, each part's read state and what
+  // the window left out. In the host's space when it names one, else the
+  // viewer's whole floor; on a project, the project's sessions and every goal
+  // of it, read once (`CELL_BRIDGE_PROJECT_MERGED_OPS`). `trackId` narrows it
+  // to one goal's sessions, settled ones of any age.
+  "work.graph": ["trackId"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -238,10 +249,16 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * a link between two of its spaces kept). `engine.map`: run in every space
  * of the project the caller reads, merged (`mergeEngineMaps`); a space
  * whose read fails fails the read. `graph.skeleton` (frame contract 20): as
- * `data.kinds`, what is filed in the project, read once.
+ * `data.kinds`, what is filed in the project, read once. `work.graph` (frame
+ * contract 21): the project's sessions and goals, read once.
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["data.kinds", "engine.map", "graph.skeleton"]);
+  new Set<CellBridgeReadOp>([
+    "data.kinds",
+    "engine.map",
+    "graph.skeleton",
+    "work.graph",
+  ]);
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
@@ -324,6 +341,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // ones filed in the project (the System Map's project narrow, ANDed with
   // the space's floor), the relations kept only between two of them.
   "graph.skeleton": "filters",
+  // The work graph (frame contract 21): a project's goals belong to
+  // no one space, so "this space, only this project" is not proven to
+  // narrow; a project's graph is read through the project lens.
+  "work.graph": "refused",
 };
 
 /**
@@ -608,7 +629,9 @@ export function playbooksListAnswer(answer: unknown): {
  * names none. A kind is the slot's own word (a record kind such as `post`,
  * or an artifact such as `document`, `pull_request`), unmapped: the reader
  * decides which of them are kinds of its space. At most 30. THE rule: the
- * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it.
+ * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it,
+ * and so does the space health check `produced-vs-declared`
+ * (`services/space-contract/space-health-sources.ts`).
  */
 export function playbookOutputKinds(p: Record<string, unknown>): string[] {
   const slots = [
@@ -1598,6 +1621,13 @@ export interface SpaceHealthAnswer {
     reason: string;
   }>;
   ignoredTotal: number;
+  /**
+   * The checks that could not judge, beside `tiers` (a reader sees "0 warnings,
+   * 3 not judged"): `missing` (the space declares nothing for the check) and
+   * `cannot_tell` (capped or withheld). Optional: a pod older than this field
+   * leaves it out, which means "this pod does not say", never "none".
+   */
+  unjudged?: { missing: number; cannot_tell: number };
   /** True when entries were cut to fit the report (totals and tiers stay whole). */
   shed: boolean;
 }
@@ -1679,6 +1709,14 @@ export function spaceHealthAnswer(answer: unknown): SpaceHealthAnswer {
       reason: textOrNull(i.reason, 1000) ?? "",
     })),
     ignoredTotal: numberOr0(read.ignoredTotal),
+    ...(read.unjudged && typeof read.unjudged === "object"
+      ? {
+          unjudged: {
+            missing: numberOr0(recordOf(read.unjudged).missing),
+            cannot_tell: numberOr0(recordOf(read.unjudged).cannot_tell),
+          },
+        }
+      : {}),
     shed: read.shed !== undefined && read.shed !== null,
   };
 }

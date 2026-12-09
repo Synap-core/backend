@@ -125,6 +125,12 @@ export type ToolVerbCatalogEntry = {
    * rejected at apply time.
    */
   intent?: string;
+  /**
+   * The ways to connect of this tool that may serve this verb, by key
+   * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+   * the dispatcher's pick; the verb's governance does not change with it.
+   */
+  methods?: string[];
 };
 
 export const tools = pgTable(

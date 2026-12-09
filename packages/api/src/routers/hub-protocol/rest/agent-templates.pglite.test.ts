@@ -139,7 +139,8 @@ async function template(
         marketSource: {
           packageSlug: slug,
           packageVersion: "h-1",
-          baseline: {},
+          // The catalog's wake and run, as installed: what its tried speaks of.
+          baseline: { wake: WAKE, run: RUN },
         },
       }),
     ]

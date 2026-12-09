@@ -108,6 +108,7 @@ import {
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 import type { InstallationRow } from "@synap/database/schema";
+import { HOST_RUNNER_KEYS_SQL } from "../../../__tests__/host-runner-keys.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -233,6 +234,7 @@ beforeAll(async () => {
       meta("win32", "x64", true),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   await q(
     `INSERT INTO capabilities (id, created_by, name, template_key, metadata)
      VALUES ($1, $2, 'Transcribe', $3, $4::jsonb)`,

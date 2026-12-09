@@ -29,11 +29,16 @@
  * A member only searches what they can open — proposals, in Review. The
  * other categories' reads are admin procedures and are never sent.
  *
+ * Under what was typed, the bar also offers the pod's routes, the SAME ones
+ * as Home's pill (`_lib/command-bar/intent-routes.tsx`, rules in
+ * `routes-model.ts`): a process the words match strongly leads the list, and
+ * "Start work on" and "Keep as a note" close it.
+ *
  * Keyboard model (a combobox: focus stays in the input, the highlighted
  * result is announced through `aria-activedescendant`):
  *   ⌘K / Ctrl+K  — toggle open
  *   ↑ / ↓        — move highlight
- *   Enter        — navigate
+ *   Enter        — take the highlighted row (open it, or take its route)
  *   Esc          — close (HeroUI Modal default)
  *
  * Empty state renders the first row of each category as the "default
@@ -95,17 +100,34 @@ import {
 } from "../../../lib/search-found";
 import { keyHref } from "../keys/_lib/key-model";
 import { trpc } from "../../../lib/trpc";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { COMMAND_BAR_CATALOGS } from "../../_lib/command-bar/copy";
+import {
+  processHref,
+  RouteAsk,
+  RouteRowView,
+  RouteSaid,
+  useIntentRoutes,
+} from "../../_lib/command-bar/intent-routes";
+import {
+  canTake,
+  intentRows,
+  moveHighlight,
+  type IntentRow,
+} from "../../_lib/command-bar/routes-model";
 import { useConsoleRole } from "./side-nav-role";
 import type { ConsoleRole } from "../../../lib/route-policy";
 
 interface SearchModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** What the bar opens on (Home's pill hands over what was typed there). */
+  initialQuery?: string;
 }
 
 type ResultCategory = SearchCategory | FoundCategory;
 
-interface SearchResult {
+export interface SearchResult {
   id: string;
   category: ResultCategory;
   primary: string;
@@ -163,7 +185,7 @@ const CATEGORY_ICON: Record<ResultCategory, LucideIcon> = {
 };
 
 /** Group heading, row chip (the destination page's nav word) and icon. */
-function categoryMeta(category: ResultCategory) {
+export function categoryMeta(category: ResultCategory) {
   if (isFoundCategory(category)) {
     const token = foundKindToken(category);
     return {
@@ -221,37 +243,26 @@ export function reachableSearchCategories(role: ConsoleRole): SearchCategory[] {
   );
 }
 
-// ─── Component ─────────────────────────────────────────────────────
+// ─── The search itself ─────────────────────────────────────────────
 
-export function SearchModal({ isOpen, onClose }: SearchModalProps) {
-  const router = useRouter();
-  const [query, setQuery] = useState("");
-  const [activeIdx, setActiveIdx] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const listboxId = useId();
-  const optionId = (idx: number) => `${listboxId}-option-${idx}`;
+/**
+ * What the pod's search answers for `query`: the ONE set of reads and the ONE
+ * result list behind every place a person types to find something, the ⌘K
+ * bar (`SearchModal`) and Home's pill (`_lib/projects-home/home-pill.tsx`).
+ * Nothing is asked while `active` is false.
+ */
+export function usePodSearch({
+  active: isOpen,
+  query,
+}: {
+  active: boolean;
+  query: string;
+}) {
   const role = useConsoleRole();
   const reachable = useMemo(() => reachableSearchCategories(role), [role]);
   const can = (c: SearchCategory) => isOpen && reachable.includes(c);
 
-  // Reset internal state every time the modal opens — operators expect a
-  // clean slate, not whatever they typed last time.
-  useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setActiveIdx(0);
-    }
-  }, [isOpen]);
-
-  // Auto-focus the input on open. HeroUI sometimes steals focus during
-  // its open transition; fire on a microtask to win the race.
-  useEffect(() => {
-    if (!isOpen) return;
-    const id = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(id);
-  }, [isOpen]);
-
-  // ─── Queries (cached 30s, only loaded while modal is open) ──────
+  // ─── Queries (cached 30s, only loaded while the search is active) ──────
 
   // Spaces: every space for a pod admin; a member's own spaces for a member
   // (`workspaces.list`, Lane M: Spaces is a member page, its admin read is
@@ -591,33 +602,145 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
     })).filter((g) => g.items.length > 0);
   }, [results]);
 
-  // Clamp activeIdx whenever results change.
-  useEffect(() => {
-    if (activeIdx >= results.length) setActiveIdx(0);
-  }, [results, activeIdx]);
+  return {
+    reachable,
+    results,
+    groupedResults,
+    findFailed,
+    /** The whole find read failed (else `failedFind` names the catalogs). */
+    findErrored: findQuery.isError,
+    /** Words were typed and the find door has not answered them yet. */
+    searching:
+      query.trim().length >= FIND_MIN_CHARS &&
+      (settledQuery !== query.trim() || findQuery.isFetching),
+    failedFind,
+    retryFind: () => void findQuery.refetch(),
+  };
+}
 
-  function handleSelect(r: SearchResult) {
-    router.push(r.href);
-    onClose();
+// ─── Component ─────────────────────────────────────────────────────
+
+export function SearchModal({
+  isOpen,
+  onClose,
+  initialQuery = "",
+}: SearchModalProps) {
+  const router = useRouter();
+  const role = useConsoleRole();
+  const tr = useT(COMMAND_BAR_CATALOGS);
+  const [query, setQuery] = useState("");
+  const [activeIdx, setActiveIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listboxId = useId();
+  const optionId = (idx: number) => `${listboxId}-option-${idx}`;
+
+  // Reset internal state every time the modal opens — operators expect a
+  // clean slate, not whatever they typed last time (Home's pill hands over
+  // what was typed there).
+  useEffect(() => {
+    if (isOpen) {
+      setQuery(initialQuery);
+      setActiveIdx(0);
+    }
+  }, [isOpen, initialQuery]);
+
+  // Auto-focus the input on open. HeroUI sometimes steals focus during
+  // its open transition; fire on a microtask to win the race.
+  useEffect(() => {
+    if (!isOpen) return;
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [isOpen]);
+
+  const {
+    reachable,
+    results,
+    groupedResults,
+    findFailed,
+    findErrored,
+    failedFind,
+    retryFind,
+    searching,
+  } = usePodSearch({ active: isOpen, query });
+
+  const typed = query.trim();
+  const routes = useIntentRoutes({
+    active: isOpen,
+    query,
+    onGo: (href) => {
+      router.push(href);
+      onClose();
+    },
+    // Words typed while the note was being saved are not the note: kept.
+    onKept: (saved) => setQuery((q) => (q.trim() === saved ? "" : q)),
+  });
+  // The rows in the order they are DRAWN (group by group), so the highlight
+  // and Enter always name the same row.
+  const found = useMemo(
+    () => groupedResults.flatMap((g) => g.items),
+    [groupedResults]
+  );
+  const rows = intentRows<SearchResult, NonNullable<typeof routes.process>>({
+    typed,
+    find: found,
+    findKey: (r) => `${r.category}-${r.id}`,
+    process: routes.process,
+    attached: false,
+  });
+  const settling = searching || routes.settling;
+  const lead = rows[0]?.kind === "process" ? rows[0] : null;
+  const routeRows = rows.filter(
+    (r) => r.kind === "session" || r.kind === "note"
+  );
+  const idxOf = (key: string) => rows.findIndex((r) => r.key === key);
+
+  // Clamp activeIdx whenever the rows change.
+  useEffect(() => {
+    if (activeIdx >= rows.length) setActiveIdx(0);
+  }, [rows.length, activeIdx]);
+
+  function take(row: IntentRow<SearchResult> | undefined) {
+    if (!row || !canTake(row, settling)) return;
+    if (row.kind === "find") {
+      router.push(row.result.href);
+      onClose();
+    } else if (row.kind === "process" && row.how.act === "page") {
+      router.push(processHref(role, row.process.id));
+      onClose();
+    } else routes.take(row);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowDown") {
+    // A key that confirms a composition (accents, CJK) is not a command.
+    if (e.nativeEvent.isComposing) return;
+    // While a process asks for its inputs the rows are not drawn: no key
+    // moves or takes one.
+    if (routes.asking) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIdx((i) => Math.min(i + 1, Math.max(0, results.length - 1)));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActiveIdx((i) => Math.max(i - 1, 0));
+      setActiveIdx((i) => moveHighlight(i, e.key as "ArrowDown", rows.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const r = results[activeIdx];
-      if (r) handleSelect(r);
+      take(rows[activeIdx]);
     }
   }
 
-  // Flatten index map (groupedResults → activeIdx in `results`) so we can
-  // tell which row to highlight.
-  let runningIdx = 0;
+  const routeRow = (row: (typeof rows)[number]) => {
+    if (row.kind === "find") return null;
+    const idx = idxOf(row.key);
+    return (
+      <RouteRowView
+        key={row.key}
+        id={optionId(idx)}
+        row={row}
+        typed={typed}
+        active={idx === activeIdx}
+        matchFailed={routes.matchFailed}
+        onSelect={() => take(row)}
+        onHover={() => setActiveIdx(idx)}
+      />
+    );
+  };
 
   return (
     <Modal
@@ -644,18 +767,25 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
                   .map((c) => SEARCH_DESTINATION[c].label.toLowerCase())
                   .join(", ")}`}
                 value={query}
-                onValueChange={setQuery}
+                onValueChange={(next) => {
+                  setQuery(next);
+                  // New words, new rows: Enter takes the first again.
+                  setActiveIdx(0);
+                }}
                 onKeyDown={handleKeyDown}
                 startContent={
                   <Search className="h-3.5 w-3.5 text-foreground/45" />
                 }
                 aria-label="Pod Console search"
                 role="combobox"
-                aria-expanded={results.length > 0}
-                aria-controls={listboxId}
+                aria-expanded={rows.length > 0}
+                aria-busy={settling}
+                aria-controls={routes.asking ? undefined : listboxId}
                 aria-autocomplete="list"
                 aria-activedescendant={
-                  results.length > 0 ? optionId(activeIdx) : undefined
+                  rows.length > 0 && !routes.asking
+                    ? optionId(activeIdx)
+                    : undefined
                 }
                 classNames={{
                   inputWrapper: "h-10 bg-transparent shadow-none",
@@ -664,54 +794,68 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
               />
             </div>
 
+            {routes.asking && <RouteAsk routes={routes} />}
             <div
               id={listboxId}
               role="listbox"
               aria-label="Search results"
+              hidden={!!routes.asking}
               className="max-h-[60vh] overflow-y-auto py-2"
             >
-              {results.length === 0 ? (
-                <SearchEmpty
-                  hasQuery={query.trim().length > 0}
-                  categories={reachable}
-                />
-              ) : (
-                groupedResults.map((g) => {
-                  const meta = categoryMeta(g.category);
-                  const headingId = `${listboxId}-${g.category}`;
-                  return (
-                    <div
-                      key={g.category}
-                      role="group"
-                      aria-labelledby={headingId}
-                      className="px-2 pb-1"
-                    >
+              <>
+                {lead && <div className="px-2 pb-1">{routeRow(lead)}</div>}
+                {results.length === 0 ? (
+                  <SearchEmpty
+                    hasQuery={typed.length > 0}
+                    categories={reachable}
+                  />
+                ) : (
+                  groupedResults.map((g) => {
+                    const meta = categoryMeta(g.category);
+                    const headingId = `${listboxId}-${g.category}`;
+                    return (
                       <div
-                        id={headingId}
-                        className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+                        key={g.category}
+                        role="group"
+                        aria-labelledby={headingId}
+                        className="px-2 pb-1"
                       >
-                        {meta.label}
+                        <div
+                          id={headingId}
+                          className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+                        >
+                          {meta.label}
+                        </div>
+                        {g.items.map((r) => {
+                          const idx = idxOf(`${r.category}-${r.id}`);
+                          return (
+                            <SearchRow
+                              key={`${r.category}-${r.id}`}
+                              id={optionId(idx)}
+                              result={r}
+                              active={idx === activeIdx}
+                              onSelect={() => take(rows[idx])}
+                              onHover={() => setActiveIdx(idx)}
+                            />
+                          );
+                        })}
                       </div>
-                      {g.items.map((r) => {
-                        const idx = runningIdx;
-                        runningIdx += 1;
-                        const active = idx === activeIdx;
-                        return (
-                          <SearchRow
-                            key={`${r.category}-${r.id}`}
-                            id={optionId(idx)}
-                            result={r}
-                            active={active}
-                            onSelect={handleSelect}
-                            onHover={() => setActiveIdx(idx)}
-                          />
-                        );
-                      })}
-                    </div>
-                  );
-                })
-              )}
+                    );
+                  })
+                )}
+                {routeRows.length > 0 && (
+                  <div
+                    role="group"
+                    aria-label={tr("group.startWork")}
+                    className="px-2 pb-1"
+                  >
+                    {routeRows.map(routeRow)}
+                  </div>
+                )}
+              </>
             </div>
+
+            <RouteSaid routes={routes} onDoor={onClose} />
 
             {findFailed && (
               <div
@@ -719,14 +863,14 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
                 className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[11px] text-foreground/75"
               >
                 <span>
-                  {findQuery.isError
+                  {findErrored
                     ? "Couldn’t search your objects."
                     : `Couldn’t search: ${failedFind.join(", ")}.`}
                 </span>
                 <button
                   type="button"
                   className="underline underline-offset-2"
-                  onClick={() => void findQuery.refetch()}
+                  onClick={retryFind}
                 >
                   Retry
                 </button>
@@ -752,7 +896,7 @@ export function SearchModal({ isOpen, onClose }: SearchModalProps) {
 
 // ─── Sub-components ─────────────────────────────────────────────────
 
-function SearchRow({
+export function SearchRow({
   id,
   result,
   active,

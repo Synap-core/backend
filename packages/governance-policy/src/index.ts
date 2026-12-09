@@ -1148,6 +1148,8 @@ export type KnownGovernanceAction =
   | "grant_capability"
   // An agent handing a session to ANOTHER agent (roster add ≠ itself).
   | "assign_agent"
+  // An agent taking ANOTHER agent off a session (roster removal ≠ itself).
+  | "remove_agent"
   // One orchestrator started over several running sessions (D5, plan
   // b38bc224): creates it, links and holds each picked session.
   | "orchestrate"
@@ -1220,6 +1222,7 @@ export function requiredPermissionFor(
     action === "set_run_choice" ||
     action === "grant_capability" ||
     action === "assign_agent" ||
+    action === "remove_agent" ||
     action === "orchestrate" ||
     action === "register" ||
     action === "arrange" ||
@@ -1363,6 +1366,10 @@ const GRANT_SUBJECT_FOLDS: Readonly<Record<string, string>> = {
  */
 const GRANT_ACTION_FOLDS: Readonly<Record<string, string>> = {
   "focus_session/assign_agent": "update",
+  // The other half of the roster: a key that may update a session may ASK to
+  // take another agent off it. Its own door, so a rule that lets an agent
+  // hand work on never also lets it take work away.
+  "focus_session/remove_agent": "update",
   // Starting an orchestrator creates a session and pauses the picked ones: a
   // key that may update sessions may ASK for it; the door proposes.
   "focus_session/orchestrate": "update",
@@ -2760,6 +2767,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "facet/detach": "reversible", // soft-delete; re-attach recovers it
   "facet/update": "reversible",
   "focus_session/assign_agent": "disruptive", // effect: another agent starts work
+  "focus_session/remove_agent": "disruptive", // effect: another agent's work stops
   "focus_session/orchestrate": "disruptive", // effect: pauses other running work, wakes its agents
   "focus_session/create": "reversible",
   "focus_session/grant_capability": "disruptive", // egress
@@ -3085,6 +3093,14 @@ export const GATE_WRITE_DOORS = {
   // it. A person staffing their own session, and an agent adding ITSELF, never
   // reach this door (`services/focus-sessions/agent-hand-off.ts`).
   "focus_session/assign_agent": "gate",
+  // An AGENT taking ANOTHER agent off a session (`removeAgentId`,
+  // `gateAgentRemoval`): the work of the agent taken off stops. Its own door,
+  // NOT `assign_agent`: an `auto` rule a person granted for hand-offs must
+  // never also let that agent remove any other agent from any of their
+  // sessions. Not in DEFAULT_AUTO_APPROVE, classed `disruptive`: it proposes
+  // unless a rule naming THIS door says auto. An agent removing ITSELF and a
+  // person never reach it.
+  "focus_session/remove_agent": "gate",
   // Starting an orchestrator over N running sessions (D5): it pauses each one
   // on the person's yes and posts into their rooms, waking their agents —
   // work other agents were doing stops, which approving cannot undo. Its own

@@ -1,0 +1,105 @@
+/**
+ * TRIPWIRE: the harness registry (`AGENT_HARNESSES`) is the FLOOR of what the
+ * official agent templates say (founder decision 99fec634: launch facts live
+ * in templates). Its source is the catalog's yaml as copied in
+ * `../agent-template/official-agents.ts`.
+ *
+ * Which field comes from where:
+ *  - the row set: one row per official template (`spec.harness`), no other;
+ *  - `label`: the template's `meta.name`, always;
+ *  - `launch`, `reopen`, `doors`: the template's `spec` where it has them;
+ *    where it does not yet, the value this registry always held, listed by
+ *    name in {@link NOT_IN_THE_CATALOG_YET} (the exact list the catalog lane
+ *    adds to the yaml; this test fails when the yaml gains one, so the list
+ *    shrinks with it);
+ *  - `surface`, `cliTarget`: no template field; the registry's own.
+ * The floor's `wake` and `run` are read from the official templates
+ * themselves (`officialAgentTemplateOf`), so they have no copy to pin.
+ *
+ * WHAT IT DOES NOT SEE: whether `official-agents.ts` still equals the
+ * catalog's yaml (a template added or changed after the copy): that half is
+ * the catalog's own parity check, in synap-app.
+ */
+import { describe, expect, it } from "vitest";
+import { OFFICIAL_AGENT_TEMPLATES } from "../agent-template/official-agents.js";
+import { AGENT_HARNESSES, type AgentHarness } from "./harnesses.js";
+
+const FIELDS = ["launch", "reopen", "doors"] as const;
+type Field = (typeof FIELDS)[number];
+
+/** `<harness>.<field>` the official yaml do not carry yet. */
+const NOT_IN_THE_CATALOG_YET = [
+  "claude-code.launch",
+  "claude-code.reopen",
+  "codex.launch",
+  ...[
+    "chatgpt",
+    "claude-code",
+    "claude-desktop",
+    "codex",
+    "cursor",
+    "discord",
+    "generic",
+    "goose",
+    "grok",
+    "hermes",
+    "opencode",
+    "openwebui",
+    "proton",
+    "raycast",
+    "vscode",
+    "windsurf",
+    "zed",
+  ].map((h) => `${h}.doors`),
+].sort();
+
+/** A floor row's field as template data (a reopen's pattern as its string). */
+function floorValue(row: AgentHarness, field: Field): unknown {
+  if (field === "reopen") {
+    return row.reopen
+      ? { idPattern: row.reopen.idPattern.source, args: [...row.reopen.args] }
+      : undefined;
+  }
+  const v = row[field];
+  return Array.isArray(v) ? [...v] : v;
+}
+
+const rows: readonly AgentHarness[] = AGENT_HARNESSES;
+
+describe("the harness floor is what the official templates say", () => {
+  it("reads both lists (non-vacuity)", () => {
+    expect(OFFICIAL_AGENT_TEMPLATES.length).toBeGreaterThanOrEqual(17);
+    expect(rows.length).toBeGreaterThanOrEqual(17);
+  });
+
+  it("one row per official template, no other", () => {
+    expect(rows.map((r) => r.slug).sort()).toEqual(
+      OFFICIAL_AGENT_TEMPLATES.map((t) => t.spec.harness).sort()
+    );
+  });
+
+  it.each(OFFICIAL_AGENT_TEMPLATES.map((t) => [t.spec.harness, t] as const))(
+    "%s: its label is the template's name; launch, reopen and doors are the template's where it has them",
+    (harness, t) => {
+      const row = rows.find((r) => r.slug === harness)!;
+      expect(row.label).toBe(t.name);
+      for (const field of FIELDS) {
+        const fromYaml = (t.spec as Record<string, unknown>)[field];
+        if (fromYaml === undefined) continue;
+        expect(floorValue(row, field), `${harness}.${field}`).toEqual(fromYaml);
+      }
+    }
+  );
+
+  it("every field the yaml lack is listed, and only those", () => {
+    const missing = OFFICIAL_AGENT_TEMPLATES.flatMap((t) => {
+      const row = rows.find((r) => r.slug === t.spec.harness)!;
+      return FIELDS.filter(
+        (f) =>
+          (t.spec as Record<string, unknown>)[f] === undefined &&
+          floorValue(row, f) !== undefined
+      ).map((f) => `${t.spec.harness}.${f}`);
+    }).sort();
+    expect(missing).toEqual(NOT_IN_THE_CATALOG_YET);
+  });
+});

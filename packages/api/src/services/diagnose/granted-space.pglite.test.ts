@@ -403,6 +403,8 @@ const PLAYBOOK_DERIVED = [
   "rule-without-reader",
   "status-without-owner",
   "playbook-undeclared-status",
+  "produced-vs-declared",
+  "outputs-undeclared",
 ];
 
 describe("the health a fenced key gets says what it could not read", () => {

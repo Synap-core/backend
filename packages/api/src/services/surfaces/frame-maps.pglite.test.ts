@@ -86,7 +86,7 @@ const HIDDEN = randomUUID(); // Bob's person in WB
 const PB = randomUUID();
 const PB_BOB = randomUUID();
 const AU = randomUUID();
-const AU_EV = randomUUID(); // reacts to an event (frame contract 21)
+const AU_EV = randomUUID(); // reacts to an event (frame contract 22)
 const PB_HAND = randomUUID(); // no automation starts it: a person does
 const TOOL = randomUUID();
 const TOOL_BOB = randomUUID();
@@ -308,7 +308,7 @@ describe("engine.map", () => {
     expect(text).not.toContain("ops@x");
   });
 
-  // Frame contract 21: the When column and the panel's read, projected on
+  // Frame contract 22: the When column and the panel's read, projected on
   // the server (a filter's other keys, a condition's expression, an
   // output's payload and a stage's goal never cross).
   it("reads each automation's trigger, if, steps, writes and runs, and each process's stages", async () => {

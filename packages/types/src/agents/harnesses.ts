@@ -1,28 +1,93 @@
 /**
- * The HARNESS registry: every AI client a person connects, once. A harness is
- * the program that holds an agent's key (Claude Code, Cursor, Raycast…): its
- * slug is the agent's `agentType`, its label is how a person calls it, and
- * where its conversations can be reopened, its reopen template lives here,
- * and where a person can start one, its launch template.
+ * The HARNESS FLOOR: every AI client a person connects, as Synap's official
+ * agent templates describe it. A harness is the program that holds an
+ * agent's key (Claude Code, Cursor, Raycast…): its slug is the agent's
+ * `agentType`, its label is how a person calls it, and where its
+ * conversations can be reopened, its reopen template lives here, and where a
+ * person can start one, its launch template.
  *
- * Three lists used to say this in three places (the API's surface allowlist,
- * the reopenable-conversation list, the device door's enum) and the Claude
- * Code slug had four spellings elsewhere. Backend code reads THIS list. Each
- * row says which doors the client supports (`doors`) and which `synap
+ * These facts live in the agent TEMPLATES (`agent_templates`, installed from
+ * the catalog: founder decision 99fec634). A reader takes them from the
+ * installed templates first, field by field, and from this list second
+ * ({@link resolveHarnessFacts}): it is the floor for a pod whose catalog has
+ * not installed its templates yet, and for a field the catalog does not
+ * publish yet. `harness-floor.test.ts` pins every row to the official yaml
+ * (`../agent-template/official-agents.ts`): one row per official template,
+ * its label = `meta.name`, its launch, reopen and doors = the yaml's where
+ * the yaml has them. Where the yaml has none yet, the value below is the one
+ * this registry always held, and that test lists each such field by name.
+ * `surface` and `cliTarget` are no template field: they stay here.
+ *
+ * Each row says which doors the client supports (`doors`) and which `synap
  * connect` writer configures it (`cliTarget`); the CLI does not import the
  * list yet and keeps its own `TARGETS`. Raycast and Eve also keep copies (see
- * `harnesses.test.ts` for the pinned slugs).
+ * `harnesses.test.ts` for the pinned slugs). The browser reads a row's
+ * `reopen.command`, and the control plane's account-door parity test parses
+ * the `slug`/`doors` pairs of this list's source: keep both.
  *
  * Not the IS persona keys (orchestrator, meta… — WHICH agent answers a turn)
  * and not the browser's `CompanionMode`: those are other concepts.
  */
 
+import type {
+  AgentTemplateLaunch,
+  AgentTemplateReopen,
+} from "../agent-template/index.js";
+
+/** A value the shell takes as one plain word; anything else is quoted. */
+const PLAIN_WORD = /^[A-Za-z0-9._:/@=-]+$/;
+
+/** One shell word: plain as-is, anything else single-quoted. */
+export function shellWord(value: string): string {
+  return PLAIN_WORD.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * The command a person runs to reopen a conversation: the launch program,
+ * then the reopen arguments with `{id}` filled, each one shell word. Built
+ * only from template data and a validated id, so it is safe to show and copy.
+ */
+export function renderReopenCommand(
+  program: string,
+  args: readonly string[],
+  conversationId: string
+): string {
+  return [program, ...args.map((a) => a.replaceAll("{id}", conversationId))]
+    .map(shellWord)
+    .join(" ");
+}
+
+/**
+ * A conversation id matches a reopen template's `idPattern` WHOLE, any case
+ * (a template's pattern is a string: it carries no flags).
+ */
+export function reopenIdRegExp(idPattern: string): RegExp {
+  return new RegExp(`^(?:${idPattern})$`, "i");
+}
+
 /** How a harness's conversation becomes a command a person can run. */
 export interface HarnessReopen {
   /** The conversation half of a client key is `<slug>:<id>`; `id` must match. */
   idPattern: RegExp;
+  /** The arguments after the launch program; `{id}` is the conversation id. */
+  args: readonly string[];
   /** The shell command that reopens it, on the computer it ran on. */
   command: (conversationId: string) => string;
+}
+
+/**
+ * A floor row's reopen, from the same data a template's `reopen` holds (its
+ * pattern anchored, so `idPattern.source` IS the template's string).
+ */
+function harnessReopen(
+  program: string,
+  reopen: { idPattern: string; args: readonly string[] }
+): HarnessReopen {
+  return {
+    idPattern: new RegExp(reopen.idPattern, "i"),
+    args: reopen.args,
+    command: (id) => renderReopenCommand(program, reopen.args, id),
+  };
 }
 
 /**
@@ -85,11 +150,11 @@ export const AGENT_HARNESSES = [
     slug: "claude-code",
     label: "Claude Code",
     surface: true,
-    reopen: {
+    reopen: harnessReopen("claude", {
       idPattern:
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-      command: (id) => `claude --resume ${id}`,
-    },
+        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      args: ["--resume", "{id}"],
+    }),
     launch: { program: "claude", modelFlag: "--model" },
     doors: ["account", "pod"],
     cliTarget: "claude-code",
@@ -205,6 +270,15 @@ export const AGENT_HARNESSES = [
     doors: ["pod"],
     cliTarget: "grok",
   },
+  // An official template with no `synap connect` writer: `synap agents add`
+  // configures it from its template's `mcp` block.
+  {
+    slug: "hermes",
+    label: "Hermes Agent",
+    surface: true,
+    doors: ["pod"],
+    cliTarget: null,
+  },
 ] as const satisfies readonly AgentHarness[];
 
 export type AgentHarnessSlug = (typeof AGENT_HARNESSES)[number]["slug"];
@@ -233,3 +307,70 @@ export const REOPENABLE_HARNESS_SLUGS = AGENT_HARNESSES.filter(
 export const LAUNCHABLE_HARNESS_SLUGS = AGENT_HARNESSES.filter(
   (h) => "launch" in h
 ).map((h) => h.slug) as AgentHarnessSlug[];
+
+/**
+ * The harness facts an INSTALLED agent template carries (an `agent_templates`
+ * row, as the pod's readers load it): what {@link resolveHarnessFacts} reads
+ * before the floor.
+ */
+export interface HarnessTemplate {
+  /** The template's slug: bare from Synap's catalog, `<source>/<slug>` from another. */
+  slug: string;
+  name: string;
+  harness: string;
+  aliases?: readonly string[] | null;
+  launch?: AgentTemplateLaunch | null;
+  reopen?: AgentTemplateReopen | null;
+  doors?: readonly HarnessDoor[] | null;
+}
+
+/** What a reader knows of a harness: its template's facts over the floor's. */
+export interface HarnessFacts {
+  /** The harness slug (`agentType`). */
+  slug: string;
+  label: string;
+  /** How a person starts a new conversation; null = no door. */
+  launch: AgentTemplateLaunch | null;
+  /** How one is reopened (with `launch.program`); null = no door. */
+  reopen: AgentTemplateReopen | null;
+  doors: readonly HarnessDoor[];
+}
+
+/**
+ * The facts of the harness an `agentType` names: from the installed template
+ * of that harness (or alias) first, field by field, and from the floor
+ * (`AGENT_HARNESSES`) for a field the template leaves empty. Launch and
+ * reopen are read as ONE pair (reopen runs the launch program), from the
+ * template when it declares a launch. Two templates of one harness: Synap's
+ * own (a bare slug, `provenanceSlug`) is read first. null = neither a
+ * template nor the floor names it. Pure.
+ */
+export function resolveHarnessFacts(
+  agentType: string | null | undefined,
+  installed: readonly HarnessTemplate[] = []
+): HarnessFacts | null {
+  if (!agentType) return null;
+  const mine = installed.filter(
+    (t) => t.harness === agentType || (t.aliases ?? []).includes(agentType)
+  );
+  const template = mine.find((t) => !t.slug.includes("/")) ?? mine[0];
+  const floor = resolveHarness(template?.harness ?? agentType);
+  if (!template && !floor) return null;
+  const pair = template?.launch
+    ? { launch: template.launch, reopen: template.reopen ?? null }
+    : {
+        launch: floor?.launch ?? null,
+        reopen: floor?.reopen
+          ? {
+              idPattern: floor.reopen.idPattern.source,
+              args: [...floor.reopen.args],
+            }
+          : null,
+      };
+  return {
+    slug: template?.harness ?? floor!.slug,
+    label: template?.name ?? floor!.label,
+    ...pair,
+    doors: template?.doors?.length ? template.doors : (floor?.doors ?? ["pod"]),
+  };
+}

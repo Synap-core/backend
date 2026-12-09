@@ -14,7 +14,11 @@
  *  3. `checkPermissionOrPropose` (`agentTemplate/update`). A change of `wake`
  *     or `harness` is a person's: an agent's write of one always proposes.
  *  4. One UPDATE of the changed columns; `metadata` is shallow-merged onto
- *     the row's bag, as the other kinds' update doors do.
+ *     the row's bag, as the other kinds' update doors do. A change of what a
+ *     computer runs (`templateRunHash` of wake + run) clears the run mark
+ *     (`tried_hash`, `tried_at`): the template is not tried here until it
+ *     runs again (decision 99fec634), even if a later update brings the old
+ *     wake back.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -30,6 +34,7 @@ import { deepEqual } from "../capabilities/market-source.js";
 import type { WriteOutcome } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
+import { templateRunHash } from "@synap-core/types/agent-template";
 
 // The field lists live beside the install that writes them (`install.ts`),
 // so the reconcile reads the same person-only list without importing this
@@ -145,10 +150,15 @@ export async function updateAgentTemplate(
     return { status: "proposed", proposalId: perm.proposalId };
   }
 
+  const runChanged =
+    ("wake" in patch || "run" in patch) &&
+    (await templateRunHash({ ...live, ...patch } as typeof row)) !==
+      (await templateRunHash(row));
   await db
     .update(agentTemplates)
     .set({
       ...(patch as Partial<typeof agentTemplates.$inferInsert>),
+      ...(runChanged ? { triedHash: null, triedAt: null } : {}),
       ...(input.metadata
         ? { metadata: { ...(row.metadata ?? {}), ...input.metadata } }
         : {}),

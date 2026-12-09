@@ -777,6 +777,27 @@ describe("InstalledHere — the computer page", () => {
     expect(page).toContain("Remove");
   });
 
+  // Rules out: a planned row with no line saying why it does not move.
+  it("a planned install says why it waits", () => {
+    const page = body({
+      rows: [
+        row({
+          status: "planned",
+          health: null,
+          observedVersion: null,
+          waiting: {
+            reason: "RUNNER_NEVER_SEEN",
+            text: "The computer has not asked for its installs yet: is synap worker running on it?",
+            since: null,
+          },
+        }),
+      ],
+    });
+    expect(page).toContain(
+      "The computer has not asked for its installs yet: is synap worker running on it?"
+    );
+  });
+
   it("a tool is named as the pod lists it, else by its key in words", () => {
     const page = body({
       rows: [
