@@ -40,7 +40,6 @@ import {
   type LinkType,
   linkEntityToProject,
   stampProvenance,
-  assertNoUnfiledAskDefinition,
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
@@ -342,19 +341,6 @@ export const createProcs = {
         sourceProposalId: ctx.governanceProposalId,
         correlationId,
       });
-      // An entity body files no question: an agent's `content` holding a
-      // question DEFINITION is refused here, before dedup and the gate, so no
-      // proposal carries it raw (at approval, a proposal filed before this
-      // is refused the same way). `ask-definition-guard.ts`.
-      // `properties.content` is the inline body: guarded the same way.
-      const inlineBody = (input.properties as { content?: unknown } | undefined)
-        ?.content;
-      assertNoUnfiledAskDefinition(
-        [input.content ?? "", typeof inlineBody === "string" ? inlineBody : ""],
-        actingAgentUserId ?? null,
-        ctx.governanceProposalId ? "approval" : "write",
-        "body"
-      );
       const governanceWorkspaceId =
         input.targetWorkspaceId ?? ctx.workspaceId ?? null;
 

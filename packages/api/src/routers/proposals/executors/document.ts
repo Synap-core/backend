@@ -12,10 +12,7 @@ import { TRPCError } from "@trpc/server";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { readDeclaredFrameIo } from "../../../services/cells/declared-frame-io.js";
 import { reportApproved, storedProposalFields } from "./shared.js";
-import {
-  draftingAgentOf,
-  materializeApprovedDocument,
-} from "../../../services/proposals/materialize-approved-document.js";
+import { materializeApprovedDocument } from "../../../services/proposals/materialize-approved-document.js";
 import {
   isPlacementIdUsable,
   placeHtmlPage,
@@ -170,14 +167,6 @@ export function registerDocumentExecutors(): void {
             workspaceId: proposal.workspaceId,
             sourceProposalId: input.proposalId,
             fields,
-            // The drafting agent: a proposal filed before its door filed or
-            // refused question definitions is refused here, never stored raw.
-            // A key with no agent identity files the person as its "agent":
-            // their own bytes are kept (`draftingAgentOf`).
-            draftedByAgentUserId: draftingAgentOf(
-              proposal.agentUserId,
-              docUserId
-            ),
             // An html page's declared reads (`documents.metadata.reads`),
             // carried by the create door; re-checked against the ceiling,
             // never trusted.

@@ -52,7 +52,6 @@ import {
   emitDocumentContentReplaced,
   DocumentRevisionConflictError,
   htmlPageSizeRefusal,
-  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { emitSideEffects } from "@synap/events";
@@ -1358,14 +1357,6 @@ export async function applyApprovedDocumentPatch(
 
   const systemAuthor =
     typeof inner.systemAuthor === "string" ? inner.systemAuthor : null;
-  // An agent's edit filed before the patch door filed question definitions
-  // (5b in `applyDocumentPatch`) may still carry one raw: refused with the
-  // fix, never written as a block nobody can answer (`ask-definition-guard`).
-  assertNoUnfiledAskDefinition(
-    patchOpTexts(ops),
-    systemAuthor ? null : proposal.agentUserId,
-    "approval"
-  );
   const isMachine = Boolean(proposal.agentUserId) || Boolean(systemAuthor);
   // The words' author: the drafting agent, else the person who suggested them.
   const humanAuthor = proposal.createdBy ?? approverUserId;

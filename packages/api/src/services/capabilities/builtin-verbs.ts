@@ -70,7 +70,6 @@ import {
   MessageAuthorType,
   MessageDirection,
   getActingAgentUserId,
-  assertNoUnfiledAskDefinition,
   messagingAccounts,
   profiles,
   users,
@@ -1704,15 +1703,6 @@ const documentCreateParams = z.object({
 
 const documentCreateHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = documentCreateParams.parse(params);
-  // `documents.create` is a person's write (it files no question and stamps
-  // the person as author): an agent running this verb with a question
-  // DEFINITION in its markdown is refused, never stored raw. Refused rather
-  // than re-routed through Hub `createDocument`, which would FILE it at write:
-  // a new at-write filing path decision D2 (filing at approval) would remove.
-  assertNoUnfiledAskDefinition(
-    [input.content ?? ""],
-    getActingAgentUserId() ?? ctx.agentUserId ?? null
-  );
 
   // documents.create is workspaceProcedure — requires an acting workspace lens,
   // mirroring channel.create / graph.link.

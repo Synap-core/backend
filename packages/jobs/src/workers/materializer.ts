@@ -34,7 +34,6 @@ import {
   ViewRepository,
   ProfileRepository,
   isProfileKindTwinError,
-  isUnfiledAskDefinitionError,
   RelationDefRepository,
   FacetRepository,
   type ProfileScope,
@@ -282,17 +281,6 @@ export async function handleMaterialize(
         return;
     }
   } catch (error) {
-    // An agent's body holding an unfiled question definition is refused by
-    // the body door (`ask-definition-guard.ts`): it can never succeed on a
-    // retry, so it is refused loudly and ONCE (a throw would retry it into
-    // the dead-letter queue), and nothing is announced as completed.
-    if (isUnfiledAskDefinitionError(error)) {
-      logger.error(
-        { err: error, eventType, subjectId, correlationId },
-        "REFUSED materialization: the body holds a question definition that was never filed; nothing was written."
-      );
-      return;
-    }
     logger.error(
       { err: error, eventType, subjectId },
       "Materialization failed"
@@ -428,12 +416,9 @@ async function materializeEntity(
     // worker (which cannot import @synap/api) shares the ONE implementation. The
     // document is scoped to the entity's workspace so a workspace purge reclaims
     // both. NOTE: like the old inline block, this path does NOT emit the document
-    // Typesense side-effect (unchanged). A storage or row failure folds back to
+    // Typesense side-effect (unchanged). A materialization failure folds back to
     // inline inside the service (previously it threw the job) — content is never
     // lost and the proposal no longer gets stuck; a minor, strictly-safer nuance.
-    // One refusal is NOT folded back: an agent's body holding an unfiled
-    // question definition throws `UnfiledAskDefinitionError`, refused once by
-    // the catch around the switch above (never retried).
     let documentId: string | undefined =
       (data.documentId as string) || undefined;
     let properties = baseProperties;

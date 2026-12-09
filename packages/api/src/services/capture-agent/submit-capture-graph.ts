@@ -52,7 +52,6 @@ import {
   type WorkspacePlacement,
   type ModeledField,
   deriveProposalProjectId,
-  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import {
   authoredByUser,
@@ -1625,18 +1624,6 @@ export async function submitCaptureGraph(
     // Rejected BEFORE any proposal is filed — pending-proposal-one-door untouched.
     throw new CaptureGraphValidationError(invalidEntities, submitProblems);
   }
-  // A plan files no question: an agent's `create_document` step or entity
-  // body holding a question DEFINITION is refused here, before any proposal
-  // (the approval writers refuse a plan filed before this, too).
-  assertNoUnfiledAskDefinition(
-    operations.flatMap((op) =>
-      (op.op === "create_document" || op.op === "create_entity") &&
-      typeof (op as { content?: unknown }).content === "string"
-        ? [(op as { content: string }).content]
-        : []
-    ),
-    input.agentUserId
-  );
   const homes = computeImportHomes(operations);
   const isPlan = hasComposedSteps(operations);
 
@@ -2346,7 +2333,6 @@ export async function materializeAgentGraphUnderReceipt(
           proposal: {
             id: receipt?.id ?? null,
             sessionId,
-            agentUserId,
           },
         }),
         // Rule Loop callers — the SAME three canonical doors proposal
