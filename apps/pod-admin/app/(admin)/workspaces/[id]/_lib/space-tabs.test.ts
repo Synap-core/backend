@@ -53,7 +53,7 @@ describe("the space page's tabs", () => {
     // The Home is mounted on the page's scope, with the picker as its door
     // (an undrawable Home's "Choose another Home"; lane H3).
     expect(home).toMatch(
-      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
+      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s+projectFilter=\{projectFilter\}\s+holdForFilter=\{holdForFilter\}\s+onShowAll=\{\(\) => setProject\(null\)\}\s*\/>/
     );
     // The map the Map tab drew before #1755, the same cell, under the Home,
     // focused by the link's ?layer=.
@@ -93,7 +93,8 @@ describe("the space page's width follows the tab shown", () => {
 
   it("the page's shell takes that width", () => {
     const page = source("../page.tsx");
-    expect(page).toContain('spacePageWidth(searchParams.get("tab"))');
+    expect(page).toContain("spacePageWidth(tab)");
+    expect(page).toContain('const tab = searchParams.get("tab")');
     expect(page).toContain("<PageShell width={width}>");
   });
 });
