@@ -17,6 +17,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["profileSlug"],
       "payloadSchema": {
@@ -43,6 +44,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "profileSlug",
@@ -85,6 +87,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "lifecycleProfile",
@@ -207,6 +210,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "signal",
@@ -252,6 +256,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["profileSlug"],
       "payloadSchema": {
@@ -275,6 +280,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["toStage", "fromStage", "playbookId"],
       "payloadSchema": {
@@ -303,6 +309,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "from",
@@ -417,6 +424,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "signal",
@@ -459,6 +467,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "toStage",
@@ -493,6 +502,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "from",
@@ -607,6 +617,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "signal",
@@ -649,6 +660,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "from",
@@ -769,6 +781,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "from",
@@ -886,6 +899,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["proposalStatus", "targetType", "changeType"],
       "payloadSchema": {
@@ -909,6 +923,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["proposalStatus"],
       "payloadSchema": {
@@ -932,6 +947,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["proposalStatus"],
       "payloadSchema": {
@@ -955,6 +971,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "from",
@@ -1088,6 +1105,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["relationType"],
       "payloadSchema": {
@@ -1111,6 +1129,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["relationType"],
       "payloadSchema": {
@@ -1134,6 +1153,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["linkType", "fromType", "toType"],
       "payloadSchema": {
@@ -1158,6 +1178,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["linkType", "fromType", "toType"],
       "payloadSchema": {
@@ -1182,6 +1203,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -1196,6 +1218,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["profileSlug"],
       "payloadSchema": {
@@ -1217,6 +1240,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["profileSlug"],
       "payloadSchema": {
@@ -1244,6 +1268,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["command"],
       "payloadSchema": {
@@ -1272,6 +1297,7 @@
       "source": "connector:*",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["provider", "syncStatus"],
       "payloadSchema": {
@@ -1316,6 +1342,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["proactiveType"],
       "payloadSchema": {
@@ -1338,6 +1365,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["notificationType", "category"],
       "payloadSchema": {
@@ -1360,6 +1388,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["channelId", "messageRole"],
       "payloadSchema": {
@@ -1381,6 +1410,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": ["feedArchetype", "feedMinRelevanceScore"],
       "payloadSchema": {
@@ -1419,6 +1449,7 @@
       "source": "connector:*",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["provider", "channelId"],
       "payloadSchema": {
@@ -1460,6 +1491,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["provider"],
       "payloadSchema": {
@@ -1483,6 +1515,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["provider"],
       "payloadSchema": {
@@ -1506,6 +1539,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["provider"],
       "payloadSchema": {
@@ -1529,6 +1563,7 @@
       "source": "connector:n8n",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["provider", "type"],
       "payloadSchema": {
@@ -1557,6 +1592,7 @@
       "source": "satellite:intelligence-service",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": false,
       "waitable": true,
       "filterKeys": ["requestId"],
       "payloadSchema": {
@@ -1575,6 +1611,7 @@
       "source": "connector:kratos",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -1589,6 +1626,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["profileSlug", "reason", "winnerId"],
       "payloadSchema": {
@@ -1611,6 +1649,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "batchId",
@@ -1649,6 +1688,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "batchId",
@@ -1687,6 +1727,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": false,
       "waitable": true,
       "filterKeys": [
         "batchId",
@@ -1725,6 +1766,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "attached",
@@ -1785,6 +1827,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "answeredAt",
@@ -1837,6 +1880,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "askMode",
@@ -1880,6 +1924,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "correctedAt",
@@ -1912,6 +1957,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -1926,6 +1972,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -1940,6 +1987,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -1954,6 +2002,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [
         "goal",
@@ -1998,6 +2047,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2012,6 +2062,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["capabilityId", "capabilityKind"],
       "payloadSchema": {
@@ -2033,6 +2084,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["playbookId", "projectId", "trackId"],
       "payloadSchema": {
@@ -2056,6 +2108,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["fromStatus", "loop", "projectId", "toStatus", "trackId"],
       "payloadSchema": {
@@ -2082,6 +2135,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["fromEntityId", "reason", "relationType", "toEntityId"],
       "payloadSchema": {
@@ -2105,6 +2159,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["id", "title"],
       "payloadSchema": {
@@ -2126,6 +2181,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": ["channelId"],
       "payloadSchema": {
@@ -2144,6 +2200,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": ["channelId"],
       "payloadSchema": {
@@ -2165,6 +2222,7 @@
       "source": "connector:*",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": ["event"],
       "payloadSchema": {
@@ -2192,6 +2250,7 @@
       "source": "connector:*",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "channelId",
@@ -2234,6 +2293,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["displayName", "externalId", "provider", "status"],
       "payloadSchema": {
@@ -2257,6 +2317,7 @@
       "source": "connector:*",
       "class": "projection-signal",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["kind", "phase", "proposalId", "provider"],
       "payloadSchema": {
@@ -2295,6 +2356,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["totalCreated", "totalMatched"],
       "payloadSchema": {
@@ -2329,6 +2391,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [
         "durationMs",
@@ -2374,6 +2437,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["createdBy", "id", "packageSlug"],
       "payloadSchema": {
@@ -2396,6 +2460,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2410,6 +2475,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2424,6 +2490,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2438,6 +2505,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2452,6 +2520,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2466,6 +2535,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["id", "name", "type"],
       "payloadSchema": {
@@ -2489,6 +2559,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["id", "name", "type"],
       "payloadSchema": {
@@ -2512,6 +2583,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": ["id", "name", "type"],
       "payloadSchema": {
@@ -2535,6 +2607,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2549,6 +2622,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2563,6 +2637,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2577,6 +2652,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2591,6 +2667,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2605,6 +2682,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2619,6 +2697,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2633,6 +2712,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2647,6 +2727,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2661,6 +2742,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2675,6 +2757,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2689,6 +2772,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2703,6 +2787,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2717,6 +2802,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2731,6 +2817,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
+      "reachesMatcher": true,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
@@ -2745,6 +2832,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2763,6 +2851,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2781,6 +2870,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2799,6 +2889,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2817,6 +2908,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2835,6 +2927,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2853,6 +2946,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2871,6 +2965,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2892,6 +2987,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2910,6 +3006,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2928,6 +3025,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2946,6 +3044,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2964,6 +3063,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -2982,6 +3082,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3000,6 +3101,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3018,6 +3120,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3036,6 +3139,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3054,6 +3158,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3072,6 +3177,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3090,6 +3196,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3108,6 +3215,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3126,6 +3234,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3144,6 +3253,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3162,6 +3272,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3180,6 +3291,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": ["channelId", "entityId", "messageId"],
       "payloadSchema": {
@@ -3203,6 +3315,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": ["channelId", "entityId", "messageId"],
       "payloadSchema": {
@@ -3226,6 +3339,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3244,6 +3358,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3262,6 +3377,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3280,6 +3396,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3298,6 +3415,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3316,6 +3434,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3334,6 +3453,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3352,6 +3472,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3373,6 +3494,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3394,6 +3516,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3412,6 +3535,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3430,6 +3554,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3448,6 +3573,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3466,6 +3592,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3484,6 +3611,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3505,6 +3633,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3526,6 +3655,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3544,6 +3674,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3562,6 +3693,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3580,6 +3712,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3598,6 +3731,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3616,6 +3750,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3634,6 +3769,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3652,6 +3788,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3670,6 +3807,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3688,6 +3826,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3706,6 +3845,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3724,6 +3864,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3742,6 +3883,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3760,6 +3902,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3778,6 +3921,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3796,6 +3940,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3814,6 +3959,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3832,6 +3978,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3853,6 +4000,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3874,6 +4022,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3895,6 +4044,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3913,6 +4063,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3931,6 +4082,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3949,6 +4101,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3967,6 +4120,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -3985,6 +4139,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4003,6 +4158,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4021,6 +4177,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4039,6 +4196,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4057,6 +4215,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4075,6 +4234,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4093,6 +4253,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4111,6 +4272,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4129,6 +4291,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4147,6 +4310,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4165,6 +4329,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4183,6 +4348,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
@@ -4201,6 +4367,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "log",
+      "reachesMatcher": false,
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": {
