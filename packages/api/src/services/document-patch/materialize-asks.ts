@@ -204,9 +204,6 @@ export function planAskDefinitions(texts: readonly string[]): AskPlan {
   return { ok: true, plans };
 }
 
-/** True when one of `texts` holds a question definition (one rule, in `@synap/database`). */
-export { holdsAskDefinition };
-
 function opMarkdown(op: DocumentPatchOp): string | null {
   switch (op.op) {
     case "upsert_section":

@@ -34,7 +34,10 @@ import { checkLinkEndpointVisible } from "../../routers/hub-protocol/rest/link-e
 import type { Context } from "../../context.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertCellBindable } from "../renderers/renderer-target-checks.js";
-import { materializeApprovedDocument } from "../proposals/materialize-approved-document.js";
+import {
+  draftingAgentOf,
+  materializeApprovedDocument,
+} from "../proposals/materialize-approved-document.js";
 import {
   checkHtmlPage,
   holdsAskDefinition,
@@ -477,7 +480,7 @@ async function makeBody(input: {
           sourceProposalId: input.proposalId,
           // The agent's words: a proposal filed before the door's refusal
           // that still holds a question definition is refused at approval.
-          draftedByAgentUserId: input.agentUserId,
+          draftedByAgentUserId: draftingAgentOf(input.agentUserId, owner),
           ...("reads" in page && page.reads
             ? { metadata: { reads: page.reads } }
             : {}),

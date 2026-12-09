@@ -22,6 +22,22 @@ import {
 } from "@synap/database";
 import type { DocumentScopeFields } from "../document-scope/document-scope.js";
 
+/**
+ * The agent whose words an approved proposal holds, for
+ * `draftedByAgentUserId`: its `agentUserId`, unless that is the person the
+ * document is written for. A key with no agent identity is filed with the
+ * person as its "agent" (the Hub door gates as `actingAgent ?? userId`):
+ * those are the person's own bytes and are kept as written.
+ */
+export function draftingAgentOf(
+  proposalAgentUserId: string | null | undefined,
+  personUserId: string | null | undefined
+): string | null {
+  return proposalAgentUserId && proposalAgentUserId !== personUserId
+    ? proposalAgentUserId
+    : null;
+}
+
 export async function materializeApprovedDocument(input: {
   /** The id the row is written with (a proposal's targetId, or a fresh one). */
   documentId: string;

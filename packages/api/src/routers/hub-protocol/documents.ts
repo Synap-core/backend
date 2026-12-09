@@ -36,6 +36,7 @@ import {
   desc,
   drizzleSql,
   type CreateDocumentInput,
+  holdsAskDefinition,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { auditLog } from "../../utils/audit-log.js";
@@ -61,15 +62,10 @@ import {
 } from "../../services/session-document/upsert-section.js";
 import {
   applyDocumentPatch,
-  diagnoseForDocument,
-  diagnosticsFields,
   loadPatchDocument,
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
-import {
-  holdsAskDefinition,
-  materializeAskDefinitions,
-} from "../../services/document-patch/materialize-asks.js";
+import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
 import {
   podDocumentScopeFloor,
@@ -467,31 +463,9 @@ export const documentsRouter = router({
         normalizeDocumentType(input.type, "markdown") === "markdown"
           ? askNudgeFor([input.content ?? ""])
           : null;
-      // What will not render in the body as written (an embed with a missing
-      // or unreadable ref, a question definition left unfiled): the same
-      // `diagnostics` the patch receipt and `synap_get_document` return, said
-      // the moment the document is written, never discovered later. Advisory:
-      // a check that could not run is `diagnostics: null` + its reason. An
-      // external reference has no body to check.
-      const createDiagnostics = input.url
-        ? {}
-        : diagnosticsFields(
-            await diagnoseForDocument(
-              input.content ?? "",
-              {
-                id: documentId,
-                workspaceId: input.workspaceId ?? null,
-                type: page
-                  ? "html"
-                  : normalizeDocumentType(input.type, "markdown"),
-              },
-              userId
-            )
-          );
       const receiptWarnings = {
         ...(warnings.length > 0 ? { warnings } : {}),
         ...(nudge ? { nudge } : {}),
-        ...createDiagnostics,
       };
 
       if ("proposalId" in perm) {

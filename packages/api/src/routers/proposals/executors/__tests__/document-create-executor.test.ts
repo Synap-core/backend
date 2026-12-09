@@ -12,7 +12,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock(
   "../../../../services/proposals/materialize-approved-document.js",
-  () => ({
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
     materializeApprovedDocument: h.materialize,
   })
 );
@@ -96,8 +97,10 @@ describe("document/create executor", () => {
   });
 
   // The writer refuses an agent's unfiled question definition only when it
-  // knows whose words these are: the executor hands it the proposal's agent
-  // (a person's proposal hands none, and keeps its bytes).
+  // knows whose words these are: the executor hands it the proposal's agent.
+  // A person's proposal hands none, and neither does a key with no agent
+  // identity, which files the PERSON as its "agent" (the Hub door gates as
+  // `actingAgent ?? userId`): those are the person's own bytes.
   it("hands the writer the drafting agent, and none for a person's proposal", async () => {
     h.materialize.mockResolvedValue({ id: DOC_ID });
     const run = (agentUserId: string | null) =>
@@ -108,7 +111,14 @@ describe("document/create executor", () => {
           targetId: DOC_ID,
           workspaceId: "w1",
           agentUserId,
-          data: { data: { id: DOC_ID, title: "Plan", content: "# Plan" } },
+          data: {
+            data: {
+              id: DOC_ID,
+              title: "Plan",
+              content: "# Plan",
+              userId: "person-1",
+            },
+          },
         },
         payload: {},
         userId: "approver",
@@ -117,8 +127,9 @@ describe("document/create executor", () => {
       } as never);
     await run("agent-1");
     await run(null);
+    await run("person-1");
     expect(
       h.materialize.mock.calls.map((c) => c[0].draftedByAgentUserId)
-    ).toEqual(["agent-1", null]);
+    ).toEqual(["agent-1", null, null]);
   });
 });

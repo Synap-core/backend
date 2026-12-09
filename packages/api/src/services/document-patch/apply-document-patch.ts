@@ -52,7 +52,7 @@ import {
   emitDocumentContentReplaced,
   DocumentRevisionConflictError,
   htmlPageSizeRefusal,
-  unfiledAskDefinitionMessage,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { emitSideEffects } from "@synap/events";
@@ -302,12 +302,8 @@ export async function diagnoseForDocument(
   }
 }
 
-/**
- * The wire form: `diagnostics` (null = not checked) + the reason when not
- * checked. Shared by the patch receipt and the create receipt (Hub
- * `createDocument`).
- */
-export function diagnosticsFields(outcome: DiagnosticsOutcome): {
+/** The wire form: `diagnostics` (null = not checked) + the reason when not checked. */
+function diagnosticsFields(outcome: DiagnosticsOutcome): {
   diagnostics: DocumentDiagnostic[] | null;
   diagnosticsError?: string;
 } {
@@ -1365,12 +1361,11 @@ export async function applyApprovedDocumentPatch(
   // An agent's edit filed before the patch door filed question definitions
   // (5b in `applyDocumentPatch`) may still carry one raw: refused with the
   // fix, never written as a block nobody can answer (`ask-definition-guard`).
-  if (proposal.agentUserId && !systemAuthor && opsHoldAskDefinition(ops)) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: unfiledAskDefinitionMessage("approval"),
-    });
-  }
+  assertNoUnfiledAskDefinition(
+    patchOpTexts(ops),
+    systemAuthor ? null : proposal.agentUserId,
+    "approval"
+  );
   const isMachine = Boolean(proposal.agentUserId) || Boolean(systemAuthor);
   // The words' author: the drafting agent, else the person who suggested them.
   const humanAuthor = proposal.createdBy ?? approverUserId;

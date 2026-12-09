@@ -69,7 +69,7 @@ export interface PlanCallerContext {
   proposal: {
     id: string | null;
     sessionId: string | null;
-    agentUserId?: string | null;
+    agentUserId: string | null;
   };
 }
 
@@ -481,7 +481,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
         sessionId,
         expectedLabel,
       }) => {
-        const { materializeApprovedDocument } =
+        const { draftingAgentOf, materializeApprovedDocument } =
           await import("../services/proposals/materialize-approved-document.js");
         const { id } = await materializeApprovedDocument({
           documentId: randomUUID(),
@@ -492,7 +492,10 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           sourceProposalId: ctx.proposal.id,
           // The plan's author: a plan filed before `submitCaptureGraph`
           // refused question definitions is refused here, not stored raw.
-          draftedByAgentUserId: ctx.proposal.agentUserId ?? null,
+          draftedByAgentUserId: draftingAgentOf(
+            ctx.proposal.agentUserId,
+            sessionOwnerUserId
+          ),
         });
         if (entityId) {
           const attached = (await ctx.entityCaller.update({
