@@ -51,6 +51,9 @@ vi.mock("../../../lib/trpc", () => {
               };
             };
           }
+          if (prop === "useMutation") {
+            return () => ({ mutate: () => undefined, isPending: false });
+          }
           return node([...path, prop]);
         },
       }
@@ -176,6 +179,12 @@ function atRest(): Record<string, Read> {
           mainGoal: { id: uuid(90), name: "Win the first clients" },
           goalCount: 6,
           openGoalCount: 4,
+          rootHealth: {
+            state: "no_active_goal",
+            pillarsMoving: 2,
+            pillarsTotal: 3,
+            pillarsEmpty: 1,
+          },
         }),
       ],
     },
@@ -267,6 +276,34 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain("Show all 2 projects");
     // Each card opens its project's own page.
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
+  });
+
+  it("a card says how many of its pillars are moving, read from the cards themselves", async () => {
+    const html = await drawHome();
+    expect(html).toContain("2 of 3 pillars moving");
+    // Project 1 came with no health: it says nothing about pillars.
+    expect(html.match(/pillars? moving/g)).toHaveLength(1);
+    expect(callsTo("projects.get")).toEqual([]);
+  });
+
+  it("one pillar reads in the singular", async () => {
+    pod.reads["projects.adminList"] = {
+      data: [
+        project(1, {
+          rootHealth: { state: "healthy", pillarsMoving: 1, pillarsTotal: 1 },
+        }),
+      ],
+    };
+    expect(await drawHome()).toContain("1 of 1 pillar moving");
+  });
+
+  it("pillars that could not be read are said so, never as none moving", async () => {
+    pod.reads["projects.adminList"] = {
+      data: [project(1, { rootHealth: { status: "unavailable" } })],
+    };
+    const html = await drawHome();
+    expect(html).toContain(en["projects.pillarsFailed"]);
+    expect(html).not.toMatch(/pillars? moving/);
   });
 
   it("each request is a door into Requests, on that request", async () => {

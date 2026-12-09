@@ -5,9 +5,6 @@ import type { ProjectCardLike } from "../../(admin)/projects/_lib/projects-grid-
 import {
   agentsAtWork,
   HOME_AGENTS_CAP,
-  PILL_RESULTS_CAP,
-  pillMove,
-  pillRows,
   PROJECT_COUNT_WINDOW,
   PROJECT_ROW_CAP,
   projectRow,
@@ -336,28 +333,5 @@ describe("the one stuck line", () => {
 
   it("is not offered to a member, who cannot open where it is fixed", () => {
     expect(stuckLine([stuckRuns, failedFlows], "member")).toBeNull();
-  });
-});
-
-describe("the pill's rows", () => {
-  it("draws the first rows and says when the bar holds more", () => {
-    const results = Array.from({ length: PILL_RESULTS_CAP + 2 }, (_, i) => i);
-    expect(pillRows(results)).toEqual({
-      shown: results.slice(0, PILL_RESULTS_CAP),
-      more: true,
-    });
-  });
-
-  it("offers no more when every result is drawn", () => {
-    expect(pillRows([1, 2])).toEqual({ shown: [1, 2], more: false });
-    expect(pillRows([])).toEqual({ shown: [], more: false });
-  });
-
-  it("moves the highlight inside the rows drawn", () => {
-    expect(pillMove(0, "ArrowDown", 3)).toBe(1);
-    expect(pillMove(2, "ArrowDown", 3)).toBe(2);
-    expect(pillMove(0, "ArrowUp", 3)).toBe(0);
-    expect(pillMove(1, "ArrowUp", 3)).toBe(0);
-    expect(pillMove(4, "ArrowDown", 0)).toBe(0);
   });
 });
