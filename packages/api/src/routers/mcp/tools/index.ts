@@ -1180,8 +1180,11 @@ export function toolDefinitions() {
           .describe(
             "'summary' (default) returns one compact row per proposal — id, type, target, provenance, and a one-line summary — which is what a LIST is for. 'full' includes the entire `data` payload of every row: only ask for it when you need to inspect a specific proposal's contents, and pair it with a small `limit`."
           ),
+        // `heads-up` files notifications only (decision a93a7086 Q9): no
+        // proposal ever lands in it, so the proposals filter does not offer it.
         package: z
           .enum(REVIEW_PACKAGES)
+          .exclude(["heads-up"])
           .optional()
           .describe(
             "Only proposals of this review package — the decision they ask the person: questions, access, releases, how-things-work (skills, rules, playbooks, automations, governance), data-changes, hand-offs, knowledge, bookkeeping (an agent's notes on its own session)."
@@ -2992,7 +2995,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Update an in-flight focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one), roster (`addAgentId` appends one agent, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` — what the session still owes (ungraded criteria, `currentStage` unset, outputs owed by the person, once: playbooks that fit an unbound session) and `readyToClose` once everything declared is produced and nothing is owed (grade, then synap_complete_session); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
+        "Update an in-flight focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one), roster (`addAgentId` appends one agent, `removeAgentId` takes one off, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` — what the session still owes (ungraded criteria, `currentStage` unset, outputs owed by the person, once: playbooks that fit an unbound session) and `readyToClose` once everything declared is produced and nothing is owed (grade, then synap_complete_session); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
       input: z.object({
         sessionId: z
           .string()
@@ -3144,7 +3147,16 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs)."
+              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
+            )
+        ),
+        removeAgentId: groupedInput(
+          "sessions",
+          z
+            .string()
+            .optional()
+            .describe(
+              "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent."
             )
         ),
         followPlaybookId: groupedInput(
@@ -3743,7 +3755,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker, live work no agent is working on right now, under 7 days old or a commitment. Everything else is in a named fold, never dropped: `working` (an agent is on it: it asks when they can), `stopped` (no agent moved the session for 7 days: resume or close it), `review_later` (a real ask over 7 days), `from_system` (no real asker raised it), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
+        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
       input: z.object({
         workspaceId: z
           .string()
@@ -4173,7 +4185,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live`, `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.",
+        "Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.",
       input: z.object({
         limit: z.number().optional().describe("Page size, default 50, max 200"),
         offset: z.number().optional().describe("nextOffset of the prior reply"),
@@ -4871,7 +4883,7 @@ export function toolDefinitions() {
         "• `entities[]` → you already know the kind + fields (discover slugs with synap_list_profiles). `ref` is optional for a single entity.\n" +
         "• `entities[]` + `relations[]` → a graph. Refs let you link things that don't exist yet; the whole graph is ONE reviewable proposal, so nothing half-lands. To link something that already exists, give it a `ref` plus `existingEntityId`.\n" +
         '• + a whole DOMAIN (`kinds[]`, `lifecycles[]`, `playbooks[]`, `views[]`, `skills[]`, `automations[]`…: group `tools:build`) or a CONNECTED PLAN (`projects[]`, `tracks[]`, `sessions[]`, `documents[]`, `links[]`: group `tools:tracks`) in the SAME call: ONE proposal, refs across all of it, applied all-or-none. Objects that reference each other never go in separate `synap_create_*` calls. How: synap_load_skill("system/synap/from-intent").\n' +
-        "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. `global:true` stores a pod-wide runbook (text only).\n" +
+        "Call it AFTER learning something durable, unasked. Placement uses EXISTING spaces only. A key limited to spaces files a plan too: a step outside them is refused at filing (class `permission`, the step named), nothing filed. `global:true` stores a pod-wide runbook (text only).\n" +
         "DEDUP signals: the property keys `email`, `phone`, `website`, `linkedinUrl`, `twitterHandle`, `githubUsername`, spelled exactly; a URL under another key (e.g. `url`) duplicates the entity.\n" +
         "\n" +
         'EXAMPLES: synap_load_skill("system/synap/multi-entity-capture").\n' +
@@ -6380,9 +6392,13 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Set what a Space opens on: a cell (cellKey, from synap_list_cells for that workspace: e.g. an app cell made with synap_create_cell), a website (url; with podAppClientId when it is a pod app signing in with Synap), or clear:true for the space's own home. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+        "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
       input: z.object({
         workspaceId: z.string().describe("Workspace UUID"),
+        viewId: z
+          .string()
+          .optional()
+          .describe("The view to open on: a bento, board or whiteboard."),
         cellKey: z
           .string()
           .optional()
@@ -6401,6 +6417,39 @@ export function toolDefinitions() {
           .optional()
           .describe("true = open on the space's own home again."),
         title: z.string().optional().describe("Label for the start page."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe(
+            "Why, in the person's words — shown to the reviewer. One line."
+          ),
+      }),
+    }),
+    defineTool({
+      name: "synap_ignore_health_finding",
+      group: "spaces",
+      // `workspaces.setHealthIgnore`: the workspace/update gate (ADMIN floor).
+      access: fence.WRITE,
+      annotations: {
+        title: "Ignore a space health finding",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        'Record that a space health finding is KNOWN AND ACCEPTED, so synap_diagnose lists it under `ignored` with your reason instead of as open (it is never hidden: its tier stays counted as "n ignored"). Use it only for a finding someone has decided to live with, never to silence one nobody has read. `key` is the finding\'s `key` from synap_diagnose (e.g. "relation-as-property:deal.owner") or a check id (every non-error finding of that check; an `error` is never covered by a check id: ignore it by its own key). A `reason` is REQUIRED: one honest sentence on why it is accepted. `clear: true` removes the ignore. A key the health check cannot produce is refused with the valid forms. Governed: an agent always proposes and the person approves — `proposed` is success. A space you cannot see answers "Workspace not found".',
+      input: z.object({
+        workspaceId: z.string().describe("Workspace UUID"),
+        key: z
+          .string()
+          .describe(
+            "The finding key from synap_diagnose, or a check id (playbook-overlap, playbook-budget, rule-without-reader, relation-as-property, status-without-owner, playbook-undeclared-status, always-on-skills, items-stuck)."
+          ),
+        reason: z
+          .string()
+          .optional()
+          .describe("Why it is accepted. Required, unless clear is true."),
+        clear: z.boolean().optional().describe("true = remove this ignore."),
         reasoning: z
           .string()
           .optional()
@@ -7206,8 +7255,8 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED: the `reason` is recorded and feeds that agent's scorecard. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
-        "There is deliberately NO approve tool: approval is the HUMAN step (an agent key that approved its own write would be self-approving) — point the user at the proposal's review link instead. Rejecting is safe by the same logic in reverse: it only PREVENTS a change from landing, so it carries no self-approval or undo risk.",
+        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
+        "There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
       input: z.object({
         proposalId: z
           .string()

@@ -8,6 +8,13 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   title: "Storage",
   description: "Where this pod’s disk is heading, and what you can free on it.",
+  "state.unknown": "The server has not sent its disk readings yet.",
+  "state.full":
+    "A disk is full in about {days, plural, one {# day} other {# days}}.",
+  "state.low": "A disk is low on free space.",
+  "state.room":
+    "Room for about {days, plural, one {# day} other {# days}} at the pace of the last two weeks.",
+  "state.calm": "No disk is filling up.",
   "forecast.title": "Where it is heading",
   "forecast.frame": "Disk forecast",
   "forecast.plan.title": "The disk forecast comes with a Synap plan",
@@ -23,11 +30,40 @@ export const en = {
   "room.none":
     "Nothing to free right now: Docker holds no spare build cache and no old release images.",
   "door.health": "All readings on Pod health",
+  "use.title": "What uses the disk",
+  "use.hint":
+    "Measured hourly from what the pod already knows; nothing walks your files.",
+  "use.disk.data": "Data disk",
+  "use.disk.docker": "Apps disk",
+  "use.disk.backups": "Backups disk",
+  "use.disk.other": "Disk “{label}”",
+  "use.disk.line": "{used} used of {total} · {free} free",
+  "use.cat.database": "Database",
+  "use.cat.files": "Files",
+  "use.cat.backups": "Local backup copies",
+  "use.cat.images": "Docker images",
+  "use.cat.buildCache": "Docker build cache",
+  "use.cat.other": "System and other",
+  "use.part.backups":
+    "Database copies {dumps} · staging copy of files {mirror} · cache {cache}",
+  "use.notMeasured": "Not measured yet",
+  "use.otherUnknown": "Shown once every part above is measured",
+  "use.absent": "This pod’s host doesn’t report its disks yet.",
+  "use.unreadable": "The host’s readings can’t be read right now.",
+  "use.read.failed": "Couldn’t read what uses the disk.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   title: "Stockage",
   description: "Où va le disque de ce pod, et ce que vous pouvez y libérer.",
+  "state.unknown":
+    "Le serveur n’a pas encore envoyé les mesures de ses disques.",
+  "state.full":
+    "Un disque sera plein dans environ {days, plural, one {# jour} other {# jours}}.",
+  "state.low": "Un disque manque de place libre.",
+  "state.room":
+    "De la place pour environ {days, plural, one {# jour} other {# jours}} au rythme des deux dernières semaines.",
+  "state.calm": "Aucun disque ne se remplit.",
   "forecast.title": "Où il va",
   "forecast.frame": "Prévision du disque",
   "forecast.plan.title": "La prévision du disque vient avec une offre Synap",
@@ -44,6 +80,29 @@ export const fr: Catalog<typeof en> = {
   "room.none":
     "Rien à libérer pour l’instant : Docker ne garde ni cache de construction en trop ni anciennes images.",
   "door.health": "Toutes les mesures dans Santé du pod",
+  "use.title": "Ce qui occupe le disque",
+  "use.hint":
+    "Mesuré chaque heure à partir de ce que le pod sait déjà ; rien ne parcourt vos fichiers.",
+  "use.disk.data": "Disque des données",
+  "use.disk.docker": "Disque des applications",
+  "use.disk.backups": "Disque des sauvegardes",
+  "use.disk.other": "Disque « {label} »",
+  "use.disk.line": "{used} utilisés sur {total} · {free} libres",
+  "use.cat.database": "Base de données",
+  "use.cat.files": "Fichiers",
+  "use.cat.backups": "Copies de sauvegarde locales",
+  "use.cat.images": "Images Docker",
+  "use.cat.buildCache": "Cache de construction Docker",
+  "use.cat.other": "Système et autres",
+  "use.part.backups":
+    "Copies de la base {dumps} · copie de travail des fichiers {mirror} · cache {cache}",
+  "use.notMeasured": "Pas encore mesuré",
+  "use.otherUnknown":
+    "Affiché quand toutes les parties ci-dessus sont mesurées",
+  "use.absent": "Le serveur de ce pod ne signale pas encore ses disques.",
+  "use.unreadable":
+    "Les mesures du serveur ne peuvent pas être lues pour l’instant.",
+  "use.read.failed": "Impossible de lire ce qui occupe le disque.",
 };
 
 export const STORAGE_CATALOGS = { en, fr };

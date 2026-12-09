@@ -8008,20 +8008,25 @@ _res_load() {
         then {avg1: $l[0], avg5: $l[1], cores: $c} else null end'
 }
 
-# One disk: {label, path, totalBytes, usedBytes, availBytes, usedPct}, or
-# nothing when df cannot read it. usedPct is df's own Use%: used / (used +
+# One disk: {label, path, device, totalBytes, usedBytes, availBytes, usedPct},
+# or nothing when df cannot read it. usedPct is df's own Use%: used / (used +
 # avail), so the root-reserved blocks count as unavailable, as `df -h` shows.
+# device is df's Filesystem column: two labels on one filesystem name the same
+# device, which is how the pod draws them as ONE disk (their byte figures,
+# read moments apart on a busy disk, rarely match to the byte).
 _res_disk() { # <data|docker> <path>
-    local line
+    local line dev
     [ -n "$2" ] && [ -e "$2" ] || return 0
-    line="$(_res_timeout 10 df -B1 -P "$2" 2>/dev/null | awk 'NR == 2 { print $2, $3, $4 }')" || line=""
+    line="$(_res_timeout 10 df -B1 -P "$2" 2>/dev/null | awk 'NR == 2 { print $1, $2, $3, $4 }')" || line=""
     [ -n "$line" ] || return 0
-    jq -cn --arg l "$1" --arg p "$2" --arg v "$line" '
+    dev="${line%% *}"; line="${line#* }"
+    jq -cn --arg l "$1" --arg p "$2" --arg d "$dev" --arg v "$line" '
       def num: try (tonumber + 0) catch null;
       ($v | split(" ") | map(num)) as $n
       | if ($n | length) == 3 and all($n[]; type == "number") and ($n[1] + $n[2]) > 0 then
           {label: $l, path: $p, totalBytes: $n[0], usedBytes: $n[1], availBytes: $n[2],
            usedPct: (($n[1] * 1000 / ($n[1] + $n[2]) | round) / 10)}
+          + (if ($d | length) > 0 and ($d | length) <= 200 then {device: $d} else {} end)
         else empty end'
 }
 
@@ -8044,6 +8049,7 @@ _res_docker_df() {
       | ([.Images[]? | select((.Containers // 0) > 0 and (.Size // -1) >= 0 and (.SharedSize // -1) >= 0) | .Size - .SharedSize] | add // 0) as $used
       | {sampledAt: $at,
          buildCacheBytes: ([.BuildCache[]? | select(.Shared != true) | .Size // 0] | add // 0),
+         imagesBytes: .LayersSize,
          imagesReclaimableBytes: ([.LayersSize - $used, 0] | max)}' <<<"$raw" 2>/dev/null || true
 }
 
@@ -8076,6 +8082,10 @@ _res_sample() {
     if [ -n "$root" ] && [ "${root#/}" != "$root" ]; then
         d="$(_res_disk docker "$root")"; [ -z "$d" ] || disks="${disks:+${disks}$'\n'}${d}"
     fi
+    # The local backup copies' own disk (backups/postgres, often a second
+    # disk mounted there: a Proxmox mp0). On the deploy dir's filesystem it
+    # shares data's device and the pod draws it as data.
+    d="$(_res_disk backups "$(pwd -P)/backups/postgres")"; [ -z "$d" ] || disks="${disks:+${disks}$'\n'}${d}"
     json="$(jq -n --arg at "$(_res_now)" --arg kind "$(_res_host_kind)" --argjson mem "$mem" \
         --argjson pm "$(_res_pressure memory)" --argjson pc "$(_res_pressure cpu)" --argjson pi "$(_res_pressure io)" \
         --argjson load "$(_res_load)" --argjson docker "$(_res_docker_block)" --arg disks "$disks" '

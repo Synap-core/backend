@@ -90,6 +90,22 @@ export interface SettingsUpdateProposalData {
   // (`services/proposals/next-rung.ts`) when the caller may not grant the rule
   // themselves: the card the next rung was asked for from. Never read here.
   nextRungFromProposalId?: string;
+  // AUDIT lineage, written by the cleanup pack's `widen_auto_approve` item
+  // (`services/pod-hygiene/actions/widen-auto-approve.ts`): the rule this
+  // request writes on approval names it as `sourceProposalId`, so the rule
+  // reads back to the pack item, and the agent, that asked for it. Never
+  // read here.
+  fromCleanupPack?: CleanupPackRuleLineage;
+}
+
+/** Which cleanup pack item asked for a rule (`SettingsUpdateProposalData.fromCleanupPack`). */
+export interface CleanupPackRuleLineage {
+  packId: string;
+  itemRef: string;
+  /** `analysis` = an agent's analysis found it; `scan` = the hygiene cron. */
+  origin: "scan" | "analysis";
+  /** The agent that filed the pack, when one did. */
+  filedByAgentUserId: string | null;
 }
 
 /** The store-specific fields, sans the `store`/`op` discriminator. */

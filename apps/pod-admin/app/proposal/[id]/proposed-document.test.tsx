@@ -54,7 +54,7 @@ const { state, presses, approveCalls, revertCalls, docQueries, ids } =
       renderers: { bundle: null, defaults: {}, installed: [] } as unknown,
       /** The document cell's installed definition (`widgetDefinitions.get`). */
       cell: undefined as unknown,
-      /** The bundle's host modules (`renderers.hostModules`). */
+      /** The bundle's host-module manifest (`renderers.hostModuleManifest`). */
       modules: undefined as unknown,
     },
     docQueries: [] as { input: unknown; enabled: boolean | undefined }[],
@@ -183,7 +183,7 @@ vi.mock("../../../lib/trpc", async () => ({
           refetch() {},
         }),
       },
-      hostModules: {
+      hostModuleManifest: {
         useQuery: () => ({
           data: state.modules,
           isLoading: state.modules === undefined,
@@ -250,6 +250,7 @@ import { ProposedDocumentBody } from "./ProposedDocumentBody";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { forgetHostModules } from "../../_lib/object/content/use-host-modules";
+import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 
 const text = (html: string) =>
   html
@@ -774,17 +775,13 @@ const WITH_DOCUMENT_CELL = {
     },
   ],
 };
+/** The bundle's host modules, read through its manifest (decision a2e3315c). */
 const MODULES = {
-  notModified: false,
-  setSha256: "s1",
-  modules: {
-    react: "r",
-    reactDom: "rd",
-    reactDomClient: "rdc",
-    jsxRuntime: "jsx",
-    tokensCss: ":root{}",
-  },
-  kitExports: [],
+  react: "r",
+  reactDom: "rd",
+  reactDomClient: "rdc",
+  jsxRuntime: "jsx",
+  tokensCss: ":root{}",
 };
 const documentCell = (config?: unknown) => ({
   typeKey: DOC_CELL,
@@ -795,9 +792,9 @@ const documentCell = (config?: unknown) => ({
 });
 
 describe("a Create document request, drawn by the document's own renderer", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     state.renderers = WITH_DOCUMENT_CELL;
-    state.modules = MODULES;
+    state.modules = await installHostModulesForTest(MODULES);
   });
 
   it("pending: a document cell that declared the proposed input draws it, in the frame, instead of the preview", () => {

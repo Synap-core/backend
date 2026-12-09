@@ -24,6 +24,14 @@
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
+
+// The acting person owns the pod: a template install is a pod admin's
+// (finding e5d12f7d). Under test here is the apply, not who may run it.
+const podAdmins = vi.hoisted(() => new Set<string>());
+vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => podAdmins.has(userId),
+}));
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -125,6 +133,7 @@ import { appliedPackageVersion } from "../services/applied-package-version.js";
 import { definitionEngineProcedures } from "./workspaces/definition-engine.js";
 
 const OWNER = "owner-1";
+podAdmins.add(OWNER);
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;

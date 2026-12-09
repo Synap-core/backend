@@ -16,11 +16,14 @@ import { PageHeader, PageShell } from "../components/page-header";
 import { parsePodHealth } from "../health/_lib/health-model";
 import { useHostActions } from "../health/_lib/use-host-actions";
 import { STORAGE_CATALOGS } from "./_lib/copy";
+import { DiskUseSection } from "./_lib/disk-use";
 import {
   FORECAST_CELL,
   ForecastSection,
   RoomSection,
   type RoomState,
+  StorageStateLine,
+  storageState,
 } from "./_lib/storage-view";
 
 export default function StoragePage() {
@@ -34,6 +37,10 @@ export default function StoragePage() {
   useEffect(() => {
     if (health.isError) redirectToLoginIfUnauthorized(health.error);
   }, [health.isError, health.error]);
+  const storage = trpc.podHealth.storage.useQuery(undefined, {
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   const hostActions = useHostActions();
 
   const view = health.data ? parsePodHealth(health.data) : null;
@@ -50,9 +57,19 @@ export default function StoragePage() {
     <PageShell>
       <PageHeader title={t("title")} description={t("description")} />
       <div className="flex flex-col gap-4">
+        <StorageStateLine state={storageState(view)} />
         <ForecastSection
           placement={bundleCellPlacement(status, FORECAST_CELL)}
           onRetry={() => void status.refetch()}
+        />
+        <DiskUseSection
+          state={
+            storage.isLoading
+              ? { kind: "loading" }
+              : storage.isError || !storage.data
+                ? { kind: "failed", onRetry: () => void storage.refetch() }
+                : { kind: "ready", usage: storage.data }
+          }
         />
         <RoomSection state={room} handlers={hostActions} />
       </div>

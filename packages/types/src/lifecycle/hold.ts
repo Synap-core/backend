@@ -191,7 +191,7 @@ const MOVES_SUBJECTS: readonly TransitionSubjectType[] = [
  *    no name and no verdict. A check gate whose AI judge could not run for a
  *    payer state writes it; its resume re-grades the gate, never only
  *    un-pauses it.
- * Whether the fact is in is decided by `holdDevRefMet` (pr / main / job,
+ * Whether the fact is in is decided by `holdSettled` (pr / main / job,
  * over dev events) and `aiHoldMet` (ai, over the pod's availability), both
  * in `events/dev-hold.ts`.
  */

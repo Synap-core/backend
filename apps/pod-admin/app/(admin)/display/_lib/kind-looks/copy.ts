@@ -86,7 +86,8 @@ export const en = {
   "toast.applied": "{name} now looks the new way.",
   "toast.proposed": "Sent for review: {name}",
   "toast.reset": "{name} is back to its default.",
-  "use.title.cell": "Use it for…",
+  "use.title.cell": "Use {name} for",
+  "use.title.kind": "Change how {kind} looks",
   "use.open.kind": "Change its look…",
   "use.where.part": "Which part",
   "use.where.cellFor":
@@ -98,6 +99,12 @@ export const en = {
   "use.mark.reading": "Reading…",
   "use.mark.failed": "Couldn’t read",
   "use.mark.pending": "Sent for review",
+  "use.blocked.pending":
+    "A change of its look waits for review: open the request.",
+  "use.blocked.failed":
+    "Couldn’t read its look, so what it replaces can’t be said.",
+  "use.blocked.reading": "Reading its look…",
+  "use.retry": "Try again",
   "use.showAll": "Show all {n}",
   "use.none.kinds":
     "{part, select, card {This cell already draws the card of every kind.} other {This cell already draws the detail page of every kind.}}",
@@ -127,9 +134,10 @@ export const en = {
   "use.nearer.workspace":
     "Anyone in {space} who chose their own look keeps it.",
   "use.nearer.pod": "Any space or person that chose its own look keeps it.",
-  "use.reading": "Reading what {space} shows now…",
+  "use.reading":
+    "{scope, select, user {Reading what you see now…} pod {Reading what the whole pod shows now…} other {Reading what {space} shows now…}}",
   "use.readFailed":
-    "Couldn’t read what {space} shows now, so what it replaces can’t be said yet.",
+    "{scope, select, user {Couldn’t read what you see now, so what it replaces can’t be said yet.} pod {Couldn’t read what the whole pod shows now, so what it replaces can’t be said yet.} other {Couldn’t read what {space} shows now, so what it replaces can’t be said yet.}}",
   "use.applies":
     "It applies now when this change is yours to make; otherwise it is sent for review.",
   "use.submit":
@@ -227,7 +235,8 @@ export const fr: Catalog<typeof en> = {
   "toast.applied": "{name} a sa nouvelle apparence.",
   "toast.proposed": "Envoyé en relecture : {name}",
   "toast.reset": "{name} a retrouvé son apparence par défaut.",
-  "use.title.cell": "L’utiliser pour…",
+  "use.title.cell": "Utiliser {name} pour",
+  "use.title.kind": "Changer l’apparence de {kind}",
   "use.open.kind": "Changer son apparence…",
   "use.where.part": "Quelle partie",
   "use.where.cellFor":
@@ -239,6 +248,12 @@ export const fr: Catalog<typeof en> = {
   "use.mark.reading": "Lecture…",
   "use.mark.failed": "Lecture impossible",
   "use.mark.pending": "Envoyé en relecture",
+  "use.blocked.pending":
+    "Un changement de son apparence attend une relecture : ouvrez la demande.",
+  "use.blocked.failed":
+    "Impossible de lire son apparence : ce qu’elle remplacerait ne peut pas être dit.",
+  "use.blocked.reading": "Lecture de son apparence…",
+  "use.retry": "Réessayer",
   "use.showAll": "Tout afficher ({n})",
   "use.none.kinds":
     "{part, select, card {Cette cellule dessine déjà la carte de chaque type.} other {Cette cellule dessine déjà la page détail de chaque type.}}",
@@ -270,9 +285,10 @@ export const fr: Catalog<typeof en> = {
     "Les membres de {space} qui ont choisi leur propre apparence la gardent.",
   "use.nearer.pod":
     "Les espaces et les personnes qui ont choisi leur propre apparence la gardent.",
-  "use.reading": "Lecture de ce que {space} affiche aujourd’hui…",
+  "use.reading":
+    "{scope, select, user {Lecture de ce que vous voyez aujourd’hui…} pod {Lecture de ce que tout le pod affiche aujourd’hui…} other {Lecture de ce que {space} affiche aujourd’hui…}}",
   "use.readFailed":
-    "Impossible de lire ce que {space} affiche aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.",
+    "{scope, select, user {Impossible de lire ce que vous voyez aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.} pod {Impossible de lire ce que tout le pod affiche aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.} other {Impossible de lire ce que {space} affiche aujourd’hui : ce qui sera remplacé ne peut pas encore être dit.}}",
   "use.applies":
     "Le changement s’applique tout de suite quand il vous revient ; sinon, il part en relecture.",
   "use.submit":

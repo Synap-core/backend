@@ -18,7 +18,7 @@ import type {
   PodForecast,
   PodForecastsAnswer,
 } from "@synap-core/types/cell-bridge";
-import type { Evaluation, ReadingMark } from "./evaluate.js";
+import { diskSteps, type Evaluation, type ReadingMark } from "./evaluate.js";
 import { DISK_FORECAST_MIN_SPAN_MS } from "./thresholds.js";
 
 const num = (v: unknown): number | null =>
@@ -37,6 +37,7 @@ export function podForecasts(evaluation: Evaluation): PodForecastsAnswer {
     .map((r) => {
       const label = r.label as string;
       const d = r.detail;
+      const history = evaluation.state.diskHistory[label] ?? [];
       const value = num(d.usedBytes);
       const free = num(d.availBytes);
       const daysLeft = num(d.daysLeft);
@@ -63,9 +64,12 @@ export function podForecasts(evaluation: Evaluation): PodForecastsAnswer {
             : historyDays === null
               ? "history"
               : "not-growing",
-        history: (evaluation.state.diskHistory[label] ?? []).map((p) => ({
-          at: p.at,
-          value: p.usedBytes,
+        history: history.map((p) => ({ at: p.at, value: p.usedBytes })),
+        // The steps the growth left out (the same reading of the same
+        // history as the tick's fit, never a second one).
+        events: diskSteps(history).steps.map((x) => ({
+          at: x.at,
+          change: x.bytes,
         })),
       };
     });

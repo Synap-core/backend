@@ -322,6 +322,12 @@ export const proposals = pgTable(
     // A channel's PROPOSED messages (0393): the pending
     // `messaging.external.send` proposals filed for it (`data.channelId`),
     // read by GET /channels/:id/proposed-messages. Pairs with the SQL there.
+    // Pending requests by filing time (0490): the expiry sweep's bound
+    // (api `expire-lapsed-proposals.ts`, the class lapse and the unanswered
+    // requests of plan W5).
+    pendingCreatedIdx: index("idx_proposals_pending_created_at")
+      .on(table.createdAt)
+      .where(sql`${table.status} = 'pending'`),
     messageChannelIdx: index("proposals_msg_channel_idx")
       .on(sql`(${table.data} ->> 'channelId')`)
       .where(

@@ -10,6 +10,7 @@ declare const WAIT_KINDS: readonly [
 	"try_it",
 	"access",
 	"decide",
+	"agent_not_running",
 	"their_reply",
 	"their_document",
 	"signature",
@@ -640,7 +641,9 @@ export type AskCause = z.infer<typeof AskCauseSchema>;
  *                        so it goes at the EARLIER of the two.
  *   `dies_with_session` — a session-bound draft: retired when its session ends.
  *   `review_later`     — objectWork untouched for 7 days: out of the headline
- *                        count, kept in the Review later pile `since` then.
+ *                        count, kept in the Review later pile `since` then,
+ *                        until it ends unanswered
+ *                        ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
  *   `until_decided`    — waits for a decision, with no deadline.
  */
 export type ProposalFate = {
@@ -859,12 +862,35 @@ export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
  * it is. Absent on a move nobody's move caused. It says why, never whether: the
  * reactions guards read its chain and depth, the history shows it, and it is
  * never part of what makes a move a move.
+ *
+ * THE ONE CAUSE RECORD (reactions plan R1): an automation's hop is the same
+ * record, `by: "automation"`. On the wire it still travels under its older
+ * names (`automationContext`, {@link AutomationChainCause}), read as this
+ * record through {@link causeOfAutomationChain}. The chain is capped by
+ * `MAX_AUTOMATION_CHAIN_DEPTH` (`@synap-core/types/automations`).
  */
 export interface TransitionCause {
+	/**
+	 * Which engine fired the move. Absent means `"reaction"`: every cause
+	 * stored before R1 was a reaction's. Only a reaction's cause names a rule
+	 * the reactions guards look up (`causedBy`, `not_chained`).
+	 */
+	by?: "automation" | "reaction";
+	/** The reaction that fired (`by` reaction). */
 	reactionId?: string;
+	/** The automation that fired (`by: "automation"`). */
+	automationId?: string;
+	/** What fired it: a move's transition, or the automation run that wrote. */
 	transitionId: string;
+	/** The chain's first link: the first move's transition, or the root run. */
 	chainId: string;
+	/** How many links deep: 1 for the first caused move. */
 	depth: number;
+	/**
+	 * The automations already in this chain, the self-cycle list: an automation
+	 * named here never fires again in the same chain. Automation hops only.
+	 */
+	seenAutomationIds?: string[];
 }
 /**
  * ONE TRANSITION SHAPE (status-flow plan W1): what every status move carries,
@@ -2696,24 +2722,36 @@ export interface SessionPostRef {
 	/** For `slot`: the slot's declared label. */
 	label?: string;
 }
-declare const AGENT_WAKE_PARAM_TYPES: readonly [
-	"text",
-	"model",
-	"path"
-];
-export type AgentWakeParamType = (typeof AGENT_WAKE_PARAM_TYPES)[number];
-/** How a computer starts the program on handed work: data, never a shell line. */
-export interface AgentTemplateWake {
-	program: string;
-	args: string[];
-	params?: Record<string, {
-		required?: boolean;
-		type: AgentWakeParamType;
+declare const agentWakeSchema: z.ZodObject<{
+	args: z.ZodArray<z.ZodString>;
+	env: z.ZodOptional<z.ZodObject<{
+		strip: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	}, z.core.$strict>>;
+	params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			model: "model";
+			path: "path";
+			text: "text";
+		}>;
+	}, z.core.$strict>>>;
+	program: z.ZodString;
+}, z.core.$strict>;
+export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
+declare const agentRunSchema: z.ZodObject<{
+	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	output: z.ZodEnum<{
+		"stream-json": "stream-json";
+		text: "text";
 	}>;
-	env?: {
-		strip?: string[];
-	};
-}
+	resumeArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	sessionArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	verdict: z.ZodEnum<{
+		"exit-code": "exit-code";
+		"worker-result-line": "worker-result-line";
+	}>;
+}, z.core.$strict>;
+export type AgentTemplateRun = z.infer<typeof agentRunSchema>;
 declare const AGENT_WAKE_STATES: readonly [
 	"awake",
 	"can_wake",
@@ -2760,6 +2798,11 @@ export interface AgentTemplateRef {
 	 * (the pod holds no wake block for it).
 	 */
 	wake: AgentTemplateWake | null;
+	/**
+	 * How a run of that wake is read (`agent_templates.run`), as installed;
+	 * `null` = the installed template declares none, or it is built in.
+	 */
+	run: AgentTemplateRun | null;
 }
 /** What a person can choose: Synap AI, or one of their agents. */
 export type RunChoice = {
@@ -2915,6 +2958,11 @@ export interface PlaybookRunChoice {
 	/** What the next run would do, by the same rule the run uses. */
 	next: RunOn;
 }
+declare const WORK_PROTOCOLS: readonly [
+	"code",
+	"work-folder"
+];
+export type WorkProtocol = (typeof WORK_PROTOCOLS)[number];
 export type AgentDirection = "external" | "house";
 /**
  * How one agent's writes land (founder, 2026-09-28: "reversible writes act"):
@@ -3084,6 +3132,14 @@ export interface AgentMetadata {
 	 * Absent = off, the default.
 	 */
 	wakesAgents?: boolean;
+	/**
+	 * COMPUTER principals only: the work this computer takes, by work protocol
+	 * (`code`, `work-folder`; decision a47cab7b; `machines.setTakes`). Absent =
+	 * every protocol, the default. A hand-off of a session to an agent on it is
+	 * refused before the person approves it when the session's protocol is not
+	 * here or not in the agent's template `accepts` (`computerTakesOf`).
+	 */
+	takes?: WorkProtocol[];
 	/**
 	 * How many pushes a day this agent's work may send its person (founder
 	 * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written
@@ -5883,7 +5939,8 @@ declare const REVIEW_PACKAGES: readonly [
 	"data-changes",
 	"hand-offs",
 	"knowledge",
-	"bookkeeping"
+	"bookkeeping",
+	"heads-up"
 ];
 export type ReviewPackage = (typeof REVIEW_PACKAGES)[number];
 declare const REVIEW_GROUP_BYS: readonly [
@@ -7569,6 +7626,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "connections.list": readonly [
 	];
+	readonly "data.kinds": readonly [
+	];
 	readonly "data.map": readonly [
 		"kind",
 		"limit",
@@ -7709,6 +7768,16 @@ export interface PodForecastPoint {
 	at: string;
 	value: number;
 }
+/**
+ * One step in the history too big and too sudden to be growth (a cleanup, a
+ * move, a restore): left out of the growth a day and said as an event
+ * ("freed 22 GB on 5 Dec"). `change` < 0 = freed.
+ */
+export interface PodForecastEvent {
+	/** The reading after the step. */
+	at: string;
+	change: number;
+}
 /** One measured trend: a value, its limit, its growth and when it reaches the limit. */
 export interface PodForecast {
 	/** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
@@ -7726,7 +7795,7 @@ export interface PodForecast {
 	free: number | null;
 	/** The value as a share of the limit (0-100), the threshold's measure. */
 	percent: number | null;
-	/** Growth a day over the history (least squares); negative = shrinking. */
+	/** Growth a day over the history, its `events` left out; negative = shrinking. */
 	growthPerDay: number | null;
 	/** Whole days until the limit at that rate; null with a `gap`. */
 	daysLeft: number | null;
@@ -7735,6 +7804,8 @@ export interface PodForecast {
 	gap: PodForecastGap | null;
 	/** The history the trend was fitted to, oldest first. */
 	history: PodForecastPoint[];
+	/** The steps the trend left out, oldest first (an older pod sends none). */
+	events: PodForecastEvent[];
 }
 /** The `pod.forecasts` answer. */
 export interface PodForecastsAnswer {
@@ -14162,6 +14233,7 @@ declare const LIBRARY_STORAGES: readonly [
 	"provider"
 ];
 export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_KIND: "app";
 declare const APP_TYPES: readonly [
 	"site",
 	"private-app",
@@ -14874,7 +14946,8 @@ declare const PROCESS_AUTOMATION_ROLES: readonly [
 	"flow",
 	"activator",
 	"link",
-	"member"
+	"member",
+	"starter"
 ];
 export type ProcessAutomationRole = (typeof PROCESS_AUTOMATION_ROLES)[number] | (string & {});
 export interface ProcessAutomation {
@@ -15618,6 +15691,14 @@ export interface WorkReleaseRead {
 	/** Present only when the caller's grant narrowed the read. */
 	narrowed?: WorkReleaseNarrowing;
 }
+declare const ROUTE_REFUSAL_REASONS: readonly [
+	"paused",
+	"not_owned",
+	"wrong_reach",
+	"not_member",
+	"wrong_work"
+];
+export type RouteRefusalReason = (typeof ROUTE_REFUSAL_REASONS)[number];
 declare const WORK_GRAPH_EDGE_KINDS: readonly [
 	"blocked_by",
 	"spawned_from",
@@ -17835,6 +17916,239 @@ export interface ProposalPartialApply {
 	/** Links waiting for one of those items. */
 	waiting: number;
 }
+declare const FAILURE_ERROR_CLASSES: readonly [
+	"auth",
+	"no_connection",
+	"transient",
+	"permission",
+	"target_missing",
+	"provider",
+	"missing_field",
+	"validation",
+	"conflict",
+	"kind_missing",
+	"not_connected",
+	"do_not_contact",
+	"unknown"
+];
+export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
+/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
+export type SectionOwner = "ai" | "human";
+/** One affected region, before and after — what the reviewer is shown. */
+export interface SectionPreview {
+	/** The section's id, or null for text outside any section. */
+	sectionId: string | null;
+	/** The section's heading (after the patch, else before), or null. */
+	title: string | null;
+	before: string;
+	after: string;
+}
+/** A rename a patch carries: the document's name before and after. */
+export interface PatchRename {
+	before: string;
+	after: string;
+}
+/** What one applied document patch changed — `data.materialized.documentEdit`. */
+export interface DocumentEditRecord {
+	documentId: string;
+	granularity: "body" | "sections";
+	/**
+	 * `sections`: one entry per changed section block (`before` "" = added).
+	 * `body`: one entry, `sectionId` null, the whole content before and after.
+	 * Empty when the patch changed no content (a rename only).
+	 */
+	changes: SectionPreview[];
+	/** The rename the patch made, when it made one. */
+	rename?: PatchRename;
+}
+/** What an undo names when it leaves a part of the document alone. */
+export type DocumentEditTarget = {
+	documentId: string;
+	kind: "document_section";
+	/** null = the whole body (`granularity: "body"`). */
+	sectionId: string | null;
+	title: string | null;
+} | {
+	documentId: string;
+	kind: "document_title";
+};
+/** The same shape as the undo engine's `RevertSkip`, for a document part. */
+export interface DocumentEditSkip {
+	target: DocumentEditTarget;
+	reason: RevertSkipReason;
+	detail: string;
+}
+/**
+ * The complete created-rows record. Extends the shared
+ * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
+ * list a reader needs) with the fields only the api writes and reads.
+ */
+export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
+	/** Facets attached by the run (revert re-checks each row's lineage). */
+	facetIds?: string[];
+	/** Renderer bindings a `bind_renderer` op wrote (revert revokes them while active). */
+	rendererBindingIds?: string[];
+	/**
+	 * Body documents created WITH an entity. They ride the entity's soft delete
+	 * (a restored entity keeps its body), so revert never deletes them on their
+	 * own — unlike `documentIds`, which a document-create proposal owns.
+	 */
+	entityDocumentIds?: string[];
+	/** What merges overwrote on PRE-EXISTING entities, with prior values. */
+	propertyDiffs?: EntityPropertyDiff[];
+	/** Connected plan: session edges created by the run. */
+	linkIds?: string[];
+	/**
+	 * Goals a plan started (`create_track`). A failed plan's compensation drops
+	 * them (`plan-callers.ts`); like the plan's sessions, a later whole revert
+	 * does not.
+	 */
+	trackIds?: string[];
+	/** projectId → the subject entity the run bound it to (its own edge, see safe-revert). */
+	projectSubjectIds?: Record<string, string>;
+	/**
+	 * Config rows an `update_*` op CHANGED (a Library rebuild): the patched
+	 * columns as they were right before the write and right after. Revert
+	 * restores `before` only while every column still holds `after`.
+	 */
+	rowPatches?: RowPatchRecord[];
+	/**
+	 * A document patch's text changes, before and after (`document-edit-undo.ts`):
+	 * Undo puts each `before` back only while the document still holds `after`.
+	 */
+	documentEdit?: DocumentEditRecord;
+	/** ISO time the record was last stamped. */
+	stampedAt?: string;
+	/**
+	 * The same rows, keyed by the op that produced them — what an undo of ONE
+	 * item reads. Key: the op's `ref` (a ref-less entity: the canonical
+	 * `opRef(n)`, n = its ordinal among create_entity ops); a relation
+	 * op has no ref, so it is keyed by the edge it asked for
+	 * (`<sourceRef>-><targetRef>:<type>`), which survives chunking and retries.
+	 */
+	byOp?: Record<string, MaterializedOpRecord>;
+	/**
+	 * How many ops a run that STOPPED part-way was given (a non-plan graph
+	 * whose op threw). Only such a run stamps it and the three fields below,
+	 * together with what DID land (the fields above, the shape a complete run
+	 * stamps), so "N of M filed" is derived from the record, never from the
+	 * status (which stays `approval_failed`). A later stamp without it (a
+	 * complete run) drops all four.
+	 */
+	opCount?: number;
+	/** The op that threw: what it was and why, in the person's words. */
+	failedOp?: MaterializedFailedOp;
+	/** Ops the run never reached, because it stopped at `failedOp`. */
+	notRun?: MaterializedOpRef[];
+	/** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
+	skipped?: MaterializedSkippedOp[];
+	/**
+	 * A capture that applied what it could (`applyWhatItCan`): EVERY member
+	 * that could not be filed, each with its own reason and class (`failedOp`
+	 * is the first of them). They stay pending on the request: approving it
+	 * again (after a fix) files them, and links what already landed
+	 * ({@link resumeStoppedOperations}).
+	 */
+	failedOps?: MaterializedFailedOp[];
+	/** Ops not tried because they wait on a failed member: `on` = its keys. */
+	waiting?: MaterializedWaitingOp[];
+}
+/** One op of a run, addressed the way `byOp` keys it. */
+export interface MaterializedOpRef {
+	/** The `byOp` key (its `ref`, `opRef(n)` for a ref-less entity, the edge for a relation). */
+	key: string;
+	/** Its index in the ops the run was given. */
+	opIndex: number;
+	op: string;
+	/** Its title or name as the op carried it, when it has one. */
+	title?: string;
+}
+export interface MaterializedFailedOp extends MaterializedOpRef {
+	/** The SAFE, classified sentence (the row's `rejectionReason`). */
+	reason: string;
+	/** `data.failure.errorClass` of the same failure. */
+	errorClass: string;
+	/** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
+	kindMissing?: KindMissingDetail;
+	/** For a connection class: the provider to connect. */
+	providerRef?: string;
+}
+export interface MaterializedWaitingOp extends MaterializedOpRef {
+	/** The `byOp` keys of the failed members it waits on. */
+	on: string[];
+}
+export interface MaterializedSkippedOp extends MaterializedOpRef {
+	/** Why it was left out — redacted at write. */
+	reason: string;
+}
+declare const ROW_PATCH_KINDS: readonly [
+	"skill",
+	"rule",
+	"automation",
+	"playbook",
+	"view",
+	"focus_session"
+];
+export type RowPatchKind = (typeof ROW_PATCH_KINDS)[number];
+/** One config row an update changed, with the columns it rewrote. */
+export interface RowPatchRecord {
+	kind: RowPatchKind;
+	id: string;
+	/** Column → value right before the write (only the patched columns). */
+	before: Record<string, unknown>;
+	/** Column → value right after the write. */
+	after: Record<string, unknown>;
+}
+export type UpdateOpName = MaterializeResult["updates"][number]["op"];
+/** What one op produced. `linked`/`preExisting` rows were never this run's. */
+export interface MaterializedOpRecord {
+	op: "bind_renderer" | "create_automation" | "create_cell" | "create_document" | "create_entity" | "create_link" | "create_playbook" | "create_project" | "create_relation" | "create_rule" | "create_session" | "create_skill" | "create_track" | "create_view" | "create_workspace" | "declare_lifecycle" | "define_kind" | "update_session" | UpdateOpName;
+	entityId?: string;
+	linked?: boolean;
+	relationId?: string;
+	preExisting?: boolean;
+	facetIds?: string[];
+	skillId?: string;
+	automationId?: string;
+	ruleId?: string;
+	/** `create_playbook`: the playbook it created. */
+	playbookId?: string;
+	/** `create_workspace`: the space it created. */
+	workspaceId?: string;
+	/** `define_kind` / `declare_lifecycle`: the kind. */
+	profileId?: string;
+	/** `declare_lifecycle`: the status field it declared. */
+	propertyDefId?: string;
+	/** `create_view`: the List it created. */
+	viewId?: string;
+	/** `create_cell`: the cell row it created. */
+	cellId?: string;
+	/** `bind_renderer`: the binding row it wrote. */
+	rendererBindingId?: string;
+	sessionId?: string;
+	projectId?: string;
+	documentId?: string;
+	linkId?: string;
+	/** `create_track`: the goal it started. */
+	trackId?: string;
+	/**
+	 * `update_*`: the row it changed and the fields' values before and after
+	 * (`{before, patch}` — `after` is the patch as it landed). An
+	 * `update_entity` names its row in `entityId` and keeps its diff in the
+	 * record's `propertyDiffs`; a config update carries it here.
+	 */
+	update?: RowPatchRecord;
+	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
+	revertedAt?: string;
+	revertedBy?: string;
+}
+/** One op's real id in an applied composite, by its ref. */
+export type MaterializedIds = Record<string, {
+	id: string;
+	linked?: true;
+	op: string;
+	revertedAt?: string;
+}>;
 export interface StoredCaptureScope {
 	workspaceId: string | null;
 	projectId: string | null;
@@ -17892,6 +18206,12 @@ export interface SubmitCaptureGraphResult {
 	 * once the plan applies. Omitted for a graph with no plan step.
 	 */
 	plan?: {
+		/**
+		 * Applied plans only: each step's ref → the real id it produced (the
+		 * map a proposal read gives once a pending plan applies). Absent while
+		 * pending: refs never map to guessed ids.
+		 */
+		materializedIds?: MaterializedIds;
 		steps: CapturePlanStepReceipt[];
 	};
 	/** The session this proposal was filed in (its room is where it is discussed). */
@@ -18357,7 +18677,8 @@ declare const OUTPUT_RETIRED_REASONS: readonly [
 	"decision_resolved",
 	"withdrawn",
 	"session_ended",
-	"not_asked"
+	"not_asked",
+	"param_supplied"
 ];
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
 /**
@@ -20972,22 +21293,6 @@ export interface AskAiAboutProposalResult {
 	/** Whether the agent turn was actually enqueued (see triggerAutoRespond). */
 	triggered: boolean;
 }
-declare const FAILURE_ERROR_CLASSES: readonly [
-	"auth",
-	"no_connection",
-	"transient",
-	"permission",
-	"target_missing",
-	"provider",
-	"missing_field",
-	"validation",
-	"conflict",
-	"kind_missing",
-	"not_connected",
-	"do_not_contact",
-	"unknown"
-];
-export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
 /**
  * THE EFFECT RECEIPT — what the approval ACTUALLY did to storage.
  *
@@ -21352,216 +21657,6 @@ export interface ProposalRepair {
 	 * `proposals.repair` `member`. Absent when no member is waiting on a fix.
 	 */
 	members?: ProposalMemberRepair[];
-}
-/** Who may rewrite a section. Absent or unknown reads as `human` — see `sectionOwner`. */
-export type SectionOwner = "ai" | "human";
-/** One affected region, before and after — what the reviewer is shown. */
-export interface SectionPreview {
-	/** The section's id, or null for text outside any section. */
-	sectionId: string | null;
-	/** The section's heading (after the patch, else before), or null. */
-	title: string | null;
-	before: string;
-	after: string;
-}
-/** A rename a patch carries: the document's name before and after. */
-export interface PatchRename {
-	before: string;
-	after: string;
-}
-/** What one applied document patch changed — `data.materialized.documentEdit`. */
-export interface DocumentEditRecord {
-	documentId: string;
-	granularity: "body" | "sections";
-	/**
-	 * `sections`: one entry per changed section block (`before` "" = added).
-	 * `body`: one entry, `sectionId` null, the whole content before and after.
-	 * Empty when the patch changed no content (a rename only).
-	 */
-	changes: SectionPreview[];
-	/** The rename the patch made, when it made one. */
-	rename?: PatchRename;
-}
-/** What an undo names when it leaves a part of the document alone. */
-export type DocumentEditTarget = {
-	documentId: string;
-	kind: "document_section";
-	/** null = the whole body (`granularity: "body"`). */
-	sectionId: string | null;
-	title: string | null;
-} | {
-	documentId: string;
-	kind: "document_title";
-};
-/** The same shape as the undo engine's `RevertSkip`, for a document part. */
-export interface DocumentEditSkip {
-	target: DocumentEditTarget;
-	reason: RevertSkipReason;
-	detail: string;
-}
-/**
- * The complete created-rows record. Extends the shared
- * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
- * list a reader needs) with the fields only the api writes and reads.
- */
-export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
-	/** Facets attached by the run (revert re-checks each row's lineage). */
-	facetIds?: string[];
-	/** Renderer bindings a `bind_renderer` op wrote (revert revokes them while active). */
-	rendererBindingIds?: string[];
-	/**
-	 * Body documents created WITH an entity. They ride the entity's soft delete
-	 * (a restored entity keeps its body), so revert never deletes them on their
-	 * own — unlike `documentIds`, which a document-create proposal owns.
-	 */
-	entityDocumentIds?: string[];
-	/** What merges overwrote on PRE-EXISTING entities, with prior values. */
-	propertyDiffs?: EntityPropertyDiff[];
-	/** Connected plan: session edges created by the run. */
-	linkIds?: string[];
-	/**
-	 * Goals a plan started (`create_track`). A failed plan's compensation drops
-	 * them (`plan-callers.ts`); like the plan's sessions, a later whole revert
-	 * does not.
-	 */
-	trackIds?: string[];
-	/** projectId → the subject entity the run bound it to (its own edge, see safe-revert). */
-	projectSubjectIds?: Record<string, string>;
-	/**
-	 * Config rows an `update_*` op CHANGED (a Library rebuild): the patched
-	 * columns as they were right before the write and right after. Revert
-	 * restores `before` only while every column still holds `after`.
-	 */
-	rowPatches?: RowPatchRecord[];
-	/**
-	 * A document patch's text changes, before and after (`document-edit-undo.ts`):
-	 * Undo puts each `before` back only while the document still holds `after`.
-	 */
-	documentEdit?: DocumentEditRecord;
-	/** ISO time the record was last stamped. */
-	stampedAt?: string;
-	/**
-	 * The same rows, keyed by the op that produced them — what an undo of ONE
-	 * item reads. Key: the op's `ref` (a ref-less entity: the canonical
-	 * `opRef(n)`, n = its ordinal among create_entity ops); a relation
-	 * op has no ref, so it is keyed by the edge it asked for
-	 * (`<sourceRef>-><targetRef>:<type>`), which survives chunking and retries.
-	 */
-	byOp?: Record<string, MaterializedOpRecord>;
-	/**
-	 * How many ops a run that STOPPED part-way was given (a non-plan graph
-	 * whose op threw). Only such a run stamps it and the three fields below,
-	 * together with what DID land (the fields above, the shape a complete run
-	 * stamps), so "N of M filed" is derived from the record, never from the
-	 * status (which stays `approval_failed`). A later stamp without it (a
-	 * complete run) drops all four.
-	 */
-	opCount?: number;
-	/** The op that threw: what it was and why, in the person's words. */
-	failedOp?: MaterializedFailedOp;
-	/** Ops the run never reached, because it stopped at `failedOp`. */
-	notRun?: MaterializedOpRef[];
-	/** Ops that ran and were left out without stopping the run (a relation that did not resolve, a twin left out). */
-	skipped?: MaterializedSkippedOp[];
-	/**
-	 * A capture that applied what it could (`applyWhatItCan`): EVERY member
-	 * that could not be filed, each with its own reason and class (`failedOp`
-	 * is the first of them). They stay pending on the request: approving it
-	 * again (after a fix) files them, and links what already landed
-	 * ({@link resumeStoppedOperations}).
-	 */
-	failedOps?: MaterializedFailedOp[];
-	/** Ops not tried because they wait on a failed member: `on` = its keys. */
-	waiting?: MaterializedWaitingOp[];
-}
-/** One op of a run, addressed the way `byOp` keys it. */
-export interface MaterializedOpRef {
-	/** The `byOp` key (its `ref`, `opRef(n)` for a ref-less entity, the edge for a relation). */
-	key: string;
-	/** Its index in the ops the run was given. */
-	opIndex: number;
-	op: string;
-	/** Its title or name as the op carried it, when it has one. */
-	title?: string;
-}
-export interface MaterializedFailedOp extends MaterializedOpRef {
-	/** The SAFE, classified sentence (the row's `rejectionReason`). */
-	reason: string;
-	/** `data.failure.errorClass` of the same failure. */
-	errorClass: string;
-	/** For `kind_missing`: the kind, the space, where it exists (what its fix reads). */
-	kindMissing?: KindMissingDetail;
-	/** For a connection class: the provider to connect. */
-	providerRef?: string;
-}
-export interface MaterializedWaitingOp extends MaterializedOpRef {
-	/** The `byOp` keys of the failed members it waits on. */
-	on: string[];
-}
-export interface MaterializedSkippedOp extends MaterializedOpRef {
-	/** Why it was left out — redacted at write. */
-	reason: string;
-}
-declare const ROW_PATCH_KINDS: readonly [
-	"skill",
-	"rule",
-	"automation",
-	"playbook",
-	"view",
-	"focus_session"
-];
-export type RowPatchKind = (typeof ROW_PATCH_KINDS)[number];
-/** One config row an update changed, with the columns it rewrote. */
-export interface RowPatchRecord {
-	kind: RowPatchKind;
-	id: string;
-	/** Column → value right before the write (only the patched columns). */
-	before: Record<string, unknown>;
-	/** Column → value right after the write. */
-	after: Record<string, unknown>;
-}
-export type UpdateOpName = MaterializeResult["updates"][number]["op"];
-/** What one op produced. `linked`/`preExisting` rows were never this run's. */
-export interface MaterializedOpRecord {
-	op: "bind_renderer" | "create_automation" | "create_cell" | "create_document" | "create_entity" | "create_link" | "create_playbook" | "create_project" | "create_relation" | "create_rule" | "create_session" | "create_skill" | "create_track" | "create_view" | "create_workspace" | "declare_lifecycle" | "define_kind" | "update_session" | UpdateOpName;
-	entityId?: string;
-	linked?: boolean;
-	relationId?: string;
-	preExisting?: boolean;
-	facetIds?: string[];
-	skillId?: string;
-	automationId?: string;
-	ruleId?: string;
-	/** `create_playbook`: the playbook it created. */
-	playbookId?: string;
-	/** `create_workspace`: the space it created. */
-	workspaceId?: string;
-	/** `define_kind` / `declare_lifecycle`: the kind. */
-	profileId?: string;
-	/** `declare_lifecycle`: the status field it declared. */
-	propertyDefId?: string;
-	/** `create_view`: the List it created. */
-	viewId?: string;
-	/** `create_cell`: the cell row it created. */
-	cellId?: string;
-	/** `bind_renderer`: the binding row it wrote. */
-	rendererBindingId?: string;
-	sessionId?: string;
-	projectId?: string;
-	documentId?: string;
-	linkId?: string;
-	/** `create_track`: the goal it started. */
-	trackId?: string;
-	/**
-	 * `update_*`: the row it changed and the fields' values before and after
-	 * (`{before, patch}` — `after` is the patch as it landed). An
-	 * `update_entity` names its row in `entityId` and keeps its diff in the
-	 * record's `propertyDiffs`; a config update carries it here.
-	 */
-	update?: RowPatchRecord;
-	/** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
-	revertedAt?: string;
-	revertedBy?: string;
 }
 export interface RepairMemberResult {
 	/** The revision to approve: the one this fix made, or the one the reader saw. */
@@ -22772,7 +22867,10 @@ export interface AccessRequestView {
 	readonly holder: AccessRequestHolder;
 	/** What it asks, each with its area and level. */
 	readonly lines: readonly RequestLine[];
-	/** What the key still lacks of it now (empty = already allowed). */
+	/**
+	 * What is still refused of it now, every gate together: the key's grant,
+	 * its agent's limit, its computer's limit (empty = already allowed).
+	 */
 	readonly missing: readonly string[];
 	/** Its evidence: the refusals of these permissions on this key. */
 	readonly refusals: {
@@ -22785,7 +22883,7 @@ export interface AccessRequestView {
 	readonly preview: AccessRequestPreview | null;
 }
 export interface AllowAccessRequestResult {
-	/** applied: the key widened; already: it held it all; proposed: nothing changed yet. */
+	/** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
 	readonly status: "already" | "applied" | "proposed";
 	readonly change: AccessChangeResult | null;
 	readonly request: AccessRequestView;
@@ -22828,6 +22926,8 @@ export interface MadeAppRow {
 	madeBy: AppMadeBy | null;
 	siteId: string | null;
 	updatedAt: string;
+	/** The reader owns the record: an app THEY made. */
+	mine: boolean;
 }
 export interface UnrecordedSiteRow {
 	siteId: string;
@@ -22838,6 +22938,32 @@ export interface UnrecordedSiteRow {
 	/** The site's own state (`draft` / `published`): its public doors' authority. */
 	state: string | null;
 	updatedAt: string;
+	/** The reader published it. */
+	mine: boolean;
+}
+/**
+ * One of the reader's own app connections no record of theirs names: what
+ * "Record it as yours" offers. `address` is where the app is reached (its
+ * origin), null when the pod does not know it.
+ */
+export interface ClaimableAppRow {
+	publicId: string;
+	/** The app's name without the "(host)" the sign-in door appends. */
+	name: string;
+	address: string | null;
+	/** How it connects: a key app the reader registered, or a pod app they signed in to. */
+	via: "key" | "pod-app";
+	/**
+	 * What "Record it as yours" writes through the entity door (`entities.create`
+	 * input), decided here so the page holds no kind, field or status word: a
+	 * private app, at its address, in the lifecycle's done option (it already
+	 * runs). No space: it is the person's own until they move it to one.
+	 */
+	record: {
+		profileSlug: typeof APP_KIND;
+		properties: Record<string, unknown>;
+		title: string;
+	};
 }
 export type MadeOnPodSection<T> = {
 	rows: T[];
@@ -22848,6 +22974,7 @@ export type MadeOnPodSection<T> = {
 export interface MadeOnPod {
 	records: MadeOnPodSection<MadeAppRow>;
 	sites: MadeOnPodSection<UnrecordedSiteRow>;
+	claimable: MadeOnPodSection<ClaimableAppRow>;
 }
 export interface QueueHealth {
 	failed: number;
@@ -22890,6 +23017,12 @@ export interface InboundWebhookSource {
 	inboundPath: string;
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
+}
+/** What `documents.get` says about the entity a document belongs to. */
+export interface DocumentOwner {
+	entityId: string;
+	/** The owning entity's kind (its profile slug; the legacy `type` without one). */
+	profileSlug: string;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -23417,6 +23550,34 @@ export interface OwedSlot {
 	 * reader may not read is not named. Absent when the ask names no thing.
 	 */
 	blockedThing?: NeedsYouBlocks;
+}
+/**
+ * THE needs-you owed count, by class (decision a93a7086, founder 8 Dec 2026):
+ * every owed ask of the needs-you lens is CLASSIFIED AND COUNTED IN SQL
+ * (`needsYouSlotClassSql`, the rule's twin, held equal by its PGlite parity
+ * test), never by counting the rows of a capped page. The page kept the 100
+ * OLDEST asks, so on the founder's pod (about 262 owed) the headline read 1
+ * while 112 needed the person.
+ *
+ * Read in three steps over ONE population (`owedSessionConditions`, the
+ * page's own): the sessions that owe (ids only, no cap), whether each holds
+ * an open PR (one read, the caller's shared one when given), then one grouped
+ * pass that classifies every owed slot with the page's event clocks over
+ * those sessions. A draft counts only the slots that ask (`SLOT_HAS_ASK_SQL`,
+ * the twin of the page's filter). Returns the counts in the rule's folds
+ * (`changesToReview` 0: proposals are not slots), the HEADLINE slots (the
+ * page's `leadSlotKeys`) and the open-PR sessions (the page's PR fact, so it
+ * is never read twice). A failed read THROWS: never zero.
+ */
+export interface NeedsYouOwedCounts {
+	/** Owed asks by the rule's class; `needsYou` = the headline asks. */
+	folds: NeedsYouFoldCounts;
+	/** Every owed ask the lens counts, whatever its class. */
+	total: number;
+	/** The headline asks, keyed by {@link owedSlotKey}. */
+	headline: ReadonlySet<string>;
+	/** Owing sessions that hold an open PR (the rule's `blocksOpenPr`). */
+	openPrSessionIds: ReadonlySet<string>;
 }
 /** Where the person finds a session's asks in their Inbox. */
 export type OwedInbox = "needs-you" | "proposed";
@@ -24057,6 +24218,10 @@ export type HolderSource = {
 	from: "waiting_on";
 } | {
 	from: "roster";
+}
+/** A handed session nobody runs (0497, `nobody-running.ts`). */
+ | {
+	from: "nobody_running";
 };
 /**
  * The process the holder's agent runs in (`session_runners`, see the header):
@@ -25815,6 +25980,11 @@ export interface MachineView {
 	runsScripts: boolean;
 	/** "Wakes agents" is on: the pod may count on this computer's waker. */
 	wakesAgents: boolean;
+	/**
+	 * The work it takes, by work protocol (`agentMetadata.takes`,
+	 * `computerTakesOf`): `null` = every protocol, the default.
+	 */
+	takes: WorkProtocol[] | null;
 	/**
 	 * Its waker, as THE wake rule reads it (`computerWakerOf`): `null` = no
 	 * waker ever ran on it; `online` = it polled within the wake lease.
@@ -27808,7 +27978,7 @@ export type ExecuteCapabilityResult = {
  * A need is a SEAT a provider fills: "code host", "deploy target",
  * "payments". It is a named group of capability intents (the routing axis
  * over verbs), coarser than an intent on purpose: Stripe, Shopify, PostHog
- * and github-read all provide `[list_records, fetch_record]`, so an intent
+ * and GitHub all provide `[list_records, fetch_record]`, so an intent
  * cannot tell payments from analytics from a code host. A capability pack
  * DECLARES which needs it fills (`fills`); a space BINDS each need once, to
  * one provider, shared by its members (`installation_bindings` rows with no
@@ -29368,8 +29538,10 @@ export type AssignmentTarget = (typeof ASSIGNMENT_TARGETS)[number];
  *                them (pull);
  *   not_member   the pool is a room and the agent is not in it;
  *   paused       a person paused it.
+ * (`wrong_work` is the hand-off's own refusal, `handOffRefusal`: the route
+ * reads no session.)
  */
-export type RouteRefusal = "not_member" | "not_owned" | "paused" | "wrong_reach";
+export type RouteRefusal = Exclude<RouteRefusalReason, "wrong_work">;
 export interface HandoffComputer {
 	/**
 	 * The computer's own principal. Always set since 29 Nov 2026: a key
@@ -29417,7 +29589,8 @@ export interface HandoffAgent {
 	/** Why not, in `route()`'s words; `null` when it can. */
 	whyNot: RouteRefusal | null;
 	/**
-	 * pull: it called the pod within `PULL_LIVE_WINDOW_MS`; dispatch: its
+	 * pull: a runner served it within `PULL_LIVE_WINDOW_MS` (`nobodyRuns ===
+	 * false`; a key used by a conversation is not a runner); dispatch: its
 	 * binding resolves without an error; pod: the pod runs it itself.
 	 */
 	live: boolean;
@@ -29425,7 +29598,7 @@ export interface HandoffAgent {
 	lastSeenAt: string | null;
 	/**
 	 * The newest call a process RUNNING this agent made (`X-Synap-Runner`,
-	 * 0385); `null` = no runner ever said so. `live` does not read it yet.
+	 * 0385); `null` = no runner ever said so. A pull agent's `live` reads it.
 	 */
 	servedAt: string | null;
 	/**
@@ -29658,6 +29831,70 @@ export type PreApprovalEligibility = {
 	eligible: false;
 	reason: PreApprovalIneligibleReason;
 };
+/**
+ * The unified gov-config settings payload — the ONE door for AI/cron/human to
+ * propose a change to `governance_rules` / `governance_ceilings` /
+ * `config_settings`. Sensitivity is enforced at the GATE (a loosening change
+ * always proposes — see `isLooseningSettingsChange` in permission-check.ts);
+ * on approval the change is applied here, dispatched on `store` + `op`.
+ */
+export interface SettingsUpdateProposalData {
+	store: "config_settings" | "governance_ceilings" | "governance_rules";
+	op: "revoke" | "set";
+	principalKind?: "agent" | "any";
+	agentUserId?: string | null;
+	scopeKind?: "pod" | "workspace";
+	workspaceId?: string | null;
+	targetKind?: "action" | "capability" | "profile";
+	targetPattern?: string;
+	targetProfile?: string | null;
+	verdict?: "auto" | "propose";
+	/** Any `governance_ceilings` axis (the caps fold, W1c). */
+	axis?: GovernanceCeilingAxis;
+	/** A ceiling for ONE thing (e.g. `{ type: "automation", id }`); omit = every one. */
+	subject?: {
+		id: string;
+		type: string;
+	} | null;
+	limitValue?: number;
+	configScopeKind?: ConfigScopeKind;
+	scopeRef?: string | null;
+	capabilityId?: string | null;
+	text?: string;
+	posture?: "auto" | "propose";
+	/**
+	 * A pod setting the governance reads, versioned: a number
+	 * (`POD_NUMBER_SETTINGS`) or one of a choice's options
+	 * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
+	 */
+	podSetting?: {
+		key: PodNumberSettingKey;
+		value: number;
+	} | {
+		key: PodChoiceSettingKey;
+		value: string;
+	};
+	targetId?: string;
+	agentName?: string | null;
+	currentLimit?: number;
+	pendingCount?: number;
+	nextRungFromProposalId?: string;
+	fromCleanupPack?: CleanupPackRuleLineage;
+}
+/** Which cleanup pack item asked for a rule (`SettingsUpdateProposalData.fromCleanupPack`). */
+export interface CleanupPackRuleLineage {
+	packId: string;
+	itemRef: string;
+	/** `analysis` = an agent's analysis found it; `scan` = the hygiene cron. */
+	origin: "analysis" | "scan";
+	/** The agent that filed the pack, when one did. */
+	filedByAgentUserId: string | null;
+}
+export interface ApplyGovConfigChangeResult {
+	rows: number;
+	ids: string[];
+	subject: SettingsUpdateProposalData["store"];
+}
 type GovernanceRuleDraft$1 = ReturnType<typeof nextRungRuleDraft>;
 export interface NextRungProjection {
 	proposalId: string;
@@ -29758,60 +29995,6 @@ export interface PlatformFloor {
 	note?: string;
 	switchedBy?: FloorClassPattern;
 }
-/**
- * The unified gov-config settings payload — the ONE door for AI/cron/human to
- * propose a change to `governance_rules` / `governance_ceilings` /
- * `config_settings`. Sensitivity is enforced at the GATE (a loosening change
- * always proposes — see `isLooseningSettingsChange` in permission-check.ts);
- * on approval the change is applied here, dispatched on `store` + `op`.
- */
-export interface SettingsUpdateProposalData {
-	store: "config_settings" | "governance_ceilings" | "governance_rules";
-	op: "revoke" | "set";
-	principalKind?: "agent" | "any";
-	agentUserId?: string | null;
-	scopeKind?: "pod" | "workspace";
-	workspaceId?: string | null;
-	targetKind?: "action" | "capability" | "profile";
-	targetPattern?: string;
-	targetProfile?: string | null;
-	verdict?: "auto" | "propose";
-	/** Any `governance_ceilings` axis (the caps fold, W1c). */
-	axis?: GovernanceCeilingAxis;
-	/** A ceiling for ONE thing (e.g. `{ type: "automation", id }`); omit = every one. */
-	subject?: {
-		id: string;
-		type: string;
-	} | null;
-	limitValue?: number;
-	configScopeKind?: ConfigScopeKind;
-	scopeRef?: string | null;
-	capabilityId?: string | null;
-	text?: string;
-	posture?: "auto" | "propose";
-	/**
-	 * A pod setting the governance reads, versioned: a number
-	 * (`POD_NUMBER_SETTINGS`) or one of a choice's options
-	 * (`POD_CHOICE_SETTINGS`, e.g. `governance.read_recipe_trust`).
-	 */
-	podSetting?: {
-		key: PodNumberSettingKey;
-		value: number;
-	} | {
-		key: PodChoiceSettingKey;
-		value: string;
-	};
-	targetId?: string;
-	agentName?: string | null;
-	currentLimit?: number;
-	pendingCount?: number;
-	nextRungFromProposalId?: string;
-}
-export interface ApplyGovConfigChangeResult {
-	rows: number;
-	ids: string[];
-	subject: SettingsUpdateProposalData["store"];
-}
 /** Where a kept version stands. Derived on read, never stored. */
 export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
 export interface RendererStatus {
@@ -29835,6 +30018,18 @@ export type RendererHostModulesRead = {
 	notModified: false;
 	setSha256: string;
 };
+/** One module of the set, by name and the sha256 its install recorded. */
+export interface RendererHostModuleManifestEntry {
+	module: string;
+	sha256: string;
+}
+/** The active set without any source: what a host needs to ask for each module by its sha. */
+export interface RendererHostModuleManifest {
+	setSha256: string;
+	kitExports: string[];
+	/** EVERY module of the set, kit layers included, by module name. */
+	modules: RendererHostModuleManifestEntry[];
+}
 /** A column→property routing decision for ONE CSV header. Mirrors the IS plan's
  *  `ColumnMappingProposal` but only the fields ingestion needs. */
 export interface CsvColumnPlan {
@@ -30251,9 +30446,12 @@ export interface NotificationDef {
 	 *   neither is true, because whatever it announced has been resolved. A
 	 *   pointer row's `sourceId` must be the session id.
 	 * - `"from_system"` — no real asker raised it: news the pod wrote on nobody's
-	 *   behalf (a blocker closed). Never a headline row: it sits in the needs-you
-	 *   rule's `from_system` fold (`needsYouClass: "from_system"`), counted in
-	 *   `count.folds.fromSystem`, never dropped.
+	 *   behalf (a blocker closed, a status signal, an automation that stopped or
+	 *   spoke). Never a headline row: it sits in the needs-you rule's
+	 *   `from_system` fold (`needsYouClass: "from_system"`), counted in
+	 *   `count.folds.fromSystem`, never dropped, and files under the `heads-up`
+	 *   review package, never `questions` (decision a93a7086 Q9: notifications
+	 *   leave Needs-you and the questions package for a Heads-up lane).
 	 * - `"suggestion"` — something an AI offered on its own initiative (a nudge,
 	 *   an insight, a briefing). It NEVER counts toward needs-you. It goes to
 	 *   its own sibling bucket instead: `signals.list({ lens: "suggestions" })`
@@ -30393,6 +30591,74 @@ export interface LibraryKeepAliveSettings {
 	/** Days unseen before an ungrouped, unbuilt item is archived. 0 = never. */
 	archiveAfterDays: number;
 }
+export interface PressureAverages {
+	someAvg10: number | null;
+	someAvg60: number | null;
+	fullAvg10: number | null;
+	fullAvg60: number | null;
+}
+export interface UsageBlock {
+	totalBytes: number | null;
+	availableBytes: number | null;
+	usedPct: number;
+}
+export interface DiskReading {
+	/** `data` (the pod's volumes) or `docker` (images, build cache). */
+	label: string;
+	path: string | null;
+	/** df's Filesystem column: two labels on one filesystem share it. */
+	device: string | null;
+	totalBytes: number | null;
+	usedBytes: number | null;
+	availBytes: number | null;
+	usedPct: number;
+}
+export interface HostResources {
+	version: 1;
+	sampledAt: string;
+	hostKind: string | null;
+	memory: UsageBlock | null;
+	swap: UsageBlock | null;
+	pressure: {
+		cpu: PressureAverages | null;
+		io: PressureAverages | null;
+		memory: PressureAverages | null;
+	};
+	load: {
+		avg1: number;
+		avg5: number | null;
+		cores: number;
+	} | null;
+	disks: DiskReading[];
+	/**
+	 * Labels the host listed for a filesystem already in `disks` (one disk
+	 * under two names): the alert of such a label is the kept disk's, so an
+	 * old alert under it clears instead of hanging as "unavailable" for ever.
+	 */
+	mergedLabels: string[];
+	docker: {
+		buildCacheBytes: number | null;
+		/** Every image layer Docker holds; null from a sampler that does not say it. */
+		imagesBytes: number | null;
+		imagesReclaimableBytes: number | null;
+		sampledAt: string | null;
+	} | null;
+}
+/**
+ * `ok` = a record was read; `absent` = the host has never written one (an
+ * older host with no sampler, or the deploy dir is not mounted); `unreadable`
+ * = the file exists but could not be read or is not a resources record.
+ * Three different facts: a consumer never folds `unreadable` into `absent`.
+ */
+export type HostReadingsRead = {
+	read: "ok";
+	resources: HostResources;
+} | {
+	read: "absent";
+} | {
+	error: string;
+	read: "unreadable";
+};
 declare const THRESHOLD_METRICS: readonly [
 	"memory",
 	"swap",
@@ -30479,70 +30745,33 @@ export interface HostActionsStatus {
 		read: "not_ready";
 	};
 }
-declare const BACKUP_EVERY_MINUTES: readonly [
-	15,
-	60,
-	360,
-	1440
-];
-export type BackupEveryMinutes = (typeof BACKUP_EVERY_MINUTES)[number];
-declare const DRILL_EVERY_DAYS: readonly [
-	7,
-	14,
-	30
-];
-export type DrillEveryDays = (typeof DRILL_EVERY_DAYS)[number];
-export interface BackupScopePlan {
-	enabled: boolean;
-	/**
-	 * Ids of off-host destinations (`BackupDestination.id`). `null`: not known,
-	 * because the host has not said where its off-site copies go (no
-	 * base.json, or an unreadable one: finding cfb51850). Unknown is never
-	 * "none": the host then keeps doing what `.env` says.
-	 */
-	destinations: string[] | null;
+export type StorageCategoryKey = "backups" | "buildCache" | "database" | "files" | "images";
+export interface StorageCategory {
+	key: StorageCategoryKey;
+	/** null = not measured (never 0 for unknown). */
+	bytes: number | null;
+	/** For backups: the dumps, the staging copy and the cache. */
+	parts?: Array<{
+		bytes: number | null;
+		key: "cache" | "dumps" | "mirror";
+	}>;
+	/** When it was measured, when the source says. */
+	sampledAt: string | null;
 }
-export interface BackupPlan {
-	version: 1;
-	/** The master switch. */
-	enabled: boolean;
-	database: BackupScopePlan & {
-		everyMinutes: BackupEveryMinutes;
-	};
-	/** Files are copied with each database run, never on their own clock. */
-	files: BackupScopePlan;
-	drill: {
-		everyDays: DrillEveryDays;
-	};
+export interface StorageDisk {
+	label: string;
+	totalBytes: number | null;
+	usedBytes: number | null;
+	availBytes: number | null;
+	categories: StorageCategory[];
+	/** Used less the categories, when every one was measured; else null. */
+	otherBytes: number | null;
 }
-/** An off-host place the host has (today: the repository in `.env`). */
-export interface BackupDestination {
-	id: string;
-	/** `synap`: Synap's vault (a CP-registered pod's b2 repository). */
-	kind: "repository" | "synap";
-	/** The repository URL with any user:password removed. */
-	display: string | null;
-}
-/** What the backup loop reports it has (`state/backup-plan/base.json`). */
-export interface BackupBase {
-	/** When the loop last wrote it. */
-	sampledAt: string;
-	destinations: BackupDestination[];
-}
-/** A move that weakens what is copied (decision D2): each needs a fresh sign-in. */
-export type WeakeningMove = "backups_off" | "database_last_offsite_removed" | "database_off" | "files_last_offsite_removed" | "files_off";
-export interface PlanView {
-	plan: BackupPlan;
-	/** `default`: nothing saved yet, this is what the host does by default. */
-	source: "default" | "saved";
-	/**
-	 * null when the backup loop has not said where its off-site copies go (a
-	 * fresh pod, or base.json unreadable): the places are then unknown, never
-	 * "none" (finding cfb51850).
-	 */
-	base: BackupBase | null;
-	/** false with `base: null`: the page says the places are not known yet. */
-	placesKnown: boolean;
+export interface StorageUsage {
+	/** The host's readings: fresh, stale, unreadable or absent (as health reads them). */
+	hostRead: HostReadingsRead["read"];
+	hostSampledAt: string | null;
+	disks: StorageDisk[];
 }
 /**
  * Broker trust diagnostics — WHY a Control-Plane-brokered pod can or cannot
@@ -30987,6 +31216,14 @@ export interface SessionUnitCounts {
 		runnerState: string | null;
 		status: string;
 	} | null;
+	/**
+	 * Handed to an agent nobody runs (0497, `listSessionsNobodyRuns`, the
+	 * Inbox's own read, wait kind `agent_not_running`): THE rule's other
+	 * permission input (`waitsOnYouToRun`). `null` = that read FAILED. Always
+	 * set by `attachPathSections`; absent on a member row (`withViewerRole`):
+	 * starting the agent is the owner's.
+	 */
+	notRunning?: boolean | null;
 }
 export type SessionInteractionType = "triggered" | "updated";
 export interface SessionInteraction {
@@ -32357,25 +32594,6 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
-/**
- * `projects.adminList` — every project on the pod, as a CARD reads it
- * (founder, 6 Dec 2026, decision 8ec6b558: pod admin's "app store" grid of
- * Projects; each card shows what the project is and what it is linked to).
- *
- * `projects.list` returns only the caller's own projects; this is the pod-wide
- * twin for a pod admin (checked by `podAdminProcedure`), with no membership
- * floor. tRPC only: the Hub has no admin twin for projects (its admin reads
- * are pod-admin pages, which speak tRPC).
- *
- * Three independent queries, run together, whatever the number of projects
- * (read-performance: no N+1, no whole JSONB in a list):
- *   1. the projects with their main goal's name (a left join on the
- *      `main_goal_id` pointer, uuid to uuid);
- *   2. goal counts per project, grouped: total, and open = LIVE
- *      (`LIVE_PROJECT_TRACK_STATUSES`, the one live set);
- *   3. the spaces each project USES (`project --uses--> workspace` links,
- *      the one project↔space usage edge), oldest link first, as `get` does.
- */
 export interface AdminProjectRef {
 	id: string;
 	name: string;
@@ -33578,7 +33796,9 @@ export type SignalKind =
  * (a question, a plan to accept) (0384; decision D-R1, the rule's
  * `classifyRunnerWait`). ONE row per session, whatever its runners; the
  * door is the session. Its runner word rides in `why`, its wait kind in
- * `waitKind` (`approval` / `answer`, the one runner order).
+ * `waitKind` (`approval` / `answer`, the one runner order). Also a session
+ * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
+ * kind `agent_not_running`, the person starts it or picks another runner.
  */
  | "session-permission"
 /**
@@ -34089,13 +34309,22 @@ export interface OwedSlotSignalInput {
 	blockerKey?: string;
 	clearedBy?: SlotClearedBy;
 }
-/** One session waiting for the person at the terminal (`listSessionsWaitingForPermission`). */
+/**
+ * One session waiting for the person at the terminal
+ * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ */
 export interface PermissionSessionSignalInput {
 	id: string;
 	title: string | null;
 	goal: string | null;
-	/** Its most urgent live runner word: `needs_permission` or `needs_answer`. */
-	runnerState: LiveRunnerState;
+	/** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
+	runnerState: LiveRunnerState | null;
+	/** Nobody runs the agent it was handed to (0497): that agent. */
+	notRunning?: {
+		agentName: string | null;
+		agentUserId: string;
+	};
 	/** When its longest-waiting live runner began to wait. */
 	since: Date;
 	projectId?: string | null;
@@ -38641,81 +38870,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				message: string;
 				status: string;
-			};
-		}>;
-	}>>;
-	backups: import("@trpc/server").TRPCBuiltRouter<{
-		ctx: Context;
-		errorShape: {
-			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
-			data: {
-				candidates?: {
-					id: string;
-					title: string | null;
-					type: string;
-				}[] | undefined;
-				captureQuestionStatus?: string | undefined;
-				causeUrl?: string | undefined;
-				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
-				currentStatus?: string | null;
-				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
-				expectedStatus?: string | null;
-				fieldErrors?: FieldErrors;
-				httpStatus: number;
-				opRef?: string | undefined;
-				path?: string;
-				pendingProposalId?: string | undefined;
-				proposalId?: string | undefined;
-				reasonCode?: string;
-				stack?: string;
-			};
-			message: string;
-		};
-		meta: object;
-		transformer: true;
-	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		getPlan: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
-			meta: object;
-			output: PlanView;
-		}>;
-		setPlan: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				confirmed?: boolean | undefined;
-				plan: {
-					database: {
-						destinations: string[] | null;
-						enabled: boolean;
-						everyMinutes: 60 | 15 | 1440 | 360;
-					};
-					drill: {
-						everyDays: 7 | 30 | 14;
-					};
-					enabled: boolean;
-					files: {
-						destinations: string[] | null;
-						enabled: boolean;
-					};
-					version: 1;
-				};
-			};
-			meta: object;
-			output: {
-				base: BackupBase | null;
-				moves: WeakeningMove[];
-				placesKnown: boolean;
-				plan: BackupPlan;
-				reauth?: undefined;
-				source: "default" | "saved";
-				status: "saved";
-			} | {
-				moves: WeakeningMove[];
-				reauth: boolean;
-				status: "confirm_required";
-			} | {
-				moves: WeakeningMove[];
-				reauth?: undefined;
-				status: "reauth_required";
 			};
 		}>;
 	}>>;
@@ -44212,6 +44366,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					documentId: string;
 				} | undefined;
 				expectedLabel?: string | undefined;
+				reads?: unknown;
 				refreshAutomationId?: string | null | undefined;
 				scope?: unknown;
 				title: string;
@@ -44258,6 +44413,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				canEdit: boolean;
+				canShare?: boolean;
 				content: string;
 				contentOmitted?: "binary" | undefined;
 				document: {
@@ -44291,6 +44447,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				editReason: "not_member" | "not_owner" | "pod_shared_read" | "view_only" | null;
 				fileUrlPath?: string | undefined;
 				format: "raw" | "readable";
+				owner?: DocumentOwner | null;
 			};
 		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
@@ -44522,6 +44679,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				content: string;
 				language?: string | undefined;
 				mimeType?: string | undefined;
+				reads?: unknown;
 				title?: string | undefined;
 				type: "code" | "docx" | "html" | "markdown" | "pdf" | "text";
 				workspaceId?: string | undefined;
@@ -46314,7 +46472,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "decision" | "person" | "proposal" | "pull_request" | "session" | "slot" | "thing";
 								label: string;
 								url?: string | undefined;
-								waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 							} | null;
 							unlocks: {
 								label: string;
@@ -46324,7 +46482,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								blockedReason: string | null;
 								blockerKey: string | null;
 								reason: "access" | "another_work" | "approval" | "date" | "external" | "input" | "outside_world";
-								waitKind: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
+								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
 							} | null;
 						} | {
 							status: "unavailable";
@@ -46405,7 +46563,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "decision" | "person" | "proposal" | "pull_request" | "session" | "slot" | "thing";
 								label: string;
 								url?: string | undefined;
-								waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 							} | null;
 							unlocks: {
 								label: string;
@@ -46415,7 +46573,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								blockedReason: string | null;
 								blockerKey: string | null;
 								reason: "access" | "another_work" | "approval" | "date" | "external" | "input" | "outside_world";
-								waitKind: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
+								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
 							} | null;
 						} | {
 							status: "unavailable";
@@ -47707,7 +47865,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -49116,7 +49274,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -53694,7 +53852,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							dateBinding?: string | undefined;
 							on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 							refFrom?: string | undefined;
-							waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+							waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 						} | undefined;
 					}[];
 					profileKind: "kind" | "role";
@@ -53768,7 +53926,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						dateBinding?: string | undefined;
 						on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 						refFrom?: string | undefined;
-						waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					} | undefined;
 				}[];
 				profileKind: "kind" | "role";
@@ -53797,6 +53955,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				spaces: {
 					kind: "library" | "producing";
 					label: string;
+					made?: {
+						as?: "helper" | undefined;
+						count: number;
+						label: string;
+						latestAt: string | null;
+						plural: string;
+						profileSlug: string;
+						windowDays: number;
+					}[] | undefined;
 					name: string;
 					produces: {
 						as?: "helper" | undefined;
@@ -53866,7 +54033,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						live: boolean;
 						sessionId: string;
 						since: string;
-						waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					}[];
 					workspaceId: string | null;
 				}[];
@@ -53894,7 +54061,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					live: boolean;
 					sessionId: string;
 					since: string;
-					waitKind?: "access" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+					waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					workspaceId: string | null;
 				}[];
 			};
@@ -54173,6 +54340,52 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId?: undefined;
 				runsScripts: boolean;
 				status: "updated";
+			};
+		}>;
+		setTakes: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				takes: ("code" | "work-folder")[] | null;
+			};
+			meta: object;
+			output: {
+				proposalId: string;
+				status: "proposed";
+				takes?: undefined;
+			} | {
+				proposalId?: undefined;
+				status: "updated";
+				takes: ("code" | "work-folder")[] | null;
 			};
 		}>;
 		setWakesAgents: import("@trpc/server").TRPCMutationProcedure<{
@@ -59006,6 +59219,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				thresholds: ResourceAlertThresholds;
 			};
 		}>;
+		storage: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: StorageUsage;
+		}>;
 	}>>;
 	preferences: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
@@ -59244,6 +59462,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+							"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 							questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -59297,6 +59516,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+					"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 					questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -59312,6 +59532,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						bookkeeping?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"data-changes"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"hand-offs"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
+						"heads-up"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						"how-things-work"?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						knowledge?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
 						questions?: "by-agent" | "by-session" | "cards" | "diff" | "gallery" | "list" | undefined;
@@ -59457,7 +59678,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -61337,6 +61558,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: ProjectAutomation[];
 			};
 		}>;
+		cards: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminProjectCard[];
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				colorSlot?: number | null | undefined;
@@ -62221,7 +62447,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				objectRefs?: Record<string, ProposalObjectRef>;
 				onBehalfOfName?: string;
 				originChannelName?: string;
-				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+				package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 				playbookName?: string;
 				policyReason?: string;
 				principal?: ProposalPrincipal;
@@ -62278,7 +62504,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				classifyNeedsYou?: boolean | undefined;
 				excludeDraftSessions?: boolean | undefined;
 				limit?: number | undefined;
-				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
+				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				scanLimit?: number | undefined;
@@ -62322,7 +62548,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				excludeBookkeeping?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
-				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
+				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				proposalIds?: string[] | undefined;
@@ -62379,7 +62605,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					objectRefs?: Record<string, ProposalObjectRef>;
 					onBehalfOfName?: string;
 					originChannelName?: string;
-					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -62474,7 +62700,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					objectRefs?: Record<string, ProposalObjectRef>;
 					onBehalfOfName?: string;
 					originChannelName?: string;
-					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "how-things-work" | "knowledge" | "questions" | "releases";
+					package: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases";
 					playbookName?: string;
 					policyReason?: string;
 					principal?: ProposalPrincipal;
@@ -62930,6 +63156,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		presenceTicket: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				expiresAt: string;
+				ticket: string;
+				userId: string;
+			};
+		}>;
 		roomTicket: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				access?: "edit" | "read" | undefined;
@@ -63383,6 +63618,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: RendererHostModuleManifest;
+		}>;
 		hostModules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				knownSetSha256?: string | undefined;
@@ -64869,6 +65109,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					owed: (OwedSlotSignalInput & {
 						workspaceId: string | null;
 					})[];
+					owedCounts: NeedsYouOwedCounts | null;
 					owedTruncated: boolean;
 					permission: {
 						sessions: PermissionSessionSignalInput[];
@@ -65090,7 +65331,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				error?: string;
+				errorClass?: string;
 				executionTimeMs: number;
+				held?: unknown;
+				providerRef?: string;
 				result?: unknown;
 				success: boolean;
 			} | {
@@ -66138,6 +66382,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				projectFilter?: string | null | undefined;
 				projectId?: string | null | undefined;
 				surface: {
 					kind: "cell";
@@ -66223,11 +66468,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				title: string;
 			};
 			meta: object;
-			output: SurfaceWriteProposed | {
+			output: (SurfaceWriteProposed & {
+				warnings?: string[];
+			}) | ({
 				openUrl: string;
 				status: "created";
 				surface: SurfaceRef;
-			};
+			} & {
+				warnings?: string[];
+			});
 		}>;
 		detach: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -71182,6 +71431,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			}[];
 		}>;
+		overview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: AdminSpaceOverview[];
+		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				definition: Record<string, unknown>;
@@ -71420,6 +71674,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				success: boolean;
+			};
+		}>;
+		setHealthIgnore: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clear?: boolean | undefined;
+				key: string;
+				reason?: string | undefined;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
+				status: "updated";
 			};
 		}>;
 		setIntelligenceService: import("@trpc/server").TRPCMutationProcedure<{

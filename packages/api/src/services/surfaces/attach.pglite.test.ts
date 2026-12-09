@@ -57,7 +57,12 @@ vi.mock("../../utils/domain-mutation.js", () => ({
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { surfacesRouter } from "../../routers/surfaces.js";
 import { entitiesRouter } from "../../routers/entities.js";
-import { applyApprovedSurfaceLink } from "./attach.js";
+import { drizzleSql } from "@synap/database";
+import {
+  applyApprovedSurfaceLink,
+  replaceSlot,
+  replaceSlotLockKey,
+} from "./attach.js";
 import { applyCreateSurface } from "./create.js";
 
 const ALICE = randomUUID();
@@ -619,5 +624,41 @@ describe("replacing an object's look in a slot", () => {
       before,
     ]);
     expect(kept.rows).toHaveLength(1);
+  });
+
+  // PGlite is ONE connection: two racers are serialized by its transaction
+  // mutex, so the race itself needs real Postgres. What this proves is the
+  // fix's reach: the object's lock is HELD while the slot is written and
+  // read (the negative control, no lock, finds none held).
+  it("one slot write per object at a time: the object's advisory lock is held inside the write", async () => {
+    const board = randomUUID();
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, category) values ($1,$2,$3,'Home','table','structured')`,
+      [board, W, ALICE]
+    );
+    const anchor = { kind: "workspace" as const, id: W };
+    let held: number | null = null;
+    await replaceSlot({
+      anchor,
+      slot: "detail",
+      surface: { type: "view", id: board },
+      makeSurface: async (tx) => {
+        const res = (await tx.execute(
+          drizzleSql`select count(*)::int as n from pg_locks
+            where locktype = 'advisory' and granted
+              and objid::bigint = (hashtext(${replaceSlotLockKey(anchor)})::bigint & 4294967295)`
+        )) as unknown as { rows: Array<{ n: number }> };
+        held = res.rows[0]?.n ?? 0;
+      },
+      workspaceId: W,
+      userId: ALICE,
+    });
+    expect(held).toBe(1);
+    const homes = await q<{ to_id: string }>(
+      `select to_id from links where from_type='workspace' and from_id=$1
+         and link_type='attaches' and metadata->>'slot' = 'detail'`,
+      [W]
+    );
+    expect(homes.rows.map((r) => r.to_id)).toEqual([board]);
   });
 });

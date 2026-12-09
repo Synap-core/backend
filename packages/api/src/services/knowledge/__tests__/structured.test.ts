@@ -9,8 +9,9 @@
  *
  * Invariants:
  *   1. The user floor is ALWAYS intersected (a floor door is always AND-ed in).
- *   2. `includeGlobals` is passed (ORs pod-wide `workspaceId IS NULL` rows) on the
- *      no-project lane — pod-scoped kinds must never be hidden by a workspace lens.
+ *   2. An explicit workspace lens lists what is IN that space only: no
+ *      `includeGlobalsInLens` (the caller's other pod-wide rows never bleed in,
+ *      report fd03bd6d), and with a project lens too the space still narrows.
  *   3. The status filter is applied ONLY for the `task` profile (and only when the
  *      spoken word maps to a seeded enum).
  *
@@ -208,11 +209,11 @@ describe("structuredLookup — the listing rule (FB1020 B5)", () => {
   });
 });
 
-describe("structuredLookup — includeGlobals ORs pod-wide rows", () => {
-  // `includeGlobalsInLens` is accessScopeWhere's name for what the old floor
-  // called `includeGlobals: true` — surface pod-wide globals under a lens. The
-  // capability is unchanged; only the door it is passed through moved.
-  it("passes includeGlobalsInLens:true to the access floor (no-project lane)", async () => {
+describe("structuredLookup — a workspace lens is the space, never pod-wide", () => {
+  // It used to pass `includeGlobalsInLens: true`, so a Demo-scoped "list my
+  // notes" enumerated every pod-wide personal note of the caller (report
+  // fd03bd6d). The lens is the caller's explicit filter (decision 756c740f).
+  it("passes the space lens WITHOUT pod-wide globals (no-project lane)", async () => {
     await structuredLookup({
       profileSlug: "task",
       userId: USER,
@@ -220,11 +221,32 @@ describe("structuredLookup — includeGlobals ORs pod-wide rows", () => {
       limit: 10,
     });
     const floor = conditionsOf().find((c) => c?._tag === "accessScopeWhere");
-    // The stub captures the call's single options object as `args`.
     expect(floor?.args).toMatchObject({
-      includeGlobalsInLens: true,
       workspaceLens: "ws-1",
+      facetLens: true,
     });
+    expect(floor?.args.includeGlobalsInLens).toBeUndefined();
+  });
+
+  it("with a project lens too, the space still narrows the rows", async () => {
+    await structuredLookup({
+      profileSlug: "task",
+      userId: USER,
+      workspaceId: "ws-1",
+      projectId: "proj-1",
+      limit: 10,
+    });
+    const narrows = conditionsOf().filter(
+      (c) => c?._tag === "accessScopeWhere" && c.args.workspaceLens === "ws-1"
+    );
+    expect(narrows).toHaveLength(1);
+    expect(narrows[0].args).toMatchObject({ facetLens: true });
+  });
+
+  it("with no space, nothing narrows to one (every row the caller can see)", async () => {
+    await structuredLookup({ profileSlug: "task", userId: USER, limit: 10 });
+    const floor = conditionsOf().find((c) => c?._tag === "accessScopeWhere");
+    expect(floor?.args.workspaceLens).toBeUndefined();
   });
 });
 

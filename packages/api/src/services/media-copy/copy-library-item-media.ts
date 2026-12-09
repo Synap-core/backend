@@ -4,27 +4,28 @@
  * days; Build runs later and must never re-fetch).
  *
  * Lives in media-copy/, not library/: it is the SAME media-copy system as the
- * entity copy — one guarded download door (`openGuardedMedia`, via
- * `fetchExternalImage` / `fetchExternalVideoToSink`), one store-only door
- * (`storeDocumentFromBuffer`; a video adopts its streamed object through the
- * body door's stored-object mode), one marking (`media-copy-documents.ts`),
- * one failure vocabulary. Only the OWNER differs: a Library item (a
- * `documents` row with `metadata.importItem`) instead of an entity.
+ * entity copy — THE byte layer of the one door for outside media
+ * (`acquireMediaBytes`, `as: copy`: guarded fetch, the one sniff rule, THE
+ * per-type table, the store), one marking (`media-copy-documents.ts`), one
+ * failure vocabulary (`copyFailureReason`). Only the OWNER differs: a Library
+ * item (a `documents` row with `metadata.importItem`) instead of an entity,
+ * and its record stays its own.
  *
  *   plan    → the reader's `UrlReadMedia[]`: http(s), one per URL, ordered,
  *             ≤ `URL_READ_MEDIA_MAX`; minus what the item already holds (a
  *             live copy of that URL) and what it gave up on (a permanent
  *             refusal, or a transient one tried `MAX_TRANSIENT_ATTEMPTS`).
- *   image   → `fetchExternalImage` (SSRF guard, ≤ 25 MB, magic bytes).
- *   video   → `fetchExternalVideoToSink` STREAMED into `storage.uploadStream`
- *             (mp4/webm sniffed from the bytes, ≤ `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES`,
- *             default 1 GiB) — never buffered; its sha256 is the checksum the
- *             storage upload computes as the bytes pass (one hash pass).
+ *   image   → buffered, sniffed, under THE per-type table's image bound.
+ *   video   → STREAMED into storage (mp4/webm sniffed from the bytes, under
+ *             THE per-type video ceiling, narrowed by
+ *             `SYNAP_LIBRARY_MEDIA_VIDEO_MAX_BYTES`) — never buffered; its
+ *             sha256 is the checksum the storage upload computes as the
+ *             bytes pass (one hash pass).
  *   dedup   → the per-user bytes ledger (`metadata.intakeSource.fileSha256`,
- *             `findStoredDocumentBySha256`): the same bytes already stored as
- *             a document of this mime are REUSED (a streamed duplicate's
- *             object is deleted); new copies are written with the key so the
- *             next one finds them.
+ *             `findStoredDocumentBySha256`, the copy's `reuse`): the same
+ *             bytes already stored as a document of this mime are REUSED (a
+ *             streamed duplicate's object is deleted); new copies are
+ *             written with the key so the next one finds them.
  *   record  → `metadata.importMedia` (LibraryItemMedia[], by `order`),
  *             `importMediaFailed` (the count clients show) and
  *             `importMediaFailures` (reason + attempts per URL) on the ITEM
@@ -42,7 +43,6 @@
  * `failed` with the error — never the "nothing owed" of a run with no work.
  */
 
-import { randomUUID } from "node:crypto";
 import {
   db as defaultDb,
   documents,
@@ -59,18 +59,10 @@ import {
   readLibraryItemMedia,
   type LibraryItemMedia,
 } from "@synap-core/types/imports";
-import { storeDocumentFromBuffer } from "../../routers/file-upload.js";
-import {
-  findStoredDocumentBySha256,
-  fileSha256Of,
-} from "../intake/known-source-hashes.js";
-import { fetchExternalImage, type ImageFetchResult } from "./fetch-image.js";
-import {
-  fetchExternalVideoToSink,
-  type VideoFetchResult,
-} from "./fetch-video.js";
-import { filenameFor } from "./copy-entity-media.js";
-import { isStorageUnconfigured } from "./storage-unavailable.js";
+import { COPY_IMAGE_MAX_BYTES } from "@synap-core/types/capability-media";
+import { acquireMediaBytes, type AcquireDeps } from "./acquire-media-bytes.js";
+import { libraryMediaVideoMaxBytes } from "./fetch-video.js";
+import { copyFailureReason } from "./media-plan.js";
 import { liveDocumentIds } from "./live-documents.js";
 import {
   mergeLibraryMedia,
@@ -82,7 +74,6 @@ import {
 } from "./library-media-record.js";
 import { libraryMediaCopyMetadata } from "./media-copy-documents.js";
 import { emitLibraryItemUpdated } from "../../utils/event-emit.js";
-import type { CopiedVideoMime } from "./video-sniff.js";
 
 const logger = createLogger({ module: "library-media-copy" });
 
@@ -112,26 +103,11 @@ export interface CopyLibraryItemMediaResult {
 
 export interface CopyLibraryItemMediaDeps {
   database?: typeof defaultDb;
-  fetchImage?: (url: string) => Promise<ImageFetchResult>;
-  fetchVideo?: <T>(
-    url: string,
-    sink: (body: AsyncIterable<Uint8Array>, mime: CopiedVideoMime) => Promise<T>
-  ) => Promise<VideoFetchResult<T>>;
-  store?: typeof storeDocumentFromBuffer;
-  /** Stream an object into storage; `checksum` is `sha256:<hex>` of the bytes. */
-  uploadStream?: (
-    key: string,
-    body: AsyncIterable<Uint8Array>,
-    contentType: string
-  ) => Promise<{ size: number; checksum: string }>;
-  /** Adopt a streamed object as a `documents` row; returns its id. */
-  adoptStoredObject?: (args: AdoptStoredObjectArgs) => Promise<string>;
-  removeObject?: (key: string) => Promise<void>;
-  findBySha256?: (args: {
-    userId: string;
-    fileSha256: string;
-    mimeType: string;
-  }) => Promise<{ documentId: string } | null>;
+  /**
+   * The byte layer's seams (fetch, storage, retry sleep); default: the real
+   * doors. `database` rides along unless it names its own.
+   */
+  acquire?: AcquireDeps;
   /** Delete a minted copy the item does not hold (default: `deleteBody`). */
   discard?: (documentId: string) => Promise<void>;
   liveDocuments?: (ids: string[]) => Promise<Set<string>>;
@@ -147,17 +123,6 @@ export interface CopyLibraryItemMediaDeps {
   now?: () => Date;
 }
 
-interface AdoptStoredObjectArgs {
-  userId: string;
-  workspaceId: string | null;
-  title?: string;
-  storageKey: string;
-  size: number;
-  mimeType: string;
-  filename: string;
-  metadata: Record<string, unknown>;
-}
-
 type ResolvedDeps = Required<Omit<CopyLibraryItemMediaDeps, "database">> & {
   database: typeof defaultDb;
 };
@@ -167,49 +132,7 @@ function resolveCopyDeps(deps: CopyLibraryItemMediaDeps): ResolvedDeps {
   const database = deps.database ?? defaultDb;
   return {
     database,
-    fetchImage: deps.fetchImage ?? ((u) => fetchExternalImage(u)),
-    fetchVideo:
-      deps.fetchVideo ?? ((u, sink) => fetchExternalVideoToSink(u, sink)),
-    store: deps.store ?? storeDocumentFromBuffer,
-    findBySha256:
-      deps.findBySha256 ??
-      ((a) => findStoredDocumentBySha256({ database, ...a })),
-    uploadStream:
-      deps.uploadStream ??
-      (async (key, body, contentType) => {
-        const { storage } = await import("@synap/storage");
-        const meta = await storage.uploadStream(key, body, { contentType });
-        return { size: meta.size, checksum: meta.checksum };
-      }),
-    removeObject:
-      deps.removeObject ??
-      (async (key) => {
-        const { storage } = await import("@synap/storage");
-        await storage.delete(key);
-      }),
-    adoptStoredObject:
-      deps.adoptStoredObject ??
-      (async (a) => {
-        const result = await new EntityBodyService(
-          database,
-          eventRepository
-        ).setBody({
-          entityId: randomUUID(),
-          userId: a.userId,
-          workspaceId: a.workspaceId,
-          title: a.title,
-          storedObject: {
-            storageKey: a.storageKey,
-            size: a.size,
-            mimeType: a.mimeType,
-            filename: a.filename,
-            metadata: a.metadata,
-          },
-          // Nobody uploaded this: the pod copied it in the background.
-          provenance: { createdByKind: "system", createdByUserId: a.userId },
-        });
-        return result.documentId as string;
-      }),
+    acquire: { database, ...deps.acquire },
     discard:
       deps.discard ??
       ((documentId) =>
@@ -347,134 +270,59 @@ type CopyOutcome =
   | { kind: "failed"; reason: LibraryMediaFailureReason }
   | { kind: "unavailable" };
 
-// PR 3 removes this copy: the Library copy fetches and stores through acquireMediaBytes.
-async function copyOneImage(
-  m: UrlReadMedia,
-  row: ItemRow,
-  d: ResolvedDeps
-): Promise<CopyOutcome> {
-  const got = await d.fetchImage(m.url);
-  if (!got.ok) return { kind: "failed", reason: got.reason };
-  const sha = fileSha256Of(got.bytes);
-  const copied = (documentId: string, minted: boolean): CopyOutcome => ({
-    kind: "copied",
-    documentId,
-    minted,
-    mime: got.mime,
-    bytes: got.bytes.byteLength,
-    size: got,
-  });
-  const known = await d.findBySha256({
-    userId: row.userId,
-    fileSha256: sha,
-    mimeType: got.mime,
-  });
-  if (known) return copied(known.documentId, false);
-  const title = row.title?.trim() || undefined;
-  const stored = await d.store({
-    userId: row.userId,
-    workspaceId: row.workspaceId ?? null,
-    buffer: got.bytes,
-    mimeType: got.mime,
-    filename: filenameFor(m.url, got.mime),
-    title: title ? `${title} — image` : undefined,
-    storedBySystem: true,
-    metadata: libraryMediaCopyMetadata(row.id, sha),
-  });
-  return copied(stored.documentId, true);
-}
-
-const STORAGE_SHA256 = /^sha256:([0-9a-f]{64})$/;
-
-/** VIDEO — streamed into storage, adopted as a document after. */
-// PR 3 removes this copy: acquireMediaBytes streams and adopts a video the same way.
-async function copyOneVideo(
-  m: UrlReadMedia,
-  row: ItemRow,
-  d: ResolvedDeps
-): Promise<CopyOutcome> {
-  let key = "";
-  const got = await d.fetchVideo(m.url, async (body, mime) => {
-    key = `files/${row.workspaceId ?? "pod"}/${randomUUID()}/${filenameFor(m.url, mime)}`;
-    return d.uploadStream(key, body, mime);
-  });
-  if (!got.ok) {
-    if (got.reason === "store_failed" && isStorageUnconfigured(got.cause)) {
-      return { kind: "unavailable" };
-    }
-    if (got.reason === "store_failed") {
-      logger.warn(
-        { err: got.cause, itemId: row.id, sourceUrl: m.url },
-        "library-media-copy: storing the video failed"
-      );
-    }
-    return { kind: "failed", reason: got.reason };
-  }
-  const sha = STORAGE_SHA256.exec(got.stored.checksum)?.[1];
-  if (!sha) {
-    await d.removeObject(key).catch(() => undefined);
-    throw new Error("storage returned no sha256 checksum for the video");
-  }
-  const copied = (documentId: string, minted: boolean): CopyOutcome => ({
-    kind: "copied",
-    documentId,
-    minted,
-    mime: got.mime,
-    bytes: got.bytes,
-  });
-  const known = await d.findBySha256({
-    userId: row.userId,
-    fileSha256: sha,
-    mimeType: got.mime,
-  });
-  if (known) {
-    await d
-      .removeObject(key)
-      .catch((err: unknown) =>
-        logger.warn(
-          { err, key },
-          "library-media-copy: removing a duplicate video object failed"
-        )
-      );
-    return copied(known.documentId, false);
-  }
-  const title = row.title?.trim() || undefined;
-  try {
-    const documentId = await d.adoptStoredObject({
-      userId: row.userId,
-      workspaceId: row.workspaceId ?? null,
-      title: title ? `${title} — video` : undefined,
-      storageKey: key,
-      size: got.bytes,
-      mimeType: got.mime,
-      filename: key.split("/").pop() ?? "video",
-      metadata: libraryMediaCopyMetadata(row.id, sha),
-    });
-    return copied(documentId, true);
-  } catch (err) {
-    await d.removeObject(key).catch(() => undefined);
-    throw err;
-  }
-}
-
-/** One URL, every throw classified (storage missing vs this copy failed). */
+/**
+ * One URL through the byte layer (`as: copy`, marked as this item's copy,
+ * reusing the same person's bytes). Never throws: a refusal is a reason in
+ * the stored vocabulary; storage that is not configured at all is
+ * `unavailable` (every other URL would fail the same way).
+ */
 async function copyOne(
   m: UrlReadMedia,
   row: ItemRow,
   d: ResolvedDeps
 ): Promise<CopyOutcome> {
-  try {
-    return m.kind === "image"
-      ? await copyOneImage(m, row, d)
-      : await copyOneVideo(m, row, d);
-  } catch (err) {
-    if (isStorageUnconfigured(err)) return { kind: "unavailable" };
-    logger.warn(
-      { err, itemId: row.id, sourceUrl: m.url },
-      "library-media-copy: storing the copy failed"
-    );
-    return { kind: "failed", reason: "store_failed" };
+  const title = row.title?.trim() || undefined;
+  const got = await acquireMediaBytes(
+    {
+      source: { url: m.url, kind: m.kind },
+      kinds: [m.kind],
+      // The reader's URL, read as found (http too): every hop is still
+      // refused off public addresses.
+      httpsOnly: false,
+      // The operator's video cap narrows THE per-type ceiling, never widens it.
+      ...(m.kind === "video" ? { maxBytes: libraryMediaVideoMaxBytes() } : {}),
+      // An image may be 25 MB (founder, 8 Dec 2026); a video is streamed under
+      // the table's ceiling and keeps the buffered default for its fallback.
+      ...(m.kind === "image" ? { bufferedMaxBytes: COPY_IMAGE_MAX_BYTES } : {}),
+      as: {
+        kind: "copy",
+        reuse: true,
+        ...(title ? { title: `${title} — ${m.kind}` } : {}),
+        metadata: (fileSha256) => libraryMediaCopyMetadata(row.id, fileSha256),
+      },
+      owner: { userId: row.userId, workspaceId: row.workspaceId ?? null },
+    },
+    d.acquire
+  );
+  if (!got.ok) {
+    if (got.reason === "store_unavailable") return { kind: "unavailable" };
+    if (got.reason === "store_failed") {
+      logger.warn(
+        { err: got.cause, itemId: row.id, sourceUrl: m.url },
+        "library-media-copy: storing the copy failed"
+      );
+    }
+    return { kind: "failed", reason: copyFailureReason(got.reason, m.kind) };
   }
+  return {
+    kind: "copied",
+    documentId:
+      got.outcome === "stored" ? got.document.documentId : got.documentId,
+    minted: got.outcome === "stored",
+    mime: got.mime,
+    bytes: got.bytes,
+    size: got,
+  };
 }
 
 interface FailedCopy {

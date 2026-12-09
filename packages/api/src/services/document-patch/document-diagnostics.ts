@@ -64,6 +64,10 @@ import {
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
 } from "@synap-core/markdown-core/columns";
+import {
+  frameNavigations,
+  type FrameNavigationKind,
+} from "./html-navigation.js";
 
 export const DOCUMENT_DIAGNOSTIC_CODES = [
   "unknown_key",
@@ -124,6 +128,14 @@ export const DOCUMENT_DIAGNOSTIC_CODES = [
    * theme. A warning: the page still runs.
    */
   "unknown_token",
+  /**
+   * A stored HTML page that sends its frame (or a new window) to another
+   * address: `location = …`, `<meta http-equiv="refresh">`, `window.open`,
+   * a `_top` / `_parent` link, a form posting outside (`html-navigation.ts`).
+   * What it read can leave in that URL. A warning, never a refusal: the scan
+   * is static and can be evaded; the frame host's CSP is the fence.
+   */
+  "navigation",
 ] as const;
 export type DocumentDiagnosticCode = (typeof DOCUMENT_DIAGNOSTIC_CODES)[number];
 
@@ -264,6 +276,8 @@ export const GRAMMAR_FIX: Record<DocumentDiagnosticCode, string> = {
     "Put the code in the page itself (an inline `<script>`, bundled with its libraries), or build a frame cell that reads React and `@synap/kit` from the host (`synap cell build`).",
   network_assets:
     "Inline the styles (a `<style>` block), embed fonts and images as `data:` URLs, or leave them out: the page draws with the system fonts.",
+  navigation:
+    "Keep the page in its frame: open a pod object with `window.synap.open(kind, id)`, show an outside address as a plain link the reader clicks, and never put what the page read into a URL.",
   unknown_token:
     "Use only the token names the host declares (var(--synap-color), var(--synap-muted), var(--synap-background), var(--synap-background-surface), var(--synap-border-color), var(--synap-primary), var(--synap-font-body)…); the skill `system/surfaces/html` lists them.",
 };
@@ -294,7 +308,7 @@ function firstOf(
  * served for as long as their text does not change. Bump it whenever the
  * checker's verdicts change meaning.
  */
-export const DOCUMENT_DIAGNOSTICS_CHECKER = 5;
+export const DOCUMENT_DIAGNOSTICS_CHECKER = 6;
 
 /**
  * Codes a flow may stamp: run-time facts only; content codes are derived,
@@ -568,7 +582,8 @@ export const PAGE_OVER_CAP_FIX =
  * is not markdown: no directive, embed or design rule applies to it, only the
  * frame it runs in. Its checks are what the frame refuses (the shared rules,
  * `@synap-core/types/cell-bridge`): the network policy, and the size a host
- * runs, measured in UTF-8 bytes as the hosts measure it. The author reads at
+ * runs, measured in UTF-8 bytes as the hosts measure it; and, advisory, where
+ * it sends its frame (`navigation`, `html-navigation.ts`). The author reads at
  * write and read time the same verdict the reader's host shows instead of
  * running the page. Pure: no catalog, no access read.
  */
@@ -611,8 +626,31 @@ export function diagnoseHtmlPage(html: string): DocumentDiagnostic[] {
       line: lineOfOffset(html, token.index),
     });
   }
+  // Advisory only (finding 24f75df1): a static scan an author can evade;
+  // the frame host's CSP is what stops the navigation.
+  for (const nav of frameNavigations(html)) {
+    out.push({
+      code: "navigation",
+      severity: "warning",
+      message: `${NAVIGATION_SENTENCE[nav.kind]}${nav.count > 1 ? ` (${nav.count} places)` : ""}: whatever it puts in that address (what it read as its reader) leaves the pod with it, and hosts may stop it.`,
+      fix: GRAMMAR_FIX.navigation,
+      line: lineOfOffset(html, nav.index),
+    });
+  }
   return out;
 }
+
+/** What each kind of navigation does, as the start of its warning. */
+const NAVIGATION_SENTENCE: Record<FrameNavigationKind, string> = {
+  location:
+    "This page sends its frame to another address (it sets `location` or calls `location.assign` / `location.replace`)",
+  "meta-refresh": 'This page redirects itself (`<meta http-equiv="refresh">`)',
+  "window-open": "This page opens a new window (`window.open`)",
+  "top-target":
+    'This page has links that replace the page around it (`target="_top"` or `"_parent"`)',
+  "external-form":
+    "This page has a form that posts to an outside address (`<form action>` with a full URL)",
+};
 
 /** 1-based line of an offset in `text`. */
 function lineOfOffset(text: string, offset: number): number {

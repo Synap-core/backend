@@ -34,7 +34,12 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../lib/console-nav";
+import {
+  navHref,
+  objectHrefFor,
+  type NavAudience,
+} from "../../../lib/console-nav";
+import { useConsoleRole } from "../components/side-nav-role";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
@@ -145,9 +150,18 @@ function RulesInner() {
     staleTime: 30_000,
   });
   // Names for space ids; a failed read leaves the column saying "A space".
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+  // Every space for a pod admin, the member's own for a member (Lane M).
+  const role = useConsoleRole();
+  const isAdmin = role === "admin";
+  const adminSpaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
+    enabled: isAdmin,
   });
+  const memberSpaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    enabled: !isAdmin,
+  });
+  const spaces = isAdmin ? adminSpaces : memberSpaces;
   const index = trpc.playbooks.processes.useQuery(
     {},
     { staleTime: 30_000, enabled: processFilter !== null }
@@ -302,7 +316,14 @@ function RulesInner() {
   function rowOf(rule: RuleRow): RuleRowView {
     const health = healthOf(rule.id);
     const pod = podById.get(rule.id);
-    const act = pod ? reactionRuleAction(pod) : ruleRowAction(rule, health);
+    // A rule the pod applies itself is the pod's: only a pod admin switches
+    // it (Lane M). A member's own automations keep their acts, re-checked on
+    // the loaded row by the pod.
+    const act = pod
+      ? isAdmin
+        ? reactionRuleAction(pod)
+        : null
+      : ruleRowAction(rule, health);
     return {
       when: pod
         ? pod.when
@@ -459,7 +480,7 @@ function RulesInner() {
               rows={shown}
               rowKey={(rule) => rule.id}
               rowId={(rule) => rule.id}
-              href={ruleHref}
+              href={(rule) => ruleHref(role, rule)}
               name={{
                 header: "Name",
                 width: "minmax(0,2fr)",
@@ -669,8 +690,14 @@ function RulePill({ pill }: { pill: RuleRowView["pill"] }) {
   );
 }
 
-const ruleHref = (rule: { id: string }) =>
-  `/automations/${encodeURIComponent(rule.id)}`;
+/** An automation's page: the console's for an admin, `/open` for a member. */
+const ruleHref = (role: NavAudience, rule: { id: string }) =>
+  objectHrefFor(
+    role,
+    `/automations/${encodeURIComponent(rule.id)}`,
+    "automation",
+    rule.id
+  );
 
 function emptyMessage(
   filter: ReturnType<typeof ruleFilterOf>,

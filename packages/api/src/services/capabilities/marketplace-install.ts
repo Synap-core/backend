@@ -112,6 +112,16 @@ import {
 import type { WorkspaceDefinitionInput } from "@synap/database";
 import type { Context } from "../../context.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
+import {
+  effectiveInstallScope,
+  installReachOf,
+  installReachOfKind,
+  mayInstallAt,
+  POD_INSTALL_SCOPE,
+  type InstallReach,
+  type InstallScope,
+} from "./install-scope.js";
 import { createPendingProposal } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
 import {
@@ -163,7 +173,10 @@ import {
   capabilityElementOf,
   skillElementOf,
 } from "./package-element.js";
-import { installAgentTemplate } from "../agent-templates/install.js";
+import {
+  installAgentTemplate,
+  isOfficialAgentTemplate,
+} from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 
@@ -2194,6 +2207,9 @@ export async function applyMarketInstall(
           entry?.name ||
           input.slug,
         definition: resolved,
+        // Only Synap's own (official source AND vendor) keeps the catalog's
+        // `tried`; any other installs not tried (`install.ts`).
+        official: source.official && isOfficialAgentTemplate(entry),
       });
       if (res.status === "refused") {
         throw new TRPCError({
@@ -2248,6 +2264,93 @@ export type MarketInstallOutcome =
   | { status: "proposed"; proposalId: string; reviewUrl: string };
 
 /**
+ * How far a marketplace install reaches (`install-scope.ts`): from its kind,
+ * and for a capability or a skill from its package, resolved exactly as the
+ * install resolves it (`resolveCatalogDefinition`). A package that cannot be
+ * read reaches the pod: the stricter verdict, so a member's install of it is
+ * a request and only a pod admin decides it (the install itself would stop
+ * on the same read).
+ */
+export async function resolveMarketInstallReach(input: {
+  kind: MarketInstallKind;
+  slug: string;
+  source?: string | null;
+  version?: string | null;
+  /** A definition the caller already holds (a payload, a verified listing). */
+  definition?: Record<string, unknown> | null;
+}): Promise<InstallReach> {
+  const byKind = installReachOfKind(input.kind);
+  if (byKind !== "definition") return byKind;
+  if (input.definition) return installReachOf(input.kind, input.definition);
+  try {
+    const source = await resolveMarketSource(input.source);
+    const kind = input.kind as CatalogKind;
+    const entry = await lookupCatalogEntry(kind, input.slug, source.cacheKey);
+    const definition = await resolveCatalogDefinition(
+      kind,
+      input.slug,
+      entry,
+      input.version
+    );
+    return installReachOf(input.kind, definition);
+  } catch (err) {
+    logger.warn(
+      { err, kind: input.kind, slug: input.slug },
+      "install reach unreadable: treated as pod-wide"
+    );
+    return "pod";
+  }
+}
+
+/**
+ * Who installs directly, and whose install is a request (decision 8ec6b558,
+ * finding 15f4851e): decided on where the install LANDS, never on the space
+ * the caller names. A pod admin installs anything; an owner or admin of a
+ * space installs what stays in that space; anyone else's install is filed as
+ * a `capability.install` proposal, stamped with its reach, which the install
+ * rung of the review ladder (`routers/proposals/review-authority.ts`) lets
+ * the same people decide (`installProposalScope` reads the stamp).
+ */
+export async function personInstallsDirectly(
+  userId: string,
+  scope: InstallScope
+): Promise<boolean> {
+  return mayInstallAt(userId, scope);
+}
+
+/**
+ * The approver of an install request may install it: re-derived when the
+ * approval applies, from the package as it is then (never from the stamp the
+ * proposal carries), so a request is never applied wider than its approver
+ * may install. Throws FORBIDDEN otherwise.
+ */
+export async function assertApproverMayInstall(input: {
+  userId: string;
+  kind: MarketInstallKind;
+  slug: string;
+  source?: string | null;
+  version?: string | null;
+  workspaceId: string | null;
+}): Promise<void> {
+  // With no space it lands pod-wide whatever it is: nothing to read.
+  const scope = input.workspaceId
+    ? effectiveInstallScope(
+        await resolveMarketInstallReach(input),
+        input.workspaceId
+      )
+    : POD_INSTALL_SCOPE;
+  if (await mayInstallAt(input.userId, scope)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      scope.scope === "pod"
+        ? "Only a pod admin can approve this install: it reaches the whole pod."
+        : "Only a pod admin, or an owner or admin of this space, can approve this install.",
+    cause: { code: "INSTALL_SCOPE_FORBIDDEN", scope: scope.scope },
+  });
+}
+
+/**
  * Entry point for the `market.install` builtin verb and the console's
  * `marketplace.install`. The source's trust level decides first
  * (`decideMarketInstall`):
@@ -2279,7 +2382,7 @@ export async function runMarketInstall(
   // the CP instead of dead-ending here. Official source only: an added source
   // serves nothing it did not sign.
   const actor = input.agentUserId || input.mustPropose ? "agent" : "person";
-  const decision = decideMarketInstall(await marketSourceGate(source), actor);
+  let decision = decideMarketInstall(await marketSourceGate(source), actor);
   if (decision.allow === "open_site") {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -2336,6 +2439,38 @@ export async function runMarketInstall(
     await assertPackageTierAccess(input.userId, input.slug);
   }
 
+  // How far this install reaches (finding 15f4851e): read once, for the
+  // person's verdict and for the request's stamp the install rung reads. A
+  // pod admin's own install needs neither (they install whatever it reaches).
+  const podAdminInstalls =
+    decision.allow === "install" &&
+    actor === "person" &&
+    (await isPodAdmin(input.userId));
+  const reach: InstallReach | null = podAdminInstalls
+    ? null
+    : await resolveMarketInstallReach({
+        kind: input.kind,
+        slug: input.slug,
+        source: source.id,
+        version: input.version,
+        definition: input.definition ?? verifiedDefinition ?? null,
+      });
+  // A person who may not install it where it lands asks for it (decision
+  // 8ec6b558: a pod member's install is a request): what they could install
+  // becomes a `capability.install` proposal, decided by whom the install
+  // rung admits.
+  if (
+    reach &&
+    decision.allow === "install" &&
+    actor === "person" &&
+    !(await personInstallsDirectly(
+      input.userId,
+      effectiveInstallScope(reach, input.workspaceId)
+    ))
+  ) {
+    decision = { allow: "propose" };
+  }
+
   if (decision.allow === "propose") {
     const from = source.official
       ? "the marketplace"
@@ -2358,6 +2493,10 @@ export async function runMarketInstall(
         // exact listing disclosed here: approval refuses any other.
         source: source.id,
         listingSha256: entry?.listing?.sha256 ?? null,
+        // How far approving it reaches: the install rung decides who may
+        // approve it from this stamp (`installProposalScope`), pinned
+        // against revision; the executor re-derives it from the package.
+        installReach: reach ?? "pod",
         params: input.params ?? {},
         ...(notices.length > 0 ? { risks: notices } : {}),
         ...(input.projectId ? { projectId: input.projectId } : {}),

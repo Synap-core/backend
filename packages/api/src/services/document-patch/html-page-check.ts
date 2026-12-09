@@ -27,18 +27,33 @@ export type HtmlPageVerdict =
     }
   | { ok: false; error: string };
 
+/**
+ * Said on the receipt of a page that calls `window.synap.query` and declares
+ * no reads: it is stored `reads: []` (`createHtmlPage`), so every read it
+ * makes is refused. Said here, where the declaration is known, never silent.
+ */
+export const UNDECLARED_QUERY_WARNING =
+  "This page calls window.synap.query but declares no reads, so every read it makes is refused. Declare each read it needs in `reads` ([{op, params?}]), pinned as narrowly as the page allows.";
+
+/** A literal call of the bridge's read (`synap.query(`), read from the text. */
+const BRIDGE_QUERY_CALL = /\bsynap\.query\s*\(/;
+
 export function readHtmlPage(input: {
   content: string;
   reads?: unknown;
 }): HtmlPageVerdict {
   const checked = checkHtmlPage(input);
   if (!checked.ok) return checked;
+  const content = input.content ?? "";
   return {
     ok: true,
     reads: checked.reads,
-    warnings: diagnoseHtmlPage(input.content ?? "").map(
-      (d) => `${d.message} ${d.fix}`
-    ),
+    warnings: [
+      ...(checked.reads === null && BRIDGE_QUERY_CALL.test(content)
+        ? [UNDECLARED_QUERY_WARNING]
+        : []),
+      ...diagnoseHtmlPage(content).map((d) => `${d.message} ${d.fix}`),
+    ],
   };
 }
 

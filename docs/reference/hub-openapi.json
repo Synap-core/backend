@@ -3242,7 +3242,8 @@
               "data-changes",
               "hand-offs",
               "knowledge",
-              "bookkeeping"
+              "bookkeeping",
+              "heads-up"
             ],
             "description": "Review package this row files under: the one derivation the `package` list filter reads (`reviewPackageOfRow`)."
           },
@@ -7572,6 +7573,10 @@
             "required": ["id", "name"]
           },
           "wakesAgents": { "type": "boolean" },
+          "takes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["code", "work-folder"] }
+          },
           "leaseMs": { "type": "integer" },
           "agents": {
             "type": "array",
@@ -7596,9 +7601,10 @@
                     "type": "object",
                     "properties": {
                       "id": { "type": "string" },
-                      "resume": { "type": "boolean", "enum": [true] }
+                      "resume": { "type": "boolean", "enum": [true] },
+                      "running": { "type": "boolean" }
                     },
-                    "required": ["id"]
+                    "required": ["id", "running"]
                   }
                 }
               },
@@ -7617,6 +7623,7 @@
         "required": [
           "computer",
           "wakesAgents",
+          "takes",
           "leaseMs",
           "agents",
           "unreadable"
@@ -7696,6 +7703,72 @@
           "agentType": { "type": "string", "minLength": 1, "maxLength": 64 }
         },
         "required": ["agentUserId"]
+      },
+      "AgentTemplateLean": {
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "harness": { "type": "string" },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "worker": { "type": "boolean" },
+          "tried": { "type": "boolean" },
+          "detect": {},
+          "mcp": {},
+          "accepts": {
+            "type": ["array", "null"],
+            "items": { "type": "string" }
+          },
+          "requires": {},
+          "run": {},
+          "wake": {},
+          "timeoutSeconds": { "type": ["integer", "null"] }
+        },
+        "required": [
+          "slug",
+          "name",
+          "harness",
+          "aliases",
+          "worker",
+          "tried",
+          "accepts",
+          "timeoutSeconds"
+        ]
+      },
+      "AgentTemplate": {
+        "allOf": [
+          { "$ref": "#/components/schemas/AgentTemplateLean" },
+          {
+            "type": "object",
+            "properties": {
+              "practices": {
+                "type": "object",
+                "properties": {
+                  "skills": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["skills"]
+              },
+              "toolProfile": { "type": ["string", "null"] },
+              "toolGroups": { "type": "array", "items": { "type": "string" } },
+              "launch": {},
+              "reopen": {},
+              "doors": {
+                "type": ["array", "null"],
+                "items": { "type": "string" }
+              },
+              "triedAt": { "type": ["string", "null"] },
+              "version": { "type": ["string", "null"] }
+            },
+            "required": [
+              "practices",
+              "toolProfile",
+              "toolGroups",
+              "doors",
+              "triedAt",
+              "version"
+            ]
+          }
+        ]
       },
       "InstallationRequestApplied": {
         "anyOf": [
@@ -44122,7 +44195,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -47584,6 +47658,7 @@
                     "items": { "type": "string" }
                   },
                   "addAgentId": { "type": "string", "minLength": 1 },
+                  "removeAgentId": { "type": "string", "minLength": 1 },
                   "outcomes": {
                     "type": "array",
                     "items": {
@@ -48571,7 +48646,8 @@
                             "decision_resolved",
                             "withdrawn",
                             "session_ended",
-                            "not_asked"
+                            "not_asked",
+                            "param_supplied"
                           ]
                         },
                         "keptOwedAt": { "type": "string" },
@@ -54079,6 +54155,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54198,6 +54275,7 @@
                                                 "try_it",
                                                 "access",
                                                 "decide",
+                                                "agent_not_running",
                                                 "their_reply",
                                                 "their_document",
                                                 "signature",
@@ -54401,6 +54479,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -54516,6 +54595,7 @@
                                               "try_it",
                                               "access",
                                               "decide",
+                                              "agent_not_running",
                                               "their_reply",
                                               "their_document",
                                               "signature",
@@ -56640,7 +56720,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal, cell-version.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 16, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal, cell-version.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -56718,6 +56798,10 @@
                     "format": "uuid"
                   },
                   "projectId": { "type": ["string", "null"], "format": "uuid" },
+                  "projectFilter": {
+                    "type": ["string", "null"],
+                    "format": "uuid"
+                  },
                   "withMyData": { "type": "boolean" }
                 },
                 "required": ["surface", "op"]
@@ -60131,6 +60215,123 @@
                 "schema": {
                   "$ref": "#/components/schemas/ComputerAgentMoveRefusal"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent-templates": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "The agent templates installed on this pod (lean)",
+        "description": "A computer's own key or the person's. Every installed agent template with what a computer needs to detect, connect and run its program. `tried` is the effective one: the official catalog's, or a run that proved this wake and run on this pod.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The installed templates, by slug",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "templates": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentTemplateLean"
+                      }
+                    }
+                  },
+                  "required": ["templates"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The templates could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agent-templates/{slug}": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "One installed agent template (full record)",
+        "description": "A computer's own key or the person's. The installed template `slug` with every field the pod keeps for it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "template": { "$ref": "#/components/schemas/AgentTemplate" }
+                  },
+                  "required": ["template"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a computer's key nor the person's, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No template installed by that slug",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "The template could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           }

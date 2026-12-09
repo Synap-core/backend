@@ -4,6 +4,7 @@ import {
   splitInlineMarkers,
   sanitizeMarkerLabel,
   formatMarker,
+  matchInlinePatterns,
   parseInlinePatterns,
   resolvePatternMarkers,
   isMarkerHref,
@@ -151,14 +152,90 @@ describe("label-less markers", () => {
   });
 });
 
+// A document linked to another object as `[[<id>|Name]]` (no kind word) or
+// `[[session:<id>|…]]` (a word no reference kind has) rendered raw or parsed
+// to nothing: the id names an object, the renderer's lookup says which.
+describe("type-less markers read as an object reference", () => {
+  const ID = "3f2a91c4-7b10-4e55-9c02-8ad1f6e4b2d7";
+
+  it("[[<uuid>|Name]] and [[<uuid>]] parse as `object`, an id in capitals too", () => {
+    expect(
+      parseInlinePatterns(`see [[${ID}|Q3 plan]] and [[${ID}]]`).patterns
+    ).toEqual([
+      { kind: "object", id: ID, label: "Q3 plan" },
+      { kind: "object", id: ID, label: "" },
+    ]);
+    const upper = ID.toUpperCase();
+    expect(parseInlinePatterns(`[[${upper}|A]]`).patterns).toEqual([
+      { kind: "object", id: upper, label: "A" },
+    ]);
+  });
+
+  it("the positioned match names the kind `object`, never undefined", () => {
+    const [m] = matchInlinePatterns(`x [[${ID}|Ana]]`);
+    expect([m?.[0], m?.[1], m?.[2], m?.[3], m?.index]).toEqual([
+      `[[${ID}|Ana]]`,
+      "object",
+      ID,
+      "Ana",
+      2,
+    ]);
+  });
+
+  it("a word that names no kind, in front of an id, is an object; in front of anything else it stays raw", () => {
+    expect(parseInlinePatterns(`[[session:${ID}|Run 4]]`).patterns).toEqual([
+      { kind: "object", id: ID, label: "Run 4" },
+    ]);
+    expect(splitInlineMarkers("[[bogus:x|Y]]")[0]).toMatchObject({
+      pattern: null,
+    });
+  });
+
+  it("only an id: wiki words, a short token and the colon form stay plain text", () => {
+    for (const text of [
+      "[[some wiki]]",
+      "[[abc|x]]",
+      `[[${ID}:x]]`,
+      `[[${ID}-v2|x]]`,
+      `[[${ID.slice(1)}|x]]`,
+    ]) {
+      expect(matchInlinePatterns(text), text).toEqual([]);
+      expect(resolvePatternMarkers(text), text).toBe(text);
+    }
+  });
+
+  it("typed markers are read exactly as before", () => {
+    expect(
+      parseInlinePatterns(`[[entity:${ID}|Ana]] [[doc:${ID}]]`).patterns
+    ).toEqual([
+      { kind: "entity", id: ID, label: "Ana" },
+      { kind: "doc", id: ID, label: "" },
+    ]);
+  });
+
+  it("render as an object:// reference: the label is the words, none when unlabelled", () => {
+    expect(resolvePatternMarkers(`see [[${ID}|Q3 plan]] and [[${ID}]].`)).toBe(
+      `see [Q3 plan](object://${ID}) and [](object://${ID}).`
+    );
+  });
+
+  it("flatten to the label, else the caller's noun for `object` — never the id", () => {
+    const text = `See [[${ID}|Q3 plan]] and [[${ID}]].`;
+    expect(
+      flattenInlineMarkers(text, (k) => (k === "object" ? "Object" : k))
+    ).toBe("See Q3 plan and Object.");
+    expect(flattenInlineMarkers(text)).not.toContain(ID);
+  });
+});
+
 describe("isMarkerHref", () => {
   it("keeps every href resolvePatternMarkers emits", () => {
     const text =
-      "[[view:v1]] [[entity:e1|A]] [[run:r1]] [[open:side|view:v1]] [[company:c1|Acme]]";
+      "[[view:v1]] [[entity:e1|A]] [[run:r1]] [[open:side|view:v1]] [[company:c1|Acme]] [[3f2a91c4-7b10-4e55-9c02-8ad1f6e4b2d7|B]]";
     const hrefs = [
       ...resolvePatternMarkers(text).matchAll(/\]\(([^)]*)\)/g),
     ].map((m) => m[1]!);
-    expect(hrefs).toHaveLength(5);
+    expect(hrefs).toHaveLength(6);
     for (const href of hrefs) expect(isMarkerHref(href), href).toBe(true);
   });
 

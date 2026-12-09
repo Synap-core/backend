@@ -87,6 +87,10 @@ import {
   storedPublicDoorsChoice,
   type PublicDoorsState,
 } from "./public-doors-switch.js";
+import {
+  owningEntityOrder,
+  owningEntityWhere,
+} from "../document-owner/document-owner.js";
 
 // ── Actor ────────────────────────────────────────────────────────────────────
 
@@ -224,11 +228,13 @@ async function loadTarget(
       })
       .from(entities)
       .where(
-        and(
-          kind === "entity" ? eq(entities.id, id) : eq(entities.documentId, id),
-          isNull(entities.deletedAt)
-        )
+        kind === "entity"
+          ? and(eq(entities.id, id), isNull(entities.deletedAt))
+          : owningEntityWhere(id)
       )
+      // A document resolves to its owner by the ONE owner rule (the one
+      // `documents.get` names), never to whichever row comes first.
+      .orderBy(...owningEntityOrder())
       .limit(1);
     if (!row) {
       throw kind === "entity"
@@ -353,6 +359,65 @@ export interface SharePlan {
   policyWorkspaceId: string;
 }
 
+/** The record half of the share gate: the sharer may write the record. */
+async function assertMayWriteTarget(
+  database: Db,
+  userId: string,
+  target: Target
+): Promise<void> {
+  await assertWorkspaceWrite(database, userId, {
+    workspaceId: target.workspaceId,
+    ownerId: target.ownerId,
+  });
+}
+
+/** Does the policy let `kind` be shared with `audience` directly? */
+function policyLetsShare(
+  policy: ResolvedExposurePolicy,
+  kind: ShareKind,
+  audience: ShareAudience
+): boolean {
+  return policy[kind][audience].read === "direct";
+}
+
+/** The gate's refusals: what "may not" reads as. Anything else is a failure. */
+export function isShareRefusal(err: unknown): boolean {
+  return (
+    err instanceof TRPCError &&
+    (err.code === "FORBIDDEN" ||
+      err.code === "BAD_REQUEST" ||
+      err.code === "NOT_FOUND")
+  );
+}
+
+/**
+ * May `userId` share this record with guests or by link? The record half of
+ * {@link planShare}, run by its own steps: the record resolves (a document to
+ * its owner, by the owner rule), the person may write it, and the record's
+ * workspace policy lets this kind go to guests or to a link. The anchor is
+ * chosen when sharing and checked then ({@link assertAnchorAdmin}); a pod-wide
+ * record takes its anchor's policy, so it is judged then too. A refusal of
+ * the gate is `false`; a failed read throws, never `false`.
+ */
+export async function mayShareRecord(
+  database: Db,
+  userId: string,
+  req: { resourceType: "entity" | "document"; resourceId: string }
+): Promise<boolean> {
+  try {
+    const target = await loadTarget(database, req.resourceType, req.resourceId);
+    await assertMayWriteTarget(database, userId, target);
+    if (!target.workspaceId) return true;
+    const policy = await loadPolicy(database, target.workspaceId);
+    return SHARE_AUDIENCES.some((audience) =>
+      policyLetsShare(policy, req.resourceType, audience)
+    );
+  } catch (err) {
+    if (isShareRefusal(err)) return false;
+    throw err;
+  }
+}
+
 /**
  * Validate + authorize a share for `userId` (the human the write is for). Every
  * check reads LOADED rows, never request-supplied workspace ids. Re-run
@@ -399,16 +464,13 @@ export async function planShare(
   }
 
   // AuthZ on the LOADED rows: write the record AND administer the anchor.
-  await assertWorkspaceWrite(database, userId, {
-    workspaceId: target.workspaceId,
-    ownerId: target.ownerId,
-  });
+  await assertMayWriteTarget(database, userId, target);
   await assertAnchorAdmin(database, userId, anchor);
 
   // Policy: the record's workspace; a pod-wide record uses the anchor's.
   const policyWorkspaceId = target.workspaceId ?? anchor.workspaceId;
   const policy = await loadPolicy(database, policyWorkspaceId);
-  if (policy[req.resourceType][req.audience].read !== "direct") {
+  if (!policyLetsShare(policy, req.resourceType, req.audience)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `This workspace's exposure policy does not allow sharing a ${req.resourceType} with ${req.audience === "link" ? "a link" : "guests"}.`,

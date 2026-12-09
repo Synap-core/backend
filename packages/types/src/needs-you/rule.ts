@@ -35,6 +35,10 @@
  *                         blocking no open PR. A pending message to send
  *                         outside the pod is a commitment: it never lands
  *                         here unless its person set it aside (fee32117).
+ *                         Also every ask on ENDED work that is not Stopped,
+ *                         commitments included (decision a93a7086): still
+ *                         owed, never the headline, unless it blocks an
+ *                         open PR (live work: it stays in the headline).
  *   `changes_to_review` — a pending proposal nothing waits on: bookkeeping,
  *                         batch-approved, its own count (E6).
  *
@@ -419,6 +423,13 @@ export function classifyOwedAsk(
   const blocksPr = session.blocksOpenPr === true;
   if (live === "stopped") {
     if (endsWithSession(slot) && !blocksPr) return "stopped";
+    // An ask on ENDED work is never the headline (decision a93a7086,
+    // founder 8 Dec 2026, replacing M4's "stays in the headline"): still
+    // owed, never retired here, drawn in Review later. A commitment too: a
+    // 41-day-old secret `provide` on a closed session sat in the headline.
+    // Unless it blocks an OPEN PR (lead, 8 Dec 2026): an open PR is live
+    // work, so the ask goes on to the age clause, where it never ages.
+    if (sessionEnded(session.status) && !blocksPr) return "review_later";
   } else if (live === "working") {
     return "working";
   }
@@ -522,10 +533,10 @@ export interface NeedsYouProposalFacts {
 /**
  * THE rule for one pending proposal. A request the pod HOLDS (it cannot
  * apply yet, `held`) is a change to review, never the headline: nobody can
- * approve it into applying now. A request the reader set aside ("Later")
- * is Review later for them until that time, whatever else holds: they chose
- * it. A message to send outside the pod needs you (a commitment, never
- * aged: finding fee32117). Otherwise it needs you only when something WAITS on
+ * approve it into applying now. A message to send outside the pod needs you
+ * (a commitment, never aged and never set aside: finding fee32117, report
+ * bf70fc). A request the reader set aside ("Later") is Review later for them
+ * until that time, whatever else holds: they chose it. Otherwise it needs you only when something WAITS on
  * it (a gate, an owed slot, a parked run) on work that has not ended. A gate
  * is a commitment: it never waits behind a working agent and never ages. Any
  * other wait waits with its session while an agent works it (F2, E2's
@@ -542,12 +553,14 @@ export function classifyPendingProposal(
   // it stays counted, as a change to review, and the browser says why.
   if (p.held === true) return "changes_to_review";
   const at = now instanceof Date ? now.getTime() : now;
-  const snoozedUntil = timeOf(p.snoozedUntil);
-  if (snoozedUntil !== null && snoozedUntil > at) return "review_later";
   // A message to send outside the pod is the person's to send, whatever
   // became of the session that drafted it, however old (finding fee32117):
-  // a commitment, like a gate. Held and "Later" are decided above.
+  // a commitment, like a gate. Held is decided above. "Later" never parks it
+  // (report bf70fc, plan W5): the Later door refuses it, and a Later set
+  // before that is not read, so it stays here until decided or ended.
   if (isOutboundSendProposal(p.proposalType)) return "needs_you";
+  const snoozedUntil = timeOf(p.snoozedUntil);
+  if (snoozedUntil !== null && snoozedUntil > at) return "review_later";
   if (!p.waits.waits) return "changes_to_review";
   if (p.sessionId !== null && sessionEnded(p.sessionStatus)) {
     return "changes_to_review";

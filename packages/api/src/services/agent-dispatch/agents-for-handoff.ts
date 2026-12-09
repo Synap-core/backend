@@ -63,11 +63,7 @@ import {
   type ComputerBelongsTo,
 } from "@synap-core/types/computers";
 import { queryAgentUsers } from "../../routers/agent-users.js";
-import {
-  loadAgentPresence,
-  nobodyRunsOf,
-  PULL_LIVE_WINDOW_MS,
-} from "../agent-presence.js";
+import { loadAgentPresence, nobodyRunsOf } from "../agent-presence.js";
 import { machineName } from "../machine-roster.js";
 import { actorComputer } from "../actor-computer.js";
 import { loadAgentDispatchSummaries } from "./agent-binding.js";
@@ -134,7 +130,8 @@ export interface HandoffAgent {
   /** Why not, in `route()`'s words; `null` when it can. */
   whyNot: RouteRefusal | null;
   /**
-   * pull: it called the pod within `PULL_LIVE_WINDOW_MS`; dispatch: its
+   * pull: a runner served it within `PULL_LIVE_WINDOW_MS` (`nobodyRuns ===
+   * false`; a key used by a conversation is not a runner); dispatch: its
    * binding resolves without an error; pod: the pod runs it itself.
    */
   live: boolean;
@@ -142,7 +139,7 @@ export interface HandoffAgent {
   lastSeenAt: string | null;
   /**
    * The newest call a process RUNNING this agent made (`X-Synap-Runner`,
-   * 0385); `null` = no runner ever said so. `live` does not read it yet.
+   * 0385); `null` = no runner ever said so. A pull agent's `live` reads it.
    */
   servedAt: string | null;
   /**
@@ -329,13 +326,6 @@ export async function readAgentsForHandoff(
     const summary = dispatch.get(r.id);
     const reach = summary?.reach ?? "pull";
     const lastSeenAt = seen?.lastSeenAt ?? null;
-    const live =
-      reach === "dispatch"
-        ? !!summary?.binding && !summary.binding.error
-        : reach === "pull"
-          ? !!lastSeenAt &&
-            now.getTime() - Date.parse(lastSeenAt) <= PULL_LIVE_WINDOW_MS
-          : true;
     const servedAt = seen?.servedAt ?? null;
     // Presence reads where it RAN, as before: its computer, else the
     // computer its key was last seen on (the wake rule is unchanged).
@@ -346,6 +336,15 @@ export async function readAgentsForHandoff(
       servedAt,
       now,
     });
+    // pull: a RUNNER serves it (decision 99fec634: live = a runner serves
+    // it), never "its key was used": an interactive conversation on the same
+    // identity takes no handed work.
+    const live =
+      reach === "dispatch"
+        ? !!summary?.binding && !summary.binding.error
+        : reach === "pull"
+          ? nobodyRuns === false
+          : true;
     const whyNot = verdicts.get(r.id)?.refusal ?? null;
     const resolved = resolveAgentTemplate(
       {
@@ -360,6 +359,7 @@ export async function readAgentsForHandoff(
           label: resolved.label,
           version: resolved.version,
           wake: resolved.wake,
+          run: resolved.run,
         }
       : null;
     const paused = r.pausedAt != null;

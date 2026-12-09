@@ -862,6 +862,13 @@ export async function applyAgentCapabilities(args: {
   agentUserId: string;
   capabilities: readonly string[];
   actorId: string;
+  /**
+   * false = store the limit only, its keys untouched: a computer's limit
+   * widened for an agent it hosts (its keys may hold more than its limit
+   * after a "raise the computer's limit", and a re-grant would cut them).
+   * Default true.
+   */
+  regrantKeys?: boolean;
 }): Promise<number> {
   await db
     .update(users)
@@ -870,6 +877,7 @@ export async function applyAgentCapabilities(args: {
       updatedAt: new Date(),
     })
     .where(and(eq(users.id, args.agentUserId), eq(users.userType, "agent")));
+  if (args.regrantKeys === false) return 0;
   return reapplyAgentKeyGrants({
     agentUserId: args.agentUserId,
     createdBy: args.actorId,

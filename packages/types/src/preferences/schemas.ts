@@ -73,6 +73,7 @@ export const ReviewPreferencesSchema = z.object({
       "hand-offs": reviewLayout,
       knowledge: reviewLayout,
       bookkeeping: reviewLayout,
+      "heads-up": reviewLayout,
     } satisfies Record<ReviewPackage, unknown>)
     .optional(),
 });

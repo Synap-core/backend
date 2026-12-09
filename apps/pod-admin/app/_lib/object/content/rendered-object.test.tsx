@@ -50,7 +50,7 @@ vi.mock("../../../../lib/trpc", () => ({
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {
       status: query(() => reads.status),
-      hostModules: query(() => reads.modules),
+      hostModuleManifest: query(() => reads.modules),
     },
     profiles: { getEffectiveRenderers: query(() => reads.effective) },
     widgetDefinitions: { get: query(() => reads.cell, "cell") },
@@ -65,6 +65,8 @@ import {
   type FallbackContext,
 } from "./rendered-object";
 import { forgetHostModules } from "./use-host-modules";
+import { FIT_FRAME_INITIAL_HEIGHT, rememberFitHeight } from "./fit-height";
+import { installHostModulesForTest } from "./host-modules-fixture";
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const iframes = (m: string) => m.match(/<iframe\b[^>]*>/gi) ?? [];
@@ -88,17 +90,13 @@ const STATUS = {
     },
   ],
 };
+/** The bundle's host modules, read through its manifest (decision a2e3315c). */
 const MODULES = {
-  notModified: false,
-  setSha256: "s1",
-  modules: {
-    react: "r",
-    reactDom: "rd",
-    reactDomClient: "rdc",
-    jsxRuntime: "jsx",
-    tokensCss: ":root{}",
-  },
-  kitExports: [],
+  react: "r",
+  reactDom: "rd",
+  reactDomClient: "rdc",
+  jsxRuntime: "jsx",
+  tokensCss: ":root{}",
 };
 const CELL = {
   typeKey: BOARD,
@@ -145,12 +143,12 @@ const drawRecord = (subject: RendererSubject = detail) =>
     />
   );
 
-beforeEach(() => {
+beforeEach(async () => {
   forgetHostModules();
   reads.status = { data: STATUS };
   reads.effective = {};
   reads.cell = { data: CELL };
-  reads.modules = { data: MODULES };
+  reads.modules = { data: await installHostModulesForTest(MODULES) };
   reads.asked = [];
 });
 
@@ -453,6 +451,31 @@ SynapWidget.onInit(async function (init) {
     expect(srcdoc(frames[0]!)).toContain(`var ENTITY = "${ENTITY}";`);
   });
 
+  it("the card fits its own height; the detail keeps the page's inline height (founder dogfood, 8 Dec 2026)", () => {
+    // A 120 px company card sat in a 626 px frame: the card slot measures
+    // its page and starts small, the detail slot is unchanged.
+    const [card] = iframes(drawRecord(company));
+    expect(card).toContain(` style="height:${FIT_FRAME_INITIAL_HEIGHT}px"`);
+    expect(card).not.toContain("min-h-[420px]");
+    expect(srcdoc(card!)).toContain('type: "synap:resize"');
+    reads.effective = {
+      data: {
+        "entity-detail": { kind: "cell", cellKey: HTML_CARD },
+        sources: { "entity-detail": "pod" },
+      },
+    };
+    const [detail] = iframes(drawRecord({ ...company, slot: "entity-detail" }));
+    expect(detail).toContain("min-h-[420px]");
+    expect(detail).not.toMatch(/\sstyle="height:/);
+    expect(srcdoc(detail!)).not.toContain('type: "synap:resize"');
+  });
+
+  it("the next card of the same cell starts at the height the last one took: a list does not jump", () => {
+    rememberFitHeight(`cell:${HTML_CARD}`, 212);
+    const [card] = iframes(drawRecord(company));
+    expect(card).toContain(' style="height:212px"');
+  });
+
   it("a page too large to run, or a cell with no source, keeps the record's own content", () => {
     reads.cell = {
       data: {
@@ -476,6 +499,31 @@ SynapWidget.onInit(async function (init) {
     const tooLarge = drawRecord(company);
     expect(iframes(tooLarge)).toHaveLength(0);
     expect(tooLarge).toContain("<p>IDENTITY-CARD</p>");
+  });
+
+  it("where an editor checks the look, a page too large to run says so above the record's own card", () => {
+    reads.cell = {
+      data: {
+        typeKey: HTML_CARD,
+        rendererType: "iframe",
+        rendererSource: `<!DOCTYPE html><p>${"x".repeat(2_100_000)}</p>`,
+        workspaceId: null,
+      },
+    };
+    const checked = html(
+      <RenderedObject
+        subject={company}
+        workspaceId="ws-1"
+        title="Acme"
+        fallback={FALLBACK}
+        sayTooLarge
+      />
+    );
+    expect(iframes(checked)).toHaveLength(0);
+    expect(checked).toContain("Too large to draw here");
+    expect(checked).toContain("<p>IDENTITY-CARD</p>");
+    // A reader's record page keeps the card alone.
+    expect(drawRecord(company)).not.toContain("Too large to draw here");
   });
 
   it("a module card on the same record still runs in the module frame, unchanged", () => {

@@ -61,6 +61,7 @@
     "intelligenceRegistry.storeServiceSecret",
     "intelligenceRegistry.unregister",
     "library.propose",
+    "machines.setTakes",
     "n8nActions.analyzeContent",
     "n8nActions.createEntity",
     "needs.bind",
@@ -148,6 +149,7 @@
     "workspaces.backfillTeamPersonBridge",
     "workspaces.delete",
     "workspaces.preflightFromDefinition",
-    "workspaces.resetEntities"
+    "workspaces.resetEntities",
+    "workspaces.setHealthIgnore"
   ]
 }

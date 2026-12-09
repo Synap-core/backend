@@ -448,6 +448,9 @@ services:
       SYNAP_BASE_DOMAIN: ${SYNAP_BASE_DOMAIN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Pod admin's origin: its pages open /presence (the needs-you stream,
+      # decision 9e1e17fb) and /yjs (a frame's live room) from it.
+      POD_ADMIN_URL: ${POD_ADMIN_URL:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       # Must match the backend's BRIDGE_SECRET so /bridge/emit is authenticated
       # in production. When unset, the bridge keeps its existing local-dev
@@ -527,6 +530,10 @@ services:
       # Node sizes its heap from the HOST's memory (24 GB there), so a leak in
       # the console would grow into the RAM the backend and Postgres need.
       NODE_OPTIONS: --max-old-space-size=256
+      # The console's frame policy, read per request (apps/pod-admin/lib/frame-csp.ts):
+      # enforce (default) | report-only | off. Rollback: set it to off and
+      # restart this container.
+      POD_ADMIN_FRAME_CSP: ${POD_ADMIN_FRAME_CSP:-enforce}
     # The console never takes more than this from the pod's host; above it the
     # kernel stops the console alone (restart: always brings it back) and the
     # backend keeps running. POD_ADMIN_MEM_LIMIT in deploy/.env raises it.

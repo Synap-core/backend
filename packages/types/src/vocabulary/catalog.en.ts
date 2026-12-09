@@ -134,6 +134,26 @@ export const vocabularySentencesEn = {
   "vocabulary.refusal.doNotContact.reason":
     "Nothing was sent: {name} is marked do not contact ({reason}).",
   "vocabulary.refusal.doNotContact.unnamed": "this person",
+  // `resolveRouteRefusalLine`: why a NAMED agent cannot take a person's work
+  // (THE route's refusal, `route.ts`), one sentence per reason; `{who}` is
+  // the agent. `wrong_work`: the session's work protocol is not one the
+  // agent's template accepts and its computer takes (decision a47cab7b);
+  // `{work}` and `{takes}` are `vocabulary.workProtocol.*`.
+  "vocabulary.refusal.route.paused":
+    "{who} is paused: it takes no new work until a person resumes it.",
+  "vocabulary.refusal.route.not_owned":
+    "{who} does not act for the person whose work this is, so it would never pick it up.",
+  "vocabulary.refusal.route.wrong_reach":
+    "{who} is run by the pod: it answers in rooms when asked, it never picks work up.",
+  "vocabulary.refusal.route.not_member": "{who} is not in this room.",
+  "vocabulary.refusal.route.wrong_work":
+    "{who} does not take {work}: it takes {takes} only.",
+  "vocabulary.refusal.route.wrong_work.none":
+    "{who} does not take {work}: what its program accepts and what its computer takes have nothing in common.",
+  // `resolveWorkProtocolLabel`: a work protocol (`WORK_PROTOCOLS`) as the
+  // work it names, mid-sentence.
+  "vocabulary.workProtocol.code": "code work",
+  "vocabulary.workProtocol.work-folder": "playbook runs over pod data",
   // `resolveRunnerStateLabelFor`: a runner's wait read by someone other than
   // the person it waits on (a room member): never "your".
   "vocabulary.runner.needs_permission.named": "Waiting for {name}'s permission",

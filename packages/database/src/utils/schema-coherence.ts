@@ -895,6 +895,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "scopes_read_at",
     addedBy: "0485_secrets_granted_scopes.sql",
   },
+  // A run that could not run (0484): its turn's end reads the refusals made
+  // in its session; a missing column fails every run turn's end.
+  {
+    table: "access_refusals",
+    column: "last_session_id",
+    addedBy: "0484_access_refusal_session.sql",
+  },
 
   // knowledge_facts — Ebbinghaus decay columns (0113)
   {
@@ -2423,6 +2430,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "provider",
     addedBy: "0389_session_runners_model.sql",
   },
+  // How a worker's run ended (0497). Absence means every runner stamp fails
+  // (its insert names `exit_code`, logged, never fatal) and a run's end is
+  // never recorded.
+  {
+    table: "session_runners",
+    column: "launched_by",
+    addedBy: "0497_session_runners_run_end.sql",
+  },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
   {
@@ -2567,6 +2582,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "realtime_room_tickets",
     column: "kratos_session_id",
     addedBy: "0470_session_room_tickets.sql",
+  },
+  // Presence tickets (0488): pod admin's ticket to its own /presence room;
+  // absence means every room ticket mint and claim fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "kind",
+    addedBy: "0488_presence_tickets.sql",
   },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
@@ -2832,6 +2854,58 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "agent_templates",
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
+  },
+  // The run fields a computer reads and the per-pod tried mark (0496): every
+  // agent_templates select reads them, so their absence would 500 the roster.
+  {
+    table: "agent_templates",
+    column: "mcp",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "accepts",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "run",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "requires",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "timeout_seconds",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "launch",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "reopen",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "doors",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_hash",
+    addedBy: "0496_agent_template_run_fields.sql",
+  },
+  {
+    table: "agent_templates",
+    column: "tried_at",
+    addedBy: "0496_agent_template_run_fields.sql",
   },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {

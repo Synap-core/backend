@@ -1,8 +1,8 @@
 /**
- * The bundle's host modules: a full answer is cached by its set sha, a
- * `notModified` answer is served from that cache only when it names the
- * cached set, NOT_FOUND is "no bundle", and anything else (a failure, an
- * answer without React) is FAILED, never "no bundle".
+ * The bundle's host modules: a full answer is cached by its set sha,
+ * NOT_FOUND is "no bundle", and anything else (a failure, an answer without
+ * React) is FAILED, never "no bundle". The reads through the manifest and the
+ * shared downloads (decision a2e3315c) are in `host-module-fetch.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -67,30 +67,6 @@ describe("hostModulesState", () => {
     expect(cachedHostModules()?.setSha256).toBe("s1");
   });
 
-  it("notModified is served from the cache when it names the cached set", () => {
-    hostModulesState(
-      ok({ notModified: false, setSha256: "s1", modules: MODULES })
-    );
-    const state = hostModulesState(ok({ notModified: true, setSha256: "s1" }));
-    expect(state).toMatchObject({
-      state: "ready",
-      setSha256: "s1",
-      modules: MODULES,
-    });
-  });
-
-  it("notModified for ANOTHER set (or with no cache) is failed, not stale modules", () => {
-    expect(
-      hostModulesState(ok({ notModified: true, setSha256: "s1" })).state
-    ).toBe("failed");
-    hostModulesState(
-      ok({ notModified: false, setSha256: "s1", modules: MODULES })
-    );
-    expect(
-      hostModulesState(ok({ notModified: true, setSha256: "s2" })).state
-    ).toBe("failed");
-  });
-
   it("NOT_FOUND is 'no bundle on this pod'", () => {
     expect(
       hostModulesState({
@@ -146,7 +122,6 @@ describe("hostModulesState", () => {
     for (const answer of [
       null,
       { notModified: false, setSha256: "s1", modules: {} },
-      { notModified: true, setSha256: "not-cached" },
     ]) {
       expect(hostModulesState(ok(answer))).toEqual({
         state: "failed",

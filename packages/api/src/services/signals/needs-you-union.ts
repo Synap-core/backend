@@ -37,6 +37,7 @@ import {
   buildObjectActionTitle,
   resolveObjectNoun,
   resolveRunnerStateLabel,
+  resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
@@ -165,7 +166,9 @@ export type SignalKind =
    * (a question, a plan to accept) (0384; decision D-R1, the rule's
    * `classifyRunnerWait`). ONE row per session, whatever its runners; the
    * door is the session. Its runner word rides in `why`, its wait kind in
-   * `waitKind` (`approval` / `answer`, the one runner order).
+   * `waitKind` (`approval` / `answer`, the one runner order). Also a session
+   * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
+   * kind `agent_not_running`, the person starts it or picks another runner.
    */
   | "session-permission"
   /**
@@ -1626,13 +1629,19 @@ export function signalFromReviewSession(
   };
 }
 
-/** One session waiting for the person at the terminal (`listSessionsWaitingForPermission`). */
+/**
+ * One session waiting for the person at the terminal
+ * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ */
 export interface PermissionSessionSignalInput {
   id: string;
   title: string | null;
   goal: string | null;
-  /** Its most urgent live runner word: `needs_permission` or `needs_answer`. */
-  runnerState: LiveRunnerState;
+  /** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
+  runnerState: LiveRunnerState | null;
+  /** Nobody runs the agent it was handed to (0497): that agent. */
+  notRunning?: { agentUserId: string; agentName: string | null };
   /** When its longest-waiting live runner began to wait. */
   since: Date;
   projectId?: string | null;
@@ -1657,13 +1666,17 @@ export function signalFromPermissionSession(
   return {
     id: `permission:${row.id}`,
     kind: "session-permission",
-    waitKind: RUNNER_STATE_WAIT_KIND[row.runnerState],
+    waitKind: row.runnerState
+      ? RUNNER_STATE_WAIT_KIND[row.runnerState]
+      : "agent_not_running",
     title,
     count: 1,
     occurredAt: row.since,
     target: { kind: "session", id: row.id },
     category: "ai",
-    why: resolveRunnerStateLabel(row.runnerState),
+    why: row.runnerState
+      ? resolveRunnerStateLabel(row.runnerState)
+      : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
     ...(row.goal ? { sessionGoal: row.goal } : {}),
     ...(title ? { sessionTitle: title } : {}),
@@ -2412,12 +2425,22 @@ export function unionNeedsYou(args: {
 
 /**
  * Every needs-you row carries its review package. A cluster brought its own
- * (decided over its members); any other row is decided by its kind.
+ * (decided over its members); any other row is decided by its kind. A
+ * notification no real asker raised (the From the system fold) asks nothing:
+ * it is a heads-up, never a question (decision a93a7086 Q9).
  */
 function withReviewPackage(signal: Signal): Signal {
   return signal.package
     ? signal
-    : { ...signal, package: reviewPackageOf({ kind: signal.kind }) };
+    : {
+        ...signal,
+        package: reviewPackageOf({
+          kind: signal.kind,
+          headsUp:
+            signal.kind === "notification" &&
+            signal.needsYouClass === "from_system",
+        }),
+      };
 }
 
 /** The live needs a pointer row is decided from — ONE derivation, list and count. */
@@ -2730,6 +2753,14 @@ export function countNeedsYou(args: {
   owedSlots: OwedSlotSignalInput[];
   /** The owed page hit its limit, so its count is a floor too. */
   owedTruncated: boolean;
+  /**
+   * THE owed number by class, counted in SQL over every owed ask
+   * (`countNeedsYouOwed`, decision a93a7086). When present it is the owed
+   * half's count and `owedTruncated` no longer makes the number a floor: the
+   * page is only what a list draws. Absent = count the page's rows (a narrowed
+   * scope, an older caller).
+   */
+  owedCounts?: { folds: NeedsYouFoldCounts };
   /** See {@link SessionLiveNeeds.openQuestionSessionIds}. Absent = unmeasured. */
   openQuestionSessionIds?: ReadonlySet<string>;
   /** See {@link SessionLiveNeeds.owedSessionIds}. */
@@ -2886,14 +2917,24 @@ export function countNeedsYou(args: {
     unfinishedCaptures: args.unfinishedCaptures,
     now,
   }).filter((s) => s.kind === "owed-slot");
-  const owedFolds = foldNeedsYouCounts(
-    owedRows.map((s) => ({
-      needsYouClass: needsYouFoldOf(s) ?? "needs_you",
-      sessionId: s.target?.id ?? null,
-    }))
-  );
+  // Every owed row the list draws is classed by the read (`needsYouLens`),
+  // so counting its rows by class IS counting its slots by class: the SQL
+  // count (`owedCounts`) is that same tally over every owed ask, uncut.
+  const owedFolds =
+    args.owedCounts?.folds ??
+    foldNeedsYouCounts(
+      owedRows.map((s) => ({
+        needsYouClass: needsYouFoldOf(s) ?? "needs_you",
+        sessionId: s.target?.id ?? null,
+      }))
+    );
   const blocked = owedFolds.needsYou;
-  const owedOut = owedRows.length - blocked;
+  const owedOut =
+    owedFolds.working +
+    owedFolds.stopped +
+    owedFolds.reviewLater +
+    owedFolds.fromSystem +
+    owedFolds.changesToReview;
   const reviewLater = reviewLaterClusters + owedOut + notificationsFromSystem;
   const clusterFolds: ClusterFoldCounts = args.clusterFolds ?? {
     working: 0,
@@ -2945,7 +2986,7 @@ export function countNeedsYou(args: {
     truncated:
       args.clustersTruncated ||
       args.notificationsTruncated ||
-      args.owedTruncated ||
+      (args.owedCounts ? false : args.owedTruncated) ||
       (args.reviewTruncated ?? false) ||
       (args.permissionTruncated ?? false) ||
       (args.capturesTruncated ?? false) ||

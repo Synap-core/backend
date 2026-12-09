@@ -7,6 +7,7 @@
 
 import Link from "next/link";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { objectPage } from "./content/markdown-model";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { OpenInAppLink } from "./open-in-app-link";
 import { TurnOnButton, useProcessStatus } from "./use-process-status";
@@ -58,10 +59,25 @@ export function NextStepAction({
   );
 }
 
-/** What an object page leads with while the object needs the reader. */
-export function NextStepBlock({ step }: { step: NextStep | null }) {
+/**
+ * What an object page leads with while the object needs the reader. Its act
+ * on a session opens that session's page here (pod admin is the one app):
+ * the page's own header keeps its single "Open in app". `mark={false}`: the
+ * page's header already carries the object's one status chip.
+ */
+export function NextStepBlock({
+  step,
+  mark = true,
+}: {
+  step: NextStep | null;
+  mark?: boolean;
+}) {
   if (!step) return null;
   const t = objectViewsT();
+  const sessionPage =
+    step.act?.kind === "in_app" && step.act.objectKind === "session"
+      ? objectPage("session", step.act.id)
+      : null;
   return (
     <section
       aria-labelledby="next-step-title"
@@ -76,16 +92,25 @@ export function NextStepBlock({ step }: { step: NextStep | null }) {
           {t("nextStep.title")}
         </span>
         <span className="flex flex-wrap items-center gap-2">
-          <StatusPill kind={step.pill.kind} label={step.pill.label} />
+          {mark && <StatusPill kind={step.pill.kind} label={step.pill.label} />}
           {step.line && (
             <span className="text-[13px] text-foreground/85">{step.line}</span>
           )}
         </span>
       </span>
-      {step.act && (
-        <span className="shrink-0">
-          <NextStepAction act={step.act} />
-        </span>
+      {sessionPage ? (
+        <Link
+          href={sessionPage}
+          className="shrink-0 text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
+        >
+          {t("nextStep.openSession")}
+        </Link>
+      ) : (
+        step.act && (
+          <span className="shrink-0">
+            <NextStepAction act={step.act} />
+          </span>
+        )
       )}
     </section>
   );

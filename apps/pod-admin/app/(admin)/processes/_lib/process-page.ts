@@ -32,9 +32,11 @@ import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { canonicalNeedSlug, parseNeedRef } from "@synap-core/types/needs";
 import {
   humanizeToken,
+  isKnownToolName,
   resolveProcessHealthLabel,
   resolveProcessNeedLabels,
   resolveStepRunnerLabel,
+  resolveToolLabel,
 } from "@synap-core/types/vocabulary";
 import type { ExitTarget } from "../../../../lib/open-in";
 import type { StatusKind } from "../../components/status-pill";
@@ -154,7 +156,9 @@ export function installedFromWords(
   const from = def.installedFrom;
   if (!from) return { key: "installed.local" };
   const name = humanizeToken(from.packageSlug);
-  return from.packageVersion
+  // A version a person reads ("0.45.0"); a content hash ("h-2e37…") names
+  // nothing to them, so the package's name says it alone.
+  return from.packageVersion && /^\d/.test(from.packageVersion)
     ? {
         key: "installed.package",
         params: { name, version: from.packageVersion },
@@ -238,6 +242,8 @@ export function needRow(
   locale: Locale
 ): {
   label: string;
+  /** The label is a command as declared: drawn verbatim, in mono. */
+  command: boolean;
   intentLabel: string | null;
   provider: string | null;
   state: ProcessNeed["state"];
@@ -245,8 +251,13 @@ export function needRow(
   const words = resolveProcessNeedLabels(need, { locale });
   const named = need.providers.find((p) => p.capabilityName)?.capabilityName;
   const verb = need.providers.find((p) => p.verbId)?.verbId;
+  const given = words.label ?? need.label ?? null;
+  const entry = given
+    ? { label: given, command: false }
+    : needEntryLabel(need.slug);
   return {
-    label: words.label ?? need.label ?? humanizeToken(need.slug),
+    label: entry.label,
+    command: entry.command,
     intentLabel: words.intentLabel ?? need.intentLabel ?? null,
     provider:
       need.state === "filled"
@@ -254,6 +265,49 @@ export function needRow(
         : null,
     state: need.state,
   };
+}
+
+/**
+ * A need entry with no name of its own (a tool or command a playbook lists),
+ * in a person's words: an AI tool through the tool-label door
+ * (`resolveToolLabel`; an MCP server's prefix and Synap's own `synap_` are
+ * the door's to read past), a command as written (humanizing
+ * "gh pr view --json state,mergedAt" breaks it), anything else humanized.
+ */
+export function needEntryLabel(slug: string): {
+  label: string;
+  command: boolean;
+} {
+  const raw = slug.trim();
+  if (/\s/.test(raw)) return { label: raw, command: true };
+  const tool = raw.replace(/^mcp__.+?__/, "");
+  const bare = tool.replace(/^synap_/, "");
+  for (const name of [tool, bare]) {
+    if (isKnownToolName(name)) {
+      return { label: resolveToolLabel(name, "imperative"), command: false };
+    }
+  }
+  return { label: humanizeToken(tool), command: false };
+}
+
+/**
+ * Health reasons the header's chip already says alone ("Running", "Healthy"):
+ * their sentence would repeat it (state is a mark, never a sentence too).
+ * Any other reason explains something the chip cannot carry.
+ */
+const CHIP_SAYS_IT: ReadonlySet<ProcessHealthReason> = new Set([
+  "running",
+  "healthy",
+  "paused",
+  "archived",
+  "never_run",
+]);
+
+/** Whether a process's health sentence adds to its chip. */
+export function healthReasonAddsToChip(
+  health: Pick<ProcessHealth, "reason">
+): boolean {
+  return !CHIP_SAYS_IT.has(health.reason);
 }
 
 /** One need of a space, as `needs.forWorkspace` answers it (the columns read here). */
@@ -307,7 +361,9 @@ export function stepUses(
   step: Pick<ProcessStep, "tools" | "requires">
 ): string | null {
   const all = [...step.tools, ...step.requires];
-  return all.length === 0 ? null : all.map((t) => humanizeToken(t)).join(", ");
+  return all.length === 0
+    ? null
+    : all.map((t) => needEntryLabel(t).label).join(", ");
 }
 
 /**

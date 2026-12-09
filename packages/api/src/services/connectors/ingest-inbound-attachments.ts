@@ -34,7 +34,7 @@ interface AttachmentIngestResult {
 }
 
 /** What the door said about one attachment, as the message cache keeps it. */
-function cachedFate(item: HeldMediaItem): Record<string, unknown> {
+export function cachedFate(item: HeldMediaItem): Record<string, unknown> {
   if (item.status === "held" || item.status === "reused") {
     return { entityId: item.fileEntityId };
   }

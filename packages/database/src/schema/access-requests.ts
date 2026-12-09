@@ -55,6 +55,11 @@ export const accessRefusals = pgTable(
     lastSeenAt: timestamp("last_seen_at", { mode: "date", withTimezone: true })
       .defaultNow()
       .notNull(),
+    /**
+     * The session the latest refusal of this set was made in (0484), so a
+     * run reads only its own refusals; null outside a session.
+     */
+    lastSessionId: uuid("last_session_id"),
   },
   (t) => ({
     keySetUnique: uniqueIndex("access_refusals_key_set_uidx").on(

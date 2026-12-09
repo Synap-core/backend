@@ -344,12 +344,13 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
   async function devFact(
     type: string,
     data: Record<string, unknown>
-  ): Promise<void> {
+  ): Promise<string> {
+    const id = randomUUID();
     await q(
       `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
        values ($1, $2, $3, $4, 'observation', $5::jsonb, $6)`,
       [
-        randomUUID(),
+        id,
         type,
         OWNER,
         randomUUID(),
@@ -357,6 +358,7 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
         new Date(Date.now() + 1_000),
       ]
     );
+    return id;
   }
   async function pauseUntilSettled(
     sessionId: string,
@@ -439,7 +441,7 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
   it("a merge says so in one line, with no log to fence", async () => {
     const { sessionId } = await session();
     await pauseUntilSettled(sessionId, 92);
-    await devFact("dev.pr_merged", {
+    const merged = await devFact("dev.pr_merged", {
       repo: BE,
       number: 92,
       url: `https://github.com/${BE}/pull/92`,
@@ -451,6 +453,8 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
     expect(h.triggers).toHaveLength(1);
     const content = String(h.triggers[0]!.content);
     expect(content).toContain("backend#92 merged.");
+    // The wake cites the fact that ended the wait, by its `events` row.
+    expect(content).toContain(`backend#92 merged. Event: ${merged}.`);
     expect(content).not.toContain("the failed run log");
   });
 });

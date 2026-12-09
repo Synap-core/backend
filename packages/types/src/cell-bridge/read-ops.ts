@@ -147,10 +147,18 @@ export const CELL_BRIDGE_READ_OPS = {
   // narrowed to one `kind` when asked, one page of at most 250 things.
   // `engine.map`: the playbooks, automations and tools, an automation linked
   // to each playbook it runs and a playbook to each tool it is granted. In
-  // the host's space when it names one, else the viewer's whole floor.
+  // the host's space when it names one, else the viewer's whole floor;
+  // `engine.map` on a project: one map of its spaces
+  // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "kinds.map": [],
   "data.map": ["kind", "limit", "offset"],
   "engine.map": [],
+  // What the pod holds, BY KIND (frame contract 19): each kind's count and
+  // how the things of two kinds link, with how many links
+  // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
+  // host's space when it names one, else the viewer's whole floor; on a
+  // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  "data.kinds": [],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -212,8 +220,96 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
     "space.health",
   ]);
 
+/**
+ * The pod's maps a project lens answers as ONE map of the op's own shape
+ * (decision 573c6a88: a project's Data and Engine), never per space, so a
+ * map cell draws a project as it draws a space. `data.kinds`: what is filed
+ * in the project, read once over the caller's floor (a thing counted once,
+ * a link between two of its spaces kept). `engine.map`: run in every space
+ * of the project the caller reads, merged (`mergeEngineMaps`); a space
+ * whose read fails fails the read.
+ */
+export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["data.kinds", "engine.map"]);
+
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
+
+/**
+ * How an op answers under the host's PROJECT FILTER (frame contract 16,
+ * `projectFilter` beside `workspaceId`; founder, 7 Dec 2026): "this space,
+ * only what is filed in this project". Distinct from the project LENS above
+ * (`projectId`, which runs an op in every space of a project).
+ *
+ *   - `filters`: the op's answer is a set of the space's records and the pod
+ *     narrows it to the project INSIDE the space (the intersection of the
+ *     space and the project, never the project across spaces).
+ *   - `unaffected`: not a set of the space's records (one object by its id,
+ *     the vocabulary, or what the space runs): the project does not apply and
+ *     the answer is the one a read without the filter gives.
+ *   - `refused`: a set of records the pod cannot yet prove it narrows to the
+ *     intersection: the door answers 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`,
+ *     never the whole space dressed as the project's.
+ *
+ * One entry per op (`Record<CellBridgeReadOp, …>`): a new op does not build
+ * until it is classified.
+ */
+export type CellBridgeProjectFilterMode = "filters" | "unaffected" | "refused";
+
+export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
+  Record<CellBridgeReadOp, CellBridgeProjectFilterMode>
+> = {
+  "entities.list": "filters",
+  // A KIND's board; a ROLE's board reads the project across spaces
+  // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
+  "lifecycle.board": "filters",
+  "entities.get": "unaffected",
+  "profiles.list": "unaffected",
+  "documents.get": "unaffected",
+  "sessions.get": "unaffected",
+  "playbook.process": "unaffected",
+  "playbook.scorecard": "unaffected",
+  "project.pillars": "unaffected",
+  "views.get": "unaffected",
+  "profiles.get": "unaffected",
+  "propertyDefs.list": "unaffected",
+  "lifecycle.get": "unaffected",
+  "graph.of": "unaffected",
+  "automations.list": "unaffected",
+  "automations.runs": "unaffected",
+  "playbooks.list": "unaffected",
+  "surfaces.of": "unaffected",
+  "connections.list": "unaffected",
+  "capabilities.list": "unaffected",
+  "space.health": "unaffected",
+  "pod.forecasts": "unaffected",
+  // One object of the machinery by its id (frame contract 15): not a set of records.
+  "playbooks.get": "unaffected",
+  "automations.get": "unaffected",
+  "automations.run": "unaffected",
+  "capabilities.get": "unaffected",
+  // Not proven to intersect: `flow.of` also counts the space's open runs per
+  // flow, `attention.*` / `sessions.list` / `lifecycle.home|moving` / `lens.page`
+  // fold halves some of which follow no project, `views.*` run a stored query.
+  "views.list": "refused",
+  "views.execute": "refused",
+  "flow.of": "refused",
+  "lifecycle.throughput": "refused",
+  "attention.needsYou": "refused",
+  "attention.count": "refused",
+  "sessions.list": "refused",
+  "lifecycle.home": "refused",
+  "lifecycle.moving": "refused",
+  "lens.page": "refused",
+  // The pod's maps (frame contract 17): counts and neighbours over the whole
+  // pod or space, not proven to narrow to a project.
+  "kinds.map": "refused",
+  "data.map": "refused",
+  "engine.map": "refused",
+  // What the pod holds by kind (frame contract 19): the same whole-pod or
+  // whole-space overview, not proven to narrow to a project.
+  "data.kinds": "refused",
+};
 
 /**
  * One space's part of a project read: the op's own one-space answer, or the
@@ -496,9 +592,10 @@ export function playbooksListAnswer(answer: unknown): {
  * `expectedOutputs` in stage order, first seen first. A slot with no kind
  * names none. A kind is the slot's own word (a record kind such as `post`,
  * or an artifact such as `document`, `pull_request`), unmapped: the reader
- * decides which of them are kinds of its space. At most 30.
+ * decides which of them are kinds of its space. At most 30. THE rule: the
+ * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it.
  */
-function playbookOutputKinds(p: Record<string, unknown>): string[] {
+export function playbookOutputKinds(p: Record<string, unknown>): string[] {
   const slots = [
     ...(Array.isArray(p.expectedOutputs) ? p.expectedOutputs : []),
     ...(Array.isArray(p.stages) ? p.stages : [])
@@ -1717,6 +1814,17 @@ export interface PodForecastPoint {
   value: number;
 }
 
+/**
+ * One step in the history too big and too sudden to be growth (a cleanup, a
+ * move, a restore): left out of the growth a day and said as an event
+ * ("freed 22 GB on 5 Dec"). `change` < 0 = freed.
+ */
+export interface PodForecastEvent {
+  /** The reading after the step. */
+  at: string;
+  change: number;
+}
+
 /** One measured trend: a value, its limit, its growth and when it reaches the limit. */
 export interface PodForecast {
   /** Stable key, the pod-health metric's: `disk:data`, `disk:docker`. */
@@ -1734,7 +1842,7 @@ export interface PodForecast {
   free: number | null;
   /** The value as a share of the limit (0-100), the threshold's measure. */
   percent: number | null;
-  /** Growth a day over the history (least squares); negative = shrinking. */
+  /** Growth a day over the history, its `events` left out; negative = shrinking. */
   growthPerDay: number | null;
   /** Whole days until the limit at that rate; null with a `gap`. */
   daysLeft: number | null;
@@ -1743,6 +1851,8 @@ export interface PodForecast {
   gap: PodForecastGap | null;
   /** The history the trend was fitted to, oldest first. */
   history: PodForecastPoint[];
+  /** The steps the trend left out, oldest first (an older pod sends none). */
+  events: PodForecastEvent[];
 }
 
 /** The `pod.forecasts` answer. */
@@ -1763,6 +1873,8 @@ const numberOrNull = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 /** The most history points one forecast carries (14 days at 6 h = 57). */
 export const POD_FORECAST_MAX_POINTS = 120;
+/** The most events one forecast carries. */
+export const POD_FORECAST_MAX_EVENTS = 12;
 
 /**
  * The `pod.forecasts` answer: an ALLOWLIST over the pod-health forecasts
@@ -1806,6 +1918,20 @@ export function podForecastsAnswer(answer: unknown): PodForecastsAnswer {
           return at && value !== null ? [{ at, value }] : [];
         })
         .slice(-POD_FORECAST_MAX_POINTS),
+      events: (Array.isArray(f.events) ? f.events : [])
+        .map(recordOf)
+        .flatMap((e) => {
+          const at = isoOrNull(e.at);
+          const change = numberOrNull(e.change);
+          // An event is said with its day: one that has none is dropped.
+          return at &&
+            !Number.isNaN(Date.parse(at)) &&
+            change !== null &&
+            change !== 0
+            ? [{ at, change }]
+            : [];
+        })
+        .slice(-POD_FORECAST_MAX_EVENTS),
     })),
   };
 }

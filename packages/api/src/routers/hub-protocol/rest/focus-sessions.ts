@@ -225,6 +225,7 @@ import {
 } from "../../../services/focus-sessions/start-orchestrator.js";
 import {
   gateAgentHandOff,
+  gateAgentRemoval,
   handedOffAgentIds,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
@@ -662,6 +663,11 @@ const UpdateBodySchema = z.object({
   // cannot lose a concurrent attach; the two may be sent together, in which
   // case the wholesale assignment lands first and the append is applied on top.
   addAgentId: z.string().min(1).optional(),
+  // Take ONE agent off the roster, through the ONE detach door
+  // (`detachSessionAgent`), never the wholesale `agentIds`. A person, and an
+  // agent removing ITSELF, apply at once; an agent removing ANOTHER agent is
+  // governed like a hand-off (`gateAgentRemoval`).
+  removeAgentId: z.string().min(1).optional(),
   // What the session must yield: UPSERTED by key onto the stored lists,
   // then written through `expectedOutputs` / `criteria` below (one merge).
   outcomes: outcomeDeclarationsSchema.optional(),
@@ -2775,6 +2781,67 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         }
       }
 
+      // Step 2d': ROSTER REMOVAL — one agent off the roster (`removeAgentId`),
+      // decided and applied here as its own act (the MCP door's rule,
+      // `updateFocusSession`): a person, or an agent removing ITSELF (a worker
+      // refusing the session), at once; an agent removing ANOTHER agent asks
+      // the hand-off's governance. Nothing else asked ⇒ its outcome answers.
+      let removal: AgentHandOffDecision | undefined;
+      if (patch.removeAgentId !== undefined) {
+        const removing = patch.removeAgentId.trim();
+        delete patch.removeAgentId;
+        let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
+        if (agentUserId && removing !== agentUserId) {
+          removal = await gateAgentRemoval({
+            userId,
+            agentUserId,
+            workspaceId: existing.workspaceId,
+            sessionId: id,
+            goal: existing.goal,
+            title: existing.title,
+            agentId: removing,
+            reasoning: patch.reasoning,
+          });
+          if (removal.status === "denied") {
+            return c.json({ error: removal.reason }, 403);
+          }
+        }
+        if (!removal || removal.status === "granted") {
+          const { detachSessionAgent } =
+            await import("../../../services/focus-sessions/attach-session-agent.js");
+          const detached = await detachSessionAgent({
+            sessionId: id,
+            agentId: removing,
+            userId,
+          });
+          if (detached.status === "detached") roster = detached.agentIds;
+        }
+        if (!patchAsksForMore(patch, roster)) {
+          if (removal?.status === "proposed") {
+            return jsonGoverned(c, {
+              status: "proposed",
+              message: proposedMessageFor(
+                removal.proposalType,
+                "Taking an agent off this session was proposed for review"
+              ),
+              proposalId: removal.proposalId,
+              summary: removal.summary,
+              reviewPath: removal.reviewPath,
+              reviewUrl: removal.reviewUrl,
+              removal,
+              ...(handOffs.length > 0 ? { handOffs } : {}),
+              session: null,
+            });
+          }
+          return c.json({
+            ...existing,
+            agentIds: roster,
+            ...(removal ? { removal } : {}),
+            ...(handOffs.length > 0 ? { handOffs } : {}),
+          });
+        }
+      }
+
       // Step 2e: FILING — an agent's track filing is its OWN forced proposal
       // (`session-filing-gate.ts`, the MCP door's rule), so the rest of the
       // patch is not held with it. Proposed ⇒ dropped from this patch
@@ -3320,6 +3387,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         // Which hand-offs to other agents this patch asked for, and which are
         // waiting on a person (not on the roster yet).
         ...(handOffs.length > 0 ? { handOffs } : {}),
+        // Taking another agent off, waiting on a person: still on the roster.
+        ...(removal ? { removal } : {}),
         // An agent's filing waiting on a person: NOT applied with the rest.
         ...(filing ? { filing } : {}),
         ...(blockGuidelines ? { blockGuidelines } : {}),

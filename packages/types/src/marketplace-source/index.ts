@@ -24,6 +24,14 @@ import type { RENDERER_BUNDLE_KIND } from "../renderables/renderer-bundle.js";
 export const OFFICIAL_SOURCE_ID = "synap";
 
 /**
+ * The slug of Synap's own vendor on the control plane (`vendors.slug`, the one
+ * the signed index stamps as `vendor` on Synap's rows). A package whose vendor
+ * is this one is Synap's; any other vendor's package is a third party's, even
+ * when it is listed under the official source.
+ */
+export const OFFICIAL_VENDOR_SLUG = "synap-official";
+
+/**
  * How far the pod trusts a source:
  *   official — Synap. Every kind; agents may propose installs.
  *   trusted  — a person installs, after a preflight that names network

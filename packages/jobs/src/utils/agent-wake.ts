@@ -38,6 +38,8 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { PolicyBlockedError } from "./automation-governance.js";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+import type { AutomationChainCause } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "agent-wake" });
 
@@ -78,7 +80,7 @@ export function getAgentWaker(): AgentWaker | null {
  *
  * `automation-trigger-matcher.ts` already owns two chain guards, both keyed on
  * the causal chain (NOT per-automation), which is exactly the shape required:
- *   - `MAX_CHAIN_DEPTH = 3` — `if (currentDepth >= MAX_CHAIN_DEPTH) return;`
+ *   - `if (currentDepth >= MAX_AUTOMATION_CHAIN_DEPTH) return;` (the cap, 3)
  *   - the self-cycle guard — `chainAutomationIds` already containing the
  *     automation id skips the match.
  * Both read `automationContext`, which `emitSideEffects` forwards verbatim.
@@ -93,7 +95,7 @@ export function getAgentWaker(): AgentWaker | null {
  * matcher, nothing else). An automation-run session carries no stamp.
  *
  * So this module does NOT add a second counter. It (1) writes the stamp the
- * EXISTING guard already reads, so `MAX_CHAIN_DEPTH` + the cycle guard become
+ * EXISTING guard already reads, so the depth cap + the cycle guard become
  * load-bearing across the agent boundary, and (2) adds the one thing the
  * existing guard genuinely lacks — a WALL-CLOCK bound, and a wake-specific hop
  * ceiling strictly INSIDE the matcher's, because an agent turn is orders of
@@ -112,13 +114,14 @@ export function getAgentWaker(): AgentWaker | null {
 
 /**
  * Maximum `chainDepth` at which a wake is still permitted. Deliberately BELOW
- * the matcher's `MAX_CHAIN_DEPTH` (3): the stamp written below records the agent
- * turn as its own hop (depth + 1), so a chain that starts at depth 0 gets ONE
- * agent wake, its consequent automation runs at depth 2, and a wake there is
- * refused. A chain is thus bounded at one — at most two — agent turns total,
- * whatever the fan-out.
+ * the cap (`MAX_AUTOMATION_CHAIN_DEPTH`, 3): the stamp written below records
+ * the agent turn as its own hop (depth + 1), so a chain that starts at depth 0
+ * gets ONE agent wake, its consequent automation runs at depth 2, and a wake
+ * there is refused. A chain is thus bounded at one — at most two — agent
+ * turns total, whatever the fan-out. One link inside the cap, defined from
+ * it, so the two never drift apart.
  */
-export const AGENT_WAKE_MAX_CHAIN_DEPTH = 2;
+export const AGENT_WAKE_MAX_CHAIN_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH - 1;
 
 /**
  * Wall-clock ceiling for the WHOLE causal chain, measured from the ROOT run's
@@ -149,16 +152,13 @@ export class AgentWakeBudgetExhaustedError extends PolicyBlockedError {
   }
 }
 
-export interface AgentWakeChain {
-  /** Hop counter maintained along the whole causal chain by the matcher. */
-  chainDepth: number;
-  /** Correlation id of the causal chain — the ROOT `automation_runs.id`. */
-  rootRunId: string;
-  /** This run — the wall-clock fallback when the root row is unreadable. */
-  automationRunId: string;
-  automationId: string;
-  chainAutomationIds?: string[];
-}
+/**
+ * The causal chain a wake rides. Its `chainDepth` is the hop counter the
+ * matcher keeps along the whole chain; `rootRunId` (required here) its
+ * correlation id, the ROOT `automation_runs.id`; `automationRunId` this run,
+ * the wall-clock fallback when the root row is unreadable.
+ */
+export type AgentWakeChain = AutomationChainCause & { rootRunId: string };
 
 /**
  * Resolve the requested agent selector to a real, ACTIVE agent slug — or throw.
@@ -277,7 +277,7 @@ async function chainStartedAt(chain: AgentWakeChain): Promise<Date | null> {
 /**
  * Stamp the causal chain onto the focus session the agent will run in, in the
  * EXACT shape `deriveSessionChainContext` (automation-trigger-matcher.ts) reads.
- * This is what makes the existing `MAX_CHAIN_DEPTH` + self-cycle guards survive
+ * This is what makes the existing depth cap + self-cycle guards survive
  * the agent boundary instead of resetting to depth 0.
  *
  *  - `chainDepth: chainDepth + 1` — the agent turn IS a hop, so whatever the
