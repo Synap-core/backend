@@ -30494,8 +30494,13 @@ declare const DRILL_EVERY_DAYS: readonly [
 export type DrillEveryDays = (typeof DRILL_EVERY_DAYS)[number];
 export interface BackupScopePlan {
 	enabled: boolean;
-	/** Ids of off-host destinations (`BackupDestination.id`). */
-	destinations: string[];
+	/**
+	 * Ids of off-host destinations (`BackupDestination.id`). `null`: not known,
+	 * because the host has not said where its off-site copies go (no
+	 * base.json, or an unreadable one: finding cfb51850). Unknown is never
+	 * "none": the host then keeps doing what `.env` says.
+	 */
+	destinations: string[] | null;
 }
 export interface BackupPlan {
 	version: 1;
@@ -30530,8 +30535,14 @@ export interface PlanView {
 	plan: BackupPlan;
 	/** `default`: nothing saved yet, this is what the host does by default. */
 	source: "default" | "saved";
-	/** null when the backup loop has not reported yet (a fresh pod). */
+	/**
+	 * null when the backup loop has not said where its off-site copies go (a
+	 * fresh pod, or base.json unreadable): the places are then unknown, never
+	 * "none" (finding cfb51850).
+	 */
 	base: BackupBase | null;
+	/** false with `base: null`: the page says the places are not known yet. */
+	placesKnown: boolean;
 }
 /**
  * Broker trust diagnostics — WHY a Control-Plane-brokered pod can or cannot
@@ -38673,7 +38684,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				confirmed?: boolean | undefined;
 				plan: {
 					database: {
-						destinations: string[];
+						destinations: string[] | null;
 						enabled: boolean;
 						everyMinutes: 60 | 15 | 1440 | 360;
 					};
@@ -38682,7 +38693,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					enabled: boolean;
 					files: {
-						destinations: string[];
+						destinations: string[] | null;
 						enabled: boolean;
 					};
 					version: 1;
@@ -38692,6 +38703,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				base: BackupBase | null;
 				moves: WeakeningMove[];
+				placesKnown: boolean;
 				plan: BackupPlan;
 				reauth?: undefined;
 				source: "default" | "saved";
