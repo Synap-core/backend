@@ -580,6 +580,22 @@ export {
   type ReactionLogRow,
   type ReactionOutcome,
 } from "./services/lifecycle/reaction-log.js";
+// THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
+export {
+  cancelWait,
+  createWait,
+  createWaitProblem,
+  fireWait,
+  lapseWait,
+  settleWait,
+  supersedeWait,
+  waitRecordOf,
+  type CreateWaitInput,
+  type CreateWaitResult,
+  type SettleWaitInput,
+  type SettleWaitResult,
+  type WaitsExecutor,
+} from "./services/waits/waits-service.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

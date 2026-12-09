@@ -87,22 +87,20 @@ import {
 import { settleParentAutomationRunFromChild } from "../utils/automation-parent-settle.js";
 import { createLogger } from "@synap-core/core";
 import { CHECK_GATE_METADATA_KEY } from "@synap-core/types/focus-sessions";
+import { type SessionStatus } from "@synap-core/types/focus-sessions";
 import {
-  isTerminalSessionStatus,
-  type SessionStatus,
-} from "@synap-core/types/focus-sessions";
-import {
-  holdWaitSlotMatches,
   holdWokenBy,
-  isTerminalLifecycleCategory,
   parseHoldDevRef,
   parseHoldMovesRef,
   parseHoldWaitRef,
   HOLD_AI_MOVES,
-  type HoldUntil,
   type HoldWaitRef,
-  type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
+import {
+  answerWaitMet,
+  proposalWaitMet,
+  subjectWaitMet,
+} from "@synap-core/types/waits";
 import {
   DEV_LOOP_EVENT_TYPES,
   aiHoldMet,
@@ -512,34 +510,16 @@ async function waitHoldsMet(
   const sessions = new Map(sessionRows.map((r) => [r.id, r]));
   const decided = new Map(proposalRows.map((r) => [r.id, r]));
   return waits.flatMap(({ h, ref, moves }) => {
+    // THE rules a Wait's evaluator calls too (`@synap-core/types/waits`).
     if (ref.kind === "answer") {
-      const s = sessions.get(ref.sessionId);
-      if (!s || s.userId !== h.userId) return [];
-      const slots = Array.isArray(s.expectedOutputs)
-        ? (s.expectedOutputs as Array<{
-            key?: unknown;
-            label?: unknown;
-            answer?: { answeredAt?: unknown; answeredBy?: unknown } | null;
-          }>)
-        : [];
-      // Answered by the session's OWNER (the stamp's own author, as the
-      // change feed reads it): a relayed answer is the person's words too.
-      const met = slots.some(
-        (slot) =>
-          holdWaitSlotMatches(slot, ref.slot) &&
-          typeof slot.answer?.answeredAt === "string" &&
-          slot.answer.answeredBy === s.userId
-      );
-      if (met) return [{ h, moves }];
+      const by = answerWaitMet(ref.slot, h.userId, sessions.get(ref.sessionId));
+      if (by === "answered") return [{ h, moves }];
       // The asking session ended without the answer: the wait is over (an
       // orchestrator closed before its plan-approval never strands the
       // sessions it held).
-      return isTerminalSessionStatus(s.status)
-        ? [{ h, moves, ended: true as const }]
-        : [];
+      return by === "ended" ? [{ h, moves, ended: true as const }] : [];
     }
-    const p = decided.get(ref.proposalId);
-    return p && p.ownerId === h.userId && p.status !== "pending"
+    return proposalWaitMet(h.userId, decided.get(ref.proposalId))
       ? [{ h, moves }]
       : [];
   });
@@ -595,40 +575,19 @@ async function subjectHoldsMet(
   }
   return holds.flatMap(({ h, until, ref }) => {
     const log = byThing.get(`${ref.subjectType}:${ref.subjectId}`) ?? [];
-    const since = Date.parse(h.hold.since);
-    const woke = log.find(
-      (m) =>
-        Date.parse(m.recordedAt) > since &&
-        holdWokenBy(until, { ...ref, to: m.to, category: m.category })
-    );
-    if (woke) {
-      return [
-        {
-          h,
-          reason: `What it waited on (${until.moves}) moved to ${woke.to}.`,
-        },
-      ];
-    }
-    const latest = log.at(-1);
-    return latest && standsWhereHoldWaits(until, latest)
-      ? [
-          {
-            h,
-            reason: `What it waited on (${until.moves}) was already ${latest.to}.`,
-          },
-        ]
-      : [];
+    // THE rule a Wait's evaluator calls too (`@synap-core/types/waits`).
+    const met = subjectWaitMet(until, h.hold.since, log);
+    if (!met) return [];
+    return [
+      {
+        h,
+        reason:
+          met.by === "moved"
+            ? `What it waited on (${until.moves}) moved to ${met.move.to}.`
+            : `What it waited on (${until.moves}) was already ${met.move.to}.`,
+      },
+    ];
   });
-}
-
-/** The awaited thing's latest move leaves nothing more to wait for. */
-function standsWhereHoldWaits(
-  until: Extract<HoldUntil, { moves: string }>,
-  latest: { to: string; category: string }
-): boolean {
-  return until.to != null
-    ? until.to === latest.to || until.to === latest.category
-    : isTerminalLifecycleCategory(latest.category as LifecycleCategory);
 }
 
 export async function handleHoldResume(
@@ -852,7 +811,7 @@ function devFactReason(moves: string): string {
 
 function waitReason(moves: string, ended?: boolean): string {
   if (ended) return `What it waited on (${moves}) ended without an answer.`;
-  return moves.startsWith("answer:")
+  return parseHoldWaitRef(moves)?.kind === "answer"
     ? `The person answered what it waited on (${moves}).`
     : `What it waited on (${moves}) was decided.`;
 }

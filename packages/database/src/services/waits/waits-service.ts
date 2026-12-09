@@ -1,0 +1,388 @@
+/**
+ * THE ONE WRITE DOOR OF `waits` (Waits plan W1; tripwire `wait-one-door`).
+ *
+ *  - {@link createWait}: one INSERT … ON CONFLICT DO NOTHING RETURNING on the
+ *    waiting-row unique index (`uq_waits_waiting`): two racing doors make ONE
+ *    Wait; the loser reads it back (`exists`). The `until` is judged by THE
+ *    one rule and stored in its one spelling (`waitUntilOf`).
+ *  - {@link fireWait} / {@link lapseWait} / {@link cancelWait} /
+ *    {@link supersedeWait}: ONE compare-and-set from `waiting`
+ *    ({@link settleWait}); a Wait ends once, whoever comes second gets
+ *    `conflict` with the state that won, and nothing is written.
+ *
+ * Every change appends its durable `wait.*` event (`WAIT_EVENT_TYPES`) in the
+ * SAME transaction as the row: a Wait's history cannot be lost after its
+ * change commits, nor written for a change that rolled back. The event is a
+ * raw append to `events` with no fan-out, the path the api's `logEvent`
+ * takes (this package cannot import it); the plan's `oweEvent` door replaces
+ * it once it exists.
+ *
+ * Nothing calls this door yet (W1): W2 moves holds onto it.
+ */
+import { randomUUID } from "node:crypto";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import {
+  TRANSITION_SUBJECT_TYPES,
+  type TransitionCause,
+  type TransitionSubjectType,
+} from "@synap-core/types/lifecycle";
+import {
+  WAIT_EVENT_SUBJECT_TYPE,
+  WAIT_EVENT_TYPES,
+  isWaitEffect,
+  waitUntilOf,
+  waitUntilProblem,
+  type WaitEffect,
+  type WaitEndState,
+  type WaitRecord,
+  type WaitState,
+  type WaitUntilInput,
+} from "@synap-core/types/waits";
+import type * as schema from "../../schema/index.js";
+import { events } from "../../schema/events.js";
+import { waits, type WaitRow } from "../../schema/waits.js";
+
+type Db = PostgresJsDatabase<typeof schema>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+/** A database or an open transaction: the door nests in the caller's. */
+export type WaitsExecutor = Db | Tx;
+
+/** A Wait as a door asks for it. */
+export interface CreateWaitInput {
+  userId: string;
+  workspaceId?: string | null;
+  subjectType: TransitionSubjectType;
+  subjectId: string;
+  subjectPart?: string | null;
+  until: WaitUntilInput;
+  then: WaitEffect;
+  lapsesAt?: Date | null;
+  onLapse?: WaitEffect | null;
+  /** Since when it waits; default now. */
+  since?: Date;
+  cause?: TransitionCause | null;
+  /** The door that makes it (`hold`, `ask`, `link`...). */
+  origin: string;
+  /** The owner's IANA zone, for a calendar-day `date:` (plan decision W5). */
+  timeZone?: string | null;
+}
+
+export type CreateWaitResult =
+  | { status: "created"; wait: WaitRecord; eventId: string }
+  | { status: "exists"; wait: WaitRecord }
+  | { status: "invalid"; message: string };
+
+const ORIGIN_MAX = 80;
+const PART_MAX = 500;
+
+/** What is wrong with a create, or null (no database read). */
+export function createWaitProblem(input: CreateWaitInput): string | null {
+  if (!input.userId) return "A Wait needs its owner (userId).";
+  if (
+    !(TRANSITION_SUBJECT_TYPES as readonly string[]).includes(input.subjectType)
+  ) {
+    return `wait.subjectType must be one of ${TRANSITION_SUBJECT_TYPES.join(" | ")}.`;
+  }
+  if (!input.subjectId?.trim()) return "wait.subjectId is required.";
+  if (input.subjectPart != null && !input.subjectPart.trim()) {
+    return "wait.subjectPart, when given, must not be blank.";
+  }
+  if ((input.subjectPart?.length ?? 0) > PART_MAX) {
+    return `wait.subjectPart is at most ${PART_MAX} characters.`;
+  }
+  const origin = input.origin?.trim() ?? "";
+  if (!origin || origin.length > ORIGIN_MAX) {
+    return `wait.origin names the door that makes it (1 to ${ORIGIN_MAX} characters).`;
+  }
+  const until = waitUntilProblem(input.until);
+  if (until) return until;
+  if (!isWaitEffect(input.then)) {
+    return "wait.then must be one effect: { kind, target?, params? } with a known kind.";
+  }
+  if (input.onLapse != null && !isWaitEffect(input.onLapse)) {
+    return "wait.onLapse must be one effect: { kind, target?, params? } with a known kind.";
+  }
+  if (input.onLapse != null && input.lapsesAt == null) {
+    return "wait.onLapse needs wait.lapsesAt: say when it lapses.";
+  }
+  for (const [name, at] of [
+    ["lapsesAt", input.lapsesAt],
+    ["since", input.since],
+  ] as const) {
+    if (at != null && Number.isNaN(at.getTime())) {
+      return `wait.${name} must be a date.`;
+    }
+  }
+  return null;
+}
+
+/** One `waits` row as the door returns it. */
+export function waitRecordOf(row: WaitRow): WaitRecord {
+  return {
+    id: row.id,
+    userId: row.userId,
+    workspaceId: row.workspaceId ?? null,
+    subjectType: row.subjectType,
+    subjectId: row.subjectId,
+    subjectPart: row.subjectPart ?? null,
+    untilRef: row.untilRef,
+    untilTo: row.untilTo ?? null,
+    untilAt: row.untilAt ?? null,
+    then: row.then,
+    lapsesAt: row.lapsesAt ?? null,
+    onLapse: row.onLapse ?? null,
+    since: row.since,
+    state: row.state as WaitState,
+    settledAt: row.settledAt ?? null,
+    settledEventId: row.settledEventId ?? null,
+    outcomeCode: row.outcomeCode ?? null,
+    cause: row.cause ?? null,
+    origin: row.origin,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** Append one Wait change to the history, in the caller's transaction. */
+async function appendWaitEvent(
+  tx: Pick<Tx, "insert">,
+  type: string,
+  wait: WaitRecord,
+  at: Date
+): Promise<string> {
+  const id = randomUUID();
+  await tx.insert(events).values({
+    id,
+    timestamp: at,
+    type,
+    subjectType: WAIT_EVENT_SUBJECT_TYPE,
+    subjectId: wait.id,
+    userId: wait.userId,
+    source: "system",
+    workspaceId: wait.workspaceId,
+    data: {
+      waitId: wait.id,
+      subjectType: wait.subjectType,
+      subjectId: wait.subjectId,
+      subjectPart: wait.subjectPart,
+      untilRef: wait.untilRef,
+      untilTo: wait.untilTo,
+      state: wait.state,
+      outcomeCode: wait.outcomeCode,
+      settledEventId: wait.settledEventId,
+      origin: wait.origin,
+      ...(wait.cause ? { cause: wait.cause } : {}),
+    },
+  });
+  return id;
+}
+
+/** NULL-safe equality (`IS NOT DISTINCT FROM`), as the unique index compares. */
+function sameAs(column: AnyPgColumn, value: string | null) {
+  return value == null ? isNull(column) : eq(column, value);
+}
+
+/**
+ * Make a Wait, or return the one already waiting on the same subject, part
+ * and until (`exists`: nothing is written). Refused (`invalid`, nothing
+ * written) when its shape is wrong.
+ */
+export async function createWait(
+  db: WaitsExecutor,
+  input: CreateWaitInput,
+  now: Date = new Date()
+): Promise<CreateWaitResult> {
+  const problem = createWaitProblem(input);
+  if (problem) return { status: "invalid", message: problem };
+  const until = waitUntilOf(input.until, { timeZone: input.timeZone });
+  if (!until) {
+    return { status: "invalid", message: "wait.until names nothing." };
+  }
+  const part = input.subjectPart?.trim() || null;
+  const subjectId = input.subjectId.trim();
+  // `db.transaction` opens one; a caller's `tx.transaction` a savepoint (the
+  // same call at run time; TS cannot call a union of two generic signatures).
+  return (db as Db).transaction(async (tx) => {
+    const [row] = await tx
+      .insert(waits)
+      .values({
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        subjectType: input.subjectType,
+        subjectId,
+        subjectPart: part,
+        untilRef: until.ref,
+        untilTo: until.to,
+        untilAt: until.at,
+        then: input.then,
+        lapsesAt: input.lapsesAt ?? null,
+        onLapse: input.onLapse ?? null,
+        since: input.since ?? now,
+        state: "waiting",
+        cause: input.cause ?? null,
+        origin: input.origin.trim(),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({
+        target: [
+          waits.subjectType,
+          waits.subjectId,
+          waits.subjectPart,
+          waits.untilRef,
+          waits.untilTo,
+        ],
+        // The predicate of `uq_waits_waiting`, unqualified (an ON CONFLICT
+        // index predicate names the target's own columns).
+        where: sql`"state" = 'waiting'`,
+      })
+      .returning();
+    if (row) {
+      const wait = waitRecordOf(row);
+      const eventId = await appendWaitEvent(
+        tx,
+        WAIT_EVENT_TYPES.created,
+        wait,
+        now
+      );
+      return { status: "created" as const, wait, eventId };
+    }
+    const [existing] = await tx
+      .select()
+      .from(waits)
+      .where(
+        and(
+          eq(waits.subjectType, input.subjectType),
+          eq(waits.subjectId, subjectId),
+          sameAs(waits.subjectPart, part),
+          eq(waits.untilRef, until.ref),
+          sameAs(waits.untilTo, until.to),
+          eq(waits.state, "waiting")
+        )
+      )
+      .limit(1);
+    if (!existing) {
+      // The conflicting row ended between the insert and this read: a
+      // second attempt makes the Wait (it no longer conflicts).
+      throw new Error(
+        "createWait: the waiting Wait it conflicted with ended meanwhile; retry."
+      );
+    }
+    return { status: "exists" as const, wait: waitRecordOf(existing) };
+  });
+}
+
+/** How a Wait ends, as its door is told. */
+export interface SettleWaitInput {
+  id: string;
+  to: WaitEndState;
+  /** Why it ended, a stable code (`met`, `lapsed`, `owner_stopped`...). */
+  outcomeCode: string;
+  /** The recorded fact (`events` id) that ended it, when one did. */
+  settledEventId?: string | null;
+  /**
+   * Only the owner may end it this way (a person's "Stop waiting now", plan
+   * X6): the compare-and-set also requires this owner.
+   */
+  ownerId?: string;
+}
+
+export type SettleWaitResult =
+  | { status: "settled"; wait: WaitRecord; eventId: string }
+  | { status: "conflict"; state: WaitState }
+  | { status: "not_found" };
+
+/**
+ * THE END OF A WAIT: one compare-and-set from `waiting`. The winner writes
+ * the end and its event; a Wait already ended answers `conflict` with the
+ * state that won (nothing written); one that does not exist (or is not the
+ * given owner's) answers `not_found`.
+ */
+export async function settleWait(
+  db: WaitsExecutor,
+  input: SettleWaitInput,
+  now: Date = new Date()
+): Promise<SettleWaitResult> {
+  return (db as Db).transaction(async (tx) => {
+    const owner = input.ownerId ? eq(waits.userId, input.ownerId) : undefined;
+    const [row] = await tx
+      .update(waits)
+      .set({
+        state: input.to,
+        settledAt: now,
+        settledEventId: input.settledEventId ?? null,
+        outcomeCode: input.outcomeCode,
+        updatedAt: now,
+      })
+      .where(and(eq(waits.id, input.id), eq(waits.state, "waiting"), owner))
+      .returning();
+    if (row) {
+      const wait = waitRecordOf(row);
+      const eventId = await appendWaitEvent(
+        tx,
+        WAIT_EVENT_TYPES[input.to],
+        wait,
+        now
+      );
+      return { status: "settled" as const, wait, eventId };
+    }
+    const [current] = await tx
+      .select({ state: waits.state })
+      .from(waits)
+      .where(and(eq(waits.id, input.id), owner))
+      .limit(1);
+    return current
+      ? { status: "conflict" as const, state: current.state as WaitState }
+      : { status: "not_found" as const };
+  });
+}
+
+type EndInput = Omit<SettleWaitInput, "to" | "outcomeCode"> & {
+  outcomeCode?: string;
+};
+
+/** What it waited for came: it fires (its `then` is the caller's to run). */
+export function fireWait(db: WaitsExecutor, input: EndInput, now?: Date) {
+  return settleWait(
+    db,
+    { ...input, to: "fired", outcomeCode: input.outcomeCode ?? "met" },
+    now
+  );
+}
+
+/** `lapsesAt` came first: it lapses (its `onLapse` is the caller's to run). */
+export function lapseWait(db: WaitsExecutor, input: EndInput, now?: Date) {
+  return settleWait(
+    db,
+    { ...input, to: "lapsed", outcomeCode: input.outcomeCode ?? "lapsed" },
+    now
+  );
+}
+
+/** Its owner, or the door that made it, stops waiting. */
+export function cancelWait(db: WaitsExecutor, input: EndInput, now?: Date) {
+  return settleWait(
+    db,
+    {
+      ...input,
+      to: "cancelled",
+      outcomeCode: input.outcomeCode ?? "cancelled",
+    },
+    now
+  );
+}
+
+/** A person moved the subject first (plan W9: a visible line, no notice). */
+export function supersedeWait(db: WaitsExecutor, input: EndInput, now?: Date) {
+  return settleWait(
+    db,
+    {
+      ...input,
+      to: "superseded",
+      outcomeCode: input.outcomeCode ?? "moved_first",
+    },
+    now
+  );
+}
