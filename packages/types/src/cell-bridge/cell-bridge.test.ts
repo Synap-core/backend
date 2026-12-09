@@ -1481,6 +1481,7 @@ describe("what a space connects to: lean answers (the outside layer)", () => {
         },
       ],
       ignoredTotal: 1,
+      unjudged: { missing: 3, cannot_tell: 1 },
       ignoreProblems: [
         "an ignore on no-such:finding matches no current finding",
       ],
@@ -1537,9 +1538,12 @@ describe("what a space connects to: lean answers (the outside layer)", () => {
         },
       ],
       ignoredTotal: 1,
+      unjudged: { missing: 3, cannot_tell: 1 },
       shed: false,
     });
     expect(JSON.stringify(answer)).not.toContain("no-such:finding");
+    // A pod older than `unjudged` does not say: left out, never "0 not judged".
+    expect(spaceHealthAnswer({ checks: [] })).not.toHaveProperty("unjudged");
     // Not a health read: an error, never "no issues".
     expect(() => spaceHealthAnswer({ tiers: { error: 0 } })).toThrow(
       /could not be read/
