@@ -459,13 +459,8 @@ describe("h3.surfaces.scope-home: rows the reader never answered", () => {
   }
   const INSERT = `INSERT INTO renderer_bindings (scope_kind, workspace_id, subject_kind, subject_id, content_kind, ref, created_by)
     VALUES ($1, $2::text::uuid, 'workspace', $3::text, 'entity-detail', $4::jsonb, $5::text)`;
-  const NOT_MOVED = {
-    "h3.surfaces.scope-home": {
-      attachmentsCreated: 0,
-      cellInstancesCreated: 0,
-      anchorsKept: 1,
-    },
-  };
+  // The counts carry only what is non-zero; what was attached is read below.
+  const NOT_MOVED = { "h3.surfaces.scope-home": { anchorsKept: 1 } };
 
   it("a workspace-scope row written in another space is no Home of this one", async () => {
     const out = await applyOn(INSERT, [

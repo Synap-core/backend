@@ -66,9 +66,7 @@ import {
  * attached in the scope's `detail` slot.
  */
 export type RendererStore =
-  | "renderer_bindings"
-  | "capability_pages"
-  | "scope_home";
+  "renderer_bindings" | "capability_pages" | "scope_home";
 
 /** A kind `resolveObjectKind` reports (its `PROBE_ORDER`), as far as targets use it. */
 export type RendererOpenKind =
