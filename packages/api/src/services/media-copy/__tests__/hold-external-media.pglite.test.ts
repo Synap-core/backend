@@ -347,7 +347,7 @@ function deps(): HoldExternalMediaDeps {
         [
           randomUUID(),
           OWNER,
-          input.workspaceId,
+          input.workspaceId ?? null,
           input.sourceEntityId,
           input.targetEntityId,
           input.type,
@@ -780,5 +780,111 @@ describe("holdExternalMedia on PGlite", () => {
     });
     expect(requests).toEqual([url]);
     expect(uploaded).toEqual([]);
+  });
+
+  // The explicit home (`input.home`): owner-only is a file with NO space, never
+  // the default space (finding 3725e619). Each test fails with its fix
+  // reverted (the PR's negative control).
+  describe("the home option", () => {
+    const homes = async (fileId: string, docId: string) => ({
+      entity: (
+        await q<{ ws: string | null; home: string | null }>(
+          `select workspace_id as ws, home_workspace_id as home from entities where id = $1`,
+          [fileId]
+        )
+      ).rows[0],
+      doc: (
+        await q<{ ws: string | null }>(
+          `select workspace_id as ws from documents where id = $1`,
+          [docId]
+        )
+      ).rows[0],
+    });
+
+    it("owner-only: no space on the file or its document, the edge exists, the default space is never asked, no reuse", async () => {
+      const url = "https://v3.fal.media/files/owner-only.png";
+      web[url] = serve(Buffer.from(png(61, 30)));
+      let defaultAsked = 0;
+      const d = {
+        ...deps(),
+        defaultWorkspace: async () => {
+          defaultAsked++;
+          return WS;
+        },
+      };
+      const call = () =>
+        holdExternalMedia(
+          capabilityCall([url], {
+            actor: { userId: OWNER },
+            home: { kind: "owner-only" },
+          }),
+          d
+        );
+      const first = await call();
+      const again = await call();
+      const item = first.items[0]!;
+      expect(item.status).toBe("held");
+      expect(item.links).toEqual([
+        expect.objectContaining({ relation: "media_for", state: "linked" }),
+      ]);
+      const where = await homes(item.fileEntityId!, item.documentId!);
+      expect(where.entity).toEqual({ ws: null, home: null });
+      expect(where.doc).toEqual({ ws: null });
+      const rel = await q<{ ws: string | null }>(
+        `select workspace_id as ws from relations where source_entity_id = $1`,
+        [item.fileEntityId]
+      );
+      expect(rel.rows).toEqual([{ ws: null }]);
+      expect(defaultAsked).toBe(0);
+      // An owner-only file is never reused: the second call is a second file.
+      expect(again.items[0]!.status).toBe("held");
+      expect(again.items[0]!.fileEntityId).not.toBe(item.fileEntityId);
+    });
+
+    it("absent home: the actor's space, else the person's default space (today's behaviour)", async () => {
+      const url = "https://v3.fal.media/files/default-home.png";
+      web[url] = serve(Buffer.from(png(62, 30)));
+      const report = await holdExternalMedia(
+        capabilityCall([url], { actor: { userId: OWNER, workspaceId: null } }),
+        { ...deps(), defaultWorkspace: async () => WS_B }
+      );
+      const item = report.items[0]!;
+      expect(item.status).toBe("held");
+      const where = await homes(item.fileEntityId!, item.documentId!);
+      expect(where.entity!.home).toBe(WS_B);
+      expect(where.doc!.ws).toBe(WS_B);
+    });
+
+    it("a given space is used, whatever the actor's own space is", async () => {
+      const url = "https://v3.fal.media/files/given-home.png";
+      web[url] = serve(Buffer.from(png(63, 30)));
+      const report = await holdExternalMedia(
+        capabilityCall([url], { home: { kind: "space", workspaceId: WS_B } }),
+        deps()
+      );
+      const item = report.items[0]!;
+      expect(item.status).toBe("held");
+      const where = await homes(item.fileEntityId!, item.documentId!);
+      expect(where.entity!.home).toBe(WS_B);
+      expect(where.doc!.ws).toBe(WS_B);
+    });
+
+    it("owner-only is refused for provenance of an entity (a source blob lives in a space), nothing fetched", async () => {
+      const url = "https://v3.fal.media/files/owner-only-source.png";
+      web[url] = serve(Buffer.from(png(64, 30)));
+      const report = await holdExternalMedia(
+        capabilityCall([url], {
+          home: { kind: "owner-only" },
+          as: { kind: "source-of", entityId: POST },
+          links: {},
+        }),
+        deps()
+      );
+      expect(report.items[0]).toMatchObject({
+        status: "failed",
+        reason: "no_workspace",
+      });
+      expect(requests).toEqual([]);
+    });
   });
 });

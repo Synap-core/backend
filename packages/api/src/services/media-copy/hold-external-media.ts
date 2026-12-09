@@ -91,11 +91,30 @@ const logger = createLogger({ module: "media-intake" });
  */
 export const DOOR_SCOPES = ["hub-protocol.read", "hub-protocol.write"];
 
+/**
+ * WHERE the file lives, when the caller must say so (`input.home`):
+ *   - `{ kind: "owner-only" }`: no space at all. The file is stored
+ *     pod-personal and minted un-homed, readable by its owner only; never
+ *     reused from the ledger, never defaulted to a space (finding 3725e619:
+ *     a private document's PDF export).
+ *   - `{ kind: "space", workspaceId }`: that space, whatever the actor's
+ *     own `workspaceId` says.
+ * Absent (`undefined`): today's behaviour, the actor's `workspaceId`, else
+ * the person's default space. A tagged object on purpose: a bare `null`
+ * cannot say "owner-only" here, because `actor.workspaceId: null` has always
+ * meant "use the default space".
+ */
+export type MediaHome =
+  { kind: "owner-only" } | { kind: "space"; workspaceId: string };
+
 /** Who asks. A person owns the file; an agent is only the actor. */
 export interface MediaActor {
   userId: string;
   agentUserId?: string;
-  /** The space the call happens in; else the person's default space. */
+  /**
+   * The space the call happens in; else the person's default space (a `null`
+   * here is "not given", NOT owner-only: that is `input.home`).
+   */
   workspaceId?: string | null;
   scopes?: string[];
   sessionId?: string | null;
@@ -169,6 +188,12 @@ export const CONNECTOR_ATTACHMENT_POLICY: MediaPolicy = {
 export interface HoldExternalMediaInput {
   sources: readonly MediaSource[];
   actor: MediaActor;
+  /**
+   * Where the file lives (see `MediaHome`). Absent: the actor's space, else
+   * the default space. Owner-only is refused for `as: source-of` (a source
+   * blob lives in a space): `no_workspace`.
+   */
+  home?: MediaHome;
   origin: MediaOrigin;
   policy?: MediaPolicy;
   /**
@@ -220,14 +245,14 @@ export interface HoldExternalMediaDeps extends AcquireDeps {
   }) => Promise<StoreEntitySourceBlobResult>;
   createRelation?: (
     input: RelationCreateInput,
-    actor: MediaActor & { workspaceId: string }
+    actor: MediaActor & { workspaceId: string | null }
   ) => Promise<unknown>;
   linkChannel?: (row: {
     channelId: string;
     messageId: string;
     fileEntityId: string;
     userId: string;
-    workspaceId: string;
+    workspaceId: string | null;
   }) => Promise<void>;
   defaultWorkspace?: (userId: string) => Promise<string | null>;
   rateLimit?: (key: string) => void;
@@ -342,7 +367,7 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
       deps.createRelation ??
       (async (
         input: RelationCreateInput,
-        actor: MediaActor & { workspaceId: string }
+        actor: MediaActor & { workspaceId: string | null }
       ) => {
         const { relationsRouter } = await import("../../routers/relations.js");
         // The acting agent rides the caller context: `relations.create`
@@ -352,7 +377,7 @@ function resolveDeps(deps: HoldExternalMediaDeps) {
           db: deps.database ?? db,
           authenticated: true as const,
           userId: actor.userId,
-          workspaceId: actor.workspaceId,
+          workspaceId: actor.workspaceId ?? undefined,
           agentUserId: actor.agentUserId ?? null,
           sessionId: actor.sessionId ?? null,
         } as unknown as Context);
@@ -462,10 +487,19 @@ export async function holdExternalMedia(
     }
   };
 
+  // The home: named by the caller (owner-only = no space, never defaulted),
+  // else the actor's space, else the person's default space.
   let workspaceId: string | null;
   try {
-    workspaceId =
-      input.actor.workspaceId ?? (await d.defaultWorkspace(input.actor.userId));
+    if (input.home?.kind === "owner-only") {
+      workspaceId = null;
+    } else if (input.home?.kind === "space") {
+      workspaceId = input.home.workspaceId;
+    } else {
+      workspaceId =
+        input.actor.workspaceId ??
+        (await d.defaultWorkspace(input.actor.userId));
+    }
   } catch (err) {
     logger.warn(
       { err, origin: input.origin.kind },
@@ -474,7 +508,12 @@ export async function holdExternalMedia(
     failRest(0, "store_failed");
     return finish(input, items);
   }
-  if (!workspaceId) {
+  // No space is a refusal unless the caller asked for owner-only; a source
+  // blob always needs a space.
+  if (
+    !workspaceId &&
+    (input.home?.kind !== "owner-only" || as.kind !== "file")
+  ) {
     failRest(0, "no_workspace");
     return finish(input, items);
   }
@@ -559,9 +598,11 @@ export async function holdExternalMedia(
                 // Reuse is floored on the call's space (the ledger lookup);
                 // a key confined to ANOTHER space reuses nothing (its create
                 // is refused anyway, never answered with a file it cannot see).
+                // An owner-only file is never reused (no space to floor on).
                 reuse:
-                  actor.keyWorkspaceId == null ||
-                  actor.keyWorkspaceId === actor.workspaceId,
+                  actor.workspaceId !== null &&
+                  (actor.keyWorkspaceId == null ||
+                    actor.keyWorkspaceId === actor.workspaceId),
                 ...(as.title ? { title: as.title } : {}),
               },
         owner: {
@@ -593,6 +634,7 @@ export async function holdExternalMedia(
     if (acquired.outcome === "staged") {
       const target = as.kind === "source-of" ? as.entityId : "";
       let attached: StoreEntitySourceBlobResult;
+      if (actor.workspaceId === null) return failed("no_workspace");
       try {
         attached = await d.attachSource({
           userId: actor.userId,
@@ -717,7 +759,7 @@ export async function holdExternalMedia(
             sourceEntityId: fileEntityId,
             targetEntityId: l.entityId,
             type: l.relation,
-            workspaceId: actor.workspaceId,
+            ...(actor.workspaceId ? { workspaceId: actor.workspaceId } : {}),
             // A capability's edge names its verb (the PDF verbs' `derived_from`
             // edges carried `{ verb }` before they came through this door).
             metadata: {
