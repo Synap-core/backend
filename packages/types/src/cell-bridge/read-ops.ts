@@ -209,6 +209,12 @@ export const CELL_BRIDGE_READ_OPS = {
   "search.records": ["query", "collections", "entityTypes", "limit", "prefix"],
   "entities.recent": ["profileSlug", "limit"],
   "commands.list": ["limit"],
+  // ONE ANSWER from the pod (frame contract 24): the recall door
+  // (`knowledge.answer`, what `synap_ask` answers), brief, with the sources it
+  // drew from (`askAnswerAnswer`). It runs a model: a bar asks it when the
+  // person asks, never per keystroke. No stream: one answer, the frame draws
+  // its pending state while it waits.
+  "ask.answer": ["query", "limit"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -384,6 +390,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "commands.list": "unaffected",
   "find.things": "refused",
   "search.records": "refused",
+  // One answer over the whole space's recall (frame contract 24).
+  "ask.answer": "refused",
 };
 
 /**
@@ -864,6 +872,27 @@ export interface CommandFrame {
   intent?: string;
   /** Its declared parameter schema, never a made-up form. */
   parameters: Record<string, unknown>;
+  /**
+   * The page it opens on (frame contract 24), through `synap:surface:open`:
+   * its tool's page for a tool verb, its skill's page for a skill. Absent
+   * when the pod could not name one.
+   */
+  opens?: { kind: "tool" | "skill"; id: string };
+}
+
+const OPENS_KINDS = new Set(["tool", "skill"]);
+/** An action's page, as the door named it (`opens`), checked. */
+function opensOf(v: unknown): {
+  opens?: { kind: "tool" | "skill"; id: string };
+} {
+  const o = recordOf(v);
+  return typeof o.kind === "string" &&
+    OPENS_KINDS.has(o.kind) &&
+    typeof o.id === "string" &&
+    o.id.length > 0 &&
+    o.id.length <= 64
+    ? { opens: { kind: o.kind as "tool" | "skill", id: o.id } }
+    : {};
 }
 
 /** The most actions one `commands.list` answers. */
@@ -903,6 +932,7 @@ export function commandsListAnswer(
           ...(typeof a.kind === "string" ? { kind: a.kind } : {}),
           ...(typeof a.intent === "string" ? { intent: a.intent } : {}),
           parameters: params,
+          ...opensOf(a.opens),
         };
       }),
     lens: { workspaceId: lens.workspaceId, podOnly: lens.workspaceId === null },
@@ -1844,6 +1874,64 @@ export function capabilitiesListAnswer(
     })),
     builtins: Array.isArray(read.builtins) ? read.builtins.length : 0,
     commands: Array.isArray(read.commands) ? read.commands.length : 0,
+  };
+}
+
+// ── One answer from the pod (frame contract 24) ─────────────────────────────
+
+/** One source an answer drew from. */
+export interface AskSourceFrame {
+  substrate: string;
+  id: string;
+  title: string | null;
+  /** The document it lives in, when it is one. */
+  documentId: string | null;
+}
+
+/** The most sources one `ask.answer` carries. */
+export const ASK_ANSWER_MAX_SOURCES = 12;
+
+/**
+ * The `ask.answer` answer: the sentence (null when the model did not answer:
+ * `synthesisFailed`, with `failureClass` saying why; the sources still come,
+ * so a bar shows them instead of "nothing found"), the sources it drew from
+ * (substrate, id, title, document), and what retrieval said of itself
+ * (`degraded`, `verdict`). An answer with no `sources` list was not that
+ * read: it throws.
+ */
+export function askAnswerAnswer(answer: unknown): {
+  answer: string | null;
+  sources: AskSourceFrame[];
+  synthesisFailed: boolean;
+  failureClass: string | null;
+  degraded: string[];
+  verdict: string | null;
+} {
+  const read = recordOf(answer);
+  const sources = listOf(answer, "sources", "The answer");
+  return {
+    answer: typeof read.answer === "string" ? read.answer.slice(0, 8000) : null,
+    sources: sources
+      .slice(0, ASK_ANSWER_MAX_SOURCES)
+      .map(recordOf)
+      .filter((x) => typeof x.id === "string")
+      .map((x) => ({
+        substrate: textOrNull(x.substrate, 32) ?? "",
+        id: String(x.id),
+        title: textOrNull(x.title, 200),
+        documentId: textOrNull(x.documentId, 64),
+      })),
+    synthesisFailed: read.synthesisFailed === true,
+    failureClass: textOrNull(read.failureClass, 64),
+    degraded: Array.isArray(read.degraded)
+      ? read.degraded
+          .filter((d): d is string => typeof d === "string")
+          .slice(0, 20)
+      : [],
+    verdict:
+      typeof read.verdict === "string"
+        ? textOrNull(read.verdict, 64)
+        : textOrNull(recordOf(read.verdict).verdict, 64),
   };
 }
 

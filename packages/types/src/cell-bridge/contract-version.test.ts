@@ -50,6 +50,8 @@ import {
  * also the host slots, the command bar's messages and its context's fields;
  * 23 adds the block action (`act`) and one question of a session
  * (`sessions.ask`).
+ * 24 adds the runs (`run_playbook`, `run_capability`), `ask.answer` and
+ * four open kinds.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -74,6 +76,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   21: "86eb5d569238d89771de981512fce8aa17be82a9cdd70ebdc60cd2ae780167fe",
   22: "06b6d4dbb9d38cf9c4250ce5fc04540eae50740d1a1e7909dbc95929158c8752",
   23: "dde3e57d6605fd38e3a6027613ab207b1bc1862a8fcdbc1fecd13f3ddbcb4543",
+  24: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
 };
 
 describe("the frame contract's version", () => {

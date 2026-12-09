@@ -116,5 +116,15 @@
  *      proposed | denied | stale | failed`); and the read `sessions.ask`
  *      (`id`, `slot`): one question of a session, its stored slot, answer,
  *      asker and the viewer's role (`askSlotAnswer`)
+ *  24  what a command bar runs and asks (founder 9 Dec 2026: the browser's
+ *      palette, whole): the write ops `run_playbook` (`playbooks.run`, its
+ *      launch choice `resolveRunChoice`) and `run_capability`
+ *      (`capabilities.execute`), each governed with the frame as its issuer
+ *      (an untrusted cell's run proposes); the read `ask.answer` (one
+ *      answer from the recall door, `askAnswerAnswer`); `commands.list`
+ *      rows name the page they open on (`opens`); a frame may open a
+ *      `capability`, `tool`, `skill` or `automation` (`FRAME_OPEN_KINDS`).
+ *      `synap:surface:open` is THE door a frame opens an object through;
+ *      `synap:navigate` stays a clicked link (an href).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 23;
+export const CELL_BRIDGE_CONTRACT_VERSION = 24;

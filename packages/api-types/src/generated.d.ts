@@ -7466,6 +7466,10 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 ];
 export type CompositeViewType = (typeof COMPOSITE_VIEW_TYPES)[number];
 declare const CELL_BRIDGE_READ_OPS: {
+	readonly "ask.answer": readonly [
+		"query",
+		"limit"
+	];
 	readonly "attention.count": readonly [
 		"profileSlug",
 		"trackId"
@@ -7739,6 +7743,14 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly run_capability: {
+		readonly params: "object";
+		readonly verbId: "string!";
+	};
+	readonly run_playbook: {
+		readonly params: "object";
+		readonly playbookId: "uuid!";
 	};
 	readonly update_entity: {
 		readonly expectedStatus: "string|null";
@@ -39616,6 +39628,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skillId?: string | undefined;
 				sourceMessageId?: string | undefined;
 				verbId: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId: string;
 			};
 			meta: object;
@@ -58428,6 +58444,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				trackStage?: string | undefined;
 				trial?: {
 					guidanceOverride: Record<string, string>;
+				} | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
 				} | undefined;
 				workspaceId?: string | undefined;
 			};

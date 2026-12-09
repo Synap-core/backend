@@ -64,6 +64,16 @@ export const CELL_BRIDGE_WRITE_OPS = {
     input: "object!",
     fingerprint: "string!",
   },
+  // RUNS (frame contract 24: the command bar's quick-run). Each goes to the
+  // ONE door that runs it for a person, stamped with the frame's identity:
+  // `playbooks.run` (its launch choice is `resolveRunChoice`, its gate
+  // `checkPermissionOrPropose` with the view as issuer) and
+  // `capabilities.execute` (`executeCapability`, its gate the capability
+  // gate's UNTRUSTED_VIEW floor). An untrusted cell's run is a proposal, and
+  // the answer says so (`proposed`). `params`: the playbook's declared params
+  // by name; the capability's arguments.
+  run_playbook: { playbookId: "uuid!", params: "object" },
+  run_capability: { verbId: "string!", params: "object" },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
@@ -172,7 +182,12 @@ export type CellBridgeFieldsOf<S> = {
 export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
   CellBridgeFieldsOf<(typeof CELL_BRIDGE_WRITE_OPS)[Op]>;
 
-/** What the pod answered a frame's write. Never "applied" before it was. */
+/**
+ * What the pod answered a frame's write. Never "applied" before it was.
+ * For a run (`run_playbook`, `run_capability`) `approved` means it STARTED
+ * (`data`: `{ sessionId, runId }` for a playbook, `{ result }` for a
+ * capability) and `proposed` that it waits for the person.
+ */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
   data?: unknown;
