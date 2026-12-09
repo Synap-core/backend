@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 167 event types its doors emit or log. 86 reach reactions and webhooks, 80 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 172 event types its doors emit or log. 86 reach reactions and webhooks, 80 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -332,6 +332,16 @@ The pod's fact catalog: the 167 event types its doors emit or log. 86 reach reac
 | `sharing.create.completed` | Shared        | Something was shared or published.       | `sharing`: the share (or the shared object)         | log   | no       |             |
 | `sharing.update.completed` | Share updated | A share or a published site changed.     | `sharing`: the share, the site or the space         | log   | no       |             |
 | `sharing.delete.completed` | Share removed | A share or a published site was removed. | `sharing`: the share, the site or the shared object | log   | no       |             |
+
+### Waits
+
+| Event type        | Name            | Description                                                                      | Subject          | Reach | Waitable | Filter keys                                                                                                                    |
+| ----------------- | --------------- | -------------------------------------------------------------------------------- | ---------------- | ----- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `wait.created`    | Wait created    | A Wait was made: a subject started waiting for one thing.                        | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
+| `wait.fired`      | Wait fired      | What a Wait waited for came: it ended, and its effect is the door's to run.      | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
+| `wait.lapsed`     | Wait lapsed     | A Wait reached its lapse time before what it waited for came.                    | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
+| `wait.cancelled`  | Wait cancelled  | A Wait was stopped by its owner or by the door that made it.                     | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
+| `wait.superseded` | Wait superseded | A person moved the subject first, so the Wait ended (a visible line, no notice). | `wait`: the Wait | log   | no       | `origin`, `outcomeCode`, `settledEventId`, `state`, `subjectId`, `subjectPart`, `subjectType`, `untilRef`, `untilTo`, `waitId` |
 
 ## System events
 

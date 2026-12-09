@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 167,
+  "eventCount": 172,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -4373,6 +4373,291 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "WAIT_CREATED",
+      "type": "wait.created",
+      "label": "Wait created",
+      "domain": "Waits",
+      "description": "A Wait was made: a subject started waiting for one thing.",
+      "subject": { "type": "wait", "id": "the Wait" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "origin",
+        "outcomeCode",
+        "settledEventId",
+        "state",
+        "subjectId",
+        "subjectPart",
+        "subjectType",
+        "untilRef",
+        "untilTo",
+        "waitId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "waitId": { "type": "string" },
+          "subjectType": { "type": "string" },
+          "subjectId": { "type": "string" },
+          "subjectPart": { "type": ["string", "null"] },
+          "untilRef": { "type": "string" },
+          "untilTo": { "type": ["string", "null"] },
+          "state": {
+            "type": "string",
+            "enum": ["waiting", "fired", "lapsed", "cancelled", "superseded"]
+          },
+          "outcomeCode": { "type": ["string", "null"] },
+          "settledEventId": { "type": ["string", "null"] },
+          "origin": { "type": "string" },
+          "cause": {}
+        },
+        "required": [
+          "waitId",
+          "subjectType",
+          "subjectId",
+          "subjectPart",
+          "untilRef",
+          "untilTo",
+          "state",
+          "outcomeCode",
+          "settledEventId",
+          "origin"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "WAIT_FIRED",
+      "type": "wait.fired",
+      "label": "Wait fired",
+      "domain": "Waits",
+      "description": "What a Wait waited for came: it ended, and its effect is the door's to run.",
+      "subject": { "type": "wait", "id": "the Wait" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "origin",
+        "outcomeCode",
+        "settledEventId",
+        "state",
+        "subjectId",
+        "subjectPart",
+        "subjectType",
+        "untilRef",
+        "untilTo",
+        "waitId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "waitId": { "type": "string" },
+          "subjectType": { "type": "string" },
+          "subjectId": { "type": "string" },
+          "subjectPart": { "type": ["string", "null"] },
+          "untilRef": { "type": "string" },
+          "untilTo": { "type": ["string", "null"] },
+          "state": {
+            "type": "string",
+            "enum": ["waiting", "fired", "lapsed", "cancelled", "superseded"]
+          },
+          "outcomeCode": { "type": ["string", "null"] },
+          "settledEventId": { "type": ["string", "null"] },
+          "origin": { "type": "string" },
+          "cause": {}
+        },
+        "required": [
+          "waitId",
+          "subjectType",
+          "subjectId",
+          "subjectPart",
+          "untilRef",
+          "untilTo",
+          "state",
+          "outcomeCode",
+          "settledEventId",
+          "origin"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "WAIT_LAPSED",
+      "type": "wait.lapsed",
+      "label": "Wait lapsed",
+      "domain": "Waits",
+      "description": "A Wait reached its lapse time before what it waited for came.",
+      "subject": { "type": "wait", "id": "the Wait" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "origin",
+        "outcomeCode",
+        "settledEventId",
+        "state",
+        "subjectId",
+        "subjectPart",
+        "subjectType",
+        "untilRef",
+        "untilTo",
+        "waitId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "waitId": { "type": "string" },
+          "subjectType": { "type": "string" },
+          "subjectId": { "type": "string" },
+          "subjectPart": { "type": ["string", "null"] },
+          "untilRef": { "type": "string" },
+          "untilTo": { "type": ["string", "null"] },
+          "state": {
+            "type": "string",
+            "enum": ["waiting", "fired", "lapsed", "cancelled", "superseded"]
+          },
+          "outcomeCode": { "type": ["string", "null"] },
+          "settledEventId": { "type": ["string", "null"] },
+          "origin": { "type": "string" },
+          "cause": {}
+        },
+        "required": [
+          "waitId",
+          "subjectType",
+          "subjectId",
+          "subjectPart",
+          "untilRef",
+          "untilTo",
+          "state",
+          "outcomeCode",
+          "settledEventId",
+          "origin"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "WAIT_CANCELLED",
+      "type": "wait.cancelled",
+      "label": "Wait cancelled",
+      "domain": "Waits",
+      "description": "A Wait was stopped by its owner or by the door that made it.",
+      "subject": { "type": "wait", "id": "the Wait" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "origin",
+        "outcomeCode",
+        "settledEventId",
+        "state",
+        "subjectId",
+        "subjectPart",
+        "subjectType",
+        "untilRef",
+        "untilTo",
+        "waitId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "waitId": { "type": "string" },
+          "subjectType": { "type": "string" },
+          "subjectId": { "type": "string" },
+          "subjectPart": { "type": ["string", "null"] },
+          "untilRef": { "type": "string" },
+          "untilTo": { "type": ["string", "null"] },
+          "state": {
+            "type": "string",
+            "enum": ["waiting", "fired", "lapsed", "cancelled", "superseded"]
+          },
+          "outcomeCode": { "type": ["string", "null"] },
+          "settledEventId": { "type": ["string", "null"] },
+          "origin": { "type": "string" },
+          "cause": {}
+        },
+        "required": [
+          "waitId",
+          "subjectType",
+          "subjectId",
+          "subjectPart",
+          "untilRef",
+          "untilTo",
+          "state",
+          "outcomeCode",
+          "settledEventId",
+          "origin"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "WAIT_SUPERSEDED",
+      "type": "wait.superseded",
+      "label": "Wait superseded",
+      "domain": "Waits",
+      "description": "A person moved the subject first, so the Wait ended (a visible line, no notice).",
+      "subject": { "type": "wait", "id": "the Wait" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [
+        "origin",
+        "outcomeCode",
+        "settledEventId",
+        "state",
+        "subjectId",
+        "subjectPart",
+        "subjectType",
+        "untilRef",
+        "untilTo",
+        "waitId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "waitId": { "type": "string" },
+          "subjectType": { "type": "string" },
+          "subjectId": { "type": "string" },
+          "subjectPart": { "type": ["string", "null"] },
+          "untilRef": { "type": "string" },
+          "untilTo": { "type": ["string", "null"] },
+          "state": {
+            "type": "string",
+            "enum": ["waiting", "fired", "lapsed", "cancelled", "superseded"]
+          },
+          "outcomeCode": { "type": ["string", "null"] },
+          "settledEventId": { "type": ["string", "null"] },
+          "origin": { "type": "string" },
+          "cause": {}
+        },
+        "required": [
+          "waitId",
+          "subjectType",
+          "subjectId",
+          "subjectPart",
+          "untilRef",
+          "untilTo",
+          "state",
+          "outcomeCode",
+          "settledEventId",
+          "origin"
+        ],
         "additionalProperties": {}
       }
     }
