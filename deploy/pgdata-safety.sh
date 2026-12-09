@@ -1026,6 +1026,10 @@ backup_run() {
         _bk_record "$c" backup ok "$started" "$(( $(du -sk "$d" | cut -f1) * 1024 ))" "" "$fp" "" "local only — no off-host repository configured"
         _bk_unlock; return 0
     fi
+    if [ "$(_bk_plan database.offsite)" = false ]; then
+        _bk_record "$c" backup ok "$started" "$(( $(du -sk "$d" | cut -f1) * 1024 ))" "" "$fp" "" "local only — the backup plan keeps copies on this server"
+        _bk_unlock; return 0
+    fi
     _bk_push "$c" "$d" "$fp" "$started" "$trigger"; rc=$?
     _bk_unlock; return $rc
 }
@@ -1042,7 +1046,7 @@ _bk_push() {
     fi
     stage="$b/.minio-mirror"
     set -- "$d" "$(_bk_env_file)" "$(_bk_state_dir)"
-    if [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ]; then
+    if [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ] && _bk_files_offsite; then
         _bk_minio_export "$stage" || { _bk_push_failed "$c" "$started" "$fp" "MinIO export failed"; return 1; }
         set -- "$@" "$stage"
     fi
@@ -1262,9 +1266,10 @@ backup_drill() {
 }
 
 _bk_drill_due() {
-    local f
+    local f i
     f="$(_bk_backups_dir)/.last-drill"
-    [ ! -e "$f" ] || [ -n "$(find "$f" -mmin +$(( ${BACKUP_DRILL_INTERVAL_SECONDS:-604800} / 60 )) 2>/dev/null)" ]
+    i="$(_bk_plan drill.everySeconds)"; i="${i:-${BACKUP_DRILL_INTERVAL_SECONDS:-604800}}"
+    [ ! -e "$f" ] || [ -n "$(find "$f" -mmin +$(( i / 60 )) 2>/dev/null)" ]
 }
 
 # Retention is opt-in per pod (BACKUP_RETENTION=true in .env) and runs at most
@@ -1376,6 +1381,95 @@ PY
 }
 
 # The compose `postgres-backup` service runs this.
+# ── The backup plan (W2a; design 427051bd §1.3) ──────────────────────────────
+# state/backup-plan/ is shared with the backend (a nested rw mount there, our
+# ./state mount here, owned by the backend's uid):
+#   base.json  written HERE every cycle: the off-host places .env gives (never
+#              a secret: the repository URL without user:password);
+#   plan.json  written by the backend when a pod admin saves Backups › Settings:
+#              on/off, how often, off-host or not (null: not known, .env
+#              rules; finding cfb51850), how often to drill.
+# A backup must run when the backend is down, so this loop reads the file, never
+# the backend. No plan.json, or one that is not a valid version 1: .env rules,
+# exactly as before.
+_bk_plan_dir() { echo "$(_bk_state_dir)/backup-plan"; }
+
+# One value of a valid plan.json (<dotted.key>), booleans as true/false, or
+# nothing when there is no valid plan.
+_bk_plan() {
+    local f; f="$(_bk_plan_dir)/plan.json"
+    [ -r "$f" ] || return 0
+    python3 - "$f" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    p = json.load(open(sys.argv[1]))
+    b = lambda v: isinstance(v, bool)
+    bn = lambda v: v is None or isinstance(v, bool)
+    n = lambda v, lo: isinstance(v, int) and not isinstance(v, bool) and v >= lo
+    d, f, r = p["database"], p["files"], p["drill"]
+    if not (p.get("version") == 1 and b(p["enabled"]) and b(d["enabled"]) and bn(d["offsite"])
+            and n(d["everySeconds"], 60) and b(f["enabled"]) and bn(f["offsite"])
+            and n(r["everySeconds"], 3600)):
+        sys.exit(0)
+    v = p
+    for k in sys.argv[2].split("."):
+        v = v[k]
+except Exception:
+    sys.exit(0)
+if v is not None:
+    print(("true" if v else "false") if isinstance(v, bool) else v)
+PY
+}
+
+# The plan stops scheduled backups: backups off, or the database off (files
+# ride the database run). Prints why.
+_bk_plan_paused() {
+    [ "$(_bk_plan enabled)" = false ] && { echo "backups are off"; return 0; }
+    [ "$(_bk_plan database.enabled)" = false ] && { echo "database copies are off"; return 0; }
+    return 1
+}
+
+# The plan keeps copies on this server only (no push), or the repository is
+# not configured at all.
+_bk_offsite_off() {
+    [ -z "$(_bk_cfg BACKUP_REPOSITORY)" ] || [ "$(_bk_plan database.offsite)" = false ]
+}
+
+# Files go off-host with the push unless the plan turned them off.
+_bk_files_offsite() {
+    [ "$(_bk_plan files.enabled)" != false ] && [ "$(_bk_plan files.offsite)" != false ]
+}
+
+# base.json: what this host can copy to. `synap` is Synap's vault (the
+# control plane's b2 delivery on a registered pod, _bk_auto_init_due's rule);
+# any other repository is the person's own.
+#
+# This runs as root, and the backend owns state/backup-plan/ (finding
+# d40fbb18): a temp file there could be swapped for a symlink and written
+# through. So the file is made in state/backup/ (root's, 0700, the same
+# filesystem: the ./state mount), by mktemp (O_EXCL, a fresh name), and
+# renamed into place: rename(2) replaces whatever stands at base.json, a
+# planted symlink included, and never writes through it.
+_bk_plan_base_write() {
+    local d own tmp repo kind=repository
+    d="$(_bk_plan_dir)"; own="$(_bk_state_dir)/backup"
+    mkdir -p "$d" 2>/dev/null || return 0
+    chmod 755 "$d" 2>/dev/null || true
+    if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" "$d" 2>/dev/null || true; fi
+    (umask 077 && mkdir -p "$own") 2>/dev/null || return 0
+    [ -d "$own" ] && [ ! -L "$own" ] || return 0
+    tmp="$(mktemp "$own/.base.json.XXXXXX" 2>/dev/null)" || return 0
+    repo="$(_bk_cfg BACKUP_REPOSITORY)"
+    case "$repo" in b2:*) [ -e "$(_bk_state_dir)/registration.json" ] && kind=synap ;; esac
+    python3 -c '
+import json, sys
+dest = [{"id": "offsite", "kind": sys.argv[2], "display": sys.argv[3]}] if sys.argv[4] else []
+print(json.dumps({"version": 1, "sampledAt": sys.argv[1], "destinations": dest}))
+' "$(_bk_now)" "$kind" "$(_bk_repo_display)" "$repo" > "$tmp" 2>/dev/null \
+        && chmod 644 "$tmp" && mv -f -T "$tmp" "$d/base.json" 2>/dev/null \
+        || rm -f "$tmp"
+}
+
 # What the local backup copies take on disk, for pod admin's Storage page
 # (design 427051bd, ui-design 2b7e9075): the dumps, the files' staging copy
 # (.minio-mirror) and restic's cache, measured once a cycle by the loop that
@@ -1406,15 +1500,28 @@ backup_loop() {
     # A mkdir lock left by this service's previous life (killed mid-run) is
     # not held by anyone now; flock needs no such cleanup.
     _bk_lock_flock || rm -rf "$(_bk_backups_dir)/.backup.lock"
+    local every why
     while :; do
         _bk_kit_layout || true
+        _bk_plan_base_write || true
         if _bk_auto_init_due; then backup_init --non-interactive || true; fi
-        if backup_run scheduled && [ -n "$(_bk_cfg BACKUP_REPOSITORY)" ]; then
-            if _bk_drill_due; then _bk_lock drill && { backup_drill latest; _bk_unlock; }; fi
-            if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi
+        every="$(_bk_plan database.everySeconds)"; every="${every:-${BACKUP_INTERVAL_SECONDS:-3600}}"
+        # The healthcheck's clock: two of these without a dump is unhealthy.
+        printf '%s\n' "$every" > "$(_bk_backups_dir)/.interval" 2>/dev/null || true
+        if why="$(_bk_plan_paused)"; then
+            # The person's choice (decision D2), not a failure: no dump, and a
+            # marker the healthcheck accepts as fresh.
+            _pgs_log "[backup] paused by the backup plan: $why"
+            : > "$(_bk_backups_dir)/.paused"
+        else
+            rm -f "$(_bk_backups_dir)/.paused"
+            if backup_run scheduled && ! _bk_offsite_off; then
+                if _bk_drill_due; then _bk_lock drill && { backup_drill latest; _bk_unlock; }; fi
+                if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi
+            fi
         fi
         _bk_write_usage || true
-        sleep "${BACKUP_INTERVAL_SECONDS:-3600}"
+        sleep "$every"
     done
 }
 

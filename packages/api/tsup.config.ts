@@ -40,6 +40,12 @@ export default defineConfig(() => ({
     // /trpc refusals as tRPC errors, and the adapter's path rule — hono and
     // @trpc/server only, read by `apps/api` via `@synap/api/trpc-refusal`.
     "trpc-refusal": "src/middleware/trpc-refusal.ts",
+    // The session marks of a privileged act (signed in within 15 min, Cloud-
+    // only), pure: `apps/api`'s account-recovery doors read them via
+    // `@synap/api/session-marks`, this package's tRPC doors directly. A
+    // subpath, not the root: an apps/api test that mocks `@synap/api` whole
+    // would otherwise blank the rule (account-recovery-deps.device.test.ts).
+    "session-marks": "src/account-recovery/session-marks.ts",
     // The page extractor's worker thread — spawned by
     // services/capabilities/web-read/extract-pool.ts as `./extract-worker.js`
     // NEXT TO the bundle (dist root), so it must be its own entry here.

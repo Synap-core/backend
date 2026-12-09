@@ -361,6 +361,36 @@ describe("capabilityAuthProblems: several ways to connect", () => {
     expect(paths(noRef)).toEqual(["tools[0].methods[1].credentialRef"]);
   });
 
+  it('reserves the key "default" for the implicit method (a verb naming it would mean two things)', () => {
+    const def = github();
+    def.tools[0].methods[0].key = IMPLICIT_AUTH_METHOD_KEY;
+    def.tools[0].preference = [IMPLICIT_AUTH_METHOD_KEY, "token"];
+    def.skills[2].methods = [IMPLICIT_AUTH_METHOD_KEY, "token"];
+    expect(paths(def)).toEqual(["tools[0].methods[0].key"]);
+  });
+
+  it("refuses a per_user method that is podWide or acts as the bot (a person's own key is neither)", () => {
+    const podWide = github();
+    podWide.tools[0].methods[1].podWide = true;
+    expect(paths(podWide)).toEqual(["tools[0].methods[1].podWide"]);
+    const bot = github();
+    bot.tools[0].methods[1].acts = "bot";
+    expect(paths(bot)).toEqual(["tools[0].methods[1].acts"]);
+    // The same flags without per_user stay valid: a pod-wide key acting as the bot.
+    const app = github();
+    Object.assign(app.tools[0].methods[1], { podWide: true, acts: "bot" });
+    delete app.tools[0].methods[1].authBinding;
+    expect(paths(app)).toEqual([]);
+  });
+
+  it("refuses a method config that is not an object", () => {
+    const def = github();
+    def.tools[0].methods[0].config = "github";
+    expect(paths(def)).toEqual(["tools[0].methods[0].config"]);
+    def.tools[0].methods[0].config = { providerConfigKey: "github" };
+    expect(paths(def)).toEqual([]);
+  });
+
   it("checks each method's credential by the same rule as a tool's", () => {
     const def = github();
     def.tools[0].methods[0].authBinding = "per_user"; // nango:// bound per user
@@ -368,9 +398,11 @@ describe("capabilityAuthProblems: several ways to connect", () => {
     const problems = capabilityAuthProblems(def);
     expect(problems.map((p) => p.path)).toEqual([
       "tools[0].methods[0].authBinding",
+      // per_user on the method that acts as the bot: a person's key acts as them.
+      "tools[0].methods[0].acts",
       "tools[0].methods[1].credentialRef",
     ]);
-    expect(problems[1]!.message).toMatch(
+    expect(problems[2]!.message).toMatch(
       /^Tool "github" method "token": credentialRef "githubTokn" matches no vault\[\] entry/
     );
   });
@@ -406,7 +438,17 @@ describe("toolAuthMethods", () => {
         acts: null,
         gives: [],
         podWide: false,
+        config: null,
       },
+    ]);
+  });
+
+  it("carries a method's own config (laid over the tool's at install)", () => {
+    const t = github().tools[0];
+    t.methods[0].config = { providerConfigKey: "github" };
+    expect(toolAuthMethods(t).map((m) => m.config)).toEqual([
+      { providerConfigKey: "github" },
+      null,
     ]);
   });
 

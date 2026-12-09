@@ -548,3 +548,236 @@ describe("delegating a SLOT to another agent — approval finishes the delegatio
     }
   });
 });
+
+// ── WORK FIT (decision a47cab7b) ────────────────────────────────────────────
+// What an agent accepts is declared on its TEMPLATE (`accepts`) and allowed
+// per COMPUTER (`agentMetadata.takes`); a hand-off whose session's work
+// protocol does not fit both is refused BEFORE governance, and again at
+// approval (the computer may have changed since).
+const MAC = "88888888-8888-4888-8888-888888888888";
+/** USER's agent on MAC, which takes work-folder runs only. */
+const MAC_WORKER = "99999999-9999-4999-8999-999999999999";
+/** USER's agent whose template accepts work-folder runs only. */
+const FOLDER_AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+/** USER's agent whose template accepts code only, on MAC (work-folder only). */
+const CODE_ON_MAC = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+async function seedPlaybookSession(agentIds: string[] = [AGENT]) {
+  const id = await seedSession(agentIds);
+  await h.client!.query(
+    `update focus_sessions set playbook_id = $2 where id = $1`,
+    [id, randomUUID()]
+  );
+  return id;
+}
+
+const setMacTakes = (takes: string[] | null) =>
+  h.client!.query(`update users set agent_metadata = $2::jsonb where id = $1`, [
+    MAC,
+    JSON.stringify(takes ? { takes } : {}),
+  ]);
+
+describe("work fit: the template's accepts ∩ the computer's takes", () => {
+  beforeAll(async () => {
+    await h.client!.query(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, agent_metadata) values
+        ($1, 'mac@x.test', 'Mac', 'agent', 'machine', $2, '{"takes":["work-folder"]}'::jsonb)`,
+      [MAC, USER]
+    );
+    await h.client!.query(
+      `insert into agent_templates (id, slug, name, harness, aliases, worker, accepts) values
+        ($1, 'folder-only', 'Folder only', 'folder-only', '[]'::jsonb, false, '["work-folder"]'::jsonb),
+        ($2, 'code-only', 'Code only', 'code-only', '[]'::jsonb, false, '["code"]'::jsonb)`,
+      [randomUUID(), randomUUID()]
+    );
+    await h.client!.query(
+      `insert into users (id, email, name, user_type, created_by_user_id, host_user_id, agent_template_slug) values
+        ($1, 'mw@x.test', 'Claude Code on Mac', 'agent', $4, $5, null),
+        ($2, 'fa@x.test', 'Folder agent', 'agent', $4, null, 'folder-only'),
+        ($3, 'cm@x.test', 'Code agent on Mac', 'agent', $4, $5, 'code-only')`,
+      [MAC_WORKER, FOLDER_AGENT, CODE_ON_MAC, USER, MAC]
+    );
+    for (const agentId of [MAC_WORKER, FOLDER_AGENT, CODE_ON_MAC]) {
+      await h.client!.query(
+        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active) values ($1, $2, 'hub_inbound', $3, true)`,
+        [randomUUID(), agentId, USER]
+      );
+    }
+  });
+
+  it("the computer's takes: code work to a work-folder-only computer is refused before governance, by name", async () => {
+    const sessionId = await seedSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: MAC_WORKER,
+    });
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toBe(
+      "Claude Code on Mac does not take code work: it takes playbook runs over pod data only. Hand it to an agent that takes it (synap_list_agents)."
+    );
+    expect(handOffCalls()).toHaveLength(0);
+    expect(await roster(sessionId)).toEqual([AGENT]);
+  });
+
+  it("CONTROL — a playbook run over pod data fits the same computer: governance decides", async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: MAC_WORKER,
+    });
+    expect(res.status).toBe("proposed");
+    expect(handOffCalls()).toHaveLength(1);
+  });
+
+  it("the template's accepts: a work-folder-only template is refused code work, with no computer at all", async () => {
+    const sessionId = await seedSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: FOLDER_AGENT,
+    });
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(
+      /^Folder agent does not take code work: it takes playbook runs over pod data only\./
+    );
+    expect(handOffCalls()).toHaveLength(0);
+  });
+
+  it("nothing in common (code template on a work-folder computer) is said as such, for any work", async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: CODE_ON_MAC,
+    });
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(
+      /^Code agent on Mac does not take playbook runs over pod data: what its program accepts and what its computer takes have nothing in common\./
+    );
+  });
+
+  it("approval re-checks the fit: a computer that stopped taking the work refuses it, nothing attached", async () => {
+    const sessionId = await seedPlaybookSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: MAC_WORKER,
+    });
+    expect(res.status).toBe("proposed");
+    const [gate] = handOffCalls();
+    await setMacTakes(["code"]);
+    try {
+      await expect(approveHandOff(sessionId, gate!.data!)).rejects.toThrow(
+        /^Claude Code on Mac does not take playbook runs over pod data: it takes code work only\./
+      );
+      expect(await roster(sessionId)).toEqual([AGENT]);
+    } finally {
+      await setMacTakes(["work-folder"]);
+    }
+  });
+
+  it("CONTROL — a computer with no takes takes every protocol", async () => {
+    await setMacTakes(null);
+    try {
+      const sessionId = await seedSession();
+      const res = await updateFocusSession({
+        sessionId,
+        userId: USER,
+        agentUserId: AGENT,
+        addAgentId: MAC_WORKER,
+      });
+      expect(res.status).toBe("proposed");
+    } finally {
+      await setMacTakes(["work-folder"]);
+    }
+  });
+});
+
+describe("update_session removeAgentId — one agent off the roster", () => {
+  it("an agent removing ITSELF applies at once, never asked; the others stay", async () => {
+    const sessionId = await seedSession([AGENT, WORKER]);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: WORKER,
+      removeAgentId: WORKER,
+    });
+    expect(res.status).toBe("updated");
+    if (res.status !== "updated") throw new Error("unreachable");
+    expect(res.session.agentIds).toEqual([AGENT]);
+    expect(handOffCalls()).toHaveLength(0);
+    expect(permSpy).not.toHaveBeenCalled();
+    expect(await roster(sessionId)).toEqual([AGENT]);
+  });
+
+  it("an agent removing ANOTHER agent is PROPOSED like a hand-off; approval takes it off", async () => {
+    const sessionId = await seedSession([AGENT, WORKER]);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      removeAgentId: WORKER,
+    });
+    expect(res.status).toBe("proposed");
+    expect(await roster(sessionId)).toEqual([AGENT, WORKER]);
+    const [gate] = handOffCalls();
+    expect(gate).toMatchObject({
+      subjectType: "focus_session",
+      action: "assign_agent",
+      agentUserId: AGENT,
+      sessionId,
+      data: { id: sessionId, removeAgentId: WORKER, agentName: "Worker" },
+    });
+    expect(gate!.data!.addAgentId).toBeUndefined();
+    await expect(approveHandOff(sessionId, gate!.data!)).resolves.toMatchObject(
+      { success: true, agentIds: [AGENT] }
+    );
+    expect(await roster(sessionId)).toEqual([AGENT]);
+  });
+
+  it("a PERSON removes directly; removing an agent not on the roster writes nothing", async () => {
+    const sessionId = await seedSession([AGENT, WORKER]);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      removeAgentId: AGENT,
+    });
+    expect(res.status).toBe("updated");
+    expect(await roster(sessionId)).toEqual([WORKER]);
+    const again = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      removeAgentId: AGENT,
+    });
+    expect(again.status).toBe("updated");
+    expect(await roster(sessionId)).toEqual([WORKER]);
+    expect(handOffCalls()).toHaveLength(0);
+  });
+
+  it("the rest of a mixed patch lands with a self-removal", async () => {
+    const sessionId = await seedSession([AGENT, WORKER]);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: WORKER,
+      removeAgentId: WORKER,
+      progress: 30,
+    });
+    expect(res.status).toBe("updated");
+    if (res.status !== "updated") throw new Error("unreachable");
+    expect(res.session.progress).toBe(30);
+    expect(res.session.agentIds).toEqual([AGENT]);
+    // The update the membrane saw never carried the removal.
+    const update = permSpy.mock.calls
+      .map((c) => c[0])
+      .find((a) => a.action === "update")!;
+    expect(update.data?.removeAgentId).toBeUndefined();
+  });
+});

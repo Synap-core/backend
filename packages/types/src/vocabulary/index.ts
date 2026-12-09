@@ -2627,6 +2627,7 @@ export const WAIT_KIND_LABELS = {
   try_it: "To try",
   access: "Access",
   decide: "Your decision",
+  agent_not_running: "Agent not running",
   their_reply: "Their reply",
   their_document: "Their document",
   signature: "Signature",
@@ -3394,6 +3395,13 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   practices: "Skills its agents get",
   toolProfile: "Tools its agents start with",
   toolGroups: "Tool groups its agents start with",
+  mcp: "Where it reads its MCP servers",
+  accepts: "Work it takes",
+  run: "How its runs are read",
+  requires: "Sign-in check",
+  launch: "How a person starts it",
+  reopen: "How a conversation is reopened",
+  doors: "How it reaches the pod",
 };
 
 export function resolvePackageFieldLabel(key: string): string {
@@ -3978,6 +3986,77 @@ export function resolveDoNotContactRefusal(params: {
   return reason
     ? t("vocabulary.refusal.doNotContact.reason", { name, reason })
     : t("vocabulary.refusal.doNotContact", { name });
+}
+
+/**
+ * Why a NAMED agent cannot take a person's work: THE route's refusals
+ * (`route.ts` `RouteRefusal`) plus `wrong_work`, the hand-off's (decision
+ * a47cab7b: the session's work protocol is not one the agent's template
+ * accepts and its computer takes).
+ */
+export const ROUTE_REFUSAL_REASONS = [
+  "paused",
+  "not_owned",
+  "wrong_reach",
+  "not_member",
+  "wrong_work",
+] as const;
+export type RouteRefusalReason = (typeof ROUTE_REFUSAL_REASONS)[number];
+
+/**
+ * A work protocol (`@synap-core/types/agents` `WORK_PROTOCOLS`: `code`,
+ * `work-folder`) as the work it names, mid-sentence ("code work"). An
+ * unknown one humanizes.
+ */
+export function resolveWorkProtocolLabel(
+  protocol: string,
+  opts?: { locale?: Locale }
+): string {
+  const t = sentences(catalogLocaleOf(opts?.locale));
+  if (protocol === "code") return t("vocabulary.workProtocol.code");
+  if (protocol === "work-folder")
+    return t("vocabulary.workProtocol.work-folder");
+  return humanizeToken(protocol).toLowerCase();
+}
+
+/**
+ * A route refusal as the ONE sentence a person (or the AI relaying it)
+ * reads. `who` is the agent's name. For `wrong_work`, `work` is the
+ * session's protocol and `takes` what the agent may be handed
+ * (`allowedWorkProtocols`): with nothing allowed the sentence says the two
+ * sides have nothing in common. There are two protocols, so an agent that
+ * cannot take `work` takes at most the other one.
+ */
+export function resolveRouteRefusalLine(p: {
+  reason: RouteRefusalReason;
+  who: string;
+  work?: string | null;
+  takes?: readonly string[] | null;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const who = p.who;
+  switch (p.reason) {
+    case "paused":
+      return t("vocabulary.refusal.route.paused", { who });
+    case "not_owned":
+      return t("vocabulary.refusal.route.not_owned", { who });
+    case "wrong_reach":
+      return t("vocabulary.refusal.route.wrong_reach", { who });
+    case "not_member":
+      return t("vocabulary.refusal.route.not_member", { who });
+    case "wrong_work": {
+      const work = resolveWorkProtocolLabel(p.work ?? "", p);
+      const other = (p.takes ?? []).find((x) => x !== p.work);
+      return other
+        ? t("vocabulary.refusal.route.wrong_work", {
+            who,
+            work,
+            takes: resolveWorkProtocolLabel(other, p),
+          })
+        : t("vocabulary.refusal.route.wrong_work.none", { who, work });
+    }
+  }
 }
 
 /**

@@ -396,12 +396,14 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     type: string,
     data: Record<string, unknown>,
     at = new Date(Date.now() + 1_000)
-  ) {
+  ): Promise<string> {
+    const id = randomUUID();
     await q(
       `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
        values ($1, $2, $3, $4, 'observation', $5::jsonb, $6)`,
-      [randomUUID(), type, user, randomUUID(), JSON.stringify(data), at]
+      [id, type, user, randomUUID(), JSON.stringify(data), at]
     );
+    return id;
   }
   async function pausedOn(moves: string, to?: string): Promise<string> {
     const id = await session();
@@ -588,7 +590,12 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     };
     const url = `https://github.com/${BE}/actions/runs/7`;
     const before = h.followUps.length;
-    await ci(81, "failure", { url, failure }, new Date(Date.now() + 2_000));
+    const redRun = await ci(
+      81,
+      "failure",
+      { url, failure },
+      new Date(Date.now() + 2_000)
+    );
     expect((await handleHoldResume({ devFact: ref(81) })).resumed).toBe(1);
     expect(await statusOf("focus_sessions", onRed)).toBe("active");
     expect(h.followUps.slice(before)).toEqual([
@@ -600,6 +607,8 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
             by: "checks",
             verdict: "red",
             run: { url, failing: ["Full suite"], failure },
+            // The fact that ended it, by its `events` row (reactions plan R1).
+            eventId: redRun,
           },
         },
       }),
@@ -608,13 +617,13 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     // Merged, and closed without merging: each resumes its own waiter.
     await prFact("dev.pr_merged", 82, { intoDefault: true });
     expect((await handleHoldResume({ devFact: ref(82) })).resumed).toBe(1);
-    await prFact("dev.pr_closed", 83);
+    const closedFact = await prFact("dev.pr_closed", 83);
     expect((await handleHoldResume({}, new Date())).resumed).toBe(1);
     expect(await statusOf("focus_sessions", onMerged)).toBe("active");
     expect(await statusOf("focus_sessions", onClosed)).toBe("active");
     expect(h.followUps.at(-1)).toMatchObject({
       subjectId: onClosed,
-      ended: { settled: { by: "closed" } },
+      ended: { settled: { by: "closed", eventId: closedFact } },
     });
   });
 });

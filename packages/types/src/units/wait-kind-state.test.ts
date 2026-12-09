@@ -41,6 +41,8 @@ describe("resolveWaitKindState", () => {
     expect(resolveWaitKindState("try_it").state).toBe("needs_review");
     expect(resolveWaitKindState("agent_work").state).toBe("working");
     expect(resolveWaitKindState("agent_stopped").state).toBe("paused");
+    // Nobody runs the agent it was handed to: starting it is the person's.
+    expect(resolveWaitKindState("agent_not_running").state).toBe("needs_you");
     expect(resolveWaitKindState("another_work").state).toBe("blocked");
     expect(resolveWaitKindState("date")).toMatchObject({
       state: "scheduled",

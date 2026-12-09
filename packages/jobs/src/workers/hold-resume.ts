@@ -207,7 +207,9 @@ export interface HoldResumeJobData {
 async function readDevFactRows(
   holds: ReadonlyArray<{ ref: HoldDevEventRef; h: CurrentHold }>
 ): Promise<DevLoopEventRowLike[][]> {
+  // `id`: the fact's row, so the resume can name the event that ended it.
   const select = {
+    id: events.id,
     userId: events.userId,
     type: events.type,
     timestamp: events.timestamp,

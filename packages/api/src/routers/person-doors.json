@@ -40,7 +40,6 @@
     "entities.updateMany",
     "events.log",
     "feeds.updateLastFetched",
-    "focusSessions.attachAgent",
     "focusSessions.blockOutput",
     "focusSessions.grantCapability",
     "focusSessions.startOrchestrator",
