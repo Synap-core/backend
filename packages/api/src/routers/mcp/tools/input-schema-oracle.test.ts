@@ -46,6 +46,9 @@ const RESUME_READ =
 const ASK_PRESENTATION =
   "a choose ask can lead with one recommendation (`presentation`, backend#1678): the one wire ask offers it, after the manifest was frozen";
 
+const E3_PARAMS =
+  "E3 (decision a93a7086 Q4): an agent's start or follow missing a required param is refused; only a person's owes it (backend#1723), after the manifest was frozen";
+
 const LAUNCH =
   "synap_run_playbook folded into synap_start_session `launch: true` (review B2 F5): its inputs, and goal no longer required";
 
@@ -85,6 +88,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_run_playbook.properties.suspendedIntent.maxLength": ALIAS_INTENT_MAX,
   "synap_start_session.properties.params.additionalProperties": VACUOUS_OPEN,
   "synap_update_session.properties.params.additionalProperties": VACUOUS_OPEN,
+  "synap_start_session.properties.params.description": E3_PARAMS,
+  "synap_update_session.properties.params.description": E3_PARAMS,
   // backend#1484 (main, after this fixture was frozen): update's criteria
   // replace the WHOLE stored list, the playbook's criteria and the session's
   // own, so its cap is MAX_STORED_SESSION_CRITERIA (24), not 12.
