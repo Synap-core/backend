@@ -34,6 +34,7 @@ import { CapabilityView } from "../../_views/capability-view";
 import { CellView } from "../../_views/cell-view";
 import { ChannelView } from "../../_views/channel-view";
 import { DocumentView } from "../../_views/document-view";
+import { DocumentPrintView } from "../../_views/document-print-view";
 import { EntityView } from "../../_views/entity-view";
 import { PlaybookView } from "../../_views/playbook-view";
 import { ProjectView } from "../../_views/project-view";
@@ -60,6 +61,11 @@ interface SurfaceProps {
    * project's map.
    */
   layer?: SpaceMapLayer | null;
+  /**
+   * `?print=1` off the link (`parseOpenPrintParam`): a document opens in its
+   * print view (the Export menu's "Print or save as PDF").
+   */
+  print?: boolean;
 }
 
 /**
@@ -107,6 +113,7 @@ function OpenSurfaceBody({
   viewerIsPodAdmin,
   surface,
   layer = null,
+  print = false,
 }: SurfaceProps) {
   if (
     surface &&
@@ -122,6 +129,12 @@ function OpenSurfaceBody({
         surfaceId={surface}
       />
     );
+  }
+  // `?print=1` on a document: its print view, a rung beside the document's
+  // page (like an attached surface above), so the switch below keeps ONE
+  // component per kind (the proposal-object-pages tripwire reads it).
+  if (print && parsed.status === "host" && parsed.type === "document") {
+    return <DocumentPrintView id={parsed.id} />;
   }
   switch (parsed.status) {
     case "invalid-id":

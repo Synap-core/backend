@@ -78,6 +78,7 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
+import { ExportMenu } from "../../_lib/object/export/export-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import { OpenInAppLink } from "../../_lib/object/open-in-app-link";
@@ -236,7 +237,8 @@ export function DocumentView({
         primaryAction: openInApp,
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here),
-        // then the Time door: its requests, versions and comments beside.
+        // then Export (a PDF on the pod, or the print view), then the Time
+        // door: its requests, versions and comments beside.
         secondaryActions: (
           <>
             {editable && (
@@ -245,6 +247,7 @@ export function DocumentView({
                 workspaceId={workspaceId}
               />
             )}
+            <ExportMenu documentId={id} />
             <TimeDoor documentId={id} />
           </>
         ),

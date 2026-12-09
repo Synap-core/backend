@@ -267,6 +267,24 @@ function AttachedPageLook({
   );
 }
 
+/**
+ * The body document this record's page reads as text (its "Content"), or
+ * null: none, or its body IS its media (a file, a picture). What the
+ * header's Export menu exports, so the two never disagree.
+ */
+export function entityBodyDocumentId(
+  id: string,
+  entity: LoadedEntity,
+  data: EntityPayload
+): string | null {
+  if (!entity.documentId) return null;
+  const { bodyIsMedia } = entityPageMedia(
+    { ...entity, id },
+    data.profile?.uiHints
+  );
+  return bodyIsMedia ? null : entity.documentId;
+}
+
 export function EntityBody({
   id,
   entity,
@@ -285,16 +303,14 @@ export function EntityBody({
    */
   statusInHeader?: boolean;
 }) {
-  const { media, bodyIsMedia } = entityPageMedia(
-    { ...entity, id },
-    data.profile?.uiHints
-  );
-  const body = useDocumentContent(bodyIsMedia ? null : entity.documentId);
+  const { media } = entityPageMedia({ ...entity, id }, data.profile?.uiHints);
+  const bodyDocumentId = entityBodyDocumentId(id, entity, data);
+  const body = useDocumentContent(bodyDocumentId);
   const { title, profileSlug, summary, plan, prose, proseKeys, properties } =
     entityPageOf(entity, data);
   const roles = roleSlugs(data);
   const openInApp = <OpenInAppLink type="entity" id={id} />;
-  const hasBody = Boolean(entity.documentId) && !bodyIsMedia;
+  const hasBody = bodyDocumentId !== null;
   const headerStatus = statusInHeader ? lifecycleStatusOf(plan) : null;
   const facts = (
     <FieldList
