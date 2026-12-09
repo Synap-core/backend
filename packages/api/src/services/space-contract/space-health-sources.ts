@@ -376,7 +376,7 @@ export function spaceHealthSources(
               ON ${entities.id} = ${uuidFromTextSql(drizzleSql`${links.toId}`)}
              AND ${entities.deletedAt} IS NULL
              AND ${entityFloor}
-             AND ${listableEntityWhere()}
+
             JOIN ${profiles} ON ${profiles.id} = ${entities.profileId}
           )
           SELECT playbook_id::text AS "playbookId", NULL::text AS kind,
