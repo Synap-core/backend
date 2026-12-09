@@ -20,8 +20,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  * `holdDeclaredRunMedia` (run-media.ts: the ONLY guard; the seam has no
  * outer `.catch`) and the door-failure row goes red (the run becomes an
  * exception); read `result.media` instead of the declared `from` and the
- * `from` row goes red; drop the unlinkable-link report and both `linkTo`
- * rows go red (the held item carries no link at all: silence).
+ * `from` row goes red; drop the unlinkable-link report and the "not an
+ * entity id" row goes red (a GIVEN parameter that is no entity id is a failed
+ * link, never silence); an OMITTED parameter is not a failure (the "OMITTED"
+ * row goes red if the old rule returns).
  *
  * NOT covered: the door module failing to LOAD (the lazy import sits inside
  * the same try, so it takes the door-failure path by construction; a module
@@ -222,7 +224,11 @@ describe("runResolvedSkill holds a verb's declared media", () => {
       }),
     ]);
   });
-  it("a declared linkTo whose parameter is missing: each held item carries a failed link, never silence", async () => {
+  // Founder-visible rule (media door PR 2b): the post parameter of a fal verb
+  // is OPTIONAL. Omitted = no link was asked for: nothing attempted, nothing
+  // reported as a failed link. Fails with the fix reverted (the old rule put a
+  // "parameter is missing" failed link on every run that names no post).
+  it("a declared linkTo whose parameter is OMITTED: no link attempted, none reported failed", async () => {
     h.hold.mockResolvedValue(HELD);
     BUILTIN_VERBS["fal_generate_image"] = vi.fn(async () => ({
       media: ["https://v3.fal.media/files/a.png"],
@@ -234,14 +240,7 @@ describe("runResolvedSkill holds a verb's declared media", () => {
         result: { heldMedia: { items: Array<{ links: unknown[] }> } };
       }
     ).result.heldMedia;
-    expect(held.items[0]!.links).toEqual([
-      {
-        target: "",
-        relation: "media_for",
-        state: "failed",
-        error: "the run's `postId` parameter is missing",
-      },
-    ]);
+    expect(held.items[0]!.links).toEqual([]);
   });
 
   it("a declared linkTo whose parameter is not an entity id: a failed link", async () => {
