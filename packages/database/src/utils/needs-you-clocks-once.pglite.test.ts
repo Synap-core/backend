@@ -156,6 +156,10 @@ function groupedPasses(root: PlanNode) {
         (node["Group Key"] ?? []).some((k) => k.includes(key))
     );
   return {
+    // Every Aggregate's group key: said on a miss, so a renamed pass is seen.
+    keys: all
+      .filter(({ node }) => node["Node Type"] === "Aggregate")
+      .map(({ node }) => (node["Group Key"] ?? []).join(",")),
     rooms: pass("ny_ev_mm.channel_id"),
     events: pass("ny_ev_ee.session_id"),
   };
@@ -238,9 +242,9 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
           pageQuery(SINCE),
           cteQuery(SINCE),
         ]) {
-          const { rooms, events } = groupedPasses(await plan(query));
-          expect(rooms.length).toBe(1);
-          expect(events.length).toBe(1);
+          const { keys, rooms, events } = groupedPasses(await plan(query));
+          expect(rooms.length, keys.join(" | ")).toBe(1);
+          expect(events.length, keys.join(" | ")).toBe(1);
           for (const { node, under } of [...rooms, ...events]) {
             // Inside the page CTE: computed once, never pulled into the
             // caller's join, so no plan can re-run it per caller row.

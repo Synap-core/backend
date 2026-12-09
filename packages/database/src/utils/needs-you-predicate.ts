@@ -165,18 +165,21 @@ export function sessionAgentEventClocks(
   const since = opts.since ? at(opts.since.getTime()) : null;
   // Bounded: the recent rows of every session, plus every row of a session
   // with no start (its old clock decides stopped). UNION ALL, so the bounded
-  // arm keeps its plain time predicate (chunk exclusion on `events`).
+  // arm keeps its plain time predicate (chunk exclusion on `events`). The
+  // first arm is aliased as the pass reads it (`ny_ev_ee`, `ny_ev_mm`): the
+  // planner names an Append's columns after its first arm, and the plan
+  // test finds each grouped pass by that name.
   const noStart = (): SQL => drizzleSql`(
     SELECT ny_ev_ns.id FROM focus_sessions ny_ev_ns
      WHERE ny_ev_ns.id IN (${ids()}) AND ny_ev_ns.started_at IS NULL
   )`;
   const agentEvents = since
     ? drizzleSql`(
-        SELECT ny_ev_eb.session_id, ny_ev_eb.timestamp, ny_ev_eb.type
-          FROM events ny_ev_eb
-         WHERE ny_ev_eb.agent_user_id IS NOT NULL
-           AND ny_ev_eb.session_id IN (${ids()})
-           AND ny_ev_eb.timestamp >= ${since}
+        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
+          FROM events ny_ev_ee
+         WHERE ny_ev_ee.agent_user_id IS NOT NULL
+           AND ny_ev_ee.session_id IN (${ids()})
+           AND ny_ev_ee.timestamp >= ${since}
         UNION ALL
         SELECT ny_ev_eo.session_id, ny_ev_eo.timestamp, ny_ev_eo.type
           FROM events ny_ev_eo
@@ -208,8 +211,8 @@ export function sessionAgentEventClocks(
   const posts = since
     ? drizzleSql`(
         ${agentPosts(
-          "ny_ev_mb",
-          drizzleSql`AND ny_ev_mb.timestamp >= ${since}`,
+          "ny_ev_mm",
+          drizzleSql`AND ny_ev_mm.timestamp >= ${since}`,
           drizzleSql`(${ids()})`
         )}
         UNION ALL
