@@ -2,13 +2,18 @@
  * CLI: hold, as pod files, the fal images a space still keeps as bookmarks of
  * fal's CDN (`backfillFalBookmarkMedia`, design "one door for outside media"
  * a16285af, phase 6). Operator-triggered only: nothing runs it on boot. Run
- * inside the backend container (DATABASE_URL and the storage are already
- * set):
+ * from the deploy directory on the pod host (DATABASE_URL and the storage are
+ * already set in the container; `synap exec` runs it there):
  *
- *   node dist/scripts/backfill-fal-bookmarks.js --workspace <space id>
+ *   ./synap exec backend node dist/scripts/backfill-fal-bookmarks.js --workspace <space id>
  *       DRY RUN (default): counts and probes, writes nothing
- *   node dist/scripts/backfill-fal-bookmarks.js --workspace <space id> --apply [--limit <n>]
+ *   ./synap exec backend node dist/scripts/backfill-fal-bookmarks.js --workspace <space id> --apply [--limit <n>]
  *       holds each unprocessed bookmark's image through the one door
+ *
+ * SHIPPED: this file is an entry of `tsup.provision.config.ts` (the image
+ * carries only `dist/scripts`, built from it); the
+ * `__tripwires__/scripts-are-shipped.test.ts` tripwire fails when a CLI here
+ * is not one.
  *
  * `--workspace` is required (one space at a time, never all of them).
  * `--limit` caps the bookmarks one run looks at (default 200); run again to
@@ -18,6 +23,10 @@
 
 import "dotenv/config";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  backfillFalBookmarkMedia,
+  FAL_BOOKMARK_BACKFILL_RUN_CEILING,
+} from "../services/media-copy/backfill-fal-bookmark-media.js";
 
 function arg(name: string): string | undefined {
   const argv = process.argv.slice(2);
@@ -41,9 +50,6 @@ if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
   console.error("--limit takes a whole number of bookmarks, 1 or more");
   process.exit(2);
 }
-
-const { backfillFalBookmarkMedia, FAL_BOOKMARK_BACKFILL_RUN_CEILING } =
-  await import("@synap/api");
 
 backfillFalBookmarkMedia({
   workspaceId,

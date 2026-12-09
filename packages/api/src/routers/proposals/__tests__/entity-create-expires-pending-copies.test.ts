@@ -5,8 +5,9 @@
  *
  * Drives the real `entity/create` executor (callers mocked, as in
  * `identity-resolution.test.ts`) and records what it hands the ONE expiry door
- * (`expirePendingCreatesOfLandedRecord`, whose SQL + rules are pinned on PGlite
- * in `@synap/database`'s `expire-pending-creates.pglite.test.ts`).
+ * (`retireProposalsSatisfiedBy`, fact `record_landed`, whose SQL + rules are
+ * pinned on PGlite in `@synap/database`'s
+ * `retire-satisfied-proposals.creates.pglite.test.ts`).
  *
  * Rows that rule out a wrong wiring:
  *  - the door receives the STORED record (with its minted id), not the
@@ -71,7 +72,7 @@ vi.mock("@synap/database", async (importOriginal) => {
         return null;
       }
     },
-    expirePendingCreatesOfLandedRecord: h.expire,
+    retireProposalsSatisfiedBy: h.expire,
   };
 });
 vi.mock(
@@ -147,6 +148,7 @@ describe("entity/create approval expires the pending copies of the record", () =
     await run();
     expect(h.expire).toHaveBeenCalledTimes(1);
     expect(h.expire.mock.calls[0]![0]).toEqual({
+      kind: "record_landed",
       record: stored,
       entityId: LANDED,
       ownerUserId: "owner-1",

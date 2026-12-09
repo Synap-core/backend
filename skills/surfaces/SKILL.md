@@ -316,7 +316,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 20. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 21. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.get`: `id`
@@ -359,6 +359,7 @@ Frame contract 20. Every op a frame may declare in `reads` and ask with `window.
 - `engine.map`: no params
 - `data.kinds`: no params
 - `graph.skeleton`: `version`
+- `work.graph`: `trackId`
 
 <!-- generated:frame-read-ops:end -->
 
@@ -381,7 +382,7 @@ The same reads a kind's own page makes, so a frame can be that kind's dashboard.
 
 **On a project** (the host names a project as its lens): `entities.list`, `views.list`, `flow.of`, `attention.needsYou`, `automations.list`, `automations.runs`, `playbooks.list`, `surfaces.of`, `connections.list`, `capabilities.list` and `space.health` read every space of the project you can read and answer `{ projectId, spaces: [{ workspaceId, name, status: "ok", answer } | { workspaceId, name, status: "unavailable", error }], omitted }`, each `answer` the op's own one-space answer (a batch answer for a batch read), `name` the space's name (null when it could not be named). `playbook.process` reads the playbook by id, in its own space. `window.synap.open("workspace", id)` opens one of those spaces.
 
-**A space's health** (frame contract 10): `space.health` (no params, one space: refused in no space) answers the findings `synap_diagnose` lists for the space, so a map judges a space the server's way instead of its own: `{ workspaceId, name, derivedAt, tiers: { error, warn, info }, ignoredTiers, checks: [{ id, status, reason, notes, findings: [{ key, tier, what, evidence: [{ kind, id, name, note }], evidenceTotal, fix, recent }], total }], ignored: [{ key, check, tier, what, reason }], ignoredTotal, shed }`. A check's `status` is `ok`, `findings`, `missing` (the space declares nothing for it), `cannot_tell` (capped or withheld: not "none") or `unavailable` (its read failed, `reason` says why); a failed read of the whole space is an error, never "no issues".
+**A space's health** (frame contract 10): `space.health` (no params, one space: refused in no space) answers the findings `synap_diagnose` lists for the space, so a map judges a space the server's way instead of its own: `{ workspaceId, name, derivedAt, tiers: { error, warn, info }, ignoredTiers, unjudged: { missing, cannot_tell }, checks: [{ id, status, reason, notes, findings: [{ key, tier, what, evidence: [{ kind, id, name, note }], evidenceTotal, fix, recent }], total }], ignored: [{ key, check, tier, what, reason }], ignoredTotal, shed }`. A check's `status` is `ok`, `findings`, `missing` (the space declares nothing for it), `cannot_tell` (capped or withheld: not "none") or `unavailable` (its read failed, `reason` says why); a failed read of the whole space is an error, never "no issues". `unjudged` counts the checks that could not judge (`missing`, `cannot_tell`): draw "0 warnings" beside "3 not judged", never alone; a pod older than the field leaves it out.
 
 ```js
 const board = await SynapWidget.query("lifecycle.board", {

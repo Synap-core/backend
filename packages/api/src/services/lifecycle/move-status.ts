@@ -40,7 +40,6 @@ import {
   canonicalLifecycleOptionKey,
   classifyStatusMove,
   resolveStatusMoveTarget,
-  expireProposalsStaleAfterMove,
   listHolds,
   type ApplyStatusMoveResult,
   type StatusMoveActor,
@@ -54,7 +53,6 @@ import {
   type Hold,
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
-import { createLogger } from "@synap-core/core";
 import {
   checkPermissionOrPropose,
   previewPermissionDecision,
@@ -62,15 +60,12 @@ import {
 import { roleWriteGrantSpace } from "../../utils/role-write-grant.js";
 import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
 import { mayWriteStatusTarget } from "./status-write-floor.js";
-import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import type { GatedStageEntry } from "../focus-sessions/subject-move-gate.js";
 import {
   endMergedMove,
   findMergeablePendingMove,
 } from "./merge-pending-move.js";
-
-const logger = createLogger({ module: "move-status" });
 
 export interface MoveStatusInput {
   entityId: string;
@@ -225,6 +220,11 @@ export type MoveStatusResult =
        * (`subject-move-gate.ts`).
        */
       stageGate?: { sessionId: string; stageKey: string };
+      /**
+       * The same move (same thing, same destination) was already pending: it
+       * was folded into that open proposal, whose id is `proposalId`.
+       */
+      deduped?: true;
     }
   | { status: "denied"; reason: string }
   | {
@@ -575,6 +575,9 @@ export async function moveStatus(
         proposalId: perm.proposalId,
         reviewUrl: perm.reviewUrl,
         proposalType: perm.proposalType,
+        // The same move was already waiting: folded into the open proposal
+        // (its id above), never a second row.
+        ...(perm.deduped ? { deduped: true as const } : {}),
       };
     }
     if (podProposes) {
@@ -606,26 +609,11 @@ export async function moveStatus(
   });
   if (result.status === "moved") {
     // Owed in the move's transaction; a failed delivery stays owed (sweeper).
+    // The pending proposals this move made stale (any actor's move, F16) are
+    // retired by the one transition reactor this delivery runs
+    // (`services/proposals/retire-satisfied-reactor.ts`), as for every
+    // writer's move: a failure there never fails the move.
     await dispatchLifecycleTransition(result.transition.transitionId);
-    // A person decided: pending agent proposals that believed another status
-    // are stale, never left counting toward a worker's backlog (L2, F16). The
-    // move already landed, so a failure here is logged, not thrown.
-    if (result.transition.actorKind === "human") {
-      try {
-        const expired = await expireProposalsStaleAfterMove(
-          db,
-          result.transition,
-          // A request that still applies forward from here is not stale.
-          target.lifecycle
-        );
-        if (expired.length) markProposalNotificationsActioned(expired);
-      } catch (err) {
-        logger.warn(
-          { err, entityId: input.entityId },
-          "stale agent proposals not expired after a person's move"
-        );
-      }
-    }
   }
   return result;
 }

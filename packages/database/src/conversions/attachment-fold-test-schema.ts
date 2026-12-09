@@ -51,7 +51,15 @@ CREATE TABLE IF NOT EXISTS links (
   link_type text NOT NULL,
   metadata jsonb NOT NULL DEFAULT '{}',
   created_by text,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  state text NOT NULL DEFAULT 'active',
+  updated_at timestamptz DEFAULT now(),
+  released_at timestamptz,
+  released_by text,
+  release_reason text,
+  settled jsonb,
+  replaced_by_link_id uuid,
+  valid_from timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_links_unique_edge
   ON links (from_type, from_id, to_type, to_id, link_type);
