@@ -20528,6 +20528,9 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 			}, z.core.$strict>,
 			z.ZodObject<{
 				fields: z.ZodArray<z.ZodObject<{
+					choicesFrom: z.ZodOptional<z.ZodObject<{
+						recipe: z.ZodString;
+					}, z.core.$strict>>;
 					default: z.ZodOptional<z.ZodUnknown>;
 					description: z.ZodOptional<z.ZodString>;
 					integer: z.ZodOptional<z.ZodBoolean>;
@@ -20538,10 +20541,16 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
 						icon: z.ZodOptional<z.ZodString>;
 						label: z.ZodOptional<z.ZodString>;
+						tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
 						value: z.ZodString;
 					}, z.core.$strict>>>;
 					required: z.ZodOptional<z.ZodBoolean>;
+					showWhen: z.ZodOptional<z.ZodObject<{
+						field: z.ZodString;
+						tag: z.ZodString;
+					}, z.core.$strict>>;
 					type: z.ZodEnum<{
+						app: "app";
 						boolean: "boolean";
 						choice: "choice";
 						number: "number";
@@ -20559,6 +20568,7 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
 			icon: z.ZodOptional<z.ZodString>;
 			label: z.ZodOptional<z.ZodString>;
+			tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
 			value: z.ZodString;
 		}, z.core.$strict>>>;
 		required: z.ZodOptional<z.ZodBoolean>;
@@ -25879,6 +25889,14 @@ export interface MachineView {
 	waker: ComputerWaker | null;
 	/** "Installs from the pod" is on: the computer installs software on itself. */
 	hostsServices: boolean;
+	/**
+	 * One of its live keys carries `host.runner` (`liveKeyCarriesHostRunner`):
+	 * what the host-job door reads. The switch on with this false = installs
+	 * wait (the key predates the switch; a switch toggle or a reconnect fixes it).
+	 */
+	hostRunnerKey: boolean;
+	/** When its host runner last leased (`hostRunnerSeenAt`); null = never. */
+	hostRunnerSeenAt: Date | null;
 	/** Whose computer it is (0388). Null only on a row written before it. */
 	belongsTo: ComputerBelongsTo | null;
 	agents: HostedAgentView[];
@@ -25949,7 +25967,30 @@ export interface InstallationView {
 		since: string | null;
 		state: "paused" | "running" | "stopped";
 	} | null;
+	/**
+	 * Why a planned installation has not started, derived at read
+	 * (`installationWaiting`); null when it is not planned, or a job of it is
+	 * already leased or running.
+	 */
+	waiting: InstallationWaiting | null;
 	updatedAt: string;
+}
+declare const INSTALLATION_WAITING_REASONS: readonly [
+	"INSTALLS_OFF",
+	"INSTALLS_KEY_MISSING",
+	"PREREQUISITE",
+	"NOT_QUEUED",
+	"RUNNER_NEVER_SEEN",
+	"RUNNER_QUIET",
+	"QUEUED"
+];
+export type InstallationWaitingReason = (typeof INSTALLATION_WAITING_REASONS)[number];
+export interface InstallationWaiting {
+	reason: InstallationWaitingReason;
+	/** One plain sentence for the person. */
+	text: string;
+	/** For RUNNER_QUIET: when the computer last asked for work. */
+	since: string | null;
 }
 /** A computer as an agent chooses among them. */
 export interface ComputerChoice {
@@ -25988,7 +26029,9 @@ export interface CatalogPlacement {
 	 */
 	settingsProblem?: string;
 }
-export type CannotInstallReason = "INSTALLS_FROM_POD_OFF" | "RUNS_ON_COMPUTER" | "RUNS_ON_POD" | "UNSUPPORTED_COMPUTER";
+export type CannotInstallReason = "INSTALLS_FROM_POD_OFF"
+/** The switch is on, but no live key of the computer carries `host.runner`. */
+ | "INSTALLS_KEY_MISSING" | "RUNS_ON_COMPUTER" | "RUNS_ON_POD" | "UNSUPPORTED_COMPUTER";
 export type InstallationAsk = {
 	installationId: string;
 	jobId: string | null;
@@ -52080,6 +52123,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							type: "app";
 						} | {
 							fields: {
+								choicesFrom?: {
+									recipe: string;
+								} | undefined;
 								default?: unknown;
 								description?: string | undefined;
 								integer?: boolean | undefined;
@@ -52090,10 +52136,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								options?: {
 									icon?: string | undefined;
 									label?: string | undefined;
+									tags?: string[] | undefined;
 									value: string;
 								}[] | undefined;
 								required?: boolean | undefined;
-								type: "boolean" | "choice" | "number" | "text";
+								showWhen?: {
+									field: string;
+									tag: string;
+								} | undefined;
+								type: "app" | "boolean" | "choice" | "number" | "text";
 							}[];
 							type: "object";
 						} | undefined;
@@ -52105,6 +52156,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						options?: {
 							icon?: string | undefined;
 							label?: string | undefined;
+							tags?: string[] | undefined;
 							value: string;
 						}[] | undefined;
 						required?: boolean | undefined;
@@ -52150,6 +52202,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				updatedAt: string;
 				verifiedAt: string | null;
+				waiting: InstallationWaiting | null;
 			}[];
 		}>;
 		maintain: import("@trpc/server").TRPCMutationProcedure<{
