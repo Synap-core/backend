@@ -70,8 +70,11 @@ function sourceRoots(): string[] {
   );
 }
 
+/** Not an until ref: `date:<day>` there is a dedupe key for a dated library action. */
+const EXEMPT = new Set(["packages/types/src/imports/library-actions.ts"]);
+
 const NAME =
-  "(?:parse\\w*(?:Until|ResolvesWhen)\\w*|\\w*(?:Until|ResolvesWhen)\\w*Problem)";
+  "(?:parse\\w*(?:Until|[Rr]esolvesWhen)\\w*|\\w*(?:Until|[Rr]esolvesWhen)\\w*Problem)";
 const RULES: Array<{ id: string; re: RegExp; fix: string }> = [
   {
     id: "date-prefix",
@@ -163,6 +166,7 @@ describe("one until grammar (Waits plan W1)", () => {
     const found = files
       .map((f) => relative(ROOT, f))
       .filter((f) => !home.has(f))
+      .filter((f) => !EXEMPT.has(f))
       .flatMap((f) =>
         hitsIn(stripComments(readFileSync(join(ROOT, f), "utf8"), "ts")).map(
           (h) => `${f}: [${h.id}] ${h.text}`

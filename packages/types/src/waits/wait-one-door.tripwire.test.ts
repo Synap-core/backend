@@ -62,7 +62,7 @@ function sourceRoots(): string[] {
 const DRIZZLE_WRITE = /\.(insert|update|delete)\(\s*(?:\w+\.)?waits\s*\)/g;
 /** A raw SQL write to the table, quoted or not, any case. */
 const SQL_WRITE =
-  /\b(insert\s+into|update|delete\s+from)\s+(?:"?public"?\.)?"?waits"?(?=[\s(;"`]|$)/gi;
+  /\b(?:(?:insert\s+into|delete\s+from)\s+(?:"?public"?\.)?"?waits"?(?=[\s(;"`]|$)|update\s+(?:"?public"?\.)?"?waits"?\s+set\b)/gi;
 
 function writesIn(src: string): string[] {
   return [
@@ -88,6 +88,8 @@ describe("waits: one write door (Waits plan W1)", () => {
       "db.select().from(waits)",
       "sql`UPDATE waits_archive SET x = 1`",
       "sql`INSERT INTO status_waits (id) VALUES (1)`",
+      // Prose ("no update waits for it") is not a write: UPDATE needs SET.
+      "`No update waits for ${slug}.`",
       "db.update(statusWaitEpisode)",
     ]) {
       expect(writesIn(other), other).toEqual([]);
