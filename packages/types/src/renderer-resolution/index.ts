@@ -51,9 +51,9 @@
  *          when the read carries `attached`: an installed cell that is not
  *          the host, or the view or document it opens on (`kind: "surface"`);
  *       2. its binding — NOT for a home (lane H3: a Home is only the surface
-          attached in the scope's `detail` slot, and an attached cell Home
-          the host cannot run is still answered, for the host to EXPLAIN) —
-          (`renderer_bindings`, read by the host through
+ *          attached in the scope's `detail` slot, and an attached cell Home
+ *          the host cannot run is still answered, for the host to EXPLAIN) —
+ *          (`renderer_bindings`, read by the host through
  *          `profiles.getEffectiveRenderers` with `profileSlug` = the stored
  *          subject kind and `subjectId` = the object): the per-object row,
  *          then the kind-wide row (subject id null), as the store's one
@@ -66,8 +66,9 @@
  *          the pod's hardcoded entity fallback, never this object's look, so
  *          it is not read. Pod admin's fallback is the bundle's
  *          `defaults.<kind>` cell when installed, else nothing (its own page);
- *          for a home, the bundle's space-map cell. A FAILED read gives the
- *          host's fallback, marked `readFailed`.
+ *          for a home, nothing: a Home is never drawn by default (decision
+ *          544dfb81), the host invites the person to choose one. A FAILED
+ *          read gives the host's fallback, marked `readFailed`.
  */
 
 /** A stored renderer reference (a `RendererTarget` of synap-app headless): a cell, or another kind the host dispatches. */
@@ -130,8 +131,9 @@ export type RendererSubject =
     }
   | {
       /**
-       * The Home of a workspace or a project. Its binding is stored with
-       * `subject_kind` = `of` and `subject_id` = `id` (`RENDERER_TARGETS.home`).
+       * The Home of a workspace or a project: the surface attached in the
+       * scope's `detail` slot (`RENDERER_TARGETS.home`, store `scope_home`),
+       * which the host reads with `profileSlug` = `of`, `subjectId` = `id`.
        */
       kind: "home";
       of: HomeOwnerKind;
@@ -873,8 +875,6 @@ const attachedPlaybookCell: InstalledRenderer = {
 };
 /** The bundle's default for an engine kind (pod admin: `defaults.<kind>`). */
 const bundlePlaybook = cellRef("cell:synap-renderers:playbook");
-/** The bundle's space map: a home's default. */
-const bundleSpaceMap = cellRef("cell:synap-renderers:space-map");
 const engine = (objectKind: EngineObjectKind): RendererSubject => ({
   kind: "engine",
   objectKind,
@@ -1551,7 +1551,7 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
   },
   // ── home (a workspace's or a project's Home) ──
   {
-    name: "home: unbound, the space map draws it",
+    name: "home: unbound, nothing is drawn (decision 544dfb81)",
     input: {
       subject: home("workspace"),
       effective: pageAnswer({
@@ -1559,14 +1559,9 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
         look: null,
       }),
       installed: [],
-      localFallback: bundleSpaceMap,
+      localFallback: null,
     },
-    expected: {
-      kind: "cell",
-      ref: bundleSpaceMap,
-      via: "host-fallback",
-      readFailed: false,
-    },
+    expected: { kind: "none", readFailed: false },
   },
   {
     name: "engine: a binding to a view opens the object on that view",
@@ -1600,14 +1595,9 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
         bindingSubjectId: SPACE,
       }),
       installed: [boardCell],
-      localFallback: bundleSpaceMap,
+      localFallback: null,
     },
-    expected: {
-      kind: "cell",
-      ref: bundleSpaceMap,
-      via: "host-fallback",
-      readFailed: false,
-    },
+    expected: { kind: "none", readFailed: false },
   },
   {
     name: "home: a view left in a project's home binding is no Home",
@@ -1633,7 +1623,7 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
         look: { surface: { type: "view", id: HOME_VIEW }, body: "bento" },
       }),
       installed: [],
-      localFallback: bundleSpaceMap,
+      localFallback: null,
     },
     expected: {
       kind: "surface",
@@ -1652,7 +1642,7 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
         bound: { ref: cellRef(boardCell.key), source: "workspace" },
       }),
       installed: [boardCell],
-      localFallback: bundleSpaceMap,
+      localFallback: null,
     },
     expected: {
       kind: "cell",
@@ -1662,7 +1652,7 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
     },
   },
   {
-    name: "home: a website start page is the browser's; the space map draws it here",
+    name: "home: a website start page is the browser's; nothing is drawn here",
     input: {
       subject: home("workspace"),
       effective: pageAnswer({
@@ -1672,14 +1662,9 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
         },
       }),
       installed: [],
-      localFallback: bundleSpaceMap,
+      localFallback: null,
     },
-    expected: {
-      kind: "cell",
-      ref: bundleSpaceMap,
-      via: "host-fallback",
-      readFailed: false,
-    },
+    expected: { kind: "none", readFailed: false },
   },
   {
     name: "home: a page attached to a project opens its Home on that page",
@@ -1690,7 +1675,7 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
         bound: { ref: cellRef(boardCell.key), source: "workspace" },
       }),
       installed: [boardCell],
-      localFallback: bundleSpaceMap,
+      localFallback: null,
     },
     expected: {
       kind: "surface",

@@ -36,6 +36,15 @@
  * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
  * nothing written. The room-ticket door checks it again.
  *
+ * DECLARED READS: a bundle declares the bridge ops its cells call
+ * (`requires.bridgeOps`, part of the definition its digest covers), and the
+ * build knows no finer split per cell. Each cell is stored with the READ ops
+ * of that list as its declared reads (`widget_definitions.reads`,
+ * `bundleDeclaredReads`), so the frame read door refuses any other op
+ * (FRAME_READ_UNDECLARED) instead of answering every op of the ceiling, as
+ * it does for a cell that declares nothing. No `requires.bridgeOps`: the
+ * cells declare `[]`, every read refused (a bundle states its cells whole).
+ *
  * DECLARED INPUTS (frame contract v9): a cell's `inputs` (`["proposed"]`: it
  * draws an object as a pending request would leave it) is checked by
  * `validateRendererBundleDefinition` (`parseCellFrameInputs`) and stored in
@@ -88,8 +97,10 @@ import {
   CELL_FRAME_INPUTS_CONFIG_KEY,
   FRAME_ROOM_OP,
   FRAME_ROOM_SOURCE,
+  isCellBridgeReadOp,
   parseDeclaredWrites,
   unmetRendererBundleRequirements,
+  type CellBridgeDeclaredReads,
   type CellBridgeDeclaredWrites,
 } from "@synap-core/types/cell-bridge";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
@@ -114,6 +125,18 @@ export const RENDERER_BUNDLE_ROOM_NOT_SYNAP =
 
 /** Serialises renderer bundle installs (`pg_advisory_xact_lock`). */
 const INSTALL_LOCK_KEY = "renderer-bundles:install";
+
+/**
+ * The reads a bundle's cells declare: the read ops of its
+ * `requires.bridgeOps` (write and live ops are declared per cell, as
+ * `writes`), each with any params, once and sorted. None declared: `[]`.
+ */
+export function bundleDeclaredReads(
+  definition: Pick<RendererBundleDefinition, "requires">
+): CellBridgeDeclaredReads {
+  const ops = (definition.requires?.bridgeOps ?? []).filter(isCellBridgeReadOp);
+  return [...new Set(ops)].sort().map((op) => ({ op }));
+}
 
 /** sha256 (hex) of a string's UTF-8 bytes. */
 export function sha256Hex(text: string): string {
@@ -321,6 +344,8 @@ async function installTimed(
       cause: { reasonCode: RENDERER_BUNDLE_INVALID, problems: writeProblems },
     });
   }
+  // Every cell declares the bundle's read ops (the module doc).
+  const reads = bundleDeclaredReads(def);
   const roomCells = def.cells
     .filter((cell) =>
       (writesByKey.get(cell.key) ?? []).some((w) => w.op === FRAME_ROOM_OP)
@@ -413,7 +438,9 @@ async function installTimed(
             packageVersion: version,
             userId: options.userId,
             tx,
-            // A bundle states its cells whole: no writes declared = none.
+            // A bundle states its cells whole: no writes declared = none;
+            // its reads are the bundle's read ops (`bundleDeclaredReads`).
+            reads,
             writes: writesByKey.get(cell.key) ?? null,
             ...(roomCells.includes(cell.key)
               ? { liveRoomAllowed: true as const }

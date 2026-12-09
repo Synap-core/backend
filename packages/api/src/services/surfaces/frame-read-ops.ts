@@ -156,12 +156,17 @@ export async function runFrameBatch(
   return { items };
 }
 
+/** The most step rows read per recent run (`readRecentAutomationRuns`). */
+const AUTOMATION_FRAME_STEPS_PER_RUN = 400;
+
 /**
  * The last `AUTOMATION_FRAME_RECENT_RUNS` runs of an automation the caller
  * has already been shown (its floor is the caller's), newest first, each with
  * its step statuses: ONE bounded read of runs (named columns, never the
  * payload or the snapshot) and ONE `IN (...)` read of their steps (node id
- * and status only, never a step's inputs or output). Constant limit.
+ * and status only, never a step's inputs or output). Constant limits: the
+ * runs, and their steps (`AUTOMATION_FRAME_STEPS_PER_RUN` each, a looping
+ * flow's runaway run never reads unbounded).
  */
 async function readRecentAutomationRuns(
   automationId: string
@@ -199,7 +204,8 @@ async function readRecentAutomationRuns(
         automationStepRuns.runId,
         runs.map((r) => r.id)
       )
-    );
+    )
+    .limit(AUTOMATION_FRAME_RECENT_RUNS * AUTOMATION_FRAME_STEPS_PER_RUN);
   return runs.map((run) => ({
     run,
     steps: steps.filter((s) => s.runId === run.id),

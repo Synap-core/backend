@@ -124,7 +124,7 @@
  * fence (its classification tripwire covers the route).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -210,6 +210,10 @@ import * as schema from "@synap/database/schema";
 import { createHtmlPage, db, eventRepository } from "@synap/database";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerFrameReadRoutes } from "./frame-read.js";
+import {
+  installRendererBundle,
+  rendererSetSha256,
+} from "../../../services/renderers/install-renderer-bundle.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const A = randomUUID(); // the viewer
@@ -535,6 +539,101 @@ describe("a cell that declares nothing (the default, founder-overridable)", () =
       surface_key: "cell:pkg:open",
       allowed: true,
       declared: false,
+    });
+  });
+});
+
+/**
+ * A RENDERER BUNDLE's cell declares the read ops of the bundle's
+ * `requires.bridgeOps` (`installRendererBundle`, `bundleDeclaredReads`): the
+ * bundle is installed through the REAL install, then its cell is read
+ * through the door. Negative control: an install that stores no reads
+ * (`reads = null`, the cell answers every op of the ceiling) makes the first
+ * row 200.
+ */
+describe("a renderer bundle's cell reads only the bundle's declared read ops", () => {
+  const sha = (text: string) =>
+    createHash("sha256").update(text, "utf8").digest("hex");
+  const surface = { kind: "cell", typeKey: "cell:frame-read-bundle:card" };
+
+  beforeAll(async () => {
+    // The keys the install's upserts name (the generated DDL carries none).
+    await h.client!.exec(
+      `create unique index if not exists renderer_bundle_versions_pk on renderer_bundle_versions (slug, version)`
+    );
+    const mod = (source: string) => ({ source, sha256: sha(source) });
+    const hostModules = {
+      react: mod("export default {};"),
+      reactDom: mod("export default { dom: true };"),
+      reactDomClient: mod("export const createRoot = () => null;"),
+      jsxRuntime: mod("export const jsx = () => null;"),
+      kit: mod("export const Card = () => null;"),
+      tokensCss: mod(":root{}"),
+    };
+    const code =
+      'import { Card } from "@synap/kit";\nexport default function C() { return null; }';
+    await installRendererBundle(
+      {
+        _meta: {
+          slug: "frame-read-bundle",
+          version: "1.0.0",
+          kind: "renderer-bundle",
+        },
+        bundleApi: 1,
+        reactVersion: "19.2.3",
+        setSha256: rendererSetSha256(
+          Object.fromEntries(
+            Object.entries(hostModules).map(([k, v]) => [k, v.sha256])
+          )
+        ),
+        kitExports: ["Card"],
+        hostModules,
+        cells: [
+          {
+            key: "card",
+            name: "Card",
+            code,
+            sha256: sha(code),
+            contentKind: "entity-card",
+            kitImports: ["Card"],
+          },
+        ],
+        defaults: { "entity-card": "card" },
+        requires: { bridgeOps: ["entities.list"] },
+      },
+      { userId: A, source: "synap", version: "1.0.0" }
+    );
+  });
+
+  it("an op the bundle does not declare (documents.get): 403 FRAME_READ_UNDECLARED", async () => {
+    const res = await read({
+      surface,
+      op: "documents.get",
+      params: { documentId: PAGE },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(await lastLog()).toMatchObject({
+      surface_key: "cell:frame-read-bundle:card",
+      allowed: false,
+      declared: true,
+    });
+  });
+
+  it("the op the bundle declares (entities.list): answered as the viewer", async () => {
+    const res = await read({
+      surface,
+      op: "entities.list",
+      params: { profileSlug: "deal", limit: 50 },
+    });
+    expect(res.status).toBe(200);
+    const ids = idsOf(await res.json());
+    expect(ids).toContain(D_A);
+    expect(ids).not.toContain(D_B);
+    expect(await lastLog()).toMatchObject({
+      surface_key: "cell:frame-read-bundle:card",
+      allowed: true,
+      declared: true,
     });
   });
 });

@@ -720,8 +720,8 @@ const coreProcedures = {
         };
       }
 
-      // The workspace's home binding (canonical, the one resolution reads it)
-      // and its `primarySurface` mirror (`workspace-start-page.ts`).
+      // The workspace's Home (the surface in its `detail` slot, the one Home
+      // store) and its `primarySurface` mirror (`workspace-start-page.ts`).
       await applyWorkspaceStartPage({
         workspaceId: input.workspaceId,
         primarySurface: input.primarySurface,
