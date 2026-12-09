@@ -142,7 +142,15 @@ describe("mounted once, above both route groups", () => {
   });
 
   it("the palette is drawn by the bar alone, and the bar by the root providers alone", () => {
+    // The resolved bar (frame contract 21) draws pod admin's own palette
+    // or the renderer cell's warm frame; the bar alone draws it.
     expect(rendering("SearchModal")).toEqual([
+      "_lib/command-bar/resolved-command-bar.tsx",
+    ]);
+    expect(rendering("CommandBarFrame")).toEqual([
+      "_lib/command-bar/resolved-command-bar.tsx",
+    ]);
+    expect(rendering("ResolvedCommandBar")).toEqual([
       "_lib/command-bar/command-bar.tsx",
     ]);
     expect(rendering("CommandBarProvider")).toEqual(["providers.tsx"]);

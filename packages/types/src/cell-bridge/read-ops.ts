@@ -861,7 +861,7 @@ export function commandsListAnswer(
       .slice(0, cap)
       .map(recordOf)
       .filter((a) => typeof a.label === "string")
-      .map((a) => {
+      .map((a): CommandFrame => {
         const params = recordOf(a.parameters);
         return {
           ...(typeof a.verbId === "string" ? { verbId: a.verbId } : {}),

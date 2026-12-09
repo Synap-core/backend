@@ -67,6 +67,8 @@ export interface RenderersStatus {
     views?: Record<string, string>;
     /** The live document editor (frame contract v6, `defaults.document`). */
     document?: string;
+    /** The command bar ⌘K opens (frame contract 21, `defaults["command-bar"]`). */
+    "command-bar"?: string;
   } & Partial<Record<EngineObjectKind, string>>;
   installed: readonly InstalledRenderer[];
 }
@@ -143,6 +145,9 @@ export function readRenderersStatus(data: unknown): RenderersStatus | null {
         ? { "entity-detail": raw["entity-detail"] }
         : {}),
       ...(isStr(raw.document) ? { document: raw.document } : {}),
+      ...(isStr(raw["command-bar"])
+        ? { "command-bar": raw["command-bar"] }
+        : {}),
       ...engineDefaults(raw),
       views,
     },
@@ -185,6 +190,8 @@ function defaultNameFor(
     case "home":
       // Decision 544dfb81: a Home is never drawn by default.
       return undefined;
+    case "host-slot":
+      return status.defaults[subject.slot];
   }
 }
 
@@ -242,6 +249,10 @@ export function couldDrawHere(
   if (frames.length === 0) return false;
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
+  // The command bar: a frame cell made for it (a binding names one), or the
+  // bundle's own.
+  if (subject.kind === "host-slot")
+    return frames.some((c) => c.contentKind === subject.slot);
   // An engine object's page or a scope's Home: a binding may name any cell
   // (its pages are wired by lane H of wave eb60e1fd).
   if (subject.kind !== "view") return true;
@@ -263,6 +274,7 @@ export function readsBindings(
   subject: RendererSubject
 ): boolean {
   if (subject.kind === "engine" || subject.kind === "home") return true;
+  if (subject.kind === "host-slot") return couldDrawHere(status, subject);
   if (subject.kind !== "entity") return false;
   return subject.slot === "entity-detail" || couldDrawHere(status, subject);
 }
@@ -344,7 +356,8 @@ export function readsEffective(subject: RendererSubject): boolean {
   return (
     subject.kind === "entity" ||
     subject.kind === "engine" ||
-    subject.kind === "home"
+    subject.kind === "home" ||
+    subject.kind === "host-slot"
   );
 }
 
@@ -357,7 +370,7 @@ export function readsEffective(subject: RendererSubject): boolean {
  */
 export function effectiveRenderersInput(
   subject: RendererSubject,
-  lens: { workspaceId: string | null }
+  lens: { workspaceId: string | null; projectId?: string | null }
 ) {
   switch (subject.kind) {
     case "entity":
@@ -381,6 +394,15 @@ export function effectiveRenderersInput(
         workspaceId: lens.workspaceId,
         subjectId: subject.id,
       };
+    case "host-slot":
+      // A whole-kind look: the slot is its subject kind, no object; inside a
+      // project its choice beats the space's (the binding's project rung).
+      return {
+        profileSlug: subject.slot,
+        contentKind: "entity-detail" as const,
+        workspaceId: lens.workspaceId,
+        ...(lens.projectId ? { projectId: lens.projectId } : {}),
+      };
     default:
       return {
         profileSlug: "",
@@ -393,7 +415,7 @@ export function effectiveRenderersInput(
 /** Which renderer draws `subject`, read on the viewer's own floor. */
 export function useObjectRenderer(
   subject: RendererSubject,
-  lens: { workspaceId: string | null }
+  lens: { workspaceId: string | null; projectId?: string | null }
 ): ObjectRendererState {
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const reads = readsEffective(subject);
