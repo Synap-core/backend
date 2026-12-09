@@ -144,7 +144,7 @@ beforeAll(async () => {
     -- The runners' reopen door reads the installed agent templates.
     CREATE TABLE agent_templates (slug text PRIMARY KEY, name text NOT NULL,
       harness text NOT NULL, aliases jsonb NOT NULL DEFAULT '[]', worker boolean,
-      wake jsonb, run jsonb, launch jsonb, reopen jsonb, doors jsonb,
+      wake jsonb, run jsonb, accepts jsonb, launch jsonb, reopen jsonb, doors jsonb,
       metadata jsonb NOT NULL DEFAULT '{}');
   `);
   await q(
