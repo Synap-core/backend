@@ -106,6 +106,8 @@ import {
 import { applyPackageUpdate } from "../package-updates/apply.js";
 import { listPackageUpdateReceipts } from "../package-updates/receipts.js";
 import { installAgentTemplate } from "./install.js";
+import { officialMarketSource } from "../capabilities/market-sources.js";
+import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerPackageUpdateExecutors } from "../../routers/proposals/executors/package-update.js";
 
@@ -178,11 +180,18 @@ const hermes = (agent: Record<string, unknown>) => ({
 });
 const WAKE_HERMES_V2 = { ...WAKE_HERMES, args: ["chat", "-Q", "{prompt}"] };
 
+// One of Synap's own templates: the official source, the official vendor.
 const catalog = (version: string, definition: Record<string, unknown>) => ({
-  source: "https://cp.example",
+  source: officialMarketSource().cacheKey,
+  vendor: OFFICIAL_VENDOR_SLUG,
   version,
   name: definition.name,
   definition,
+});
+// Listed by the official source, published by another vendor (#1754).
+const thirdParty = (version: string, definition: Record<string, unknown>) => ({
+  ...catalog(version, definition),
+  vendor: "acme",
 });
 
 let CLAUDE_ID = "";
@@ -488,6 +497,69 @@ describe("the start-up pass", () => {
       `${HELD_FOR_A_PERSON}: [wake]`,
     ]);
     expect((await fieldState("hermes")).wake).toBe("updates");
+  });
+});
+
+describe("review of #1757: tried and the person-only fields", () => {
+  it("a template another vendor publishes never takes tried from the catalog: the plan (a person's apply reads it) and the start-up pass", async () => {
+    // Claude Code v2 says tried: true; here it is not Synap's own.
+    h.catalogs["claude-code"] = thirdParty("h-2", CLAUDE_V2);
+    expect((await fieldState("claude-code")).tried).toBe("same");
+    const report = await reconcileStandaloneConfigsToTemplates({
+      packageSlugs: ["claude-code"],
+    });
+    expect(report.updated).toEqual([]);
+    expect((await row(CLAUDE_ID)).tried).toBe(false);
+  });
+
+  it("Synap's own template still takes the catalog's tried (the same update)", async () => {
+    expect((await fieldState("claude-code")).tried).toBe("updates");
+  });
+
+  it("the start-up pass holds run and mcp for a person (one person-only list); a person's apply writes them", async () => {
+    const RUN = {
+      output: "text",
+      verdict: "exit-code",
+      mcpArgs: ["--mcp", "{mcpConfig}"],
+    };
+    const MCP = {
+      config: "~/.hermes/config.yaml",
+      format: "yaml",
+      key: "mcp_servers",
+    };
+    h.catalogs.hermes = catalog(
+      "h-2",
+      hermes({ run: RUN, mcp: MCP, timeoutSeconds: 3600 })
+    );
+    const report = await reconcileStandaloneConfigsToTemplates({
+      packageSlugs: ["hermes"],
+    });
+    // timeoutSeconds is no person's field: it applies on its own.
+    expect(report.updated).toEqual([
+      expect.objectContaining({
+        id: HERMES_ID,
+        reason: "updated: [timeoutSeconds]",
+      }),
+    ]);
+    expect(report.skipped.map((e) => e.reason)).toEqual([
+      `${HELD_FOR_A_PERSON}: [mcp,run]`,
+    ]);
+    const before = await q<{ run: unknown; mcp: unknown }>(
+      `select run, mcp from agent_templates where id = $1`,
+      [HERMES_ID]
+    );
+    expect(before.rows[0]).toEqual({ run: null, mcp: null });
+
+    const res = await applyPackageUpdate(person(), {
+      slug: "hermes",
+      expectedVersion: "h-2",
+    });
+    expect(res.status).toBe("applied");
+    const after = await q<{ run: unknown; mcp: unknown }>(
+      `select run, mcp from agent_templates where id = $1`,
+      [HERMES_ID]
+    );
+    expect(after.rows[0]).toEqual({ run: RUN, mcp: MCP });
   });
 });
 

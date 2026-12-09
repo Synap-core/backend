@@ -173,7 +173,10 @@ import {
   capabilityElementOf,
   skillElementOf,
 } from "./package-element.js";
-import { installAgentTemplate } from "../agent-templates/install.js";
+import {
+  installAgentTemplate,
+  isOfficialAgentTemplate,
+} from "../agent-templates/install.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
 
@@ -2204,8 +2207,9 @@ export async function applyMarketInstall(
           entry?.name ||
           input.slug,
         definition: resolved,
-        // A template from another source installs not tried (`install.ts`).
-        official: source.official,
+        // Only Synap's own (official source AND vendor) keeps the catalog's
+        // `tried`; any other installs not tried (`install.ts`).
+        official: source.official && isOfficialAgentTemplate(entry),
       });
       if (res.status === "refused") {
         throw new TRPCError({

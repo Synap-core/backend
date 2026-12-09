@@ -20,48 +20,24 @@
 import { TRPCError } from "@trpc/server";
 import { db, eq, getActingAgentUserId } from "@synap/database";
 import { agentTemplates } from "@synap/database/schema";
-import { parseAgentTemplateSpec } from "@synap-core/types/agent-template";
+import {
+  AGENT_TEMPLATE_FIELDS,
+  AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+  readAgentTemplateSpec,
+} from "./install.js";
 
 import { deepEqual } from "../capabilities/market-source.js";
 import type { WriteOutcome } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import type { Context } from "../../types/context.js";
 
-/** The columns install writes and baselines (`install.ts`). */
-export const AGENT_TEMPLATE_FIELDS = [
-  "name",
-  "harness",
-  "aliases",
-  "worker",
-  "tried",
-  "detect",
-  "wake",
-  "practices",
-  "toolProfile",
-  "toolGroups",
-  "mcp",
-  "accepts",
-  "run",
-  "requires",
-  "timeoutSeconds",
-  "launch",
-  "reopen",
-  "doors",
-] as const;
-
-/**
- * Changed only by a person: an agent's write of one always proposes. Each
- * says which program runs or with which arguments (the wake, how its run is
- * read, its sign-in check, the commands a person is told to run).
- */
-export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
-  "wake",
-  "harness",
-  "run",
-  "requires",
-  "launch",
-  "reopen",
-] as const;
+// The field lists live beside the install that writes them (`install.ts`),
+// so the reconcile reads the same person-only list without importing this
+// door; re-exported here for its readers.
+export {
+  AGENT_TEMPLATE_FIELDS,
+  AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+} from "./install.js";
 
 /** The program a `wake` starts, or null when there is none. */
 function programOf(wake: unknown): string | null {
@@ -83,7 +59,7 @@ function assertValidAfter(name: string, next: Record<string, unknown>): void {
   for (const k of AGENT_TEMPLATE_FIELDS) {
     if (k !== "name" && next[k] != null) spec[k] = next[k];
   }
-  const parsed = parseAgentTemplateSpec(spec);
+  const parsed = readAgentTemplateSpec(spec, name);
   if (!parsed.ok) {
     throw new TRPCError({
       code: "BAD_REQUEST",
