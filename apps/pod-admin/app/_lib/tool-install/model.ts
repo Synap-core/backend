@@ -273,7 +273,10 @@ export function restingControls(
  * The rows folded behind "more settings": none while the form fits its
  * budget; over it, every row the tool sets by itself (a declared default,
  * not required). What needs the person (required, no default) stays in
- * view; the form also keeps in view a folded row the pod refused. Read once
+ * view, and so do a list of rows and a location: what the tool works on
+ * (the recorder's apps) and where its data lives are the person's choice,
+ * never a tuning knob, even with a default. The form also keeps in view a
+ * folded row the pod refused. Read once
  * when the form opens (the form latches it), so a row never vanishes while
  * the person types.
  */
@@ -287,6 +290,11 @@ export function foldedKeys(
   if (total <= FORM_CONTROL_BUDGET) return new Set();
   const out = new Set<string>();
   for (const r of rows) {
+    if (
+      r.kind === "objectList" ||
+      (r.kind === "field" && r.field.type === "computer-folder")
+    )
+      continue;
     const key = r.kind === "field" ? r.field.key : r.setting.key;
     const required =
       r.kind === "field"
@@ -416,10 +424,12 @@ type ObjectSubField = Extract<
 
 /**
  * Is this sub-field drawn for this row? DISPLAY ONLY (`showWhen`, the pod
- * never refuses a value for it): shown unless its sibling's chosen option is
- * known and does not carry the tag. Shown when it cannot tell: nothing
- * chosen yet, or the sibling's choices are not known here (a `choicesFrom`
- * sibling is typed in this form).
+ * never refuses a value for it): shown when its sibling's chosen option is
+ * known and carries the tag. When it cannot tell (nothing chosen yet, or the
+ * sibling's choices are not known here: a `choicesFrom` sibling is typed in
+ * this form), shown only when the row already holds a value for it, so a
+ * kept value stays visible and editable without the field showing on every
+ * row (the recorder's title filter on Claude and Mail).
  */
 export function subFieldShown(
   sub: ObjectSubField,
@@ -430,10 +440,13 @@ export function subFieldShown(
   if (!when) return true;
   const sibling = subs.find((s) => s.key === when.field);
   const chosen = row[when.field];
-  if (!sibling?.options || typeof chosen !== "string" || chosen === "")
-    return true;
-  const option = sibling.options.find((o) => o.value === chosen);
-  if (!option) return true;
+  const held = row[sub.key];
+  const holdsValue = held !== undefined && held !== "" && held !== false;
+  const option =
+    sibling?.options && typeof chosen === "string" && chosen !== ""
+      ? sibling.options.find((o) => o.value === chosen)
+      : undefined;
+  if (!option) return holdsValue;
   return (option.tags ?? []).includes(when.tag);
 }
 
