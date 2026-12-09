@@ -8,6 +8,10 @@
  *                     with `expectedStatus`)
  *   delete_entity   → entities.delete
  *   create_relation → relations.create
+ *   run_playbook    → playbooks.run (frame contract 22: its launch choice
+ *                     `resolveRunChoice`, the view as the gate's issuer)
+ *   run_capability  → capabilities.execute (the view's trust resolved by
+ *                     the service: an untrusted cell's run proposes)
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
@@ -25,6 +29,12 @@
  *   update_entity   → the entity record as the write left it (`id` + `written`)
  *   delete_entity   → `{ id }`
  *   create_relation → the relation record (`id`, both ends, `type`)
+ *   run_playbook    → `{ sessionId, runId }` of the run that started
+ *   run_capability  → `{ result }`, what the run answered
+ *
+ * A run that waits for the person (a proposal, an agent's held draft, a
+ * one-shot's draft filed for review) is `proposed`; a run that did not start
+ * (refused, skipped, not found, failed) is `denied` with the pod's sentence.
  */
 
 import type {
@@ -84,6 +94,89 @@ export function readWriteAnswer(
     return id ? { status: "approved", data: { id } } : { status: "approved" };
   }
   return { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
+/** What a frame reads when it runs an action on a page that is in no space. */
+export const CAPABILITY_RUN_NEEDS_SPACE =
+  "This action runs in a space: open one, or open the action's page.";
+
+/**
+ * `playbooks.run`'s answer, as the frame reads it: `running` (or a live run
+ * already there) started; a proposal, an agent's held draft or a one-shot's
+ * draft for review waits for the person; anything else did not start.
+ */
+export function readPlaybookRunAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    status?: unknown;
+    proposalId?: unknown;
+    message?: unknown;
+    run?: { id?: unknown } | null;
+    session?: { id?: unknown } | null;
+  };
+  const started = () => ({
+    ...(typeof a.session?.id === "string" ? { sessionId: a.session.id } : {}),
+    ...(typeof a.run?.id === "string" ? { runId: a.run.id } : {}),
+  });
+  switch (a.status) {
+    case "running":
+      return { status: "approved", data: started() };
+    case "already_running":
+      return {
+        status: "approved",
+        data: { ...started(), alreadyRunning: true },
+      };
+    case "proposed":
+    case "generated":
+    case "draft":
+      return typeof a.proposalId === "string"
+        ? { status: "proposed", proposalId: a.proposalId }
+        : { status: "proposed" };
+    case "skipped":
+      return {
+        status: "denied",
+        error: typeof a.message === "string" ? a.message : REFUSED_WRITE_ANSWER,
+      };
+    default:
+      return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  }
+}
+
+/**
+ * `capabilities.execute`'s answer (`ExecuteCapabilityResult`), as the frame
+ * reads it: `run` ran, `proposed` waits for the person, and a refusal, a
+ * failure or a verb that is not there did not run, with the pod's sentence.
+ */
+export function readCapabilityRunAnswer(
+  answer: unknown
+): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    kind?: unknown;
+    result?: unknown;
+    proposalId?: unknown;
+    reason?: unknown;
+    message?: unknown;
+  };
+  switch (a.kind) {
+    case "run":
+      return { status: "approved", data: { result: a.result ?? null } };
+    case "proposed":
+      return typeof a.proposalId === "string"
+        ? { status: "proposed", proposalId: a.proposalId }
+        : { status: "proposed" };
+    case "deny":
+    case "error":
+    case "not_found": {
+      const said =
+        typeof a.reason === "string"
+          ? a.reason
+          : typeof a.message === "string"
+            ? a.message
+            : null;
+      return { status: "denied", error: said ?? REFUSED_WRITE_ANSWER };
+    }
+    default:
+      return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  }
 }
 
 /** A thrown tRPC error, as the client hands it. */
@@ -184,6 +277,36 @@ export async function writeForFrame(
             sourceEntityId: p.sourceEntityId,
             targetEntityId: p.targetEntityId,
             type: p.type,
+          })
+        );
+      }
+      case "run_playbook": {
+        const p = request.payload;
+        const ws = request.lens.workspaceId;
+        return readPlaybookRunAnswer(
+          await client.playbooks.run.mutate({
+            playbookId: p.playbookId,
+            ...(p.params !== undefined ? { params: p.params } : {}),
+            // The run lands in the playbook's own space unless the page is in
+            // one (the door's ladder decides; the header is its last rung).
+            ...(ws ? { workspaceId: ws } : {}),
+            source,
+            viewContext,
+          })
+        );
+      }
+      case "run_capability": {
+        const p = request.payload;
+        const ws = request.lens.workspaceId;
+        // The execute door runs in a space: on a pod-wide page the action
+        // opens its own page instead (the frame's choice), never a guess.
+        if (!ws) return { status: "denied", error: CAPABILITY_RUN_NEEDS_SPACE };
+        return readCapabilityRunAnswer(
+          await client.capabilities.execute.mutate({
+            verbId: p.verbId,
+            workspaceId: ws,
+            ...(p.params !== undefined ? { parameters: p.params } : {}),
+            viewContext,
           })
         );
       }

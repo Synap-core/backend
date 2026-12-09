@@ -50,6 +50,16 @@ export const CELL_BRIDGE_WRITE_OPS = {
     targetEntityId: "uuid!",
     type: "slug64!",
   },
+  // RUNS (frame contract 22: the command bar's quick-run). Each goes to the
+  // ONE door that runs it for a person, stamped with the frame's identity:
+  // `playbooks.run` (its launch choice is `resolveRunChoice`, its gate
+  // `checkPermissionOrPropose` with the view as issuer) and
+  // `capabilities.execute` (`executeCapability`, its gate the capability
+  // gate's UNTRUSTED_VIEW floor). An untrusted cell's run is a proposal, and
+  // the answer says so (`proposed`). `params`: the playbook's declared params
+  // by name; the capability's arguments.
+  run_playbook: { playbookId: "uuid!", params: "object" },
+  run_capability: { verbId: "string!", params: "object" },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
@@ -107,7 +117,12 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> = PayloadOf<
   (typeof CELL_BRIDGE_WRITE_OPS)[Op]
 >;
 
-/** What the pod answered a frame's write. Never "applied" before it was. */
+/**
+ * What the pod answered a frame's write. Never "applied" before it was.
+ * For a run (`run_playbook`, `run_capability`) `approved` means it STARTED
+ * (`data`: `{ sessionId, runId }` for a playbook, `{ result }` for a
+ * capability) and `proposed` that it waits for the person.
+ */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
   data?: unknown;
@@ -175,25 +190,26 @@ function jsonProblem(
 }
 
 function checkProperties(
-  value: unknown
+  value: unknown,
+  field = "properties"
 ):
   | { ok: true; value: Record<string, CellBridgeJsonValue> }
   | { ok: false; error: string } {
   if (!isPlainObject(value))
-    return { ok: false, error: "properties must be an object." };
+    return { ok: false, error: `${field} must be an object.` };
   const keys = Object.keys(value);
   if (keys.length > CELL_BRIDGE_MAX_PROPERTY_KEYS)
     return {
       ok: false,
-      error: `properties has ${keys.length} keys; at most ${CELL_BRIDGE_MAX_PROPERTY_KEYS}.`,
+      error: `${field} has ${keys.length} keys; at most ${CELL_BRIDGE_MAX_PROPERTY_KEYS}.`,
     };
-  const problem = jsonProblem(value, "properties", 0);
+  const problem = jsonProblem(value, field, 0);
   if (problem) return { ok: false, error: problem };
   const json = JSON.stringify(value);
   if (json.length > CELL_BRIDGE_MAX_PROPERTIES_CHARS)
     return {
       ok: false,
-      error: `properties is too large (${json.length} characters; at most ${CELL_BRIDGE_MAX_PROPERTIES_CHARS}).`,
+      error: `${field} is too large (${json.length} characters; at most ${CELL_BRIDGE_MAX_PROPERTIES_CHARS}).`,
     };
   return {
     ok: true,
@@ -270,7 +286,7 @@ export function pickBridgeWritePayload<Op extends CellBridgeWriteOp>(
         break;
       case "object":
       case "object!": {
-        const checked = checkProperties(value);
+        const checked = checkProperties(value, field);
         if (!checked.ok) return checked;
         out[field] = checked.value;
         break;

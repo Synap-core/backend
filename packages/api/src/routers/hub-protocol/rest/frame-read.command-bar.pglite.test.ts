@@ -47,6 +47,7 @@ const h = vi.hoisted(() => {
     findCalls: [] as Array<Record<string, unknown>>,
     findForbidden: null as string | null,
     searchCalls: [] as Array<Record<string, unknown>>,
+    askCalls: [] as Array<Record<string, unknown>>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -184,6 +185,33 @@ vi.mock(
         },
       };
     }),
+  })
+);
+vi.mock("../../../services/knowledge/index.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ask: vi.fn(async (input: Record<string, unknown>) => {
+    h.askCalls.push(input);
+    return {
+      answers: [],
+      routedTo: ["semantic"],
+      degraded: [],
+      verdict: "correct",
+      lens: { filter: { workspaceId: input.workspaceId ?? null } },
+    };
+  }),
+}));
+vi.mock(
+  "../../../services/knowledge/synthesize.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    synthesizeAnswer: vi.fn(async () => ({
+      answer: "The launch is on Friday.",
+      detail: "brief",
+      sources: [
+        { substrate: "semantic", id: "e-1", title: "Launch", score: 0.9 },
+      ],
+      routedTo: ["semantic"],
+    })),
   })
 );
 vi.mock("../../../utils/audit-log.js", () => ({
@@ -395,6 +423,8 @@ describe("commands.list: the actions runnable here, read as the viewer", () => {
       parameters: {},
     });
     expect(actions[0]).not.toHaveProperty("enabled");
+    // Frame contract 22: the page it opens on (its skill).
+    expect(actions[0]!.opens).toEqual({ kind: "skill", id: "s-1" });
     expect(actions[0]).not.toHaveProperty("connection");
   });
 
@@ -478,5 +508,42 @@ describe("search.records: the index, as the viewer, lean", () => {
       "views",
       "channels",
     ]);
+  });
+});
+
+describe("ask.answer: one answer from the recall door, as the viewer (frame contract 22)", () => {
+  it("asks as the member, in the host's space, brief, and answers lean", async () => {
+    h.askCalls.length = 0;
+    const a = await answer(
+      "ask.answer",
+      { query: " when is the launch? ", limit: 4 },
+      B,
+      W
+    );
+    expect(h.askCalls).toHaveLength(1);
+    expect(h.askCalls[0]).toMatchObject({
+      query: "when is the launch?",
+      userId: B,
+      workspaceId: W,
+      limit: 4,
+      detail: "brief",
+    });
+    expect(a).toEqual({
+      answer: "The launch is on Friday.",
+      sources: [
+        { substrate: "semantic", id: "e-1", title: "Launch", documentId: null },
+      ],
+      synthesisFailed: false,
+      failureClass: null,
+      degraded: [],
+      verdict: "correct",
+    });
+  });
+
+  it("a member naming the owner's space: 403, nothing asked; no question: 400", async () => {
+    h.askCalls.length = 0;
+    expect((await read("ask.answer", { query: "x" }, B, WA)).status).toBe(403);
+    expect((await read("ask.answer", {}, B)).status).toBe(400);
+    expect(h.askCalls).toEqual([]);
   });
 });

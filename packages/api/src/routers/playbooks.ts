@@ -3344,6 +3344,20 @@ export const playbooksRouter = router({
          * Carried on the proposal `data` so an approved run keeps it.
          */
         startAnother: z.boolean().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 22: a command bar drawn by a
+         * renderer cell runs a playbook), as pod admin's frame host stamps
+         * it: an IDENTITY, never a trust claim. Its trust is resolved below
+         * from the pod's own rows (`resolveViewTrust`) and handed to the gate
+         * as the issuer: a view that cannot be proven trusted files a
+         * proposal, whoever's session it runs in.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3644,6 +3658,14 @@ export const playbooksRouter = router({
         !!input.agentUserId &&
         !approvedReplay &&
         playbook.executor !== "generate";
+      // A framed view's run: its trust from the pod's own rows, never from
+      // the call (an approved replay's decision was the approver's).
+      const viewIssuer =
+        input.viewContext && !approvedReplay
+          ? await (
+              await import("../services/view-trust-service.js")
+            ).resolveViewTrust(input.viewContext, ctx.userId, runWorkspaceId)
+          : undefined;
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
         // The approver's own check on an approved replay (see `approvedReplay`);
@@ -3653,6 +3675,8 @@ export const playbooksRouter = router({
         workspaceId: runWorkspaceId,
         subjectType: "playbook",
         action: "run",
+        // An untrusted framed view always proposes (rung 4b).
+        ...(viewIssuer ? { issuer: viewIssuer } : {}),
         // B6: an agent's own run is HELD as the person's draft by `runPlaybook`
         // below and starts only when they accept it — that accept is the ask,
         // so the engine's plain default does not file a second one (dogfood

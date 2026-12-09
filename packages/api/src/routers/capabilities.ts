@@ -1141,6 +1141,18 @@ export const capabilitiesRouter = router({
       CapabilityExecuteInput.extend({
         verbId: z.string(),
         workspaceId: z.string().uuid(),
+        /**
+         * The framed view asking (frame contract 22), as pod admin's frame
+         * host stamps it: its IDENTITY, never its trust. The service
+         * resolves the trust from the cell's row; an untrusted view's run is
+         * a proposal. Never set by the frame itself.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1159,6 +1171,7 @@ export const capabilitiesRouter = router({
         channelId: input.channelId ?? null,
         sourceMessageId: input.sourceMessageId ?? null,
         sessionId: input.sessionId ?? null,
+        ...(input.viewContext ? { viewContext: input.viewContext } : {}),
       });
     }),
 

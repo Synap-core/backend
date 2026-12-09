@@ -47,7 +47,8 @@ import {
  * pod's maps (`kinds.map`, `data.map`, `engine.map`) to the op table; 18
  * adds the project filter (`CELL_BRIDGE_PROJECT_FILTER_OPS`); 19 adds
  * `data.kinds`; 20 adds `graph.skeleton`; from 21 also the host slots,
- * the command bar's messages and its context's fields.
+ * the command bar's messages and its context's fields; 22 adds the runs
+ * (`run_playbook`, `run_capability`), `ask.answer` and four open kinds.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -70,6 +71,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   19: "6680cd787d12b6ffc19d0f84e6b987e3fa3747ca5999fd47068d90e0bc8ccb95",
   20: "df5e39240433747b6fc4d494d41ce26103818a1aa7ac7dcaecd0965b33185332",
   21: "248a66979e25bfcecd8ef8459a73d11aed444fab315296e1f73cc25d74019fb5",
+  22: "PENDING",
 };
 
 describe("the frame contract's version", () => {

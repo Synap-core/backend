@@ -10,6 +10,8 @@ import {
   COMMAND_BAR_SLOT,
   FRAME_COMMAND_BAR_DISMISS_TYPE,
   FRAME_COMMAND_BAR_TYPE,
+  FRAME_OPEN_KINDS,
+  askAnswerAnswer,
   commandBarMessage,
   commandsListAnswer,
   entitiesRecentAnswer,
@@ -248,5 +250,63 @@ describe("the lean answers", () => {
       },
     ]);
     expect(playbookParamsAnswer(null)).toEqual([]);
+  });
+});
+
+describe("what a command bar runs and asks (frame contract 22)", () => {
+  it("an action names the page it opens on, checked", () => {
+    const action = {
+      verbId: "summarize",
+      skillId: "s-1",
+      label: "Summarize",
+      tool: null,
+      governance: "propose",
+      parameters: {},
+    };
+    const [skill, tool, bad] = commandsListAnswer(
+      [
+        { ...action, opens: { kind: "skill", id: "s-1" } },
+        { ...action, opens: { kind: "tool", id: "t-1" } },
+        { ...action, opens: { kind: "entity", id: "e-1" } },
+      ],
+      { workspaceId: "w" }
+    ).actions;
+    expect(skill!.opens).toEqual({ kind: "skill", id: "s-1" });
+    expect(tool!.opens).toEqual({ kind: "tool", id: "t-1" });
+    expect(bad).not.toHaveProperty("opens");
+  });
+
+  it("ask.answer: the sentence and its sources; a failed synthesis keeps the sources", () => {
+    expect(CELL_BRIDGE_READ_OPS["ask.answer"]).toEqual(["query", "limit"]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["ask.answer"]).toBe("refused");
+    expect(
+      askAnswerAnswer({
+        answer: null,
+        sources: [
+          { substrate: "semantic", id: "e-1", title: "Launch", extra: 1 },
+          { substrate: "semantic" },
+        ],
+        synthesisFailed: true,
+        failureClass: "outage",
+        degraded: ["semantic:vector-down", 3],
+        verdict: "thin",
+        routedTo: ["semantic"],
+      })
+    ).toEqual({
+      answer: null,
+      sources: [
+        { substrate: "semantic", id: "e-1", title: "Launch", documentId: null },
+      ],
+      synthesisFailed: true,
+      failureClass: "outage",
+      degraded: ["semantic:vector-down"],
+      verdict: "thin",
+    });
+    expect(() => askAnswerAnswer({ answer: "x" })).toThrow();
+  });
+
+  it("a frame opens the machinery's own pages through surface:open", () => {
+    for (const kind of ["capability", "tool", "skill", "automation"])
+      expect(FRAME_OPEN_KINDS).toContain(kind);
   });
 });

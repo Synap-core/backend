@@ -515,6 +515,7 @@ describe("the read allowlist", () => {
         "search.records",
         "entities.recent",
         "commands.list",
+        "ask.answer",
       ].sort()
     );
   });

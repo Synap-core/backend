@@ -18,13 +18,16 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
 
 describe("the write table", () => {
-  it("is the four governed writes, nothing more", () => {
+  it("is the four governed writes and the two governed runs, nothing more", () => {
     expect([...CELL_BRIDGE_WRITE_OP_NAMES].sort()).toEqual(
       [
         "create_entity",
         "create_relation",
         "delete_entity",
         "update_entity",
+        // Frame contract 22: what a command bar runs.
+        "run_playbook",
+        "run_capability",
       ].sort()
     );
     for (const op of ["entities.create", "toString", "__proto__", "", 1, null])
@@ -244,5 +247,52 @@ describe("who may write", () => {
         identity: { typeKey: "cell:acme:board" },
       })
     ).toMatch(/not a change a view can ask for/);
+  });
+});
+
+describe("the runs (frame contract 22)", () => {
+  it("a playbook run names the playbook by id and its params; nothing chooses who runs it", () => {
+    expect(
+      pickBridgeWritePayload("run_playbook", {
+        playbookId: ID,
+        params: { topic: "launch" },
+        runOn: "synap_ai",
+        handToAgentId: ID2,
+        workspaceId: "spoof",
+      })
+    ).toEqual({
+      ok: true,
+      payload: { playbookId: ID, params: { topic: "launch" } },
+    });
+    expect(pickBridgeWritePayload("run_playbook", { playbookId: "x" })).toEqual(
+      { ok: false, error: "playbookId must be an id." }
+    );
+    expect(pickBridgeWritePayload("run_playbook", {})).toEqual({
+      ok: false,
+      error: '"run_playbook" needs playbookId.',
+    });
+  });
+
+  it("a capability run names its verb and its arguments, checked as JSON", () => {
+    expect(
+      pickBridgeWritePayload("run_capability", {
+        verbId: "web.read",
+        params: { url: "https://example.com" },
+        trusted: true,
+      })
+    ).toEqual({
+      ok: true,
+      payload: { verbId: "web.read", params: { url: "https://example.com" } },
+    });
+    expect(
+      pickBridgeWritePayload("run_capability", {
+        verbId: "web.read",
+        params: { bad: () => 1 },
+      }).ok
+    ).toBe(false);
+    expect(pickBridgeWritePayload("run_capability", { params: {} })).toEqual({
+      ok: false,
+      error: '"run_capability" needs verbId.',
+    });
   });
 });

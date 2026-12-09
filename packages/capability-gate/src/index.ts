@@ -156,6 +156,17 @@ export interface GateCapabilityExecutionInput {
    * proposes (POD_FILE_OUTWARD, decision 7d42be8c); tighten-only.
    */
   carriesPodFiles?: boolean;
+  /**
+   * The run was asked for by a FRAMED VIEW whose trust the run door resolved
+   * server-side (`resolveViewTrust`) and could not prove: a cell nobody vouched
+   * for (`generated`, unknown, or its row unreadable). It always files a
+   * proposal (UNTRUSTED_VIEW, frame contract 22: a command bar drawn by a
+   * renderer cell runs a capability): the person's own session does not lift
+   * it, and a declared read does not either (a read can carry pod text out).
+   * Set by the door from the host-stamped view identity, never from a request
+   * field. Tighten-only.
+   */
+  untrustedView?: boolean;
   workspaceId?: string | null;
   sessionId?: string | null;
   playbookId?: string | null;
@@ -505,6 +516,16 @@ async function decideCapabilityExecution(
     return buildProposeDecision(input, POD_FILE_OUTWARD);
   }
 
+  // ── 0.75 UNTRUSTED VIEW FLOOR (frame contract 22) — a run a framed view asks
+  //        for, whose cell is not trusted or installed on this pod, ALWAYS
+  //        files a proposal. It precedes the read-only short-circuit (a read
+  //        that sends a caller-written body outward is an exfiltration
+  //        channel, as for the origin floor above) and the owner bypass (the
+  //        frame runs in the person's own session). Tighten-only.
+  if (input.untrustedView === true) {
+    return buildProposeDecision(input, UNTRUSTED_VIEW);
+  }
+
   // ── READ-ONLY short-circuit — mirrors execute-provider-verb's
   //    `isReadMethod → alreadyApproved:true`. A read is not a mutation: once it
   //    clears the APPROVAL gate above, it never needs an approval row and never proposes.
@@ -659,6 +680,9 @@ async function outwardRunMustPropose(
 
 /** `proposals.governance_reason` of a run the pod file floor proposed. */
 export const POD_FILE_OUTWARD = "POD_FILE_OUTWARD";
+
+/** `proposals.governance_reason` of a run an untrusted framed view asked for. */
+export const UNTRUSTED_VIEW = "UNTRUSTED_VIEW";
 
 /**
  * Outward = the verb's intent has an effect other than `read` in

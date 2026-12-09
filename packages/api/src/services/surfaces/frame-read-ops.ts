@@ -49,6 +49,7 @@ import {
   playbooksListAnswer,
   projectPillarsAnswer,
   commandsListAnswer,
+  askAnswerAnswer,
   entitiesRecentAnswer,
   searchRecordsAnswer,
   COMMAND_BAR_MAX_ROWS,
@@ -709,12 +710,13 @@ export async function runFrameReadOp(
       // The actions runnable here: the registry read as the viewer
       // (`listCapabilities`, its own floor) projected to what WILL run
       // (`projectRunnableActions`), as Hub `GET /capabilities/actions` and
-      // the MCP door read it. Unsliced before the projection (the registry
+      // the MCP door read it (`projectWithSource`: the same projection, with
+      // the row each action came from). Unsliced before the projection (the registry
       // leads with rows the projection drops), capped after. With no space,
       // the pod-wide actions.
       const [
         { listCapabilities },
-        { projectRunnableActions },
+        { projectWithSource },
         { resolveRegistryLens },
       ] = await Promise.all([
         import("../capabilities/capability-registry.js"),
@@ -732,10 +734,40 @@ export async function runFrameReadOp(
         { workspaceId: lens, userId },
         { limit: null }
       );
+      // Each action with the page it opens on (frame contract 22): its skill,
+      // else the tool row that owns its verb.
+      const actions = projectWithSource(capabilities).map(
+        ({ action, source }) => ({
+          ...action,
+          opens: action.skillId
+            ? { kind: "skill", id: action.skillId }
+            : source.kind === "tool" ||
+                source.kind === "source-provider" ||
+                source.kind === "builtin-tool"
+              ? { kind: "tool", id: source.id }
+              : undefined,
+        })
+      );
       return commandsListAnswer(
-        projectRunnableActions(capabilities),
+        actions,
         { workspaceId: lens },
         int(p.limit, 1, COMMANDS_FRAME_MAX) ?? COMMANDS_FRAME_MAX
+      );
+    }
+    // ── ONE ANSWER from the pod (frame contract 22): the recall door, brief.
+    // Floored like every recall (`resolveKnowledgeLens`: the space must be the
+    // caller's), lean through `askAnswerAnswer`.
+    case "ask.answer": {
+      const { knowledgeRouter } = await import("../../routers/knowledge.js");
+      return askAnswerAnswer(
+        await knowledgeRouter.createCaller(ctx).answer(
+          defined({
+            query: required(op, "a question", str(p.query)?.trim()),
+            workspaceId,
+            limit: int(p.limit, 1, 20),
+            detail: "brief" as const,
+          })
+        )
       );
     }
     // ── ONE object of the machinery, by its id (wave eb60e1fd). Unlensed like
