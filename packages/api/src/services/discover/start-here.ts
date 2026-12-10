@@ -90,8 +90,9 @@ export const HANDED_STALE_RESUME_DAYS = workClockIn("stuck", "days");
  * Sessions owned by the person with THIS agent on the roster: the open ones,
  * then the ones that went `stale` in the last {@link HANDED_STALE_RESUME_DAYS}
  * days, each marked `resume` with `quietSince`. Never one the agent STARTED
- * itself (`sessionStartedByAgentSql`): the starter is always on the roster,
- * and that is not work handed to it (plan v2 S8). Owner-floored
+ * itself: the starter is always on the roster, and that is not work handed to
+ * it (plan v2 S8). One rule, `sessionHandedToAgentSql`, the one "nobody is
+ * running it" reads too. Owner-floored
  * (`focus_sessions` is owner-private); `scheduled` is excluded for the same
  * reason `listOpenFocusSessions` excludes it (future work, not now).
  */
@@ -105,14 +106,13 @@ export async function readHandedToYou(
       and,
       eq,
       or,
-      not,
       inArray,
       asc,
       desc,
       drizzleSql,
       focusSessions,
       users,
-      sessionStartedByAgentSql,
+      sessionHandedToAgentSql,
     } = await import("@synap/database");
     const { IN_FLIGHT_SESSION_STATUSES } =
       await import("@synap-core/types/focus-sessions");
@@ -156,8 +156,8 @@ export async function readHandedToYou(
             inArray(focusSessions.status, [...IN_FLIGHT_SESSION_STATUSES]),
             and(stale, staleInWindow)
           ),
-          drizzleSql`${agentUserId} = ANY(${focusSessions.agentIds})`,
-          not(sessionStartedByAgentSql(agentUserId))
+          // THE "handed to" rule, nobody-running's too.
+          sessionHandedToAgentSql(agentUserId)
         )
       )
       // SESSION-KIND-LENS-EXEMPT: a roster read for ONE agent — every kind the

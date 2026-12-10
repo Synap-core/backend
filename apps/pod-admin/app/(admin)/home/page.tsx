@@ -1,110 +1,69 @@
 "use client";
 
 /**
- * Home — where the console opens. It answers "what did our AIs do, and what
- * waits for me?" first.
+ * Home — where the console opens.
  *
- *   0. Morning brief — the person's latest brief (audit abbc7a19 PA-D-03), with a door to
- *                      Historique (`_lib/morning-brief.tsx`).
- *   1. Status line   — one sentence from `diagnose.global` + failing sync
- *                      peers, when the pod was last checked, and "Check
- *                      again".
- *   2. Needs you     — the non-ok diagnose sections plus failing sync peers,
- *                      ranked and capped (`_lib/needs-you.ts`). Passing
- *                      checks collapse into one disclosure. Pending trusted
- *                      issuers are decisions: they wait in Review. The review
- *                      backlog is left to the requests card (`homeSections`).
- *   3. Requests      — Review's count (`signals.count`) as one door into
- *                      `/review` (loading, none and a failed count each said
- *                      apart, `_lib/requests-card.tsx`). Pod admin is where
- *                      what needs you is handled (founder, 4 and 7 Dec
- *                      2026): nothing here sends the reader to another app.
- *   4. Pod at a glance — sync, backups and contents as three compact rows;
- *                      the operator's, shown to every admin.
+ * A pod admin gets the projects Home (founder, 9 Dec 2026, decision 22027855,
+ * mockup "Home D2"): the page of someone who OPERATES PROJECTS, not the pod
+ * (`_lib/projects-home/projects-home.tsx`: the pill, the projects row, Needs
+ * you, Agents at work and one line for stuck work). Running the pod left for
+ * the Pod page (`pod/page.tsx`): the security nudge, the morning brief, the
+ * health checks (`_lib/health-band.tsx`) and "Pod at a glance".
  *
- * Members (D8) get 1–3 scoped to themselves: `diagnose` and `signals` are
- * user-floored, the sync peers and the glance band read admin-only
- * procedures, and rows whose page a member cannot open are dropped.
+ * A member (D8) keeps the member Home, unchanged: the morning brief, the
+ * Requests card, the health checks floored on them (`diagnose` and `signals`
+ * are user-floored; rows whose page a member cannot open are dropped) and
+ * their three cards (`_lib/member-cards.tsx`, plan W4). The Pod page is not
+ * theirs to open, so nothing of theirs moved there. An admin sees it through
+ * "Preview member menu".
  *
- *   5. Member cards  — a member's own access, what their AIs made for them
- *                      and the receipts of what their AIs did
- *                      (`_lib/member-cards.tsx`, plan W4). Never sessions,
- *                      goals or work status: those stay in the apps. An
- *                      admin sees them through "Preview member menu".
- *
- * Every band owns its queries and its loading/error state: one failing read
- * must never blank the page. Every number shown is one a procedure actually
- * returns — a card that advertises a number nobody computes teaches the
- * reader the app is broken, exactly as a permanently disabled button does.
+ * The "Getting started" band stays on both: the root gate opens Home when it
+ * could not read the start state (`/home?start=unavailable`), and that
+ * failure is said where the gate lands.
  */
 
-import { Button } from "@heroui/react";
-import {
-  ChevronDown,
-  CircleCheck,
-  Database,
-  GitBranch,
-  HardDrive,
-  type LucideIcon,
-} from "lucide-react";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
-import { formatRelative as formatRelativeIn } from "@synap-core/types/value-format";
-import { Suspense, useState } from "react";
+import { Suspense } from "react";
 
-import {
-  formatRelative,
-  humanizeBytes,
-  truncateMiddle,
-} from "../../../lib/format";
-import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
-import { trpc } from "../../../lib/trpc";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { ProjectsHome } from "../../_lib/projects-home/projects-home";
+import { PROJECTS_HOME_CATALOGS } from "../../_lib/projects-home/copy";
 import { PageHeader, PageShell } from "../components/page-header";
 import { SecurityNudge } from "../components/recovery-codes-nudge";
-import {
-  ResourceRow,
-  ResourceRowError,
-  ResourceRowSkeleton,
-} from "../components/resource-row";
-import { SectionCard } from "../components/section-card";
-import { DIAGNOSE_QUERY_OPTIONS } from "../../../lib/diagnose-query";
 import { useNeedsYouCount } from "../components/side-nav-badges";
 import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./_lib/copy";
+import { NeedsYouBand } from "./_lib/health-band";
 import { MemberHomeCards } from "./_lib/member-cards";
 import { MorningBriefCard } from "./_lib/morning-brief";
-import { NeedsYouRowView } from "./_lib/needs-you-row";
 import { RequestsCardView, requestsCount } from "./_lib/requests-card";
-import { StatusPill, type StatusKind } from "../components/status-pill";
-import { HEALTH_PILL } from "../components/status-tone";
-import {
-  buildNeedsYou,
-  homeSections,
-  statusLine,
-  type NeedsYouRow,
-} from "./_lib/needs-you";
 import { StartUnavailableBand } from "./_lib/start-unavailable-band";
-import { updateIssue } from "../updates/_lib/updates-model";
-import {
-  PodUpdatesError,
-  usePodUpdates,
-} from "../updates/_lib/use-pod-updates";
 
 const CATALOGS = { en, fr };
 
 export default function HomePage() {
   const isAdmin = useConsoleRole() === "admin";
   const t = useT(CATALOGS);
+  const tp = useT(PROJECTS_HOME_CATALOGS);
   return (
-    <PageShell>
+    <PageShell width={isAdmin ? "wide" : "console"}>
       <PageHeader
         title={t("title")}
-        description={isAdmin ? t("description.admin") : t("description.member")}
+        description={isAdmin ? tp("description") : t("description.member")}
       />
 
       <Suspense fallback={null}>
         <StartUnavailableBand />
       </Suspense>
 
+      {isAdmin ? <ProjectsHome /> : <MemberHome />}
+    </PageShell>
+  );
+}
+
+/** A member's Home, as it was before the projects Home. */
+function MemberHome() {
+  return (
+    <>
       <SecurityNudge />
 
       <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -112,255 +71,14 @@ export default function HomePage() {
         <RequestsCard />
       </div>
 
-      <NeedsYouBand isAdmin={isAdmin} />
+      <NeedsYouBand isAdmin={false} />
 
-      {!isAdmin && <MemberHomeCards />}
-
-      {isAdmin && (
-        <div className="mt-4">
-          <GlanceCard />
-        </div>
-      )}
-    </PageShell>
-  );
-}
-
-// ─── 1–2. Status line + Needs you ─────────────────────────────────────
-
-function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
-  const t = useT(CATALOGS);
-  const locale = useConsoleLocale();
-  const diagnose = trpc.diagnose.global.useQuery(
-    undefined,
-    DIAGNOSE_QUERY_OPTIONS
-  );
-  // Sync peers are not a diagnose section. Admin-gated (`podAdminProcedure`),
-  // so a member never asks for them.
-  const sync = trpc.sync.getStatus.useQuery(undefined, {
-    staleTime: 60_000,
-    enabled: isAdmin,
-  });
-
-  // The last update's outcome (admin-only, like its page). An older pod has
-  // no endpoint (404): that is "nothing to report", not a failed band.
-  const updates = usePodUpdates({ enabled: isAdmin });
-  const updatesFailed =
-    updates.isError &&
-    !(updates.error instanceof PodUpdatesError && updates.error.status === 404);
-
-  const needsYou = buildNeedsYou({
-    audience: isAdmin ? "admin" : "member",
-    updateIssue: updates.data ? updateIssue(updates.data.lastUpdate) : null,
-    sections: homeSections(diagnose.data?.sections ?? []),
-    syncErrors: (sync.data ?? []).flatMap((p) =>
-      p.syncState?.lastError
-        ? [
-            {
-              id: p.id,
-              label: p.label ?? p.peerPodUrl,
-              error: String(p.syncState.lastError),
-            },
-          ]
-        : []
-    ),
-  });
-
-  // Each source that failed is named, with its own retry, under whatever the
-  // others produced.
-  const failures: Array<{ key: string; message: string; retry: () => void }> =
-    [];
-  if (diagnose.isError) {
-    failures.push({
-      key: "diagnose",
-      message: t("failed.health"),
-      retry: () => void diagnose.refetch(),
-    });
-  }
-  if (sync.isError) {
-    failures.push({
-      key: "sync",
-      message: t("failed.sync"),
-      retry: () => void sync.refetch(),
-    });
-  }
-
-  if (updatesFailed) {
-    failures.push({
-      key: "updates",
-      message: t("failed.updates"),
-      retry: () => void updates.refetch(),
-    });
-  }
-
-  const loading = diagnose.isLoading || sync.isLoading;
-  const utils = trpc.useUtils();
-  // Every band on Home reads through tRPC, so one invalidate re-asks them all.
-  const checkAgain = () => void utils.invalidate();
-  const checking = diagnose.isFetching || sync.isFetching;
-  // A status line computed without the health checks would say "All good"
-  // about a pod nobody checked — so it waits for diagnose, and says so when
-  // diagnose failed.
-  const line = diagnose.data
-    ? statusLine(diagnose.data.status, needsYou)
-    : null;
-
-  return (
-    <>
-      <div className="mb-4 flex min-h-8 flex-wrap items-center gap-3">
-        {diagnose.isLoading ? (
-          <div className="h-4 w-64 rounded bg-foreground/10 shimmer-pulse" />
-        ) : line ? (
-          <>
-            <StatusPill
-              kind={HEALTH_PILL[line.tone].kind}
-              label={HEALTH_PILL[line.tone].label}
-            />
-            <p className="text-[13px] text-foreground">{line.sentence}</p>
-          </>
-        ) : (
-          <p className="text-[13px] text-foreground/65">
-            {t("health.unknown")}
-          </p>
-        )}
-        {!diagnose.isLoading && (
-          <p className="flex items-center gap-1.5 text-[12.5px] text-foreground/65 sm:ml-auto">
-            {diagnose.dataUpdatedAt > 0 && (
-              <>
-                <span>
-                  {t("health.checked", {
-                    when: formatRelativeIn(diagnose.dataUpdatedAt, Date.now(), {
-                      locale,
-                    }),
-                  })}
-                </span>
-                <span aria-hidden>·</span>
-              </>
-            )}
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              isLoading={checking}
-              onPress={checkAgain}
-              className="h-8 min-w-0 px-2 text-[12.5px] text-foreground/80"
-            >
-              {t("health.checkAgain")}
-            </Button>
-          </p>
-        )}
-      </div>
-
-      <SectionCard title={t("needsYou.title")} hint={t("needsYou.hint")}>
-        {loading && needsYou.rows.length === 0 ? (
-          <ResourceRowSkeleton count={3} />
-        ) : (
-          <>
-            {needsYou.rows.length === 0 && failures.length === 0 && (
-              <div className="flex flex-col items-center gap-2 px-3 py-6">
-                <CircleCheck
-                  className="h-5 w-5 text-status-healthy"
-                  strokeWidth={2}
-                  aria-hidden
-                />
-                <p className="text-[12.5px] text-foreground/65">
-                  {t("needsYou.none")}
-                </p>
-              </div>
-            )}
-            {needsYou.rows.length > 0 && (
-              <div className="-mx-2 divide-y divide-foreground/[0.05]">
-                {needsYou.rows.map((row) => (
-                  <NeedsYouRowView key={row.key} row={row} />
-                ))}
-              </div>
-            )}
-            <HiddenRows rows={needsYou.hiddenRows} />
-            {failures.map((f) => (
-              <ResourceRowError
-                key={f.key}
-                message={f.message}
-                onRetry={f.retry}
-              />
-            ))}
-            <PassingChecks passing={needsYou.passing} />
-          </>
-        )}
-      </SectionCard>
+      <MemberHomeCards />
     </>
   );
 }
 
-/** "+N more, less urgent" — a disclosure that reveals the rows past the cap. */
-function HiddenRows({ rows }: { rows: NeedsYouRow[] }) {
-  const t = useT(CATALOGS);
-  const [open, setOpen] = useState(false);
-  if (rows.length === 0) return null;
-  return (
-    <div className="mt-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-      >
-        {t("needsYou.more", { n: rows.length })}
-        <ChevronDown
-          className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`}
-          aria-hidden
-        />
-      </button>
-      {open && (
-        <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {rows.map((row) => (
-            <NeedsYouRowView key={row.key} row={row} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PassingChecks({
-  passing,
-}: {
-  passing: Array<{ key: string; headline: string }>;
-}) {
-  const t = useT(CATALOGS);
-  const [open, setOpen] = useState(false);
-  if (passing.length === 0) return null;
-  return (
-    <div className="mt-3 border-t border-foreground/[0.05] pt-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-1 text-[12.5px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-      >
-        <CircleCheck
-          className="h-3.5 w-3.5 text-status-healthy"
-          strokeWidth={2}
-          aria-hidden
-        />
-        {t("needsYou.passing", { n: passing.length })}
-        <ChevronDown
-          className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`}
-          aria-hidden
-        />
-      </button>
-      {open && (
-        <ul className="mt-1 flex flex-col gap-1 px-1 pb-1">
-          {passing.map((p) => (
-            <li key={p.key} className="text-[12.5px] text-foreground/65">
-              {p.headline}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-// ─── 3. Requests (a count door into Review) ───────────────────────────
+// ─── Requests (a count door into Review) ──────────────────────────────
 
 function RequestsCard() {
   // Review's own count (`signals.count`, the nav badge's read): "See all N"
@@ -370,210 +88,6 @@ function RequestsCard() {
     <RequestsCardView
       state={requestsCount(count)}
       onRetry={() => void count.refetch()}
-    />
-  );
-}
-
-// ─── 4. Pod at a glance ───────────────────────────────────────────────
-
-function GlanceCard() {
-  return (
-    <SectionCard title="Pod at a glance" hint="Sync, backups and contents">
-      <div className="-mx-2 divide-y divide-foreground/[0.05]">
-        <SyncRow />
-        <BackupsRow />
-        <ContentsRow />
-      </div>
-    </SectionCard>
-  );
-}
-
-function GlanceError({
-  Icon,
-  label,
-  onRetry,
-}: {
-  Icon: LucideIcon;
-  label: string;
-  onRetry: () => void;
-}) {
-  return (
-    <ResourceRow
-      Icon={Icon}
-      primary={label}
-      secondary="Couldn't load."
-      status={{ kind: "unknown", label: "Unknown" }}
-      actions={
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-          Retry
-        </Button>
-      }
-    />
-  );
-}
-
-function SyncRow() {
-  // `sync.getStatus` returns one row per peer; we summarise to a single
-  // health verdict. Behind = peer with `status="error"` OR `lastError !=
-  // null`. Disconnected = `enabled=false`. Healthy = all remaining peers
-  // report status="idle" or "syncing".
-  const { data, isLoading, isError, refetch } = trpc.sync.getStatus.useQuery(
-    undefined,
-    { staleTime: 60_000 }
-  );
-
-  if (isLoading) return <ResourceRowSkeleton count={1} />;
-  if (isError) {
-    return (
-      <GlanceError
-        Icon={GitBranch}
-        label="Sync"
-        onRetry={() => void refetch()}
-      />
-    );
-  }
-
-  const peers = data ?? [];
-  if (peers.length === 0) {
-    return (
-      <ResourceRow
-        Icon={GitBranch}
-        primary="Sync · no peers"
-        secondary="This pod is standalone."
-        status={{ kind: "unknown", label: "Idle" }}
-      />
-    );
-  }
-
-  const errored = peers.filter(
-    (p) => p.syncState?.status === "error" || p.syncState?.lastError
-  );
-  const disconnected = peers.filter((p) => !p.enabled);
-  const lastSyncAt = peers
-    .map((p) => p.syncState?.updatedAt)
-    .filter((d): d is Date => d instanceof Date || typeof d === "string")
-    .map((d) => (d instanceof Date ? d : new Date(d)))
-    .sort((a, b) => b.getTime() - a.getTime())[0];
-
-  let kind: StatusKind = "healthy";
-  let headline = "Caught up";
-  let subline = `${peers.length} peer${peers.length === 1 ? "" : "s"}`;
-
-  if (disconnected.length > 0) {
-    kind = "down";
-    headline = "Disconnected";
-    subline = `${disconnected.length} of ${peers.length} peers offline`;
-  } else if (errored.length > 0) {
-    kind = "stale";
-    headline = `${errored.length} behind`;
-    subline = `${errored.length} of ${peers.length} peers reporting errors`;
-  }
-  if (lastSyncAt) subline += ` · last sync ${formatRelative(lastSyncAt)}`;
-
-  return (
-    <ResourceRow
-      Icon={GitBranch}
-      primary={`Sync · ${headline}`}
-      secondary={subline}
-      status={{ kind, label: headline }}
-    />
-  );
-}
-
-function BackupsRow() {
-  const { data, isLoading, isError, refetch } =
-    trpc.system.getBackupStatus.useQuery(undefined, { staleTime: 60_000 });
-
-  if (isLoading) return <ResourceRowSkeleton count={1} />;
-  if (isError || !data) {
-    return (
-      <GlanceError
-        Icon={HardDrive}
-        label="Backups"
-        onRetry={() => void refetch()}
-      />
-    );
-  }
-
-  // "ok" → healthy, "stale" → stale, "error" → down, "never" → unknown.
-  const pill: Record<
-    typeof data.status,
-    { kind: StatusKind; label: string; headline: string }
-  > = {
-    ok: { kind: "healthy", label: "Healthy", headline: "Backups healthy" },
-    stale: { kind: "stale", label: "Stale", headline: "Backups stale" },
-    error: { kind: "down", label: "Error", headline: "Backups failing" },
-    never: {
-      kind: "unknown",
-      label: "Never",
-      headline: "No backups configured",
-    },
-  };
-  const { kind, label, headline } = pill[data.status];
-
-  if (data.status === "never") {
-    return (
-      <ResourceRow
-        Icon={HardDrive}
-        primary={headline}
-        secondary="Configure pod backups via your hosting provider."
-        status={{ kind, label }}
-      />
-    );
-  }
-
-  const sublineParts: string[] = [`last ${formatRelative(data.lastBackupAt)}`];
-  if (data.sizeBytes != null) sublineParts.push(humanizeBytes(data.sizeBytes));
-  if (data.location) sublineParts.push(truncateMiddle(data.location, 36));
-
-  return (
-    <ResourceRow
-      Icon={HardDrive}
-      primary={headline}
-      secondary={sublineParts.join(" · ")}
-      status={{ kind, label }}
-    />
-  );
-}
-
-function ContentsRow() {
-  // Named for what it can actually answer. `system.getDataPodStats` returns
-  // five row counts (users, agents, workspaces, entities, documents) and
-  // nothing about bytes — no disk, no vector-index size. This was titled
-  // "Capacity" and closed with a line promising disk and vector usage "once
-  // the capacity procedure ships": the same defect as a disabled button
-  // naming a missing procedure, in prose.
-  const { data, isLoading, isError, refetch } =
-    trpc.system.getDataPodStats.useQuery(undefined, { staleTime: 30_000 });
-
-  if (isLoading) return <ResourceRowSkeleton count={1} />;
-  if (isError || !data) {
-    return (
-      <GlanceError
-        Icon={Database}
-        label="Contents"
-        onRetry={() => void refetch()}
-      />
-    );
-  }
-
-  const totalRecords = data.entityCount + data.documentCount;
-
-  return (
-    <ResourceRow
-      Icon={Database}
-      primary={`${totalRecords.toLocaleString()} records`}
-      secondary={[
-        { n: data.entityCount, kind: "entity" },
-        { n: data.documentCount, kind: "document" },
-        { n: data.workspaceCount, kind: "workspace" },
-        { n: data.userCount, kind: "user" },
-      ]
-        .map(
-          ({ n, kind }) =>
-            `${n.toLocaleString()} ${resolveObjectNounPlural(kind).toLowerCase()}`
-        )
-        .join(" · ")}
     />
   );
 }

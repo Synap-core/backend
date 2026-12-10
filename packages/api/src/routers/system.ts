@@ -54,6 +54,10 @@ import { getTrustedIssuerSeedHealth } from "../utils/startup-health.js";
 import { disconnectAllUserConnections } from "../services/capabilities/capability-nango-sync.js";
 import { kratosAdmin } from "@synap/auth";
 import {
+  agentAddsOf,
+  closeOpenAgentAdds,
+} from "../services/host-jobs/host-jobs.js";
+import {
   listServerFaultsForCaller,
   readServerFaultForCaller,
 } from "../services/server-faults/read.js";
@@ -1778,6 +1782,12 @@ export const systemRouter = router({
           await tx
             .delete(apiKeys)
             .where(inArray(apiKeys.userId, childAgentIds));
+          // An add of these agents waiting for a computer never runs now.
+          await closeOpenAgentAdds(
+            agentAddsOf(childAgentIds),
+            "The agent was removed.",
+            tx
+          );
           await tx.delete(users).where(inArray(users.id, childAgentIds));
         }
 

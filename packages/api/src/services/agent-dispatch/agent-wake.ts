@@ -10,9 +10,9 @@
  */
 
 import { resolveHarness } from "@synap-core/types/agents";
+import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
 import type { InstalledAgentTemplate } from "../agent-templates/installed.js";
 import type {
-  AgentHarnessSlug,
   AgentReach,
   AgentTemplateRef,
   AgentWake,
@@ -34,14 +34,6 @@ export interface ResolvedAgentTemplate extends AgentTemplateRef {
   accepts: readonly WorkProtocol[] | null;
 }
 
-/**
- * The harnesses whose BUILT-IN template carries a `wake` block (plan v2 §2.1:
- * Claude Code `claude -p`, Codex `codex exec`). Read only on the fallback
- * below, for a pod whose catalog has not installed the agent's template yet.
- */
-const WAKEABLE_HARNESSES: ReadonlySet<AgentHarnessSlug> =
-  new Set<AgentHarnessSlug>(["claude-code", "codex"]);
-
 /** The agent as the template seam reads it. */
 export interface AgentTemplateSubject {
   agentType: string | null | undefined;
@@ -54,9 +46,10 @@ export interface AgentTemplateSubject {
  *   1. its link (`users.agent_template_slug`) to an INSTALLED template;
  *   2. the installed template whose `harness` is its type (an agent the
  *      self-healing pass has not linked yet);
- *   3. the built-in harness registry row (`AGENT_HARNESSES`), `version: null`
- *      = built in, for a pod whose catalog has not installed it yet (the
- *      official ones are installed by the catalog, founder decision D8).
+ *   3. the harness floor (`AGENT_HARNESSES`), `version: null` = built in,
+ *      for a pod whose catalog has not installed it yet (the official ones
+ *      are installed by the catalog, founder decision D8): its wake and run
+ *      are the official template's, as the catalog publishes it.
  * `version` is the catalog version the template was installed at; `wakes` =
  * the template carries a `wake` block. `null` = no template names it.
  * Pure: the caller reads the installed templates once
@@ -85,15 +78,16 @@ export function resolveAgentTemplate(
   }
   const harness = resolveHarness(agent.agentType);
   if (!harness) return null;
+  const official = officialAgentTemplateOf(harness.slug)?.spec;
+  const wake = official?.wake ?? null;
   return {
     slug: harness.slug,
     label: harness.label,
     version: null,
-    wakes: WAKEABLE_HARNESSES.has(harness.slug as AgentHarnessSlug),
-    // Built in: the pod holds no wake block to serve (a runner falls back to its own catalog copy).
-    wake: null,
-    run: null,
-    accepts: null,
+    wakes: wake != null,
+    wake,
+    run: official?.run ?? null,
+    accepts: official?.accepts ?? null,
   };
 }
 

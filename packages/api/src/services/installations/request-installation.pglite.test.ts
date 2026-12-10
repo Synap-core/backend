@@ -137,6 +137,7 @@ import { registerInstallationExecutors } from "../../routers/proposals/executors
 import { BUILTIN_VERBS } from "../capabilities/builtin-verbs.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import type { McpToolHandler } from "../../routers/mcp/handlers/shared.js";
+import { HOST_RUNNER_KEYS_SQL } from "../../__tests__/host-runner-keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEF = JSON.parse(
@@ -183,6 +184,7 @@ beforeAll(async () => {
       meta("linux", "x64", false),
     ]
   );
+  await q(HOST_RUNNER_KEYS_SQL);
   for (const [slug, def, version] of [
     // As the Control Plane serves it: a capability's version is its content hash.
     ["media-ffmpeg", DEF, "h-f735ae04da7f"],
@@ -684,5 +686,111 @@ describe("the pod as the target", () => {
       agentUserId: AGENT,
       data: { slug: "web-reader", kind: "capability" },
     });
+  });
+});
+
+// Founder, 9 Dec 2026: an install sat `planned` with nothing explaining it.
+// The computer's switch was on, but its key did not carry `host.runner`
+// (the scope the host-job door reads), so every lease got a 403. Through
+// the REAL roster read (`listMachines`: the key's scope) and the REAL list
+// read (one batched read of keys and in-flight jobs).
+describe("honest install doors and a visible wait", () => {
+  const OLD = randomUUID();
+  const waitingOn = async (computerId: string) => {
+    const out = await asAgent("synap_list_installations", { computerId });
+    const rows = out.installations as Array<{
+      capabilityKey: string;
+      waiting: { reason: string; text: string; since: string | null } | null;
+    }>;
+    return rows.find((r) => r.capabilityKey === "media-ffmpeg")!.waiting;
+  };
+
+  beforeAll(async () => {
+    await q(
+      `INSERT INTO users (id, email, name, user_type, agent_type, created_by_user_id, agent_metadata)
+       VALUES ($1, 'old@x', 'Old Mac', 'agent', 'machine', $2, $3::jsonb)`,
+      [
+        OLD,
+        PERSON,
+        JSON.stringify({
+          platform: "darwin",
+          arch: "arm64",
+          hostsServices: true,
+        }),
+      ]
+    );
+    // Its key predates the switch: live, without `host.runner`.
+    await q(
+      `INSERT INTO api_keys (id, user_id, key_type, is_active, scope, created_at)
+       VALUES ($1, $2, 'user_pat', true, ARRAY['hub-protocol.read']::text[], now())`,
+      [randomUUID(), OLD]
+    );
+  });
+
+  it("the switch on with no key carrying it: greyed with its why, and the ask is refused", async () => {
+    const out = (await BUILTIN_VERBS["market.search"]!(
+      { query: "ffmpeg", kind: "capability" },
+      { userId: PERSON, workspaceId: null, agentUserId: AGENT }
+    )) as { entries: Array<Record<string, unknown>> };
+    const old = (
+      out.entries.find((e) => e.slug === "media-ffmpeg")!.computers as Array<
+        Record<string, unknown>
+      >
+    ).find((c) => c.name === "Old Mac")!;
+    expect(old).toMatchObject({ installsFromPod: true, canInstall: false });
+    expect(old.why).toMatch(/does not have the permission to install yet/);
+    const ask = await asAgent("synap_request_installation", {
+      capabilityKey: "media-ffmpeg",
+      computer: OLD,
+    });
+    expect(ask).toMatchObject({
+      status: "refused",
+      reason: "INSTALLS_KEY_MISSING",
+    });
+  });
+
+  it("a planned install says why it waits: the key, nothing queued, the runner, then queued; nothing once a job is out", async () => {
+    const [{ id }] = (
+      await q<{ id: string }>(
+        `INSERT INTO installations (user_id, kind, capability_key, machine_user_id, manifest, desired_state, status)
+         VALUES ($1, 'tool', 'media-ffmpeg', $2, '{}'::jsonb, 'installed', 'planned') RETURNING id`,
+        [PERSON, OLD]
+      )
+    ).rows as [{ id: string }];
+    expect((await waitingOn(OLD))?.reason).toBe("INSTALLS_KEY_MISSING");
+
+    await q(
+      `UPDATE api_keys SET scope = array_append(scope, 'host.runner') WHERE user_id = $1`,
+      [OLD]
+    );
+    // No job of it queued (and no prerequisite): never "Queued".
+    expect((await waitingOn(OLD))?.reason).toBe("NOT_QUEUED");
+
+    const [{ id: jobId }] = (
+      await q<{ id: string }>(
+        `INSERT INTO host_jobs (kind, installation_id, user_id, machine_user_id, spec, status)
+         VALUES ('install', $1, $2, $3, '{}'::jsonb, 'queued') RETURNING id`,
+        [id, PERSON, OLD]
+      )
+    ).rows as [{ id: string }];
+    expect(await waitingOn(OLD)).toEqual({
+      reason: "RUNNER_NEVER_SEEN",
+      text: "Old Mac has not asked for its installs yet: check that Synap is running on it.",
+      since: null,
+    });
+
+    await q(
+      `UPDATE users SET agent_metadata = agent_metadata || $2::jsonb WHERE id = $1`,
+      [
+        OLD,
+        JSON.stringify({
+          hostRunner: { id: null, seenAt: new Date().toISOString() },
+        }),
+      ]
+    );
+    expect((await waitingOn(OLD))?.reason).toBe("QUEUED");
+
+    await q(`UPDATE host_jobs SET status = 'leased' WHERE id = $1`, [jobId]);
+    expect(await waitingOn(OLD)).toBeNull();
   });
 });

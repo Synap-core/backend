@@ -943,6 +943,21 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "INTERNAL ONLY — same rule; a model must never claim an automation run's identity. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
   },
+  // ── `viewContext`: a framed view's identity, stamped by a FRAME HOST ──────
+  {
+    service: "execute-capability",
+    param: "viewContext",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "NOT A FRAME HOST. `viewContext` is the identity of a framed view (a renderer cell, frame contract 24) that pod admin's frame host stamps on the person's tRPC run; the service resolves its trust from the cell's row and an untrusted view's run proposes. A Hub key is an agent or an app, never a frame: a key naming a view would only TIGHTEN its own run, and a frame never holds a key (no token crosses into a sandbox). Frames reach this service through `capabilities.execute` alone.",
+  },
+  {
+    service: "execute-capability",
+    param: "viewContext",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "NOT A FRAME HOST — same rule: an MCP caller is a model, never a framed view, and a frame never reaches MCP. Frames reach this service through `capabilities.execute` alone, where pod admin's frame host stamps the view.",
+  },
   // ── Identity: derived from the transport, never from the body ─────────────
   {
     service: "execute-capability",
@@ -1003,6 +1018,28 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     door: "routers/mcp/handlers/session.ts:synap_get_work_graph",
     reason:
       "NO NARROWED KEY REACHES THIS DOOR. `reach` is derived from the calling key's grant, never a caller's choice. MCP `synap_get_work_graph` is declared `READS(...WORK_GRAPH_SUBJECTS)` (its `access` on its definition): it admits only a key that reads every subject of the graph unbounded, for which `workGraphReach` is `{ whole: true }`, the default when `reach` is absent. Only Hub REST admits a key holding `session.read` alone (NARROWED) and forwards its reach.",
+  },
+  // ── Goals with no session: the frame read lists them itself, bounded ──
+  {
+    service: "work-graph",
+    param: "goalIds",
+    door: "routers/focus-sessions.ts:graph",
+    reason:
+      "THE FRAME READ'S OWN LIST, NOT A CALLER INPUT. `goalIds` adds goals that have no session to the read: `readFrameWorkGraph` (`services/surfaces/frame-work-graph.ts`, the frame op `work.graph`) lists the goals of the host's project itself, under the track floor and bounded by `WORK_GRAPH_FRAME_MAX_GOALS`, so a goals map draws a goal before its first session. tRPC `focusSessions.graph` answers the graph of SESSIONS: its goals are the ones its sessions are filed in or point at, and a goal with no session is read through the goal lists (`tracks.list`). A client-supplied id list would be an unbounded read the service leaves to its caller to bound. If this door ever answers a goals map, this entry becomes false.",
+  },
+  {
+    service: "work-graph",
+    param: "goalIds",
+    door: "routers/hub-protocol/rest/focus-sessions.ts:/focus-sessions/graph",
+    reason:
+      "THE FRAME READ'S OWN LIST, NOT A CALLER INPUT. `goalIds` adds goals that have no session to the read: `readFrameWorkGraph` (`services/surfaces/frame-work-graph.ts`, the frame op `work.graph`) lists the goals of the host's project itself, under the track floor and bounded by `WORK_GRAPH_FRAME_MAX_GOALS`, so a goals map draws a goal before its first session. Hub `GET /focus-sessions/graph` answers the graph of SESSIONS: its goals are the ones its sessions are filed in or point at, and a goal with no session is read through the goal lists (`tracks.list`). A client-supplied id list would be an unbounded read the service leaves to its caller to bound. If this door ever answers a goals map, this entry becomes false.",
+  },
+  {
+    service: "work-graph",
+    param: "goalIds",
+    door: "routers/mcp/handlers/session.ts:synap_get_work_graph",
+    reason:
+      "THE FRAME READ'S OWN LIST, NOT A CALLER INPUT. `goalIds` adds goals that have no session to the read: `readFrameWorkGraph` (`services/surfaces/frame-work-graph.ts`, the frame op `work.graph`) lists the goals of the host's project itself, under the track floor and bounded by `WORK_GRAPH_FRAME_MAX_GOALS`, so a goals map draws a goal before its first session. MCP `synap_get_work_graph` answers the graph of SESSIONS: its goals are the ones its sessions are filed in or point at, and a goal with no session is read through the goal lists (`tracks.list`). A client-supplied id list would be an unbounded read the service leaves to its caller to bound. If this door ever answers a goals map, this entry becomes false.",
   },
 ];
 

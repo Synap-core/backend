@@ -20,6 +20,7 @@
  * Pure (relay and the browser read this module): its one run-time import is
  * the ONE UUID check (`isUuid`), for the wait refs' ids.
  */
+import { activityDayRange } from "../activity/heat.js";
 import { isUuid } from "../property-render/structured-value.js";
 import type { TransitionSubjectType } from "./index.js";
 
@@ -265,7 +266,7 @@ export function holdDevMovesRef(ref: HoldDevRef): string {
  * `goal/marks.ts`), the waiting-on ref (`holdWaitingOnRef`, api) and the
  * watcher's dev signals.
  */
-export function holdDevRefLabel(ref: HoldDevRef): string {
+export function untilFactLabel(ref: HoldDevRef): string {
   switch (ref.kind) {
     case "pr":
       return `${repoName(ref.repo)}#${ref.number}`;
@@ -277,6 +278,9 @@ export function holdDevRefLabel(ref: HoldDevRef): string {
       return "AI availability";
   }
 }
+
+/** The same function under its first name (callers outside this file keep it). */
+export const holdDevRefLabel = untilFactLabel;
 
 const repoName = (repo: string) => repo.split("/").pop() ?? repo;
 
@@ -351,6 +355,56 @@ export function parseHoldMovesRef(
     : null;
 }
 
+/**
+ * What an `until` NAMES, parsed (Waits plan W1, the one grammar): a calendar
+ * moment (`date`: the text after `date:`, or a hold's `until.date`), a fact a
+ * producer posts (`fact`: `pr:` / `main:` / `job:` / `ai:`), a wait on the
+ * person (`wait`: `answer:` / `proposal:`), or another thing's move
+ * (`subject`). A question's `resolvesWhen` and a Wait's `until` read the same
+ * shape (`parseWaitUntil`, `@synap-core/types/waits`).
+ */
+export type UntilTarget =
+  | { kind: "date"; at: string }
+  | { kind: "fact"; ref: HoldDevRef; to: string | null }
+  | { kind: "wait"; ref: HoldWaitRef }
+  | {
+      kind: "subject";
+      subjectType: TransitionSubjectType;
+      subjectId: string;
+      to: string | null;
+    };
+
+/**
+ * THE classifier of a `moves` ref that is not a date: a fact first, then a
+ * wait, then a subject; null when it names none of them. Every reader of the
+ * grammar (the one rule, the one spelling, `parseWaitUntil`) goes through it.
+ */
+export function classifyUntilMoves(
+  moves: string,
+  to?: string | null
+): Exclude<UntilTarget, { kind: "date" }> | null {
+  const fact = parseHoldDevRef(moves);
+  if (fact) return { kind: "fact", ref: fact, to: to ?? null };
+  const wait = parseHoldWaitRef(moves);
+  if (wait) return { kind: "wait", ref: wait };
+  const subject = parseHoldMovesRef(moves);
+  return subject ? { kind: "subject", ...subject, to: to ?? null } : null;
+}
+
+/** THE ONE SPELLING of a `moves` ref (ids and repos lowercased where the ref says so). */
+export function untilMovesRef(
+  target: Exclude<UntilTarget, { kind: "date" }>
+): string {
+  switch (target.kind) {
+    case "fact":
+      return holdDevMovesRef(target.ref);
+    case "wait":
+      return holdWaitMovesRef(target.ref);
+    case "subject":
+      return `${target.subjectType}:${target.subjectId}`;
+  }
+}
+
 function isoTime(v: string | null | undefined): number | null {
   if (v == null || v === "") return null;
   const t = Date.parse(v);
@@ -358,10 +412,168 @@ function isoTime(v: string | null | undefined): number | null {
 }
 
 /**
+ * THE `date:` FORM of `until.moves` (Waits plan W1, one grammar): a calendar
+ * moment named the way every other ref is, by a prefix. A Wait and a
+ * question's `resolvesWhen` spell a date this way; a HOLD keeps its older
+ * `until: { date }` input, read as `date:<ISO instant>` once recorded
+ * (`waitUntilOf`, `@synap-core/types/waits`). A hold's `moves` never takes it
+ * (the hold sweep resumes on `until.date` only).
+ */
+export const UNTIL_DATE_PREFIX = "date:";
+
+const DATE_ONLY_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+/**
+ * An ISO-8601 instant WITH its offset: a moment with no zone is a different
+ * moment on every device. THE one shape: an ask's `answerBy`
+ * (`isAskInstant`, `../ask`) calls {@link isIsoInstant}, and a question's
+ * `resolvesWhen` reads the grammar here. This leaf module (relay and the
+ * browser read it) does not pull in `../ask` and its zod schemas.
+ */
+const DATE_INSTANT_RE =
+  /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$/;
+
+/** True for an ISO-8601 instant with an offset that names a real moment. */
+export function isIsoInstant(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    DATE_INSTANT_RE.test(value) &&
+    !Number.isNaN(Date.parse(value))
+  );
+}
+
+/**
+ * Does `YYYY-MM-DD…` start with a day the calendar has? `Date.parse` rolls an
+ * impossible day over (`2026-02-30` reads as 2 March), so the parts are
+ * round-tripped instead.
+ */
+function startsWithRealDay(value: string): boolean {
+  const [y, m, d] = value.slice(0, 10).split("-").map(Number);
+  const at = new Date(Date.UTC(y!, m! - 1, d!));
+  return (
+    at.getUTCFullYear() === y &&
+    at.getUTCMonth() === m! - 1 &&
+    at.getUTCDate() === d
+  );
+}
+
+/**
+ * What a `date:` ref names: a calendar `day` (`2026-12-15`, read in the
+ * owner's time zone, plan decision W5) or an `instant` with its offset; null
+ * when the text after `date:` is neither, or names a day the calendar lacks.
+ */
+export function parseUntilDate(
+  value: string
+): { kind: "day"; day: string } | { kind: "instant"; at: string } | null {
+  if (DATE_ONLY_RE.test(value)) {
+    return startsWithRealDay(value) ? { kind: "day", day: value } : null;
+  }
+  return isIsoInstant(value) && startsWithRealDay(value)
+    ? { kind: "instant", at: value }
+    : null;
+}
+
+/**
+ * The first instant of calendar `day` in `timeZone` (UTC when none or
+ * unknown): when a day-only `date:` is due (plan decision W5). Lives here so
+ * the one `until` rule ({@link untilProblem}) can judge "already past" by it;
+ * `@synap-core/types/waits` re-exports it.
+ */
+export function waitDayStart(day: string, timeZone?: string | null): Date {
+  try {
+    return new Date(activityDayRange(day, timeZone || "UTC").since);
+  } catch {
+    // An unknown zone is the owner's setting gone stale, not a reason to
+    // refuse the Wait: the day is read in UTC.
+    return new Date(activityDayRange(day, "UTC").since);
+  }
+}
+
+/** How one `until` is judged: whose words, and which forms it takes. */
+export interface UntilProblemOptions {
+  /** The field the words name (`hold.until`, `resolvesWhen`, `wait.until`). Default `hold.until`. */
+  field?: string;
+  /**
+   * The `date:` form of `moves` is accepted (a Wait's and a question's
+   * grammar). Off for a hold: its date is `until.date`.
+   */
+  dateRef?: boolean;
+  /** What a date must lie ahead of; absent = the shape alone is judged. */
+  now?: Date;
+  /** Shape only (an approved replay): a date that passed meanwhile is no fault. */
+  shapeOnly?: boolean;
+  /**
+   * The owner's IANA zone: a day-only `date:` is due at the start of that day
+   * in it (UTC when absent or unknown), and is "already past" by it.
+   */
+  timeZone?: string | null;
+}
+
+/**
+ * THE ONE `until` RULE (Waits plan W1): what is wrong with an `until`, or
+ * null — for a hold's `until`, a question's `resolvesWhen` and a Wait's
+ * `until`, in each one's own words (`field`). `until.date` (and a `date:`
+ * ref, when a `now` is given) must lie ahead; `moves` must name a transition
+ * subject, a dev fact (with a `to` that fact accepts), a wait, or (`dateRef`)
+ * a `date:`.
+ */
+export function untilProblem(
+  until: HoldUntil | null | undefined,
+  opts: UntilProblemOptions = {}
+): string | null {
+  const field = opts.field ?? "hold.until";
+  const ahead = (t: number) =>
+    !opts.shapeOnly && opts.now != null && t <= opts.now.getTime();
+  if (until && "date" in until) {
+    const t = isoTime(until.date);
+    if (t === null || Number.isNaN(t)) {
+      return `${field}.date must be an ISO date.`;
+    }
+    if (ahead(t)) {
+      return `${field}.date must be in the future.`;
+    }
+  } else if (until && "moves" in until) {
+    const moves = until.moves.trim();
+    if (opts.dateRef && moves.startsWith(UNTIL_DATE_PREFIX)) {
+      if (until.to != null) {
+        return `${field}.to does not apply to "${UNTIL_DATE_PREFIX}": remove it.`;
+      }
+      const date = parseUntilDate(moves.slice(UNTIL_DATE_PREFIX.length));
+      if (!date) {
+        return `${field} '${UNTIL_DATE_PREFIX}' must be followed by an ISO day (2026-12-15) or an instant with its offset (2026-12-15T17:00:00Z).`;
+      }
+      const dueAt =
+        date.kind === "instant"
+          ? Date.parse(date.at)
+          : waitDayStart(date.day, opts.timeZone).getTime();
+      if (ahead(dueAt)) {
+        return `${field} '${UNTIL_DATE_PREFIX}' must be in the future.`;
+      }
+      return null;
+    }
+    const target = classifyUntilMoves(until.moves);
+    if (target?.kind === "wait") {
+      if (until.to != null) {
+        return `${field}.to does not apply to "${target.ref.kind}:": remove it.`;
+      }
+    } else if (target?.kind === "fact") {
+      const accepted: readonly string[] = HOLD_DEV_TO[target.ref.kind];
+      if (until.to != null && !accepted.includes(until.to)) {
+        return accepted.length
+          ? `${field}.to for "${target.ref.kind}:" must be ${accepted.join(" or ")}.`
+          : `${field}.to does not apply to "${target.ref.kind}:": remove it.`;
+      }
+    } else if (!target) {
+      const forms = `${field}.moves must be "<${MOVES_SUBJECTS.join("|")}>:<id>", a dev fact: ${HOLD_DEV_MOVES_HELP}; ${HOLD_AI_MOVES_HELP}, or a wait: ${HOLD_WAIT_MOVES_HELP}.`;
+      return opts.dateRef ? `${forms} Or '${UNTIL_DATE_PREFIX}<ISO>'.` : forms;
+    }
+  }
+  return null;
+}
+
+/**
  * What is wrong with a hold a mover gave, or null. `until.date` and
  * `reviewBy` must lie ahead (a passed date would resume or nag at once);
- * `until.moves` must name a transition subject or a dev fact (with a `to`
- * that fact accepts).
+ * `until` is judged by THE one rule ({@link untilProblem}).
  */
 export function holdProblem(
   hold: Hold,
@@ -375,33 +587,11 @@ export function holdProblem(
   if (!(HOLD_ON as readonly string[]).includes(hold.on)) {
     return `hold.on must be one of ${HOLD_ON.join(" | ")}.`;
   }
-  const until = hold.until;
-  if (until && "date" in until) {
-    const t = isoTime(until.date);
-    if (t === null || Number.isNaN(t)) {
-      return "hold.until.date must be an ISO date.";
-    }
-    if (!opts.shapeOnly && t <= now.getTime()) {
-      return "hold.until.date must be in the future.";
-    }
-  } else if (until && "moves" in until) {
-    const dev = parseHoldDevRef(until.moves);
-    const wait = dev ? null : parseHoldWaitRef(until.moves);
-    if (wait) {
-      if (until.to != null) {
-        return `hold.until.to does not apply to "${wait.kind}:": remove it.`;
-      }
-    } else if (dev) {
-      const accepted: readonly string[] = HOLD_DEV_TO[dev.kind];
-      if (until.to != null && !accepted.includes(until.to)) {
-        return accepted.length
-          ? `hold.until.to for "${dev.kind}:" must be ${accepted.join(" or ")}.`
-          : `hold.until.to does not apply to "${dev.kind}:": remove it.`;
-      }
-    } else if (!parseHoldMovesRef(until.moves)) {
-      return `hold.until.moves must be "<${MOVES_SUBJECTS.join("|")}>:<id>", a dev fact: ${HOLD_DEV_MOVES_HELP}; ${HOLD_AI_MOVES_HELP}, or a wait: ${HOLD_WAIT_MOVES_HELP}.`;
-    }
-  }
+  const until = untilProblem(hold.until, {
+    now,
+    shapeOnly: opts.shapeOnly,
+  });
+  if (until) return until;
   const review = isoTime(hold.reviewBy);
   if (
     review !== null &&
@@ -453,10 +643,11 @@ function canonicalMoves(
   until: Exclude<HoldUntil, { date: string }> | null | undefined
 ): HoldUntil | null | undefined {
   if (!until) return until;
-  const dev = parseHoldDevRef(until.moves);
-  if (dev) return { ...until, moves: holdDevMovesRef(dev) };
-  const wait = parseHoldWaitRef(until.moves);
-  return wait ? { ...until, moves: holdWaitMovesRef(wait) } : until;
+  const target = classifyUntilMoves(until.moves);
+  // A subject ref is kept as the mover spelled it (its id is the thing's own).
+  return target && target.kind !== "subject"
+    ? { ...until, moves: untilMovesRef(target) }
+    : until;
 }
 
 /** The hold a person's or the system's pause gets when it gives none. */

@@ -115,6 +115,19 @@ const STORED: Required<
     quote: "yes ship it",
     relayedAt: "2026-09-01T14:30:00.000Z",
   },
+  subjectKey: "deploy-target:eu",
+  resolvesWhen: { moves: "pr:synap-core/backend#1694" },
+  lapsesAt: "2026-09-15T09:00:00.000Z",
+  onLapse: "drop",
+  resolvedBy: {
+    ref: "pr:synap-core/backend#1694",
+    eventId: "77777777-7777-7777-7777-777777777777",
+    at: "2026-09-02T09:00:00.000Z",
+  },
+  mergedInto: {
+    sessionId: "88888888-8888-4888-8888-888888888888",
+    key: "stripe-account",
+  },
 };
 
 /** The forgery an agent would attempt for each — every one a real attack. */
@@ -178,6 +191,23 @@ const FORGED: typeof STORED = {
     value: { type: "confirm", confirmed: true },
     relayedBy: "44444444-4444-4444-4444-444444444444",
     relayedAt: "2026-09-08T14:30:00.000Z",
+  },
+  // An agent filing its question under another question's subject…
+  subjectKey: "deploy-target:us",
+  // …closing it on an event of its choosing…
+  resolvesWhen: { moves: "date:2026-09-02" },
+  // …keeping it alive past its lapse, or taking the answer it recommended…
+  lapsesAt: "2099-01-01T00:00:00.000Z",
+  onLapse: "recommended",
+  // …or retiring it as resolved or merged with nothing behind it.
+  resolvedBy: {
+    ref: "date:2026-09-02",
+    eventId: "forged-event",
+    at: "2026-09-08T09:00:00.000Z",
+  },
+  mergedInto: {
+    sessionId: "99999999-9999-4999-8999-999999999999",
+    key: "forged-question",
   },
 };
 

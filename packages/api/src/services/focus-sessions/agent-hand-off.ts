@@ -58,7 +58,10 @@ import {
   workMisfit,
 } from "../agent-dispatch/work-fit.js";
 import type { SessionWorkShape } from "@synap-core/types/agents";
-import { resolveRouteRefusalLine } from "@synap-core/types/vocabulary";
+import {
+  resolveRouteRefusalLine,
+  type RouteRefusalReason,
+} from "@synap-core/types/vocabulary";
 
 /**
  * Why `agentId` cannot take `ownerId`'s work, as one sentence the caller can
@@ -77,6 +80,21 @@ export async function handOffRefusal(p: {
   agentName?: string | null;
   session?: SessionWorkShape | null;
 }): Promise<string | null> {
+  return (await handOffRefusalOf(p))?.line ?? null;
+}
+
+/**
+ * {@link handOffRefusal} with its typed reason (`RouteRefusalReason`:
+ * `paused`, `not_owned`, `not_member`, `wrong_work`), so a person's door
+ * can send the code and let its surface word it (`resolveRouteRefusalLine`)
+ * instead of relaying the agent-facing sentence.
+ */
+export async function handOffRefusalOf(p: {
+  ownerId: string;
+  agentId: string;
+  agentName?: string | null;
+  session?: SessionWorkShape | null;
+}): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const r = await route({
     ownerId: p.ownerId,
     accept: HAND_OFF_ACCEPT,
@@ -86,29 +104,35 @@ export async function handOffRefusal(p: {
   if (r.kind === "refused" && r.reason === "wrong_reach") return null;
   const who = p.agentName?.trim() || "This agent";
   if (r.kind === "refused") {
-    return `${routeRefusalLine(r.reason, who)} ${
-      r.reason === "paused"
-        ? "Say so, or hand this to another agent (synap_list_agents)."
-        : "Hand it to one of their agents (synap_list_agents)."
-    }`;
+    return {
+      reason: r.reason,
+      line: `${routeRefusalLine(r.reason, who)} ${
+        r.reason === "paused"
+          ? "Say so, or hand this to another agent (synap_list_agents)."
+          : "Hand it to one of their agents (synap_list_agents)."
+      }`,
+    };
   }
   if (!p.session) return null;
   const misfit = await workMisfit({ agentId: p.agentId, session: p.session });
   if (!misfit) return null;
-  return `${resolveRouteRefusalLine({ reason: "wrong_work", who, ...misfit })} Hand it to an agent that takes it (synap_list_agents).`;
+  return {
+    reason: "wrong_work",
+    line: `${resolveRouteRefusalLine({ reason: "wrong_work", who, ...misfit })} Hand it to an agent that takes it (synap_list_agents).`,
+  };
 }
 
 /**
- * {@link handOffRefusal} for a SESSION, from ids: the agent's name and the
- * session's work shape are read here, so the work must fit (`wrong_work`)
- * as on every other door. A person's own door (tRPC `attachAgent`) asks it
+ * {@link handOffRefusalOf} for a SESSION, from ids: the agent's name and
+ * the session's work shape are read here, so the work must fit
+ * (`wrong_work`) as on every other door. A person's own door (tRPC `attachAgent`) asks it
  * before the append: one rule, not a second check.
  */
 export async function sessionHandOffRefusal(p: {
   ownerId: string;
   sessionId: string;
   agentId: string;
-}): Promise<string | null> {
+}): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const [[agent], session] = await Promise.all([
     db
       .select({ name: users.name })
@@ -117,7 +141,7 @@ export async function sessionHandOffRefusal(p: {
       .limit(1),
     readSessionWorkShape(p.sessionId),
   ]);
-  return handOffRefusal({
+  return handOffRefusalOf({
     ownerId: p.ownerId,
     agentId: p.agentId,
     agentName: agent?.name,
@@ -265,13 +289,15 @@ export async function gateAgentHandOff(p: {
 }
 
 /**
- * An agent taking ANOTHER agent off a session (`removeAgentId`): the same
- * governed write as handing it on (`focus_session/assign_agent`, propose
- * unless a rule says auto), so neither half of the roster moves without the
- * person's say. The proposal carries `removeAgentId`; approving it detaches
- * that agent (`detachSessionAgent`). An agent removing ITSELF (a worker
- * refusing a session) and a person never reach this gate. No route question:
- * taking work away from an agent needs no fit.
+ * An agent taking ANOTHER agent off a session (`removeAgentId`): its own
+ * governed write, `focus_session/remove_agent` (propose unless a rule for THAT
+ * door says auto), so neither half of the roster moves without the person's
+ * say, and a rule granted for hand-offs never also lets an agent take any
+ * other agent off any of the person's sessions (security review of #1761).
+ * The proposal carries `removeAgentId`; approving it detaches that agent
+ * (`detachSessionAgent`). An agent removing ITSELF (a worker refusing a
+ * session) and a person never reach this gate. No route question: taking
+ * work away from an agent needs no fit.
  */
 export async function gateAgentRemoval(p: {
   userId: string;
@@ -293,7 +319,7 @@ export async function gateAgentRemoval(p: {
     agentUserId: p.agentUserId,
     workspaceId: p.workspaceId ?? undefined,
     subjectType: "focus_session",
-    action: "assign_agent",
+    action: "remove_agent",
     source: "intelligence",
     ...(p.reasoning ? { reasoning: p.reasoning } : {}),
     sessionId: p.sessionId,
@@ -321,6 +347,55 @@ export async function gateAgentRemoval(p: {
     };
   }
   return { status: "granted", agentId: p.agentId };
+}
+
+/**
+ * ONE agent off a session's roster (`removeAgentId`): the one path the MCP
+ * door (`updateFocusSession`) and Hub `PATCH /focus-sessions/:id` both call.
+ * A person, or an agent removing ITSELF (a worker refusing the session),
+ * detaches at once; an agent removing ANOTHER agent asks `gateAgentRemoval`
+ * and detaches only when granted. Answers the decision (absent when nothing
+ * was asked) and the roster as it now stands.
+ */
+export async function removeSessionAgent(p: {
+  userId: string;
+  agentUserId: string | null | undefined;
+  session: {
+    id: string;
+    workspaceId?: string | null;
+    goal?: string | null;
+    title?: string | null;
+    agentIds?: string[] | null;
+  };
+  agentId: string;
+  reasoning?: string;
+}): Promise<{ removal?: AgentHandOffDecision; agentIds: string[] }> {
+  const removing = p.agentId.trim();
+  const agentIds = Array.isArray(p.session.agentIds) ? p.session.agentIds : [];
+  let removal: AgentHandOffDecision | undefined;
+  if (p.agentUserId && removing !== p.agentUserId) {
+    removal = await gateAgentRemoval({
+      userId: p.userId,
+      agentUserId: p.agentUserId,
+      workspaceId: p.session.workspaceId,
+      sessionId: p.session.id,
+      goal: p.session.goal,
+      title: p.session.title,
+      agentId: removing,
+      ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+    });
+    if (removal.status !== "granted") return { removal, agentIds };
+  }
+  const { detachSessionAgent } = await import("./attach-session-agent.js");
+  const detached = await detachSessionAgent({
+    sessionId: p.session.id,
+    agentId: removing,
+    userId: p.userId,
+  });
+  return {
+    ...(removal ? { removal } : {}),
+    agentIds: detached.status === "detached" ? detached.agentIds : agentIds,
+  };
 }
 
 /**

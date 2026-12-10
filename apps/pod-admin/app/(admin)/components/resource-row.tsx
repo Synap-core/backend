@@ -133,8 +133,10 @@ export function ResourceRow({
             wrap ? "shrink-0 basis-full pl-7 sm:basis-auto sm:pl-0" : "shrink-0"
           }
           // Stop click propagation so the actions menu doesn't trigger
-          // the row's onSelect.
+          // the row's onSelect — and the keys too: Enter on a link or button
+          // in the slot presses that control, never the row behind it.
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
         >
           {actions}
         </div>

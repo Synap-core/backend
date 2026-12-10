@@ -31,7 +31,9 @@ import {
   mergeEngineMaps,
   type DataKindsAnswer,
   type EngineMapAnswer,
+  type GraphSkeletonRead,
   DATA_MAP_MAX_NODES,
+  GRAPH_SKELETON_VERSION_MAX,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
@@ -46,6 +48,13 @@ import {
   narrowHomeToSpace,
   playbooksListAnswer,
   projectPillarsAnswer,
+  commandsListAnswer,
+  askAnswerAnswer,
+  entitiesRecentAnswer,
+  searchRecordsAnswer,
+  COMMAND_BAR_MAX_ROWS,
+  COMMANDS_FRAME_MAX,
+  SEARCH_RECORDS_COLLECTIONS,
   spaceHealthAnswer,
   podForecastsAnswer,
   surfacesOfAnswer,
@@ -53,6 +62,7 @@ import {
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
+import { isUuid } from "@synap-core/types/property-render";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
 import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
@@ -61,6 +71,15 @@ type Params = Record<string, CellBridgeParamValue>;
 
 const str = (v: CellBridgeParamValue | undefined): string | undefined =>
   typeof v === "string" ? v : undefined;
+/** The skeleton version a host holds (`graph.skeleton`), when it is one. */
+const heldVersion = (
+  v: CellBridgeParamValue | undefined
+): string | undefined =>
+  typeof v === "string" &&
+  v.length > 0 &&
+  v.length <= GRAPH_SKELETON_VERSION_MAX
+    ? v
+    : undefined;
 const bool = (v: CellBridgeParamValue | undefined): boolean | undefined =>
   typeof v === "boolean" ? v : undefined;
 /** An integer in [min, max], or undefined (the procedure's own default). */
@@ -85,6 +104,29 @@ function badRequest(message: string): TRPCError {
 function required(op: string, name: string, v: string | undefined): string {
   if (!v) throw badRequest(`"${op}" needs ${name}.`);
   return v;
+}
+/**
+ * A narrowing list param (`catalogs`, `collections`, `entityTypes`, frame
+ * contract 22): its keys that `allowed` names (every key when it is absent),
+ * or undefined when the frame named none of them (the door's own default).
+ */
+function listOfKnown(
+  v: CellBridgeParamValue | undefined,
+  allowed?: readonly string[]
+): string[] | undefined {
+  const keys = cellBridgeListKeys(v) ?? [];
+  const known = allowed ? keys.filter((k) => allowed.includes(k)) : keys;
+  return known.length > 0 ? known : undefined;
+}
+
+/** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
+function goalParam(op: string, p: Params): string | undefined {
+  const raw = p.trackId;
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || !isUuid(raw)) {
+    throw badRequest(`"${op}" trackId is not a goal's id.`);
+  }
+  return raw;
 }
 
 /**
@@ -231,7 +273,8 @@ export async function runFrameReadOp(
   op: CellBridgeReadOp,
   p: Params,
   workspaceId: string | null,
-  projectFilter?: string | null
+  projectFilter?: string | null,
+  surface?: { placedWholeGraph?: boolean }
 ): Promise<unknown> {
   if (projectFilter) {
     if (!workspaceId) {
@@ -478,6 +521,17 @@ export async function runFrameReadOp(
         .createCaller(ctx)
         .getLean({ id: required(op, "an id", str(p.id)) });
     }
+    // One question of one session (frame contract 23): the read an ask card
+    // draws from, on the viewer's floor; no slot is the procedure's
+    // NOT_FOUND, never an empty question.
+    case "sessions.ask": {
+      const { focusSessionsRouter } =
+        await import("../../routers/focus-sessions.js");
+      return focusSessionsRouter.createCaller(ctx).askSlot({
+        id: required(op, "an id", str(p.id)),
+        slot: required(op, "a slot", str(p.slot)),
+      });
+    }
     case "playbook.process": {
       // By id, whatever the lens: the process reads the playbook on the
       // caller's floor and each part in the playbook's OWN space.
@@ -609,6 +663,132 @@ export async function runFrameReadOp(
             status: status as never,
             limit: int(p.limit, 1, 100) ?? 50,
             cursor: str(p.cursor),
+          })
+        ),
+        // Each playbook's declared params (frame contract 22), on request.
+        { params: bool(p.params) === true }
+      );
+    }
+    // ── What the COMMAND BAR reads (frame contract 22): the doors the
+    // console's own bar and the desktop's palette already ask, as the viewer.
+    case "find.things": {
+      // THE find door, as `knowledge.find` calls it: `findForCaller` floors
+      // every catalog to the caller (an agent's key to its grant); a space
+      // the caller cannot read is FORBIDDEN. Unknown catalogs are dropped
+      // here (the tRPC door's enum would refuse the whole read).
+      const { FIND_CATALOGS } = await import("../capabilities/find-intent.js");
+      const { knowledgeRouter } = await import("../../routers/knowledge.js");
+      const catalogs = listOfKnown(p.catalogs, FIND_CATALOGS);
+      return knowledgeRouter.createCaller(ctx).find(
+        defined({
+          query: required(op, "a query", str(p.query)?.trim()),
+          workspaceId,
+          catalogs: catalogs as never,
+          limit: int(p.limit, 1, 25),
+        })
+      );
+    }
+    case "search.records": {
+      // The index the palette's instant hits read (`typesense.search`): the
+      // search service floors each hit to the caller's spaces, and the door
+      // drops what is never listed. Lean: one row per hit.
+      const { typesenseRouter } = await import("../../routers/typesense.js");
+      const collections = listOfKnown(
+        p.collections,
+        SEARCH_RECORDS_COLLECTIONS
+      ) ?? [...SEARCH_RECORDS_COLLECTIONS];
+      return searchRecordsAnswer(
+        await typesenseRouter.createCaller(ctx).search(
+          defined({
+            query: required(op, "a query", str(p.query)?.trim()),
+            workspaceId: ws,
+            collections: collections as never,
+            entityTypes: listOfKnown(p.entityTypes),
+            limit: int(p.limit, 1, COMMAND_BAR_MAX_ROWS) ?? 20,
+            prefix: bool(p.prefix),
+          })
+        )
+      );
+    }
+    case "entities.recent": {
+      // What changed last on the viewer's floor in the lens: `entities.list`
+      // (its floor, its lens and its project narrow), newest change first.
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      return entitiesRecentAnswer(
+        await entitiesRouter.createCaller(ctx).list(
+          defined({
+            profileSlug: str(p.profileSlug),
+            limit: int(p.limit, 1, COMMAND_BAR_MAX_ROWS) ?? 20,
+            offset: 0,
+            orderBy: { field: "updatedAt" as const, dir: "desc" as const },
+            workspaceId: ws,
+            ...(narrowTo
+              ? { projectId: narrowTo, projectWithinWorkspace: true }
+              : {}),
+          })
+        )
+      );
+    }
+    case "commands.list": {
+      // The actions runnable here: the registry read as the viewer
+      // (`listCapabilities`, its own floor) projected to what WILL run
+      // (`projectRunnableActions`), as Hub `GET /capabilities/actions` and
+      // the MCP door read it (`projectWithSource`: the same projection, with
+      // the row each action came from). Unsliced before the projection (the registry
+      // leads with rows the projection drops), capped after. With no space,
+      // the pod-wide actions.
+      const [
+        { listCapabilities },
+        { projectWithSource },
+        { resolveRegistryLens },
+      ] = await Promise.all([
+        import("../capabilities/capability-registry.js"),
+        import("../capabilities/action-projection.js"),
+        import("../../routers/capabilities.js"),
+      ]);
+      const userId = ctx.userId;
+      if (!userId) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "No viewer." });
+      }
+      // The registry trusts its lens: membership or ownership first, as the
+      // registry's own door does (a space the person only sees is refused).
+      const lens = await resolveRegistryLens(userId, workspaceId);
+      const capabilities = await listCapabilities(
+        { workspaceId: lens, userId },
+        { limit: null }
+      );
+      // Each action with the page it opens on (frame contract 24): its skill,
+      // else the tool row that owns its verb.
+      const actions = projectWithSource(capabilities).map(
+        ({ action, source }) => ({
+          ...action,
+          opens: action.skillId
+            ? { kind: "skill", id: action.skillId }
+            : source.kind === "tool" ||
+                source.kind === "source-provider" ||
+                source.kind === "builtin-tool"
+              ? { kind: "tool", id: source.id }
+              : undefined,
+        })
+      );
+      return commandsListAnswer(
+        actions,
+        { workspaceId: lens },
+        int(p.limit, 1, COMMANDS_FRAME_MAX) ?? COMMANDS_FRAME_MAX
+      );
+    }
+    // ── ONE ANSWER from the pod (frame contract 24): the recall door, brief.
+    // Floored like every recall (`resolveKnowledgeLens`: the space must be the
+    // caller's), lean through `askAnswerAnswer`.
+    case "ask.answer": {
+      const { knowledgeRouter } = await import("../../routers/knowledge.js");
+      return askAnswerAnswer(
+        await knowledgeRouter.createCaller(ctx).answer(
+          defined({
+            query: required(op, "a question", str(p.query)?.trim()),
+            workspaceId,
+            limit: int(p.limit, 1, 20),
+            detail: "brief" as const,
           })
         )
       );
@@ -781,6 +961,31 @@ export async function runFrameReadOp(
         )
       );
     }
+    // The WHOLE GRAPH (frame contract 20): every thing the viewer reads in
+    // the lens as a columnar skeleton, in the same lens as `data.kinds`;
+    // under a project filter, what the space holds of the project.
+    case "graph.skeleton": {
+      const { readGraphSkeleton } = await import("./frame-maps.js");
+      return readGraphSkeleton(
+        ctx,
+        {
+          workspaceId,
+          projectId: narrowTo ?? null,
+          placedWholeGraph: surface?.placedWholeGraph === true,
+        },
+        heldVersion(p.version)
+      );
+    }
+    // The WORK GRAPH (frame contract 21): the pod's one work graph
+    // read in the door's lens, folded for a map (`frame-work-graph.ts`).
+    case "work.graph": {
+      const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+      return readFrameWorkGraph(ctx, {
+        workspaceId,
+        projectId: null,
+        trackId: goalParam(op, p),
+      });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
@@ -878,6 +1083,54 @@ export async function readProjectDataKinds(
 }
 
 /**
+ * The whole graph of a project (frame contract 20): what is FILED in the
+ * project, read ONCE over the viewer's whole floor, as `data.kinds` is: a
+ * thing homed in one space that wears a role in another is drawn once, a
+ * relation between two of its spaces kept. A caller whose key is bound to a
+ * space or granted some reads only the project's spaces it reads
+ * (`inSpaces`): never wider than its single-space read.
+ */
+export async function readProjectGraphSkeleton(
+  ctx: Context,
+  projectId: string,
+  p: Params,
+  inSpaces?: readonly string[],
+  placedWholeGraph = false
+): Promise<GraphSkeletonRead> {
+  const { readGraphSkeleton } = await import("./frame-maps.js");
+  return readGraphSkeleton(
+    ctx,
+    {
+      workspaceId: null,
+      projectId,
+      ...(inSpaces ? { inSpaces } : {}),
+      placedWholeGraph,
+    },
+    heldVersion(p.version)
+  );
+}
+
+/**
+ * The work graph of a project (frame contract 21): the project's
+ * sessions and every goal of it, read ONCE on the caller's floor (a key bound
+ * to a space reads that space's part of it: `readFrameWorkGraph` clamps the
+ * lens to the binding, as the Hub door does). `trackId` narrows it to one
+ * goal's sessions.
+ */
+export async function readProjectWorkGraph(
+  ctx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { readFrameWorkGraph } = await import("./frame-work-graph.js");
+  return readFrameWorkGraph(ctx, {
+    workspaceId: null,
+    projectId,
+    trackId: goalParam("work.graph", p),
+  });
+}
+
+/**
  * Engine's map of a project (decision 573c6a88): `engine.map` run in every
  * space of the project the caller reads (at most
  * `CELL_BRIDGE_PROJECT_MAX_SPACES`, together), answered as ONE map
@@ -892,6 +1145,9 @@ export async function runEngineAcrossProjectSpaces(
 ): Promise<EngineMapAnswer> {
   const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
   const answers = await Promise.all(read.map((ws) => run(ws)));
-  const merged = mergeEngineMaps(answers as EngineMapAnswer[]);
-  return spaces.length > read.length ? { ...merged, cut: true } : merged;
+  // Spaces past the cap cut it before the merge, so no process is claimed
+  // "started by a person" that a space left out might start.
+  return mergeEngineMaps(answers as EngineMapAnswer[], {
+    cut: spaces.length > read.length,
+  });
 }

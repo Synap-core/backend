@@ -48,6 +48,7 @@ import {
 import type { EventRepository } from "../repositories/event-repository.js";
 import { uploadDocumentVersionSnapshot } from "../utils/document-version-storage.js";
 import { createDocumentWithContent } from "../utils/claim-document-revision.js";
+import { assertNoUnfiledAskDefinition } from "../utils/ask-definition-guard.js";
 import { isHtmlPageBody } from "../utils/html-page.js";
 // The ONE long-form heuristic every writer surface calls.
 import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
@@ -221,6 +222,16 @@ export class EntityBodyService {
   ): Promise<SetBodyResult> {
     const { text, entityId, userId, workspaceId, title, provenance } = params;
     if (!text) return {};
+    // An agent's body holding a question DEFINITION is refused, short or long,
+    // BEFORE the inline/document split and outside the fold-back below: no
+    // body door files questions (`ask-definition-guard.ts`), and a refusal
+    // folded into `properties.content` would store the block raw after all.
+    assertNoUnfiledAskDefinition(
+      [text],
+      provenance.agentUserId,
+      "write",
+      "body"
+    );
     // Behavior-preserving: apply the EXISTING heuristic. The always-document
     // flip (materialize every body) is Wave 4, NOT here.
     if (!shouldMaterializeAsDocument(text)) return { inlineContent: text };

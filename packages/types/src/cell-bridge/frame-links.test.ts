@@ -179,7 +179,8 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
       // The module cell's other surfaces are not a page's to ask for.
       open({ kind: "app", appId: "x" }),
       open({ kind: "entity", entityId: ID }),
-      open({ kind: "object", objectKind: "capability", objectId: ID }),
+      // A kind no frame opens (an agent is a person's, not a page's door).
+      open({ kind: "object", objectKind: "agent", objectId: ID }),
       open({ kind: "object", objectKind: "toString", objectId: ID }),
       open({ kind: "object", objectKind: "session", objectId: "abc" }),
       open({ kind: "object", objectKind: "session", objectId: `${ID}/x` }),

@@ -46,6 +46,8 @@ import { agentConfigs } from "../schema/agent-configs.js";
 import { agentTemplates } from "../schema/agent-templates.js";
 import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
+import { links } from "../schema/links.js";
+import { waits } from "../schema/waits.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -240,6 +242,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "blocker_key",
     addedBy: "0408_wait_episode_blocker.sql",
   },
+  // Waits (0499, Waits plan W1). The one write door inserts and
+  // compare-and-sets these; without them every create or settle fails.
+  { table: "waits", column: "until_ref", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "state", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "since", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "settled_event_id", addedBy: "0499_waits.sql" },
   // A living document's scope and refresher (0387). Every document read
   // selects the row, so without them every document get and list 500s.
   {
@@ -2014,6 +2022,49 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "link_type",
     addedBy: "0126_playbooks_capability_substrate.sql",
   },
+  // links — history (0495). Every link insert names every column, so a pod
+  // missing one of these fails every link write; `state` is also the
+  // predicate every edge conflict clause names (`LINK_UNIQUE_EDGE_CONFLICT`).
+  {
+    table: "links",
+    column: "state",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "updated_at",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "released_at",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "released_by",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "release_reason",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "settled",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "replaced_by_link_id",
+    addedBy: "0495_links_state_and_history.sql",
+  },
+  {
+    table: "links",
+    column: "valid_from",
+    addedBy: "0495_links_state_and_history.sql",
+  },
 
   // tools / skills — per-capability approval gate (0143). Absence means a pod is
   // on a pre-0143 schema where the dispatcher/loader approval checks would read
@@ -2406,6 +2457,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "claimed_until",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
+  // The door of a row with no inbound source (0500, the n8n inbox). Absence
+  // means every n8n item fails to store, and its door answers 500.
+  {
+    table: "inbound_deliveries",
+    column: "source",
+    addedBy: "0500_inbound_deliveries_source.sql",
+  },
   {
     table: "observation_keys",
     column: "event_id",
@@ -2523,6 +2581,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "host_jobs",
     column: "lease_id",
     addedBy: "0409_installations.sql",
+  },
+  // Adding an agent from pod admin (0498). Absence means every host-job
+  // lease, finish and the agent's key collection would throw (42703).
+  {
+    table: "host_jobs",
+    column: "key_collected_at",
+    addedBy: "0498_host_jobs_agent_add.sql",
+  },
+  {
+    table: "host_jobs",
+    column: "collected_key_id",
+    addedBy: "0498_host_jobs_agent_add.sql",
   },
   // An installation's settings (0478). Absence means every installation
   // read, request and host-job lease would throw (42703).
@@ -3518,6 +3588,14 @@ const REQUIRED_INDEX_TABLES = [
   // baseline or a numbered migration (`migrations-0427.pglite.test.ts` checks
   // every declared name has a CREATE statement).
   focusSessions,
+  // Links (0495): `idx_links_unique_edge` IS "one edge per pair"; every
+  // idempotent link insert conflicts on it. Partial from L2; see
+  // `LINK_UNIQUE_EDGE_CONFLICT`.
+  links,
+  // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part
+  // and until"; the door's create conflicts on it (ON CONFLICT DO NOTHING).
+  // The partial ref, due-date and lapse indexes are what fires a Wait.
+  waits,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

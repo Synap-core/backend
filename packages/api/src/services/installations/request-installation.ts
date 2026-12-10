@@ -25,7 +25,7 @@
  *
  * A refusal is an answer with a code and a reason the caller can act on, never
  * a throw: a computer whose system it does not support, a computer without
- * "Installs from the pod", a pod capability sent to a computer, or the
+ * "Installs from the pod" (or with it on and no live key carrying it), a pod capability sent to a computer, or the
  * reverse.
  */
 
@@ -328,6 +328,7 @@ export function computerRefusal(
   if (!error) return null;
   if (!computer.installsFromPod)
     return { reason: "INSTALLS_FROM_POD_OFF", error };
+  if (!computer.hostRunnerKey) return { reason: "INSTALLS_KEY_MISSING", error };
   if (!runsOnOf(manifest).includes("computer"))
     return { reason: "RUNS_ON_POD", error };
   return { reason: "UNSUPPORTED_COMPUTER", error };
@@ -464,6 +465,8 @@ export function catalogPlacementReader(
 
 export type CannotInstallReason =
   | "INSTALLS_FROM_POD_OFF"
+  /** The switch is on, but no live key of the computer carries `host.runner`. */
+  | "INSTALLS_KEY_MISSING"
   | "UNSUPPORTED_COMPUTER"
   | "RUNS_ON_POD"
   | "RUNS_ON_COMPUTER";

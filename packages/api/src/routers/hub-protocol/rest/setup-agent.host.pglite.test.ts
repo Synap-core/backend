@@ -19,7 +19,7 @@
  *   - Q-D2: a computer-less agent is adopted onto its person's ONLY
  *     computer, once; with two computers a fresh agent is made instead;
  *   - `/users/me` names the key's holder and its computer;
- *   - 59c75aab: an INSTALLED agent template's type (hermes) is an engine like
+ *   - 59c75aab: an INSTALLED agent template's type (a third party's) is an engine like
  *     codex: a computer's key connects it with no `asPerson`, one agent per
  *     computer, its grant clipped to the computer's even when `asPerson` was
  *     asked; without the template it is refused, and the device door the
@@ -319,6 +319,9 @@ describe("GET /users/me names the key's holder (D1)", () => {
 
 describe("59c75aab: an installed agent template's type is an engine, like codex", () => {
   const THREE = "human-hermes-computers";
+  // A third party's program: no official template, so not on the harness
+  // floor (Hermes is official since the floor follows the catalog's yaml).
+  const TYPE = "acme-agent";
   const ask = (bearer: string, body: Record<string, unknown>) =>
     app().request("/setup/agent", {
       method: "POST",
@@ -338,10 +341,10 @@ describe("59c75aab: an installed agent template's type is an engine, like codex"
         agents,
       }),
     });
-  const hermesAgents = () =>
+  const typeAgents = () =>
     q<{ id: string }>(
-      `select id from users where agent_type = 'hermes' and created_by_user_id = $1`,
-      [THREE]
+      `select id from users where agent_type = $2 and created_by_user_id = $1`,
+      [THREE, TYPE]
     );
 
   beforeAll(async () => {
@@ -352,10 +355,10 @@ describe("59c75aab: an installed agent template's type is an engine, like codex"
     );
   });
 
-  it("not installed: a computer's key is refused hermes (no asPerson), nothing made; the device door too", async () => {
+  it("not installed: a computer's key is refused a third party's type (no asPerson), nothing made; the device door too", async () => {
     const box = await connectComputer(THREE, "ct112-before");
     const res = await ask(box.computer.apiKey, {
-      agentType: "hermes",
+      agentType: TYPE,
       instanceId: "inst-ct112",
     });
     expect(res.status).toBe(400);
@@ -365,27 +368,30 @@ describe("59c75aab: an installed agent template's type is an engine, like codex"
     };
     expect(body.code).toBe("SURFACE_AGENT_TYPE_REQUIRED");
     expect(body.allowedSurfaceTypes).toContain("codex");
-    expect(body.allowedSurfaceTypes).not.toContain("hermes");
-    expect(await hermesAgents()).toEqual([]);
+    expect(body.allowedSurfaceTypes).not.toContain(TYPE);
+    // An official template's type is on the floor, installed or not.
+    expect(body.allowedSurfaceTypes).toContain("hermes");
+    expect(await typeAgents()).toEqual([]);
 
-    const device = await askDevice(["hermes"]);
+    const device = await askDevice([TYPE]);
     expect(device.status).toBe(400);
     expect(
       ((await device.json()) as { error_description: string }).error_description
-    ).toMatch(/hermes is no AI program this pod knows/);
+    ).toMatch(/acme-agent is no AI program this pod knows/);
   });
 
-  it("installed: each computer gets its OWN Hermes on the plain connect path, asPerson ignored, neither key touches the other", async () => {
+  it("installed: each computer gets its OWN agent of that type on the plain connect path, asPerson ignored, neither key touches the other", async () => {
     await q(
       `insert into agent_templates (slug, name, harness, aliases, worker, tried, practices, metadata)
-       values ('hermes', 'Hermes Agent', 'hermes', '[]'::jsonb, true, true, '{"skills":[]}'::jsonb, '{}'::jsonb)`
+       values ('acme/acme-agent', 'Acme Agent', $1, '[]'::jsonb, true, false, '{"skills":[]}'::jsonb, '{}'::jsonb)`,
+      [TYPE]
     );
     const mac = await connectComputer(THREE, "mac");
     const ct112 = await connectComputer(THREE, "ct112");
 
     h.connects.length = 0;
     const onMac = await ask(mac.computer.apiKey, {
-      agentType: "hermes",
+      agentType: TYPE,
       instanceId: "inst-mac",
     });
     expect(onMac.status).toBe(200);
@@ -395,7 +401,7 @@ describe("59c75aab: an installed agent template's type is an engine, like codex"
     // What the CLI's custom path sends today (#98): asPerson. An engine type
     // takes the per-computer path anyway.
     const onServer = await ask(ct112.computer.apiKey, {
-      agentType: "hermes",
+      agentType: TYPE,
       instanceId: "inst-ct112",
       asPerson: true,
     });
@@ -412,7 +418,7 @@ describe("59c75aab: an installed agent template's type is an engine, like codex"
     expect(await liveKeysOf(serverAgent)).toHaveLength(1);
 
     // The device door connects it with the computer, like codex.
-    expect((await askDevice(["hermes", "codex"])).status).toBe(200);
+    expect((await askDevice([TYPE, "codex"])).status).toBe(200);
   });
 
   it("a type no template names still needs asPerson from a computer's key", async () => {

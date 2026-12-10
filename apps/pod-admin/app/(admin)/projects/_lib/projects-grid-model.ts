@@ -26,6 +26,36 @@ export interface ProjectCardLike {
   openGoalCount: number;
   goalCount: number;
   usedWorkspaces: ReadonlyArray<{ id: string; name: string }>;
+  /**
+   * Where the project stands across its pillars (the spaces it uses), or
+   * that the pod could not read it. Absent on a pod that does not send it.
+   */
+  rootHealth?:
+    { pillarsMoving: number; pillarsTotal: number } | { status: "unavailable" };
+}
+
+/** What a card says about the project's pillars. */
+export type PillarsMark =
+  | { state: "omit" }
+  | { state: "failed" }
+  | { state: "counted"; moving: number; total: number };
+
+/**
+ * A project with no pillar says nothing (the card's spaces already show
+ * none); a failed read says so, never "0 of N"; a pod that sends no health
+ * draws nothing.
+ */
+export function pillarsMark(
+  rootHealth: ProjectCardLike["rootHealth"]
+): PillarsMark {
+  if (!rootHealth) return { state: "omit" };
+  if ("status" in rootHealth) return { state: "failed" };
+  if (rootHealth.pillarsTotal <= 0) return { state: "omit" };
+  return {
+    state: "counted",
+    moving: rootHealth.pillarsMoving,
+    total: rootHealth.pillarsTotal,
+  };
 }
 
 export function projectMatches(

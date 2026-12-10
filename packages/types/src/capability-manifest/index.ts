@@ -92,17 +92,36 @@ export const CapabilityComputerSpecSchema = z
         message: 'recipes run on a computer: add placement.runsOn ["computer"]',
       });
     const recipes = spec.recipes ?? [];
-    spec.settings?.fields.forEach((f, i) => {
-      if (!f.choicesFrom) return;
-      const r = recipes.find((x) => x.name === f.choicesFrom!.recipe);
+    // A field's choicesFrom, and a list-of-objects sub-field's, names a
+    // read recipe of this capability that answers JSON.
+    const checkFrom = (
+      from: { recipe: string } | undefined,
+      path: Array<string | number>
+    ) => {
+      if (!from) return;
+      const r = recipes.find((x) => x.name === from.recipe);
       if (!r || recipeEffect(r) !== "read" || r.answer !== "json")
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ["settings", "fields", i, "choicesFrom", "recipe"],
+          path: [...path, "choicesFrom", "recipe"],
           message: r
             ? `the recipe ${r.name} lists the choices: it declares effect "read" and answer "json"`
-            : `choicesFrom names no recipe of this capability (${f.choicesFrom.recipe})`,
+            : `choicesFrom names no recipe of this capability (${from.recipe})`,
         });
+    };
+    spec.settings?.fields.forEach((f, i) => {
+      checkFrom(f.choicesFrom, ["settings", "fields", i]);
+      if (f.items?.type === "object")
+        f.items.fields.forEach((sub, j) =>
+          checkFrom(sub.choicesFrom, [
+            "settings",
+            "fields",
+            i,
+            "items",
+            "fields",
+            j,
+          ])
+        );
     });
     recipes.forEach((r, ri) =>
       r.steps.forEach((step, si) =>

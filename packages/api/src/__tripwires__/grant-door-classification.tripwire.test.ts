@@ -568,6 +568,9 @@ const COMPUTER_RUNNER_WRITES: Readonly<
     // A hosted verb run's output files: tickets minted for the job's
     // requester, only while this computer holds the verb job's lease.
     "POST /host-jobs/:id/uploads",
+    // An agent_add's key (0498): minted once for the agent the person added
+    // to THIS computer, only while this computer runs that job.
+    "POST /host-jobs/:id/agent-key",
   ].map((key) => [
     key,
     {

@@ -108,6 +108,22 @@ const FORGED: Record<string, unknown> = {
     relayedBy: "forged-agent",
     relayedAt: "2020-01-01T00:00:00.000Z",
   },
+  // The question's life, written only by the question door (A3): an agent
+  // filing its slot under another question's subject, closing it on an
+  // event of its choosing, keeping it alive, or forging how it closed.
+  subjectKey: "pr:forged/repo#1",
+  resolvesWhen: { moves: "date:2020-01-01" },
+  lapsesAt: "2099-01-01T00:00:00Z",
+  onLapse: "recommended",
+  resolvedBy: {
+    ref: "pr:forged/repo#1",
+    eventId: "forged-event",
+    at: "2020-01-01T00:00:00.000Z",
+  },
+  mergedInto: {
+    sessionId: "99999999-9999-4999-8999-999999999999",
+    key: "forged-question",
+  },
 };
 
 describe("a declared slot carries no receipt it did not earn", () => {

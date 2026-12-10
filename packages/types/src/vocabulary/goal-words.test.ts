@@ -14,6 +14,7 @@ import {
   resolveActionLabel,
   resolveGoalFieldLabel,
   resolveObjectNoun,
+  resolveStatusMoveLabel,
   resolveTrackMoveLabel,
   resolveTrackStatusLabel,
   resolveTrackWorkKindLabel,
@@ -87,6 +88,15 @@ describe("a goal's verbs", () => {
     const labels = TRACK_STATUSES.map(resolveTrackMoveLabel);
     expect(new Set(labels).size).toBe(TRACK_STATUSES.length);
     expect(resolveTrackMoveLabel(null)).toBe("");
+  });
+
+  it("a thing's move names its next status by the option's own label, in the locale", () => {
+    expect(resolveStatusMoveLabel("Approved")).toBe("Move to approved");
+    expect(resolveStatusMoveLabel("Approved", "fr")).toBe(
+      "Déplacer vers approved"
+    );
+    expect(resolveStatusMoveLabel("  ")).toBe("");
+    expect(resolveStatusMoveLabel(null)).toBe("");
   });
 });
 

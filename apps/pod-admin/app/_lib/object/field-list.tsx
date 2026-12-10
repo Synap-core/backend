@@ -53,7 +53,10 @@ function Rows({ rows }: { rows: FieldRow[] }) {
     <dl className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-[minmax(6rem,10rem)_1fr]">
       {rows.map((row) => (
         <div key={row.key} className="contents">
-          <dt className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65 sm:pt-0.5">
+          {/* The field's own label, as the vocabulary says it ("Target
+              surface"): sentence case, never shouted (founder review
+              e870b7f6). */}
+          <dt className="text-[12px] font-medium text-foreground/65 sm:pt-0.5">
             {row.label}
           </dt>
           <dd

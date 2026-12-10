@@ -23,8 +23,12 @@ import {
   ENGINE_MAP_MAX_PER_TYPE,
   MAP_HOST_SELECTS,
   dataKindsAnswer,
+  dataKindsDrawn,
   dataMapAnswer,
+  ENGINE_MAP_PERSON_EVENT,
   engineMapAnswer,
+  engineMapEveryOf,
+  engineMapWhenWords,
   hostShowsMapSelection,
   kindsMapAnswer,
   mapSelectionMeta,
@@ -502,6 +506,544 @@ describe("engineMapAnswer", () => {
   });
 });
 
+/**
+ * Frame contract 25 (decision 5e8b28d8): the When column and the panel's
+ * read. Rows rule out "the map shows no events", "two automations on one
+ * event draw it twice", "a process started by nothing is claimed by a person
+ * when an automation was left out", and "a filter's whole object or a
+ * payload reaches the frame".
+ */
+describe("engineMapAnswer: what wakes it, and what the panel reads (contract 25)", () => {
+  const base = {
+    joins: [],
+    grants: [],
+    tools: [
+      {
+        id: "t-mail",
+        name: "Send an email",
+        kind: "api",
+        status: "error",
+        workspaceId: null,
+      },
+    ],
+    capabilities: [],
+  };
+  const automations = [
+    {
+      id: "a-pensee",
+      name: "Unfold a thought",
+      status: "active",
+      workspaceId: "w",
+      triggerType: "event",
+      triggerConfig: {
+        eventPattern: "entity.create.completed",
+        filters: { profileSlug: "pensee", secretKey: { $eq: "s3cret" } },
+      },
+      runCount: 2,
+      failureCount: 0,
+      lastRunAt: "2026-12-08T10:00:00.000Z",
+      flowDefinition: {
+        nodes: [
+          { id: "t", type: "trigger", data: { label: "When" } },
+          {
+            id: "c",
+            type: "condition",
+            data: { label: "Has a body", expression: "x.y === 1" },
+          },
+          {
+            id: "r",
+            type: "playbook_run",
+            data: { playbookId: "p-unfold", label: "Unfold" },
+          },
+          {
+            id: "o",
+            type: "output",
+            data: {
+              label: "Write",
+              outputType: "entity_create",
+              config: { profileSlug: "note", body: "payload" },
+            },
+          },
+        ],
+      },
+    },
+    {
+      id: "a-pensee-2",
+      name: "Tag a thought",
+      status: "error",
+      workspaceId: "w",
+      triggerType: "event",
+      triggerConfig: {
+        eventPattern: "entity.create.completed",
+        filters: { profileSlug: "pensee" },
+      },
+      runCount: 5,
+      failureCount: 3,
+      lastRunAt: null,
+      flowDefinition: {
+        nodes: [
+          {
+            id: "s",
+            type: "tool",
+            data: { toolId: "t-mail", label: "Send an email" },
+          },
+        ],
+      },
+    },
+    {
+      id: "a-brief",
+      name: "Daily client briefing",
+      status: "active",
+      workspaceId: "w",
+      triggerType: "cron",
+      triggerConfig: { expression: "0 8 * * *" },
+      runCount: 111,
+      failureCount: 0,
+      lastRunAt: "2026-12-09T08:00:00.000Z",
+      flowDefinition: {
+        nodes: [
+          {
+            id: "s",
+            type: "capability",
+            data: { verbId: "calendar.read", label: "Read today" },
+          },
+        ],
+      },
+    },
+  ];
+  const playbooks = {
+    playbooks: [
+      {
+        id: "p-unfold",
+        name: "Unfold a thought",
+        status: "active",
+        workspaceId: "w",
+        stages: [
+          { key: "read", name: "Read the thought" },
+          { key: "review", name: "Review", gate: { kind: "human" } },
+          // A check gate only holds the move in: the step is still an agent's.
+          { key: "out", name: "Deliver", gate: { kind: "check" } },
+        ],
+      },
+      {
+        id: "p-night",
+        name: "Night shift",
+        status: "active",
+        workspaceId: "w",
+      },
+      { id: "p-hand", name: "Repurpose", status: "active", workspaceId: "w" },
+    ],
+    nextCursor: null,
+  };
+
+  it("adds one event per distinct trigger, linked to what it wakes or starts", () => {
+    const map = engineMapAnswer({ ...base, automations, playbooks });
+    const events = map.nodes.filter((n) => n.type === "event");
+    expect(events.map((n) => [n.id, n.subtype])).toEqual([
+      ["when:event:entity.create.completed:pensee:*", "event"],
+      ["when:schedule:morning", "schedule"],
+      ["when:person", "manual"],
+    ]);
+    // The When column comes first.
+    expect(map.nodes.slice(0, 3).every((n) => n.type === "event")).toBe(true);
+    const of = (rel: string) =>
+      map.edges
+        .filter((e) => e.relation === rel)
+        .map((e) => `${e.source}>${e.target}`);
+    expect(of("reacts_to")).toEqual([
+      "when:event:entity.create.completed:pensee:*>a-pensee",
+      "when:event:entity.create.completed:pensee:*>a-pensee-2",
+      "when:schedule:morning>a-brief",
+    ]);
+    // A process's own schedule is its activator's automation, never read
+    // here: a process no automation of the answer starts is a person's.
+    expect(of("starts")).toEqual(["when:person>p-night", "when:person>p-hand"]);
+    const by = (id: string) => map.nodes.find((n) => n.id === id)!;
+    expect(by("p-unfold").startedBy).toBe("automation");
+    expect(by("p-night").startedBy).toBe("person");
+    expect(by("p-hand").startedBy).toBe("person");
+    expect(by("a-brief").trigger).toMatchObject({
+      type: "schedule",
+      schedule: "0 8 * * *",
+      every: "morning",
+    });
+    // An event node holds what its automations share, never one's schedule.
+    expect(by("when:schedule:morning").trigger).toMatchObject({
+      schedule: null,
+      every: "morning",
+    });
+  });
+
+  it("carries the panel's read: when, if, steps, writes, runs, stages with who, health", () => {
+    const map = engineMapAnswer({ ...base, automations, playbooks });
+    const by = (id: string) => map.nodes.find((n) => n.id === id)!;
+    const a = by("a-pensee");
+    expect(a.trigger).toEqual({
+      type: "event",
+      event: "entity.create.completed",
+      kind: "pensee",
+      status: null,
+      schedule: null,
+      every: null,
+      source: null,
+      timezone: null,
+    });
+    expect(a.condition).toBe("Has a body");
+    expect(a.steps.map((s) => [s.type, s.label])).toEqual([
+      ["condition", "Has a body"],
+      ["playbook_run", "Unfold"],
+      ["output", "Write"],
+    ]);
+    expect(a.writes).toEqual(["note"]);
+    expect(a.runs).toEqual({
+      total: 2,
+      failed: 0,
+      lastAt: "2026-12-08T10:00:00.000Z",
+    });
+    expect(a.health).toBeNull();
+    expect(by("a-pensee-2").health).toBe("error");
+    expect(by("a-pensee-2").steps).toEqual([
+      { type: "tool", label: "Send an email", tool: "step:tool:t-mail" },
+    ]);
+    // A granted tool in error is a check that needs a look.
+    expect(by("t-mail").health).toBe("warning");
+    expect(by("p-unfold").stages).toEqual([
+      { label: "Read the thought", who: "agent" },
+      { label: "Review", who: "person" },
+      { label: "Deliver", who: "agent" },
+    ]);
+    const text = JSON.stringify(map);
+    expect(text).not.toContain("s3cret");
+    expect(text).not.toContain("payload");
+    expect(text).not.toContain("x.y === 1");
+  });
+
+  it("never claims a person starts a process when an automation was left out", () => {
+    const many = Array.from(
+      { length: ENGINE_MAP_MAX_PER_TYPE + 1 },
+      (_, i) => ({
+        id: `a${i}`,
+        name: `A${i}`,
+        status: "active",
+        workspaceId: "w",
+      })
+    );
+    const map = engineMapAnswer({ ...base, automations: many, playbooks });
+    expect(map.cut).toBe(true);
+    expect(map.nodes.find((n) => n.id === "p-hand")!.startedBy).toBeNull();
+    expect(map.nodes.some((n) => n.id === ENGINE_MAP_PERSON_EVENT)).toBe(false);
+  });
+
+  it("a hand-started automation hangs off the person's event", () => {
+    const map = engineMapAnswer({
+      ...base,
+      playbooks: { playbooks: [], nextCursor: null },
+      automations: [
+        {
+          id: "a-m",
+          name: "Clean up",
+          status: "active",
+          workspaceId: "w",
+          triggerType: "manual",
+          triggerConfig: {},
+        },
+      ],
+    });
+    expect(map.edges.map((e) => e.id)).toContain("reacts_to:when:person:a-m");
+  });
+});
+
+describe("engineMapAnswer: honest claims across spaces and caps (contract 25 review)", () => {
+  const base = { joins: [], grants: [], tools: [], capabilities: [] };
+  const pb = (id: string, workspaceId: string | null) => ({
+    id,
+    name: id,
+    status: "active",
+    workspaceId,
+  });
+
+  it("in a space, says a person starts only a process homed there", () => {
+    const map = engineMapAnswer({
+      ...base,
+      automations: [],
+      playbooks: {
+        playbooks: [pb("p-home", "w"), pb("p-pod", null)],
+        nextCursor: null,
+      },
+      space: "w",
+    });
+    const by = (id: string) => map.nodes.find((n) => n.id === id)!;
+    expect(by("p-home").startedBy).toBe("person");
+    expect(by("p-pod").startedBy).toBeNull();
+  });
+
+  it("words an event the backend has no name for from its pattern, naming no domain", () => {
+    const words = engineMapWhenWords(
+      {
+        type: "event",
+        event: "acme.order_shipped.completed",
+        kind: null,
+        status: null,
+        schedule: null,
+        every: null,
+        source: null,
+        timezone: null,
+      },
+      "en"
+    );
+    expect(words.name).toBe("Acme: order shipped");
+  });
+
+  it("keeps an event id a map selection can carry, and writes a facet's role and a create's default kind", () => {
+    const long = "x".repeat(150);
+    const map = engineMapAnswer({
+      ...base,
+      playbooks: { playbooks: [], nextCursor: null },
+      automations: [
+        {
+          id: "a",
+          name: "a",
+          status: "active",
+          workspaceId: "w",
+          triggerType: "event",
+          triggerConfig: {
+            eventPattern: long,
+            filters: { profileSlug: long, to: long },
+          },
+          flowDefinition: {
+            nodes: [
+              {
+                id: "o1",
+                type: "output",
+                data: {
+                  outputType: "facet_attach",
+                  config: { facetSlug: "lead" },
+                },
+              },
+              {
+                id: "o2",
+                type: "output",
+                data: { outputType: "entity_create", config: {} },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const ev = map.nodes.find((n) => n.type === "event")!;
+    expect(ev.id.length).toBeLessThanOrEqual(200);
+    expect(
+      parseMapSelection({ mapSelection: { type: "event", id: ev.id } })
+    ).toEqual({ type: "event", id: ev.id });
+    expect(map.nodes.find((n) => n.id === "a")!.writes).toEqual([
+      "lead",
+      "note",
+    ]);
+  });
+
+  it("a merged map that was cut, or a space that could not say, claims no person", () => {
+    const rest = {
+      trigger: null,
+      condition: null,
+      steps: [],
+      stages: [],
+      writes: [],
+      runs: null,
+      health: null,
+    };
+    const person = {
+      ...rest,
+      startedBy: null,
+      id: ENGINE_MAP_PERSON_EVENT,
+      type: "event" as const,
+      name: "",
+      status: null,
+      subtype: "manual",
+      workspaceId: null,
+    };
+    const p = {
+      ...rest,
+      id: "p",
+      type: "playbook" as const,
+      name: "p",
+      status: null,
+      subtype: null,
+      workspaceId: null,
+    };
+    const said = {
+      nodes: [person, { ...p, startedBy: "person" as const }],
+      edges: [
+        {
+          id: "s",
+          source: ENGINE_MAP_PERSON_EVENT,
+          target: "p",
+          relation: "starts" as const,
+        },
+      ],
+      cut: false,
+    };
+    const unsure = {
+      nodes: [{ ...p, startedBy: null }],
+      edges: [],
+      cut: false,
+    };
+    for (const merged of [
+      mergeEngineMaps([said], { cut: true }),
+      mergeEngineMaps([said, unsure]),
+      mergeEngineMaps([unsure, said]),
+    ]) {
+      expect(merged.nodes.find((n) => n.id === "p")!.startedBy).toBeNull();
+      expect(merged.nodes.some((n) => n.id === ENGINE_MAP_PERSON_EVENT)).toBe(
+        false
+      );
+      expect(merged.edges).toEqual([]);
+    }
+  });
+});
+
+describe("engineMapEveryOf", () => {
+  it("words a schedule by its part of the day, else how often", () => {
+    expect(engineMapEveryOf("0 5 * * *")).toBe("morning");
+    expect(engineMapEveryOf("30 13 * * *")).toBe("afternoon");
+    expect(engineMapEveryOf("0 20 * * *")).toBe("evening");
+    expect(engineMapEveryOf("0 2 * * *")).toBe("night");
+    expect(engineMapEveryOf("15 * * * *")).toBe("hourly");
+    expect(engineMapEveryOf("0 9 * * MON")).toBe("weekly");
+    expect(engineMapEveryOf("0 9 1 * *")).toBe("monthly");
+    expect(engineMapEveryOf("nonsense")).toBe("other");
+    expect(engineMapEveryOf(null)).toBe("other");
+  });
+});
+
+describe("engineMapWhenWords", () => {
+  const t = (over: Partial<Parameters<typeof engineMapWhenWords>[0]>) => ({
+    type: "event" as const,
+    event: null,
+    kind: null,
+    status: null,
+    schedule: null,
+    every: null,
+    source: null,
+    timezone: null,
+    ...over,
+  });
+  it("names an event the way the preview does, in en and fr", () => {
+    const kind = (s: string) =>
+      s === "post" ? "post" : s === "idea" ? "idea" : "Pensée";
+    expect(
+      engineMapWhenWords(
+        t({ event: "entity.create.completed", kind: "pensee" }),
+        "en",
+        kind
+      )
+    ).toEqual({
+      name: "A Pensée is created",
+      sub: "A record appears",
+    });
+    expect(
+      engineMapWhenWords(
+        t({
+          event: "entity.transition.completed",
+          kind: "post",
+          status: "published",
+        }),
+        "en",
+        kind
+      ).name
+    ).toBe("A post enters Published");
+    expect(
+      engineMapWhenWords(
+        t({ event: "entity.create.completed", kind: "idea" }),
+        "en",
+        kind
+      ).name
+    ).toBe("An idea is created");
+    expect(
+      engineMapWhenWords(t({ type: "schedule", every: "morning" }), "en").name
+    ).toBe("Each morning");
+    expect(engineMapWhenWords(t({ type: "manual" }), "fr").name).toBe(
+      "Une personne le lance"
+    );
+    expect(
+      engineMapWhenWords(
+        t({ event: "entity.create.completed", kind: "pensee" }),
+        "fr",
+        kind
+      ).name
+    ).toBe("Création : Pensée");
+  });
+});
+
+/**
+ * The data map's choice at rest, shared by the frame and pod admin's panel
+ * (contract 25). Rows rule out "a kind linked only to a kind left out is
+ * drawn alone" and "a cut answer claims a kind links to nothing".
+ */
+describe("dataKindsDrawn", () => {
+  const answer = {
+    kinds: [
+      { kind: "knowledge", count: 4100 },
+      { kind: "findings", count: 2400 },
+      { kind: "people", count: 2000 },
+      { kind: "tasks", count: 500 },
+      { kind: "files", count: 900 },
+      { kind: "empty", count: 0 },
+    ],
+    links: [
+      {
+        id: "1",
+        source: "knowledge",
+        target: "findings",
+        relation: "r",
+        via: "relation" as const,
+        count: 9,
+      },
+      {
+        id: "2",
+        source: "findings",
+        target: "knowledge",
+        relation: "s",
+        via: "relation" as const,
+        count: 3,
+      },
+      {
+        id: "3",
+        source: "people",
+        target: "tasks",
+        relation: "r",
+        via: "relation" as const,
+        count: 2,
+      },
+      {
+        id: "4",
+        source: "files",
+        target: "files",
+        relation: "self",
+        via: "relation" as const,
+        count: 2,
+      },
+    ],
+    total: 9900,
+    cut: false,
+  };
+  it("draws the biggest linked kinds, counts the linked rest and the unlinked", () => {
+    expect(dataKindsDrawn(answer)).toEqual({
+      drawn: ["knowledge", "findings", "people", "tasks"],
+      notDrawn: [],
+      unlinked: ["files"],
+    });
+    // Capped at 3: tasks is left out, so people (linked only to tasks) is pruned too.
+    expect(dataKindsDrawn(answer, 3)).toEqual({
+      drawn: ["knowledge", "findings"],
+      notDrawn: ["people", "tasks"],
+      unlinked: ["files"],
+    });
+  });
+  it("claims no unlinked kind from a cut answer", () => {
+    expect(dataKindsDrawn({ ...answer, cut: true }).unlinked).toEqual([]);
+  });
+});
+
 describe("data.kinds in the op table", () => {
   it("is a pod-wide read with no params", () => {
     expect(CELL_BRIDGE_READ_OPS["data.kinds"]).toEqual([]);
@@ -673,6 +1215,18 @@ describe("a map's selected node", () => {
  * past the one-space caps (it is cut, and keeps no edge to a part it
  * dropped).
  */
+/** The fields of contract 25 a hand-built engine node carries, empty. */
+const NODE_REST = {
+  trigger: null,
+  condition: null,
+  steps: [],
+  stages: [],
+  writes: [],
+  runs: null,
+  health: null,
+  startedBy: null,
+} as const;
+
 describe("a map across a project's spaces", () => {
   it("engine: keeps a pod-wide part and an edge once", () => {
     const pb = {
@@ -682,6 +1236,7 @@ describe("a map across a project's spaces", () => {
       status: null,
       subtype: null,
       workspaceId: null,
+      ...NODE_REST,
     };
     const a1 = {
       id: "a1",
@@ -690,6 +1245,7 @@ describe("a map across a project's spaces", () => {
       status: null,
       subtype: null,
       workspaceId: "w1",
+      ...NODE_REST,
     };
     const a2 = {
       id: "a2",
@@ -698,6 +1254,7 @@ describe("a map across a project's spaces", () => {
       status: null,
       subtype: null,
       workspaceId: "w2",
+      ...NODE_REST,
     };
     const merged = mergeEngineMaps([
       {
@@ -720,6 +1277,64 @@ describe("a map across a project's spaces", () => {
     expect(merged.cut).toBe(false);
   });
 
+  it("engine: a process one space says a person starts is an automation's once another space shows it", () => {
+    const pb = {
+      ...NODE_REST,
+      id: "pb",
+      type: "playbook" as const,
+      name: "Qualify",
+      status: null,
+      subtype: null,
+      workspaceId: null,
+    };
+    const person = {
+      ...NODE_REST,
+      id: ENGINE_MAP_PERSON_EVENT,
+      type: "event" as const,
+      name: "",
+      status: null,
+      subtype: "manual",
+      workspaceId: null,
+    };
+    const a = {
+      ...NODE_REST,
+      id: "a",
+      type: "automation" as const,
+      name: "On lead",
+      status: null,
+      subtype: null,
+      workspaceId: "w2",
+    };
+    const merged = mergeEngineMaps([
+      {
+        nodes: [person, { ...pb, startedBy: "person" as const }],
+        edges: [
+          {
+            id: `starts:${ENGINE_MAP_PERSON_EVENT}:pb`,
+            source: ENGINE_MAP_PERSON_EVENT,
+            target: "pb",
+            relation: "starts",
+          },
+        ],
+        cut: false,
+      },
+      {
+        nodes: [a, { ...pb, startedBy: "automation" as const }],
+        edges: [
+          { id: "runs:a:pb", source: "a", target: "pb", relation: "runs" },
+        ],
+        cut: false,
+      },
+    ]);
+    expect(merged.nodes.find((n) => n.id === "pb")?.startedBy).toBe(
+      "automation"
+    );
+    expect(merged.nodes.some((n) => n.id === ENGINE_MAP_PERSON_EVENT)).toBe(
+      false
+    );
+    expect(merged.edges.map((e) => e.id)).toEqual(["runs:a:pb"]);
+  });
+
   it("engine: holds the one-space caps, cut, with no edge to a dropped part", () => {
     const many = (ws: string, n: number) =>
       Array.from({ length: n }, (_, i) => ({
@@ -729,6 +1344,7 @@ describe("a map across a project's spaces", () => {
         status: null,
         subtype: null,
         workspaceId: ws,
+        ...NODE_REST,
       }));
     const w1 = many("w1", ENGINE_MAP_MAX_PER_TYPE);
     const w2 = many("w2", 1);

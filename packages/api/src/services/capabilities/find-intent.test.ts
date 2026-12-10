@@ -565,6 +565,7 @@ describe("findByIntent — an unserved intent offers marketplace packages", () =
         platform: "darwin",
         arch: "arm64",
         hostsServices: true,
+        hostRunnerKey: true,
       },
       {
         id: "nas",

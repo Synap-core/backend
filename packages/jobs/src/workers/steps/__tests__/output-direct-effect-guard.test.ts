@@ -93,7 +93,7 @@ vi.mock("@synap/governance-policy", async (importOriginal) => ({
 import { executeOutputStep } from "../output.js";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../../automation-executor-types.js";
 
 const context = () =>
@@ -106,7 +106,7 @@ const context = () =>
 const autoCtx = {
   automationId: "auto-1",
   automationRunId: "run-1",
-} as unknown as ExecutionPayload["automationContext"];
+} as unknown as RunChainContext;
 
 // executeOutputStep(data, context, workspaceId, automationContext, ownerId,
 //                   actingUserId, attribution?, runSubjectEntityId?, producerAgentUserId?)

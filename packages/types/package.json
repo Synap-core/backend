@@ -386,6 +386,14 @@
       "types": "./dist/ask/index.d.ts",
       "import": "./dist/ask/index.js"
     },
+    "./actions": {
+      "types": "./dist/actions/index.d.ts",
+      "import": "./dist/actions/index.js"
+    },
+    "./ask/envelope": {
+      "types": "./dist/ask/envelope.d.ts",
+      "import": "./dist/ask/envelope.js"
+    },
     "./landed": {
       "types": "./dist/landed/index.d.ts",
       "import": "./dist/landed/index.js"

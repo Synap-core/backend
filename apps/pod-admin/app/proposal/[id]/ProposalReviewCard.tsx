@@ -1411,6 +1411,9 @@ export function ProposalReviewBody({
             // On the page's own page, while it waits: an HTML page is
             // drawn in its full-size frame there (decided, it folds).
             fill={place === "object" && !decided}
+            // ...with no Before / After / Lines tabs: comparing versions is
+            // the document's History (D1 v2).
+            pageOnly={place === "object" && !decided}
           />
         )
       ) : move && entityFramed ? (

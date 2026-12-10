@@ -167,8 +167,17 @@ describe("record_observation — recorded through the one writer", () => {
       workspaceId: WS,
       eventId: "row-1",
       producerAgentUserId: "owner-1",
-      automationContext: chain,
+      // THE cause record (R2), never the older wire form.
+      cause: {
+        by: "automation",
+        automationId: "auto-1",
+        transitionId: "run-1",
+        chainId: "run-0",
+        depth: 1,
+        seenAutomationIds: ["auto-0", "auto-1"],
+      },
     });
+    expect(hop![1]).not.toHaveProperty("automationContext");
   });
 });
 

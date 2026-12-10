@@ -202,28 +202,31 @@ async function mcpTools() {
 // ── Events ──────────────────────────────────────────────────────────────────
 
 async function events() {
-  const { OperationalEventTypes, SystemEventTypes } =
+  const { getFactCatalog, OperationalEventTypes, SystemEventTypes } =
     await import("../../packages/events/src/event-types.js");
   const unified = await import("../../packages/types/src/events/unified.js");
 
-  const catalog = Object.entries(
-    OperationalEventTypes as Record<
-      string,
-      {
-        type: string;
-        label: string;
-        domain: string;
-        description: string;
-        filterKeys?: string[];
-      }
-    >
-  ).map(([key, e]) => ({
-    key,
+  // The served catalog (`getFactCatalog`): every entry, its payload as JSON
+  // Schema and its filter keys filled in, the same values tRPC and the AI read.
+  const keyOf = new Map(
+    Object.entries(
+      OperationalEventTypes as Record<string, { type: string }>
+    ).map(([key, e]) => [e.type, key])
+  );
+  const catalog = getFactCatalog().map((e) => ({
+    key: keyOf.get(e.type) ?? e.type,
     type: e.type,
     label: e.label,
     domain: e.domain,
     description: e.description,
-    filterKeys: e.filterKeys ?? [],
+    subject: e.subject,
+    source: e.source,
+    class: e.class,
+    reach: e.reach,
+    reachesMatcher: e.reachesMatcher,
+    waitable: e.waitable,
+    filterKeys: e.filterKeys,
+    payloadSchema: e.payloadSchema,
   }));
   const system = Object.entries(SystemEventTypes as Record<string, string>).map(
     ([key, type]) => ({ key, type })
@@ -244,7 +247,8 @@ async function events() {
     JSON.stringify({
       $comment: GENERATED_BY,
       source: [
-        "packages/events/src/event-types.ts (OperationalEventTypes, SystemEventTypes)",
+        "packages/events/src/event-types.ts (OperationalEventTypes via getFactCatalog, SystemEventTypes)",
+        "packages/types/src/fact-catalog (payload schemas)",
         "packages/types/src/events/unified.ts (naming grammar)",
       ],
       eventCount: catalog.length,
@@ -260,7 +264,7 @@ async function events() {
     "",
     "# Events",
     "",
-    `The pod's event catalog: the ${catalog.length} event types an automation trigger can name.`,
+    `The pod's fact catalog: the ${catalog.length} event types its doors emit or log. ${catalog.filter((e) => e.reach === "fan-out").length} reach reactions and webhooks, ${catalog.filter((e) => e.reachesMatcher).length} of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in \`events.json\`.`,
     "",
     "## Catalog",
     "",
@@ -269,12 +273,12 @@ async function events() {
   for (const d of domains) {
     md.push(`### ${d}`, "");
     md.push(
-      "| Event type | Name | Description | Filter keys |",
-      "| --- | --- | --- | --- |"
+      "| Event type | Name | Description | Subject | Reach | Waitable | Filter keys |",
+      "| --- | --- | --- | --- | --- | --- | --- |"
     );
     for (const e of catalog.filter((x) => x.domain === d))
       md.push(
-        `| \`${e.type}\` | ${cell(e.label)} | ${cell(e.description)} | ${e.filterKeys.map((k) => `\`${cell(k)}\``).join(", ")} |`
+        `| \`${e.type}\` | ${cell(e.label)} | ${cell(e.description)} | \`${e.subject.type}\`: ${cell(e.subject.id)} | ${e.reach === "fan-out" && !e.reachesMatcher ? "fan-out, no trigger" : e.reach} | ${e.waitable ? "yes" : "no"} | ${e.filterKeys.map((k) => `\`${cell(k)}\``).join(", ")} |`
       );
     md.push("");
   }

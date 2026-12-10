@@ -1,6 +1,7 @@
 /**
  * The pod's MAPS as a frame reads them (frame contract 17, graph
- * consolidation step 7): `kinds.map` and `engine.map`, each composed from the
+ * consolidation step 7): `kinds.map`, `engine.map` and the whole graph's
+ * skeleton (`graph.skeleton`, frame contract 20), each composed from the
  * procedures (or, for the engine's lists, the floors) its rows already come
  * from, with the VIEWER's own context (`runFrameReadOp` hands it in with the
  * door's lens). The answer is
@@ -21,33 +22,48 @@ import {
   drizzleSql,
   eq,
   getDb,
+  getActingAgentUserId,
+  getRequestGrant,
   inArray,
+  isNotNull,
   isNull,
+  listableEntityWhere,
   or,
   usableInSpaceWhere,
 } from "@synap/database";
 import {
   automations,
   capabilities,
+  entities,
   links,
   playbookAutomations,
   playbooks,
   profileRelations,
+  relations,
   tools,
 } from "@synap/database/schema";
 import {
   ENGINE_MAP_MAX_PER_TYPE,
   ENGINE_MAP_MAX_TOOLS,
+  GRAPH_SKELETON_MAX_LINKS,
+  GRAPH_SKELETON_MAX_NODES,
+  GRAPH_SKELETON_TITLE_MAX,
   KINDS_MAP_MAX_KINDS,
   KINDS_MAP_MAX_LINKS,
   engineMapAnswer,
+  graphSkeletonAnswer,
   kindsMapAnswer,
   type EngineMapAnswer,
+  type GraphSkeletonRead,
   type KindsMapAnswer,
 } from "@synap-core/types/cell-bridge";
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { entityLensWhere } from "../../access/entity-read-floor.js";
+import { projectLensWhere } from "../../utils/project-scope.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import type { Context } from "../../types/context.js";
 
 /** The tool kinds a playbook's `grants` edge may name that the map draws. */
@@ -111,9 +127,12 @@ export async function readKindsMap(
 /**
  * `engine.map`: the playbooks and automations the viewer reads (the floor
  * of `playbooks.listAllPage` and `automations.list`, read lean: a list
- * door's whole rows, goals and schedules are not needed), together, each up
- * to `ENGINE_MAP_MAX_PER_TYPE`; an automation's tools are the steps its flow
- * calls (`engineMapAnswer`); then, bounded by the
+ * door's whole rows and goals are not needed), together, each up to
+ * `ENGINE_MAP_MAX_PER_TYPE`; an automation's trigger, steps and run counts
+ * and a process's stages are projected to the keys the map and
+ * its panel read (frame contract 25: never a filter's whole object, a step's
+ * parameters or a stage's goal); an automation's tools are the steps its
+ * flow calls (`engineMapAnswer`); then, bounded by the
  * playbooks read, their `playbook_automations` rows and their `grants`
  * edges (through the `links` visibility rule), together; then the granted
  * tools and capabilities the viewer reads, together.
@@ -128,9 +147,13 @@ export async function readEngineMap(
   // The playbooks and automations the viewer reads, with the floor and the
   // narrow-only space filter of `playbooks.listAllPage` and
   // `automations.list` (pod-wide rows stay in a space), projected to what
-  // the map draws: no stage, trigger setting or flow payload is read but an
-  // automation's steps that name a playbook or a tool, each projected to
-  // its type and the keys naming what it calls. One past the cap, so the
+  // the map and its panel read: an automation's steps, each to its type,
+  // its label, the keys naming what it calls and the kind an output writes;
+  // its trigger to its event pattern, the filters a person reads, its
+  // schedule and its webhook source; a process's stages to their name and
+  // the kind of their gate (a process's schedule is an activator: the
+  // automation that runs it is read with the others). No flow payload,
+  // filter object, stage goal or secret is read. One past the cap, so the
   // fold can say the map was cut.
   const flowSteps = drizzleSql<unknown>`(
     select coalesce(jsonb_agg(jsonb_build_object(
@@ -142,14 +165,58 @@ export async function readEngineMap(
         'skillName', step->'data'->>'skillName',
         'toolId', step->'data'->>'toolId',
         'toolName', step->'data'->>'toolName',
-        'label', step->'data'->>'label'
+        'label', step->'data'->>'label',
+        'outputType', step->'data'->>'outputType',
+        'config', jsonb_build_object(
+          'profileSlug', step->'data'->'config'->>'profileSlug',
+          'facetSlug', step->'data'->'config'->>'facetSlug'
+        )
       )
-    )), '[]'::jsonb)
+    ) order by ord), '[]'::jsonb)
     from jsonb_array_elements(
       case when jsonb_typeof(${automations.flowDefinition}->'nodes') = 'array'
         then ${automations.flowDefinition}->'nodes' else '[]'::jsonb end
-    ) as step
-    where step->>'type' in ('playbook_run', 'capability', 'skill', 'tool')
+    ) with ordinality as t(step, ord)
+    where jsonb_typeof(step) = 'object' and step->>'type' <> 'trigger'
+  )`;
+  // The filters a person reads (`engineMapTriggerOf`): a literal or `$eq`.
+  const filterKey = (
+    key: "profileSlug" | "lifecycleProfile" | "to" | "toStatus" | "status"
+  ) =>
+    drizzleSql`${automations.triggerConfig}->'filters'->${drizzleSql.raw(`'${key}'`)}`;
+  const triggerConfig = drizzleSql<unknown>`jsonb_build_object(
+    'eventPattern', ${automations.triggerConfig}->>'eventPattern',
+    'expression', ${automations.triggerConfig}->>'expression',
+    'timezone', ${automations.triggerConfig}->>'timezone',
+    'provider', ${automations.triggerConfig}->>'provider',
+    'profileSlug', ${automations.triggerConfig}->>'profileSlug',
+    'webhookSource', jsonb_build_object(
+      'name', ${automations.triggerConfig}->'webhookSource'->>'name'
+    ),
+    'filters', jsonb_build_object(
+      'profileSlug', ${filterKey("profileSlug")},
+      'lifecycleProfile', ${filterKey("lifecycleProfile")},
+      'to', ${filterKey("to")},
+      'toStatus', ${filterKey("toStatus")},
+      'status', ${filterKey("status")}
+    )
+  )`;
+  // A stage's name and its gate's kind (a string gate, or a stored
+  // `{ kind }`): who does it is `classifyStepRunner`'s, in the fold. Nothing
+  // else of a stage is read.
+  const stageRows = drizzleSql<unknown>`(
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'name', stage->>'name',
+      'gate', case jsonb_typeof(stage->'gate')
+        when 'string' then stage->>'gate'
+        when 'object' then stage->'gate'->>'kind'
+        else null end
+    ) order by ord), '[]'::jsonb)
+    from jsonb_array_elements(
+      case when jsonb_typeof(${playbooks.stages}) = 'array'
+        then ${playbooks.stages} else '[]'::jsonb end
+    ) with ordinality as s(stage, ord)
+    where jsonb_typeof(stage) = 'object'
   )`;
   const [playbookRows, automationRows] = await Promise.all([
     db
@@ -158,6 +225,7 @@ export async function readEngineMap(
         name: playbooks.name,
         status: playbooks.status,
         workspaceId: playbooks.workspaceId,
+        stages: stageRows,
       })
       .from(playbooks)
       .where(
@@ -180,6 +248,11 @@ export async function readEngineMap(
         status: automations.status,
         workspaceId: automations.workspaceId,
         steps: flowSteps,
+        triggerType: automations.triggerType,
+        triggerConfig,
+        runCount: automations.runCount,
+        failureCount: automations.failureCount,
+        lastRunAt: automations.lastRunAt,
       })
       .from(automations)
       .where(
@@ -275,5 +348,186 @@ export async function readEngineMap(
     grants,
     tools: toolRows,
     capabilities: capabilityRows,
+    space: workspaceId,
   });
+}
+
+/** Where the whole graph reads: the host's space, a project, or both (a filter). */
+export interface GraphSkeletonLens {
+  /** The host's space; null = the viewer's whole floor. */
+  workspaceId: string | null;
+  /** Only what is filed in this project (a project lens, or a filter in the space). */
+  projectId?: string | null;
+  /**
+   * Only things and relations homed in these spaces: a project lens read by
+   * a caller whose key is bound to a space or granted some (the project's
+   * spaces that caller reads, `callerProjectSpaces`), so the read is never
+   * wider than the caller's single-space read could be. Pod-wide rows are
+   * then left out, as a space's lens leaves them out.
+   */
+  inSpaces?: readonly string[];
+  /**
+   * The read comes from the Entities page's own placed whole-graph cell
+   * (`isWholeGraphCellKey` on a `cell` surface, judged by the door). Only
+   * then may a pod admin read pod-wide; a cell under review, a cell
+   * version, a draft, a page or any other cell reads the person's floor.
+   */
+  placedWholeGraph?: boolean;
+}
+
+/**
+ * `graph.skeleton` (frame contract 20, decision 2329f2e0): every thing the
+ * viewer reads in the lens and the relations between two of them, packed in
+ * columns by `graphSkeletonAnswer`. Two lean reads, together, no JSONB:
+ *
+ *   - the things: id, kind, title cut in SQL, under the System Map's floor
+ *     (`entityLensWhere`, the same resolver `getSystemMapOverview` reads
+ *     with: role-as-lens, no pod-wide rows in a space) and its listing rule
+ *     (`listableEntityWhere`: no probe, no sample unless in the project),
+ *     narrowed to the project when one is named; most recently changed
+ *     first, one past the ceiling so the fold can say it was cut;
+ *   - the relations between two of those things (both ends semi-joined to
+ *     the same floor), under the `relations` visibility rule (`scopedDb`
+ *     predicate: a space's edges follow membership, a pod-wide edge stays
+ *     its author's), in the same lens.
+ *
+ * A pod admin reading as themself, through the Entities page's own placed
+ * whole-graph cell (`placedWholeGraph`), with no space lens, reads with the
+ * Entities list's scope (`entities.adminList`): every thing of the pod and
+ * the relations between them, the listing rule kept.
+ *
+ * The fold keeps a relation only when both its ends are things it kept, so
+ * a relation to a thing the viewer does not read never crosses. `total`
+ * is counted only when the ceiling was reached.
+ *
+ * `version` is a digest of the answer's content: exact whatever wrote the
+ * change (no `updated_at` discipline needed) and whoever's floor moved. A
+ * host that passes the current one gets `{ unchanged: true, version }`: the
+ * pod still reads, but nothing is sent, parsed or laid out again.
+ */
+/**
+ * Does this read take the Entities list's pod-admin scope? The person is a
+ * pod admin (`isPodAdmin`, the check behind `podAdminProcedure`, which
+ * `entities.adminList` is built on) and reads as themself: no acting agent,
+ * no key bound to a space, no key grant (every API key and AI turn enters
+ * one, even a full-access key: `*`). Stricter than the list on purpose: the
+ * frame door is reachable by keys.
+ */
+async function readsAsPodAdmin(ctx: Context, userId: string): Promise<boolean> {
+  if (
+    ctx.agentUserId ||
+    ctx.keyWorkspaceId ||
+    getActingAgentUserId() ||
+    getRequestGrant() != null
+  ) {
+    return false;
+  }
+  return isPodAdmin(userId);
+}
+
+export async function readGraphSkeleton(
+  ctx: Context,
+  lens: GraphSkeletonLens,
+  held: string | undefined,
+  ceilings: { maxNodes?: number; maxLinks?: number } = {}
+): Promise<GraphSkeletonRead> {
+  const userId = viewer(ctx);
+  // A pod admin's map follows the Entities list (founder, 9 Dec 2026: "Map
+  // follows the List"): `entities.adminList` reads every thing of the pod
+  // for a pod admin (`podAdminProcedure`: `isPodAdmin`, no floor), so the
+  // whole graph does too, pod-wide. Inside a space the floor stays (it
+  // already holds the whole space for whoever the door lets read it, and
+  // the things that carry a role there). Only for the person themself: an
+  // agent, a key bound to a space or granted some keeps the person's floor.
+  const asPodAdmin =
+    lens.placedWholeGraph === true &&
+    !lens.workspaceId &&
+    (await readsAsPodAdmin(ctx, userId));
+  const maxNodes = ceilings.maxNodes ?? GRAPH_SKELETON_MAX_NODES;
+  const maxLinks = ceilings.maxLinks ?? GRAPH_SKELETON_MAX_LINKS;
+  const workspaceLens = lens.workspaceId ?? undefined;
+  const projectId = lens.projectId ?? undefined;
+  const db = await getDb();
+  const inSpaces = lens.inSpaces;
+  const thingsWhere = and(
+    isNull(entities.deletedAt),
+    asPodAdmin ? undefined : entityLensWhere(userId, workspaceLens),
+    inSpaces ? inArray(entities.workspaceId, [...inSpaces]) : undefined,
+    projectId
+      ? and(
+          projectLensWhere(entities.id, projectId),
+          listableEntityWhere({ projectLens: projectId })
+        )
+      : listableEntityWhere({})
+  );
+  const thingIds = db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(thingsWhere);
+  const relationFloor = asPodAdmin
+    ? undefined
+    : scopedDb(AccessContext.from(ctx).withLens(workspaceLens)).predicate(
+        relations
+      );
+  const [things, edges] = await Promise.all([
+    db
+      .select({
+        id: entities.id,
+        type: entities.type,
+        title: drizzleSql<
+          string | null
+        >`left(${entities.title}, ${GRAPH_SKELETON_TITLE_MAX * 2})`,
+      })
+      .from(entities)
+      .where(thingsWhere)
+      .orderBy(desc(entities.updatedAt), asc(entities.id))
+      .limit(maxNodes + 1),
+    db
+      .select({
+        sourceEntityId: relations.sourceEntityId,
+        targetEntityId: relations.targetEntityId,
+        type: relations.type,
+      })
+      .from(relations)
+      .where(
+        and(
+          eq(relations.sourceKind, "entity"),
+          eq(relations.targetKind, "entity"),
+          isNotNull(relations.sourceEntityId),
+          isNotNull(relations.targetEntityId),
+          relationFloor,
+          inSpaces ? inArray(relations.workspaceId, [...inSpaces]) : undefined,
+          // Only relations between two things of the lens: the read is
+          // bounded by the answer's things (a project reads its own links,
+          // not every link of the floor), and the ceiling counts them only.
+          inArray(relations.sourceEntityId, thingIds),
+          inArray(relations.targetEntityId, thingIds)
+        )
+      )
+      .orderBy(desc(relations.createdAt), asc(relations.id))
+      .limit(maxLinks + 1),
+  ]);
+  // Counted only past the ceiling: below it the things read ARE the total.
+  const total =
+    things.length > maxNodes
+      ? ((
+          await db
+            .select({ count: drizzleSql<number>`count(*)::int` })
+            .from(entities)
+            .where(thingsWhere)
+        )[0]?.count ?? things.length)
+      : things.length;
+  const body = graphSkeletonAnswer({
+    entities: things,
+    relations: edges,
+    total,
+    maxNodes,
+    maxLinks,
+  });
+  const version = createHash("sha256")
+    .update(JSON.stringify(body))
+    .digest("base64url")
+    .slice(0, 22);
+  if (held === version) return { unchanged: true, version };
+  return { ...body, version };
 }

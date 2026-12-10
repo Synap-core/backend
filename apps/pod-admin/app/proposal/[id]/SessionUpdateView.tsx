@@ -4,7 +4,8 @@
  * A session update drawn as what it changes (`sessionUpdateView`, the shared
  * reading in `@synap-core/types/proposals/readings`): the step, the outputs
  * marked done or withdrawn, the outputs and criteria added, rewritten or
- * dropped. On the page's own surface (no box: page-grammar §8),
+ * dropped, the agent it hands the session to or takes off it. On the page's
+ * own surface (no box: page-grammar §8),
  * one line per change, each change a MARK (+ added, ✎ rewritten, − dropped),
  * never a word to read first (ui-composition §1).
  */
@@ -13,6 +14,7 @@ import type { ReactNode } from "react";
 import { Check, Minus, Pencil, Plus, type LucideIcon } from "lucide-react";
 import { kindIcon } from "../../_lib/object/kind-icon";
 import { toneMarkClass, toneTextClass } from "../../_lib/tone";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { UnitTone } from "@synap-core/types/units";
 import { proposalPageT } from "./copy";
 import type {
@@ -118,6 +120,21 @@ export function SessionUpdateView({ view }: { view: View }) {
             {t("session.progressValue", { n: view.progress })}
           </span>
         </Line>
+      )}
+      {view.roster && (
+        <div data-session-roster={view.roster.change}>
+          <Line
+            label={t(
+              view.roster.change === "added"
+                ? "session.handTo"
+                : "session.takeOff"
+            )}
+          >
+            <Tag tone={view.roster.change === "added" ? "primary" : "warning"}>
+              {view.roster.agentName ?? resolveObjectNoun("agent")}
+            </Tag>
+          </Line>
+        </div>
       )}
       {view.outputs.length > 0 && (
         <Group label={t("session.outputs")}>

@@ -649,6 +649,31 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "stepRunner.person": "Vous",
   "stepRunner.ai": "Un agent",
   "stepRunner.automatic": "S’exécute tout seul",
+  // ── Agent wake refusals: `agentWake.refusal.<why>` and its fix ──
+  "agentWake.refusal.paused": "En pause",
+  "agentWake.refusal.binding_broken": "Connecteur en panne",
+  "agentWake.refusal.no_template": "Aucun modèle d’agent",
+  "agentWake.refusal.no_template_wake": "Ne démarre qu’à la main",
+  "agentWake.refusal.no_computer": "Aucun ordinateur",
+  "agentWake.refusal.no_waker": "Rien ne peut encore le démarrer",
+  "agentWake.refusal.computer_offline": "Ordinateur hors ligne",
+  "agentWake.refusal.wakes_off": "Réveil désactivé",
+  "agentWake.fix.paused":
+    "Il est en pause. Reprenez-le pour qu’il accepte de nouveau du travail.",
+  "agentWake.fix.binding_broken":
+    "Le connecteur avec lequel il est configuré ne fonctionne pas. Réparez ce connecteur ou configurez-le de nouveau.",
+  "agentWake.fix.no_template":
+    "Aucun modèle d’agent ne correspond à son type. Installez son programme depuis l’onglet Agents de la Marketplace.",
+  "agentWake.fix.no_template_wake":
+    "Son programme ne peut pas être démarré par un ordinateur. Il travaille quand quelqu’un l’ouvre.",
+  "agentWake.fix.no_computer":
+    "Il n’est sur aucun ordinateur. Installez le réveil sur l’ordinateur qui a son programme.",
+  "agentWake.fix.no_waker":
+    "Rien sur son ordinateur ne démarre encore d’agents. Installez le réveil sur cet ordinateur.",
+  "agentWake.fix.computer_offline":
+    "Son ordinateur est hors ligne. Allumez-le ou démarrez Synap dessus.",
+  "agentWake.fix.wakes_off":
+    "Le réveil des agents est désactivé sur son ordinateur. Réactivez-le là-bas.",
   // ── Device statuses: `deviceStatus.<status>` (the Devices page) ──
   "deviceStatus.online": "En ligne",
   "deviceStatus.offline": "Hors ligne",

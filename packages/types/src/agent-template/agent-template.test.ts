@@ -1,7 +1,7 @@
 /**
  * The agent template leaf: every OFFICIAL template the catalog publishes
- * parses (fixture: the `spec` of each `synap-app` `agents/*.agent.yaml`,
- * copied with its commit in `__fixtures__/official-agents.json`), the fields
+ * parses (the `spec` of each `synap-app` `agents/*.agent.yaml`, copied with
+ * its commit in `official-agents.ts`), the fields
  * a computer needs are kept in the stored shape, and each way a template can
  * be wrong is refused with its field named.
  *
@@ -9,23 +9,19 @@
  * catalog's own parity check is round 2), and what a computer does with
  * these fields.
  */
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   AGENT_TEMPLATE_SLUG,
   agentSpecSchema,
   parseAgentTemplateSpec,
+  readAgentAccepts,
   templateRunHash,
 } from "./index.js";
+import { OFFICIAL_AGENT_TEMPLATES } from "./official-agents.js";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const OFFICIAL = (
-  JSON.parse(
-    readFileSync(resolve(HERE, "__fixtures__/official-agents.json"), "utf8")
-  ) as { agents: Record<string, Record<string, unknown>> }
-).agents;
+const OFFICIAL: Record<string, Record<string, unknown>> = Object.fromEntries(
+  OFFICIAL_AGENT_TEMPLATES.map((t) => [t.slug, t.spec])
+);
 
 const CLAUDE = OFFICIAL["claude-code"]!;
 /** Claude Code with every field the computer reads, as round 2 will publish it. */
@@ -134,12 +130,6 @@ describe("each mutation is refused, its field named", () => {
       "a bad accepts value",
       { ...FULL, accepts: ["code", "anything"] },
       /^accepts\.1: accepts is one of code, work-folder(?!,)/,
-    ],
-    [
-      // One name for a playbook run over pod data: `work-folder`.
-      "accepts playbook (a second name for work-folder)",
-      { ...FULL, accepts: ["playbook"] },
-      /^accepts\.0: accepts is one of code, work-folder(?!,)/,
     ],
     [
       "a wake placeholder not in params",
@@ -251,6 +241,30 @@ describe("each mutation is refused, its field named", () => {
     for (const [, raw] of cases)
       expect(agentSpecSchema.safeParse(raw).success).toBe(false);
     expect(agentSpecSchema.safeParse(FULL).success).toBe(true);
+  });
+});
+
+describe('"playbook", the earlier name of work-folder (decision 89041626)', () => {
+  it("the catalog's schema refuses it: a new definition writes work-folder", () => {
+    expect(
+      agentSpecSchema.safeParse({ ...FULL, accepts: ["playbook"] }).success
+    ).toBe(false);
+  });
+
+  it("the pod reads a stored or installed one as work-folder, deduped, so updates of the template keep passing", () => {
+    const r = parseAgentTemplateSpec({
+      ...FULL,
+      accepts: ["playbook", "work-folder", "code"],
+    });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.spec.accepts).toEqual(["work-folder", "code"]);
+    expect(readAgentAccepts(["playbook"])).toEqual(["work-folder"]);
+    // Not a list: returned as it is (absent stays absent).
+    expect(readAgentAccepts(null)).toBeNull();
+    // Any other word is still refused.
+    expect(refusal({ ...FULL, accepts: ["playbooks"] })).toMatch(
+      /^accepts\.0: accepts is one of code, work-folder(?!,)/
+    );
   });
 });
 

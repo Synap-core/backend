@@ -31,6 +31,7 @@ import type { db as Db } from "@synap/database";
 import {
   capabilities as capabilitiesTable,
   links,
+  LINK_UNIQUE_EDGE_CONFLICT,
   tools as toolsTable,
 } from "@synap/database/schema";
 import type { ToolVerbCatalogEntry } from "@synap/database/schema";
@@ -154,15 +155,7 @@ export async function writeExtendsEdge(
       metadata: {},
       createdBy: args.userId,
     })
-    .onConflictDoNothing({
-      target: [
-        links.fromType,
-        links.fromId,
-        links.toType,
-        links.toId,
-        links.linkType,
-      ],
-    });
+    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT);
 }
 
 /** The add-on's skills that are still members of its base: the ones to move. */

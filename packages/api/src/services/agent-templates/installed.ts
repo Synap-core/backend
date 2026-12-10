@@ -10,17 +10,26 @@ import { agentTemplates } from "@synap/database/schema";
 import { readMarketSource } from "../capabilities/market-source.js";
 import {
   SURFACE_HARNESS_SLUGS,
+  type HarnessDoor,
+  type HarnessTemplate,
   type McpToolGroupName,
   type McpToolProfile,
 } from "@synap-core/types/agents";
 import {
+  readAgentAccepts,
   templateRunHash,
   type AgentAccept,
+  type AgentTemplateLaunch,
+  type AgentTemplateReopen,
   type AgentTemplateRun,
   type AgentTemplateWake,
 } from "@synap-core/types/agent-template";
 
-export interface InstalledAgentTemplate {
+/**
+ * An installed template, as the roster and the harness readers
+ * (`resolveHarnessFacts`: launch and reopen doors, account door) read it.
+ */
+export interface InstalledAgentTemplate extends HarnessTemplate {
   slug: string;
   name: string;
   harness: string;
@@ -34,14 +43,20 @@ export interface InstalledAgentTemplate {
   run: AgentTemplateRun | null;
   /** The work it accepts (`agent_templates.accepts`); `null` = every protocol. */
   accepts: AgentAccept[] | null;
+  /** How a person starts a new conversation with it; null = not declared. */
+  launch: AgentTemplateLaunch | null;
+  /** How one of its conversations is reopened; null = not declared. */
+  reopen: AgentTemplateReopen | null;
+  /** How it reaches the pod; null = not declared (the floor's apply). */
+  doors: HarnessDoor[] | null;
   /** The catalog version it was installed (or last converged) at. */
   version: string | null;
 }
 
-export async function loadInstalledAgentTemplates(): Promise<
-  InstalledAgentTemplate[]
-> {
-  const rows = await db
+export async function loadInstalledAgentTemplates(
+  database: typeof db = db
+): Promise<InstalledAgentTemplate[]> {
+  const rows = await database
     .select({
       slug: agentTemplates.slug,
       name: agentTemplates.name,
@@ -51,7 +66,18 @@ export async function loadInstalledAgentTemplates(): Promise<
       wake: agentTemplates.wake,
       run: agentTemplates.run,
       accepts: agentTemplates.accepts,
-      metadata: agentTemplates.metadata,
+      launch: agentTemplates.launch,
+      reopen: agentTemplates.reopen,
+      doors: agentTemplates.doors,
+      // Of the metadata bag, only what `readMarketSource` reads for the
+      // version: its baseline (a whole catalog definition) is reduced to
+      // whether there is one.
+      marketSource: drizzleSql<Record<string, unknown> | null>`CASE
+        WHEN ${agentTemplates.metadata} -> 'marketSource' IS NOT NULL THEN jsonb_build_object(
+          'packageSlug', ${agentTemplates.metadata} #> '{marketSource,packageSlug}',
+          'packageVersion', ${agentTemplates.metadata} #> '{marketSource,packageVersion}',
+          'baseline', CASE WHEN jsonb_typeof(${agentTemplates.metadata} #> '{marketSource,baseline}') IN ('object', 'array') THEN '{}'::jsonb END)
+        END`,
     })
     .from(agentTemplates);
   return rows.map((r) => ({
@@ -63,8 +89,13 @@ export async function loadInstalledAgentTemplates(): Promise<
     wakes: r.wake != null,
     wake: r.wake ?? null,
     run: r.run ?? null,
-    accepts: r.accepts ?? null,
-    version: readMarketSource(r.metadata)?.packageVersion ?? null,
+    accepts: readAgentAccepts(r.accepts) ?? null,
+    launch: r.launch ?? null,
+    reopen: r.reopen ?? null,
+    doors: r.doors ?? null,
+    version:
+      readMarketSource({ marketSource: r.marketSource })?.packageVersion ??
+      null,
   }));
 }
 
@@ -73,9 +104,9 @@ export async function loadInstalledAgentTemplates(): Promise<
  * computer's key may connect by itself, one agent per computer, like Claude
  * Code (decision 59c75aab; founder, 2026-11-07: "a type an installed agent
  * template names always takes the per-computer engine path"). It is the
- * `harness` of every INSTALLED agent template, over the built-in harness
- * registry's surface rows, which stay the floor for a pod whose catalog has
- * not installed its templates yet. Any other type (a custom name) is asked
+ * `harness` of every INSTALLED agent template, over the harness floor's
+ * surface rows (the official templates, `AGENT_HARNESSES`), which stay the
+ * floor for a pod whose catalog has not installed its templates yet. Any other type (a custom name) is asked
  * for as the person (`asPerson`). A failed read throws: "not an engine" and
  * "could not tell" are different answers.
  */
@@ -136,9 +167,10 @@ export async function loadTemplateToolSurface(
 /**
  * An installed template as `GET /api/hub/agent-templates/:slug` serves it to
  * a computer: what it needs to detect, connect and run the program, so it
- * keeps no copy of its own. `tried` is the EFFECTIVE one: the catalog's
- * (official templates only, `install.ts`), or a run that proved THIS wake and
- * run on this pod (`tried_hash` = their `templateRunHash`, decision 99fec634).
+ * keeps no copy of its own. `tried` is the EFFECTIVE one: a run that proved
+ * THIS wake and run on this pod (`tried_hash` = their `templateRunHash`,
+ * decision 99fec634), or the official catalog's word while the template's
+ * wake and run still equal the catalog's (a person's edit of either ends it).
  * A failed read throws.
  */
 export async function loadServedAgentTemplates(slug?: string) {
@@ -156,6 +188,10 @@ export async function loadServedAgentTemplates(slug?: string) {
       version: drizzleSql<
         string | null
       >`${agentTemplates.metadata} #>> '{marketSource,packageVersion}'`,
+      // The catalog's wake and run as last converged (the update baseline):
+      // what the catalog's `tried` speaks of.
+      catalogWake: drizzleSql<AgentTemplateWake | null>`${agentTemplates.metadata} #> '{marketSource,baseline,wake}'`,
+      catalogRun: drizzleSql<AgentTemplateRun | null>`${agentTemplates.metadata} #> '{marketSource,baseline,run}'`,
     })
     .from(agentTemplates);
   const rows = slug
@@ -163,19 +199,25 @@ export async function loadServedAgentTemplates(slug?: string) {
     : await q.orderBy(agentTemplates.slug);
   return Promise.all(
     rows.map(async (r) => {
-      const triedHere =
-        r.triedHash != null &&
-        r.triedHash === (await templateRunHash({ wake: r.wake, run: r.run }));
+      const runHash = await templateRunHash({ wake: r.wake, run: r.run });
+      const triedHere = r.triedHash != null && r.triedHash === runHash;
+      // `tried` holds only the official catalog's word (any other template
+      // installs and updates false): it speaks of the catalog's wake and
+      // run, so it holds while the template still runs exactly those.
+      const triedByCatalog =
+        r.tried &&
+        runHash ===
+          (await templateRunHash({ wake: r.catalogWake, run: r.catalogRun }));
       return {
         slug: r.slug,
         name: r.name,
         harness: r.harness,
         aliases: Array.isArray(r.aliases) ? r.aliases : [],
         worker: r.worker,
-        tried: r.tried || triedHere,
+        tried: triedHere || triedByCatalog,
         detect: r.detect ?? null,
         mcp: r.mcp ?? null,
-        accepts: r.accepts ?? null,
+        accepts: readAgentAccepts(r.accepts) ?? null,
         requires: r.requires ?? null,
         run: r.run ?? null,
         wake: r.wake ?? null,

@@ -57,6 +57,7 @@ import {
   INSTALLATION_REQUEST_ACTIONS,
   listComputerOwnInstallations,
   listInstallations,
+  INSTALLATION_WAITING_REASONS,
   loadPersonsComputer,
   resolveCallerComputer,
   type ComputerRef,
@@ -126,6 +127,16 @@ const InstallationSchema = z
       .nullable()
       .describe(
         "What the tool last said about itself (running, paused by the person, or stopped with its reason); null when it said nothing or what it said is older than its check window"
+      ),
+    waiting: z
+      .object({
+        reason: z.enum(INSTALLATION_WAITING_REASONS),
+        text: z.string(),
+        since: z.string().nullable(),
+      })
+      .nullable()
+      .describe(
+        "Why a planned installation has not started: the switch is off (INSTALLS_OFF), it is on but no live key of the computer carries it (INSTALLS_KEY_MISSING), no job of it is queued because it waits for a prerequisite (PREREQUISITE) or nothing queued it (NOT_QUEUED), the computer's runner never asked for work (RUNNER_NEVER_SEEN) or not since `since` (RUNNER_QUIET), else QUEUED; `text` is the sentence for the person. Null when it is not planned or a job of it is running"
       ),
     updatedAt: z.string(),
   })
