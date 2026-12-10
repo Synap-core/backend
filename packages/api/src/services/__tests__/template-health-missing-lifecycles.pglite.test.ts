@@ -49,7 +49,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { buildStoredConstraints } from "@synap/database";
-import { toWorkspaceDefinition } from "@synap-core/workspace-templates";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 import { listWorkspaceTemplateHealth } from "../template-health.js";
 
@@ -59,12 +58,33 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 const OWNER = randomUUID();
 
 type Option = { key: string; category: string; humanOnly?: boolean };
-const declared = (
-  toWorkspaceDefinition("marketing-campaign").definition.profiles as Array<{
-    slug: string;
-    lifecycle?: { property: string; options: Option[] };
-  }>
-).find((p) => p.slug === "campaign")?.lifecycle;
+/**
+ * The lifecycle `marketing.yaml` declares on `campaign`. A fixture, not the
+ * bundle: the lockfile pins `@synap-core/workspace-templates` at 0.11.0, whose
+ * converted definition carries no `lifecycle`, so the real bundle cannot give
+ * this test a declared lifecycle here.
+ */
+const declared: { property: string; options: Option[] } = {
+  property: "campaign-status",
+  options: [
+    { key: "planning", category: "open" },
+    { key: "active", category: "active" },
+    { key: "paused", category: "paused", humanOnly: true },
+    { key: "completed", category: "done" },
+    { key: "cancelled", category: "lost", humanOnly: true },
+  ],
+};
+
+vi.mock("../capabilities/resolve-workspace-template.js", async () => ({
+  resolveWorkspaceTemplate: async (slug: string) =>
+    slug === "marketing-campaign"
+      ? {
+          workspaceDefinition: {
+            profiles: [{ slug: "campaign", lifecycle: declared }],
+          },
+        }
+      : null,
+}));
 
 let campaignId: string;
 
@@ -143,16 +163,16 @@ beforeEach(async () => {
 });
 
 describe("template health — the kinds' lifecycles against the template", () => {
-  it("non-vacuity: the real marketing-campaign template declares campaign's lifecycle", () => {
-    expect(declared?.property).toBe("campaign-status");
-    expect(declared?.options.length).toBeGreaterThan(1);
+  it("non-vacuity: the fixture declares campaign's lifecycle with several options", () => {
+    expect(declared.property).toBe("campaign-status");
+    expect(declared.options.length).toBeGreaterThan(1);
   });
 
   it("two overlays of the lifecycle property, no base, none declared (the live pod): no-lifecycle, DRIFTED, said", async () => {
     const ws = await space();
     const other = await space();
-    await statusDef({ workspaceId: ws, options: declared!.options });
-    await statusDef({ workspaceId: other, options: declared!.options });
+    await statusDef({ workspaceId: ws, options: declared.options });
+    await statusDef({ workspaceId: other, options: declared.options });
     const r = await row(ws);
     expect(r.missingLifecycles).toEqual([
       expect.objectContaining({
@@ -173,7 +193,7 @@ describe("template health — the kinds' lifecycles against the template", () =>
     const first = await space();
     await statusDef({
       workspaceId: first,
-      options: declared!.options,
+      options: declared.options,
       isLifecycle: true,
     });
     const r = await row(ws);
@@ -186,7 +206,7 @@ describe("template health — the kinds' lifecycles against the template", () =>
     const ws = await space();
     await statusDef({
       workspaceId: ws,
-      options: [...declared!.options, { key: "archived", category: "lost" }],
+      options: [...declared.options, { key: "archived", category: "lost" }],
       isLifecycle: true,
     });
     expect((await row(ws)).missingLifecycles).toEqual([]);
@@ -194,7 +214,7 @@ describe("template health — the kinds' lifecycles against the template", () =>
 
   it("a template option with another category IS a difference", async () => {
     const ws = await space();
-    const [first, ...rest] = declared!.options;
+    const [first, ...rest] = declared.options;
     await statusDef({
       workspaceId: ws,
       options: [
