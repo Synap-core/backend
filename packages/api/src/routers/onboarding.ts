@@ -935,7 +935,10 @@ export const onboardingRouter = router({
       const hasPrimarySurface = home != null;
       const primarySurfaceKind = (() => {
         if (!home) return undefined;
-        if (home.body === "app") return home.appId ? "app" : "url";
+        // `as const`: the answer's type stays the literal union the shared
+        // hook reads ("app" | "url" | "other"), never widened to string.
+        if (home.body === "app")
+          return home.appId ? ("app" as const) : ("url" as const);
         return "other" as const;
       })();
       const signals = {
