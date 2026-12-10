@@ -71,7 +71,10 @@ import { invalidCatalogDefinition } from "../services/package-updates/refusals.j
 import { emitSideEffects, getBoss } from "@synap/events";
 import { storage } from "@synap/storage";
 import { workspaceRuntimePrimarySurfaceSchema } from "../schemas/workspace-primary-surface.js";
-import { visualIdentitySchema } from "../schemas/visual-identity.js";
+import {
+  identityIconSchema,
+  visualIdentitySchema,
+} from "../schemas/visual-identity.js";
 import { assertPrimarySurfaceOpens } from "../services/workspace-primary-surface-check.js";
 import { normalizeHealthIgnore } from "../services/space-contract/space-health.js";
 import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
@@ -875,6 +878,81 @@ const coreProcedures = {
           ignore.reason === null
             ? "Health ignore removed."
             : "Health ignore recorded.",
+      };
+    }),
+
+  /**
+   * Set (or, with `null`, clear) a space's icon: `settings.identity.icon`,
+   * the one value the icon picker writes. `update` REPLACES the whole settings
+   * blob, so this is the door that touches only that key
+   * (`WorkspaceRepository.setIdentityIcon`). Same gate as `update`
+   * (`workspace/update`: the person's own edit applies, an agent proposes);
+   * the icon is checked by the ONE identity schema BEFORE the gate, so a
+   * proposal can never carry a value the approval would refuse.
+   */
+  setIdentityIcon: protectedProcedure
+    .input(
+      z.object({
+        workspaceId: z.string().uuid(),
+        /** One emoji or `glyph:<lucide-name>`; `null` clears it. */
+        icon: identityIconSchema.nullable(),
+        /** Why, in the person's words: shown to the reviewer. */
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const data = {
+        id: input.workspaceId,
+        operation: "set_identity_icon",
+        icon: input.icon,
+      };
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        subjectType: "workspace" as const,
+        action: "update" as const,
+        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        data,
+      });
+      if ("denied" in perm && perm.denied) {
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      }
+      if ("granted" in perm && !perm.granted) {
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          message: "Changing the icon requires approval.",
+        };
+      }
+
+      const dbConn = await getDb();
+      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
+      await workspaceRepo.setIdentityIcon(
+        input.workspaceId,
+        input.icon,
+        ctx.userId
+      );
+
+      auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data,
+      });
+      emitSideEffects({
+        subjectType: "workspace",
+        action: "update",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
+
+      return {
+        status: "updated" as const,
+        message: input.icon === null ? "Icon cleared." : "Icon set.",
       };
     }),
 

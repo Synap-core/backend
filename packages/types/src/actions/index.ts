@@ -66,6 +66,15 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *     The host sends `fingerprint` as `askFingerprint` and asks the door to
  *     refuse a question that is no longer open (an answer given meanwhile),
  *     so a second answer is refused, never written over the first.
+ *   set-project-icon → `projects.update`, on a project: `icon` (one emoji,
+ *     `glyph:<lucide-name>`, or null for the initials).
+ *   set-space-icon → `workspaces.setIdentityIcon`, on a space: the same
+ *     `icon`, stored at `settings.identity.icon` without touching any other
+ *     setting (`workspaces.update` REPLACES settings, so it is not the door).
+ *     Both are the person's own edit from the icon picker cell; the pod
+ *     checks the icon's grammar (`isProjectIcon`) and the permission, and an
+ *     untrusted caller's write is a proposal. They carry no fingerprint to
+ *     compare: the cell sends a constant one and the host ignores it.
  */
 export const BLOCK_ACTIONS = {
   "answer-ask": {
@@ -73,6 +82,22 @@ export const BLOCK_ACTIONS = {
     subjectKind: "session",
     input: { slot: "string!", text: "text", value: "object" },
     oneOf: ["text", "value"],
+    confirm: false,
+    destructive: false,
+  },
+  "set-project-icon": {
+    door: "projects.update",
+    subjectKind: "project",
+    input: { icon: "string|null" },
+    oneOf: ["icon"],
+    confirm: false,
+    destructive: false,
+  },
+  "set-space-icon": {
+    door: "workspaces.setIdentityIcon",
+    subjectKind: "space",
+    input: { icon: "string|null" },
+    oneOf: ["icon"],
     confirm: false,
     destructive: false,
   },
@@ -209,10 +234,12 @@ export function pickBlockActionInput(
   input: unknown
 ):
   | {
-      ok: true;
-      action: "answer-ask";
-      input: BlockActionInput<"answer-ask">;
-    }
+      [A in BlockActionSlug]: {
+        ok: true;
+        action: A;
+        input: BlockActionInput<A>;
+      };
+    }[BlockActionSlug]
   | { ok: false; error: string } {
   if (!isBlockActionSlug(action))
     return { ok: false, error: blockActionUnknown(String(action)) };

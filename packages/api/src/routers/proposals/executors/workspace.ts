@@ -918,6 +918,33 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: targetWorkspaceId };
       }
 
+      // `workspaces.setIdentityIcon` — set or clear the space's icon. The icon
+      // is re-read through the SAME schema as the procedure, then the ONE
+      // writer that touches only `settings.identity.icon`.
+      if (inner.operation === "set_identity_icon") {
+        const { identityIconSchema } =
+          await import("../../../schemas/visual-identity.js");
+        const parsedIcon = identityIconSchema.nullable().safeParse(inner.icon);
+        if (!parsedIcon.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Icon proposal has an invalid icon",
+          });
+        }
+        const { getDb, eventRepository, WorkspaceRepository } =
+          await import("@synap/database");
+        const dbConn = await getDb();
+        const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
+        await workspaceRepo.setIdentityIcon(
+          targetWorkspaceId,
+          parsedIcon.data,
+          userId
+        );
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
       // `workspaces.setHealthIgnore` — record or remove one space health
       // ignore. Re-read through the SAME normalizer as the procedure (the key
       // grammar, the required trimmed reason), then the ONE atomic writer.

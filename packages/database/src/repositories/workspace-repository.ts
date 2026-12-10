@@ -417,6 +417,52 @@ export class WorkspaceRepository extends BaseRepository<
   }
 
   /**
+   * THE ONE WRITER of a space's icon (`settings.identity.icon`). `workspaces.
+   * update` REPLACES the whole settings blob and clients only hold a
+   * projection of it, so a client cannot set one nested key through it
+   * without erasing the rest. This touches ONLY `identity.icon` in one atomic
+   * statement: the colour slot beside it and every other setting stay as
+   * stored. `null` removes the icon (the initials show again); an `identity`
+   * left empty by that is removed too. The caller has validated the icon
+   * (`identityIconSchema`).
+   */
+  async setIdentityIcon(
+    id: string,
+    icon: string | null,
+    userId: string
+  ): Promise<Workspace> {
+    const stored = sql`CASE
+      WHEN jsonb_typeof(${workspaces.settings}->'identity') = 'object'
+        THEN ${workspaces.settings}->'identity'
+      ELSE '{}'::jsonb
+    END`;
+    const next =
+      icon === null
+        ? sql`(${stored}) - 'icon'`
+        : sql`(${stored}) || jsonb_build_object('icon', ${icon}::text)`;
+    const [workspace] = await this.db
+      .update(workspaces)
+      .set({
+        settings: sql`jsonb_set(
+          COALESCE(${workspaces.settings}, '{}'::jsonb),
+          '{identity}',
+          ${next},
+          true
+        )`,
+        updatedAt: new Date(),
+      } as Partial<NewWorkspace>)
+      .where(eq(workspaces.id, id))
+      .returning();
+
+    if (!workspace) {
+      throw new Error("Workspace not found");
+    }
+
+    await this.emitWorkspaceCompleted("update", workspace, userId);
+    return workspace;
+  }
+
+  /**
    * THE ONE WRITER of `settings.exposurePolicy` (Sites W2 S3). Called only by
    * the owner's `shares.setPolicy`, which validates the value against the
    * policy schema first. `null` removes the key (back to the code default).
