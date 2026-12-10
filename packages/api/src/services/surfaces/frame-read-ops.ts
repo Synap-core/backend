@@ -619,9 +619,12 @@ export async function runFrameReadOp(
       const { viewsRouter } = await import("../../routers/views.js");
       // One page of the STORED query (`cellBridgeViewPage`, the one parser
       // every host uses); absent, the view's own stored pair.
+      // Lean: a frame's tile draws the rows, never the relations between
+      // them (`includeRelations: false`, report 1eb818d9 #13).
       return viewsRouter.createCaller(ctx).execute({
         id: required(op, "an id", str(p.id)),
         ...cellBridgeViewPage(p),
+        includeRelations: false,
       });
     }
     case "profiles.get": {
