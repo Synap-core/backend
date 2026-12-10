@@ -22804,12 +22804,12 @@ declare const OperationalEventTypes: {
 			event: import("zod").ZodOptional<import("zod").ZodString>;
 			inboundDeliveryId: import("zod").ZodString;
 			payload: import("zod").ZodUnknown;
-			subscriptionId: import("zod").ZodString;
+			subscriptionId: import("zod").ZodNullable<import("zod").ZodString>;
 		}, import("zod/v4/core").$strip>;
 		readonly reach: "fan-out";
 		readonly source: "connector:*";
 		readonly subject: {
-			readonly id: "the source subscription";
+			readonly id: "the source subscription, else the stored delivery";
 			readonly type: "external_webhook";
 		};
 		readonly type: "external_webhook.received.completed";
@@ -23361,6 +23361,7 @@ declare const OperationalEventTypes: {
 			account: import("zod").ZodOptional<import("zod").ZodString>;
 			deepLink: import("zod").ZodOptional<import("zod").ZodString>;
 			externalId: import("zod").ZodString;
+			inboundDeliveryId: import("zod").ZodOptional<import("zod").ZodString>;
 			preview: import("zod").ZodOptional<import("zod").ZodString>;
 			provider: import("zod").ZodString;
 			rawData: import("zod").ZodOptional<import("zod").ZodUnknown>;
@@ -23371,7 +23372,7 @@ declare const OperationalEventTypes: {
 		readonly reach: "fan-out";
 		readonly source: "connector:n8n";
 		readonly subject: {
-			readonly id: "the inbox item";
+			readonly id: "the stored delivery (`inbound_deliveries.id`, also `inboundDeliveryId`), stable across retries";
 			readonly type: "inbox_item";
 		};
 		readonly type: "inbox_item.received.completed";
