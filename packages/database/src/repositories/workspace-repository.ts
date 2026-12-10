@@ -376,7 +376,10 @@ export class WorkspaceRepository extends BaseRepository<
    * `reason: null` removes that key. ONE atomic UPDATE: the new map is built
    * from the stored one inside the statement, so two concurrent ignores (or an
    * ignore racing a rename or a start-page change) never lose each other's
-   * write, and every other setting and every other ignore is carried over.
+   * write, and every other setting and every other ignore is carried over. A
+   * stored `settings` that is not a JSON object (null, an array, a scalar) is
+   * treated as `{}` (jsonb_set leaves a non-object unchanged, which would
+   * answer "recorded" with nothing written).
    * The caller validates the key and the reason (`workspaces.setHealthIgnore`).
    */
   async setHealthIgnore(
@@ -398,7 +401,11 @@ export class WorkspaceRepository extends BaseRepository<
       .update(workspaces)
       .set({
         settings: sql`jsonb_set(
-          COALESCE(${workspaces.settings}, '{}'::jsonb),
+          CASE
+            WHEN jsonb_typeof(${workspaces.settings}) = 'object'
+              THEN ${workspaces.settings}
+            ELSE '{}'::jsonb
+          END,
           '{healthIgnores}',
           ${next},
           true
