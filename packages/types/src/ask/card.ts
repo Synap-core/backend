@@ -74,7 +74,8 @@ import {
 export { ASK_MODES_ENDING_WITH_SESSION, askEndsWithSession };
 import { holdDevRefLabel } from "../lifecycle/hold.js";
 import { formatAbsoluteDate } from "../value-format/dates.js";
-import { parseResolvesWhen, type AskResolvesWhen } from "./slot-fields.js";
+import { parseWaitUntil } from "../waits/until.js";
+import type { AskResolvesWhen } from "./slot-fields.js";
 
 // ─── Copy ───────────────────────────────────────────────────────────────────
 
@@ -447,7 +448,7 @@ export function describeResolvesWhen(
   rw: AskResolvesWhen | null | undefined,
   opts: { locale?: Locale; name?: string | null; now?: number } = {}
 ): string | null {
-  const target = parseResolvesWhen(rw);
+  const target = parseWaitUntil(rw);
   if (!target) return null;
   const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
   const t = askT(locale);
@@ -464,7 +465,7 @@ export function describeResolvesWhen(
       ? t("ask.resolvesWhen.answered", { named, name })
       : t("ask.resolvesWhen.proposalDecided");
   }
-  if (target.kind === "dev") {
+  if (target.kind === "fact") {
     const ref = target.ref;
     const label = holdDevRefLabel(ref);
     if (ref.kind === "main")

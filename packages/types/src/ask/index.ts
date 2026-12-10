@@ -1848,7 +1848,6 @@ export {
 export {
   ASK_SUBJECT_KEY_MAX_CHARS,
   ASK_ON_LAPSE,
-  RESOLVES_WHEN_DATE_PREFIX,
   RESOLVES_WHEN_MOVES_MAX_CHARS,
   AskSubjectKeySchema,
   AskResolvesWhenSchema,
@@ -1858,13 +1857,10 @@ export {
   AskMergedIntoSchema,
   isAskSubjectKey,
   normalizeAskSubjectKey,
-  parseResolvesWhen,
-  resolvesWhenProblem,
   type AskResolvesWhen,
   type AskOnLapse,
   type AskResolvedBy,
   type AskMergedInto,
-  type ResolvesWhenTarget,
 } from "./slot-fields.js";
 
 /** A room post's marker and its one reader — see `./room-post.ts`. */

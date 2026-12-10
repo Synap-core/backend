@@ -38,9 +38,10 @@ import {
   AskResolvedBySchema,
   AskResolvesWhenSchema,
   AskSubjectKeySchema,
-  parseResolvesWhen,
   type AskOnLapse,
 } from "./slot-fields.js";
+import { UNTIL_DATE_PREFIX, parseUntilDate } from "../lifecycle/hold.js";
+import { parseWaitUntil, waitDayStart } from "../waits/until.js";
 
 // ─── The numbers ────────────────────────────────────────────────────────────
 
@@ -133,8 +134,7 @@ export const FILE_ASK_REFUSAL_FIX: Readonly<
     "Add `ask.stakes`: 'routine' (input you need) or 'commitment' (deploy, spend, publish, delete, anything irreversible).",
   subject_key_invalid:
     "Give `subjectKey` as '<namespace>:<what>' with no spaces (e.g. 'pr:synap-core/backend#1694'), or leave it out.",
-  resolves_when_invalid:
-    "Give `resolvesWhen` as {moves, to?}: the hold `until` forms ('pr:<owner/name>#<n>', 'entity:<id>', 'answer:<session id>/<slot>'…) or 'date:<ISO>' in the future.",
+  resolves_when_invalid: `Give \`resolvesWhen\` as {moves, to?}: the hold \`until\` forms ('pr:<owner/name>#<n>', 'entity:<id>', 'answer:<session id>/<slot>'…) or '${UNTIL_DATE_PREFIX}<ISO>' in the future.`,
   resolves_when_not_yours:
     "`resolvesWhen` may wait on an answer or a proposal of YOUR own sessions only.",
   lapse_too_long: `Give \`lapsesAt\` at most ${ASK_LAPSE_DAYS} days ahead, or leave it out (${ASK_LAPSE_DAYS} days).`,
@@ -327,7 +327,11 @@ function isCompleteEnvelope(
  */
 export function askEnvelopeProblems(
   input: unknown,
-  opts: { now?: Date | number } = {}
+  opts: {
+    now?: Date | number;
+    /** The owner's IANA zone: a day-only `resolvesWhen` date is due at that day's start in it (UTC when absent). */
+    timeZone?: string | null;
+  } = {}
 ):
   | { ok: true; envelope: AskEnvelope }
   | { ok: false; refusals: FileAskRefusal[] } {
@@ -363,9 +367,18 @@ export function askEnvelopeProblems(
         `lapsesAt is more than ${ASK_LAPSE_DAYS} days ahead.`
       );
   }
-  const target = parseResolvesWhen(env.resolvesWhen);
-  if (target?.kind === "date" && Date.parse(target.at) <= now)
-    add("resolves_when_invalid", "resolvesWhen 'date:' is already past.");
+  const target = parseWaitUntil(env.resolvesWhen);
+  if (target?.kind === "date") {
+    // A calendar day is due at its START in the owner's zone (plan W5: UTC
+    // when none is known), an instant at itself: never UTC midnight by habit.
+    const date = parseUntilDate(target.at);
+    const dueAt =
+      date?.kind === "day"
+        ? waitDayStart(date.day, opts.timeZone).getTime()
+        : Date.parse(target.at);
+    if (dueAt <= now)
+      add("resolves_when_invalid", "resolvesWhen's date is already past.");
+  }
   if (isAskAnswerByPast(env.ask.answerBy, now))
     add("envelope_invalid", ASK_ANSWER_BY_PAST_MESSAGE);
   return refusals.length

@@ -30,9 +30,9 @@ import {
   AskResolvesWhenSchema,
   AskSubjectKeySchema,
   normalizeAskSubjectKey,
-  parseResolvesWhen,
-  resolvesWhenProblem,
 } from "./slot-fields.js";
+import { untilProblem } from "../lifecycle/hold.js";
+import { parseWaitUntil } from "../waits/until.js";
 import { resolveObjectNoun, resolveStatusLabel } from "../vocabulary/index.js";
 
 const NOW = Date.parse("2026-12-08T12:00:00.000Z");
@@ -198,6 +198,20 @@ describe("askEnvelopeProblems: every refusal names its code", () => {
     ).toBe(true);
   });
 
+  it("judges a day-only `date:` by its START in the owner's zone, not UTC midnight (S6)", () => {
+    const v = { ...valid(), resolvesWhen: { moves: "date:2026-12-09" } };
+    // NOW is 2026-12-08T12:00Z. 9 Dec starts at 9 Dec 00:00Z in UTC (ahead) but
+    // at 8 Dec 10:00Z in Kiritimati (UTC+14): already past there.
+    expect(codesOf(v)).toEqual([]);
+    const inZone = askEnvelopeProblems(v, {
+      now: NOW,
+      timeZone: "Pacific/Kiritimati",
+    });
+    expect(inZone.ok ? [] : inZone.refusals.map((r) => r.code)).toEqual([
+      "resolves_when_invalid",
+    ]);
+  });
+
   it("a commitment never lapses into an answer", () => {
     const v = valid();
     expect(
@@ -289,22 +303,28 @@ describe("subjectKey", () => {
 });
 
 describe("resolvesWhen: the hold `until` grammar, plus date:", () => {
+  // The schema's own rule: THE one `until` rule, shape only.
+  const resolvesWhenProblem = (rw: { moves: string; to?: string }) =>
+    untilProblem(
+      { ...rw, moves: rw.moves.trim() },
+      { field: "resolvesWhen", dateRef: true }
+    );
   const ok = (moves: string, to?: string) => {
     const rw = to === undefined ? { moves } : { moves, to };
     expect(resolvesWhenProblem(rw), `${moves} ${to ?? ""}`).toBeNull();
     expect(AskResolvesWhenSchema.safeParse(rw).success).toBe(true);
-    return parseResolvesWhen(rw);
+    return parseWaitUntil(rw);
   };
   const bad = (moves: string, to?: string) => {
     const rw = to === undefined ? { moves } : { moves, to };
     expect(resolvesWhenProblem(rw), `${moves} ${to ?? ""}`).not.toBeNull();
     expect(AskResolvesWhenSchema.safeParse(rw).success).toBe(false);
-    expect(parseResolvesWhen(rw)).toBeNull();
+    expect(parseWaitUntil(rw)).toBeNull();
   };
 
   it("a pull request, with every `to` it accepts", () => {
     expect(ok("pr:synap-core/backend#1694")).toEqual({
-      kind: "dev",
+      kind: "fact",
       ref: { kind: "pr", repo: "synap-core/backend", number: 1694 },
       to: null,
     });
@@ -322,7 +342,7 @@ describe("resolvesWhen: the hold `until` grammar, plus date:", () => {
 
   it("a repo's main, a devbox job, the pod's AI", () => {
     expect(ok("main:synap-core/backend")).toMatchObject({
-      kind: "dev",
+      kind: "fact",
       ref: { kind: "main" },
     });
     bad("main:synap-core/backend", "merged");

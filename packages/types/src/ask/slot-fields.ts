@@ -25,15 +25,7 @@
  * `isAskInstant` is called at parse time only.
  */
 import { z } from "zod";
-import {
-  holdProblem,
-  parseHoldDevRef,
-  parseHoldMovesRef,
-  parseHoldWaitRef,
-  type HoldDevRef,
-  type HoldWaitRef,
-} from "../lifecycle/hold.js";
-import type { TransitionSubjectType } from "../lifecycle/index.js";
+import { untilProblem } from "../lifecycle/hold.js";
 import { isAskInstant } from "./index.js";
 
 // ─── Subject key ────────────────────────────────────────────────────────────
@@ -77,9 +69,6 @@ export const AskSubjectKeySchema = z
 
 // ─── resolvesWhen ───────────────────────────────────────────────────────────
 
-/** The extra `moves` form a question may close on: a calendar moment. */
-export const RESOLVES_WHEN_DATE_PREFIX = "date:";
-
 /** Bound on `resolvesWhen.moves` (a slot wait names a slot of up to 500). */
 export const RESOLVES_WHEN_MOVES_MAX_CHARS = 600;
 
@@ -93,87 +82,12 @@ export interface AskResolvesWhen {
   to?: string;
 }
 
-/** What a `resolvesWhen` names, parsed. */
-export type ResolvesWhenTarget =
-  | { kind: "date"; at: string }
-  | { kind: "dev"; ref: HoldDevRef; to: string | null }
-  | { kind: "wait"; ref: HoldWaitRef }
-  | {
-      kind: "subject";
-      subjectType: TransitionSubjectType;
-      subjectId: string;
-      to: string | null;
-    };
-
-const DATE_ONLY_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
-
 /**
- * Does `YYYY-MM-DD…` start with a day the calendar has? `Date.parse` rolls an
- * impossible day over (`2026-02-30` reads as 2 March), so the parts are
- * round-tripped instead.
+ * What a `resolvesWhen` names is read by THE one parser, `parseWaitUntil`
+ * (`@synap-core/types/waits`: a `UntilTarget`), and judged by THE one rule,
+ * `untilProblem` (`../lifecycle/hold.ts`) with `dateRef: true`: no grammar of
+ * its own lives here (tripwire `wait-until-one-grammar`).
  */
-function startsWithRealDay(value: string): boolean {
-  const [y, m, d] = value.slice(0, 10).split("-").map(Number);
-  const at = new Date(Date.UTC(y!, m! - 1, d!));
-  return (
-    at.getUTCFullYear() === y &&
-    at.getUTCMonth() === m! - 1 &&
-    at.getUTCDate() === d
-  );
-}
-
-/**
- * `date:` takes a calendar day or an instant WITH its offset (as `answerBy`),
- * on a day the calendar has. (`isAskInstant` itself stays lenient: stored
- * `answerBy` values are re-parsed on every wholesale patch.)
- */
-function isResolvesWhenDate(value: string): boolean {
-  if (DATE_ONLY_RE.test(value)) return startsWithRealDay(value);
-  return isAskInstant(value) && startsWithRealDay(value);
-}
-
-/**
- * What is wrong with a `resolvesWhen`'s SHAPE, or null. The non-date forms are
- * judged by the hold's own rule (`holdProblem`, shape only), so the two
- * grammars can never drift; its words name `hold.until`, and are re-said here
- * for `resolvesWhen`.
- */
-export function resolvesWhenProblem(rw: AskResolvesWhen): string | null {
-  const moves = rw.moves.trim();
-  if (moves.startsWith(RESOLVES_WHEN_DATE_PREFIX)) {
-    if (rw.to != null)
-      return 'resolvesWhen.to does not apply to "date:": remove it.';
-    return isResolvesWhenDate(moves.slice(RESOLVES_WHEN_DATE_PREFIX.length))
-      ? null
-      : "resolvesWhen 'date:' must be followed by an ISO day (2026-12-15) or an instant with its offset (2026-12-15T17:00:00Z).";
-  }
-  const problem = holdProblem(
-    { on: "thing", until: { moves, ...(rw.to != null ? { to: rw.to } : {}) } },
-    new Date(0),
-    { shapeOnly: true }
-  );
-  return problem
-    ? `${problem.replace(/hold\.until\./g, "resolvesWhen.")} Or 'date:<ISO>'.`
-    : null;
-}
-
-/** A `resolvesWhen`, parsed into what it names; null when its shape is wrong. */
-export function parseResolvesWhen(
-  rw: AskResolvesWhen | null | undefined
-): ResolvesWhenTarget | null {
-  if (!rw || typeof rw.moves !== "string" || resolvesWhenProblem(rw))
-    return null;
-  const moves = rw.moves.trim();
-  const to = rw.to ?? null;
-  if (moves.startsWith(RESOLVES_WHEN_DATE_PREFIX))
-    return { kind: "date", at: moves.slice(RESOLVES_WHEN_DATE_PREFIX.length) };
-  const dev = parseHoldDevRef(moves);
-  if (dev) return { kind: "dev", ref: dev, to };
-  const wait = parseHoldWaitRef(moves);
-  if (wait) return { kind: "wait", ref: wait };
-  const subject = parseHoldMovesRef(moves);
-  return subject ? { kind: "subject", ...subject, to } : null;
-}
 
 export const AskResolvesWhenSchema = z
   .object({
@@ -182,7 +96,12 @@ export const AskResolvesWhenSchema = z
   })
   .strict()
   .superRefine((rw, ctx) => {
-    const problem = resolvesWhenProblem(rw);
+    // Shape only: stored slots are re-parsed on every wholesale patch, so a
+    // `date:` that has since passed must still parse (no `now` here).
+    const problem = untilProblem(
+      { ...rw, moves: rw.moves.trim() },
+      { field: "resolvesWhen", dateRef: true }
+    );
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });
 
