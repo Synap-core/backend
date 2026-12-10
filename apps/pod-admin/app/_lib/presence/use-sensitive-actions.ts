@@ -236,7 +236,7 @@ export function useRequestInstallation(
   );
 }
 
-/** "Wakes agents": the pod may count on this computer's waker (plan v2 slice 4). */
+/** "Starts its agents": the pod may count on this computer to start its agents (plan v2 slice 4). */
 export function useSetMachineWakesAgents(
   defaults?: ActionHandlers<typeof trpc.machines.setWakesAgents.useMutation>
 ) {

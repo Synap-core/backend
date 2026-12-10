@@ -10,7 +10,7 @@
  *   `action.<token>.imperative|past|progressive|present`, `status.<token>`,
  *   `needsYou.count.<kind>`, `runner.<state>`, `waitKind.<kind>`,
  *   `stepRunner.<kind>`, `deviceStatus.<status>`, `need.<slug>`,
- *   `intent.<slug>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`. A row added to a table is a key of this
+ *   `intent.<slug>`, `agentWake.state.<state>`, `agentWake.refusal.<why>`, `agentWake.fix.<why>`. A row added to a table is a key of this
  *   catalog, and `Catalog<VocabularyEn>` then refuses every translation
  *   without it;
  * - the SENTENCES the door used to splice by hand (titles, button labels,
@@ -34,6 +34,7 @@ import type {
   DeviceStatusLabelRows,
   NeedLabelRows,
   IntentLabelRows,
+  AgentWakeStateLabelRows,
   AgentWakeRefusalLabelRows,
   AgentWakeRefusalFixRows,
 } from "./index.js";
@@ -68,6 +69,7 @@ type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
 type AgentWakeRefusalKey =
+  | `agentWake.state.${keyof AgentWakeStateLabelRows & string}`
   | `agentWake.refusal.${keyof AgentWakeRefusalLabelRows & string}`
   | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
 
@@ -317,6 +319,7 @@ export interface VocabularyTables {
   readonly deviceStatuses: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
+  readonly agentWakeStates: Readonly<Record<string, string>>;
   readonly agentWakeRefusals: Readonly<Record<string, string>>;
   readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
 }
@@ -370,6 +373,9 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [slug, label] of Object.entries(tables.intents)) {
     words[`intent.${slug}`] = label;
+  }
+  for (const [state, label] of Object.entries(tables.agentWakeStates)) {
+    words[`agentWake.state.${state}`] = label;
   }
   for (const [why, label] of Object.entries(tables.agentWakeRefusals)) {
     words[`agentWake.refusal.${why}`] = label;

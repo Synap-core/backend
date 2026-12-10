@@ -378,12 +378,18 @@ export function stableItemRef(
 
 /**
  * Per action: the vocabulary verb and noun tokens (resolved through the one
- * door), plus the product adjective, which is copy and stays local. Legacy
- * actions keep their phrase so a v1 pack still reads with headings.
+ * door), plus the product adjective, which is copy and stays local. The verb
+ * is the act the item really does (an idle agent is PAUSED, undoable, never
+ * removed). Legacy actions keep their phrase so a v1 pack still reads with
+ * headings. `qualify` gets the count so a phrase agrees with it.
  */
 const ACTION_PHRASE: Record<
   CleanupPackAction | LegacyCleanupPackAction,
-  { verb: string; noun: string; qualify: (noun: string) => string }
+  {
+    verb: string;
+    noun: string;
+    qualify: (noun: string, count: number) => string;
+  }
 > = {
   close_session: {
     verb: "close",
@@ -421,14 +427,15 @@ const ACTION_PHRASE: Record<
     qualify: (n) => `missing ${n}`,
   },
   retire_agent: {
-    verb: "retire",
+    verb: "pause",
     noun: "agent",
     qualify: (n) => `idle ${n}`,
   },
   move_agent: {
     verb: "move",
     noun: "agent",
-    qualify: (n) => `${n} onto its computer`,
+    qualify: (n, count) =>
+      count === 1 ? `${n} onto its computer` : `${n} onto their computers`,
   },
   widen_auto_approve: {
     verb: "grant",
@@ -463,7 +470,7 @@ export function describeCleanupAction(
       ? resolveObjectNoun(phrase.noun)
       : resolveObjectNounPlural(phrase.noun)
   ).toLowerCase();
-  return `${resolveActionLabel(phrase.verb, "imperative")} ${count} ${phrase.qualify(noun)}`;
+  return `${resolveActionLabel(phrase.verb, "imperative")} ${count} ${phrase.qualify(noun, count)}`;
 }
 
 // ── Caption ──────────────────────────────────────────────────────────────────
@@ -558,7 +565,11 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
         return `Its ${computer}${typeof host === "string" && host ? ` ${host}` : ""} was revoked · it cannot work`;
       }
       if (fact("why") === "never_served") {
-        return `Nothing has ever run it · no call in ${daysPhrase(Number(fact("daysIdle") ?? 0))}`;
+        // Unmeasured is not zero: with no day count, say only what is known.
+        const days = fact("daysIdle");
+        return typeof days === "number" && Number.isFinite(days)
+          ? `Nothing has ever run it · no call in ${daysPhrase(days)}`
+          : "Nothing has ever run it";
       }
       return idleLine(evidence, now);
     }

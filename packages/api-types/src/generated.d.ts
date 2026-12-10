@@ -3078,7 +3078,7 @@ export interface RunChoiceOption {
 	/** Its wake mark; `null` for Synap AI (always awake, the pod runs it). */
 	wake: AgentWake | null;
 	/**
-	 * The line under it: an agent's mark ("Can't wake · Computer offline"), or
+	 * The line under it: an agent's mark ("Can’t start · Computer offline"), or
 	 * how Synap AI runs ("Runs in Synap").
 	 */
 	wakeLabel: string | null;

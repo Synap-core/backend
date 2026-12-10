@@ -11,7 +11,7 @@ export const en = {
     "Every AI that works with you, how it is doing, and who answers for it.",
   waiting:
     "{n, plural, one {# agent is waiting for your approval} other {# agents are waiting for your approval}}",
-  wakesFailed: "Couldn't load whether these agents can be woken.",
+  wakesFailed: "Couldn’t load whether these agents can start.",
   "connected.title": "Connected agents",
   "connected.hint": "Agents people brought to this pod",
   "connected.failed": "Couldn't load agents.",
@@ -28,7 +28,7 @@ export const fr: Catalog<typeof en> = {
     "Chaque IA qui travaille avec vous, comment elle se porte, et qui en répond.",
   waiting:
     "{n, plural, one {# agent attend votre approbation} other {# agents attendent votre approbation}}",
-  wakesFailed: "Impossible de savoir si ces agents peuvent être réveillés.",
+  wakesFailed: "Impossible de savoir si ces agents peuvent démarrer.",
   "connected.title": "Agents connectés",
   "connected.hint": "Les agents que des personnes ont apportés à ce pod",
   "connected.failed": "Impossible de charger les agents.",
