@@ -24,11 +24,17 @@
  *   3. a call to a repository `setPrimarySurface(` (the retired writer) or a
  *      method of that name defined with `async`;
  *   4. the retired merge, `mergeWorkspacePrimarySurface`;
- *   5. a `mergeSettings(` call whose arguments name `primarySurface`.
+ *   5. a `mergeSettings(` call whose arguments name `primarySurface`;
+ *   6. a layout object built in a VARIABLE: an assignment to a name that
+ *      contains `layout` (`resolvedLayout = {…}`, `settings.layout = {…}`,
+ *      `const nextLayout = {…}`) whose literal names `primarySurface` as a key
+ *      (`primarySurface: x`, a shorthand `primarySurface,`, or `["primarySurface"]`).
+ *      This is the shape the template install used to write it in.
  *
- * WHAT IT CANNOT SEE (measured, not implied): a layout object built in a
- * variable and written elsewhere (`const l = {...live, [key]: x}`), a key
- * computed from a string, a write in a file outside the scanned roots (the
+ * WHAT IT CANNOT SEE (measured, not implied): a layout object whose variable
+ * name has no `layout` in it, one built key by key (`l.primarySurface = x`), a
+ * key computed from a variable (`{...live, [key]: x}`), a layout whose literal
+ * and assignment are separated by a `;`, a write in a file outside the scanned roots (the
  * pod-admin `app/` tree, scripts, migrations), and the tRPC procedure
  * `workspaces.setPrimarySurface` (it is a door, not a writer: its behaviour
  * is proven below the line by `workspace-start-page.pglite.test.ts`, which
@@ -60,6 +66,10 @@ const WRITES: Array<{ name: string; re: RegExp }> = [
   {
     name: "repository-setter",
     re: /Repository\([^)]*\)\s*\.\s*setPrimarySurface\s*\(|\b\w*[rR]epo\w*\s*\.\s*setPrimarySurface\s*\(|\basync\s+setPrimarySurface\s*\(/g,
+  },
+  {
+    name: "layout-variable",
+    re: /\b\w*[lL]ayout\w*\s*=\s*\{[^;]*?(?:\bprimarySurface\b\s*[:,}]|\[\s*['"]primarySurface['"]\s*\])/g,
   },
   { name: "retired-merge", re: /\bmergeWorkspacePrimarySurface\b/g },
   {
@@ -135,6 +145,10 @@ describe("settings.layout.primarySurface is never written", () => {
       "await workspaceRepo.setPrimarySurface(id, s, u)",
       "async setPrimarySurface(id: string) {}",
       "import { mergeWorkspacePrimarySurface } from './x.js'",
+      // The shape the template install wrote it in (a layout built in a variable).
+      "resolvedLayout = {\n ...(resolvedLayout ?? {}),\n primarySurface: primarySurface!,\n };",
+      "const nextLayout = { ...live, primarySurface };",
+      "settings.layout = { sidebarItems, ['primarySurface']: s };",
     ];
     for (const src of caught) expect(mirrorWrites(src), src).not.toEqual([]);
     const clean = [
@@ -143,6 +157,8 @@ describe("settings.layout.primarySurface is never written", () => {
       "workspacesRouter.createCaller(ctx).setPrimarySurface({ workspaceId })",
       "// layout: { primarySurface: x } is the retired mirror",
       "settings.layout.primarySurface == null",
+      "const { primarySurface: _p, ...layoutRest } = layout;",
+      "let resolvedLayout = settings.layout; const x = { primarySurface: 1 };",
     ];
     for (const src of clean) expect(mirrorWrites(src), src).toEqual([]);
   });

@@ -84,7 +84,10 @@ import { surfacesRouter } from "../routers/surfaces.js";
 import { profilesRouter } from "../routers/profiles.js";
 import { workspacesRouter } from "../routers/workspaces.js";
 import { setProfileRenderer } from "./profiles/set-profile-renderer.js";
-import { applyWorkspaceStartPage } from "./workspace-start-page.js";
+import {
+  applyDeclaredStartPage,
+  applyWorkspaceStartPage,
+} from "./workspace-start-page.js";
 
 const ALICE = randomUUID();
 const W = randomUUID(); // Alice's space
@@ -606,6 +609,50 @@ describe("a Home reaches the desktop app through ONE read: surfaces.forObject({w
   it("cleared, no Home row is left", async () => {
     await set(null);
     expect(await homeRows()).toEqual([]);
+  });
+});
+
+describe("a template install's declared start page becomes the space's Home (applyDeclaredStartPage)", () => {
+  it("a crm-shaped url start page lands as a link-document Home (body app, url) and NO settings.layout.primarySurface", async () => {
+    await workspacesRouter
+      .createCaller(ctx(ALICE))
+      .setPrimarySurface({ workspaceId: W, primarySurface: null } as never);
+    await applyDeclaredStartPage({
+      workspaceId: W,
+      userId: ALICE,
+      startPage: {
+        kind: "url",
+        url: "https://crm.install.example",
+        title: "CRM",
+      },
+    });
+    const out = await surfacesRouter
+      .createCaller(ctx(ALICE))
+      .forObject({ kind: "workspace", id: W });
+    const home = out.rows.filter((r) => r.relation === "home");
+    expect(home).toHaveLength(1);
+    expect(home[0]).toMatchObject({
+      body: "app",
+      url: "https://crm.install.example",
+      title: "CRM",
+      slot: "detail",
+    });
+    expect(await homeLinks()).toHaveLength(1);
+    expect(await primarySurfaceOf(W)).toBeUndefined();
+  });
+
+  it("no declared start page (undefined or null) leaves the Home it has untouched", async () => {
+    await applyDeclaredStartPage({
+      workspaceId: W,
+      userId: ALICE,
+      startPage: undefined,
+    });
+    await applyDeclaredStartPage({
+      workspaceId: W,
+      userId: ALICE,
+      startPage: null,
+    });
+    expect(await homeLinks()).toHaveLength(1);
   });
 });
 

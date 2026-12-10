@@ -112,3 +112,28 @@ export async function applyWorkspaceStartPage(input: {
     userId
   );
 }
+
+/**
+ * A template INSTALL's start page: the one the definition declares, resolved by
+ * `createWorkspaceFromDefinition` and handed back as `startPage`. It becomes
+ * the new space's Home through the one store (never `settings.layout`, the
+ * retired mirror), so a website or app template (a CRM's url) opens on it. A
+ * definition that declares none (`undefined`) or `null` leaves the space with no
+ * Home: there is nothing to clear on a space that has just been built.
+ *
+ * The seam is the api caller of the create (`template-apply/layer-one.ts`) and
+ * not the database package, because the Home store lives in `packages/api`.
+ */
+export async function applyDeclaredStartPage(input: {
+  workspaceId: string;
+  startPage: WorkspacePrimarySurface | null | undefined;
+  userId: string;
+}): Promise<void> {
+  if (!input.startPage) return;
+  await setScopeHome({
+    anchor: { kind: "workspace", id: input.workspaceId },
+    choice: homeChoiceOfStartPage(input.startPage),
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+  });
+}
