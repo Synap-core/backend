@@ -57,6 +57,7 @@ import {
   proposals,
   relationDefs,
   skills,
+  spaceAccess,
   workspaces,
 } from "@synap/database/schema";
 import { listWorkspaceTemplateHealth } from "../template-health.js";
@@ -177,7 +178,9 @@ const overlay = (row: Awaited<ReturnType<typeof healthOf>>, slug: string) =>
 
 beforeAll(async () => {
   // Health also lists the rows missing a required link (entities, profiles,
-  // profile_relations, relation_defs); empty here, so it adds no warning.
+  // profile_relations, relation_defs) and the kinds not running their
+  // template's lifecycle (profiles, read through the slug lens, which reads
+  // space_access); empty here, so neither adds a warning.
   for (const t of [
     skills,
     workspaces,
@@ -188,6 +191,7 @@ beforeAll(async () => {
     profiles,
     profileRelations,
     relationDefs,
+    spaceAccess,
   ])
     await h.client!.exec(ddlFor(t));
   // The founder's case: business-developer (retired → crm) on the CRM space.

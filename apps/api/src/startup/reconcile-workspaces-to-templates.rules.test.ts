@@ -37,6 +37,11 @@ vi.mock("@synap-core/core", () => ({
 }));
 
 vi.mock("@synap/database", async () => ({
+  lifecycleRefusalLines: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
+    >("../../../../packages/database/src/utils/lifecycle-convergence.js")
+  ).lifecycleRefusalLines,
   // The ONE template-state reader is pure — the real one (its own module, not
   // the whole package), so the template key is read as the boot pass reads it.
   readTemplateState: (

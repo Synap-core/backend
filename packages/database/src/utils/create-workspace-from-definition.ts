@@ -1173,11 +1173,44 @@ export async function createWorkspaceFromDefinition(
       //                               already carries workspace scope via
       //                               profile.workspace_id.
       const overlayWorkspaceId = profileIsReused ? workspaceId : null;
+      // The lifecycle property of a reused profile follows the same rule as
+      // the re-sync (`reconcileWorkspaceFromDefinition`): a kind holds ONE
+      // lifecycle designation pod-wide, so when the profile ALREADY declares
+      // a def of that slug as its lifecycle (another space's overlay), it is
+      // reused and no second overlay is linked (two overlays of one slug is
+      // what `declareLifecycle` refused, leaving the kind with no lifecycle).
+      // Otherwise this space's overlay is created, as above; never a pod-wide
+      // base def. Per-space lifecycles are the deferred C9 lens.
+      const reusedLifecycleSlug =
+        profileIsReused && profile.lifecycle
+          ? profile.lifecycle.property
+          : null;
+      let reusedLifecycleDeclared = false;
+      if (reusedLifecycleSlug && !existingPropSlugs.has(reusedLifecycleSlug)) {
+        try {
+          const declared = (
+            await profilePropRepo.getByProfile(created!.id)
+          ).filter((l) => l.isLifecycle);
+          const defs = await propDefRepo.getManyByIds(
+            declared.map((l) => l.propertyDefId)
+          );
+          reusedLifecycleDeclared = [...defs.values()].some(
+            (d) => d.slug === reusedLifecycleSlug && d.profileId === created!.id
+          );
+        } catch (err) {
+          await handleStepError(
+            `profiles[${profile.slug}].existingProperties`,
+            err
+          );
+        }
+      }
 
       for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
         const prop = resolvedProperties![i];
         // For reused profiles, skip properties that already exist
         if (profileIsReused && existingPropSlugs.has(prop.slug)) continue;
+        if (prop.slug === reusedLifecycleSlug && reusedLifecycleDeclared)
+          continue;
         try {
           // Merge targetProfileSlug into constraints for entity_id properties,
           // and fold the `enumValues` authoring spelling into `constraints.enum`.
@@ -1230,6 +1263,7 @@ export async function createWorkspaceFromDefinition(
           profileId: created!.id,
           propertySlug: profile.lifecycle.property,
           keepExisting: profileIsReused,
+          workspaceId,
         });
         if (declared.status === "refused" && profileIsReused) {
           logger.warn(

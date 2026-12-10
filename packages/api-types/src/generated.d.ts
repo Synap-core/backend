@@ -16697,6 +16697,17 @@ export interface ReconcileReport {
 				profile: string;
 				status: string;
 			}>;
+			/**
+			 * A REUSED profile that already declares a DIFFERENT lifecycle keeps it
+			 * (`declareLifecycle` `keepExisting`): `property` is the template's,
+			 * `existing` the one the pod runs. Not a refusal (the stamp is not
+			 * withheld for it); template health reports the mismatch.
+			 */
+			kept?: Array<{
+				existing: string;
+				profile: string;
+				property: string;
+			}>;
 			refused: Array<{
 				profile: string;
 				reason: string;
@@ -32005,6 +32016,26 @@ export interface RequiredLinkDebt {
 	/** Up to `sample` of them, newest first. */
 	entityIds: string[];
 }
+export interface TemplateLifecycleOption {
+	key: string;
+	category: string;
+}
+/** One kind whose live lifecycle is not the one its space's template declares. */
+export interface MissingLifecycle {
+	/** The kind (profile slug). */
+	kind: string;
+	/** What the template declares. */
+	expected: {
+		options: TemplateLifecycleOption[];
+		property: string;
+	};
+	/** What the pod runs for that kind; `null` = no lifecycle. */
+	actual: {
+		options: TemplateLifecycleOption[];
+		property: string;
+	} | null;
+	reason: "no-lifecycle" | "options-differ" | "other-property";
+}
 /**
  * Where a workspace's template stands in the catalog (TEMPLATE-LIFECYCLE
  * Contract A):
@@ -32128,11 +32159,21 @@ export interface WorkspaceTemplateHealth extends TemplateHealth {
 	 */
 	missingRequiredLinks: RequiredLinkDebt[] | null;
 	/**
+	 * The kinds this space's template gives a `lifecycle` that the pod does not
+	 * run as declared (`missingLifecyclesByWorkspace`: no kind, no lifecycle,
+	 * another property, or a template option missing / with another
+	 * category). Non-empty counts the space as DRIFTED: the version stamp
+	 * cannot vouch for a lifecycle the pod does not have. `[]` = all run as
+	 * declared; `null` = could not be checked (said in `warnings`).
+	 */
+	missingLifecycles: MissingLifecycle[] | null;
+	/**
 	 * Non-fatal template problems in this space — the apply warning, a retired /
 	 * unlisted template (`lifecycleWarning`), each overlay's warning, a read
 	 * that could not be checked, and an `always` skill whose body is over the
-	 * per-skill budget (it loads on demand instead), and one line per kind
-	 * missing a required link. Empty when there are none.
+	 * per-skill budget (it loads on demand instead), one line per kind
+	 * missing a required link, and one line per kind not running its
+	 * template's lifecycle. Empty when there are none.
 	 */
 	warnings: string[];
 }

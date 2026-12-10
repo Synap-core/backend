@@ -136,6 +136,15 @@ export interface FinishTemplateApplyInput {
    */
   layerTwoFailed?: { error: unknown };
   /**
+   * What LAYER 1 did not converge, one line each (`lifecycleRefusalLines`:
+   * a template lifecycle the re-sync could not declare). Non-empty = not
+   * converged, exactly like a layer-2 item that errored: no stamp, the space
+   * is recorded `partial` with these lines among its `failures`, and health
+   * reads it unfinished so the next update re-syncs it. Omitted = nothing
+   * layer 1 left unconverged that it reports.
+   */
+  layerOneFailures?: readonly string[];
+  /**
    * The template definition this apply converged the space to. An UPDATE's
    * stamp (a re-hit, not a build: a first install converts nothing) and an
    * already-recorded pack's version are HELD while a consentable data change
@@ -284,10 +293,14 @@ async function finishTemplateApplyOutcome(
   const { getDb, writeTemplateState, withPack } =
     await import("@synap/database");
 
+  const layerOneFailures = (input.layerOneFailures ?? []).map((line) =>
+    line.slice(0, REASON_MAX)
+  );
   const converged =
-    post === null
+    layerOneFailures.length === 0 &&
+    (post === null
       ? !pendingVersionStamp && !pendingPack
-      : postWorkspaceLayersConverged(post);
+      : postWorkspaceLayersConverged(post));
   // Read BEFORE the row lock (a dry run per pending op); applied under it.
   const hold =
     converged &&
@@ -297,10 +310,12 @@ async function finishTemplateApplyOutcome(
       : null;
   let held: DataChangeHold | undefined;
   let versionWasHeld = false;
-  const { proposals, failures, needsSetup } =
+  const landed =
     !converged && post
       ? notLanded(post)
       : { proposals: [], failures: [], needsSetup: [] };
+  const { proposals, needsSetup } = landed;
+  const failures = [...layerOneFailures, ...landed.failures];
   const recordState: TemplateApplyRecord["state"] =
     post === null
       ? "layer-2-not-run"

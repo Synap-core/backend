@@ -35,6 +35,11 @@ vi.mock("@synap-core/core", () => ({
 }));
 
 vi.mock("@synap/database", async () => ({
+  lifecycleRefusalLines: (
+    await vi.importActual<
+      typeof import("../../../../packages/database/src/utils/lifecycle-convergence.js")
+    >("../../../../packages/database/src/utils/lifecycle-convergence.js")
+  ).lifecycleRefusalLines,
   readTemplateState: (
     await vi.importActual<
       typeof import("../../../../packages/database/src/utils/template-state.js")
