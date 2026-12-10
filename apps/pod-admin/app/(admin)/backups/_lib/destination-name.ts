@@ -30,12 +30,16 @@ export const fr: Catalog<typeof en> = {
 
 export const DESTINATION_CATALOGS = { en, fr };
 
-export interface DestinationLike {
-  kind: "synap" | "repository";
-}
+/**
+ * A place the host reports (`synap` / `repository`, named here), or one a pod
+ * admin added (`s3` / `rest`, W2b): its name is the one they gave in the add
+ * flow's step 2, shown as typed (content, never translated).
+ */
+export type DestinationLike =
+  { kind: "synap" | "repository" } | { kind: "s3" | "rest"; name: string };
 
 export function destinationNameKey(
-  d: DestinationLike | null | undefined
+  d: { kind: "synap" | "repository" } | null | undefined
 ): keyof typeof en {
   if (d === null) return "server";
   if (d === undefined) return "offsite";
@@ -46,5 +50,6 @@ export function destinationName(
   d: DestinationLike | null | undefined,
   locale: Locale = "en"
 ): string {
+  if (d && (d.kind === "s3" || d.kind === "rest")) return d.name;
   return createT(locale, DESTINATION_CATALOGS)(destinationNameKey(d));
 }

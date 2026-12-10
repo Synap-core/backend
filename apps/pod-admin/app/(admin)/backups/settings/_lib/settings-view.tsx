@@ -32,13 +32,13 @@ import {
 } from "@heroui/react";
 import { X } from "lucide-react";
 import Link from "next/link";
-import { useT } from "../../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { PageHeader, PageShell } from "../../../components/page-header";
 import { SectionCard } from "../../../components/section-card";
-import {
-  DESTINATION_CATALOGS,
-  destinationNameKey,
-} from "../../_lib/destination-name";
+import { destinationName } from "../../_lib/destination-name";
 import { BACKUP_SETTINGS_CATALOGS } from "./copy";
 import {
   ADD_PLACE_HREF,
@@ -283,7 +283,7 @@ function ScopeCard({
   handlers: SettingsHandlers;
 }) {
   const t = useT(BACKUP_SETTINGS_CATALOGS);
-  const tn = useT(DESTINATION_CATALOGS);
+  const locale = useConsoleLocale();
   const title = t(scope === "database" ? "scope.database" : "scope.files");
   const on = view.plan[scope].enabled;
   const places = scopePlaces(view, scope);
@@ -343,7 +343,7 @@ function ScopeCard({
               <div className="flex flex-wrap items-center gap-1.5">
                 {here ? (
                   <Chip size="sm" variant="flat">
-                    {tn(destinationNameKey(null))}
+                    {destinationName(null, locale)}
                   </Chip>
                 ) : (
                   places.map((p) => (
@@ -363,7 +363,7 @@ function ScopeCard({
                       isDisabled={saving}
                       onPress={() => handlers.onAddPlace(scope, toAdd[0].id)}
                     >
-                      {`+ ${tn(destinationNameKey(toAdd[0]))}`}
+                      {`+ ${destinationName(toAdd[0], locale)}`}
                     </Button>
                   ) : (
                     <Link
@@ -403,8 +403,7 @@ function PlaceChip({
   onRemove: () => void;
 }) {
   const t = useT(BACKUP_SETTINGS_CATALOGS);
-  const tn = useT(DESTINATION_CATALOGS);
-  const label = tn(destinationNameKey(place));
+  const label = destinationName(place, useConsoleLocale());
   return (
     <span className="inline-flex items-center gap-0.5 rounded-md bg-default-100 pl-2 text-[12.5px]">
       <span title={place.display ?? undefined}>{label}</span>
