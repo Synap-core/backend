@@ -1624,9 +1624,12 @@ _bk_files_offsite() {
     [ "$(_bk_plan files.enabled)" != false ] && [ "$(_bk_plan files.offsite)" != false ]
 }
 
-# base.json: what this host can copy to. `synap` is Synap's vault (the
-# control plane's b2 delivery on a registered pod, _bk_auto_init_due's rule);
-# any other repository is the person's own.
+# base.json: what this host can copy to. `synap` is Synap's vault: the control
+# plane's b2 delivery, known by a registered pod (_bk_auto_init_due's rule) OR
+# by the vault's own layout, b2:<bucket>:pods/<pod uuid> (ensureBackupVault's
+# per-pod prefix). A pod the control plane provisioned has no
+# state/registration.json, and its vault read as "your repository" (finding
+# af6237e1). Any other repository is the person's own.
 #
 # This runs as root, and the backend owns state/backup-plan/ (finding
 # d40fbb18): a temp file there could be swapped for a symlink and written
@@ -1644,7 +1647,11 @@ _bk_plan_base_write() {
     [ -d "$own" ] && [ ! -L "$own" ] || return 0
     tmp="$(mktemp "$own/.base.json.XXXXXX" 2>/dev/null)" || return 0
     repo="$(_bk_cfg BACKUP_REPOSITORY)"
-    case "$repo" in b2:*) [ -e "$(_bk_state_dir)/registration.json" ] && kind=synap ;; esac
+    if printf '%s' "$repo" | grep -Eq '^b2:[^:]+:pods/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/?$'; then
+        kind=synap
+    else
+        case "$repo" in b2:*) [ -e "$(_bk_state_dir)/registration.json" ] && kind=synap ;; esac
+    fi
     python3 -c '
 import json, sys
 dest = [{"id": "offsite", "kind": sys.argv[2], "display": sys.argv[3]}] if sys.argv[4] else []
