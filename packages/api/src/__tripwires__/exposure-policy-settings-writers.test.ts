@@ -214,7 +214,7 @@ describe("settings.exposurePolicy — one writer", () => {
     expect([..."db.update(workspaces)".matchAll(WRITER)]).toHaveLength(1);
     expect(
       found.get("packages/database/src/repositories/workspace-repository.ts")
-    ).toBe(7);
+    ).toBe(8);
   });
 
   it("every workspaces-row writer is classified, with its exact site count", () => {
