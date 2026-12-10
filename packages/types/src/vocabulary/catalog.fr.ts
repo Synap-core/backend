@@ -649,7 +649,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "stepRunner.person": "Vous",
   "stepRunner.ai": "Un agent",
   "stepRunner.automatic": "S’exécute tout seul",
-  // ── Agent wake refusals: `agentWake.refusal.<why>` and its fix ──
+  // ── Agent wake: `agentWake.state.<state>`, `agentWake.refusal.<why>` and its fix ──
+  "agentWake.state.awake": "Prêt",
+  "agentWake.state.can_wake": "Peut démarrer",
+  "agentWake.state.cant_wake": "Ne peut pas démarrer",
   "agentWake.refusal.paused": "En pause",
   "agentWake.refusal.binding_broken": "Connecteur en panne",
   "agentWake.refusal.no_template": "Aucun modèle d’agent",
@@ -657,7 +660,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "agentWake.refusal.no_computer": "Aucun ordinateur",
   "agentWake.refusal.no_waker": "Rien ne peut encore le démarrer",
   "agentWake.refusal.computer_offline": "Ordinateur hors ligne",
-  "agentWake.refusal.wakes_off": "Réveil désactivé",
+  "agentWake.refusal.wakes_off": "Démarrage des agents désactivé",
   "agentWake.fix.paused":
     "Il est en pause. Reprenez-le pour qu’il accepte de nouveau du travail.",
   "agentWake.fix.binding_broken":
@@ -667,13 +670,13 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "agentWake.fix.no_template_wake":
     "Son programme ne peut pas être démarré par un ordinateur. Il travaille quand quelqu’un l’ouvre.",
   "agentWake.fix.no_computer":
-    "Il n’est sur aucun ordinateur. Installez le réveil sur l’ordinateur qui a son programme.",
+    "Il n’est sur aucun ordinateur. Déplacez-le sur l’ordinateur qui a son programme.",
   "agentWake.fix.no_waker":
-    "Rien sur son ordinateur ne démarre encore d’agents. Installez le réveil sur cet ordinateur.",
+    "Rien sur son ordinateur ne démarre encore d’agents. Configurez cet ordinateur pour qu’il démarre ses agents.",
   "agentWake.fix.computer_offline":
     "Son ordinateur est hors ligne. Allumez-le ou démarrez Synap dessus.",
   "agentWake.fix.wakes_off":
-    "Le réveil des agents est désactivé sur son ordinateur. Réactivez-le là-bas.",
+    "Son ordinateur est réglé pour ne pas démarrer d’agents. Réactivez-le sur cet ordinateur.",
   // ── Device statuses: `deviceStatus.<status>` (the Devices page) ──
   "deviceStatus.online": "En ligne",
   "deviceStatus.offline": "Hors ligne",
@@ -810,16 +813,16 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Rien n’a été envoyé\u00a0: {name} ne doit pas être contacté ({reason}).",
   "vocabulary.refusal.doNotContact.unnamed": "cette personne",
   "vocabulary.refusal.route.paused":
-    "{who} est en pause\u00a0: il ne prend aucun nouveau travail tant qu’une personne ne le reprend pas.",
+    "{who} est en pause\u00a0: il n’accepte aucun nouveau travail tant qu’une personne ne le reprend pas.",
   "vocabulary.refusal.route.not_owned":
     "{who} n’agit pas pour la personne à qui appartient ce travail\u00a0: il ne le prendrait jamais.",
   "vocabulary.refusal.route.wrong_reach":
     "{who} est exécuté par le pod\u00a0: il répond dans les salons quand on le sollicite, il ne prend jamais de travail.",
   "vocabulary.refusal.route.not_member": "{who} n’est pas dans ce salon.",
   "vocabulary.refusal.route.wrong_work":
-    "{who} ne prend pas {work}\u00a0: il prend uniquement {takes}.",
+    "{who} n’accepte pas {work}\u00a0: il accepte uniquement {takes}.",
   "vocabulary.refusal.route.wrong_work.none":
-    "{who} ne prend pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur prend n’ont rien en commun.",
+    "{who} n’accepte pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur accepte n’ont rien en commun.",
   "vocabulary.workProtocol.code": "le travail de code",
   "vocabulary.workProtocol.work-folder":
     "les exécutions de playbook sur les données du pod",

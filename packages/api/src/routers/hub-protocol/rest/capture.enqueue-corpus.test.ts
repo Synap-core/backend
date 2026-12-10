@@ -30,14 +30,45 @@ const JOB_ID = "22222222-2222-4222-8222-222222222222";
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
 const sendMock = vi.fn(async () => JOB_ID);
-const getJobByIdMock = vi.fn();
+// The poll's lean job read (services/import/corpus-job-read.ts): the row
+// without its payload. Its SQL runs against pgboss on a live pod only.
+const readJobMock = vi.fn();
+// pg-boss `getQueueSize(name, { before })`: the import queue's counts the
+// `waiting` reason is read from. Keyed by `before` ("active" = created+retry,
+// "completed" = created+retry+active).
+const queueSizes = { active: 1, completed: 1 } as Record<string, number>;
+const getQueueSizeMock = vi.fn(
+  async (_name: string, opts?: { before: string }) =>
+    queueSizes[opts?.before ?? "active"] ?? 0
+);
 
 vi.mock("@synap/jobs", () => ({
-  getBoss: () => ({ send: sendMock, getJobById: getJobByIdMock }),
+  getBoss: () => ({
+    send: sendMock,
+    getQueueSize: getQueueSizeMock,
+  }),
 }));
 
-vi.mock("@synap/jobs/workers/import-corpus-worker.js", () => ({
-  IMPORT_CORPUS_QUEUE: "import-corpus",
+vi.mock("../../../services/import/corpus-job-read.js", () => ({
+  readCorpusJob: (...args: unknown[]) => readJobMock(...args),
+}));
+
+// The REAL queue name and send options: the options are under test.
+vi.mock("@synap/jobs/workers/import-corpus-worker.js", async (importOriginal) =>
+  importOriginal()
+);
+
+// The run session the door ensures before enqueue. Stubbed: minting a real
+// one needs a database, so with the real helper the parity test below was red
+// wherever DATABASE_URL is unset (the devbox, knowledge 294fcd14) and green
+// only in CI. The helper has its own suite (import-session-origin.test.ts).
+const RUN_SESSION_ID = "44444444-4444-4444-8444-444444444444";
+vi.mock("../../../services/import/session.js", () => ({
+  resolveImportSession: vi.fn(async () => ({
+    sessionId: RUN_SESSION_ID,
+    sessionSource: "minted",
+    requestedSessionIgnored: false,
+  })),
 }));
 
 // NOTE: `@synap/database` is deliberately NOT mocked. Its barrel is re-exported
@@ -108,6 +139,8 @@ async function postEnqueue(app: HubHono, body: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  queueSizes.active = 1;
+  queueSizes.completed = 1;
   sendMock.mockResolvedValue(JOB_ID);
   resolveActorIdMock.mockResolvedValue({ actorId: USER_ID });
   resolveActingContextMock.mockResolvedValue({
@@ -126,7 +159,7 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     expect(res.status).toBe(400);
     // The load-bearing assertion: a client mistake must not become a 500. It
     // only stays a 400 if the shape check happens BEFORE the uuid query.
-    expect(getJobByIdMock).not.toHaveBeenCalled();
+    expect(readJobMock).not.toHaveBeenCalled();
   });
 
   it("rejects a truncated (display-shortened) uuid with 400", async () => {
@@ -134,13 +167,13 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     const res = await app.request(`/import/corpus-job/${JOB_ID.slice(0, 8)}`);
 
     expect(res.status).toBe(400);
-    expect(getJobByIdMock).not.toHaveBeenCalled();
+    expect(readJobMock).not.toHaveBeenCalled();
   });
 
   it("accepts a well-formed uuid and forwards it to the queue lookup", async () => {
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "completed",
-      data: { userId: USER_ID },
+      userId: USER_ID,
       createdOn: null,
       completedOn: null,
     });
@@ -153,9 +186,7 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
       jobId: JOB_ID,
       state: "completed",
     });
-    expect(getJobByIdMock).toHaveBeenCalledWith("import-corpus", JOB_ID, {
-      includeArchive: true,
-    });
+    expect(readJobMock).toHaveBeenCalledWith(JOB_ID);
   });
 
   it("returns the job output — the file-level outcome the CLI reports", async () => {
@@ -176,9 +207,9 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
         },
       ],
     };
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "completed",
-      data: { userId: USER_ID },
+      userId: USER_ID,
       createdOn: null,
       completedOn: null,
       output,
@@ -196,9 +227,9 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
   });
 
   it("reports a missing output as null (older pod / unfinished job), never as success", async () => {
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "active",
-      data: { userId: USER_ID },
+      userId: USER_ID,
       createdOn: null,
       completedOn: null,
     });
@@ -214,9 +245,9 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
   });
 
   it("404s another user's job without revealing that it exists", async () => {
-    getJobByIdMock.mockResolvedValue({
+    readJobMock.mockResolvedValue({
       state: "active",
-      data: { userId: OTHER_USER_ID },
+      userId: OTHER_USER_ID,
     });
 
     const app = buildTestApp();
@@ -230,7 +261,94 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     const res = await app.request(`/import/corpus-job/${JOB_ID}`);
 
     expect(res.status).toBe(403);
-    expect(getJobByIdMock).not.toHaveBeenCalled();
+    expect(readJobMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /import/corpus-job/:jobId — why a job has not started", () => {
+  const MIN = 60_000;
+  function queued(state: string, agoMs: number, startedOn: Date | null = null) {
+    readJobMock.mockResolvedValue({
+      state,
+      userId: USER_ID,
+      createdOn: new Date(Date.now() - agoMs),
+      startedOn,
+      completedOn: null,
+    });
+  }
+  async function poll() {
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as {
+      createdOn: string | null;
+      startedOn: string | null;
+      waiting: { sinceSeconds: number; reason: string } | null;
+    };
+  }
+
+  it("a job queued for 49 minutes with nothing running says the import worker may not be running", async () => {
+    queued("created", 49 * MIN);
+    queueSizes.active = 1; // this job
+    queueSizes.completed = 1; // nothing active
+    const body = await poll();
+
+    expect(body.startedOn).toBeNull();
+    expect(body.waiting).not.toBeNull();
+    expect(body.waiting!.sinceSeconds).toBeGreaterThanOrEqual(49 * 60);
+    expect(body.waiting!.sinceSeconds).toBeLessThan(49 * 60 + 5);
+    expect(body.waiting!.reason).toBe(
+      "Not picked up after 49 minutes, and no import is running on this pod: the pod's import worker may not be running."
+    );
+    // Read from the import queue itself, not the whole pod.
+    expect(getQueueSizeMock).toHaveBeenCalledWith("import-corpus", {
+      before: "active",
+    });
+    expect(getQueueSizeMock).toHaveBeenCalledWith("import-corpus", {
+      before: "completed",
+    });
+  });
+
+  it("a job behind another running import says so, with how many more are queued", async () => {
+    queued("created", 10 * MIN);
+    queueSizes.active = 3; // this job + 2 more waiting
+    queueSizes.completed = 4; // + 1 running
+    const body = await poll();
+
+    expect(body.waiting!.reason).toBe(
+      "Waiting for another import running on this pod to finish (2 more imports queued)."
+    );
+  });
+
+  it("a job queued seconds ago is about to start, not a worker problem", async () => {
+    queued("created", 5_000);
+    const body = await poll();
+
+    expect(body.waiting!.sinceSeconds).toBeLessThan(60);
+    expect(body.waiting!.reason).toBe(
+      "Queued; the import worker picks it up within a few seconds."
+    );
+  });
+
+  it("a failed queue read says the queue could not be read, never that the worker is down", async () => {
+    queued("created", 49 * MIN);
+    getQueueSizeMock.mockRejectedValueOnce(new Error("pool exhausted"));
+    const body = await poll();
+
+    expect(body.waiting!.reason).toBe(
+      "Not picked up yet. The import queue could not be read to say why."
+    );
+  });
+
+  it("a running job has no `waiting`, and `startedOn` is an ISO time", async () => {
+    const started = new Date(Date.now() - 2 * MIN);
+    queued("active", 3 * MIN, started);
+    const body = await poll();
+
+    expect(body.waiting).toBeNull();
+    expect(body.startedOn).toBe(started.toISOString());
+    expect(body.createdOn).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    // Not waiting: the queue is not read at all.
+    expect(getQueueSizeMock).not.toHaveBeenCalled();
   });
 });
 
@@ -314,21 +432,45 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
     // Payload parity with routers/import.ts → ImportCorpusPayload. The route
     // must not re-derive chunking or dedup — it hands the raw corpus over.
     expect(sendMock).toHaveBeenCalledTimes(1);
-    expect(sendMock).toHaveBeenCalledWith("import-corpus", {
-      userId: USER_ID,
-      workspaceId: WORKSPACE_ID,
-      source: "markdown",
-      items: validBody().items,
-      // Deterministic unless asked (D4): the schema default travels with the job.
-      aiStructure: false,
-      // BOTH doors stamp the resolved import session — routers/import.ts:254
-      // and rest/capture.ts:378, the same `...(session.sessionId ? … : {})`
-      // spread — so a session cancel can find a corpus that has not started
-      // yet. Parity is what this test pins, and it holds. The id is minted by
-      // the real `resolveImportSession` (this file mocks the queue and the
-      // acting context, not the session helper), so it is asserted by shape.
-      sessionId: expect.any(String),
-    });
+    expect(sendMock).toHaveBeenCalledWith(
+      "import-corpus",
+      {
+        userId: USER_ID,
+        workspaceId: WORKSPACE_ID,
+        source: "markdown",
+        items: validBody().items,
+        // Deterministic unless asked (D4): the schema default travels with the job.
+        aiStructure: false,
+        // BOTH doors stamp the resolved import session — routers/import.ts:254
+        // and rest/capture.ts:378, the same `...(session.sessionId ? … : {})`
+        // spread — so a session cancel can find a corpus that has not started
+        // yet. Parity is what this test pins, and it holds.
+        sessionId: RUN_SESSION_ID,
+      },
+      {
+        // Never redelivered while it runs (LONG_WALK_QUEUES in @synap/jobs).
+        retryLimit: 0,
+        expireInSeconds: 4 * 60 * 60,
+      }
+    );
+  });
+
+  it("sends the job with no retry and its own expiry, so a long analyze is never redelivered while it runs", async () => {
+    // pg-boss 10.4.2's default expiry is 15 minutes; with the boss default
+    // retryLimit 3, an analyze still running at 15 minutes was expired and
+    // delivered again, structuring the same corpus twice at once.
+    const app = buildTestApp();
+    const res = await postEnqueue(app, validBody());
+
+    expect(res.status).toBe(202);
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    const options = (sendMock.mock.calls[0] as unknown[])[2] as {
+      retryLimit?: number;
+      expireInSeconds?: number;
+    };
+    expect(options).toBeDefined();
+    expect(options.retryLimit).toBe(0);
+    expect(options.expireInSeconds).toBeGreaterThan(15 * 60);
   });
 
   it("carries an explicit AI opt-in to the worker", async () => {
@@ -337,7 +479,9 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
     expect(res.status).toBe(202);
     expect(sendMock).toHaveBeenCalledWith(
       "import-corpus",
-      expect.objectContaining({ aiStructure: true })
+      expect.objectContaining({ aiStructure: true }),
+      // The send options (no retry, own expiry) ride every send.
+      expect.anything()
     );
   });
 
@@ -359,7 +503,9 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
     expect(res.status).toBe(202);
     expect(sendMock).toHaveBeenCalledWith(
       "import-corpus",
-      expect.objectContaining({ workspaceId: CONFINED })
+      expect.objectContaining({ workspaceId: CONFINED }),
+      // The send options (no retry, own expiry) ride every send.
+      expect.anything()
     );
   });
 
@@ -403,7 +549,9 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
     expect(res.status).toBe(202);
     expect(sendMock).toHaveBeenCalledWith(
       "import-corpus",
-      expect.objectContaining({ agentUserId: AGENT })
+      expect.objectContaining({ agentUserId: AGENT }),
+      // The send options (no retry, own expiry) ride every send.
+      expect.anything()
     );
   });
 

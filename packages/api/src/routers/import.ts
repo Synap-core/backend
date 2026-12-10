@@ -13,7 +13,10 @@ import { ImportOrchestrator } from "../services/import-orchestrator.js";
 import { resolveImportSession } from "../services/import/session.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { getBoss } from "@synap/jobs";
-import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
+import {
+  IMPORT_CORPUS_QUEUE,
+  IMPORT_CORPUS_SEND_OPTIONS,
+} from "@synap/jobs/workers/import-corpus-worker.js";
 import { importCurateProcedures } from "./import-curate.js";
 
 const logger = createLogger({ module: "import-router" });
@@ -252,14 +255,19 @@ export const importRouter = router({
           sessionId: input.sessionId ?? null,
         }
       );
-      const jobId = await getBoss().send(IMPORT_CORPUS_QUEUE, {
-        userId: ctx.userId as string,
-        workspaceId,
-        source: input.source,
-        items: input.items,
-        aiStructure: input.aiStructure,
-        ...(session.sessionId ? { sessionId: session.sessionId } : {}),
-      });
+      // Never redelivered while it runs: no retry, its own expiry.
+      const jobId = await getBoss().send(
+        IMPORT_CORPUS_QUEUE,
+        {
+          userId: ctx.userId as string,
+          workspaceId,
+          source: input.source,
+          items: input.items,
+          aiStructure: input.aiStructure,
+          ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+        },
+        IMPORT_CORPUS_SEND_OPTIONS
+      );
       logger.info(
         {
           workspaceId,

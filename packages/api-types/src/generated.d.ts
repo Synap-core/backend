@@ -3078,7 +3078,7 @@ export interface RunChoiceOption {
 	/** Its wake mark; `null` for Synap AI (always awake, the pod runs it). */
 	wake: AgentWake | null;
 	/**
-	 * The line under it: an agent's mark ("Can't wake · Computer offline"), or
+	 * The line under it: an agent's mark ("Can’t start · Computer offline"), or
 	 * how Synap AI runs ("Runs in Synap").
 	 */
 	wakeLabel: string | null;
@@ -16696,6 +16696,17 @@ export interface ReconcileReport {
 			initial?: Array<{
 				profile: string;
 				status: string;
+			}>;
+			/**
+			 * A REUSED profile that already declares a DIFFERENT lifecycle keeps it
+			 * (`declareLifecycle` `keepExisting`): `property` is the template's,
+			 * `existing` the one the pod runs. Not a refusal (the stamp is not
+			 * withheld for it); template health reports the mismatch.
+			 */
+			kept?: Array<{
+				existing: string;
+				profile: string;
+				property: string;
 			}>;
 			refused: Array<{
 				profile: string;
@@ -32005,6 +32016,26 @@ export interface RequiredLinkDebt {
 	/** Up to `sample` of them, newest first. */
 	entityIds: string[];
 }
+export interface TemplateLifecycleOption {
+	key: string;
+	category: string;
+}
+/** One kind whose live lifecycle is not the one its space's template declares. */
+export interface MissingLifecycle {
+	/** The kind (profile slug). */
+	kind: string;
+	/** What the template declares. */
+	expected: {
+		options: TemplateLifecycleOption[];
+		property: string;
+	};
+	/** What the pod runs for that kind; `null` = no lifecycle. */
+	actual: {
+		options: TemplateLifecycleOption[];
+		property: string;
+	} | null;
+	reason: "no-lifecycle" | "options-differ" | "other-property";
+}
 /**
  * Where a workspace's template stands in the catalog (TEMPLATE-LIFECYCLE
  * Contract A):
@@ -32128,11 +32159,21 @@ export interface WorkspaceTemplateHealth extends TemplateHealth {
 	 */
 	missingRequiredLinks: RequiredLinkDebt[] | null;
 	/**
+	 * The kinds this space's template gives a `lifecycle` that the pod does not
+	 * run as declared (`missingLifecyclesByWorkspace`: no kind, no lifecycle,
+	 * another property, or a template option missing / with another
+	 * category). Non-empty counts the space as DRIFTED: the version stamp
+	 * cannot vouch for a lifecycle the pod does not have. `[]` = all run as
+	 * declared; `null` = could not be checked (said in `warnings`).
+	 */
+	missingLifecycles: MissingLifecycle[] | null;
+	/**
 	 * Non-fatal template problems in this space — the apply warning, a retired /
 	 * unlisted template (`lifecycleWarning`), each overlay's warning, a read
 	 * that could not be checked, and an `always` skill whose body is over the
-	 * per-skill budget (it loads on demand instead), and one line per kind
-	 * missing a required link. Empty when there are none.
+	 * per-skill budget (it loads on demand instead), one line per kind
+	 * missing a required link, and one line per kind not running its
+	 * template's lifecycle. Empty when there are none.
 	 */
 	warnings: string[];
 }
@@ -34380,6 +34421,12 @@ export interface BackupScopePlan {
 	 * "none": the host then keeps doing what `.env` says.
 	 */
 	destinations: string[] | null;
+	/**
+	 * Ids of ADDED destinations this scope copies to (W2b: a place a pod admin
+	 * added on Backups › Add a destination, `BackupAddedDestination.id`).
+	 * Always known: the pod holds them, the host only follows them.
+	 */
+	added: string[];
 }
 export interface BackupPlan {
 	version: 1;
@@ -34408,8 +34455,51 @@ export interface BackupBase {
 	sampledAt: string;
 	destinations: BackupDestination[];
 }
+/**
+ * A place a pod admin added (W2b, design 427051bd §1.2): a restic repository
+ * and a vault reference to its credentials. Stored under
+ * `pod_settings.settings.backupDestinations`, never in the plan a page sends
+ * back, and never with a secret in it.
+ */
+export interface BackupAddedDestination {
+	id: string;
+	/** `s3`: any S3-compatible provider; `rest`: the person's restic REST server. */
+	kind: "rest" | "s3";
+	/** The one name Backups, Settings and the add flow show (`destinationName`). */
+	name: string;
+	/** The restic repository URL, never with a user:password in it. */
+	repository: string;
+	/** `vault://<id>`: its credentials in the pod's secrets vault. */
+	credentialRef: string;
+	/** The pod admin who added it: whose vault access resolves the credential. */
+	addedBy: string;
+	addedAt: string;
+}
+/** What a page may see of an added destination (no credential reference). */
+export type BackupAddedDestinationView = Omit<BackupAddedDestination, "addedBy" | "credentialRef">;
 /** A move that weakens what is copied (decision D2): each needs a fresh sign-in. */
 export type WeakeningMove = "backups_off" | "database_last_offsite_removed" | "database_off" | "files_last_offsite_removed" | "files_off";
+/** One destination's last push, as the backup loop wrote it (results.json). */
+export interface DestinationResult {
+	at: string;
+	status: "failed" | "ok";
+	snapshot: string | null;
+	detail: string | null;
+}
+export type TestStep = "delete" | "reach" | "read" | "write";
+export interface TestStepResult {
+	step: TestStep;
+	ok: boolean;
+	/** What the place answered, when it refused (its own words). */
+	detail: string | null;
+}
+export interface DestinationTest {
+	/** Reached, wrote and read back: copies can go there. */
+	passed: boolean;
+	/** The key could also delete (the warning). */
+	canDelete: boolean;
+	steps: TestStepResult[];
+}
 export interface PlanView {
 	plan: BackupPlan;
 	/** `default`: nothing saved yet, this is what the host does by default. */
@@ -34422,6 +34512,13 @@ export interface PlanView {
 	base: BackupBase | null;
 	/** false with `base: null`: the page says the places are not known yet. */
 	placesKnown: boolean;
+	/** The places a pod admin added (W2b), without their credential refs. */
+	added: BackupAddedDestinationView[];
+	/**
+	 * Each added destination's last push (`results.json`); `{}` before any,
+	 * null when the file could not be read (said, never "no copy yet").
+	 */
+	results: Record<string, DestinationResult> | null;
 }
 /**
  * Broker trust diagnostics — WHY a Control-Plane-brokered pod can or cannot
@@ -42571,6 +42668,36 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		addDestination: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				destination: {
+					accessKeyId: string;
+					bucket: string;
+					endpoint: string;
+					kind: "s3";
+					prefix?: string | undefined;
+					region?: string | null | undefined;
+					secretAccessKey: string;
+				} | {
+					kind: "rest";
+					password: string;
+					url: string;
+					username: string;
+				};
+				name: string;
+			};
+			meta: object;
+			output: PlanView & {
+				id: string;
+			};
+		}>;
+		copyNow: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				requestedAt: string;
+			};
+		}>;
 		getPlan: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -42581,6 +42708,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				confirmed?: boolean | undefined;
 				plan: {
 					database: {
+						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
 						everyMinutes: 60 | 15 | 1440 | 360;
@@ -42590,6 +42718,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					enabled: boolean;
 					files: {
+						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
 					};
@@ -42598,11 +42727,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				added: BackupAddedDestinationView[];
 				base: BackupBase | null;
 				moves: WeakeningMove[];
 				placesKnown: boolean;
 				plan: BackupPlan;
 				reauth?: undefined;
+				results: Record<string, DestinationResult> | null;
 				source: "default" | "saved";
 				status: "saved";
 			} | {
@@ -42614,6 +42745,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reauth?: undefined;
 				status: "reauth_required";
 			};
+		}>;
+		testDestination: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				accessKeyId: string;
+				bucket: string;
+				endpoint: string;
+				kind: "s3";
+				prefix?: string | undefined;
+				region?: string | null | undefined;
+				secretAccessKey: string;
+			} | {
+				kind: "rest";
+				password: string;
+				url: string;
+				username: string;
+			};
+			meta: object;
+			output: DestinationTest;
 		}>;
 	}>>;
 	brand: import("@trpc/server").TRPCBuiltRouter<{

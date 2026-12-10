@@ -29,11 +29,16 @@
  */
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { CellFrameHostModules } from "@synap-core/types/cell-bridge";
+import {
+  cellModuleFrameKit,
+  type CellFrameHostModules,
+} from "@synap-core/types/cell-bridge";
+import { RENDERER_BUNDLE_MAX_KIT_LAYERS } from "@synap-core/types/renderables";
 import { trpc } from "../../../../lib/trpc";
 import { looksTransient, readFailure, type DrawFailure } from "./draw-failure";
 import {
   HOST_MODULES_READ_RETRIES,
+  hostModuleDownload,
   hostModuleDownloadsVersion,
   hostModulesRead,
   manifestFromWire,
@@ -172,6 +177,16 @@ export function kitLayerModule(layer: string): string {
   return `kit:${layer}`;
 }
 
+/** A module's source from an answer, only as the answer's OWN property. */
+function ownSourceOf(
+  wire: Record<string, unknown>,
+  module: string
+): string | undefined {
+  return Object.prototype.hasOwnProperty.call(wire, module)
+    ? sourceOf(wire[module])
+    : undefined;
+}
+
 /**
  * The base set with the kit LAYERS a cell imports (frame contract v6:
  * `@synap/kit/<layer>`, downloaded on demand through the manifest, so a
@@ -216,7 +231,7 @@ export function withKitLayers(
   const wire = answer.modules as Record<string, unknown>;
   const kitLayers: Record<string, string> = {};
   for (const layer of layers) {
-    const source = sourceOf(wire[kitLayerModule(layer)]);
+    const source = ownSourceOf(wire, kitLayerModule(layer));
     if (source) kitLayers[layer] = source;
   }
   return {
@@ -278,16 +293,72 @@ export function hostModulesReadThroughManifest(
 }
 
 /**
- * The installed set's host modules, with the kit layers `layers` names.
- * `enabled: false` reads nothing (a cell that needs no frame). The manifest
- * is read once per page life; each module comes from the page's shared
- * downloads, started after the render that first needs it, the layers once
- * the base set is ready.
+ * Why a cell reaching `layers` cannot be drawn: more layers than a bundle may
+ * carry (`RENDERER_BUNDLE_MAX_KIT_LAYERS`). Null when it can.
  */
-export function useHostModules(
-  enabled = true,
-  layers: readonly string[] = []
-): HostModulesState {
+export function kitLayersReadRefusal(
+  layers: readonly string[]
+): DrawFailure | null {
+  return layers.length > RENDERER_BUNDLE_MAX_KIT_LAYERS
+    ? {
+        step: "modules",
+        unusable: true,
+        message: `This view needs ${layers.length} kit layers; a bundle carries at most ${RENDERER_BUNDLE_MAX_KIT_LAYERS}.`,
+      }
+    : null;
+}
+
+/**
+ * The kit layers to read for a cell (frame contract 26): the ones its code
+ * names, and every one the base kit or a layer already read imports, by the
+ * frame's own rule (`cellModuleFrameKit`). A layer that imports another is
+ * known only once it is read.
+ */
+export function kitLayersToRead(
+  code: string,
+  kit: string | undefined,
+  kitLayers: Readonly<Record<string, string>> = {}
+): string[] {
+  return cellModuleFrameKit(code, { kit, kitLayers }).layers;
+}
+
+/**
+ * The layers a cell reaches given what is already read (`readLayer`: a
+ * layer's source if this page holds it), to a fixed point: each layer read
+ * adds the layers it imports. Pure; the hook feeds it the page's downloads.
+ */
+export function kitLayersReached(
+  code: string,
+  kit: string | undefined,
+  readLayer: (layer: string) => string | undefined
+): string[] {
+  const read: Record<string, string> = {};
+  let layers = kitLayersToRead(code, kit, read);
+  for (;;) {
+    let grew = false;
+    for (const layer of layers) {
+      if (Object.prototype.hasOwnProperty.call(read, layer)) continue;
+      const source = readLayer(layer);
+      if (source === undefined) continue;
+      read[layer] = source;
+      grew = true;
+    }
+    if (!grew) return layers;
+    layers = kitLayersToRead(code, kit, read);
+  }
+}
+
+/**
+ * The installed set's host modules, with every kit layer the cell's `code`
+ * reaches (frame contract 26: the ones it names, and the ones its kit and
+ * those layers import). `enabled: false` reads nothing (a cell that needs no
+ * frame). The manifest is read once per page life; each module comes from the
+ * page's shared downloads, started after the render that first needs it, the
+ * layers once the base set is ready. A layer a downloaded layer imports is
+ * started when that layer settles; the set is ready only once every layer
+ * reached is read, never a ready set missing one.
+ */
+export function useHostModules(enabled = true, code = ""): HostModulesState {
   const manifestQuery = trpc.renderers.hostModuleManifest.useQuery(undefined, {
     enabled,
     retry: retryHostModulesRead,
@@ -309,12 +380,24 @@ export function useHostModules(
         hostModulesReadThroughManifest(manifestQuery, manifest, null)
       )
     : { state: "loading" };
-  const layersKey = layers.join(" ");
+  const baseReady = base.state === "ready";
+  const baseKit = base.state === "ready" ? base.modules.kit : undefined;
+  // The layers reached from what this page already downloaded.
+  const layers = baseReady
+    ? kitLayersReached(code, baseKit, (layer) => {
+        const sha = manifest?.modules.find(
+          (m) => m.module === kitLayerModule(layer)
+        )?.sha256;
+        const d = sha ? hostModuleDownload(sha) : undefined;
+        return d?.state === "ready" ? d.source : undefined;
+      })
+    : [];
+  const tooMany = kitLayersReadRefusal(layers);
+  const layersKey = tooMany ? "" : layers.join(" ");
   const wanted = useMemo(
     () => (layersKey ? layersKey.split(" ").map(kitLayerModule) : []),
     [layersKey]
   );
-  const baseReady = base.state === "ready";
   useEffect(() => {
     if (!enabled || !manifest) return;
     startHostModuleDownloads(manifest, null);
@@ -342,5 +425,13 @@ export function useHostModules(
       layerRead.data,
     ]
   );
-  return baseSet ? combined : base;
+  if (!baseSet) return base;
+  if (tooMany) {
+    return {
+      state: "failed",
+      failure: tooMany,
+      retry: () => void manifestQuery.refetch(),
+    };
+  }
+  return combined;
 }

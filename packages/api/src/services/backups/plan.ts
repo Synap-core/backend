@@ -37,6 +37,12 @@ export interface BackupScopePlan {
    * "none": the host then keeps doing what `.env` says.
    */
   destinations: string[] | null;
+  /**
+   * Ids of ADDED destinations this scope copies to (W2b: a place a pod admin
+   * added on Backups › Add a destination, `BackupAddedDestination.id`).
+   * Always known: the pod holds them, the host only follows them.
+   */
+  added: string[];
 }
 
 export interface BackupPlan {
@@ -65,6 +71,64 @@ export interface BackupBase {
   destinations: BackupDestination[];
 }
 
+/**
+ * A place a pod admin added (W2b, design 427051bd §1.2): a restic repository
+ * and a vault reference to its credentials. Stored under
+ * `pod_settings.settings.backupDestinations`, never in the plan a page sends
+ * back, and never with a secret in it.
+ */
+export interface BackupAddedDestination {
+  id: string;
+  /** `s3`: any S3-compatible provider; `rest`: the person's restic REST server. */
+  kind: "s3" | "rest";
+  /** The one name Backups, Settings and the add flow show (`destinationName`). */
+  name: string;
+  /** The restic repository URL, never with a user:password in it. */
+  repository: string;
+  /** `vault://<id>`: its credentials in the pod's secrets vault. */
+  credentialRef: string;
+  /** The pod admin who added it: whose vault access resolves the credential. */
+  addedBy: string;
+  addedAt: string;
+}
+
+/** What a page may see of an added destination (no credential reference). */
+export type BackupAddedDestinationView = Omit<
+  BackupAddedDestination,
+  "credentialRef" | "addedBy"
+>;
+
+export const ADDED_DESTINATION_ID = /^d-[0-9a-f]{8}$/;
+
+export function parseAddedDestinations(raw: unknown): BackupAddedDestination[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BackupAddedDestination[] = [];
+  for (const x of raw) {
+    const o = x as Record<string, unknown> | null;
+    if (
+      o &&
+      typeof o.id === "string" &&
+      ADDED_DESTINATION_ID.test(o.id) &&
+      (o.kind === "s3" || o.kind === "rest") &&
+      typeof o.name === "string" &&
+      typeof o.repository === "string" &&
+      typeof o.credentialRef === "string" &&
+      typeof o.addedBy === "string" &&
+      typeof o.addedAt === "string"
+    )
+      out.push({
+        id: o.id,
+        kind: o.kind,
+        name: o.name,
+        repository: o.repository,
+        credentialRef: o.credentialRef,
+        addedBy: o.addedBy,
+        addedAt: o.addedAt,
+      });
+  }
+  return out;
+}
+
 export const DEFAULT_EVERY_MINUTES: BackupEveryMinutes = 60;
 export const DEFAULT_DRILL_EVERY_DAYS: DrillEveryDays = 7;
 
@@ -72,7 +136,10 @@ export const DEFAULT_DRILL_EVERY_DAYS: DrillEveryDays = 7;
  * The plan of a pod that never saved one: everything on, every place the
  * host reports, or `null` (unknown) when it has not reported.
  */
-export function defaultBackupPlan(base: BackupBase | null): BackupPlan {
+export function defaultBackupPlan(
+  base: BackupBase | null,
+  added: readonly string[] = []
+): BackupPlan {
   const all = base ? base.destinations.map((d) => d.id) : null;
   return {
     version: 1,
@@ -81,8 +148,9 @@ export function defaultBackupPlan(base: BackupBase | null): BackupPlan {
       enabled: true,
       everyMinutes: DEFAULT_EVERY_MINUTES,
       destinations: all,
+      added: [...added],
     },
-    files: { enabled: true, destinations: all },
+    files: { enabled: true, destinations: all, added: [...added] },
     drill: { everyDays: DEFAULT_DRILL_EVERY_DAYS },
   };
 }
@@ -109,11 +177,16 @@ export function parseBackupPlan(raw: unknown): BackupPlan | null {
   if (o.version !== 1 || !bool(o.enabled) || !db || !fl || !dr) return null;
   const dbDest = ids(db.destinations);
   const flDest = ids(fl.destinations);
+  // A plan saved before W2b has no `added`: none.
+  const dbAdded = db.added === undefined ? [] : ids(db.added);
+  const flAdded = fl.added === undefined ? [] : ids(fl.added);
   if (
     !bool(db.enabled) ||
     !bool(fl.enabled) ||
     dbDest === undefined ||
     flDest === undefined ||
+    !dbAdded ||
+    !flAdded ||
     !BACKUP_EVERY_MINUTES.includes(db.everyMinutes as BackupEveryMinutes) ||
     !DRILL_EVERY_DAYS.includes(dr.everyDays as DrillEveryDays)
   )
@@ -125,8 +198,9 @@ export function parseBackupPlan(raw: unknown): BackupPlan | null {
       enabled: db.enabled,
       everyMinutes: db.everyMinutes as BackupEveryMinutes,
       destinations: dbDest,
+      added: dbAdded,
     },
-    files: { enabled: fl.enabled, destinations: flDest },
+    files: { enabled: fl.enabled, destinations: flDest, added: flAdded },
     drill: { everyDays: dr.everyDays as DrillEveryDays },
   };
 }
@@ -170,8 +244,12 @@ export type PlanProblem = "unknown_destination" | "files_need_database";
 
 export function checkBackupPlan(
   plan: BackupPlan,
-  base: BackupBase | null
+  base: BackupBase | null,
+  addedIds: readonly string[] = []
 ): PlanProblem | null {
+  const added = new Set(addedIds);
+  for (const id of [...plan.database.added, ...plan.files.added])
+    if (!added.has(id)) return "unknown_destination";
   // Places unknown (no base.json): nothing to judge them by, and the door
   // keeps the current places then (finding cfb51850), never the sent ones.
   const known = base ? new Set(base.destinations.map((d) => d.id)) : null;
@@ -209,11 +287,16 @@ export function weakeningMoves(
     out.push("database_off");
   if (before.files.enabled && !after.files.enabled) out.push("files_off");
   // Only a known list counts: an unknown one (`null`) is never "removed".
-  const emptied = (a: string[] | null, b: string[] | null) =>
-    a !== null && a.length > 0 && b !== null && b.length === 0;
-  if (emptied(before.database.destinations, after.database.destinations))
+  // A scope's off-host places are the host's (`destinations`) and the added
+  // ones (`added`): the LAST one going is the move.
+  const emptied = (a: BackupScopePlan, b: BackupScopePlan) =>
+    a.destinations !== null &&
+    b.destinations !== null &&
+    a.destinations.length + a.added.length > 0 &&
+    b.destinations.length + b.added.length === 0;
+  if (emptied(before.database, after.database))
     out.push("database_last_offsite_removed");
-  if (emptied(before.files.destinations, after.files.destinations))
+  if (emptied(before.files, after.files))
     out.push("files_last_offsite_removed");
   return out;
 }
@@ -231,9 +314,28 @@ export interface HostBackupPlan {
   database: { enabled: boolean; everySeconds: number; offsite: boolean | null };
   files: { enabled: boolean; offsite: boolean | null };
   drill: { everySeconds: number };
+  /**
+   * The added destinations the database copies to (W2b), credentials
+   * resolved: the backup loop must run when the backend is down, so it reads
+   * them here (design 427051bd §1.3; this file is 0600, at the trust level
+   * of `.env`). `files`: the snapshot carries the files too.
+   */
+  repositories: HostRepository[];
 }
 
-export function renderHostPlan(plan: BackupPlan, now: Date): HostBackupPlan {
+export interface HostRepository {
+  id: string;
+  repository: string;
+  /** Restic's own variables (AWS_ACCESS_KEY_ID…, RESTIC_REST_USERNAME…). */
+  env: Record<string, string>;
+  files: boolean;
+}
+
+export function renderHostPlan(
+  plan: BackupPlan,
+  now: Date,
+  repositories: Omit<HostRepository, "files">[] = []
+): HostBackupPlan {
   return {
     version: 1,
     writtenAt: now.toISOString(),
@@ -248,6 +350,14 @@ export function renderHostPlan(plan: BackupPlan, now: Date): HostBackupPlan {
       offsite: offsiteOf(plan.files.destinations),
     },
     drill: { everySeconds: plan.drill.everyDays * 86_400 },
+    repositories: plan.database.enabled
+      ? repositories
+          .filter((r) => plan.database.added.includes(r.id))
+          .map((r) => ({
+            ...r,
+            files: plan.files.enabled && plan.files.added.includes(r.id),
+          }))
+      : [],
   };
 }
 

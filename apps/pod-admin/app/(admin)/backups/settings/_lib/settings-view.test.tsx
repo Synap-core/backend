@@ -65,11 +65,18 @@ function view(over: Partial<PlanView> = {}): PlanView {
     source: "default",
     base: { sampledAt: "2026-12-08T11:00:00Z", destinations: [VAULT] },
     placesKnown: true,
+    added: [],
+    results: {},
     plan: {
       version: 1,
       enabled: true,
-      database: { enabled: true, everyMinutes: 60, destinations: ["offsite"] },
-      files: { enabled: true, destinations: ["offsite"] },
+      database: {
+        enabled: true,
+        everyMinutes: 60,
+        destinations: ["offsite"],
+        added: [],
+      },
+      files: { enabled: true, destinations: ["offsite"], added: [] },
       drill: { everyDays: 7 },
     },
     ...over,
@@ -200,6 +207,33 @@ describe("Backups › Settings (variant B)", () => {
     );
     expect(html).toContain("+ Synap’s vault");
     expect(controls(html)).toBe(7);
+  });
+
+  it("an added destination (W2b) is a chip under the name it was given, with its own remove", () => {
+    const v = view();
+    const html = render(
+      ready(
+        view({
+          added: [
+            {
+              id: "d-00000001",
+              kind: "s3",
+              name: "Office R2",
+              repository: "s3:https://acc.r2.cloudflarestorage.com/b/pod",
+              addedAt: "2026-12-10T10:00:00Z",
+            },
+          ],
+          plan: {
+            ...v.plan,
+            database: { ...v.plan.database, added: ["d-00000001"] },
+          },
+        })
+      )
+    );
+    expect(html).toContain('aria-label="Remove Office R2"');
+    expect(html).toContain('aria-label="Remove Synap’s vault"');
+    // Files do not copy there yet: offered back by name.
+    expect(html).toContain("+ Office R2");
   });
 
   it("a failed read: the failure with Try again, never the cards", () => {

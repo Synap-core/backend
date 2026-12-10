@@ -650,11 +650,16 @@ describe("cleanup pack v3", () => {
       "Merge 1 overlapping process"
     );
     expect(describeCleanupAction("add_link", 4)).toBe("Add 4 missing links");
-    expect(describeCleanupAction("retire_agent", 1)).toBe(
-      "Retire 1 idle agent"
+    // The act it really does: an idle agent is paused, never retired.
+    expect(describeCleanupAction("retire_agent", 1)).toBe("Pause 1 idle agent");
+    expect(describeCleanupAction("retire_agent", 3)).toBe(
+      "Pause 3 idle agents"
     );
     expect(describeCleanupAction("move_agent", 1)).toBe(
       "Move 1 agent onto its computer"
+    );
+    expect(describeCleanupAction("move_agent", 2)).toBe(
+      "Move 2 agents onto their computers"
     );
     expect(describeCleanupAction("widen_auto_approve", 2)).toBe(
       "Grant 2 auto-approve rules"
@@ -715,6 +720,16 @@ describe("retire_agent and move_agent reasons", () => {
         NOW
       )
     ).toBe("Nothing has ever run it · no call in 45 days");
+    // An unmeasured day count is not "less than a day".
+    expect(cleanupItemReason(agentItem("never_served"), NOW)).toBe(
+      "Nothing has ever run it"
+    );
+    expect(
+      cleanupItemReason(
+        agentItem("never_served", [{ key: "daysIdle", value: "?" }]),
+        NOW
+      )
+    ).toBe("Nothing has ever run it");
     expect(cleanupItemReason(agentItem("idle"), NOW)).toMatch(/^Idle 44 days/);
   });
 
