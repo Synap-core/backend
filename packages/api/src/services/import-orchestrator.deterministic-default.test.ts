@@ -154,3 +154,48 @@ describe("import reads nothing with a model unless asked", () => {
     expect(h.tablePlan).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the default import keeps same-title files apart", () => {
+  it("two index.md in two folders are two notes, both bodies kept", async () => {
+    // Rule 4 of import-identities, reached through the real analyze path
+    // (ProposedItem.sourceRef → sourceByRef): before it, the second index
+    // was folded into the first by name and its body was lost.
+    const out = await orchestrator().analyze({
+      source: "obsidian",
+      items: [
+        { path: "Alpha/index.md", content: "Alpha body" },
+        { path: "Beta/index.md", content: "Beta body" },
+      ],
+      previewOnly: true,
+    });
+    const readmes = out.operations.filter(
+      (op) => op.op === "create_entity" && op.title === "index"
+    ) as Array<{ properties?: Record<string, unknown>; content?: string }>;
+    expect(
+      readmes.map((op) => op.properties?.content ?? op.content).sort()
+    ).toEqual(["Alpha body", "Beta body"]);
+  });
+
+  it("CSV rows whose names differ only by case and spacing still fold into one", async () => {
+    // A CSV row has no file of its own: rule 4 must not read its title as
+    // its source and split "Acme  Inc" from "ACME Inc".
+    const out = await orchestrator().analyze({
+      source: "csv",
+      items: [
+        {
+          path: "companies.csv",
+          content: "name,city\nAcme  Inc,Berlin\nACME Inc,Paris\n",
+        },
+      ],
+      csvTablePlan: false,
+      previewOnly: true,
+    });
+    const acme = out.operations.filter(
+      (op) =>
+        op.op === "create_entity" &&
+        typeof op.title === "string" &&
+        op.title.toLowerCase().replace(/\s+/g, " ") === "acme inc"
+    );
+    expect(acme).toHaveLength(1);
+  });
+});

@@ -80,6 +80,14 @@ export interface ImportItem {
    * creating a second one (and relations to this item land on it).
    */
   existingEntityId?: string;
+  /**
+   * The file the item was read from (its raw import path), set only by the
+   * one-file-one-item adapters (markdown/obsidian, json). Absent for rows of a
+   * table or an export (CSV, bookmarks, connector records): they share a file.
+   * Two items from two different files are never folded by name
+   * (import-identities rule 4).
+   */
+  sourceFile?: string;
 }
 
 // ── Proposal (source-agnostic) ────────────────────────────────────────────────
@@ -108,6 +116,8 @@ export interface ProposedItem {
   facets?: ImportItem["facets"];
   /** Existing pod entity this item links to (see ImportItem.existingEntityId). */
   existingEntityId?: string;
+  /** The file the item was read from (see ImportItem.sourceFile). */
+  sourceFile?: string;
 }
 
 export interface ProposedReference {
@@ -430,6 +440,7 @@ export function buildImportProposal(
       ...(item.existingEntityId
         ? { existingEntityId: item.existingEntityId }
         : {}),
+      ...(item.sourceFile ? { sourceFile: item.sourceFile } : {}),
     });
     const typedKey = linkTargetKey(slug, item.title);
     if (!tempIdByTypedName.has(typedKey)) {

@@ -127,6 +127,7 @@ import {
 import {
   handleImportCorpus,
   IMPORT_CORPUS_QUEUE,
+  IMPORT_CORPUS_EXPIRE_SECONDS,
 } from "./import-corpus-worker.js";
 import {
   handleImportUnits,
@@ -618,6 +619,11 @@ const LONG_WALK_QUEUES = new Map<string, number>([
   // every unit's entity, so a redelivery while it runs would create them
   // twice. Each unit also carries the create door's idempotency key.
   [IMPORT_UNITS_QUEUE, IMPORT_UNITS_EXPIRE_SECONDS],
+  // A large corpus import (import-corpus-worker.ts): one delivery structures
+  // the whole corpus into one import.graph proposal. On the 15-minute default
+  // a long analyze was expired while it ran and redelivered, so the corpus
+  // was structured twice at once.
+  [IMPORT_CORPUS_QUEUE, IMPORT_CORPUS_EXPIRE_SECONDS],
 ]);
 
 /**
