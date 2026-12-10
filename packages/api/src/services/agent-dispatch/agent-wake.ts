@@ -111,6 +111,7 @@ export interface AgentWakeInput {
    */
   nobodyRuns: boolean | null;
   template: ResolvedAgentTemplate | null;
+  /** It has a HOST computer (`users.host_user_id`); a key's label is not one. */
   onComputer: boolean;
   waker: ComputerWaker | null;
 }
@@ -124,7 +125,7 @@ export interface AgentWakeInput {
  *   5. pull, a runner served it in the window  → awake
  *   6. pull, no template                       → cant_wake, no_template
  *   7. pull, template cannot start it          → cant_wake, no_template_wake
- *   8. pull, no computer                       → cant_wake, no_computer
+ *   8. pull, no host computer                  → cant_wake, no_computer
  *   9. nothing on its computer starts agents   → cant_wake, no_waker
  *  10. its runner is offline                   → cant_wake, computer_offline
  *  11. its "Wakes agents" switch is off        → cant_wake, wakes_off

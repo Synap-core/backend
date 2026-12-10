@@ -21,6 +21,8 @@
  *     so it proves sameness only: a batch loader that mis-keys one session's
  *     facts onto another fails it, which one-row reads never could;
  *   - the bound: ~500 rows cost the same number of queries as 5.
+ * Nobody running it (0497) adds: a claim hides it only while its holder runs
+ * it (bug 0b982dee), and the header names the agent the Inbox names.
  *
  * Only `getEffectiveLifecycle` is stubbed (no lifecycle is under test).
  */
@@ -55,6 +57,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
+import { sessionHandedAgentsSql } from "@synap/database";
 import {
   allSchemaTables,
   pgliteTableDdl,
@@ -855,5 +858,172 @@ describe("nobody is running it: handed at reads THIS session's run and room", ()
       );
       await q(`delete from focus_sessions where id = $1`, [S_RUN]);
     }
+  });
+});
+
+describe("nobody is running it: a claim counts only while its holder runs it (bug 0b982dee)", () => {
+  /** A `running` playbook run on `sessionId`, held by `holder`. */
+  const claim = (sessionId: string, holder: { kind: string; id: string }) =>
+    q(
+      `insert into playbook_runs (id, playbook_id, session_id, executor, status, input, created_by, holder, started_at)
+       values ($1, $2, $3, 'external-agent', 'running', '{}'::jsonb, $4, $5::jsonb, now() - interval '1 hour')`,
+      [
+        randomUUID(),
+        randomUUID(),
+        sessionId,
+        OWNER,
+        JSON.stringify({
+          ...holder,
+          assignedAt: ago(3_600_000),
+          claimedAt: ago(3_500_000),
+        }),
+      ]
+    );
+  /** `agentId`'s runner row on `sessionId`, last seen `ageSecs` ago, in `state`. */
+  const runnerOf = (
+    sessionId: string,
+    agentId: string,
+    state: string,
+    ageSecs: number
+  ) =>
+    q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, verdict, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, 'codex', $6, 'devbox:7:1', $7, $8, now() - interval '1 hour', now() - make_interval(secs => $9))`,
+      [
+        sessionId,
+        `key:${randomUUID()}|conv:codex:${sessionId}`,
+        OWNER,
+        agentId,
+        randomUUID(),
+        sessionId,
+        state,
+        state === "ended" ? "failed" : null,
+        ageSecs,
+      ]
+    );
+  const nobody = async (id: string) =>
+    (
+      await listSessionsNobodyRuns({ userId: OWNER, sessionIds: [id] })
+    ).sessions.map((s) => [s.id, s.agentUserId]);
+
+  it("a claimed run whose agent's run ended failed no longer hides that nobody runs it", async () => {
+    const S = randomUUID();
+    await session(S, { agentIds: [STALE] });
+    await claim(S, { kind: "agent", id: STALE });
+    // Its run said `ended` (verdict failed) a minute ago: nothing works it.
+    await runnerOf(S, STALE, "ended", 60);
+    try {
+      expect(await nobody(S)).toEqual([[S, STALE]]);
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: { kind: "person", waitKind: "agent_not_running" },
+      });
+    } finally {
+      await q(`delete from playbook_runs where session_id = $1`, [S]);
+      await q(`delete from session_runners where session_id = $1`, [S]);
+      await q(`delete from focus_sessions where id = $1`, [S]);
+    }
+  });
+
+  it("a claimed run whose agent went silent (killed, no end said) no longer hides it either", async () => {
+    const S = randomUUID();
+    await session(S, { agentIds: [STALE] });
+    await claim(S, { kind: "agent", id: STALE });
+    // Last heard of ten minutes ago, never said it ended.
+    await runnerOf(S, STALE, "busy", 600);
+    try {
+      expect(await nobody(S)).toEqual([[S, STALE]]);
+    } finally {
+      await q(`delete from playbook_runs where session_id = $1`, [S]);
+      await q(`delete from session_runners where session_id = $1`, [S]);
+      await q(`delete from focus_sessions where id = $1`, [S]);
+    }
+  });
+
+  it("a claim its holder still works hides it: an agent with a live runner row, or a person's claim", async () => {
+    // WORKER started it and claimed its run; STALE was handed it after.
+    // WORKER's live run here is somebody running it, though WORKER is not a
+    // handed agent (a rule that ignored agents' claims would say nobody).
+    const S_AGENT = randomUUID();
+    await session(S_AGENT, { agentIds: [WORKER, STALE] });
+    await q(
+      `update focus_sessions set metadata = jsonb_build_object('startedByAgentId', $2::text) where id = $1`,
+      [S_AGENT, WORKER]
+    );
+    await claim(S_AGENT, { kind: "agent", id: WORKER });
+    await runnerOf(S_AGENT, WORKER, "busy", 10);
+    // A person works the run themselves: not the runner ledger's to judge.
+    const S_PERSON = randomUUID();
+    await session(S_PERSON, { agentIds: [STALE] });
+    await claim(S_PERSON, { kind: "person", id: OWNER });
+    try {
+      expect(await nobody(S_AGENT)).toEqual([]);
+      expect(await nobody(S_PERSON)).toEqual([]);
+    } finally {
+      await q(`delete from playbook_runs where session_id = any($1::uuid[])`, [
+        [S_AGENT, S_PERSON],
+      ]);
+      await q(`delete from session_runners where session_id = $1`, [S_AGENT]);
+      await q(`delete from focus_sessions where id = any($1::uuid[])`, [
+        [S_AGENT, S_PERSON],
+      ]);
+    }
+  });
+});
+
+describe("nobody is running it: the header names the agent the Inbox names", () => {
+  it("the latest hand is paused: both name the earlier handed agent nobody runs, never the paused one 'stopped'", async () => {
+    const PAUSED_A = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, agent_paused_at, agent_paused_by)
+       values ($1, $2, 'Paused Claude', 'agent', 'claude-code', $3, $4, now(), $3)`,
+      [PAUSED_A, `${PAUSED_A}@x.test`, OWNER, DEVBOX]
+    );
+    await q(
+      `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, instance_label, created_at)
+       values ($1, $2, 'hub_inbound', $3, true, now(), 'devbox', now())`,
+      [randomUUID(), PAUSED_A, OWNER]
+    );
+    const S = randomUUID();
+    // STALE was handed it, then PAUSED_A (last on the roster), now paused.
+    await session(S, { agentIds: [STALE, PAUSED_A] });
+    try {
+      const inbox = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S],
+      });
+      expect(inbox.sessions.map((s) => s.agentUserId)).toEqual([STALE]);
+      const header = await read(S);
+      expect(header).toMatchObject({
+        status: "ok",
+        holder: {
+          kind: "person",
+          waitKind: "agent_not_running",
+          agent: { agentUserId: STALE },
+          // PAUSED_A's runner (none here) is never shown as STALE's.
+          runner: null,
+        },
+      });
+    } finally {
+      await q(`delete from focus_sessions where id = $1`, [S]);
+      await q(`delete from api_keys where user_id = $1`, [PAUSED_A]);
+      await q(`delete from users where id = $1`, [PAUSED_A]);
+    }
+  });
+});
+
+describe("the 'handed to' rule names the session's columns qualified", () => {
+  it("as a single-table select's field, agent_ids and metadata are never printed bare", () => {
+    const db = holder.db as ReturnType<typeof drizzle<typeof schema>>;
+    const { sql } = db
+      .select({ handedTo: sessionHandedAgentsSql() })
+      .from(schema.focusSessions)
+      .toSQL();
+    // Non-vacuity: the rule reads both columns.
+    expect(sql).toContain(`"focus_sessions"."agent_ids"`);
+    expect(sql).toContain(`"focus_sessions"."metadata"`);
+    // A bare name inside its subqueries resolves to the INNER table first.
+    expect(sql).not.toMatch(/(?<!\.)"agent_ids"/);
+    expect(sql).not.toMatch(/(?<!\.)"metadata"/);
   });
 });
