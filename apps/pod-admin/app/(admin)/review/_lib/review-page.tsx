@@ -47,8 +47,6 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { isUuid } from "../../../../lib/format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
-import type { Exit } from "../../../../lib/open-in";
-import { ExitFallback } from "../../../../lib/exit-link";
 import { PageHeader, PageShell } from "../../components/page-header";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { FilterRow } from "../../components/filter-chip";
@@ -71,7 +69,6 @@ import {
   reviewRowMembers,
   type RowGroup,
   batchOf,
-  exitOf,
   focusedRow,
   liveAskSlot,
   reviewChipCounts,
@@ -429,10 +426,6 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   const selectable = visible.some((r) => r.batchIds);
   const busy = batchApprove.isPending || batchReject.isPending;
-  // An ask whose door is in the desktop app: the install hatch, once, below.
-  const desktopExit = visible
-    .map((r) => (r.detail?.kind === "open" ? exitOf(r.detail) : null))
-    .find((e): e is Exit => !!e?.isDesktopLink);
   // The pod-wide count says nothing about one session's rows: narrowed, the
   // page says only that its read hit the limit.
   // Every row the read carried, Review later included (the chip's All).
@@ -773,12 +766,9 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
             </section>
           )}
 
-          {filter !== "history" && (desktopExit || shownOfTotal) && (
+          {filter !== "history" && shownOfTotal && (
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-foreground/65">
               <span>{shownOfTotal}</span>
-              {desktopExit && (
-                <ExitFallback exit={desktopExit} showWeb={false} />
-              )}
             </div>
           )}
         </div>

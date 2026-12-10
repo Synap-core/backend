@@ -409,26 +409,16 @@ export function stepGateLabel(step: Pick<ProcessStep, "gate">): string | null {
 }
 
 /**
- * Where a count opens, on the desktop (decision D4; the desktop process page
- * reads `?facet=`, lane L4a): what needs you opens the waiting session itself
- * when the health names one (the leaf sets `health.sessionId` only for
- * `waiting-on-you`), else the process; every other count opens the
- * process's activity (its sessions and runs).
+ * Where a count opens: what needs you opens the waiting session's page when
+ * the health names one (the leaf sets `health.sessionId` only for
+ * `waiting-on-you`). Every other count is a number with no page of its own
+ * here: `null`, drawn as words.
  */
 export function countExitTarget(
   key: CountKey,
-  processId: string,
   health: Pick<ProcessHealth, "sessionId">
-): ExitTarget {
-  if (key === "needsYou") {
-    return health.sessionId
-      ? { kind: "objectInApp", objectKind: "session", id: health.sessionId }
-      : { kind: "objectInApp", objectKind: "playbook", id: processId };
-  }
-  return {
-    kind: "objectInApp",
-    objectKind: "playbook",
-    id: processId,
-    params: { facet: "activity" },
-  };
+): ExitTarget | null {
+  return key === "needsYou" && health.sessionId
+    ? { kind: "object", objectKind: "session", id: health.sessionId }
+    : null;
 }

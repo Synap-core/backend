@@ -86,7 +86,7 @@ export function ResolveOpen({ id }: { id: string }) {
           resolved.displayName ??
           `A ${labelForOpenType(resolved.type).toLowerCase()}`
         }
-        message="This exists, but it has no page to open — on the web or in the app."
+        message="This exists, but it has no page to open."
         chip="Nothing to open"
       />
     );

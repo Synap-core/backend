@@ -18,7 +18,7 @@
  */
 
 import { Button, Input, addToast } from "@heroui/react";
-import { ArrowRight, ArrowUpRight, Search } from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -29,13 +29,6 @@ import { GraphMap } from "../../../_lib/graph-cell/graph-cell";
 import { ViewSwitch } from "../../components/view-switch";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref } from "../../../../lib/console-nav";
-import { openIn } from "../../../../lib/open-in";
-import {
-  ExitFallback,
-  ExitLink,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../../lib/exit-link";
 import { objectMark } from "../../../_lib/object/kind-icon";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { PageHeader, PageShell } from "../../components/page-header";
@@ -72,9 +65,6 @@ import {
   linkedKinds,
   type KindCard,
 } from "./kind-cards-model";
-
-/** The desktop app's Data app holds the kind editor (`apps/manifest.ts` "data"). */
-const DATA_APP = openIn({ kind: "app", appId: "data" });
 
 /** How the kinds are drawn: their cards, or the bundle's `kinds-map` cell. */
 export type KindsView = "gallery" | "map";
@@ -176,11 +166,7 @@ export function KindsPage() {
 
   return (
     <PageShell>
-      <PageHeader
-        title={KINDS_TITLE}
-        description={KINDS_DESCRIPTION}
-        actions={<ExitLink exit={DATA_APP} label={t("exit.edit")} />}
-      />
+      <PageHeader title={KINDS_TITLE} description={KINDS_DESCRIPTION} />
 
       <div className="flex flex-col gap-4">
         <TidySection
@@ -420,13 +406,6 @@ function TidySection({
 }) {
   const t = kindsT();
   const [showAll, setShowAll] = useState(false);
-  // `null` on a phone: the mobile app cannot open the desktop Data app, so the
-  // row offers no dead link and the line beneath the list says why. Every row
-  // opens the same Data app, so one attempt covers them: a click that opened
-  // nothing offers the download once, beneath the list.
-  const appPlaced = usePlacedExit(DATA_APP);
-  const appOpen = useAppOpenAttempt(appPlaced);
-  const appHref = appPlaced.href;
   if (loading)
     return (
       <SectionCard title={t("tidy.title")}>
@@ -440,7 +419,6 @@ function TidySection({
       </SectionCard>
     );
   if (items.length === 0) return null;
-  const anyInApp = items.some((i) => i.action.kind === "app");
   const shown = shownTidyItems(items, showAll);
   return (
     <SectionCard
@@ -485,8 +463,8 @@ function TidySection({
                   </span>
                 )}
               </div>
-              <div className="shrink-0">
-                {item.action.kind === "retire" ? (
+              {item.action.kind === "retire" && (
+                <div className="shrink-0">
                   <Button
                     size="sm"
                     variant="flat"
@@ -496,26 +474,8 @@ function TidySection({
                   >
                     {t("action.retire")}
                   </Button>
-                ) : appHref === null ? null : (
-                  <Button
-                    as="a"
-                    href={appHref}
-                    onPress={appOpen.onOpen}
-                    size="sm"
-                    variant="flat"
-                    radius="md"
-                    endContent={
-                      <ArrowUpRight
-                        className="h-3 w-3"
-                        strokeWidth={1.75}
-                        aria-hidden
-                      />
-                    }
-                  >
-                    {t("action.openApp")}
-                  </Button>
-                )}
-              </div>
+                </div>
+              )}
             </li>
           );
         })}
@@ -530,12 +490,6 @@ function TidySection({
           >
             {t("tidy.showAll", { n: items.length })}
           </Button>
-        </div>
-      )}
-      {anyInApp && (
-        <div className="pt-2 text-[12px] empty:hidden">
-          <ExitFallback exit={DATA_APP} />
-          {appOpen.offer}
         </div>
       )}
     </SectionCard>

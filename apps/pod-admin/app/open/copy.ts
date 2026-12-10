@@ -10,20 +10,19 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  "bounce.noWebPage": "No web page",
-  "bounce.inApp": "It has no page on the web yet. Open it in the Synap app.",
+  "bounce.noWebPage": "No page yet",
+  "bounce.noPage": "It has no page here yet.",
   "document.mark.live": "Live",
   "document.modes.aria": "How to show this document",
   "document.mode.read": "Read",
   "document.mode.source": "Source",
   "channel.belongsTo": "Belongs to",
   "channel.belongsToLabel": "What this conversation belongs to",
-  "view.handoff.title": "This view is worked in the Synap app",
+  "view.handoff.title": "This view is not drawn here yet",
   "view.handoff.body":
-    "This console only manages your company’s setup and does not draw boards, tables or dashboards. Open it in the app to see it with live data.",
+    "Nothing installed here draws this layout, so this page says what the view is, without its live data.",
   "view.handoff.bodySnapshot":
-    "This is a read-only summary. Moving cards and filtering happen in the app.",
-  "view.handoff.cta": "Open view in the app",
+    "This is a read-only summary. Moving cards and filtering are not available here yet.",
   "view.untitled": "Untitled view",
   "cell.keyLabel": "Cell key",
   "cell.manageInDisplay": "Manage in Display",
@@ -38,7 +37,9 @@ export const en = {
   "cell.writes": "What it can change",
   "cell.writes.none": "Nothing",
   "cell.builtIn.summary":
-    "A cell that comes with Synap. The Synap app draws it; open it there to see it.",
+    "A cell that comes with Synap. It is not drawn here yet.",
+  "cell.notDrawn": "This cell is not drawn here yet.",
+  "cell.notDrawn.mark": "Not drawn here",
   "cell.placed.title": "Used in",
   "cell.placed.count": "Used in · {n}",
   "cell.placed.none": "Not used anywhere yet.",
@@ -110,21 +111,19 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "bounce.noWebPage": "Pas de page web",
-  "bounce.inApp":
-    "Cet élément n’a pas encore de page sur le web. Ouvrez-le dans l’application Synap.",
+  "bounce.noWebPage": "Pas encore de page",
+  "bounce.noPage": "Cet élément n’a pas encore de page ici.",
   "document.mark.live": "Vivant",
   "document.modes.aria": "Comment afficher ce document",
   "document.mode.read": "Lire",
   "document.mode.source": "Source",
   "channel.belongsTo": "Rattachée à",
   "channel.belongsToLabel": "Ce à quoi cette conversation est rattachée",
-  "view.handoff.title": "Cette vue se travaille dans l’application Synap",
+  "view.handoff.title": "Cette vue n’est pas encore dessinée ici",
   "view.handoff.body":
-    "Cette console ne gère que la configuration de votre entreprise : elle ne dessine ni tableaux, ni tableaux de bord. Ouvrez la vue dans l’application pour la voir avec les données en direct.",
+    "Rien d’installé ici ne dessine cette mise en page : cette page dit ce qu’est la vue, sans ses données en direct.",
   "view.handoff.bodySnapshot":
-    "Ceci est un résumé en lecture seule. Déplacer les cartes et filtrer se fait dans l’application.",
-  "view.handoff.cta": "Ouvrir la vue dans l’application",
+    "Ceci est un résumé en lecture seule. Déplacer les cartes et filtrer n’est pas encore possible ici.",
   "view.untitled": "Vue sans titre",
   "cell.keyLabel": "Clé de la cellule",
   "cell.manageInDisplay": "Gérer dans Apparence",
@@ -139,7 +138,9 @@ export const fr: Catalog<typeof en> = {
   "cell.writes": "Ce qu’elle peut modifier",
   "cell.writes.none": "Rien",
   "cell.builtIn.summary":
-    "Une cellule fournie avec Synap. L’application Synap la dessine : ouvrez-la là pour la voir.",
+    "Une cellule fournie avec Synap. Elle n’est pas encore dessinée ici.",
+  "cell.notDrawn": "Cette cellule n’est pas encore dessinée ici.",
+  "cell.notDrawn.mark": "Pas dessinée ici",
   "cell.placed.title": "Utilisée dans",
   "cell.placed.count": "Utilisée dans · {n}",
   "cell.placed.none": "Utilisée nulle part pour l’instant.",

@@ -36,12 +36,11 @@ import {
 } from "lucide-react";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { navLabel } from "../../../lib/console-nav";
-import { openIn } from "../../../lib/open-in";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import { DetailDrawer } from "../components/detail-drawer";
-import { HandoffCard } from "../components/handoff-card";
+import { StopNote } from "../components/stop-note";
 import {
   ResourceRow,
   ResourceRowEmpty,
@@ -79,7 +78,7 @@ function SourcesInner() {
     <PageShell>
       <PageHeader
         title={navLabel("sources")}
-        description="External services connected to this pod. Each space's connections are set up in the app; this page shows their health across the pod."
+        description="External services connected to this pod. This page shows the health of each space's connections across the pod."
       />
 
       <div className="flex flex-col gap-6">
@@ -396,8 +395,7 @@ function iconForProvider(providerType: string) {
  * Pod-wide grid of every connector instance, grouped by workspace.
  * Backed by `trpc.connectors.allConnections` (admin-scope).
  *
- * Click → opens a side Drawer with the row's detail and a handoff out to
- * the desktop app.
+ * Click → opens a side Drawer with the row's detail.
  */
 
 interface ConnectionRow {
@@ -609,17 +607,14 @@ function ConnectorDetailDrawer({
             <ReachDetail row={row} />
           </section>
 
-          {/* Re-auth and removal hold the OAuth grant itself — they belong
-              wherever the connection was made, not on a read-only health
-              console. This replaces three exits that all failed: two buttons
-              permanently disabled behind "Pending: connectors.*", and an
-              "Open in Studio" link to a /studio route pod-admin never served. */}
-          <HandoffCard
+          {/* Re-auth and removal hold the OAuth grant itself, which this
+              read-only health page does not. It says so rather than drawing a
+              dead control (two buttons were once permanently disabled behind
+              "Pending: connectors.*"). */}
+          <StopNote
             icon={Plug}
-            title="Connector settings live in the app"
-            body="Re-authenticating a provider or removing a connection happens where the connection was made. Pod Console reports health across the whole pod; it does not hold the grant."
-            exit={openIn({ kind: "settings", section: "connectors" })}
-            cta="Open Connectors settings"
+            title="This page reports health only"
+            body="Pod admin reports the health of connections across the whole pod. It does not hold the grant, so it cannot re-authenticate a provider or remove a connection yet."
           />
         </div>
       ) : null}

@@ -290,7 +290,7 @@ describe("GoalObject — what a goal link lands on", () => {
     expect(out).toContain("Claude Code");
     expect(out).not.toContain("Send back");
     expect(out).not.toContain("Declare done");
-    expect(out).toContain("Open in app");
+    expect(out).not.toContain("Open in app");
   });
 });
 

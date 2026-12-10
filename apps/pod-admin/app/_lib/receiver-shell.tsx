@@ -16,7 +16,7 @@
  * afterwards is how a legitimate request reads as a phishing attempt.
  *
  * `/proposal/[id]` already had the right shape — a centered card, a terminal
- * outcome, and an open-in-app footer. This is that shape, extracted, so a
+ * outcome, and a footer. This is that shape, extracted, so a
  * person who lands on two of these recognises the second one.
  *
  * Deliberately NOT provided: navigation into the `(admin)` console. Most people

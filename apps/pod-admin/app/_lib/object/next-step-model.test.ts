@@ -88,7 +88,7 @@ describe("nextStepOf — the mark and the one act pod admin offers", () => {
     });
   });
 
-  it("work owed in a session is one door to that session in the app", () => {
+  it("work owed in a session is one door to that session's page", () => {
     const next = {
       action: "answer" as const,
       reason: "owed_slot",
@@ -97,7 +97,7 @@ describe("nextStepOf — the mark and the one act pod admin offers", () => {
     };
     for (const where of ["row", "itsPage"] as const) {
       expect(nextStepOf(thing, next, where)?.act).toEqual({
-        kind: "in_app",
+        kind: "open",
         objectKind: "session",
         id: SESSION,
       });
@@ -108,10 +108,10 @@ describe("nextStepOf — the mark and the one act pod admin offers", () => {
     });
   });
 
-  it("any other step opens the object in the app, except on its page (the header does)", () => {
+  it("any other step opens the object's page from a row, and is no act on that page", () => {
     const next = { action: "see_failure" as const, reason: "latest_failed" };
     expect(nextStepOf(rule, next, "row")?.act).toEqual({
-      kind: "in_app",
+      kind: "open",
       objectKind: "automation",
       id: ID,
     });

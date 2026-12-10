@@ -26,7 +26,7 @@ export function goalPill(mark: GoalMarkView): {
   return { kind: unitTonePill(mark.tone), label: mark.label };
 }
 
-/** How many sessions the page lists before "Open in app" takes over. */
+/** How many sessions the page lists; past it the page says there are more. */
 export const GOAL_SESSIONS_CAP = 5;
 
 export interface GoalSessionRow {

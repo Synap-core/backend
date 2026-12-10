@@ -101,10 +101,10 @@ describe("pod-admin exit door", () => {
   });
 
   it("mints synap:// links only inside the one door", () => {
-    // A raw synap:// at a call site is a link whose receiver nobody checked,
-    // and which carries no fallback when the app isn't installed.
-    // Exactly ONE file may mint a synap:// link. `open-params.ts` was in this
-    // set until its `openInAppHref` was deleted — an allowlist entry that
+    // Pod admin hands nothing to another app (founder, 9 Dec 2026). The ONE
+    // synap:// link left is the phone's pairing link on the invite's Done
+    // screen (`pairLink`), minted in the one door. `open-params.ts` was in
+    // this set until its `openInAppHref` was deleted — an allowlist entry that
     // exempted a second minter from the rule the guard exists to enforce is a
     // hole shaped like the defect.
     const allowed = new Set(["lib/open-in.ts"]);
@@ -121,83 +121,11 @@ describe("pod-admin exit door", () => {
     expect(hits.map((h) => h.path)).toEqual([]);
   });
 
-  it("renders an exit's fallback only through the shared component", () => {
-    // The rule "a desktop link always carries a web fallback" was enforced by
-    // SEVEN independent re-implementations, which is to say not enforced: four
-    // different opacities (two below 2.5:1 contrast), a focus ring on one of
-    // four, target="_blank" on pod-admin's own routes, and one list repeating
-    // it per row. `lib/exit-link.tsx` is now the only place that reads it.
-    // `DESKTOP_FALLBACK.(href|label)` is the SECOND spelling: a list whose rows
-    // are all desktop links has no single `Exit`, and `intelligence` hand-rolled
-    // its anchor that way — invisible to a guard matching only `exit.fallback`.
-    // Both spellings belong to `exit-link.tsx` alone.
-    // `ifNotOpened` is the third: where `placeExit` holds the desktop download.
-    // `lib/open-in.ts` builds it (placeExit) and renders nothing; reading it
-    // to RENDER stays `exit-link.tsx`'s alone.
-    const allowed = new Set(["lib/exit-link.tsx", "lib/open-in.ts"]);
-    const hits = FILES.filter(
-      (f) =>
-        /\bexit\.fallback\b|\bfallback\.href\b|\bifNotOpened\b|\bDESKTOP_FALLBACK\s*\.\s*(?:href|label)\b/.test(
-          f.body
-        ) && !allowed.has(f.path)
-    );
-    expect(hits.map((h) => h.path)).toEqual([]);
-  });
-
-  it("spells the desktop download only in the one door", () => {
-    // Founder, 2026-10-27: "Open in app" stands alone, and the download is
-    // offered only once a click did not open the app. A call site that writes
-    // "Get the desktop app" or links /download/browser itself is a download
-    // beside the link again, at rest — whatever it looks like.
-    const hits = FILES.filter(
-      (f) => DOWNLOAD_SPELLING.test(f.body) && f.path !== "lib/open-in.ts"
-    );
-    expect(hits.map((h) => h.path)).toEqual([]);
-  });
-
-  it("renders the not-opened offer only through useAppOpenAttempt", () => {
-    // The offer, its sentence and the open watch belong to `exit-link.tsx`;
-    // a caller gets the offer as `useAppOpenAttempt(placed).offer`, which is
-    // null until a click opened nothing.
-    const allowed = new Set(["lib/exit-link.tsx", "lib/open-in.ts"]);
-    const hits = FILES.filter(
-      (f) =>
-        /\bNotOpenedOffer\b|\bDESKTOP_NOT_OPENED_NOTE\b|\bwatchAppOpen\b/.test(
-          f.body
-        ) && !allowed.has(f.path)
-    );
-    expect(hits.map((h) => h.path)).toEqual([]);
-  });
-
-  it("every renderer that places an exit also takes the open attempt", () => {
-    // A link built from `usePlacedExit` / `rowHref` that skips
-    // `useAppOpenAttempt` is a `synap://` click that can strand the reader
-    // with nothing at all, now that no download sits beside it. The set is
-    // DERIVED (every file that calls `usePlacedExit(`), so a new row renderer
-    // joins it by existing. Granularity is the FILE, not the call: a file with
-    // two placed links and one attempt passes (home/page.tsx and
-    // ask-answer.tsx hold two each, and take two).
-    const placing = FILES.filter(
-      (f) =>
-        f.path !== "lib/exit-link.tsx" && /\busePlacedExit\s*\(/.test(f.body)
-    );
-    expect(placing.length).toBeGreaterThanOrEqual(8);
-    const missing = placing.filter(
-      (f) => !/\buseAppOpenAttempt\s*\(/.test(f.body)
-    );
-    expect(missing.map((m) => m.path)).toEqual([]);
-  });
-
-  it("renders an exit's href only after placing it for the device", () => {
-    // On a phone `synap://` opens the mobile app, which mis-routes desktop
-    // apps and Settings (`open/app/<id>` reads as an App Connect application)
-    // and has no screen for a space or a channel. Reading `exit.href` straight
-    // into an anchor skips `placeExit` and hands a phone exactly that link.
-    // Every renderer goes through `usePlacedExit` / `rowHref` (exit-link.tsx).
-    const allowed = new Set(["lib/exit-link.tsx", "lib/open-in.ts"]);
-    const hits = FILES.filter(
-      (f) => /\b\w*[eE]xit\s*\.\s*href\b/.test(f.body) && !allowed.has(f.path)
-    );
+  it("never spells the desktop download", () => {
+    // Pod admin offers no download of the desktop app, beside a link or after
+    // one (founder, 9 Dec 2026): no file writes "Get the desktop app" or
+    // links /download/browser.
+    const hits = FILES.filter((f) => DOWNLOAD_SPELLING.test(f.body));
     expect(hits.map((h) => h.path)).toEqual([]);
   });
 
@@ -266,7 +194,6 @@ describe("landing destinations exist", () => {
 
   const routes = [
     ...ACCOUNT_PAGES.map((page) => `account/${page}`),
-    "download/browser",
     // The phone's install hatch (`MOBILE_FALLBACK`), the page Relay itself
     // links (`relay-app/src/lib/pair-hint.ts` `RELAY_DOWNLOAD_URL`).
     "download/relay",
@@ -327,14 +254,15 @@ describe("the guards catch their own evasions", () => {
     ["the label alone", "<span>Get the desktop app</span>"],
     ["the URL alone", "const u = `${WEB}/download/browser`;"],
     ["another casing", '"get the Desktop App"'],
-  ])("desktop download beside the link — %s", (_label, input) => {
+  ])("desktop download — %s", (_label, input) => {
     expect(DOWNLOAD_SPELLING.test(code(input))).toBe(true);
   });
 
-  it("can still see the one spelling it allows", () => {
-    // Non-vacuity: the scan reads open-in.ts, where the download IS spelled.
+  it("can still see the one door's synap:// link", () => {
+    // Non-vacuity: the scan reads open-in.ts, where the pairing link IS
+    // minted, so the "one minter" rule is looking at real text.
     const door = FILES.find((f) => f.path === "lib/open-in.ts");
-    expect(door && DOWNLOAD_SPELLING.test(door.body)).toBe(true);
+    expect(door && /synap:\/\//.test(door.body)).toBe(true);
   });
 
   it("does not let a string literal containing /* blind the scanner", () => {

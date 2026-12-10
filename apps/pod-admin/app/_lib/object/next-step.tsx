@@ -14,7 +14,6 @@ import {
 import { trpc } from "../../../lib/trpc";
 import { objectPage } from "./content/markdown-model";
 import { StatusPill } from "../../(admin)/components/status-pill";
-import { OpenInAppLink } from "./open-in-app-link";
 import { TurnOnButton, useProcessStatus } from "./use-process-status";
 import { objectViewsT } from "./views/copy";
 import type { NextStep, NextStepAct } from "./next-step-model";
@@ -119,13 +118,19 @@ export function NextStepAction({
 }) {
   if (act.kind === "turn_on") return <TurnOnAct act={act} name={name} />;
   if (act.kind === "move") return <MoveAct act={act} name={name} />;
-  if (act.kind === "in_app") {
-    return <OpenInAppLink type={act.objectKind} id={act.id} />;
-  }
-  const label = resolveActionLabel("review", "imperative");
+  const href =
+    act.kind === "open"
+      ? objectPage(act.objectKind, act.id)
+      : `/proposal/${encodeURIComponent(act.proposalId)}`;
+  // An address this page cannot open is no door at all.
+  if (!href) return null;
+  const label = resolveActionLabel(
+    act.kind === "open" ? "open" : "review",
+    "imperative"
+  );
   return (
     <Link
-      href={`/proposal/${encodeURIComponent(act.proposalId)}`}
+      href={href}
       aria-label={
         name
           ? objectViewsT()("nextStep.actOn", { act: label, name })
@@ -140,8 +145,8 @@ export function NextStepAction({
 
 /**
  * What an object page leads with while the object needs the reader. Its act
- * on a session opens that session's page here (pod admin is the one app):
- * the page's own header keeps its single "Open in app". `mark={false}`: the
+ * on a session opens that session's page here (pod admin is the one app).
+ * `mark={false}`: the
  * page's header already carries the object's one status chip.
  */
 export function NextStepBlock({
@@ -154,7 +159,7 @@ export function NextStepBlock({
   if (!step) return null;
   const t = objectViewsT();
   const sessionPage =
-    step.act?.kind === "in_app" && step.act.objectKind === "session"
+    step.act?.kind === "open" && step.act.objectKind === "session"
       ? objectPage("session", step.act.id)
       : null;
   return (
