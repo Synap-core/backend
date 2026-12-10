@@ -1,7 +1,7 @@
 /**
  * THE runner liveness rule (0342, 0384, 0497): a `session_runners` row is LIVE
- * while it was seen within {@link RUNNER_LIVE_WINDOW_SECONDS} and did not say
- * `ended`. One rule for "a run works this session now", read by every door
+ * while it was seen within `RUNNER_LIVE_WINDOW_SECONDS` (the one window,
+ * `@synap-core/types/units`) and did not say `ended`. One rule for "a run works this session now", read by every door
  * that asks it: the runner loader and the state report
  * (`focus-sessions/session-runners.ts`), a conversation's sessions
  * (`conversation-changes.ts`), the terminal waits in needs-you
@@ -15,14 +15,7 @@
  * another clock; a key's use (`api_keys.last_used_at`) is neither.
  */
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
-
-/**
- * How long after its last stamp a runner still reads as live. A watcher that
- * keeps re-waiting is stamped every minute (`RUNNER_STAMP_INTERVAL_SECONDS`),
- * a worker's run by its worker's heartbeat every minute; one 90-second wait
- * (the max) plus the gap before the next fits inside this.
- */
-export const RUNNER_LIVE_WINDOW_SECONDS = 150;
+import { RUNNER_LIVE_WINDOW_SECONDS } from "@synap-core/types/units";
 
 /**
  * SQL boolean, never NULL: the `session_runners` row named `row` (a table
