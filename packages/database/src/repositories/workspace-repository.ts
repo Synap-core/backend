@@ -5,11 +5,7 @@
  */
 
 import { and, eq, sql, inArray, or, type SQL } from "drizzle-orm";
-import {
-  workspaces,
-  type WorkspacePrimarySurface,
-  type WorkspaceSettings,
-} from "../schema/workspaces.js";
+import { workspaces, type WorkspaceSettings } from "../schema/workspaces.js";
 import { entities } from "../schema/entities.js";
 import { relations } from "../schema/relations.js";
 import { proposals } from "../schema/proposals.js";
@@ -330,44 +326,37 @@ export class WorkspaceRepository extends BaseRepository<
   }
 
   /**
-   * Atomically replace only `settings.layout.primarySurface`.
-   *
-   * Client-visible workspace settings intentionally omit server-only package,
-   * provisioning, and governance keys, so they must never be round-tripped
-   * through the full-settings update door.
+   * Remove `settings.layout.primarySurface`, the retired start-page mirror
+   * (a space's Home is its attached surface; lane H3). It is never written
+   * any more: this only takes away what an older version left, so that value
+   * can neither be read as a Home nor come back through the conversion
+   * `h3.surfaces.scope-home-link`. ONE atomic UPDATE that changes only that
+   * key and only when it is there; the workspace event is emitted only then.
+   * Returns whether a value was removed.
    */
-  async setPrimarySurface(
-    id: string,
-    primarySurface: WorkspacePrimarySurface | null,
-    userId: string
-  ): Promise<Workspace> {
-    const encodedSurface = JSON.stringify(primarySurface);
+  async dropPrimarySurfaceMirror(id: string, userId: string): Promise<boolean> {
     const [workspace] = await this.db
       .update(workspaces)
       .set({
         settings: sql`jsonb_set(
           ${workspaces.settings},
           '{layout}',
-          (
-            CASE
-              WHEN jsonb_typeof(${workspaces.settings}->'layout') = 'object'
-                THEN ${workspaces.settings}->'layout'
-              ELSE '{}'::jsonb
-            END
-          ) || jsonb_build_object('primarySurface', ${encodedSurface}::jsonb),
+          (${workspaces.settings}->'layout') - 'primarySurface',
           true
         )`,
         updatedAt: new Date(),
       } as Partial<NewWorkspace>)
-      .where(eq(workspaces.id, id))
+      .where(
+        and(
+          eq(workspaces.id, id),
+          sql`jsonb_typeof(${workspaces.settings}->'layout') = 'object'`,
+          sql`jsonb_exists(${workspaces.settings}->'layout', 'primarySurface')`
+        )
+      )
       .returning();
-
-    if (!workspace) {
-      throw new Error("Workspace not found");
-    }
-
+    if (!workspace) return false;
     await this.emitWorkspaceCompleted("update", workspace, userId);
-    return workspace;
+    return true;
   }
 
   /**

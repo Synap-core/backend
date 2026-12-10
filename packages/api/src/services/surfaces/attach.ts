@@ -80,6 +80,7 @@ import {
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { openLink } from "../../utils/deep-links.js";
 import { recordLinkMutation } from "../links/dependency-links.js";
+import { linkFieldsOfDocument } from "./home-link.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 
 const logger = createLogger({ module: "surfaces-attach" });
@@ -832,13 +833,22 @@ export async function readAttachedSurfaces(
         })
       : Promise.resolve([]),
     idsOf("document").length
-      ? scoped.findMany<{ id: string; title: string; type: string }>(
-          documents,
-          {
-            where: inArray(documents.id, idsOf("document")),
-            columns: { id: true, title: true, type: true },
-          }
-        )
+      ? scoped.findMany<{
+          id: string;
+          title: string;
+          type: string;
+          storageUrl: string | null;
+          metadata: unknown;
+        }>(documents, {
+          where: inArray(documents.id, idsOf("document")),
+          columns: {
+            id: true,
+            title: true,
+            type: true,
+            storageUrl: true,
+            metadata: true,
+          },
+        })
       : Promise.resolve([]),
     idsOf("cell_instance").length
       ? scoped.findMany<{ id: string; name: string | null; cellType: string }>(
@@ -888,6 +898,19 @@ export async function readAttachedSurfaces(
     } else if (e.toType === "document") {
       const d = docById.get(e.toId);
       if (!d) continue;
+      // A LINK DOCUMENT (a Home that is a website or an app, `home-link.ts`)
+      // is an `app` row carrying where it points.
+      const link = linkFieldsOfDocument(d);
+      if (link) {
+        out.push({
+          ...base,
+          body: "app",
+          title: label ?? d.title,
+          ...link,
+          readOnly: true,
+        });
+        continue;
+      }
       const html = d.type === "html";
       out.push({
         ...base,
@@ -921,7 +944,8 @@ export async function readAttachedSurfaces(
 /** The surface a row of the reader names, as the links graph stores it. */
 function surfaceOfRow(row: SurfaceRow): SurfaceRef {
   if (row.body === "cell") return { type: "cell_instance", id: row.id };
-  if (row.body === "document" || row.body === "html") {
+  // An attached `app` row is a link document (`home-link.ts`).
+  if (row.body === "document" || row.body === "html" || row.body === "app") {
     return { type: "document", id: row.id };
   }
   return { type: "view", id: row.id };
@@ -933,7 +957,14 @@ async function lookOfRow(
 ): Promise<AttachedLook | null> {
   if (!row) return null;
   const surface = surfaceOfRow(row);
-  if (row.body !== "cell") return { surface, body: row.body, title: row.title };
+  // A link document (`app` row) is drawn by the hosts as the document it is.
+  if (row.body !== "cell") {
+    return {
+      surface,
+      body: row.body === "app" ? "document" : row.body,
+      title: row.title,
+    };
+  }
   // The reader already floored this instance for the reader.
   const [instance] = await db
     .select({ config: cellInstances.config })
@@ -1175,6 +1206,22 @@ export async function replaceSlot(input: {
           )
           .returning({ id: links.id });
         moved = moveRows.length > 0;
+        // The look named again: its label follows (a website Home set again
+        // with a new title keeps its one edge and shows the new title).
+        const label = input.label?.trim();
+        if (label) {
+          await tx
+            .update(links)
+            .set({
+              metadata: drizzleSql`${links.metadata} || jsonb_build_object('label', ${label}::text)`,
+            })
+            .where(
+              and(
+                eq(links.id, written.linkId),
+                drizzleSql`coalesce(${links.metadata}->>'label', '') <> ${label}`
+              )
+            );
+        }
       }
     }
     const previous = (
