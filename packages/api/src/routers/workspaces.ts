@@ -1552,6 +1552,7 @@ export const workspacesRouter = router({
   update: coreProcedures.update,
   setPrimarySurface: coreProcedures.setPrimarySurface,
   setHealthIgnore: coreProcedures.setHealthIgnore,
+  setIdentityIcon: coreProcedures.setIdentityIcon,
   setIntelligenceService: coreProcedures.setIntelligenceService,
   updateBrief: briefProcedures.updateBrief,
   delete: coreProcedures.delete,
