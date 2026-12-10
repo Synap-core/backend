@@ -263,6 +263,12 @@ async function actForFrame(
     case "set-project-icon":
     case "set-space-icon": {
       const { icon } = picked.input;
+      // The rule makes `icon` required (`oneOf`); never read an absent one as
+      // "clear the icon".
+      if (icon === undefined)
+        return blockActionAnswer("denied", {
+          error: `"${picked.action}" needs icon.`,
+        });
       try {
         const answer =
           picked.action === "set-project-icon"
