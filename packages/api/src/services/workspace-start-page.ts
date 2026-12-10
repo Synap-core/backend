@@ -21,7 +21,7 @@
  * resolution reads the attached Home only.
  *
  * NO MIRROR any more: `settings.layout.primarySurface` is not written (a
- * tripwire pins it, `__tripwires__/primary-surface-mirror-not-written.test.ts`).
+ * tripwire pins it, `__tripwires__/exposure-policy-settings-writers.test.ts`, its second guard).
  * A value an older version left there is DROPPED by this door, so a later run
  * of the conversion `h3.surfaces.scope-home-link` can never bring a start page
  * the person replaced back. A template still DECLARES a start page; the picker
