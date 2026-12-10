@@ -13,6 +13,7 @@ import {
   decodePending,
   encodePending,
   leadMove,
+  addPlace,
   removePlace,
   setScopeOn,
   type Plan,
@@ -21,8 +22,13 @@ import {
 const PLAN: Plan = {
   version: 1,
   enabled: true,
-  database: { enabled: true, everyMinutes: 60, destinations: ["offsite"] },
-  files: { enabled: true, destinations: ["offsite"] },
+  database: {
+    enabled: true,
+    everyMinutes: 60,
+    destinations: ["offsite"],
+    added: [],
+  },
+  files: { enabled: true, destinations: ["offsite"], added: [] },
   drill: { everyDays: 7 },
 };
 
@@ -34,6 +40,19 @@ describe("backup settings model", () => {
     const on = setScopeOn(off, "database", true);
     expect(on.database.enabled).toBe(true);
     expect(on.files.enabled).toBe(false);
+  });
+
+  it("an added place (d-…) is removed from and added to the scope's `added`", () => {
+    const withAdded = {
+      ...PLAN,
+      database: { ...PLAN.database, added: ["d-00000001"] },
+    };
+    const r = removePlace(withAdded, "database", "d-00000001");
+    expect(r.database.added).toEqual([]);
+    expect(r.database.destinations).toEqual(["offsite"]);
+    expect(addPlace(r, "files", "d-00000001").files.added).toEqual([
+      "d-00000001",
+    ]);
   });
 
   it("removing a place touches only its scope", () => {

@@ -291,6 +291,13 @@ export interface ReconcileReport {
       refused: Array<{ profile: string; reason: string }>;
       /** The template's `initialStatus`, filled on a lifecycle that had none. */
       initial?: Array<{ profile: string; status: string }>;
+      /**
+       * A REUSED profile that already declares a DIFFERENT lifecycle keeps it
+       * (`declareLifecycle` `keepExisting`): `property` is the template's,
+       * `existing` the one the pod runs. Not a refusal (the stamp is not
+       * withheld for it); template health reports the mismatch.
+       */
+      kept?: Array<{ profile: string; property: string; existing: string }>;
     };
     /** Template type differs from the live type — NOT changed; needs a decision. */
     conflicts: Array<{
@@ -873,8 +880,42 @@ export async function reconcileWorkspaceFromDefinition(
       }
       return linkedGlobalSlugs.has(slug);
     };
+    // The LIFECYCLE property of a reused profile. A kind holds ONE lifecycle
+    // designation pod-wide (`profile_properties` has no workspace; the
+    // partial unique index allows one `is_lifecycle` link per profile), and a
+    // template's lifecycle on a reused kind stays scoped to the space that
+    // makes it: its def is that space's OVERLAY, never a pod-wide base def.
+    // Per-space lifecycles are the deferred overlay-append lens (C9).
+    // Order: (a) the def of that slug ALREADY declared the lifecycle, from
+    // whichever space (so a second space reusing `campaign` never links a
+    // second overlay of it, which `declareLifecycle` used to refuse, leaving
+    // the kind with no lifecycle); (b) this space's own overlay; (c) the one
+    // base def; (d) else this space's overlay is created, as before.
+    const reusedLifecycleSlug =
+      lifecycleFolded && profileIsReused && profile.lifecycle
+        ? profile.lifecycle.property
+        : null;
+    const declaredLifecycleDef = async (
+      slug: string
+    ): Promise<PropertyDef | null> => {
+      const links = await profilePropRepo.getByProfile(resolved.id);
+      const declared = links.filter((l) => l.isLifecycle);
+      if (declared.length === 0) return null;
+      const defs = await propDefRepo.getManyByIds(
+        declared.map((l) => l.propertyDefId)
+      );
+      return (
+        [...defs.values()]
+          .map((d) => ownDef(d))
+          .find((d) => d !== null && d.slug === slug) ?? null
+      );
+    };
     for (let i = 0; i < (resolvedProperties ?? []).length; i++) {
       const prop = resolvedProperties![i];
+      const declaredDef =
+        prop.slug === reusedLifecycleSlug
+          ? await declaredLifecycleDef(prop.slug)
+          : null;
       // Is this slug already present in THIS workspace's lens (base or overlay)?
       const liveBase = ownDef(
         await propDefRepo.getBySlug(prop.slug, resolved.id, null)
@@ -884,7 +925,16 @@ export async function reconcileWorkspaceFromDefinition(
             await propDefRepo.getBySlug(prop.slug, resolved.id, workspaceId)
           )
         : null;
-      const live = liveOverlay ?? liveBase;
+      const live = declaredDef ?? liveOverlay ?? liveBase;
+      // The kind's one lifecycle is declared on ANOTHER space's overlay: that
+      // space owns its options. This space reuses it as is and never merges
+      // its own template options in (two spaces would flip them on every sync).
+      if (
+        declaredDef &&
+        declaredDef.workspaceId &&
+        declaredDef.workspaceId !== workspaceId
+      )
+        continue;
       if (!live && (await linksGlobal(prop.slug))) {
         // The field already exists on this profile through the shared global
         // def. Never write the global; never add a same-slug twin beside it.
@@ -1041,6 +1091,7 @@ export async function reconcileWorkspaceFromDefinition(
         profileId: resolved.id,
         propertySlug: profile.lifecycle.property,
         keepExisting: profileIsReused,
+        workspaceId,
       });
       if (declared.status === "refused") {
         report.properties.lifecycles!.refused.push({
@@ -1051,6 +1102,15 @@ export async function reconcileWorkspaceFromDefinition(
         report.properties.lifecycles!.declared.push({
           profile: profile.slug,
           property: profile.lifecycle.property,
+        });
+      } else if (declared.status === "kept") {
+        // The reused profile already declares ANOTHER lifecycle, which wins:
+        // reported (the template's declaration is not what the pod runs),
+        // never silent.
+        (report.properties.lifecycles!.kept ??= []).push({
+          profile: profile.slug,
+          property: profile.lifecycle.property,
+          existing: declared.existing,
         });
       }
       // The status new things start in, through the lifecycle door (the link
@@ -1902,6 +1962,13 @@ export async function reconcileWorkspaceFromDefinition(
       "property relations refused — those properties link nothing"
     );
   }
+  const lifecycles = report.properties.lifecycles;
+  if (lifecycles && lifecycles.refused.length > 0) {
+    logger.warn(
+      { workspaceId, refused: lifecycles.refused },
+      "lifecycles refused — those kinds do not run the template's lifecycle"
+    );
+  }
 
   logger.info(
     {
@@ -1918,6 +1985,9 @@ export async function reconcileWorkspaceFromDefinition(
       profileScopeConflicts: report.profiles.scopeConflicts.length,
       propsAdded: report.properties.added.length,
       propConflicts: report.properties.conflicts.length,
+      lifecyclesDeclared: lifecycles?.declared.length ?? 0,
+      lifecyclesRefused: lifecycles?.refused.length ?? 0,
+      lifecyclesKept: lifecycles?.kept?.length ?? 0,
       viewsAdded: report.views.added.length,
       documentsAdded: report.documents.added.length,
       entityLinksAdded: report.entityLinks.added.length,

@@ -21,6 +21,8 @@
 import { describe, expect, it } from "vitest";
 import {
   PlanRefusal,
+  addDestination,
+  requestCopyNow,
   readPlan,
   savePlan,
   type PlanDoorDeps,
@@ -29,9 +31,10 @@ import {
   parseBackupBase,
   renderHostPlan,
   weakeningMoves,
+  type BackupAddedDestination,
   type BackupPlan,
 } from "../plan.js";
-import { readBackupBase } from "../plan-files.js";
+import { readBackupBase, readDestinationResults } from "../plan-files.js";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const minutesAgo = (m: number) =>
@@ -44,21 +47,52 @@ const BASE = {
 };
 
 function harness(
-  over: Partial<PlanDoorDeps> & { stored?: unknown } = {}
-): PlanDoorDeps & { host: BackupPlan[]; storedWrites: BackupPlan[] } {
+  over: Partial<PlanDoorDeps> & { stored?: unknown; added?: unknown } = {}
+): PlanDoorDeps & {
+  host: BackupPlan[];
+  hostAdded: BackupAddedDestination[][];
+  storedWrites: BackupPlan[];
+  addedWrites: BackupAddedDestination[][];
+  credentials: Array<{ name: string; value: string; userId: string }>;
+  runNow: unknown[];
+} {
   const host: BackupPlan[] = [];
+  const hostAdded: BackupAddedDestination[][] = [];
   const storedWrites: BackupPlan[] = [];
+  const addedWrites: BackupAddedDestination[][] = [];
+  const credentials: Array<{ name: string; value: string; userId: string }> =
+    [];
+  const runNow: unknown[] = [];
+  let n = 0;
   return {
     host,
+    hostAdded,
     storedWrites,
+    addedWrites,
+    credentials,
+    runNow,
     readBase: async () => ({ read: "ok", base: BASE }),
     readStored: async () => over.stored ?? null,
     writeStored: async (p) => {
       storedWrites.push(p);
     },
-    writeHostPlan: async (p) => {
+    writeHostPlan: async (p, a) => {
       host.push(p);
+      hostAdded.push(a);
     },
+    readAdded: async () => over.added ?? null,
+    writeAdded: async (list) => {
+      addedWrites.push(list);
+    },
+    storeCredential: async (c) => {
+      credentials.push(c);
+      return "vault://11111111-2222-3333-4444-555555555555";
+    },
+    readResults: async () => ({ read: "absent" }),
+    writeRunNow: async (r) => {
+      runNow.push(r);
+    },
+    newId: () => `d-0000000${++n}`,
     now: () => NOW,
     ...over,
   };
@@ -86,8 +120,13 @@ describe("backup plan door", () => {
       enabled: true,
       everyMinutes: 60,
       destinations: ["offsite"],
+      added: [],
     });
-    expect(v.plan.files).toEqual({ enabled: true, destinations: ["offsite"] });
+    expect(v.plan.files).toEqual({
+      enabled: true,
+      destinations: ["offsite"],
+      added: [],
+    });
   });
 
   it("a host that never reported: the places are unknown (null), never none; an unreadable report fails the read", async () => {
@@ -237,8 +276,13 @@ describe("backup plan door", () => {
     const base: BackupPlan = {
       version: 1,
       enabled: true,
-      database: { enabled: true, everyMinutes: 60, destinations: ["offsite"] },
-      files: { enabled: true, destinations: ["offsite"] },
+      database: {
+        enabled: true,
+        everyMinutes: 60,
+        destinations: ["offsite"],
+        added: [],
+      },
+      files: { enabled: true, destinations: ["offsite"], added: [] },
       drill: { everyDays: 7 },
     };
     expect(
@@ -313,8 +357,13 @@ describe("the host files", () => {
         {
           version: 1,
           enabled: true,
-          database: { enabled: true, everyMinutes: 360, destinations: [] },
-          files: { enabled: false, destinations: ["offsite"] },
+          database: {
+            enabled: true,
+            everyMinutes: 360,
+            destinations: [],
+            added: [],
+          },
+          files: { enabled: false, destinations: ["offsite"], added: [] },
           drill: { everyDays: 14 },
         },
         NOW
@@ -326,6 +375,7 @@ describe("the host files", () => {
       database: { enabled: true, everySeconds: 21_600, offsite: false },
       files: { enabled: false, offsite: true },
       drill: { everySeconds: 1_209_600 },
+      repositories: [],
     });
   });
 
@@ -352,5 +402,213 @@ describe("the host files", () => {
         destinations: [{ id: "../x", kind: "synap" }],
       })
     ).toBeNull();
+  });
+});
+
+describe("adding a destination (W2b)", () => {
+  const R2 = {
+    kind: "s3" as const,
+    endpoint: "https://acc.r2.cloudflarestorage.com",
+    bucket: "pod-backups",
+    prefix: "pod",
+    region: null,
+    accessKeyId: "AK1",
+    secretAccessKey: "SK1",
+  };
+
+  // Catches: a secret in settings, a plan the host never learns, a stale
+  // sign-in asked for a strengthening move.
+  it("the key goes to the vault, the destination beside the plan (no secret), every scope that is on copies to it; no fresh sign-in", async () => {
+    const h = harness();
+    const r = await addDestination(
+      { name: "Cloudflare R2", destination: R2 },
+      "user-1",
+      h
+    );
+    expect(r.id).toBe("d-00000001");
+    expect(h.credentials).toEqual([
+      {
+        name: "Backups: Cloudflare R2",
+        value: JSON.stringify({
+          AWS_ACCESS_KEY_ID: "AK1",
+          AWS_SECRET_ACCESS_KEY: "SK1",
+        }),
+        userId: "user-1",
+      },
+    ]);
+    const kept = h.addedWrites[0];
+    expect(kept).toEqual([
+      {
+        id: "d-00000001",
+        kind: "s3",
+        name: "Cloudflare R2",
+        repository: "s3:https://acc.r2.cloudflarestorage.com/pod-backups/pod",
+        credentialRef: "vault://11111111-2222-3333-4444-555555555555",
+        addedBy: "user-1",
+        addedAt: NOW.toISOString(),
+      },
+    ]);
+    expect(JSON.stringify(kept)).not.toContain("SK1");
+    expect(h.storedWrites[0].database.added).toEqual(["d-00000001"]);
+    expect(h.storedWrites[0].files.added).toEqual(["d-00000001"]);
+    expect(h.hostAdded[0]).toEqual(kept);
+    // What a page sees: no credential reference.
+    expect(r.added).toEqual([
+      {
+        id: "d-00000001",
+        kind: "s3",
+        name: "Cloudflare R2",
+        repository: "s3:https://acc.r2.cloudflarestorage.com/pod-backups/pod",
+        addedAt: NOW.toISOString(),
+      },
+    ]);
+  });
+
+  it("a scope that is off does not get it; the host plan copies only the database's places, files where files are on", () => {
+    const plan: BackupPlan = {
+      version: 1,
+      enabled: true,
+      database: {
+        enabled: true,
+        everyMinutes: 60,
+        destinations: [],
+        added: ["d-00000001", "d-00000002"],
+      },
+      files: { enabled: true, destinations: [], added: ["d-00000002"] },
+      drill: { everyDays: 7 },
+    };
+    const env = { AWS_ACCESS_KEY_ID: "AK" };
+    expect(
+      renderHostPlan(plan, NOW, [
+        { id: "d-00000001", repository: "s3:x", env },
+        { id: "d-00000002", repository: "rest:y", env },
+        { id: "d-00000003", repository: "rest:z", env },
+      ]).repositories
+    ).toEqual([
+      { id: "d-00000001", repository: "s3:x", env, files: false },
+      { id: "d-00000002", repository: "rest:y", env, files: true },
+    ]);
+    expect(
+      renderHostPlan(
+        { ...plan, database: { ...plan.database, enabled: false } },
+        NOW,
+        [{ id: "d-00000001", repository: "s3:x", env }]
+      ).repositories
+    ).toEqual([]);
+  });
+
+  it("a host file that cannot be written leaves nothing kept: the destination is taken back", async () => {
+    const h = harness({
+      writeHostPlan: async () => {
+        throw new Error("EACCES");
+      },
+    });
+    const err = await refusal(
+      addDestination({ name: "R2", destination: R2 }, "user-1", h)
+    );
+    expect(err.code).toBe("host_write_failed");
+    expect(h.addedWrites).toEqual([
+      [expect.objectContaining({ id: "d-00000001" })],
+      [],
+    ]);
+    expect(h.storedWrites).toEqual([]);
+  });
+
+  it("a vault that refuses: nothing kept, said as credential_failed", async () => {
+    const h = harness({
+      storeCredential: async () => {
+        throw new Error("no vault");
+      },
+    });
+    expect(
+      (await refusal(addDestination({ name: "R2", destination: R2 }, "u", h)))
+        .code
+    ).toBe("credential_failed");
+    expect(h.addedWrites).toEqual([]);
+  });
+
+  it("an added place a page sends that the pod does not hold is refused; removing the last added place is weakening", async () => {
+    const h = harness();
+    const { plan } = await readPlan(h);
+    expect(
+      (
+        await refusal(
+          savePlan(
+            { ...plan, files: { ...plan.files, added: ["d-0000beef"] } },
+            false,
+            fresh,
+            h
+          )
+        )
+      ).code
+    ).toBe("unknown_destination");
+    const before: BackupPlan = {
+      ...plan,
+      database: { ...plan.database, destinations: [], added: ["d-00000001"] },
+    };
+    expect(
+      weakeningMoves(before, {
+        ...before,
+        database: { ...before.database, added: [] },
+      })
+    ).toEqual(["database_last_offsite_removed"]);
+  });
+
+  it("make the first copy: a run-now request for the loop; one that cannot be written is said", async () => {
+    const h = harness();
+    expect(await requestCopyNow("user-1", h)).toEqual({
+      requestedAt: NOW.toISOString(),
+    });
+    expect(h.runNow).toEqual([
+      {
+        id: "d-00000001",
+        requestedBy: "user-1",
+        requestedAt: NOW.toISOString(),
+      },
+    ]);
+    const bad = harness({
+      writeRunNow: async () => {
+        throw new Error("EACCES");
+      },
+    });
+    expect((await refusal(requestCopyNow("u", bad))).code).toBe(
+      "run_request_failed"
+    );
+  });
+
+  it("results.json: each destination's last push; absent is {} (none yet), unreadable is null (said)", async () => {
+    const ok = await readDestinationResults("/x", async () =>
+      JSON.stringify({
+        version: 1,
+        destinations: {
+          "d-00000001": {
+            at: "2026-12-10T01:00:00Z",
+            status: "ok",
+            snapshot: "abc",
+            detail: null,
+          },
+          "d-00000002": { at: "x", status: "weird" },
+        },
+      })
+    );
+    expect(ok).toEqual({
+      read: "ok",
+      results: {
+        "d-00000001": {
+          at: "2026-12-10T01:00:00Z",
+          status: "ok",
+          snapshot: "abc",
+          detail: null,
+        },
+      },
+    });
+    const absent = await readPlan(harness());
+    expect(absent.results).toEqual({});
+    const unreadable = await readPlan(
+      harness({
+        readResults: async () => ({ read: "unreadable", detail: "EACCES" }),
+      })
+    );
+    expect(unreadable.results).toBeNull();
   });
 });

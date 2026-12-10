@@ -17,7 +17,10 @@
  * Layer-1 failures (dependency graph, compose, create) still throw — there is
  * no space to report on — with the typed errors the doors already map.
  */
-import type { WorkspaceDefinitionInput } from "@synap/database";
+import {
+  lifecycleRefusalLines,
+  type WorkspaceDefinitionInput,
+} from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   materializeWorkspaceCore,
@@ -482,10 +485,17 @@ export async function applyTemplate(
   // An overlay pack composed onto a base that keeps its own template: the
   // outcome is the pack's — never recorded as the base's own (the finisher).
   const overlay = core.status === "composed" && !core.reconcile.identityStamped;
+  // What layer 1 itself did not converge (a template lifecycle the re-sync or
+  // the compose could not declare): the finisher withholds the stamp for it,
+  // like a layer-2 item that did not land.
+  const layerOneFailures = lifecycleRefusalLines(
+    layerOne?.reconciled ??
+      (core.status === "composed" ? core.reconcile : undefined)
+  );
   const finish = (rest: FinishInput) =>
     finishWithTruth(
       { workspaceId, userId, source: input.source, layer2 },
-      { ...rest, overlay }
+      { ...rest, overlay, layerOneFailures }
     );
 
   // An APPROVED apply runs what the person approved, even on an unchanged

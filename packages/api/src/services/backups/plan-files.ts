@@ -21,6 +21,7 @@ import {
   renderHostPlan,
   type BackupBase,
   type BackupPlan,
+  type HostRepository,
 } from "./plan.js";
 
 export const BACKUP_PLAN_DIR =
@@ -82,19 +83,105 @@ const nodeFs: PlanFileFs = {
  */
 export async function writeHostPlan(
   plan: BackupPlan,
-  opts: { dir?: string; fs?: PlanFileFs; now?: Date } = {}
+  opts: {
+    dir?: string;
+    fs?: PlanFileFs;
+    now?: Date;
+    /** The added destinations, credentials resolved (W2b). */
+    repositories?: Omit<HostRepository, "files">[];
+  } = {}
+): Promise<void> {
+  const body = renderHostPlan(plan, opts.now ?? new Date(), opts.repositories);
+  await writeFileAtomic("plan.json", `${JSON.stringify(body)}\n`, opts);
+}
+
+/** tmp + rename in the backend's own dir, 0600; throws on failure. */
+async function writeFileAtomic(
+  name: string,
+  text: string,
+  opts: { dir?: string; fs?: PlanFileFs }
 ): Promise<void> {
   const dir = opts.dir ?? BACKUP_PLAN_DIR;
   const fs = opts.fs ?? nodeFs;
-  const path = join(dir, "plan.json");
+  const path = join(dir, name);
   const tmp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
-  const body = renderHostPlan(plan, opts.now ?? new Date());
   try {
     await fs.mkdir(dir);
-    await fs.write(tmp, `${JSON.stringify(body)}\n`);
+    await fs.write(tmp, text);
     await fs.rename(tmp, path);
   } catch (err) {
     await fs.unlink(tmp).catch(() => undefined);
     throw err;
   }
+}
+
+/**
+ * "Make the first copy" (W2b): a request the backup loop takes within 30 s
+ * (it looks for `run-now.json` while it waits for its next cycle), then
+ * removes. Throws on failure, so the page never says a copy is running when
+ * the request could not be written.
+ */
+export async function writeRunNow(
+  request: { id: string; requestedBy: string; requestedAt: string },
+  opts: { dir?: string; fs?: PlanFileFs } = {}
+): Promise<void> {
+  await writeFileAtomic("run-now.json", `${JSON.stringify(request)}\n`, opts);
+}
+
+/** One destination's last push, as the backup loop wrote it (results.json). */
+export interface DestinationResult {
+  at: string;
+  status: "ok" | "failed";
+  snapshot: string | null;
+  detail: string | null;
+}
+
+export type DestinationResultsRead =
+  | { read: "ok"; results: Record<string, DestinationResult> }
+  | { read: "absent" }
+  | { read: "unreadable"; detail: string };
+
+/**
+ * `results.json`, written by the root backup loop (mktemp in its own dir,
+ * renamed into place, like base.json): each added destination's last push.
+ * Absent (no push yet) and unreadable are different facts.
+ */
+export async function readDestinationResults(
+  dir: string = BACKUP_PLAN_DIR,
+  read: (p: string) => Promise<string> = (p) => readFile(p, "utf8")
+): Promise<DestinationResultsRead> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await read(join(dir, "results.json")));
+  } catch (err) {
+    if (errorCode(err) === "ENOENT") return { read: "absent" };
+    return { read: "unreadable", detail: errorCode(err) ?? "not JSON" };
+  }
+  const o = raw as { version?: unknown; destinations?: unknown } | null;
+  if (
+    !o ||
+    o.version !== 1 ||
+    !o.destinations ||
+    typeof o.destinations !== "object"
+  )
+    return { read: "unreadable", detail: "not a version-1 result" };
+  const results: Record<string, DestinationResult> = {};
+  for (const [id, v] of Object.entries(
+    o.destinations as Record<string, unknown>
+  )) {
+    const r = v as Record<string, unknown> | null;
+    if (
+      !r ||
+      typeof r.at !== "string" ||
+      (r.status !== "ok" && r.status !== "failed")
+    )
+      continue;
+    results[id] = {
+      at: r.at,
+      status: r.status,
+      snapshot: typeof r.snapshot === "string" ? r.snapshot : null,
+      detail: typeof r.detail === "string" ? r.detail.slice(0, 500) : null,
+    };
+  }
+  return { read: "ok", results };
 }

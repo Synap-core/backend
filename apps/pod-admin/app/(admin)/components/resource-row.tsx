@@ -12,6 +12,12 @@
  * handles its own click-stop so it doesn't bubble. A clickable row without
  * actions ends in a chevron — a cue, not a second control.
  *
+ * The row is NOT a `role="button"`: a button's content is presentational to
+ * a screen reader, so a link or a button inside it (a run's door in the
+ * actions slot, an origin link in the subline) would be unreachable. Its
+ * one keyboard and screen-reader control is the primary line, a real
+ * `<button>`; a pointer click anywhere else on the row presses it too.
+ *
  * Rows carry no border of their own: the list container draws the rules
  * with `divide-y divide-foreground/[0.05]`, so a row never needs to know
  * whether it is last.
@@ -23,7 +29,7 @@
 import type { LucideIcon } from "lucide-react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@heroui/react";
-import type { ReactNode, MouseEvent } from "react";
+import { useId, type ReactNode, type MouseEvent } from "react";
 import type { StatusKind } from "./status-pill";
 import { StatusPill } from "./status-pill";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -65,32 +71,25 @@ export function ResourceRow({
   wrap = false,
 }: ResourceRowProps) {
   const interactive = !!onSelect;
+  // The primary button is described by the row's subline and its mark, so
+  // a screen reader hears the whole row on the one control.
+  const id = useId();
+  const subId = secondary ? `${id}-sub` : null;
+  const statusId = status ? `${id}-status` : null;
+  const describedBy = [subId, statusId].filter(Boolean).join(" ") || undefined;
 
   const handleClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (!interactive) return;
-    // The actions slot lives inside the row but has its own click-stop —
-    // anything that bubbles up here is a body click.
-    e.preventDefault();
-    onSelect?.();
+    if (interactive && rowClickSelects(e.target, e.currentTarget)) onSelect?.();
   };
 
   return (
     <div
-      role={interactive ? "button" : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      onClick={handleClick}
-      onKeyDown={(e) => {
-        if (!interactive) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect?.();
-        }
-      }}
+      onClick={interactive ? handleClick : undefined}
       className={[
         "group flex items-center gap-3 px-3",
         wrap ? "min-h-14 flex-wrap py-2" : "h-14",
         interactive
-          ? "cursor-pointer transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+          ? "cursor-pointer transition-colors hover:bg-content2/50"
           : "",
       ].join(" ")}
     >
@@ -102,13 +101,34 @@ export function ResourceRow({
       />
 
       <div className="min-w-0 flex-1 flex flex-col">
-        <span
-          className={`${wrap ? "line-clamp-2" : "truncate"} text-[13px] font-medium text-foreground`}
-        >
-          {primary}
-        </span>
+        {interactive ? (
+          <button
+            type="button"
+            aria-describedby={describedBy}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect?.();
+            }}
+            className="block w-full min-w-0 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <span
+              className={`${wrap ? "line-clamp-2" : "block truncate"} text-[13px] font-medium text-foreground`}
+            >
+              {primary}
+            </span>
+          </button>
+        ) : (
+          <span
+            className={`${wrap ? "line-clamp-2" : "truncate"} text-[13px] font-medium text-foreground`}
+          >
+            {primary}
+          </span>
+        )}
         {secondary && (
-          <span className="truncate text-[11.5px] text-foreground/65">
+          <span
+            id={subId ?? undefined}
+            className="truncate text-[11.5px] text-foreground/65"
+          >
             {secondary}
           </span>
         )}
@@ -122,7 +142,10 @@ export function ResourceRow({
       </div>
 
       {status && (
-        <div className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}>
+        <div
+          id={statusId ?? undefined}
+          className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}
+        >
           <StatusPill kind={status.kind} label={status.label} />
         </div>
       )}
@@ -133,10 +156,8 @@ export function ResourceRow({
             wrap ? "shrink-0 basis-full pl-7 sm:basis-auto sm:pl-0" : "shrink-0"
           }
           // Stop click propagation so the actions menu doesn't trigger
-          // the row's onSelect — and the keys too: Enter on a link or button
-          // in the slot presses that control, never the row behind it.
+          // the row's onSelect.
           onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
         >
           {actions}
         </div>
@@ -149,6 +170,24 @@ export function ResourceRow({
       )}
     </div>
   );
+}
+
+/** The controls of a row's own (a link in the subline, a button in the slot). */
+const ROW_CONTROLS =
+  "a,button,input,select,textarea,[role=button],[role=link],[role=switch],[role=menuitem]";
+
+/**
+ * Whether a pointer click on a row selects it: a click on the row's body
+ * does; a click on a control of its own (the primary button, a link in the
+ * subline, the actions slot) is that control's.
+ */
+export function rowClickSelects(
+  target: EventTarget | null,
+  row: EventTarget | null
+): boolean {
+  const el = target as { closest?: (sel: string) => unknown } | null;
+  const control = el?.closest?.(ROW_CONTROLS) ?? null;
+  return !control || control === row;
 }
 
 // ─── Standardized states ────────────────────────────────────────────
@@ -195,7 +234,10 @@ export function ResourceRowError({
   const t = useT(CATALOGS);
   return (
     <div className="flex flex-col items-center gap-2 px-3 py-8">
-      <p className="text-[12.5px] text-status-down">{message}</p>
+      {/* A failed read is announced when it appears, not only drawn. */}
+      <p role="alert" className="text-[12.5px] text-status-down">
+        {message}
+      </p>
       {hint}
       {onRetry && (
         <Button size="sm" variant="flat" radius="md" onPress={onRetry}>

@@ -1674,7 +1674,7 @@ describe("what the pod forecasts (frame contract 14)", () => {
   });
 });
 
-describe("the pod's health by section (frame contract 26)", () => {
+describe("the pod's health by section (frame contract 27)", () => {
   it("pod.health carries only `section` and reads no space: a pod-wide read", () => {
     expect(CELL_BRIDGE_READ_OPS["pod.health"]).toEqual(["section"]);
     expect(CELL_BRIDGE_SPACE_READ_OPS.has("pod.health")).toBe(false);

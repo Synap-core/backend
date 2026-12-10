@@ -102,7 +102,7 @@ export const fr: Catalog<typeof en> = {
     "Un processus est un playbook qui fait vivre le cycle d’un type ; chacun a sa propre colonne ici. D’ici là, « Autre travail » montre ce que chaque agent peut faire dans chaque espace.",
   "noProcesses.browse": "Parcourir les modèles",
   "why.paused":
-    "En pause — il ne prend aucun travail tant que quelqu’un ne le relance pas.",
+    "En pause — il n’accepte aucun travail tant que quelqu’un ne le relance pas.",
   "why.floors": "Limites de la plateforme. Aucune règle ne peut les élargir.",
   "why.decidedBy": "Décidé par : {rung}",
   "why.computerAsks": "Son ordinateur demande aussi d’abord ici.",

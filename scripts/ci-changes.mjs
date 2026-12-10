@@ -1147,7 +1147,9 @@ export function queueFull(t) {
  * plans `everyTest` (marked `full`: the judge adds the 2,000-file floor),
  * unless it is a COMMITTED_PLAN change. `ctx` = { everyTest, suiteDirs, plan,
  * countByDir, added (the test files the PR adds), maxShards (a queue entry:
- * QUEUE_MAX_SHARDS; else planSelection's SELECTION_MAX_SHARDS) }.
+ * QUEUE_MAX_SHARDS; else planSelection's SELECTION_MAX_SHARDS), budgetSeconds
+ * (a test's explicit per-shard budget; CI never sets it: planSelection's
+ * SELECTION_BUDGET_SECONDS) }.
  */
 export function withPlan(t, ctx) {
   if (t.scope !== "selected" && t.scope !== "full") return t;
@@ -1168,6 +1170,7 @@ export function withPlan(t, ctx) {
       full,
       added: ctx.added ?? [],
       ...(ctx.maxShards ? { maxShards: ctx.maxShards } : {}),
+      ...(ctx.budgetSeconds ? { budgetSeconds: ctx.budgetSeconds } : {}),
     }),
   };
 }

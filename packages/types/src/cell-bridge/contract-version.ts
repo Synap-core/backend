@@ -134,10 +134,19 @@
  *      `startedBy` (`EngineMapNode`); a map selection may name an `event`
  *      (`MAP_SELECTION_TYPES`). The op tables are unchanged: the recorded
  *      shape is 24's.
- *  26  the pod's health by section: `pod.health` (`section`; with none, the
+ *  26  kit layers embed TRANSITIVELY (`FRAME_KIT_LAYER_EMBEDDING`,
+ *      `cellModuleFrameKit`): a frame carries the layers its kit and its
+ *      layers import, not only the ones its code names, so a bundle can
+ *      hold the libraries its kit and layers share in shared layers,
+ *      grouped by who uses them; a bundle may carry twelve kit layers
+ *      (`RENDERER_BUNDLE_MAX_KIT_LAYERS`, was six). A bundle built for 26
+ *      imports such a layer from its kit; a pod on 25 would not embed it,
+ *      so it holds the bundle. From 26 the shape also holds how a frame
+ *      embeds its layers.
+ *  27  the pod's health by section: `pod.health` (`section`; with none, the
  *      index of sections; with one, its mark, reason, measured count, 14-day
  *      mark strip and metrics, the same read as `synap_diagnose
  *      type:<section>`; lean through `podHealthAnswer`), a pod admin's
  *      pod-wide read.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 26;
+export const CELL_BRIDGE_CONTRACT_VERSION = 27;

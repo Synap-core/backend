@@ -1,0 +1,70 @@
+name: Release blocked
+
+# A BLOCKED RELEASE IS LOUD (finding f1868734: from 2026-12-04 to 2026-12-07
+# every release door failed its security audit and nobody saw it). After each
+# automatic release run of docker-publish.yml (per commit, nightly) finishes,
+# whatever its result: when BLOCKED_THRESHOLD automatic runs in a row failed
+# their checks, open ONE pod session "release blocked: backend" whose card
+# lands in the founder's Needs you; once a release publishes again, say so in
+# its room. The rules live once, in scripts/ci/release.mjs (header,
+# blockedAction); tripwire scripts/ci/release.tripwire.test.ts.
+#
+# Its own workflow, not a job of docker-publish.yml: a job there that runs
+# whatever the release's result needs a status function in its `if:`
+# (always, cancelled, failure), and every job after ci-gate in
+# docker-publish.yml is a release door that must never carry one
+# (scripts/ci/security-audit.tripwire.test.ts). A `workflow_run`
+# trigger runs once the release run has COMPLETED, whatever its conclusion,
+# with no status function, and it reads that run's final jobs.
+#
+# Reads docker-publish.yml's runs and job logs (actions: read); posts with the
+# red-main pod secrets (SYNAP_POD_URL, SYNAP_OBS_KEY with hub-protocol.read +
+# write, vars.SYNAP_POD_WORKSPACE_ID). Builds nothing, publishes nothing,
+# writes nothing to the repository. A refused pod post is a warning, never a
+# red run. workflow_run runs the DEFAULT BRANCH's copy of this file.
+
+on:
+  workflow_run:
+    # docker-publish.yml's `name:` (pinned by release.tripwire.test.ts).
+    workflows: [Publish Docker Images]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  release-blocked:
+    name: Say so when releases are blocked
+    # Automatic release runs only (per commit, nightly): a tag or a "Run
+    # workflow" has a person watching it.
+    if: >-
+      (github.event.workflow_run.event == 'schedule' ||
+       github.event.workflow_run.event == 'workflow_run') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # the release run's jobs and their logs
+      actions: read
+    steps:
+      # Cone mode: the root files (.node-version) and scripts/, which holds
+      # release.mjs and every module it imports (pinned by the tripwire).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+
+      - name: Say so when releases are blocked
+        run: node scripts/ci/release.mjs blocked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The release run that just finished (docker-publish.yml).
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          SYNAP_POD_URL: ${{ secrets.SYNAP_POD_URL }}
+          SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}
+          SYNAP_POD_WORKSPACE_ID: ${{ vars.SYNAP_POD_WORKSPACE_ID }}
