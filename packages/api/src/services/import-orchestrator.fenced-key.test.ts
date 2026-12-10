@@ -36,6 +36,21 @@ const h = vi.hoisted(() => ({
   propose: vi.fn(),
   intake: vi.fn(),
   deep: vi.fn(),
+  // The run session: a phase-1 lookup (`mint: false`) finds none, so the run
+  // mints one after the fence, in `ctx.workspaceId`.
+  session: vi.fn(
+    async (
+      _ctx: unknown,
+      _input: unknown,
+      _plan: unknown,
+      opts?: { mint?: boolean }
+    ) => ({
+      sessionId:
+        opts?.mint === false ? null : "33333333-3333-4333-8333-333333333333",
+      sessionSource: "minted",
+      requestedSessionIgnored: false,
+    })
+  ),
   /** The person's memberships, as the space-list read returns them. */
   members: [
     {
@@ -140,11 +155,7 @@ vi.mock("./import/structuring.js", async (importOriginal) => ({
 }));
 vi.mock("./import/session.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  resolveImportSession: vi.fn(async () => ({
-    sessionId: "33333333-3333-4333-8333-333333333333",
-    sessionSource: "provided",
-    requestedSessionIgnored: false,
-  })),
+  resolveImportSession: h.session,
 }));
 vi.mock("./intake/record-import-intake.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -236,6 +247,7 @@ beforeEach(() => {
     proposal: { id: "55555555-5555-4555-8555-555555555555" },
   });
   h.intake.mockReset().mockResolvedValue({ sourceDocumentIds: [] });
+  h.session.mockClear();
   h.deep.mockReset().mockResolvedValue({
     operations: [],
     stats: { entityCount: 0 },
@@ -472,6 +484,52 @@ describe("an import with no workspace from a key limited to spaces", () => {
   });
 });
 
+describe("a key's import across two of its spaces, with no run workspace", () => {
+  // The review's exploit: a.md homed Sales, b.md homed Finance, both pod-scope
+  // notes left unpinned, so no single run space comes out of placement. The
+  // run must still land INSIDE the grant: its session, its staged sources
+  // and its proposal never carry a null (or a foreign) space.
+  const BOTH = grantOf(NOTES, [WS, OTHER_WS]);
+
+  it("files the run in its majority space and stages each source in its own home", async () => {
+    await importNotes(BOTH, [
+      note("a.md", WS),
+      note("b.md", OTHER_WS),
+      note("c.md", WS),
+    ]);
+    const minted = (
+      h.session.mock.calls as unknown as Array<
+        [{ workspaceId: string | null }, unknown, unknown, { mint?: boolean }?]
+      >
+    ).filter(([, , , opts]) => opts?.mint !== false);
+    expect(minted.map(([ctx]) => ctx.workspaceId)).toEqual([WS]);
+    const [staged] = h.intake.mock.calls[0] as unknown as [
+      {
+        workspaceId: string | null;
+        items: Array<{ path: string; workspaceId?: string }>;
+      },
+    ];
+    expect(staged.workspaceId).toBe(WS);
+    expect(staged.items.map((i) => [i.path, i.workspaceId])).toEqual([
+      ["a.md", WS],
+      ["b.md", OTHER_WS],
+      ["c.md", WS],
+    ]);
+    const [filed] = h.propose.mock.calls[0] as unknown as [
+      { workspaceId: string | null },
+    ];
+    expect(filed.workspaceId).toBe(WS);
+  });
+
+  it("CONTROL: the person's own two-space import keeps no run space, as before", async () => {
+    await importNotes(null, [note("a.md", WS), note("b.md", OTHER_WS)]);
+    const [filed] = h.propose.mock.calls[0] as unknown as [
+      { workspaceId: string | null },
+    ];
+    expect(filed.workspaceId).toBeNull();
+  });
+});
+
 describe("an import into a named space from a key limited to spaces", () => {
   it("pins its workspace-scoped records to that space, so approval cannot re-place them", async () => {
     const fenced = await importNotes(grantOf(NOTES), [task("t.md")], {
@@ -570,6 +628,9 @@ describe("the record-level fence", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringContaining("1 item needs a home: Inbox/x.md"),
+      // The items travel as a list too (Hub REST adds it to the 403 body).
+      needsAHome: ["Inbox/x.md"],
+      needsAHomeCount: 1,
     });
   });
 });

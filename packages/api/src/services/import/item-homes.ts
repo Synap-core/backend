@@ -41,15 +41,17 @@ import {
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import {
   fenceImportGraphOperations,
-  needsAHome,
+  needsAHomeError,
 } from "../capture-agent/fenced-capture-graph.js";
 import type { ImportItem } from "../../import/import-items.js";
 
 /**
  * The spaces the request's key may create records in, or `null` when the key
- * is not narrowed by space (no grant, full access, or a scope that creates
- * records with no space pin). A scope that creates no record (reads only, or
- * other subjects) adds no space; a pod-wide read adds none either.
+ * is not narrowed by space: no grant, full access, or a scope that creates
+ * records with NO pin at all (no space, project or object). Fail closed
+ * otherwise: a scope pinned to projects or objects only adds no space (a
+ * project-only key reaches none), and so does a scope that creates no record
+ * (reads only, or other subjects) or a pod-wide read.
  */
 export function keyWritableSpaceIds(
   grant: KeyGrant | undefined = getRequestGrant()
@@ -178,7 +180,8 @@ function itemLabel(item: ImportItem): string {
 
 /**
  * Each item's home and label, by the op ref the graph gives it (`refs[i]` is
- * `items[i]`'s).
+ * `items[i]`'s), and each file's home by its path (where its source is
+ * staged).
  *
  * `reachable` is the import's space list for path matching; `null` when the
  * run names a workspace (no path matching then, see the module doc).
@@ -187,22 +190,28 @@ export function itemHomesByRef(input: {
   items: ReadonlyArray<ImportItem>;
   refs: ReadonlyArray<string>;
   reachable: ReadonlyArray<{ id: string; name: string }> | null;
-}): { homeByRef: Map<string, string>; labelByRef: Map<string, string> } {
+}): {
+  homeByRef: Map<string, string>;
+  labelByRef: Map<string, string>;
+  homeByPath: Map<string, string>;
+} {
   const homeByRef = new Map<string, string>();
   const labelByRef = new Map<string, string>();
+  const homeByPath = new Map<string, string>();
   const homes = input.items.map(
     (item) =>
       resolveItemHome(item, {}, input.reachable ? [...input.reachable] : [])
         .targetWorkspaceId
   );
   input.items.forEach((item, i) => {
+    const home = homes[i];
+    if (home && item.sourceFile) homeByPath.set(item.sourceFile, home);
     const ref = input.refs[i];
     if (!ref) return;
     labelByRef.set(ref, itemLabel(item));
-    const home = homes[i];
     if (home) homeByRef.set(ref, home);
   });
-  return { homeByRef, labelByRef };
+  return { homeByRef, labelByRef, homeByPath };
 }
 
 /**
@@ -244,6 +253,8 @@ export interface ImportItemPlacement {
   homeByRef: Map<string, string>;
   /** op ref → its item's file path, or its folder. */
   labelByRef: Map<string, string>;
+  /** an input item's path → its home (staging places its source there). */
+  homeByPath: Map<string, string>;
   /**
    * The run's space when the run named none and its items were placed: the
    * one space every record lands in, else `null` (several, or some record
@@ -271,7 +282,7 @@ export async function placeImportItems(input: {
   reachable: ReadonlyArray<{ id: string; name: string }>;
   getEntityScope: ScopeOf;
 }): Promise<ImportItemPlacement> {
-  const { homeByRef, labelByRef } = itemHomesByRef({
+  const { homeByRef, labelByRef, homeByPath } = itemHomesByRef({
     items: input.items,
     refs: input.refs,
     reachable: input.runWorkspaceId ? null : input.reachable,
@@ -284,7 +295,7 @@ export async function placeImportItems(input: {
     input.getEntityScope
   );
   if (input.runWorkspaceId || homeByRef.size === 0)
-    return { homeByRef, labelByRef };
+    return { homeByRef, labelByRef, homeByPath };
   const spaces = new Set<string | undefined>();
   for (const op of input.operations)
     if (op.op === "create_entity")
@@ -293,6 +304,7 @@ export async function placeImportItems(input: {
   return {
     homeByRef,
     labelByRef,
+    homeByPath,
     placedRunSpace: spaces.size === 1 && only ? only : null,
   };
 }
@@ -301,8 +313,14 @@ export async function placeImportItems(input: {
  * For a key limited to spaces: pin every remaining new record of a
  * workspace-scoped kind to the run's space (else approval would place it by
  * ontology, after the key is gone), then check each record where it lands
- * (`fenceImportGraphOperations`), refusing unplaced items by path. A no-op
- * for any other caller. Call before anything durable is written.
+ * (`fenceImportGraphOperations`), refusing unplaced items by path.
+ *
+ * Returns the run's space: the caller's, unchanged, for any other caller. For
+ * a key limited to spaces it is never null: a run that named none takes the
+ * space most of its records land in (all inside the grant once the fence
+ * passed), so its session, its staged sources and its proposal never land
+ * outside the grant; a run with no record at all is refused. Call before
+ * anything durable is written.
  */
 export async function fenceImportPlacement(
   operations: CompositeProposalOperation[],
@@ -312,8 +330,8 @@ export async function fenceImportPlacement(
     placement: ImportItemPlacement;
     getEntityScope: ScopeOf;
   }
-): Promise<void> {
-  if (!isFencedGrant(getRequestGrant())) return;
+): Promise<string | null> {
+  if (!isFencedGrant(getRequestGrant())) return input.workspaceId;
   const run = input.workspaceId;
   if (run)
     await pinWorkspaceKindsToHomes(operations, () => run, input.getEntityScope);
@@ -323,15 +341,64 @@ export async function fenceImportPlacement(
     homeByRef: input.placement.homeByRef,
     labelByRef: input.placement.labelByRef,
   });
+  if (run) return run;
+  const count = new Map<string, number>();
+  for (const op of operations) {
+    if (op.op !== "create_entity") continue;
+    const space =
+      op.targetWorkspaceId ??
+      (op.ref ? input.placement.homeByRef.get(op.ref) : undefined);
+    if (space) count.set(space, (count.get(space) ?? 0) + 1);
+  }
+  const majority = majoritySpace(count);
+  if (!majority)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: NAME_A_WORKSPACE,
+    });
+  return majority;
+}
+
+/** The refusal of a key's run whose space cannot be decided. */
+const NAME_A_WORKSPACE =
+  "A key limited to spaces files its import in one of them: name a workspace, use --home-map, or give the items a workspaceId.";
+
+/** The most counted space (first seen wins a tie), or undefined. */
+function majoritySpace(count: ReadonlyMap<string, number>): string | undefined {
+  let best: string | undefined;
+  let bestN = 0;
+  for (const [id, n] of count) if (n > bestN) [best, bestN] = [id, n];
+  return best;
+}
+
+/**
+ * The input items as the intake stages them: each with its own home (its
+ * named workspace, else its folder's space), else none (the run's space).
+ */
+export function withStagingHomes<T extends ImportInputItem>(
+  items: ReadonlyArray<T>,
+  placement: Pick<ImportItemPlacement, "homeByPath">
+): T[] {
+  return items.map((it) => {
+    const home = it.workspaceId ?? placement.homeByPath.get(it.path);
+    return home ? { ...it, workspaceId: home } : it;
+  });
 }
 
 /**
  * The corpus door's check, before the job is queued (the job runs later, in
- * the worker, where a refusal reaches no caller): an item naming a space
- * outside reach is refused; and for a key limited to spaces, a deterministic
- * run that names no workspace must give every item a home now (its own
- * `workspaceId`, or a folder or title naming a reachable space), or it is
- * refused naming each item. The worker fences again under the same grant.
+ * the worker, where a refusal reaches no caller). An item naming a space
+ * outside reach is refused. For a key limited to spaces with no workspace
+ * named: a deterministic run must give every item a home now (its own
+ * `workspaceId`, or a folder or title naming a reachable space), else it is
+ * refused naming each item; and the run itself must land in a space of the
+ * grant, so the space most items name is returned for the run's session (an
+ * AI run with no home at all is refused: name a workspace). The worker fences
+ * again under the same grant.
+ *
+ * Returns the space the run's session goes in: the named workspace, the
+ * key's majority item home, or null (a person or an unnarrowed key: as
+ * before). The job payload keeps the caller's own workspace.
  */
 export async function refuseCorpusPlacementAtEnqueue(
   database: typeof Db,
@@ -341,26 +408,30 @@ export async function refuseCorpusPlacementAtEnqueue(
     aiStructure?: boolean;
     items: ReadonlyArray<ImportInputItem>;
   }
-): Promise<void> {
-  const homesNeeded =
-    !input.workspaceId &&
-    input.aiStructure !== true &&
-    isFencedGrant(getRequestGrant());
+): Promise<string | null> {
+  const named = input.workspaceId ?? null;
+  const homesNeeded = !named && isFencedGrant(getRequestGrant());
   // Nothing to check: no read (the common case, a run that names its space).
-  if (!homesNeeded && !input.items.some((it) => it.workspaceId)) return;
+  if (!homesNeeded && !input.items.some((it) => it.workspaceId)) return named;
   const reachable = await reachableImportWorkspaces(database, input.userId);
   refuseItemWorkspacesOutsideReach(input.items, reachable);
-  if (!homesNeeded) return;
-  const unplaced = input.items.filter((it) => {
-    if (it.workspaceId) return false;
+  if (!homesNeeded) return named;
+  const count = new Map<string, number>();
+  const unplaced: string[] = [];
+  for (const it of input.items) {
     const segments = it.path.split("/").filter(Boolean);
     const file = segments.pop() ?? it.path;
     const title = file.replace(/\.[^.]+$/, "");
-    return !matchWorkspaceFromPath({ path: segments, title }, reachable);
-  });
-  if (unplaced.length > 0)
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: needsAHome(unplaced.map((it) => it.path)),
-    });
+    const home =
+      it.workspaceId ??
+      matchWorkspaceFromPath({ path: segments, title }, reachable);
+    if (home) count.set(home, (count.get(home) ?? 0) + 1);
+    else unplaced.push(it.path);
+  }
+  if (input.aiStructure !== true && unplaced.length > 0)
+    throw needsAHomeError(unplaced);
+  const majority = majoritySpace(count);
+  if (!majority)
+    throw new TRPCError({ code: "FORBIDDEN", message: NAME_A_WORKSPACE });
+  return majority;
 }

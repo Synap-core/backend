@@ -530,6 +530,38 @@ export function needsAHome(items: readonly string[]): string {
   );
 }
 
+/** The most items a refusal lists by name (its `needsAHome` field). */
+const NEEDS_A_HOME_LISTED = 500;
+
+/**
+ * The "needs a home" refusal as an error that also carries the items as a
+ * LIST (`needsAHome`), so a door can hand them to its caller structured
+ * (Hub REST adds them to the 403 body) instead of a joined sentence.
+ */
+export function needsAHomeError(items: readonly string[]): TRPCError {
+  const names = [...new Set(items)];
+  return Object.assign(
+    new TRPCError({ code: "FORBIDDEN", message: needsAHome(names) }),
+    {
+      needsAHome: names.slice(0, NEEDS_A_HOME_LISTED),
+      needsAHomeCount: names.length,
+    }
+  );
+}
+
+/** The items of a "needs a home" refusal, or null for any other error. */
+export function needsAHomeOf(
+  err: unknown
+): { needsAHome: string[]; needsAHomeCount: number } | null {
+  const e = err as { needsAHome?: unknown; needsAHomeCount?: unknown } | null;
+  return e && Array.isArray(e.needsAHome)
+    ? {
+        needsAHome: e.needsAHome as string[],
+        needsAHomeCount: Number(e.needsAHomeCount ?? e.needsAHome.length),
+      }
+    : null;
+}
+
 /**
  * What an IMPORT graph from a SPACE-LIMITED key may file (`POST
  * /import/analyze`, finding c54ff30e, 18 Nov 2026). The import is one
@@ -597,7 +629,10 @@ export async function fenceImportGraphOperations(
           `$op${i}`
       );
   });
-  if (unplaced.length > 0) refuse(recordedGrantDenial(needsAHome(unplaced)));
+  if (unplaced.length > 0) {
+    recordedGrantDenial(needsAHome(unplaced));
+    throw needsAHomeError(unplaced);
+  }
 
   // One verdict per distinct write: a 2,000-row file asks a handful.
   const asked = new Set<string>();

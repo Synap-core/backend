@@ -6,6 +6,7 @@ import {
   placeImportItems,
   refuseItemWorkspacesOutsideReach,
   withNamedHomes,
+  withStagingHomes,
 } from "./import/item-homes.js";
 import {
   db,
@@ -810,12 +811,18 @@ export class ImportOrchestrator {
     // checked where it lands and every unplaced item refused by its path,
     // before anything durable (session, intake, proposal) is written:
     // approving the import applies it as the person (c54ff30e, 1ca54306).
-    await fenceImportPlacement(ops, {
+    // A key limited to spaces never files a run with no space: its run (the
+    // session, the proposal) lands in the space most of its items do.
+    const fencedRunSpace = await fenceImportPlacement(ops, {
       workspaceId: workspaceId ?? null,
       projectId: this.ctx.projectId ?? null,
       placement,
       getEntityScope,
     });
+    if (fencedRunSpace !== (workspaceId ?? null)) {
+      workspaceId = fencedRunSpace;
+      this.ctx.workspaceId = fencedRunSpace;
+    }
     homes = computeImportHomes(ops);
 
     const quality = buildImportQualityReport({
@@ -867,7 +874,8 @@ export class ImportOrchestrator {
             workspaceId: workspaceId ?? null,
             sessionId,
             source: input.source,
-            items: input.items,
+            // Each item's source is staged in its own home (else the run's).
+            items: withStagingHomes(input.items, placement),
             run: {
               guidelines: importContext.guidelines,
               guidelineStatus: importContext.guidelineStatus,
@@ -1603,12 +1611,16 @@ export class ImportOrchestrator {
 
     // The same key fence as analyze(): this run is a corpus job's, under the
     // grant of the key that queued it (`import-corpus-job.ts`).
-    await fenceImportPlacement(operations, {
+    const fencedRunSpace = await fenceImportPlacement(operations, {
       workspaceId: workspaceId ?? null,
       projectId: this.ctx.projectId ?? null,
       placement,
       getEntityScope,
     });
+    if (fencedRunSpace !== (workspaceId ?? null)) {
+      workspaceId = fencedRunSpace;
+      this.ctx.workspaceId = fencedRunSpace;
+    }
     homes = computeImportHomes(operations);
 
     const quality = buildImportQualityReport({
@@ -1652,7 +1664,8 @@ export class ImportOrchestrator {
             workspaceId: workspaceId ?? null,
             sessionId,
             source: input.source,
-            items: input.items,
+            // Each item's source is staged in its own home (else the run's).
+            items: withStagingHomes(input.items, placement),
             run: {
               guidelines: importContext.guidelines,
               guidelineStatus: importContext.guidelineStatus,

@@ -48,8 +48,15 @@ const payload = (over: Partial<ImportCorpusPayload>): ImportCorpusPayload => ({
   items: [{ path: "a.md", content: "one", workspaceId: SALES }],
   ...over,
 });
-const run = (p: ImportCorpusPayload) =>
-  runImportCorpusJob(p, { jobId: "job-1" }, { notice: async () => {} });
+const run = (
+  p: ImportCorpusPayload,
+  keyActive: (id: string) => Promise<boolean> = async () => true
+) =>
+  runImportCorpusJob(
+    p,
+    { jobId: "job-1" },
+    { notice: async () => {}, keyActive }
+  );
 
 describe("the import-corpus job", () => {
   it("runs the import under the grant of the key that queued it", async () => {
@@ -67,5 +74,34 @@ describe("the import-corpus job", () => {
     h.seen.length = 0;
     await run(payload({}));
     expect(h.seen[0]?.grant).toBeUndefined();
+  });
+});
+
+describe("a job the fence could not check is refused, nothing filed", () => {
+  it("an agent's job with no grant (queued before the grant rode the job)", async () => {
+    h.seen.length = 0;
+    await expect(run(payload({ agentUserId: "agent-1" }))).rejects.toThrow(
+      /queued by an agent before imports carried the key's grant/
+    );
+    expect(h.seen).toEqual([]);
+  });
+
+  it("a job whose key was revoked since it was queued", async () => {
+    h.seen.length = 0;
+    const asked: string[] = [];
+    await expect(
+      run(payload({ grant: GRANT, apiKeyId: "key-1" }), async (id) => {
+        asked.push(id);
+        return false;
+      })
+    ).rejects.toThrow(/no longer active/);
+    expect(asked).toEqual(["key-1"]);
+    expect(h.seen).toEqual([]);
+  });
+
+  it("CONTROL: an agent's job with its grant and a live key runs", async () => {
+    h.seen.length = 0;
+    await run(payload({ agentUserId: "agent-1", grant: GRANT, apiKeyId: "k" }));
+    expect(h.seen).toHaveLength(1);
   });
 });

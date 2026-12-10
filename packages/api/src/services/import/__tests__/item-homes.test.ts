@@ -16,6 +16,7 @@ import {
   keyWritableSpaceIds,
   reachableImportWorkspaces,
   refuseCorpusPlacementAtEnqueue,
+  withStagingHomes,
 } from "../item-homes.js";
 
 const SALES = "11111111-1111-4111-8111-111111111111";
@@ -65,10 +66,25 @@ describe("keyWritableSpaceIds", () => {
     expect([...keyWritableSpaceIds(g)!]).toEqual([SALES]);
   });
 
-  it("is not narrowed by space for a key that creates with no space pin", () => {
+  it("is not narrowed by space for a key that creates with no pin at all", () => {
     expect(
       keyWritableSpaceIds(grant(scope(["entity.note.create"], null)))
     ).toBeNull();
+  });
+
+  it("fails closed for a key pinned to projects only: no space", () => {
+    const projectOnly: KeyGrant = {
+      scopes: [
+        {
+          permissions: ["entity.note.create"],
+          workspaceIds: null,
+          projectIds: ["44444444-4444-4444-8444-444444444444"],
+          entityIds: null,
+        },
+      ],
+      clientId: null,
+    };
+    expect([...keyWritableSpaceIds(projectOnly)!]).toEqual([]);
   });
 });
 
@@ -106,6 +122,7 @@ describe("refuseCorpusPlacementAtEnqueue", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringContaining("1 item needs a home: Inbox/idea.md."),
+      needsAHome: ["Inbox/idea.md"],
     });
   });
 
@@ -131,18 +148,42 @@ describe("refuseCorpusPlacementAtEnqueue", () => {
     }
   });
 
-  it("CONTROL: homes by item or folder, a named workspace, an AI run, or the person pass", async () => {
-    await check(SALES_NOTES, [
-      { path: "Sales/a.md" },
-      { path: "b.md", workspaceId: SALES },
-    ]);
-    await check(SALES_NOTES, [{ path: "Inbox/idea.md" }], {
-      workspaceId: SALES,
+  it("CONTROL: homes by item or folder, a named workspace, or the person pass", async () => {
+    expect(
+      await check(SALES_NOTES, [
+        { path: "Sales/a.md" },
+        { path: "b.md", workspaceId: SALES },
+      ])
+    ).toBe(SALES);
+    expect(
+      await check(SALES_NOTES, [{ path: "Inbox/idea.md" }], {
+        workspaceId: SALES,
+      })
+    ).toBe(SALES);
+    expect(await check(null, [{ path: "Inbox/idea.md" }])).toBeNull();
+  });
+
+  it("a key's run never gets a session with no space: the items' majority home, else refused", async () => {
+    const both = grant(scope(["entity.note.create"], [SALES, FINANCE]));
+    expect(
+      await check(both, [
+        { path: "a.md", workspaceId: FINANCE },
+        { path: "Sales/b.md" },
+        { path: "Sales/c.md" },
+      ])
+    ).toBe(SALES);
+    // An AI run may leave items to the AI, but its run still needs a space.
+    expect(
+      await check(both, [{ path: "Finance/x.md" }, { path: "y.md" }], {
+        aiStructure: true,
+      })
+    ).toBe(FINANCE);
+    await expect(
+      check(SALES_NOTES, [{ path: "Inbox/idea.md" }], { aiStructure: true })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("name a workspace"),
     });
-    await check(SALES_NOTES, [{ path: "Inbox/idea.md" }], {
-      aiStructure: true,
-    });
-    await check(null, [{ path: "Inbox/idea.md" }]);
   });
 
   it("reads nothing when there is nothing to check", async () => {
@@ -194,5 +235,24 @@ describe("itemHomesByRef", () => {
       reachable: null,
     });
     expect([...homeByRef]).toEqual([["t2", FINANCE]]);
+  });
+});
+
+describe("withStagingHomes", () => {
+  it("stages each item in its named space, else its folder's, else the run's", () => {
+    expect(
+      withStagingHomes(
+        [
+          { path: "a.md", content: "a", workspaceId: FINANCE },
+          { path: "Sales/b.md", content: "b" },
+          { path: "c.md", content: "c" },
+        ],
+        { homeByPath: new Map([["Sales/b.md", SALES]]) }
+      )
+    ).toEqual([
+      { path: "a.md", content: "a", workspaceId: FINANCE },
+      { path: "Sales/b.md", content: "b", workspaceId: SALES },
+      { path: "c.md", content: "c" },
+    ]);
   });
 });

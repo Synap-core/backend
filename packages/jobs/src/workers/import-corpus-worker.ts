@@ -62,6 +62,11 @@ export interface ImportCorpusPayload {
    */
   grant?: KeyGrant;
   /**
+   * The key that queued the corpus (with `grant`): the run re-checks it is
+   * still active before it files anything, and refuses otherwise.
+   */
+  apiKeyId?: string;
+  /**
    * The run session the corpus belongs to, ensured BEFORE enqueue so a queued
    * job is findable by its session (the session cancel door stops queued jobs
    * whose data names it). Optional: jobs enqueued before this field existed
