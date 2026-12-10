@@ -737,3 +737,123 @@ describe("nobody is running it: the review round of #1753", () => {
     }
   });
 });
+
+describe("nobody is running it: ONE rule for 'handed to' (review of #1761)", () => {
+  it("a live run of ANY handed agent is somebody running it, whatever its place on the roster", async () => {
+    // WORKER (first on the roster) runs it now; STALE was handed it after.
+    // The last-agent rule read "nobody runs it", named STALE, while WORKER's
+    // worker was on it.
+    const S_TWO = randomUUID();
+    await session(S_TWO, { agentIds: [WORKER, STALE] });
+    await q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, state_since, state_reported_at, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, 'claude-code', 'conv-two', '', 'busy', now(), now(), now(), now())`,
+      [
+        S_TWO,
+        `key:${randomUUID()}|conv:claude-code:conv-two`,
+        OWNER,
+        WORKER,
+        randomUUID(),
+      ]
+    );
+    try {
+      const { sessions } = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S_TWO],
+      });
+      expect(sessions).toEqual([]);
+    } finally {
+      await q(`delete from session_runners where session_id = $1`, [S_TWO]);
+      await q(`delete from focus_sessions where id = $1`, [S_TWO]);
+    }
+  });
+
+  it("a session handed to an agent that could wait is said even when the LAST on the roster is not one", async () => {
+    // GONE is on the roster after STALE but is no agent of the person (a
+    // removed one, a foreign id): the waker still starts STALE on it (orient's
+    // handedToYou reads every roster agent), so the person hears STALE is not
+    // running it, never silence.
+    const S_GONE_LAST = randomUUID();
+    const GONE = randomUUID();
+    await session(S_GONE_LAST, { agentIds: [STALE, GONE] });
+    try {
+      const { sessions } = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S_GONE_LAST],
+      });
+      expect(sessions.map((s) => [s.id, s.agentUserId])).toEqual([
+        [S_GONE_LAST, STALE],
+      ]);
+      // The same session, through the waker's own read, is handed to STALE.
+      const { readHandedToYou } = await import("../../discover/start-here.js");
+      const handed = await readHandedToYou(OWNER, STALE);
+      expect("items" in handed && handed.items.map((i) => i.id)).toContain(
+        S_GONE_LAST
+      );
+    } finally {
+      await q(`delete from focus_sessions where id = $1`, [S_GONE_LAST]);
+    }
+  });
+});
+
+describe("nobody is running it: handed at reads THIS session's run and room", () => {
+  it("is the session's own run's assignedAt, never the agent's entry in another room; the read does not throw", async () => {
+    // Before: the select field printed `${focusSessions.id}` and
+    // `${focusSessions.channelId}` bare, so the subqueries read `pr.id` (no
+    // run ever matched) and `cm.channel_id = cm.channel_id` (every room the
+    // agent sits in): a session handed hours ago read as handed a minute ago,
+    // and before #1768 the room read returned 1,377 rows and the needs-you
+    // read failed with "more than one row returned by a subquery".
+    const S_RUN = randomUUID();
+    const room = randomUUID();
+    const otherRooms = [randomUUID(), randomUUID()];
+    const assignedAt = new Date(Date.now() - 3 * 3_600_000);
+    await session(S_RUN, { agentIds: [STALE] });
+    await q(
+      `update focus_sessions set channel_id = $2, started_at = now() - interval '5 hours', created_at = now() - interval '5 hours' where id = $1`,
+      [S_RUN, room]
+    );
+    const member = (channelId: string, ageSecs: number) =>
+      q(
+        `insert into channel_members (id, channel_id, member_id, member_kind, role, added_by, created_at)
+         values ($1, $2, $3, 'ai_agent', 'member', $4, now() - make_interval(secs => $5))`,
+        [randomUUID(), channelId, STALE, OWNER, ageSecs]
+      );
+    // Its own room: the agent was enrolled before its run was assigned.
+    await member(room, 4 * 3600);
+    // Two OTHER rooms the same agent entered a minute ago.
+    for (const other of otherRooms) await member(other, 60);
+    const runId = randomUUID();
+    await q(
+      `insert into playbook_runs (id, playbook_id, session_id, executor, status, input, created_by, holder, started_at)
+       values ($1, $2, $3, 'external-agent', 'queued', '{}'::jsonb, $4, $5::jsonb, now() - interval '3 hours')`,
+      [
+        runId,
+        randomUUID(),
+        S_RUN,
+        OWNER,
+        JSON.stringify({
+          agentUserId: STALE,
+          assignedAt: assignedAt.toISOString(),
+        }),
+      ]
+    );
+    try {
+      // STALE cannot be woken: it waits on the person from the hand itself.
+      const { sessions } = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S_RUN],
+      });
+      expect(
+        sessions.map((s) => [s.id, s.agentUserId, s.since.toISOString()])
+      ).toEqual([[S_RUN, STALE, assignedAt.toISOString()]]);
+    } finally {
+      await q(`delete from playbook_runs where id = $1`, [runId]);
+      await q(
+        `delete from channel_members where channel_id = any($1::uuid[])`,
+        [[room, ...otherRooms]]
+      );
+      await q(`delete from focus_sessions where id = $1`, [S_RUN]);
+    }
+  });
+});

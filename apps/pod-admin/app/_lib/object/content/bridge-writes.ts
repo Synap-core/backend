@@ -8,6 +8,16 @@
  *                     with `expectedStatus`)
  *   delete_entity   → entities.delete
  *   create_relation → relations.create
+ *   run_playbook    → playbooks.run (frame contract 24: its launch choice
+ *                     `resolveRunChoice`, the view as the gate's issuer)
+ *   run_capability  → capabilities.execute (the view's trust resolved by
+ *                     the service: an untrusted cell's run proposes)
+ *   act             → the ONE door its action names (`BLOCK_ACTIONS`,
+ *                     `@synap-core/types/actions`): `answer-ask` →
+ *                     focusSessions.answerOutput, as the person, only while
+ *                     the question is still open (`requireOpen`) and as it
+ *                     was shown (`askFingerprint`). Only a frame its host lets
+ *                     act sends it (`CellFrameHostOptions.acts`).
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
@@ -25,8 +35,22 @@
  *   update_entity   → the entity record as the write left it (`id` + `written`)
  *   delete_entity   → `{ id }`
  *   create_relation → the relation record (`id`, both ends, `type`)
+ *   act             → `{ result }` (`blockActionAnswer`): `applied`, or a
+ *                     denial whose `data.result` says `denied`, `stale` or
+ *                     `failed` (`blockActionErrorResult`); never thrown on
+ *   run_playbook    → `{ sessionId, runId }` of the run that started
+ *   run_capability  → `{ result }`, what the run answered
+ *
+ * A run that waits for the person (a proposal, an agent's held draft, a
+ * one-shot's draft filed for review) is `proposed`; a run that did not start
+ * (refused, skipped, not found, failed) is `denied` with the pod's sentence.
  */
 
+import {
+  blockActionAnswer,
+  blockActionErrorResult,
+  pickBlockActionInput,
+} from "@synap-core/types/actions";
 import type {
   CellBridgeMutateResult,
   CellFrameWriteRequest,
@@ -86,6 +110,89 @@ export function readWriteAnswer(
   return { status: "denied", error: UNREAD_WRITE_ANSWER };
 }
 
+/** What a frame reads when it runs an action on a page that is in no space. */
+export const CAPABILITY_RUN_NEEDS_SPACE =
+  "This action runs in a space: open one, or open the action's page.";
+
+/**
+ * `playbooks.run`'s answer, as the frame reads it: `running` (or a live run
+ * already there) started; a proposal, an agent's held draft or a one-shot's
+ * draft for review waits for the person; anything else did not start.
+ */
+export function readPlaybookRunAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    status?: unknown;
+    proposalId?: unknown;
+    message?: unknown;
+    run?: { id?: unknown } | null;
+    session?: { id?: unknown } | null;
+  };
+  const started = () => ({
+    ...(typeof a.session?.id === "string" ? { sessionId: a.session.id } : {}),
+    ...(typeof a.run?.id === "string" ? { runId: a.run.id } : {}),
+  });
+  switch (a.status) {
+    case "running":
+      return { status: "approved", data: started() };
+    case "already_running":
+      return {
+        status: "approved",
+        data: { ...started(), alreadyRunning: true },
+      };
+    case "proposed":
+    case "generated":
+    case "draft":
+      return typeof a.proposalId === "string"
+        ? { status: "proposed", proposalId: a.proposalId }
+        : { status: "proposed" };
+    case "skipped":
+      return {
+        status: "denied",
+        error: typeof a.message === "string" ? a.message : REFUSED_WRITE_ANSWER,
+      };
+    default:
+      return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  }
+}
+
+/**
+ * `capabilities.execute`'s answer (`ExecuteCapabilityResult`), as the frame
+ * reads it: `run` ran, `proposed` waits for the person, and a refusal, a
+ * failure or a verb that is not there did not run, with the pod's sentence.
+ */
+export function readCapabilityRunAnswer(
+  answer: unknown
+): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    kind?: unknown;
+    result?: unknown;
+    proposalId?: unknown;
+    reason?: unknown;
+    message?: unknown;
+  };
+  switch (a.kind) {
+    case "run":
+      return { status: "approved", data: { result: a.result ?? null } };
+    case "proposed":
+      return typeof a.proposalId === "string"
+        ? { status: "proposed", proposalId: a.proposalId }
+        : { status: "proposed" };
+    case "deny":
+    case "error":
+    case "not_found": {
+      const said =
+        typeof a.reason === "string"
+          ? a.reason
+          : typeof a.message === "string"
+            ? a.message
+            : null;
+      return { status: "denied", error: said ?? REFUSED_WRITE_ANSWER };
+    }
+    default:
+      return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  }
+}
+
 /** A thrown tRPC error, as the client hands it. */
 type WriteError = { message?: string; data?: { code?: string | null } | null };
 
@@ -109,6 +216,47 @@ function deniedOrThrow(err: unknown): CellBridgeMutateResult {
 function lensContext(request: CellFrameWriteRequest) {
   const ws = request.lens.workspaceId;
   return ws ? { context: { workspaceId: ws } } : undefined;
+}
+
+/**
+ * A block's action (`act`) → the one door the action table names. The input
+ * is checked against that action's own rule first (nothing is sent on a
+ * refusal); the door's refusal is the person's result (`stale`, `denied`,
+ * `failed`), with its sentence only when it is a readable one.
+ */
+async function actForFrame(
+  client: BridgeClient,
+  payload: Extract<CellFrameWriteRequest, { op: "act" }>["payload"]
+): Promise<CellBridgeMutateResult> {
+  const picked = pickBlockActionInput(payload.action, payload.input);
+  if (!picked.ok) return blockActionAnswer("denied", { error: picked.error });
+  switch (picked.action) {
+    case "answer-ask": {
+      const { slot, text, value } = picked.input;
+      try {
+        await client.focusSessions.answerOutput.mutate({
+          sessionId: payload.subjectId,
+          expectedLabel: slot,
+          ...(text !== undefined ? { text } : {}),
+          // The door parses it (`AskAnswerValueSchema`): a bad one is refused.
+          ...(value !== undefined
+            ? {
+                value: value as Parameters<
+                  BridgeClient["focusSessions"]["answerOutput"]["mutate"]
+                >[0]["value"],
+              }
+            : {}),
+          askFingerprint: payload.fingerprint,
+          requireOpen: true,
+        });
+      } catch (err) {
+        return blockActionAnswer(blockActionErrorResult(err), {
+          error: readableError((err as WriteError)?.message),
+        });
+      }
+      return blockActionAnswer("applied");
+    }
+  }
 }
 
 /** One checked, stamped write → the pod's governed door → its answer. */
@@ -187,6 +335,38 @@ export async function writeForFrame(
           })
         );
       }
+      case "run_playbook": {
+        const p = request.payload;
+        const ws = request.lens.workspaceId;
+        return readPlaybookRunAnswer(
+          await client.playbooks.run.mutate({
+            playbookId: p.playbookId,
+            ...(p.params !== undefined ? { params: p.params } : {}),
+            // The run lands in the playbook's own space unless the page is in
+            // one (the door's ladder decides; the header is its last rung).
+            ...(ws ? { workspaceId: ws } : {}),
+            source,
+            viewContext,
+          })
+        );
+      }
+      case "run_capability": {
+        const p = request.payload;
+        const ws = request.lens.workspaceId;
+        // The execute door runs in a space: on a pod-wide page the action
+        // opens its own page instead (the frame's choice), never a guess.
+        if (!ws) return { status: "denied", error: CAPABILITY_RUN_NEEDS_SPACE };
+        return readCapabilityRunAnswer(
+          await client.capabilities.execute.mutate({
+            verbId: p.verbId,
+            workspaceId: ws,
+            ...(p.params !== undefined ? { parameters: p.params } : {}),
+            viewContext,
+          })
+        );
+      }
+      case "act":
+        return await actForFrame(client, request.payload);
       default: {
         // Every op of the one write table has a case: a new op fails the build here.
         const unanswered: never = request;

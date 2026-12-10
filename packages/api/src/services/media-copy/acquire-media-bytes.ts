@@ -498,8 +498,9 @@ export interface AcquireMediaInput {
    */
   as: AcquireFileAs | AcquireSourceOfAs | AcquireCopyAs;
   /**
-   * Whose bytes. `workspaceId` null (pod-personal) is for a copy only: a file
-   * or a source blob without a space is refused `no_workspace`.
+   * Whose bytes. `workspaceId` null (pod-personal) is for a copy, or a file
+   * stored owner-only (never reused); a source blob without a space is
+   * refused `no_workspace`.
    */
   owner: { userId: string; agentUserId?: string; workspaceId: string | null };
   /** Epoch ms past which nothing is fetched or retried (`timeout`). */
@@ -653,8 +654,9 @@ export async function acquireMediaBytes(
   const accept = input.accept ?? "store-allowed";
   const left = timeLeft(input, deps);
   if (left() <= 0) return { ok: false, reason: "timeout", attempts: 0 };
-  // A file and a source blob live in a space; only a copy may be pod-personal.
-  if (input.as.kind !== "copy" && input.owner.workspaceId === null) {
+  // A source blob lives in a space; a copy or a file may be pod-personal (a
+  // file only when the caller names it: the door's owner-only home).
+  if (input.as.kind === "source-of" && input.owner.workspaceId === null) {
     return { ok: false, reason: "no_workspace", attempts: 0 };
   }
 
@@ -811,8 +813,10 @@ export async function acquireMediaBytes(
       });
       return { ok: true, outcome: "stored", document, ...facts };
     }
-    if (space === null) return { ok: false, reason: "no_workspace", attempts };
     if (input.as.kind === "source-of") {
+      if (space === null) {
+        return { ok: false, reason: "no_workspace", attempts };
+      }
       // No ledger stamp: staged provenance is never reused, and a refused
       // attach must leave nothing that keeps the blob (`discardSourceBlob`).
       const staged = await store.stageSource({
@@ -825,7 +829,9 @@ export async function acquireMediaBytes(
       });
       return { ok: true, outcome: "staged", staged, ...facts };
     }
-    if (input.as.reuse) {
+    // An owner-only file (no space) is never reused: the ledger is floored on
+    // a space (`findHeldFileBySha256`).
+    if (input.as.reuse && space !== null) {
       const held = await store.findHeldFile({
         userId: input.owner.userId,
         workspaceId: space,

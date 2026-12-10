@@ -8,14 +8,19 @@
  * floor. tRPC only: the Hub has no admin twin for projects (its admin reads
  * are pod-admin pages, which speak tRPC).
  *
- * Three independent queries, run together, whatever the number of projects
+ * Four independent queries, run together, whatever the number of projects
  * (read-performance: no N+1, no whole JSONB in a list):
  *   1. the projects with their main goal's name (a left join on the
  *      `main_goal_id` pointer, uuid to uuid);
  *   2. goal counts per project, grouped: total, and open = LIVE
  *      (`LIVE_PROJECT_TRACK_STATUSES`, the one live set);
  *   3. the spaces each project USES (`project --uses--> workspace` links,
- *      the one project↔space usage edge), oldest link first, as `get` does.
+ *      the one project↔space usage edge), oldest link first, as `get` does;
+ *   4. the goals that advance a space, for every listed project at once
+ *      (`readRootHealthGoals`): each card's `rootHealth` (how many of its
+ *      pillars are moving) is derived from them and from (3), never read
+ *      once per project. When (4) fails, the cards are still answered and
+ *      each `rootHealth` says `unavailable`, never "0 of N".
  */
 
 import {
@@ -39,6 +44,15 @@ import {
   userVisibleWhere,
 } from "../../utils/user-visible-where.js";
 import { projectMemberBranch } from "../../access/project-visibility.js";
+import type { ProjectRootHealth } from "@synap-core/types/units";
+import { createLogger } from "@synap-core/core";
+import {
+  PILLARS_UNAVAILABLE,
+  readRootHealthGoals,
+  rootHealthOfPillars,
+} from "./pillar-health.js";
+
+const logger = createLogger({ module: "projects-admin-list" });
 
 export interface AdminProjectRef {
   id: string;
@@ -67,6 +81,13 @@ export interface AdminProjectCard {
   goalCount: number;
   /** Spaces this project uses, oldest link first. */
   usedWorkspaces: AdminProjectRef[];
+  /**
+   * Where the project stands across its pillars (the spaces in
+   * `usedWorkspaces`): the worst pillar, and how many are moving. The same
+   * rule as `projects.get`'s `rootHealth`, over the spaces and goals this
+   * list shows. `{ status: "unavailable" }` = the goals were not read.
+   */
+  rootHealth: ProjectRootHealth | typeof PILLARS_UNAVAILABLE;
 }
 
 const LIVE_STATUSES_SQL = drizzleSql.join(
@@ -96,7 +117,13 @@ export function visibleProjectsWhere(userId: string): SQL {
 export async function readAdminProjectList(viewer?: {
   userId: string;
 }): Promise<AdminProjectCard[]> {
-  const [rows, goalRows, useRows] = await Promise.all([
+  const visibleProjectIds = viewer
+    ? db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(visibleProjectsWhere(viewer.userId))
+    : undefined;
+  const [rows, goalRows, useRows, healthGoals] = await Promise.all([
     db
       .select({
         id: projects.id,
@@ -156,6 +183,15 @@ export async function readAdminProjectList(viewer?: {
         )
       )
       .orderBy(asc(links.createdAt), asc(links.id)),
+    readRootHealthGoals({
+      viewer,
+      projectsWhere: visibleProjectIds
+        ? inArray(projectTracks.projectId, visibleProjectIds)
+        : undefined,
+    }).catch((err: unknown) => {
+      logger.warn({ err }, "card root health NOT read — unavailable");
+      return PILLARS_UNAVAILABLE;
+    }),
   ]);
 
   const goals = new Map(goalRows.map((r) => [r.projectId, r]));
@@ -190,6 +226,13 @@ export async function readAdminProjectList(viewer?: {
       openGoalCount: g?.open ?? 0,
       goalCount: g?.total ?? 0,
       usedWorkspaces: used.get(p.id) ?? [],
+      rootHealth:
+        healthGoals instanceof Map
+          ? rootHealthOfPillars(
+              (used.get(p.id) ?? []).map((w) => w.id),
+              healthGoals.get(p.id) ?? []
+            )
+          : healthGoals,
     };
   });
 }

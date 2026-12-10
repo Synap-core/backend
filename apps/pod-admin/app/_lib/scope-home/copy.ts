@@ -16,38 +16,58 @@ export const en = {
   "home.invite.title":
     "{kind, select, project {Give this project a Home} other {Give this space a Home}}",
   "home.invite.body":
-    "{kind, select, project {Start with a whiteboard to think the project through. Nothing is drawn here until you make one.} other {Nothing is drawn here until you choose what this space opens on.}}",
+    "{kind, select, project {Start with a whiteboard to think the project through, or pick a view it already has. You will see it before you set it.} other {Choose what this space opens on: a bento, a board, a whiteboard or the space map. You will see it before you set it.}}",
+  "home.invite.choose": "Choose a Home",
   "home.pick.title": "Choose the Home of {name}",
-  // A project's first Home (lane G2, founder 7 Dec 2026): a whiteboard.
-  "home.pick.whiteboard.label": "A whiteboard",
-  "home.pick.whiteboard.body":
-    "Notes, records, views and ideas on one canvas. It becomes the project’s Home.",
-  "home.pick.whiteboard.start": "Start with a whiteboard",
-  "home.pick.view.label": "A page or a bento",
-  "home.pick.view.placeholder": "Pick one",
-  "home.pick.view.none":
+  "home.pick.list.label": "Choices for the Home",
+  "home.pick.search": "Search the views of {name}",
+  "home.pick.group.views":
+    "{kind, select, project {In this project’s space} other {In this space}}",
+  "home.pick.group.new": "Something new",
+  "home.pick.current": "Current Home: {name}",
+  "home.pick.current.map": "the map",
+  "home.pick.current.cell": "a custom screen",
+  "home.pick.current.undrawable": "a screen this pod can’t show",
+  "home.pick.more":
+    "{n, plural, one {Show the # view} other {Show all # views}}",
+  "home.pick.views.none":
     "{kind, select, project {This project’s space has no page or bento yet.} other {This space has no page or bento yet.}}",
-  "home.pick.view.failed": "The pages and bentos couldn’t be loaded.",
-  "home.pick.view.retry": "Try again",
-  "home.pick.view.set": "Set as Home",
-  "home.pick.map.label": "The space map",
-  "home.pick.map.body":
+  "home.pick.views.noMatch": "No view of this space matches “{query}”.",
+  "home.pick.views.truncated":
+    "{total, plural, one {Showing {shown} of # view} other {Showing {shown} of # views}}",
+  "home.pick.views.all": "See all views",
+  "home.pick.views.failed": "The views couldn’t be loaded.",
+  "home.pick.views.retry": "Try again",
+  "home.pick.suggested": "Suggested",
+  "home.pick.live": "live preview",
+  "home.pick.hint":
+    "Pick a choice on the left to see it here, as it will open.",
+  "home.pick.back": "← All choices",
+  "home.pick.cancel": "Cancel",
+  "home.pick.set": "Set as Home",
+  "home.pick.why.set": "Anyone who opens {name} sees this first.",
+  "home.pick.why.ai": "Nothing changes until you approve what the AI makes.",
+  "home.pick.whiteboard.name": "New whiteboard",
+  "home.pick.whiteboard.meta": "A blank canvas made for {name}",
+  "home.pick.whiteboard.body":
+    "{kind, select, project {Notes, records, views and ideas on one canvas. It is made for the project and opens as its Home.} other {Notes, records, views and ideas on one canvas. It is made for the space and opens as its Home.}}",
+  "home.pick.whiteboard.start": "Start the whiteboard",
+  "home.pick.map.name":
+    "{kind, select, project {The project map} other {The space map}}",
+  "home.pick.map.meta":
     "{kind, select, project {What this project holds, runs, shows and connects to, across its spaces.} other {What this space holds, runs, shows and connects to.}}",
-  "home.pick.map.use": "Use the map",
-  "home.pick.ai.label": "Ask an AI to make one",
-  "home.pick.ai.body":
-    "Copy this request into your AI. What it builds is sent for your review.",
+  "home.pick.ai.name": "Ask an AI to make one",
+  "home.pick.ai.meta": "What it builds comes to you for review",
+  "home.pick.ai.label": "The request you copy into your AI",
   "home.pick.ai.copy": "Copy the request",
   "home.pick.ai.copied": "Copied",
   "home.pick.close": "Close",
   // The request a person hands their AI: the doors an agent already has.
   "home.ai.request":
-    "{kind, select, project {Make a Home for the project “{name}” (project {id}): start a whiteboard to think it through (its goals, the records and views that matter), made for the project in its detail slot with synap_create_surface (body whiteboard, slot detail).} other {Make a Home for the space “{name}” (workspace {id}): build a bento of what matters in it with synap_create_view, then set it as the space’s start page with synap_set_start_page.}}",
+    "{kind, select, project {Make a Home for the project “{name}” (project {id}): start a whiteboard to think it through (its goals, the records and views that matter), made for the project in its detail slot with synap_create_surface (body whiteboard, slot detail).} other {Make a Home for the space “{name}” (workspace {id}): build a bento of what matters in it, made for the space in its detail slot with synap_create_surface (body bento, slot detail), or put a view the space already has there with synap_attach_surface (slot detail).}}",
   // Receipts.
   "home.set": "Home set",
   "home.proposed": "Sent for review: the Home changes once it is approved.",
-  "home.noSpace":
-    "You are in no space this change could be sent from. Join one first.",
   "home.failed": "The Home couldn’t be changed.",
   // After a Home was sent for review: no second press files a twin request.
   "home.waiting.title": "Waiting for review",
@@ -60,9 +80,13 @@ export const en = {
   "home.undrawable.title":
     "{kind, select, project {This project’s Home can’t be shown here} other {This space’s Home can’t be shown here}}",
   "home.undrawable":
-    "Its Home is a screen this pod can’t show here: it isn’t installed here, or it was made for another app. Choose a Home that works here.",
+    "{name} is a screen this pod can’t show here: it isn’t installed here, or it was made for another app. Choose a Home that works here.",
+  "home.undrawable.titled": "“{title}”",
+  "home.undrawable.neutral": "The current Home",
   "home.undrawable.choose": "Choose another Home",
   "home.failedRead": "The Home couldn’t be read.",
+  "home.retry": "Retry",
+  "home.copyDetails": "Copy details",
   "home.open": "Open {title}",
   "home.untitled": "the page",
   // The project filter of a space's Home (a menu in the page header).
@@ -84,37 +108,58 @@ export const fr: Catalog<typeof en> = {
   "home.invite.title":
     "{kind, select, project {Donnez un accueil à ce projet} other {Donnez un accueil à cet espace}}",
   "home.invite.body":
-    "{kind, select, project {Commencez par un tableau blanc pour réfléchir au projet. Rien n’est affiché ici tant que vous n’en avez pas créé un.} other {Rien n’est affiché ici tant que vous n’avez pas choisi sur quoi cet espace s’ouvre.}}",
+    "{kind, select, project {Commencez par un tableau blanc pour réfléchir au projet, ou choisissez une vue qu’il a déjà. Vous la verrez avant de la définir.} other {Choisissez sur quoi cet espace s’ouvre : un tableau de bord, un tableau, un tableau blanc ou la carte de l’espace. Vous le verrez avant de le définir.}}",
+  "home.invite.choose": "Choisir un accueil",
   "home.pick.title": "Choisir l’accueil de {name}",
-  "home.pick.whiteboard.label": "Un tableau blanc",
-  "home.pick.whiteboard.body":
-    "Notes, fiches, vues et idées sur une même toile. Il devient l’accueil du projet.",
-  "home.pick.whiteboard.start": "Commencer par un tableau blanc",
-  "home.pick.view.label": "Une page ou un tableau de bord",
-  "home.pick.view.placeholder": "Choisir",
-  "home.pick.view.none":
+  "home.pick.list.label": "Choix pour l’accueil",
+  "home.pick.search": "Rechercher dans les vues de {name}",
+  "home.pick.group.views":
+    "{kind, select, project {Dans l’espace de ce projet} other {Dans cet espace}}",
+  "home.pick.group.new": "Quelque chose de nouveau",
+  "home.pick.current": "Accueil actuel : {name}",
+  "home.pick.current.map": "la carte",
+  "home.pick.current.cell": "un écran personnalisé",
+  "home.pick.current.undrawable": "un écran que ce pod ne peut pas afficher",
+  "home.pick.more": "{n, plural, one {Voir la # vue} other {Voir les # vues}}",
+  "home.pick.views.none":
     "{kind, select, project {L’espace de ce projet n’a encore ni page ni tableau de bord.} other {Cet espace n’a encore ni page ni tableau de bord.}}",
-  "home.pick.view.failed":
-    "Les pages et tableaux de bord n’ont pas pu être chargés.",
-  "home.pick.view.retry": "Réessayer",
-  "home.pick.view.set": "Définir comme accueil",
-  "home.pick.map.label": "La carte de l’espace",
-  "home.pick.map.body":
+  "home.pick.views.noMatch":
+    "Aucune vue de cet espace ne correspond à « {query} ».",
+  "home.pick.views.truncated":
+    "{total, plural, one {Affichage de {shown} sur # vue} other {Affichage de {shown} sur # vues}}",
+  "home.pick.views.all": "Voir toutes les vues",
+  "home.pick.views.failed": "Les vues n’ont pas pu être chargées.",
+  "home.pick.views.retry": "Réessayer",
+  "home.pick.suggested": "Suggéré",
+  "home.pick.live": "aperçu en direct",
+  "home.pick.hint":
+    "Choisissez à gauche pour le voir ici, tel qu’il s’ouvrira.",
+  "home.pick.back": "← Tous les choix",
+  "home.pick.cancel": "Annuler",
+  "home.pick.set": "Définir comme accueil",
+  "home.pick.why.set": "Toute personne qui ouvre {name} le voit en premier.",
+  "home.pick.why.ai":
+    "Rien ne change tant que vous n’avez pas approuvé ce que l’IA crée.",
+  "home.pick.whiteboard.name": "Nouveau tableau blanc",
+  "home.pick.whiteboard.meta": "Une toile vierge créée pour {name}",
+  "home.pick.whiteboard.body":
+    "{kind, select, project {Notes, fiches, vues et idées sur une même toile. Il est créé pour le projet et s’ouvre comme son accueil.} other {Notes, fiches, vues et idées sur une même toile. Il est créé pour l’espace et s’ouvre comme son accueil.}}",
+  "home.pick.whiteboard.start": "Créer le tableau blanc",
+  "home.pick.map.name":
+    "{kind, select, project {La carte du projet} other {La carte de l’espace}}",
+  "home.pick.map.meta":
     "{kind, select, project {Ce que ce projet contient, exécute, affiche et relie, dans tous ses espaces.} other {Ce que cet espace contient, exécute, affiche et relie.}}",
-  "home.pick.map.use": "Utiliser la carte",
-  "home.pick.ai.label": "Demander à une IA d’en créer un",
-  "home.pick.ai.body":
-    "Copiez cette demande dans votre IA. Ce qu’elle crée vous est soumis pour validation.",
+  "home.pick.ai.name": "Demander à une IA d’en créer un",
+  "home.pick.ai.meta": "Ce qu’elle crée vous est soumis pour validation",
+  "home.pick.ai.label": "La demande à copier dans votre IA",
   "home.pick.ai.copy": "Copier la demande",
   "home.pick.ai.copied": "Copié",
   "home.pick.close": "Fermer",
   "home.ai.request":
-    "{kind, select, project {Crée un accueil pour le projet « {name} » (project {id}) : un tableau blanc pour y réfléchir (ses objectifs, les fiches et vues qui comptent), créé pour le projet dans son emplacement detail avec synap_create_surface (body whiteboard, slot detail).} other {Crée un accueil pour l’espace « {name} » (workspace {id}) : un tableau de bord de ce qui compte avec synap_create_view, puis définis-le comme page de départ de l’espace avec synap_set_start_page.}}",
+    "{kind, select, project {Crée un accueil pour le projet « {name} » (project {id}) : un tableau blanc pour y réfléchir (ses objectifs, les fiches et vues qui comptent), créé pour le projet dans son emplacement detail avec synap_create_surface (body whiteboard, slot detail).} other {Crée un accueil pour l’espace « {name} » (workspace {id}) : un tableau de bord de ce qui compte, créé pour l’espace dans son emplacement detail avec synap_create_surface (body bento, slot detail), ou place là une vue que l’espace a déjà avec synap_attach_surface (slot detail).}}",
   "home.set": "Accueil défini",
   "home.proposed":
     "Envoyé pour validation : l’accueil change une fois la demande approuvée.",
-  "home.noSpace":
-    "Vous n’êtes dans aucun espace depuis lequel envoyer ce changement. Rejoignez-en un d’abord.",
   "home.failed": "L’accueil n’a pas pu être changé.",
   "home.waiting.title": "En attente de validation",
   "home.waiting.body":
@@ -124,9 +169,13 @@ export const fr: Catalog<typeof en> = {
   "home.undrawable.title":
     "{kind, select, project {L’accueil de ce projet ne peut pas être affiché ici} other {L’accueil de cet espace ne peut pas être affiché ici}}",
   "home.undrawable":
-    "Son accueil est un écran que ce pod ne peut pas afficher ici : il n’y est pas installé, ou il a été conçu pour une autre application. Choisissez un accueil qui fonctionne ici.",
+    "{name} est un écran que ce pod ne peut pas afficher ici : il n’y est pas installé, ou il a été conçu pour une autre application. Choisissez un accueil qui fonctionne ici.",
+  "home.undrawable.titled": "« {title} »",
+  "home.undrawable.neutral": "L’accueil actuel",
   "home.undrawable.choose": "Choisir un autre accueil",
   "home.failedRead": "L’accueil n’a pas pu être lu.",
+  "home.retry": "Réessayer",
+  "home.copyDetails": "Copier les détails",
   "home.open": "Ouvrir {title}",
   "home.untitled": "la page",
   "home.filter.all": "Tous les projets",

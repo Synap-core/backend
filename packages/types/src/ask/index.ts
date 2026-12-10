@@ -38,6 +38,7 @@ import {
   redactSecretValues,
   SECRET_TYPE_FIELDS,
 } from "../vault/index.js";
+import { isIsoInstant } from "../lifecycle/hold.js";
 import { isHttpUrl } from "../navigation/index.js";
 import { resolveServiceName } from "../service-marks/index.js";
 import {
@@ -696,20 +697,9 @@ const stakesField = {
 export const ASK_URGENCIES = ["today", "whenever"] as const;
 export type AskUrgency = (typeof ASK_URGENCIES)[number];
 
-/**
- * An ISO-8601 instant WITH its offset (`2026-11-05T17:00:00Z`,
- * `…+01:00`): a deadline with no zone is a different moment on every device.
- */
-const ISO_INSTANT =
-  /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$/;
-
-/** True for an ISO-8601 instant with an offset that names a real moment. */
+/** True for an ISO-8601 instant with an offset that names a real moment (the one shape: `isIsoInstant`, `../lifecycle/hold`). */
 export function isAskInstant(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    ISO_INSTANT.test(value) &&
-    !Number.isNaN(Date.parse(value))
-  );
+  return isIsoInstant(value);
 }
 
 /**
@@ -1860,6 +1850,8 @@ export {
   ASK_EMBED_HIDDEN_CODES,
   askCardReceipt,
   askEmbedRead,
+  askSlotAnswer,
+  type AskSlotAnswer,
   askEmbedRef,
   findAskSlot,
   receiptStands,

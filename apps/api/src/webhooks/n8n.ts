@@ -8,7 +8,8 @@
 import { timingSafeEqual } from "crypto";
 import { Hono } from "hono";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
+import { db, recordInboundDelivery } from "@synap/database";
+import { dispatchInboundDelivery, N8N_INBOX_SOURCE } from "@synap/events";
 import { z } from "zod";
 
 const logger = createLogger({ module: "n8n-webhooks" });
@@ -56,74 +57,118 @@ const InboxItemSchema = z.object({
  * POST /webhooks/n8n/inbox
  * Headers: X-Webhook-Secret, X-User-Id, X-Workspace-Id
  * Body: { items: InboxItem[] }
+ *
+ * STORE BEFORE ACKNOWLEDGING (decision E7 of the durable-events plan 0cd0e3bc,
+ * founder-validated 04c6d6df; E8 "n8n persists its item"). Each valid item is
+ * written to `inbound_deliveries` (`source = 'n8n'`, 0500) before the answer,
+ * and its `inbox_item.received` event is fanned out FROM the stored row
+ * (`dispatchInboundDelivery`): what does not reach the queue now stays owed
+ * and the sweeper delivers it. This door used to answer 200 even when the
+ * queue was down, with the item living only inside the job.
+ *
+ * Answers: 500 when an item could not be stored (n8n retries; an item already
+ * stored is recognised by `provider:account:externalId` and stored once);
+ * else 400 when an item was invalid (the valid ones are stored); else 200.
  */
 n8nWebhookRouter.post("/inbox", webhookAuth, async (c) => {
-  try {
-    const userId = c.req.header("X-User-Id");
-    const workspaceId = c.req.header("X-Workspace-Id");
+  const userId = c.req.header("X-User-Id");
+  const workspaceId = c.req.header("X-Workspace-Id");
 
-    if (!userId) return c.json({ error: "X-User-Id header required" }, 400);
-    if (!workspaceId)
-      return c.json({ error: "X-Workspace-Id header required" }, 400);
-
-    const body = await c.req.json();
-    const { items } = body;
-
-    if (!Array.isArray(items)) {
-      return c.json({ error: "items must be an array" }, 400);
-    }
-
-    logger.info(
-      { userId, workspaceId, count: items.length },
-      "Processing N8N inbox webhook"
-    );
-
-    const results = { published: 0, failed: 0, errors: [] as string[] };
-
-    for (const item of items) {
-      try {
-        const validated = InboxItemSchema.parse(item);
-        const itemId = `inbox_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-
-        // TODO: derive userId/workspaceId from a per-tenant DB-scoped secret instead of trusting headers
-        await emitSideEffects({
-          subjectType: "inbox_item",
-          action: "received",
-          subjectId: itemId,
-          userId,
-          workspaceId,
-          data: {
-            provider: validated.provider,
-            account: validated.account,
-            externalId: validated.externalId,
-            type: validated.type,
-            title: validated.title,
-            preview: validated.preview,
-            timestamp: validated.timestamp,
-            deepLink: validated.deepLink,
-            rawData: validated.data,
-          },
-        });
-
-        results.published++;
-      } catch (error: any) {
-        logger.error({ error, item }, "Failed to process inbox item");
-        results.failed++;
-        results.errors.push(error.message);
-      }
-    }
-
-    logger.info(results, "N8N inbox webhook processing complete");
-
-    return c.json({ success: true, ...results });
-  } catch (error: any) {
-    logger.error({ error }, "N8N webhook handler error");
-    return c.json(
-      { error: "Internal server error", message: error.message },
-      500
-    );
+  if (!userId) return c.json({ error: "X-User-Id header required" }, 400);
+  if (!workspaceId)
+    return c.json({ error: "X-Workspace-Id header required" }, 400);
+  if (!z.string().uuid().safeParse(workspaceId).success) {
+    return c.json({ error: "X-Workspace-Id must be a UUID" }, 400);
   }
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const items = (body as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) {
+    return c.json({ error: "items must be an array" }, 400);
+  }
+
+  logger.info(
+    { userId, workspaceId, count: items.length },
+    "Processing N8N inbox webhook"
+  );
+
+  const results = {
+    stored: 0,
+    deduped: 0,
+    rejected: 0,
+    notStored: 0,
+    errors: [] as string[],
+  };
+  const toDispatch: string[] = [];
+
+  for (const item of items) {
+    const parsed = InboxItemSchema.safeParse(item);
+    if (!parsed.success) {
+      results.rejected++;
+      results.errors.push(parsed.error.message);
+      continue;
+    }
+    const validated = parsed.data;
+    // TODO: derive userId/workspaceId from a per-tenant DB-scoped secret instead of trusting headers
+    try {
+      const stored = await recordInboundDelivery(db, {
+        source: N8N_INBOX_SOURCE,
+        userId,
+        workspaceId,
+        deliveryId: n8nDeliveryId(validated, workspaceId),
+        event: "inbox_item",
+        payload: validated,
+      });
+      if (stored.duplicate) {
+        results.deduped++;
+      } else {
+        results.stored++;
+        toDispatch.push(stored.id);
+      }
+    } catch (error) {
+      logger.error(
+        { err: error, externalId: validated.externalId },
+        "N8N inbox item not stored"
+      );
+      results.notStored++;
+      results.errors.push(
+        error instanceof Error ? error.message : "store failed"
+      );
+    }
+  }
+
+  // The inline attempt; never throws. What it cannot deliver stays owed on
+  // the row for the sweeper.
+  for (const id of toDispatch) await dispatchInboundDelivery(id);
+
+  logger.info(results, "N8N inbox webhook processing complete");
+
+  if (results.notStored > 0) {
+    return c.json({ success: false, ...results }, 500);
+  }
+  if (results.rejected > 0) {
+    return c.json({ success: false, ...results }, 400);
+  }
+  return c.json({ success: true, ...results });
 });
+
+/**
+ * The sender's id for one item: unique per person AND space through this
+ * door. An item n8n sends again to the same space is stored (and fired) once;
+ * the same item posted to two spaces is two deliveries and fires in both, as
+ * it did before the store.
+ */
+export function n8nDeliveryId(
+  item: { provider: string; account: string; externalId: string },
+  workspaceId: string
+): string {
+  return `${item.provider}:${item.account}:${workspaceId}:${item.externalId}`;
+}
 
 /**
  * Health check for webhooks

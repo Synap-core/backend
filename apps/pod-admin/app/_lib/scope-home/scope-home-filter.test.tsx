@@ -95,7 +95,7 @@ vi.mock("../object/content/rendered-object", async (importOriginal) => {
   };
 });
 
-import { ScopeHome, type HomeScope } from "./scope-home";
+import { ScopeHome, type HomeControl, type HomeScope } from "./scope-home";
 import { en } from "./copy";
 
 const scope: HomeScope = {
@@ -104,6 +104,9 @@ const scope: HomeScope = {
   name: "Brand",
   workspaceId: SPACE,
 };
+
+// A cell Home never reads the picker control (only the invitation does).
+const control = {} as HomeControl;
 
 let root: Root | null = null;
 let box: HTMLElement | null = null;
@@ -124,7 +127,9 @@ afterEach(() => {
 
 describe("ScopeHome with a project filter", () => {
   it("a cell Home carries the filter in its frame identity", () => {
-    const out = mount(<ScopeHome scope={scope} projectFilter="p-1" />);
+    const out = mount(
+      <ScopeHome scope={scope} control={control} projectFilter="p-1" />
+    );
     expect(out.querySelector("[data-testid=cell]")).not.toBeNull();
     expect(h.cells.at(-1)?.identity).toMatchObject({
       anchor: { kind: "workspace", id: SPACE },
@@ -133,7 +138,7 @@ describe("ScopeHome with a project filter", () => {
   });
 
   it("no filter, no projectFilter key (the whole-space read)", () => {
-    mount(<ScopeHome scope={scope} projectFilter={null} />);
+    mount(<ScopeHome scope={scope} control={control} projectFilter={null} />);
     expect(h.cells.at(-1)?.identity).not.toHaveProperty("projectFilter");
     expect(h.cells.at(-1)?.identity).not.toHaveProperty(
       "onProjectFilterRefused"
@@ -142,7 +147,12 @@ describe("ScopeHome with a project filter", () => {
 
   it("a held filter draws no cell (never the unfiltered Home for a moment)", () => {
     const out = mount(
-      <ScopeHome scope={scope} projectFilter={null} holdForFilter />
+      <ScopeHome
+        scope={scope}
+        control={control}
+        projectFilter={null}
+        holdForFilter
+      />
     );
     expect(out.querySelector("[data-testid=cell]")).toBeNull();
     expect(h.cells).toEqual([]);
@@ -151,7 +161,12 @@ describe("ScopeHome with a project filter", () => {
   it("a refused read says so with Show all, never a blank; Show all clears", () => {
     const showAll = vi.fn();
     const out = mount(
-      <ScopeHome scope={scope} projectFilter="p-1" onShowAll={showAll} />
+      <ScopeHome
+        scope={scope}
+        control={control}
+        projectFilter="p-1"
+        onShowAll={showAll}
+      />
     );
     const refuse = h.cells.at(-1)!.identity
       .onProjectFilterRefused as () => void;
@@ -169,21 +184,35 @@ describe("ScopeHome with a project filter", () => {
   });
 
   it("another project is another frame (the cell is keyed on the filter)", () => {
-    mount(<ScopeHome scope={scope} projectFilter="p-1" />);
+    mount(<ScopeHome scope={scope} control={control} projectFilter="p-1" />);
     expect(h.mounts).toBe(1);
-    act(() => root!.render(<ScopeHome scope={scope} projectFilter="p-1" />));
+    act(() =>
+      root!.render(
+        <ScopeHome scope={scope} control={control} projectFilter="p-1" />
+      )
+    );
     expect(h.mounts).toBe(1);
-    act(() => root!.render(<ScopeHome scope={scope} projectFilter="p-2" />));
+    act(() =>
+      root!.render(
+        <ScopeHome scope={scope} control={control} projectFilter="p-2" />
+      )
+    );
     expect(h.mounts).toBe(2);
   });
 
   it("another project is a new try: the refusal of one is not the next's", () => {
-    const out = mount(<ScopeHome scope={scope} projectFilter="p-1" />);
+    const out = mount(
+      <ScopeHome scope={scope} control={control} projectFilter="p-1" />
+    );
     act(() =>
       (h.cells.at(-1)!.identity.onProjectFilterRefused as () => void)()
     );
     expect(out.textContent).toContain(en["home.filter.refused.title"]);
-    act(() => root!.render(<ScopeHome scope={scope} projectFilter="p-2" />));
+    act(() =>
+      root!.render(
+        <ScopeHome scope={scope} control={control} projectFilter="p-2" />
+      )
+    );
     expect(out.querySelector("[data-testid=cell]")).not.toBeNull();
     expect(out.textContent).not.toContain(en["home.filter.refused.title"]);
   });

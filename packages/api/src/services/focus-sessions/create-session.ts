@@ -1815,35 +1815,6 @@ export async function createFocusSession(
   // auto-opened receipt only now becomes a unit of work with a goal.
   void enqueueSessionRecall(sessionOut.id, "start");
 
-  // The hand-offs this start named, each through the ONE hand-off gate now
-  // that the session exists to be handed. Granted ⇒ attached through the
-  // roster door; proposed ⇒ approval attaches it; denied ⇒ said back.
-  const handOffs: AgentHandOffDecision[] = [];
-  if (agentUserId) {
-    for (const agentId of handedOff) {
-      const decision = await gateAgentHandOff({
-        userId,
-        agentUserId,
-        workspaceId: sessionOut.workspaceId,
-        sessionId: sessionOut.id,
-        goal: sessionOut.goal,
-        title: sessionOut.title,
-        agentId,
-      });
-      if (decision.status === "granted") {
-        const attached = await attachSessionAgent({
-          sessionId: sessionOut.id,
-          agentId,
-          userId,
-        });
-        if (attached.status === "attached") {
-          sessionOut = { ...sessionOut, agentIds: attached.agentIds };
-        }
-      }
-      handOffs.push(decision);
-    }
-  }
-
   // BIND ON FACTS (d01–d03): the explicit bind is recorded; otherwise the
   // ladder decides from facts and binds through the follow door. A courtesy
   // of the door, never a gate: a failure is said back on the line, and the
@@ -1892,6 +1863,38 @@ export async function createFocusSession(
       );
       binding =
         "No playbook bound: the pod could not read the facts to decide.";
+    }
+  }
+
+  // The hand-offs this start named, each through the ONE hand-off gate now
+  // that the session exists to be handed. Granted ⇒ attached through the
+  // roster door; proposed ⇒ approval attaches it; denied ⇒ said back. AFTER
+  // the bind above: the work fit reads the session's work protocol, and a
+  // session the facts bound to a playbook is a playbook run, not the ad-hoc
+  // code session it was a moment before (review of #1761).
+  const handOffs: AgentHandOffDecision[] = [];
+  if (agentUserId) {
+    for (const agentId of handedOff) {
+      const decision = await gateAgentHandOff({
+        userId,
+        agentUserId,
+        workspaceId: sessionOut.workspaceId,
+        sessionId: sessionOut.id,
+        goal: sessionOut.goal,
+        title: sessionOut.title,
+        agentId,
+      });
+      if (decision.status === "granted") {
+        const attached = await attachSessionAgent({
+          sessionId: sessionOut.id,
+          agentId,
+          userId,
+        });
+        if (attached.status === "attached") {
+          sessionOut = { ...sessionOut, agentIds: attached.agentIds };
+        }
+      }
+      handOffs.push(decision);
     }
   }
 

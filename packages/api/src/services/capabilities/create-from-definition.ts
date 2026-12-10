@@ -2160,6 +2160,7 @@ export function deriveToolVerbs(
   for (const s of skills) {
     if (!s.requires?.includes(toolName)) continue;
     const intent = resolveVerbIntent(s, known);
+    const methods = verbMethodsOn(s, toolName);
     verbs.push({
       id: s.name,
       label: s.name,
@@ -2186,9 +2187,34 @@ export function deriveToolVerbs(
       // Omitted entirely when the template declares none, so a legacy entry's
       // shape is unchanged.
       ...(intent ? { intent } : {}),
+      // The ways to connect that may serve this verb (design 26e884d9), read
+      // by the dispatcher's pick. Omitted when the verb declares none (every
+      // way serves it), so a legacy entry's shape is unchanged.
+      ...(methods ? { methods } : {}),
     });
   }
   return verbs;
+}
+
+/**
+ * A verb's `methods`, on the ONE tool they name: its `providerSpec.tool`, else
+ * its one required tool (the rule `capabilityAuthProblems` checks; a verb
+ * whose tool cannot be told may not declare `methods`). On any other tool it
+ * requires, the verb narrows nothing.
+ */
+function verbMethodsOn(
+  s: CapabilitySkillDef,
+  toolName: string
+): string[] | null {
+  if (!Array.isArray(s.methods)) return null;
+  const spec = s.providerSpec as { tool?: unknown } | null | undefined;
+  const told =
+    typeof spec?.tool === "string"
+      ? spec.tool
+      : s.requires?.length === 1
+        ? s.requires[0]
+        : null;
+  return told === toolName ? [...s.methods] : null;
 }
 
 // ── Capability-grant seeding (Wave 3b applier grant) ──────────────────────────

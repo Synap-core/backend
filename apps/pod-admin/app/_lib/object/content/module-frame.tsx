@@ -169,6 +169,12 @@ export function createModuleFrameHost(options: {
   /** `page` refuses every write (a stored HTML page's rule). Default `module`. */
   mechanism?: "module" | "page";
   /**
+   * The frame may send a block's action (`act`, frame contract 23): only
+   * for a cell whose INSTALLED row declares it (`cellMayAct`), which
+   * only a renderer bundle from Synap may. Absent: every `act` is denied.
+   */
+  acts?: boolean;
+  /**
    * The object as a pending request would leave it (frame contract v9), for
    * a cell that DECLARED the `proposed` input (its cell read checks it): it
    * rides `synap:init`, and every write from the frame is answered denied.
@@ -211,6 +217,7 @@ export function createModuleFrameHost(options: {
   return createCellFrameHost({
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
+    ...(options.acts === true ? { acts: true } : {}),
     lens,
     identity: {
       ...(identity.typeKey ? { typeKey: identity.typeKey } : {}),
@@ -867,6 +874,7 @@ export function ModuleFrame({
   notDrawn,
   failedContent,
   room,
+  acts = false,
   proposed,
   review,
   readSurface,
@@ -907,6 +915,11 @@ export function ModuleFrame({
    * the frame. Absent: the frame's room messages go unanswered.
    */
   room?: FrameRoomTarget | null;
+  /**
+   * The frame may send a block's action (`act`): its installed cell declares
+   * it (`cellMayAct`). Default false: every `act` is denied.
+   */
+  acts?: boolean;
   /**
    * The object as a pending request would leave it (frame contract v9): only
    * for a cell that declared the `proposed` input. Its frame writes nothing.
@@ -1059,6 +1072,7 @@ export function ModuleFrame({
       ...(filterKey ? { projectFilter: filterKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
+      ...(acts ? { acts: true } : {}),
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
         : {}),
@@ -1078,7 +1092,9 @@ export function ModuleFrame({
       },
       onResize: (h) => setHeight(h),
       onWriteAnswer: (result, request) => {
-        const receipt = writeReceipt(result);
+        // A block's action draws its own result in the frame (an error with
+        // a retry, a stale card redrawn): no second word from the host.
+        const receipt = request.op === "act" ? null : writeReceipt(result);
         if (receipt) showReceipt(receipt);
         const stale = readsToRefresh(request, result, frameIdentity);
         for (const id of stale.entityIds) {
@@ -1122,6 +1138,7 @@ export function ModuleFrame({
     live,
     run,
     frameContext,
+    acts,
     proposedKey,
     reviewKey,
     readSurfaceKey,

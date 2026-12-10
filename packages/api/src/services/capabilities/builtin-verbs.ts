@@ -70,6 +70,7 @@ import {
   MessageAuthorType,
   MessageDirection,
   getActingAgentUserId,
+  assertNoUnfiledAskDefinition,
   messagingAccounts,
   profiles,
   users,
@@ -130,6 +131,7 @@ import {
 } from "./market-scaffold.js";
 import {
   pdfCompressParams,
+  pdfFromDocumentParams,
   pdfInfoParams,
   pdfMergeParams,
   pdfOcrParams,
@@ -1703,6 +1705,15 @@ const documentCreateParams = z.object({
 
 const documentCreateHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = documentCreateParams.parse(params);
+  // `documents.create` is a person's write (it files no question and stamps
+  // the person as author): an agent running this verb with a question
+  // DEFINITION in its markdown is refused, never stored raw. Refused rather
+  // than re-routed through Hub `createDocument`, which would FILE it at write:
+  // a new at-write filing path decision D2 (filing at approval) would remove.
+  assertNoUnfiledAskDefinition(
+    [input.content ?? ""],
+    getActingAgentUserId() ?? ctx.agentUserId ?? null
+  );
 
   // documents.create is workspaceProcedure — requires an acting workspace lens,
   // mirroring channel.create / graph.link.
@@ -5528,6 +5539,15 @@ const pdfToMarkdownHandler: BuiltinVerbHandler = async (params, ctx) => {
   return runPdfVerb("pdf.to_markdown", params, ctx, { caller });
 };
 
+// A DOCUMENT (not a file) in, a new PDF file out: its readable form on the
+// engine's Markdown route, under the document's own read floor.
+const pdfFromDocumentHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { relationsRouter } = await import("../../routers/relations.js");
+  const { runPdfFromDocument } = await import("../pdf/run-pdf-verb.js");
+  const caller = relationsRouter.createCaller(pdfLinkCallerContext(ctx));
+  return runPdfFromDocument(params, ctx, { caller });
+};
+
 const pdfInfoHandler: BuiltinVerbHandler = async (params, ctx) => {
   const { runPdfInfo } = await import("../pdf/run-pdf-verb.js");
   return runPdfInfo(params, ctx);
@@ -5814,6 +5834,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "pdf.redact": pdfRedactHandler,
   "pdf.to_pdf": pdfToPdfHandler,
   "pdf.to_markdown": pdfToMarkdownHandler,
+  "pdf.from_document": pdfFromDocumentHandler,
   "pdf.info": pdfInfoHandler,
   // The design door: shipped by the market `design` capability (see above).
   "design.read": designReadHandler,
@@ -5914,6 +5935,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "pdf.redact": pdfRedactParams,
   "pdf.to_pdf": pdfToPdfParams,
   "pdf.to_markdown": pdfToMarkdownParams,
+  "pdf.from_document": pdfFromDocumentParams,
   "pdf.info": pdfInfoParams,
   "design.read": designReadParams,
   "design.catalog": designCatalogParams,

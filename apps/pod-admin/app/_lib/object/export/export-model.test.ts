@@ -1,0 +1,169 @@
+/**
+ * The Export menu's state: an item is never off without its reason, the pod
+ * item follows the engine, and a document that is not text (a web page, a
+ * file) offers neither. A failed read is never shown as "the engine is off".
+ */
+import { describe, expect, it } from "vitest";
+import { en, fr } from "./copy";
+import {
+  exportMenuState,
+  pdfExportReceipt,
+  printHref,
+  type ExportDocumentRead,
+  type PdfEngineRead,
+} from "./export-model";
+
+const TEXT: ExportDocumentRead = {
+  state: "read",
+  type: "markdown",
+  mimeType: "text/markdown",
+};
+const item = (
+  key: "pod" | "print",
+  document: ExportDocumentRead,
+  engine: PdfEngineRead,
+  running = false
+) =>
+  exportMenuState({ document, engine, running }).items.find(
+    (i) => i.key === key
+  )!;
+
+describe("PDF on the pod follows the engine, with its reason", () => {
+  it("engine OFF: disabled, and it says the engine is off (pointing to Print)", () => {
+    expect(item("pod", TEXT, "off")).toMatchObject({
+      disabled: true,
+      description: "export.pod.off",
+    });
+    expect(en["export.pod.off"]).toMatch(/off on this pod.*Print/);
+  });
+
+  it("engine OK: enabled, and it says what it makes", () => {
+    expect(item("pod", TEXT, "ok")).toMatchObject({
+      disabled: false,
+      description: "export.pod.desc",
+    });
+  });
+
+  it("down, not checked yet, or a failed check: each disabled with its OWN words", () => {
+    expect(item("pod", TEXT, "down").description).toBe("export.pod.down");
+    expect(item("pod", TEXT, "checking").description).toBe(
+      "export.pod.checking"
+    );
+    expect(item("pod", TEXT, "unread").description).toBe(
+      "export.pod.unchecked"
+    );
+    for (const e of ["down", "checking", "unread"] as const) {
+      expect(item("pod", TEXT, e).disabled).toBe(true);
+    }
+  });
+
+  it("while one runs: disabled, and it says it is making the PDF", () => {
+    expect(item("pod", TEXT, "ok", true)).toMatchObject({
+      disabled: true,
+      description: "export.pod.running",
+    });
+  });
+
+  it("every disabled item carries a reason (no silent off), in both locales", () => {
+    const docs: ExportDocumentRead[] = [
+      TEXT,
+      { state: "loading" },
+      { state: "failed" },
+      { state: "read", type: "html" },
+      { state: "read", type: "pdf" },
+    ];
+    const engines: PdfEngineRead[] = [
+      "off",
+      "ok",
+      "down",
+      "checking",
+      "unread",
+    ];
+    for (const d of docs) {
+      for (const e of engines) {
+        for (const i of exportMenuState({
+          document: d,
+          engine: e,
+          running: false,
+        }).items) {
+          expect(en[i.description]).toBeTruthy();
+          expect(fr[i.description]).toBeTruthy();
+        }
+      }
+    }
+  });
+});
+
+describe("Print or save as PDF needs no engine", () => {
+  it("is enabled for a text document whatever the engine says", () => {
+    for (const e of ["off", "down", "unread"] as const) {
+      expect(item("print", TEXT, e).disabled).toBe(false);
+    }
+    expect(printHref("d 1")).toBe("/open/document/d%201?print=1");
+  });
+
+  it("a web page: both off, and it says a sandboxed frame cannot print", () => {
+    const page: ExportDocumentRead = { state: "read", type: "html" };
+    expect(item("print", page, "ok")).toMatchObject({
+      disabled: true,
+      description: "export.page",
+    });
+    expect(item("pod", page, "ok").description).toBe("export.page");
+  });
+
+  it("a stored file left in storage, or a binary type: not text", () => {
+    expect(
+      item("print", { state: "read", type: "text", omitted: true }, "ok")
+        .description
+    ).toBe("export.notText");
+    expect(item("pod", { state: "read", type: "pdf" }, "ok").description).toBe(
+      "export.notText"
+    );
+    expect(
+      item(
+        "pod",
+        { state: "read", type: "markdown", mimeType: "image/png" },
+        "ok"
+      ).disabled
+    ).toBe(true);
+  });
+
+  it("a failed document read says so: never 'not text', never enabled", () => {
+    expect(item("print", { state: "failed" }, "ok")).toMatchObject({
+      disabled: true,
+      description: "export.unread",
+    });
+  });
+});
+
+describe("the answer of PDF on the pod", () => {
+  it("made: a mark that opens the file; proposed: the review", () => {
+    expect(
+      pdfExportReceipt({ status: "created", fileEntityId: "f1", title: "Q" })
+    ).toEqual({ kind: "ready", fileEntityId: "f1", title: "Q" });
+    expect(
+      pdfExportReceipt({
+        status: "proposed",
+        proposalId: "p1",
+        reviewUrl: null,
+      })
+    ).toEqual({ kind: "sent", proposalId: "p1" });
+  });
+
+  it("a typed refusal gets its own words; an unknown one the generic words, the detail kept", () => {
+    expect(
+      pdfExportReceipt({
+        status: "failed",
+        code: "PDF_ENGINE_OFF",
+        detail: "x [PDF_ENGINE_OFF]",
+      })
+    ).toEqual({
+      kind: "failed",
+      words: "export.failed.engineOff",
+      detail: "x [PDF_ENGINE_OFF]",
+    });
+    expect(
+      pdfExportReceipt({ status: "failed", code: "WHAT", detail: "d" })
+    ).toMatchObject({ words: "export.failed.other", detail: "d" });
+  });
+});

@@ -189,7 +189,7 @@ function callersFor(
     sessionOwnerUserId: USER,
     workspaceId: null,
     entityCaller: { update: vi.fn() },
-    proposal: { id: null, sessionId: null },
+    proposal: { id: null, sessionId: null, agentUserId: null },
   });
   const entityCaller = {
     create: async (input: { title: string }) => {

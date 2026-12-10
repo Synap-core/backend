@@ -39,39 +39,70 @@ export const INBOUND_DELIVERY_MAX_ATTEMPTS = 20;
 /** Delivered rows are kept this long (GitHub keeps its own log 3 days). */
 export const INBOUND_DELIVERY_RETENTION_DAYS = 14;
 
-export interface RecordInboundDeliveryInput {
-  subscriptionId: string;
+/** The doors that store into `inbound_deliveries` with no inbound source (0500). */
+export const INBOUND_DELIVERY_SOURCES = ["n8n"] as const;
+export type InboundDeliverySource = (typeof INBOUND_DELIVERY_SOURCES)[number];
+
+/**
+ * Where a delivery came in: an inbound source (`subscriptionId`), or a door
+ * with no source (`source`, 0500). Exactly one.
+ */
+export type RecordInboundDeliveryInput = (
+  | { subscriptionId: string; source?: never }
+  | { source: InboundDeliverySource; subscriptionId?: never }
+) & {
   userId: string;
   workspaceId: string | null;
   deliveryId?: string | null;
   event?: string | null;
   payload: unknown;
-}
+};
 
 /**
  * Store one delivery. `duplicate: true` = the sender already delivered this id
- * to this subscription: `id` is the first row, and nothing new was stored.
+ * to this subscription (or, for a door with no source, to this person through
+ * this door): `id` is the first row, and nothing new was stored.
  */
 export async function recordInboundDelivery(
   db: Db,
   input: RecordInboundDeliveryInput
 ): Promise<{ id: string; duplicate: boolean }> {
   const deliveryId = input.deliveryId ?? null;
-  const [row] = await db
-    .insert(inboundDeliveries)
-    .values({
-      subscriptionId: input.subscriptionId,
-      userId: input.userId,
-      workspaceId: input.workspaceId,
-      deliveryId,
-      event: input.event ?? null,
-      payload: input.payload ?? null,
-    })
-    .onConflictDoNothing({
-      target: [inboundDeliveries.subscriptionId, inboundDeliveries.deliveryId],
-      where: isNotNull(inboundDeliveries.deliveryId),
-    })
-    .returning({ id: inboundDeliveries.id });
+  const source: InboundDeliverySource | null = input.source ?? null;
+  const subscriptionId: string | null = input.subscriptionId ?? null;
+  if ((source === null) === (subscriptionId === null)) {
+    throw new Error(
+      "an inbound delivery names its subscription or its source, exactly one"
+    );
+  }
+  const insert = db.insert(inboundDeliveries).values({
+    subscriptionId,
+    source,
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    deliveryId,
+    event: input.event ?? null,
+    payload: input.payload ?? null,
+  });
+  // The conflict target is the partial unique index of the row's origin.
+  const [row] = await (
+    source !== null
+      ? insert.onConflictDoNothing({
+          target: [
+            inboundDeliveries.source,
+            inboundDeliveries.userId,
+            inboundDeliveries.deliveryId,
+          ],
+          where: sql`${inboundDeliveries.subscriptionId} IS NULL AND ${inboundDeliveries.deliveryId} IS NOT NULL`,
+        })
+      : insert.onConflictDoNothing({
+          target: [
+            inboundDeliveries.subscriptionId,
+            inboundDeliveries.deliveryId,
+          ],
+          where: isNotNull(inboundDeliveries.deliveryId),
+        })
+  ).returning({ id: inboundDeliveries.id });
   if (row) return { id: row.id, duplicate: false };
   // Only a delivery id can conflict, so it is set here.
   const [first] = await db
@@ -79,7 +110,13 @@ export async function recordInboundDelivery(
     .from(inboundDeliveries)
     .where(
       and(
-        eq(inboundDeliveries.subscriptionId, input.subscriptionId),
+        source !== null
+          ? and(
+              isNull(inboundDeliveries.subscriptionId),
+              eq(inboundDeliveries.source, source),
+              eq(inboundDeliveries.userId, input.userId)
+            )
+          : eq(inboundDeliveries.subscriptionId, subscriptionId as string),
         eq(inboundDeliveries.deliveryId, deliveryId as string)
       )
     )

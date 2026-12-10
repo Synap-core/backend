@@ -467,7 +467,7 @@ describe("the themed base: the host owns the frame, the author owns the content"
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, the whole graph, the work graph, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, one question of a session, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, the whole graph, the work graph, what a command bar reads, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -485,6 +485,7 @@ describe("the read allowlist", () => {
         "documents.get",
         "flow.of",
         "sessions.get",
+        "sessions.ask",
         "playbook.process",
         "playbook.scorecard",
         "project.pillars",
@@ -512,6 +513,11 @@ describe("the read allowlist", () => {
         "data.kinds",
         "graph.skeleton",
         "work.graph",
+        "find.things",
+        "search.records",
+        "entities.recent",
+        "commands.list",
+        "ask.answer",
       ].sort()
     );
   });
@@ -520,6 +526,10 @@ describe("the read allowlist", () => {
     const id = "11111111-1111-4111-8111-111111111111";
     const spoof = { workspaceId: "w", projectId: "p", trackId: "t", limit: 5 };
     expect(pickBridgeParams("sessions.get", { id, ...spoof })).toEqual({ id });
+    // One question names its session and its slot, nothing else.
+    expect(
+      pickBridgeParams("sessions.ask", { id, slot: "budget", ...spoof })
+    ).toEqual({ id, slot: "budget" });
     expect(
       pickBridgeParams("playbook.process", {
         playbookId: id,
