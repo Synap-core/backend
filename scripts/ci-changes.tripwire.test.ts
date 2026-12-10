@@ -2001,17 +2001,23 @@ describe("ci-changes: holds never read as passed", () => {
         key
       ).toBe(true);
     expect(ready.out).toEqual(expect.arrayContaining(["draft_hold=false"]));
-    // An empty diff selects every tripwire, in one shard, written to the file
-    // the shards and the judge read; a draft writes none.
+    // An empty diff selects every tripwire, written to the file the shards
+    // and the judge read; a draft writes none. How MANY shards is the
+    // budget's answer, never pinned here: the tripwire floor sits AT one
+    // shard's budget and grows with every PR that adds a tripwire (the
+    // pod-admin render smoke's one file made it 2 shards, 10 Dec 2026; #1652
+    // fixed the same time bomb in the selection test). What must hold is that
+    // the outputs and the file agree on the count.
+    const n = ready.selection?.shards as number;
+    expect(n).toBeGreaterThanOrEqual(1);
     expect(ready.out).toEqual(
       expect.arrayContaining([
         "scope=selected",
-        "shards=[1]",
-        "shard_count=1",
+        `shards=${JSON.stringify(Array.from({ length: n }, (_, i) => i + 1))}`,
+        `shard_count=${n}`,
         "select=true",
       ])
     );
-    expect(ready.selection?.shards).toBe(1);
     expect(selectionProblems(ready.selection, graph.tripwires)).toEqual([]);
     expect(draft.selection).toBeNull();
     // An empty diff touches nothing the image is made of: the image jobs pass
