@@ -27,6 +27,19 @@ const nextConfig: NextConfig = {
     // `router.refresh()` still drops this cache. Pinned by
     // `__tripwires__/router-stale-times.test.ts`.
     staleTimes: { dynamic: 30 },
+    // Next's SSR layer rewrites `useEffect(fn)` into
+    // `process.env.__NEXT_PRIVATE_MINIMIZE_MACRO_FALSE && useEffect(fn)` and
+    // points `process` at a module-level import. The minifier does not keep
+    // that name apart from the function's own locals: on 10 Dec 2026 the
+    // command bar's `IntentRoutes` got a local `const` with the same short name
+    // declared after the first effect, so EVERY server render of a signed-in
+    // page threw `ReferenceError: Cannot access 'l' before initialization`
+    // (digest 1921144643). Next answered 500 with an empty shell and the
+    // browser rendered client-side, where the root layout's inline script
+    // never runs and the console talked to its own origin. The rewrite only
+    // saves effect code on the server, so it stays off. Pinned by
+    // `__tripwires__/ssr-effect-rewrite.test.ts`.
+    optimizeServerReact: false,
   },
   // The pod-admin shell consumes the workspace's @synap-core/api-types
   // package directly (it ships pre-built `dist/` so transpilation is not
