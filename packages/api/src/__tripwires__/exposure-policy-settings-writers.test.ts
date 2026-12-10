@@ -436,7 +436,7 @@ describe("settings.layout.primarySurface is never written", () => {
   });
 
   it("no source writes the mirror", () => {
-    const violations = [...scan().byFile].map(
+    const violations = [...mirrorScan().byFile].map(
       ([file, hits]) => `${file}: ${hits.join(" | ")}`
     );
     expect(violations).toEqual([]);
