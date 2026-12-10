@@ -173,9 +173,7 @@ export function readThroughFrameDoor(
       ? {
           workspaceId: lens.workspaceId,
           ...(lens.projectId ? { projectId: lens.projectId } : {}),
-          ...(lens.projectFilter
-            ? { projectFilter: lens.projectFilter }
-            : {}),
+          ...(lens.projectFilter ? { projectFilter: lens.projectFilter } : {}),
         }
       : {}),
     // Only a review surface carries the person's opt-in, and only when given.

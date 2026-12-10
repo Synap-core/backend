@@ -243,7 +243,11 @@ describe("workspaces.setHealthIgnore records and removes one ignore", () => {
     });
   });
 
-  it.each([["an array", "[]"], ["a string", '"x"'], ["a number", "7"]])(
+  it.each([
+    ["an array", "[]"],
+    ["a string", '"x"'],
+    ["a number", "7"],
+  ])(
     "a stored settings that is %s is replaced by an object holding the ignore",
     async (_label, raw) => {
       await q(`update workspaces set settings = $2::jsonb where id = $1`, [
