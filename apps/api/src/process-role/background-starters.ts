@@ -525,60 +525,14 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // the orchestrator binding. jobs owns the queue + worker; api (which
       // alone may import the orchestrator) fills the slot here at boot —
       // respecting the one-way api → jobs dependency. analyzeLarge produces
-      // a governed import.graph PROPOSAL (never a direct write); from
-      // trpcCtx it reads only the acting agent, to attribute that proposal.
+      // a governed import.graph PROPOSAL (never a direct write); the job
+      // says in the run session when it starts, finishes or fails
+      // (services/import/import-corpus-job.ts).
       {
         const { registerImportCorpusHandler } =
           await import("@synap/jobs/workers/import-corpus-worker.js");
-        const { ImportOrchestrator } = await import("@synap/api");
-        registerImportCorpusHandler(async (p) => {
-          // `p.sessionId` — the run room ensured before enqueue. Absent on a
-          // job queued before the field existed: analyzeLarge then resolves
-          // (mints) a session itself, as it always did.
-          const res = await new ImportOrchestrator({
-            workspaceId: p.workspaceId,
-            userId: p.userId,
-            // Only the acting agent rides: analyzeLarge reads it to
-            // attribute the proposal it files (null for a human caller).
-            trpcCtx: { agentUserId: p.agentUserId ?? null },
-            sessionId: p.sessionId ?? null,
-          }).analyzeLarge({
-            source: p.source as never,
-            items: p.items,
-            sessionId: p.sessionId ?? null,
-            // The caller's opt-in, carried by the job (deterministic when absent).
-            ...(p.aiStructure === true ? { aiStructure: true } : {}),
-          });
-          // Project the orchestrator's own numbers into the queue's OUTPUT
-          // contract (ImportCorpusResult). pg-boss persists whatever the
-          // worker resolves to as the job `output`, which is what
-          // GET /import/corpus-job/:jobId reads — before this, the result
-          // was discarded and a run that dropped 2 of 3 files still polled
-          // as a clean "completed". Only a PROJECTION travels: the full
-          // return carries every operation of the graph, which belongs on
-          // the proposal, not in the job row. No count is recomputed here.
-          return {
-            proposalId: res.proposalId ?? null,
-            workspaceId: res.workspaceId ?? null,
-            ...(typeof res.quality?.counts?.filesProcessed === "number"
-              ? { filesProcessed: res.quality.counts.filesProcessed }
-              : {}),
-            ...(typeof res.quality?.counts?.filesFailed === "number"
-              ? { filesFailed: res.quality.counts.filesFailed }
-              : {}),
-            ...(typeof res.quality?.score === "number"
-              ? { qualityScore: res.quality.score }
-              : {}),
-            findings: (res.quality?.findings ?? [])
-              .filter((f) => f.severity === "warn" || f.severity === "blocker")
-              .slice(0, 8)
-              .map((f) => ({
-                id: f.id,
-                severity: f.severity,
-                message: f.message,
-              })),
-          };
-        });
+        const { runImportCorpusJob } = await import("@synap/api");
+        registerImportCorpusHandler((p, meta) => runImportCorpusJob(p, meta));
         log.info("Registered import-corpus handler (IoC)");
       }
 
