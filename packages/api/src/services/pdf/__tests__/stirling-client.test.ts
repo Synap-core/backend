@@ -151,7 +151,8 @@ describe("engine off", () => {
     expect(err.code).toBe("PDF_ENGINE_OFF");
     // Never no_connection: that class attaches a CONNECT link to an account card.
     expect(err.errorClass).toBe("provider");
-    expect(err.message).toContain("[PDF_ENGINE_OFF]");
+    // The code is a field, never written into the sentence a reader sees.
+    expect(err.message).not.toContain("PDF_ENGINE_OFF");
     expect(f.calls).toHaveLength(0);
   });
 

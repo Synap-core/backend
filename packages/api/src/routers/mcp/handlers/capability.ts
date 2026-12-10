@@ -701,6 +701,9 @@ export const capabilityHandlers = {
         error: outcome.message,
         ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
         ...(outcome.providerRef ? { providerRef: outcome.providerRef } : {}),
+        // The verb's own refusal code (`PDF_ENGINE_OFF`, …): a field to
+        // branch on, never parsed out of the sentence.
+        ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
         // REPAIR — the structured argument diagnosis ({missing, wrongType,
         // unknown}) when the call was refused for bad parameters. The whole
         // point of validating BEFORE filing a proposal is that the agent can

@@ -470,8 +470,10 @@ describe("placement: the sources' home, never the caller's lens (finding 3725e61
       { id: SRC, workspaceId: OTHER_WS, homeWorkspaceId: null },
     ]);
     await run("pdf.compress", { fileId: SRC }, { ...ctx, workspaceId: WS });
-    // The door checked the PERSON may write in that home, once.
+    // The PERSON may write in that home: asked before the engine (the
+    // runner), then again by the door (the backstop), the same question.
     expect(h.membership.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      [OTHER_WS, "user-1"],
       [OTHER_WS, "user-1"],
     ]);
     expect(h.findHeld.mock.calls[0]![0].workspaceId).toBe(OTHER_WS);
@@ -480,7 +482,7 @@ describe("placement: the sources' home, never the caller's lens (finding 3725e61
     expect(h.linkCreate.mock.calls[0]![0].workspaceId).toBe(OTHER_WS);
   });
 
-  it("a person who only READS the sources' home: refused (PDF_RESULT_NOT_KEPT, permission), nothing stored, no edge", async () => {
+  it("a person who only READS the sources' home: refused BEFORE the engine (PDF_RESULT_NOT_KEPT, permission), nothing converted, stored or linked", async () => {
     h.homeRows.mockResolvedValueOnce([
       { id: SRC, workspaceId: OTHER_WS, homeWorkspaceId: null },
     ]);
@@ -490,6 +492,11 @@ describe("placement: the sources' home, never the caller's lens (finding 3725e61
     );
     expect(err.code).toBe("PDF_RESULT_NOT_KEPT");
     expect(err.errorClass).toBe("permission");
+    // Told at once: the engine was never paid a conversion.
+    expect(h.callStirling).not.toHaveBeenCalled();
+    // Words for a reader, no code in them.
+    expect(err.message).toContain("not add to it");
+    expect(err.message).not.toContain("PDF_RESULT_NOT_KEPT");
     expect(h.storeDoc).not.toHaveBeenCalled();
     expect(h.storeFile).not.toHaveBeenCalled();
     expect(h.linkCreate).not.toHaveBeenCalled();

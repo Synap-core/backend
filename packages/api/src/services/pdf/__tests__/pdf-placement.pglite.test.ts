@@ -24,6 +24,9 @@
  *    `pending`, and makes no edge;
  *  - a document the caller cannot read is refused before the engine's
  *    convert route is called, and nothing is written;
+ *  - a person who only READS the document's space is refused
+ *    (`PDF_RESULT_NOT_KEPT`) before the engine converts anything, and the
+ *    Export menu's read (`pdfOfDocumentKeep`) says so before any run;
  *  - the engine off returns `PDF_ENGINE_OFF` and writes nothing;
  *  - the `.md` the engine receives has no `:::synap` directive: embeds are
  *    their prose, section fences are gone, a code fence keeps its text.
@@ -119,11 +122,16 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { readableFileEntity } from "../../../routers/file-upload.js";
-import { runPdfFromDocument, runPdfVerb } from "../run-pdf-verb.js";
+import {
+  pdfOfDocumentKeep,
+  runPdfFromDocument,
+  runPdfVerb,
+} from "../run-pdf-verb.js";
 
 const OWNER = randomUUID();
 const MEMBER = randomUUID(); // an editor of TEAM, never the owner of the sources
 const STRANGER = randomUUID(); // owns a private document OWNER cannot read
+const VIEWER = randomUUID(); // reads TEAM, may not add to it
 const AGENT = randomUUID();
 const TEAM = randomUUID();
 const ENGINE = "http://stirling.test:8080";
@@ -282,16 +290,16 @@ beforeAll(async () => {
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
 
   await q(
-    `insert into users (id, email) values ($1,'owner@x.test'),($2,'member@x.test'),($3,'stranger@x.test')`,
-    [OWNER, MEMBER, STRANGER]
+    `insert into users (id, email) values ($1,'owner@x.test'),($2,'member@x.test'),($3,'stranger@x.test'),($4,'viewer@x.test')`,
+    [OWNER, MEMBER, STRANGER, VIEWER]
   );
   await q(
     `insert into workspaces (id, name, owner_id, workspace_type, settings) values ($1,'Team',$2,'team','{}'::jsonb)`,
     [TEAM, OWNER]
   );
   await q(
-    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner'),($4,$2,$5,'editor')`,
-    [randomUUID(), TEAM, OWNER, randomUUID(), MEMBER]
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner'),($4,$2,$5,'editor'),($6,$2,$7,'viewer')`,
+    [randomUUID(), TEAM, OWNER, randomUUID(), MEMBER, randomUUID(), VIEWER]
   );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
@@ -470,6 +478,47 @@ describe("pdf.from_document: who runs it and what it sends", () => {
     expect(err.errorClass).toBe("permission");
     expect(engine.converts).toEqual([]);
     expect(await counts()).toEqual(before);
+  });
+
+  it("a person who only READS the document's space: PDF_RESULT_NOT_KEPT before the engine converts anything; nothing is written", async () => {
+    const src = await documentWithEntity({
+      title: "Team notes",
+      content: "# Team notes\n\nRead by all.",
+      workspaceId: TEAM,
+      entityHome: TEAM,
+    });
+    const before = await counts();
+    const err = await refusalOf(
+      runPdfFromDocument(
+        { documentId: src.documentId },
+        ctx({ userId: VIEWER, workspaceId: TEAM }),
+        { caller },
+        { fetch: engine.fetch }
+      )
+    );
+    expect(err.code).toBe("PDF_RESULT_NOT_KEPT");
+    expect(err.errorClass).toBe("permission");
+    expect(engine.converts).toEqual([]);
+    expect(edges).toEqual([]);
+    expect(await counts()).toEqual(before);
+  });
+
+  it("the Export menu's read says the same before any run: read_only for a viewer, ok for an editor and for a private document's owner", async () => {
+    const team = await documentWithEntity({
+      title: "Team plan",
+      content: "Plan.",
+      workspaceId: TEAM,
+      entityHome: TEAM,
+    });
+    const mine = await documentWithEntity({
+      title: "Mine",
+      content: "Mine.",
+      workspaceId: null,
+    });
+    expect(await pdfOfDocumentKeep(VIEWER, team.documentId)).toBe("read_only");
+    expect(await pdfOfDocumentKeep(MEMBER, team.documentId)).toBe("ok");
+    expect(await pdfOfDocumentKeep(OWNER, mine.documentId)).toBe("ok");
+    expect(engine.fetch).not.toHaveBeenCalled();
   });
 
   it("the engine OFF: PDF_ENGINE_OFF, the engine is never called, nothing is written", async () => {
