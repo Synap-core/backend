@@ -60068,7 +60068,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					hasOnboardingRecipe: boolean;
 					hasPrimarySurface: boolean;
 					meaningfulEntityCount: number;
-					primarySurfaceKind: "app" | "other" | "url" | null;
+					primarySurfaceKind: string | null;
 				};
 				templateVersion: string;
 			};
