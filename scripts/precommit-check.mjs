@@ -73,7 +73,21 @@ function stagedEntries() {
   return out;
 }
 
-const entries = stagedEntries();
+// A merge commit stages every file the other side changed, and a person authored none of
+// that: judge only the files the merge resolution itself produced, i.e. whose staged blob
+// equals NEITHER parent's version (a file identical to HEAD's is not in the diff already).
+// A file the merge deleted on one side has no MERGE_HEAD blob and is judged as before.
+function mergeResolved(entries) {
+  const head = spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+  if (head.status !== 0) return entries; // not a merge: nothing changes
+  const mergeHead = head.stdout.toString().trim();
+  return entries.filter((e) => {
+    const r = spawnSync("git", ["rev-parse", "-q", "--verify", `${mergeHead}:${e.file}`]);
+    return r.status !== 0 || r.stdout.toString().trim() !== e.dstSha;
+  });
+}
+
+const entries = mergeResolved(stagedEntries());
 const failures = [];
 const warnings = [];
 
