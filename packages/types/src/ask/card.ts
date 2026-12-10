@@ -72,7 +72,7 @@ import {
   askEndsWithSession,
 } from "./ends-with-session.js";
 export { ASK_MODES_ENDING_WITH_SESSION, askEndsWithSession };
-import { holdDevRefLabel } from "../lifecycle/hold.js";
+import { untilFactLabel } from "../lifecycle/hold.js";
 import { formatAbsoluteDate } from "../value-format/dates.js";
 import { parseWaitUntil } from "../waits/until.js";
 import type { AskResolvesWhen } from "./slot-fields.js";
@@ -467,7 +467,7 @@ export function describeResolvesWhen(
   }
   if (target.kind === "fact") {
     const ref = target.ref;
-    const label = holdDevRefLabel(ref);
+    const label = untilFactLabel(ref);
     if (ref.kind === "main")
       return t("ask.resolvesWhen.mainGreen", { repo: label });
     if (ref.kind === "job")
@@ -477,14 +477,14 @@ export function describeResolvesWhen(
       });
     if (ref.kind === "ai") return t("ask.resolvesWhen.aiBack");
     if (target.to === "closed")
-      return t("ask.resolvesWhen.prClosed", { pr: label });
+      return t("ask.resolvesWhen.changeClosed", { pr: label });
     if (target.to === "checks_failed")
-      return t("ask.resolvesWhen.prChecksFailed", { pr: label });
+      return t("ask.resolvesWhen.changeChecksFailed", { pr: label });
     if (target.to === "checks_green")
-      return t("ask.resolvesWhen.prChecksGreen", { pr: label });
+      return t("ask.resolvesWhen.changeChecksGreen", { pr: label });
     if (target.to === "settles")
-      return t("ask.resolvesWhen.prSettles", { pr: label });
-    return t("ask.resolvesWhen.prMerged", { pr: label });
+      return t("ask.resolvesWhen.changeSettles", { pr: label });
+    return t("ask.resolvesWhen.changeMerged", { pr: label });
   }
   const noun = nounInSentence(
     resolveObjectNoun(

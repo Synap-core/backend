@@ -111,15 +111,15 @@ export const en = {
   "ask.cause.withDate": "{cause} · {at}",
   // What closes a question without the person (`describeResolvesWhen`,
   // `./card.ts`). `{pr}`, `{repo}`, `{job}` are the dev fact's one name
-  // (`holdDevRefLabel`); `{noun}` the vocabulary's, lower-cased.
-  "ask.resolvesWhen.prMerged": "Closes by itself when {pr} merges",
-  "ask.resolvesWhen.prClosed":
+  // (`untilFactLabel`); `{noun}` the vocabulary's, lower-cased.
+  "ask.resolvesWhen.changeMerged": "Closes by itself when {pr} merges",
+  "ask.resolvesWhen.changeClosed":
     "Closes by itself when {pr} is closed without merging",
-  "ask.resolvesWhen.prChecksFailed":
+  "ask.resolvesWhen.changeChecksFailed":
     "Closes by itself when the checks on {pr} fail",
-  "ask.resolvesWhen.prChecksGreen":
+  "ask.resolvesWhen.changeChecksGreen":
     "Closes by itself when the checks on {pr} pass",
-  "ask.resolvesWhen.prSettles":
+  "ask.resolvesWhen.changeSettles":
     "Closes by itself when {pr} merges, is closed or fails its checks",
   "ask.resolvesWhen.mainGreen": "Closes by itself when {repo} is green again",
   "ask.resolvesWhen.jobEnds":
@@ -225,14 +225,14 @@ export const fr: Catalog<typeof en> = {
   "ask.cause.criterion": "Des vérifications du {job}",
   "ask.cause.unknown": "Du {job}",
   "ask.cause.withDate": "{cause} · {at}",
-  "ask.resolvesWhen.prMerged": "Se ferme seule quand {pr} est fusionnée",
-  "ask.resolvesWhen.prClosed":
+  "ask.resolvesWhen.changeMerged": "Se ferme seule quand {pr} est fusionnée",
+  "ask.resolvesWhen.changeClosed":
     "Se ferme seule quand {pr} est fermée sans fusion",
-  "ask.resolvesWhen.prChecksFailed":
+  "ask.resolvesWhen.changeChecksFailed":
     "Se ferme seule quand les vérifications de {pr} échouent",
-  "ask.resolvesWhen.prChecksGreen":
+  "ask.resolvesWhen.changeChecksGreen":
     "Se ferme seule quand les vérifications de {pr} passent",
-  "ask.resolvesWhen.prSettles":
+  "ask.resolvesWhen.changeSettles":
     "Se ferme seule quand {pr} est fusionnée, fermée ou échoue à ses vérifications",
   "ask.resolvesWhen.mainGreen": "Se ferme seule quand {repo} repasse au vert",
   "ask.resolvesWhen.jobEnds":
