@@ -55654,6 +55654,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55704,6 +55705,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;
@@ -55876,6 +55878,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				items: {
 					content: string;
 					path: string;
+					workspaceId?: string | undefined;
 				}[];
 				playbookId?: string | undefined;
 				playbookParams?: Record<string, string> | undefined;

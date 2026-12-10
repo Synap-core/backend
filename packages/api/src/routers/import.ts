@@ -18,6 +18,8 @@ import {
   IMPORT_CORPUS_SEND_OPTIONS,
 } from "@synap/jobs/workers/import-corpus-worker.js";
 import { importCurateProcedures } from "./import-curate.js";
+import { db, getRequestGrant } from "@synap/database";
+import { refuseCorpusPlacementAtEnqueue } from "../services/import/item-homes.js";
 
 const logger = createLogger({ module: "import-router" });
 
@@ -27,6 +29,13 @@ const logger = createLogger({ module: "import-router" });
 // reviews inline, then materializes by echoing back the SAME operations.
 const RevealSource = z.enum(["obsidian", "markdown", "csv", "bookmark"]);
 
+/**
+ * The space ONE item goes to (the CLI's `--home-map`): wins over the AI's pick
+ * and a path match; refused when it is not one of the key's reachable spaces
+ * (`services/import/item-homes.ts`). Omitted: the item follows the run.
+ */
+const ImportItemWorkspaceId = z.string().uuid().optional();
+
 const AnalyzeImportSchema = z.object({
   workspaceId: z.string().uuid().optional(),
   source: RevealSource,
@@ -35,6 +44,7 @@ const AnalyzeImportSchema = z.object({
       z.object({
         path: z.string().min(1).max(1024),
         content: z.string().max(200_000),
+        workspaceId: ImportItemWorkspaceId,
       })
     )
     .min(1)
@@ -116,6 +126,7 @@ export const AnalyzeLargeImportSchema = AnalyzeImportSchema.extend({
       z.object({
         path: z.string().min(1).max(1024),
         content: z.string().max(200_000),
+        workspaceId: ImportItemWorkspaceId,
       })
     )
     .min(1)
@@ -240,6 +251,14 @@ export const importRouter = router({
     .input(AnalyzeLargeImportSchema)
     .mutation(async ({ ctx, input }) => {
       const workspaceId = input.workspaceId ?? ctx.workspaceId ?? null;
+      // Refused now, not in the worker where no caller hears it.
+      await refuseCorpusPlacementAtEnqueue(db, {
+        userId: ctx.userId as string,
+        workspaceId,
+        aiStructure: input.aiStructure,
+        items: input.items,
+      });
+      const grant = getRequestGrant();
       // The run room exists BEFORE the job is queued, and the job names it, so
       // a session cancel can find a corpus that has not started yet.
       const session = await resolveImportSession(
@@ -265,6 +284,8 @@ export const importRouter = router({
           items: input.items,
           aiStructure: input.aiStructure,
           ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+          // The worker files under the queuing key's grant (the key fence).
+          ...(grant ? { grant } : {}),
         },
         IMPORT_CORPUS_SEND_OPTIONS
       );

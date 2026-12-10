@@ -19,7 +19,7 @@ import { captureRouter } from "../../capture.js";
 import { getDefaultActiveService } from "../../../utils/intelligence-routing.js";
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
-import { db } from "@synap/database";
+import { db, getRequestGrant } from "@synap/database";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
@@ -64,6 +64,7 @@ import {
   readCorpusQueueCounts,
 } from "../../../services/import/corpus-job-wait.js";
 import { readCorpusJob } from "../../../services/import/corpus-job-read.js";
+import { refuseCorpusPlacementAtEnqueue } from "../../../services/import/item-homes.js";
 import { AnalyzeLargeImportSchema } from "../../import.js";
 import { getBoss } from "@synap/jobs";
 import {
@@ -378,6 +379,14 @@ export function registerCaptureRoutes(app: HubHono): void {
       return c.json({ error: corpusActor.error }, 400);
 
     try {
+      // Refused now (403), not in the worker where no caller hears it.
+      await refuseCorpusPlacementAtEnqueue(db, {
+        userId,
+        workspaceId: acting.workspaceId,
+        aiStructure: body.aiStructure,
+        items: body.items,
+      });
+      const corpusGrant = getRequestGrant();
       // The run room exists BEFORE the job is queued and the job names it, so a
       // session cancel can find a corpus that has not started. The verified
       // `X-Session-Id` when present, else a minted intake session.
@@ -411,6 +420,8 @@ export function registerCaptureRoutes(app: HubHono): void {
           // The worker files the proposal: it needs the acting agent to
           // attribute it, exactly as /import/analyze does.
           ...(corpusAgentUserId ? { agentUserId: corpusAgentUserId } : {}),
+          // ...and the key's grant, so the key fence holds in the worker.
+          ...(corpusGrant ? { grant: corpusGrant } : {}),
         },
         IMPORT_CORPUS_SEND_OPTIONS
       );

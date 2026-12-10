@@ -1,0 +1,198 @@
+/**
+ * Where an import's items may land (wave 1, decision 1ca54306): the spaces a
+ * key may write, the space list an import reads (the AI's candidates, path
+ * matching, an item's own `workspaceId`), and the corpus door's check before
+ * the job is queued. Every refusal is an attacker's try with a key limited to
+ * one space; each has its control.
+ *
+ * DB-free: the membership read is a stub returning the person's two spaces.
+ * Invented names only.
+ */
+import { describe, it, expect } from "vitest";
+import { runWithGrant, type KeyGrant } from "@synap/database";
+import type { ImportItem } from "../../../import/import-items.js";
+import {
+  itemHomesByRef,
+  keyWritableSpaceIds,
+  reachableImportWorkspaces,
+  refuseCorpusPlacementAtEnqueue,
+} from "../item-homes.js";
+
+const SALES = "11111111-1111-4111-8111-111111111111";
+const FINANCE = "66666666-6666-4666-8666-666666666666";
+const STRANGER = "77777777-7777-4777-8777-777777777777";
+
+const scope = (
+  permissions: readonly string[],
+  workspaceIds: readonly string[] | null
+) => ({ permissions, workspaceIds, projectIds: null, entityIds: null });
+const grant = (...scopes: ReturnType<typeof scope>[]): KeyGrant => ({
+  scopes,
+  clientId: null,
+});
+/** A note-taking key granted Sales only. */
+const SALES_NOTES = grant(scope(["entity.note.create"], [SALES]));
+
+/** The person's memberships, as the space-list read returns them. */
+const members = [
+  { id: SALES, name: "Sales", description: "Pipeline" },
+  { id: FINANCE, name: "Finance", description: null },
+];
+let reads = 0;
+const membershipsDb = {
+  select: () => {
+    reads++;
+    return {
+      from: () => ({ innerJoin: () => ({ where: async () => members }) }),
+    };
+  },
+} as never;
+
+describe("keyWritableSpaceIds", () => {
+  it("is not narrowed for a person or a full-access key", () => {
+    expect(keyWritableSpaceIds(undefined)).toBeNull();
+    expect(keyWritableSpaceIds(grant(scope(["*"], null)))).toBeNull();
+  });
+
+  it("names only the spaces where the key creates records", () => {
+    const g = grant(
+      scope(["entity.note.create"], [SALES]),
+      // Reads Finance, creates nothing there: not a home.
+      scope(["entity.note.read"], [FINANCE]),
+      // A pod-wide read adds no space.
+      scope(["entity.read"], null)
+    );
+    expect([...keyWritableSpaceIds(g)!]).toEqual([SALES]);
+  });
+
+  it("is not narrowed by space for a key that creates with no space pin", () => {
+    expect(
+      keyWritableSpaceIds(grant(scope(["entity.note.create"], null)))
+    ).toBeNull();
+  });
+});
+
+describe("reachableImportWorkspaces (the AI's candidates, path matching, item homes)", () => {
+  it("is the person's memberships the key may write, with no cap", async () => {
+    const keyed = await runWithGrant(SALES_NOTES, () =>
+      reachableImportWorkspaces(membershipsDb, "user-1")
+    );
+    expect(keyed).toEqual([
+      { id: SALES, name: "Sales", description: "Pipeline" },
+    ]);
+    const person = await reachableImportWorkspaces(membershipsDb, "user-1");
+    expect(person.map((w) => w.id)).toEqual([SALES, FINANCE]);
+  });
+});
+
+describe("refuseCorpusPlacementAtEnqueue", () => {
+  const check = (
+    g: KeyGrant | null,
+    items: Array<{ path: string; workspaceId?: string }>,
+    opts: { workspaceId?: string; aiStructure?: boolean } = {}
+  ) =>
+    runWithGrant(g, () =>
+      refuseCorpusPlacementAtEnqueue(membershipsDb, {
+        userId: "user-1",
+        workspaceId: opts.workspaceId ?? null,
+        aiStructure: opts.aiStructure,
+        items,
+      })
+    );
+
+  it("refuses a key's run with no workspace whose items have no home, naming each", async () => {
+    await expect(
+      check(SALES_NOTES, [{ path: "Inbox/idea.md" }, { path: "Sales/a.md" }])
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("1 item needs a home: Inbox/idea.md."),
+    });
+  });
+
+  it("a folder naming a space outside the grant is no home", async () => {
+    await expect(
+      check(SALES_NOTES, [{ path: "Finance/plan.md" }])
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Finance/plan.md"),
+    });
+  });
+
+  it("refuses an item naming a space outside the grant, or one the person is not in", async () => {
+    for (const [g, ws] of [
+      [SALES_NOTES, FINANCE],
+      [null, STRANGER],
+    ] as const) {
+      await expect(
+        check(g, [{ path: "a.md", workspaceId: ws }], { workspaceId: SALES })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringContaining(`a.md (${ws})`),
+      });
+    }
+  });
+
+  it("CONTROL: homes by item or folder, a named workspace, an AI run, or the person pass", async () => {
+    await check(SALES_NOTES, [
+      { path: "Sales/a.md" },
+      { path: "b.md", workspaceId: SALES },
+    ]);
+    await check(SALES_NOTES, [{ path: "Inbox/idea.md" }], {
+      workspaceId: SALES,
+    });
+    await check(SALES_NOTES, [{ path: "Inbox/idea.md" }], {
+      aiStructure: true,
+    });
+    await check(null, [{ path: "Inbox/idea.md" }]);
+  });
+
+  it("reads nothing when there is nothing to check", async () => {
+    reads = 0;
+    await check(SALES_NOTES, [{ path: "a.md" }], { workspaceId: SALES });
+    await check(null, [{ path: "a.md" }]);
+    expect(reads).toBe(0);
+  });
+});
+
+describe("itemHomesByRef", () => {
+  const item = (
+    path: string[],
+    title: string,
+    homeWorkspaceId?: string
+  ): ImportItem => ({
+    title,
+    path,
+    metadata: {},
+    body: "",
+    links: [],
+    labels: [],
+    sourceFile: [...path, `${title}.md`].join("/"),
+    ...(homeWorkspaceId ? { homeWorkspaceId } : {}),
+  });
+  const reachable = members.map(({ id, name }) => ({ id, name }));
+
+  it("an item's named space wins, then its folder; labels are file paths", () => {
+    const { homeByRef, labelByRef } = itemHomesByRef({
+      items: [
+        item(["Sales"], "a", FINANCE),
+        item(["Finance"], "b"),
+        item(["Inbox"], "c"),
+      ],
+      refs: ["t1", "t2", "t3"],
+      reachable,
+    });
+    expect([...homeByRef]).toEqual([
+      ["t1", FINANCE],
+      ["t2", FINANCE],
+    ]);
+    expect(labelByRef.get("t3")).toBe("Inbox/c.md");
+  });
+
+  it("a run that names a workspace never homes an item by its folder", () => {
+    const { homeByRef } = itemHomesByRef({
+      items: [item(["Sales"], "a"), item([], "b", FINANCE)],
+      refs: ["t1", "t2"],
+      reachable: null,
+    });
+    expect([...homeByRef]).toEqual([["t2", FINANCE]]);
+  });
+});

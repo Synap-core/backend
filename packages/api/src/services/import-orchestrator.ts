@@ -1,6 +1,12 @@
 import { randomUUID } from "crypto";
 import { TRPCError } from "@trpc/server";
-import { fenceImportGraphOperations } from "./capture-agent/fenced-capture-graph.js";
+import {
+  fenceImportPlacement,
+  inheritUnanimousHome,
+  placeImportItems,
+  refuseItemWorkspacesOutsideReach,
+  withNamedHomes,
+} from "./import/item-homes.js";
 import {
   db,
   resolveGraphWorkspaceFromSlugs,
@@ -121,9 +127,16 @@ export type ImportAnalyzeInput = {
   source: ImportRevealSource;
   /**
    * `sourceDocumentId`: a rerun's replay of an item that is already stored —
-   * its staging reuses that row instead of storing a copy.
+   * its staging reuses that row instead of storing a copy. `workspaceId`: the
+   * space this item goes to (wins over the AI's pick and a path match);
+   * refused when it is outside the key's reach (`./import/item-homes.ts`).
    */
-  items: Array<{ path: string; content: string; sourceDocumentId?: string }>;
+  items: Array<{
+    path: string;
+    content: string;
+    sourceDocumentId?: string;
+    workspaceId?: string;
+  }>;
   relationType?: string;
   /**
    * Opt IN to the AI read of the content (deep structuring for prose, AI typing
@@ -409,6 +422,7 @@ export class ImportOrchestrator {
       profileCatalog,
       csvPlannerProfiles,
     } = await this.resolveProfileHints();
+    refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
 
     // CSV is a TABLE: infer ONE profile + a column→property routing plan for the
     // whole file (so a CSV of people → `person` entities, not flat `note`s), and
@@ -486,12 +500,18 @@ export class ImportOrchestrator {
         const plan = planBySchema.get(schemaKey) ?? null;
         if (plan) {
           tablePlan ??= plan;
-          const rowItems = csvRowsToTypedImportItems(parsed.rows, plan);
+          const rowItems = withNamedHomes(
+            csvRowsToTypedImportItems(parsed.rows, plan),
+            [file]
+          );
           csvRowsSkipped += parsed.rows.length - rowItems.length;
           items.push(...rowItems);
         } else {
           items.push(
-            ...adaptItems(input.source as ImportAdapterSource, [file])
+            ...withNamedHomes(
+              adaptItems(input.source as ImportAdapterSource, [file]),
+              [file]
+            )
           );
         }
       }
@@ -500,11 +520,15 @@ export class ImportOrchestrator {
       // of that kind and name when there is one.
       const before = items.length;
       items = addLinkTargetItems(items);
+      inheritUnanimousHome(items.slice(before), items.slice(0, before));
       if (items.length > before) {
         await linkExistingImportTargets(this.ctx, items.slice(before));
       }
     } else {
-      items = adaptItems(input.source as ImportAdapterSource, input.items);
+      items = withNamedHomes(
+        adaptItems(input.source as ImportAdapterSource, input.items),
+        input.items
+      );
     }
 
     let aiTyped = 0;
@@ -522,6 +546,8 @@ export class ImportOrchestrator {
       {};
     let stats: Record<string, unknown> = {};
     let mode: "deep" | "shallow" = "shallow";
+    // The op ref each item's record carries (`itemRefs[i]` is `items[i]`'s).
+    let itemRefs: string[] = [];
 
     // Phase 0 — corpus map (folder tree → intents), for ordering and counts
     // only: a folder is never an entity (decision 1ca54306). Folders stay as
@@ -585,6 +611,7 @@ export class ImportOrchestrator {
           // Content graph, then folder-note hierarchy links.
           operations = [...deep.operations, ...folders.operations];
           corpusMapSummary = folders.corpusMap;
+          itemRefs = items.map((_, i) => `src${i}`);
           aiTyped = deep.stats.entityCount;
           mode = "deep";
           stats = { ...deep.stats, corpusMap: corpusMapSummary };
@@ -631,6 +658,7 @@ export class ImportOrchestrator {
         input.relationType,
         validSlugs
       );
+      itemRefs = proposal.items.map((it) => it.tempId);
       const composite = importProposalToComposite(proposal);
       // Who each row IS, decided the way the create door will decide it at
       // apply: a strong-signal or name match links (and fills) the existing
@@ -741,12 +769,28 @@ export class ImportOrchestrator {
     // - Single-home / all pod-wide with no explicit lens: resolveGraphPlacement,
     //   then stamp the resolved workspace onto unpinned create_entity ops so
     //   apply's multi-home materialize path is consistent with the proposal.
+    // Each item's own home first (`./import/item-homes.ts`): its named
+    // workspace, else a folder matching a space when the run names none.
+    const getEntityScope = (slug: string, ws: string) =>
+      new ProfileResolutionService(db).getEntityScope(slug, ws);
+    const placement = await placeImportItems({
+      operations: ops,
+      items,
+      refs: itemRefs,
+      runWorkspaceId: workspaceId,
+      reachable: availableWorkspaces,
+      getEntityScope,
+    });
     let homes = computeImportHomes(ops);
-    if (workspaceId === null) {
+    if (placement.placedRunSpace) {
+      workspaceId = placement.placedRunSpace;
+      this.ctx.workspaceId = workspaceId;
+    } else if (workspaceId === null) {
       if (homes.multiHome) {
         workspaceId =
           homes.podWide > 0 ? null : majorityWorkspaceFromHomes(homes);
-      } else {
+      } else if (placement.placedRunSpace === undefined) {
+        // Items placed by the caller are never re-placed by an ontology guess.
         const placed = await this.resolveGraphPlacement(ops, sessionId);
         if (placed) {
           workspaceId = placed;
@@ -762,13 +806,17 @@ export class ImportOrchestrator {
       }
     }
 
-    // A key limited to spaces files only what its grant allows, op by op, in
-    // the import's space, before anything durable (session, intake, proposal)
-    // is written: approving the import applies it as the person (c54ff30e).
-    await fenceImportGraphOperations(ops, {
+    // A key limited to spaces files only what its grant allows, each record
+    // checked where it lands and every unplaced item refused by its path,
+    // before anything durable (session, intake, proposal) is written:
+    // approving the import applies it as the person (c54ff30e, 1ca54306).
+    await fenceImportPlacement(ops, {
       workspaceId: workspaceId ?? null,
       projectId: this.ctx.projectId ?? null,
+      placement,
+      getEntityScope,
     });
+    homes = computeImportHomes(ops);
 
     const quality = buildImportQualityReport({
       operations: ops,
@@ -1320,7 +1368,11 @@ export class ImportOrchestrator {
       availableWorkspaces,
       validateEntity,
     } = await this.resolveProfileHints();
-    let items = adaptItems(input.source as ImportAdapterSource, input.items);
+    refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
+    let items = withNamedHomes(
+      adaptItems(input.source as ImportAdapterSource, input.items),
+      input.items
+    );
 
     // Phase 0 corpus map — ordering and counts only (same as analyze).
     const corpusMap = buildCorpusMap(
@@ -1513,13 +1565,29 @@ export class ImportOrchestrator {
       : (input.sessionId ?? this.ctx.sessionId ?? null);
     if (sessionId) this.ctx.sessionId = sessionId;
 
-    // Homes / placement — same rules as analyze() (see comment there).
+    // Homes / placement — same rules as analyze() (see comment there). The
+    // chunks' record refs are chunk-local, so no ref is placed here: each
+    // item's records already carry its home (`resolveItemHome`); the item
+    // homes still say where each source is staged.
+    const getEntityScope = (slug: string, ws: string) =>
+      new ProfileResolutionService(db).getEntityScope(slug, ws);
+    const placement = await placeImportItems({
+      operations,
+      items,
+      refs: [],
+      runWorkspaceId: workspaceId,
+      reachable: availableWorkspaces,
+      getEntityScope,
+    });
     let homes = computeImportHomes(operations);
-    if (workspaceId === null) {
+    if (placement.placedRunSpace) {
+      workspaceId = placement.placedRunSpace;
+      this.ctx.workspaceId = workspaceId;
+    } else if (workspaceId === null) {
       if (homes.multiHome) {
         workspaceId =
           homes.podWide > 0 ? null : majorityWorkspaceFromHomes(homes);
-      } else {
+      } else if (placement.placedRunSpace === undefined) {
         const placed = await this.resolveGraphPlacement(operations, sessionId);
         if (placed) {
           workspaceId = placed;
@@ -1532,6 +1600,16 @@ export class ImportOrchestrator {
         }
       }
     }
+
+    // The same key fence as analyze(): this run is a corpus job's, under the
+    // grant of the key that queued it (`import-corpus-job.ts`).
+    await fenceImportPlacement(operations, {
+      workspaceId: workspaceId ?? null,
+      projectId: this.ctx.projectId ?? null,
+      placement,
+      getEntityScope,
+    });
+    homes = computeImportHomes(operations);
 
     const quality = buildImportQualityReport({
       operations,

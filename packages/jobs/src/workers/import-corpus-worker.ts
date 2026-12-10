@@ -21,6 +21,7 @@
  */
 
 import type PgBoss from "pg-boss";
+import type { KeyGrant } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "import-corpus-worker" });
@@ -51,7 +52,15 @@ export interface ImportCorpusPayload {
   userId: string;
   workspaceId: string;
   source: string;
-  items: Array<{ path: string; content: string }>;
+  /** `workspaceId`: the space the caller named for this item, if any. */
+  items: Array<{ path: string; content: string; workspaceId?: string }>;
+  /**
+   * The grant of the key that queued the corpus, when it was a key: the run
+   * files the import under it, so a key limited to spaces is fenced in the
+   * worker exactly as at `/import/analyze`. Absent for a signed-in person and
+   * for jobs queued before the field existed (run with no key grant).
+   */
+  grant?: KeyGrant;
   /**
    * The run session the corpus belongs to, ensured BEFORE enqueue so a queued
    * job is findable by its session (the session cancel door stops queued jobs

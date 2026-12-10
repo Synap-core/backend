@@ -50,23 +50,27 @@ async function analyzeWithOrchestrator(
   p: ImportCorpusPayload
 ): Promise<ImportCorpusAnalyzeResult> {
   const { ImportOrchestrator } = await import("../import-orchestrator.js");
+  const { runWithGrant } = await import("@synap/database");
   // `p.sessionId` — the run room ensured before enqueue. Absent on a job
   // queued before the field existed: analyzeLarge then resolves (mints) a
-  // session itself, as it always did.
-  return (await new ImportOrchestrator({
-    workspaceId: p.workspaceId,
-    userId: p.userId,
-    // Only the acting agent rides: analyzeLarge reads it to attribute the
-    // proposal it files (null for a human caller).
-    trpcCtx: { agentUserId: p.agentUserId ?? null },
-    sessionId: p.sessionId ?? null,
-  }).analyzeLarge({
-    source: p.source as never,
-    items: p.items,
-    sessionId: p.sessionId ?? null,
-    // The caller's opt-in, carried by the job (deterministic when absent).
-    ...(p.aiStructure === true ? { aiStructure: true } : {}),
-  })) as ImportCorpusAnalyzeResult;
+  // session itself, as it always did. `p.grant` — the queuing key's grant:
+  // the run reads and files under it, so the key fence holds in the worker.
+  return (await runWithGrant(p.grant, () =>
+    new ImportOrchestrator({
+      workspaceId: p.workspaceId,
+      userId: p.userId,
+      // Only the acting agent rides: analyzeLarge reads it to attribute the
+      // proposal it files (null for a human caller).
+      trpcCtx: { agentUserId: p.agentUserId ?? null },
+      sessionId: p.sessionId ?? null,
+    }).analyzeLarge({
+      source: p.source as never,
+      items: p.items,
+      sessionId: p.sessionId ?? null,
+      // The caller's opt-in, carried by the job (deterministic when absent).
+      ...(p.aiStructure === true ? { aiStructure: true } : {}),
+    })
+  )) as ImportCorpusAnalyzeResult;
 }
 
 /** One room line in the run session; never fails the run. */
