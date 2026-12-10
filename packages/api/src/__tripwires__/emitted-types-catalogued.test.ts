@@ -2,6 +2,10 @@
  * TRIPWIRE `emitted-types-catalogued` — every event type a door writes is in
  * the fact catalog (`OperationalEventTypes`), so the gap stays zero.
  *
+ * (Lives in `packages/api`, not `packages/events`: a tripwire of `events` costs
+ * every PR selection a measured package's per-file seconds, and the small-selection
+ * budget in `scripts/ci-changes.tripwire.test.ts` has 1 s of margin.)
+ *
  * WHY. The durable-events plan (lane E3, decision 04c6d6df) makes the outbox
  * door REFUSE an uncatalogued type (step P2b). Before this test, 37 of the 58
  * literal types passed to `emitSideEffects` had no entry, and the logged ones
@@ -60,9 +64,10 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EVENT_PHASES } from "@synap-core/types/events";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
-import { OperationalEventTypes } from "../event-types.js";
+// Sub-path: `@synap/events` is mocked wholesale by many suites; `event-types` is pure.
+import { OperationalEventTypes } from "@synap/events/event-types";
 
-/** `src/__tripwires__` → src → events → packages → synap-backend. */
+/** `src/__tripwires__` → src → api → packages → synap-backend. */
 const BACKEND_ROOT = join(import.meta.dirname, "../../../..");
 const ROOTS = ["apps", "packages"];
 const SKIP_DIRS = new Set([

@@ -2,7 +2,7 @@
  * The fact catalog's own invariants (durable-events plan, lane E3): what every
  * entry of `OperationalEventTypes` declares, and what the two serving doors
  * hand out. Completeness against the emit doors is the tripwire
- * `__tripwires__/emitted-types-catalogued.test.ts`; this file checks that the
+ * `packages/api/src/__tripwires__/emitted-types-catalogued.test.ts`; this file checks that the
  * entries are coherent and served whole.
  */
 

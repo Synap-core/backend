@@ -16,7 +16,7 @@
  * against them yet (plan step P2b, after the outbox).
  *
  * COMPLETE BY CONSTRUCTION: the tripwire
- * `__tripwires__/emitted-types-catalogued.test.ts` scans every emit and log
+ * `packages/api/src/__tripwires__/emitted-types-catalogued.test.ts` scans every emit and log
  * door for the type it writes and fails on one missing here.
  *
  * Pattern: {singular-domain}.{action}.{modifier}

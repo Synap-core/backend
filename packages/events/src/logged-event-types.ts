@@ -14,7 +14,7 @@
  * `event-types.ts` is AUTHORABLE as a trigger, which none of these may be
  * (`presence_mode`, `workspaces`… are not trigger subjects). That every
  * fan-out entry stays in `event-types.ts` is asserted by
- * `__tripwires__/emitted-types-catalogued.test.ts`.
+ * `packages/api/src/__tripwires__/emitted-types-catalogued.test.ts`.
  *
  * SINGULAR/PLURAL TWINS (TODO, wave W-c): five subjects are catalogued twice,
  * the singular one by the doors that emit it (`workspace.*`, `message.*`,

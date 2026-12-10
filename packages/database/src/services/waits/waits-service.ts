@@ -179,7 +179,7 @@ function waitEventRow(wait: WaitRecord, at: Date, id: string) {
 /**
  * Append one Wait change to the history, in the caller's transaction. ONE
  * literal type per insert (`WAIT_EVENT_TYPES.<change>`), not a variable: the
- * tripwire `emitted-types-catalogued` (@synap/events) reads each type from its
+ * tripwire `emitted-types-catalogued` (@synap/api) reads each type from its
  * call site and requires it in the fact catalog (`wait.created` ... `wait.superseded`).
  */
 async function appendWaitEvent(
