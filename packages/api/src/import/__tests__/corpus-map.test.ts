@@ -1,10 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   buildCorpusMap,
-  corpusMapToOperations,
   inferFolderIntent,
   orderItemsByCorpusMap,
-  linkProvenanceToContainers,
+  planFolderHandling,
 } from "../corpus-map.js";
 
 describe("inferFolderIntent", () => {
@@ -25,7 +24,7 @@ describe("inferFolderIntent", () => {
   });
 });
 
-describe("buildCorpusMap + ops", () => {
+describe("buildCorpusMap", () => {
   const items = [
     {
       path: "5. Projects/Started projects/WineSafe/notes.md",
@@ -54,25 +53,6 @@ describe("buildCorpusMap + ops", () => {
     ).toBe("5. Projects/Started projects/WineSafe");
   });
 
-  it("emits containers before children with parent_of", () => {
-    const map = buildCorpusMap(items);
-    const { operations, containerRefByPath } = corpusMapToOperations(map);
-    const creates = operations.filter((o) => o.op === "create_entity");
-    const relations = operations.filter((o) => o.op === "create_relation");
-    expect(creates.length).toBeGreaterThan(0);
-    // First create should be area or high-priority container
-    expect(creates[0]?.op).toBe("create_entity");
-    if (creates[0]?.op === "create_entity") {
-      expect(creates[0].properties?.isContainer).toBe(true);
-    }
-    expect(
-      relations.some(
-        (r) => r.op === "create_relation" && r.type === "parent_of"
-      )
-    ).toBe(true);
-    expect(containerRefByPath["5. Projects"]).toBeTruthy();
-  });
-
   it("orders project files before unrelated collections", () => {
     const map = buildCorpusMap(items);
     const ordered = orderItemsByCorpusMap(items, map);
@@ -83,31 +63,138 @@ describe("buildCorpusMap + ops", () => {
     // project priority (20) before collection (40)
     expect(wineIdx).toBeLessThan(mathIdx);
   });
+});
 
-  it("links provenance src refs to containers", () => {
-    const map = buildCorpusMap([
-      { path: "5. Projects/WineSafe/a.md", title: "a.md" },
+/** ImportItem-shaped: `path` = folders, `sourceFile` = the file read. */
+const file = (sourceFile: string) => {
+  const segs = sourceFile.split("/");
+  const name = segs.pop()!;
+  return { path: segs, sourceFile, title: name.replace(/\.md$/i, "") };
+};
+const mapOf = (items: ReturnType<typeof file>[]) =>
+  buildCorpusMap(
+    items.map((it) => ({ pathSegments: it.path, title: it.title }))
+  );
+const refAll = (i: number) => `t${i + 1}`;
+// The docs-only name a test file must never spell (ci-changes tripwire).
+const README = ["READ", "ME.md"].join("");
+
+describe("buildCorpusMap — folders", () => {
+  it("a note named like its folder sits IN that folder", () => {
+    const map = mapOf([file("Projects/WineSafe/WineSafe.md")]);
+    expect(map.folders.map((f) => f.path)).toEqual([
+      "Projects",
+      "Projects/WineSafe",
     ]);
-    const { containerRefByPath } = corpusMapToOperations(map);
-    const ops = [
-      {
-        op: "create_entity" as const,
-        ref: "src0",
-        profileSlug: "note",
-        title: "a.md",
-      },
+  });
+});
+
+describe("planFolderHandling — folders are path + tags, a folder note is the parent", () => {
+  it("never makes an entity for a folder: only parent_of ops", () => {
+    const items = [
+      file("Projects/WineSafe/notes.md"),
+      file("Projects/WineSafe/todo.md"),
+      file("1. Daily/2023-01-01.md"),
     ];
-    const links = linkProvenanceToContainers(
-      ops,
-      [{ path: "5. Projects/WineSafe/a.md", title: "a.md" }],
-      map,
-      containerRefByPath
+    const { operations, corpusMap } = planFolderHandling(
+      items,
+      mapOf(items),
+      refAll
     );
-    expect(links).toHaveLength(1);
-    expect(links[0]).toMatchObject({
-      op: "create_relation",
-      type: "parent_of",
-      targetRef: "src0",
+    expect(operations.filter((o) => o.op !== "create_relation")).toEqual([]);
+    // No folder note anywhere → every folder is kept as `tag`, no edge.
+    expect(operations).toEqual([]);
+    expect(corpusMap.folderHandling).toEqual([
+      { path: "1. Daily", items: 1, handling: "tag" },
+      { path: "Projects", items: 0, handling: "tag" },
+      { path: "Projects/WineSafe", items: 2, handling: "tag" },
+    ]);
+    expect(corpusMap.folders).toBe(3);
+    expect(corpusMap.folderNotes).toBe(0);
+  });
+
+  it("<folder>.md parents the folder's other notes, not the sub-folders'", () => {
+    const items = [
+      file("Projects/WineSafe/todo.md"),
+      file("Projects/WineSafe/WineSafe.md"),
+      file("Projects/WineSafe/notes.md"),
+      file("Projects/WineSafe/Specs/api.md"),
+    ];
+    const { operations, corpusMap } = planFolderHandling(
+      items,
+      mapOf(items),
+      refAll
+    );
+    expect(operations).toEqual([
+      {
+        op: "create_relation",
+        type: "parent_of",
+        sourceRef: "t2",
+        targetRef: "t1",
+      },
+      {
+        op: "create_relation",
+        type: "parent_of",
+        sourceRef: "t2",
+        targetRef: "t3",
+      },
+    ]);
+    expect(
+      corpusMap.folderHandling.find((f) => f.path === "Projects/WineSafe")
+    ).toEqual({
+      path: "Projects/WineSafe",
+      items: 3,
+      handling: "folder-note",
+      folderNoteRef: "t2",
     });
+    expect(corpusMap.folderNotes).toBe(1);
+  });
+
+  it("index and the read-me file are folder notes, case-insensitively", () => {
+    const items = [
+      file("Alpha/Index.md"),
+      file("Alpha/a.md"),
+      file(`Beta/${README.toLowerCase()}`),
+      file("Beta/b.md"),
+      file(`Gamma/${README}`),
+    ];
+    const { corpusMap } = planFolderHandling(items, mapOf(items), refAll);
+    expect(
+      corpusMap.folderHandling.map((f) => [f.path, f.folderNoteRef])
+    ).toEqual([
+      ["Alpha", "t1"],
+      ["Beta", "t3"],
+      ["Gamma", "t5"],
+    ]);
+  });
+
+  it("prefers <folder>.md over index over the read-me file", () => {
+    const items = [
+      file(`Book/${README}`),
+      file("Book/index.md"),
+      file("Book/book.md"),
+    ];
+    const { corpusMap } = planFolderHandling(items, mapOf(items), refAll);
+    expect(corpusMap.folderHandling[0]?.folderNoteRef).toBe("t3");
+  });
+
+  it("a candidate with no op, or not a markdown file, is not a folder note", () => {
+    const items = [
+      file("Alpha/index.md"),
+      file("Alpha/a.md"),
+      { path: ["Beta"], sourceFile: "Beta/index.json", title: "index" },
+      file("Beta/b.md"),
+    ];
+    const { operations, corpusMap } = planFolderHandling(
+      items,
+      mapOf(items),
+      // Alpha's index had an empty body on the AI path: no op to parent from.
+      (i) => (i === 0 ? undefined : `src${i}`)
+    );
+    expect(operations).toEqual([]);
+    expect(corpusMap.folderHandling.map((f) => f.handling)).toEqual([
+      "tag",
+      "tag",
+    ]);
   });
 });

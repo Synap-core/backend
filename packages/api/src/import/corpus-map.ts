@@ -2,10 +2,13 @@
  * Corpus map — Phase 0 of high-quality vault/folder import.
  *
  * Turns a list of file paths into:
- *   1. Folder intents (project, collection, chapter, journal, resource, area)
- *   2. Container create_entity ops (parents before children)
- *   3. parent_of edges between containers
- *   4. file → nearest container path (for linking leaf content later)
+ *   1. Folder intents (project, collection, chapter, journal, resource, area),
+ *      used ONLY to order items and to count folders — never as entities
+ *   2. The folder list with each folder's default handling (decision 1ca54306):
+ *      a folder is kept as path data on its notes (`tag`), unless it holds a
+ *      folder note (`index.md`, `README.md` or `<folder>.md`), which becomes the
+ *      parent (`parent_of`) of the folder's other notes (`folder-note`). No
+ *      synthetic note is ever made for a folder.
  *
  * Agnostic: no product/Company OS names. Heuristics are linguistic + structural
  * only. Backend never hardcodes a customer's workspace catalog.
@@ -34,7 +37,10 @@ export type CorpusFolderNode = {
 
 export type CorpusMap = {
   folders: CorpusFolderNode[];
-  /** file path (as given) → nearest ancestor folder path that is a container */
+  /**
+   * file path (as given) → nearest ancestor folder with a known intent. Used
+   * only to order items; no folder becomes an entity.
+   */
   fileToContainerPath: Record<string, string>;
   /** intent counts for observability */
   intentCounts: Record<string, number>;
@@ -59,9 +65,10 @@ export function itemPathString(it: CorpusMapItem): string {
         ? it.path
         : null;
   if (segs && segs.length > 0) {
+    // Segments are the FOLDERS (ImportItem.path); the title is the file. A
+    // note named like its folder (`WineSafe/WineSafe.md`) still sits IN it.
     const base = segs.join(SEP);
-    if (it.title && !base.endsWith(it.title)) return `${base}${SEP}${it.title}`;
-    return base;
+    return it.title ? `${base}${SEP}${it.title}` : base;
   }
   if (typeof it.path === "string" && it.path.length > 0) {
     return normalizePath(it.path);
@@ -139,7 +146,7 @@ export function inferFolderIntent(
   return "unknown";
 }
 
-/** Whether this intent should materialize as a container entity. */
+/** Whether this intent is known (orders items; never makes an entity). */
 export function isContainerIntent(intent: CorpusIntent): boolean {
   return (
     intent === "project" ||
@@ -238,75 +245,8 @@ export function containerPriority(intent: CorpusIntent): number {
 }
 
 /**
- * Emit container create_entity ops + parent_of relations.
- * Parents always appear before children in the op list.
- */
-export function corpusMapToOperations(
-  map: CorpusMap,
-  opts?: {
-    /** Optional workspace pin for all containers */
-    targetWorkspaceId?: string;
-  }
-): {
-  operations: CompositeProposalOperation[];
-  /** folder path → op ref */
-  containerRefByPath: Record<string, string>;
-} {
-  const containers = map.folders
-    .filter((f) => isContainerIntent(f.intent))
-    .sort(
-      (a, b) =>
-        containerPriority(a.intent) - containerPriority(b.intent) ||
-        a.depth - b.depth ||
-        a.path.localeCompare(b.path)
-    );
-
-  const operations: CompositeProposalOperation[] = [];
-  const containerRefByPath: Record<string, string> = {};
-  let i = 0;
-
-  for (const f of containers) {
-    const ref = `c${i++}`;
-    containerRefByPath[f.path] = ref;
-    const op: Extract<CompositeProposalOperation, { op: "create_entity" }> = {
-      op: "create_entity",
-      ref,
-      // notes are pod-wide by default; workspace pin optional via targetWorkspaceId
-      profileSlug: "note",
-      title: f.name,
-      description: `Imported container (${f.intent}) from folder: ${f.path}`,
-      properties: {
-        corpusIntent: f.intent,
-        corpusPath: f.path,
-        isContainer: true,
-      },
-    };
-    if (opts?.targetWorkspaceId) {
-      op.targetWorkspaceId = opts.targetWorkspaceId;
-    }
-    operations.push(op);
-  }
-
-  // parent_of: parent → child (hierarchical)
-  for (const f of containers) {
-    if (!f.parentPath) continue;
-    const parentRef = containerRefByPath[f.parentPath];
-    const childRef = containerRefByPath[f.path];
-    if (!parentRef || !childRef) continue;
-    operations.push({
-      op: "create_relation",
-      type: "parent_of",
-      sourceRef: parentRef,
-      targetRef: childRef,
-    });
-  }
-
-  return { operations, containerRefByPath };
-}
-
-/**
- * Order file items so files under container folders are processed after
- * we conceptually have parents (for linking). Sort by container priority then path.
+ * Order file items by the intent of their nearest known folder, then by path,
+ * so related notes are structured together.
  */
 export function orderItemsByCorpusMap<T extends CorpusMapItem>(
   items: T[],
@@ -327,34 +267,130 @@ export function orderItemsByCorpusMap<T extends CorpusMapItem>(
 }
 
 /**
- * After deep structure, link provenance note refs (srcN) to their container
- * via parent_of (container → content) so hierarchy is visible in the graph.
+ * How a folder is handled by default (decision 1ca54306). A review may later
+ * change it (Ignore / Tag / Container); this module only sets the default.
+ *  - `tag`: the folder stays as data on its notes (the `folder` property).
+ *  - `folder-note`: one of its notes is the folder note, parent of the others.
  */
-export function linkProvenanceToContainers(
-  operations: CompositeProposalOperation[],
-  items: CorpusMapItem[],
+export type CorpusFolderHandling = "tag" | "folder-note";
+
+export type CorpusFolderEntry = {
+  /** Normalized folder path, `/` separators. */
+  path: string;
+  /** Items filed directly in this folder (not in its sub-folders). */
+  items: number;
+  handling: CorpusFolderHandling;
+  /** Op ref of the folder note, set when `handling` is `folder-note`. */
+  folderNoteRef?: string;
+};
+
+/** What an import's proposal data and stats carry as `corpusMap`. */
+export type CorpusMapSummary = {
+  /** Folder count. */
+  folders: number;
+  /** Folders whose handling is `folder-note`. */
+  folderNotes: number;
+  intentCounts: Record<string, number>;
+  /** Every folder with its default handling, for the review screen. */
+  folderHandling: CorpusFolderEntry[];
+};
+
+export type FolderNoteItem = {
+  /** Folder segments, outermost first (ImportItem.path). */
+  path: string[];
+  /** The file the item was read from; only markdown files can be folder notes. */
+  sourceFile?: string;
+};
+
+/** File stems that make a note its folder's note, besides `<folder>.md`. */
+const FOLDER_NOTE_STEMS = ["index", "readme"];
+
+/** Lower-cased stem of a markdown file (`Projects/Index.md` → `index`), else null. */
+function markdownStem(sourceFile: string | undefined): string | null {
+  if (!sourceFile) return null;
+  const base = normalizePath(sourceFile).split(SEP).pop() ?? "";
+  if (!/\.md$/i.test(base)) return null;
+  return base.replace(/\.md$/i, "").trim().toLowerCase();
+}
+
+/**
+ * The folder list with each folder's default handling, plus the `parent_of`
+ * ops from each folder note to the folder's other notes.
+ *
+ * A folder note is a markdown file filed directly in the folder whose stem is,
+ * case-insensitively and in this order of preference, the folder's own name,
+ * `index` or `readme`. It counts only when `refOf` names its op (a note with no
+ * op, e.g. an empty body on the AI path, cannot be a parent).
+ *
+ * @param items The import's items, in the order their refs were assigned.
+ * @param map   `buildCorpusMap` over the same items.
+ * @param refOf Op ref of item `i`, or undefined when it has no create op.
+ */
+export function planFolderHandling(
+  items: FolderNoteItem[],
   map: CorpusMap,
-  containerRefByPath: Record<string, string>
-): CompositeProposalOperation[] {
-  const extra: CompositeProposalOperation[] = [];
-  for (let i = 0; i < items.length; i++) {
-    const key = normalizePath(itemPathString(items[i]));
-    const cPath = map.fileToContainerPath[key];
-    if (!cPath) continue;
-    const cRef = containerRefByPath[cPath];
-    if (!cRef) continue;
-    const srcRef = `src${i}`;
-    // Only link if provenance entity exists in ops
-    const hasSrc = operations.some(
-      (o) => o.op === "create_entity" && o.ref === srcRef
-    );
-    if (!hasSrc) continue;
-    extra.push({
-      op: "create_relation",
-      type: "parent_of",
-      sourceRef: cRef,
-      targetRef: srcRef,
+  refOf: (index: number) => string | undefined
+): {
+  corpusMap: CorpusMapSummary;
+  operations: CompositeProposalOperation[];
+} {
+  const itemsByFolder = new Map<string, number[]>();
+  items.forEach((it, i) => {
+    const folder = splitPath(it.path.join(SEP)).join(SEP);
+    if (!folder) return;
+    const list = itemsByFolder.get(folder) ?? [];
+    list.push(i);
+    itemsByFolder.set(folder, list);
+  });
+
+  const operations: CompositeProposalOperation[] = [];
+  const folderHandling: CorpusFolderEntry[] = [];
+  for (const folder of map.folders) {
+    const members = itemsByFolder.get(folder.path) ?? [];
+    const preferred = [folder.name.trim().toLowerCase(), ...FOLDER_NOTE_STEMS];
+    let noteIndex: number | undefined;
+    for (const stem of preferred) {
+      noteIndex = members.find(
+        (i) =>
+          markdownStem(items[i]!.sourceFile) === stem && refOf(i) !== undefined
+      );
+      if (noteIndex !== undefined) break;
+    }
+    const noteRef = noteIndex !== undefined ? refOf(noteIndex) : undefined;
+    if (!noteRef) {
+      folderHandling.push({
+        path: folder.path,
+        items: members.length,
+        handling: "tag",
+      });
+      continue;
+    }
+    folderHandling.push({
+      path: folder.path,
+      items: members.length,
+      handling: "folder-note",
+      folderNoteRef: noteRef,
     });
+    for (const i of members) {
+      const ref = refOf(i);
+      if (!ref || ref === noteRef) continue;
+      operations.push({
+        op: "create_relation",
+        type: "parent_of",
+        sourceRef: noteRef,
+        targetRef: ref,
+      });
+    }
   }
-  return extra;
+
+  return {
+    corpusMap: {
+      folders: map.folders.length,
+      folderNotes: folderHandling.filter((f) => f.handling === "folder-note")
+        .length,
+      intentCounts: map.intentCounts,
+      folderHandling,
+    },
+    operations,
+  };
 }

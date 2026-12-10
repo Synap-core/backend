@@ -36,9 +36,9 @@ import {
 } from "../import/import-deep.js";
 import {
   buildCorpusMap,
-  corpusMapToOperations,
-  linkProvenanceToContainers,
   orderItemsByCorpusMap,
+  planFolderHandling,
+  type CorpusMapSummary,
 } from "../import/corpus-map.js";
 import { buildImportQualityReport } from "../import/quality-report.js";
 import { SharedGraphResolver } from "../import/shared-graph-resolver.js";
@@ -523,25 +523,18 @@ export class ImportOrchestrator {
     let stats: Record<string, unknown> = {};
     let mode: "deep" | "shallow" = "shallow";
 
-    // Phase 0 — corpus map (folder tree → container intents). Runs for any
-    // multi-file prose import so hierarchy is first-class, not only path homes.
+    // Phase 0 — corpus map (folder tree → intents), for ordering and counts
+    // only: a folder is never an entity (decision 1ca54306). Folders stay as
+    // path data on their notes; a folder note parents the folder's other notes
+    // (`planFolderHandling`, after the graph is built, on the reordered items).
     const corpusMap = buildCorpusMap(
       items.map((it) => ({ pathSegments: it.path, title: it.title }))
     );
-    const { operations: containerOps, containerRefByPath } =
-      corpusMapToOperations(corpusMap, {
-        targetWorkspaceId: workspaceId ?? undefined,
-      });
-    // Prefer structuring leaves under higher-priority containers first.
-    // Rebuild mapItems AFTER reorder so srcN indices match deep structure.
     items = orderItemsByCorpusMap(
       items.map((it) => ({ ...it, pathSegments: it.path })),
       corpusMap
     );
-    const mapItems = items.map((it) => ({
-      pathSegments: it.path,
-      title: it.title,
-    }));
+    let corpusMapSummary: CorpusMapSummary | undefined;
 
     // Stored guidelines — the ONE assembler, scoped to this import's source kind.
     const importContext = await assembleStructureContext({
@@ -580,25 +573,21 @@ export class ImportOrchestrator {
         );
         deepStructureMeta = deep.structureMeta;
         if (deep.stats.entityCount > 0) {
-          const linkOps = linkProvenanceToContainers(
-            deep.operations,
-            mapItems,
-            corpusMap,
-            containerRefByPath
+          // Item i's note is `src${i}` (only when it had a body).
+          const srcRefs = new Set(
+            deep.operations.flatMap((o) =>
+              o.op === "create_entity" && o.ref ? [o.ref] : []
+            )
           );
-          // Containers first (parents before children), then content graph, then hierarchy links.
-          operations = [...containerOps, ...deep.operations, ...linkOps];
+          const folders = planFolderHandling(items, corpusMap, (i) =>
+            srcRefs.has(`src${i}`) ? `src${i}` : undefined
+          );
+          // Content graph, then folder-note hierarchy links.
+          operations = [...deep.operations, ...folders.operations];
+          corpusMapSummary = folders.corpusMap;
           aiTyped = deep.stats.entityCount;
           mode = "deep";
-          stats = {
-            ...deep.stats,
-            corpusMap: {
-              folders: corpusMap.folders.length,
-              containers: containerOps.filter((o) => o.op === "create_entity")
-                .length,
-              intentCounts: corpusMap.intentCounts,
-            },
-          };
+          stats = { ...deep.stats, corpusMap: corpusMapSummary };
           summary = buildImportSummary(
             operations,
             input.items.map((i) => i.path)
@@ -643,13 +632,23 @@ export class ImportOrchestrator {
         validSlugs
       );
       const composite = importProposalToComposite(proposal);
+      // Item i's entity is `proposal.items[i].tempId` (one per item).
+      const folders = planFolderHandling(
+        items,
+        corpusMap,
+        (i) => proposal.items[i]?.tempId
+      );
+      corpusMapSummary = folders.corpusMap;
       // Who each row IS, decided the way the create door will decide it at
       // apply: a strong-signal or name match links (and fills) the existing
       // entity, a same-name row with a different strong signal is created as
       // a distinct subject (`separate`). Otherwise one same-name row refuses
       // the whole approval at the weak same-name gate.
       const identityPlan = planImportIdentities({
-        operations: composite.operations as CompositeProposalOperation[],
+        operations: [
+          ...(composite.operations as CompositeProposalOperation[]),
+          ...folders.operations,
+        ],
         // Each row's source file, for rows read one per file: two same-name
         // rows from different files are two things, never folded by name
         // (rule 4). Rows of a table or export carry none and fold as before.
@@ -665,43 +664,19 @@ export class ImportOrchestrator {
       });
       identities = summarizeIdentities(identityPlan);
       proposedIdentityResolutionByRef = identityPlan.identityResolutionByRef;
-      // Containers still first even on shallow path.
-      operations = [...containerOps, ...identityPlan.operations];
+      operations = identityPlan.operations;
       droppedReferences = composite.droppedReferences;
       stats = {
         ...proposal.stats,
         ...(csvRowsSkipped > 0
           ? { csvRowsSkipped, csvRowsSkippedReason: CSV_ROWS_SKIPPED_REASON }
           : {}),
-        corpusMap: {
-          folders: corpusMap.folders.length,
-          containers: containerOps.filter((o) => o.op === "create_entity")
-            .length,
-          intentCounts: corpusMap.intentCounts,
-        },
+        corpusMap: corpusMapSummary,
       };
       summary = buildImportSummary(
         operations,
         input.items.map((i) => i.path),
         { matchedByName: identities?.matchedByName ?? 0 }
-      );
-    }
-
-    // Deep path failed entirely but we still have containers from the map.
-    if ((!operations || operations.length === 0) && containerOps.length > 0) {
-      operations = containerOps;
-      stats = {
-        ...stats,
-        corpusMap: {
-          folders: corpusMap.folders.length,
-          containers: containerOps.filter((o) => o.op === "create_entity")
-            .length,
-          intentCounts: corpusMap.intentCounts,
-        },
-      };
-      summary = buildImportSummary(
-        operations,
-        input.items.map((i) => i.path)
       );
     }
 
@@ -774,31 +749,16 @@ export class ImportOrchestrator {
       projectId: this.ctx.projectId ?? null,
     });
 
+    // Every folder with its default handling (no graph built: all `tag`).
     const corpusMapMeta =
-      stats && typeof stats === "object" && "corpusMap" in stats
-        ? (stats.corpusMap as {
-            folders?: number;
-            containers?: number;
-            intentCounts?: Record<string, number>;
-          })
-        : {
-            folders: corpusMap.folders.length,
-            containers: containerOps.filter((o) => o.op === "create_entity")
-              .length,
-            intentCounts: corpusMap.intentCounts,
-            filesLinkedToContainer: Object.keys(corpusMap.fileToContainerPath)
-              .length,
-          };
+      corpusMapSummary ??
+      planFolderHandling(items, corpusMap, () => undefined).corpusMap;
 
     const quality = buildImportQualityReport({
       operations: ops,
       homes,
       stats,
-      corpusMap: {
-        ...corpusMapMeta,
-        filesLinkedToContainer: Object.keys(corpusMap.fileToContainerPath)
-          .length,
-      },
+      corpusMap: corpusMapMeta,
       itemCount: input.items.length,
     });
 
@@ -1346,16 +1306,10 @@ export class ImportOrchestrator {
     } = await this.resolveProfileHints();
     let items = adaptItems(input.source as ImportAdapterSource, input.items);
 
-    // Phase 0 corpus map — containers first (same as analyze).
-    const mapItems = items.map((it) => ({
-      pathSegments: it.path,
-      title: it.title,
-    }));
-    const corpusMap = buildCorpusMap(mapItems);
-    const { operations: containerOps, containerRefByPath } =
-      corpusMapToOperations(corpusMap, {
-        targetWorkspaceId: workspaceId ?? undefined,
-      });
+    // Phase 0 corpus map — ordering and counts only (same as analyze).
+    const corpusMap = buildCorpusMap(
+      items.map((it) => ({ pathSegments: it.path, title: it.title }))
+    );
     items = orderItemsByCorpusMap(
       items.map((it) => ({ ...it, pathSegments: it.path })),
       corpusMap
@@ -1383,8 +1337,7 @@ export class ImportOrchestrator {
     );
 
     const batchId = randomUUID();
-    // Start with containers so materialize order is parent-before-child.
-    const operations: CompositeProposalOperation[] = [...containerOps];
+    const operations: CompositeProposalOperation[] = [];
     const byType: Record<string, number> = {};
     let entityCount = 0;
     let relationCount = 0;
@@ -1496,28 +1449,18 @@ export class ImportOrchestrator {
       ).catch(() => {});
     }
 
-    // Hierarchy links: container → provenance note (refs re-namespaced per chunk).
-    for (let globalI = 0; globalI < items.length; globalI++) {
-      const c = Math.floor(globalI / chunkSize);
-      const localI = globalI % chunkSize;
-      const srcRef = `c${c}_src${localI}`;
-      const keyParts = [...(items[globalI].path || []), items[globalI].title];
-      const key = keyParts.filter(Boolean).join("/");
-      const cPath = corpusMap.fileToContainerPath[key];
-      if (!cPath) continue;
-      const cRef = containerRefByPath[cPath];
-      if (!cRef) continue;
-      const hasSrc = operations.some(
-        (o) => o.op === "create_entity" && o.ref === srcRef
-      );
-      if (!hasSrc) continue;
-      operations.push({
-        op: "create_relation",
-        type: "parent_of",
-        sourceRef: cRef,
-        targetRef: srcRef,
-      });
-    }
+    // Folder-note hierarchy: item i's note is `c<chunk>_src<local i>` (refs
+    // re-namespaced per chunk), present only when it had a body.
+    const srcRefs = new Set(
+      operations.flatMap((o) =>
+        o.op === "create_entity" && o.ref ? [o.ref] : []
+      )
+    );
+    const folders = planFolderHandling(items, corpusMap, (i) => {
+      const ref = `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
+      return srcRefs.has(ref) ? ref : undefined;
+    });
+    operations.push(...folders.operations);
 
     const summary = buildImportSummary(
       operations,
@@ -1540,11 +1483,7 @@ export class ImportOrchestrator {
       wikilinkLinksUnresolved,
       homesByWorkspace,
       chunks: totalChunks,
-      corpusMap: {
-        folders: corpusMap.folders.length,
-        containers: containerOps.filter((o) => o.op === "create_entity").length,
-        intentCounts: corpusMap.intentCounts,
-      },
+      corpusMap: folders.corpusMap,
     };
 
     // Same session mint rules as analyze() (N≥2 / forceSession / playbook / pass-through).
@@ -1582,13 +1521,7 @@ export class ImportOrchestrator {
       operations,
       homes,
       stats,
-      corpusMap: {
-        folders: corpusMap.folders.length,
-        containers: containerOps.filter((o) => o.op === "create_entity").length,
-        intentCounts: corpusMap.intentCounts,
-        filesLinkedToContainer: Object.keys(corpusMap.fileToContainerPath)
-          .length,
-      },
+      corpusMap: folders.corpusMap,
       itemCount: input.items.length,
     });
 
