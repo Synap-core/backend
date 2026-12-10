@@ -273,7 +273,8 @@ export async function runFrameReadOp(
   op: CellBridgeReadOp,
   p: Params,
   workspaceId: string | null,
-  projectFilter?: string | null
+  projectFilter?: string | null,
+  surface?: { placedWholeGraph?: boolean }
 ): Promise<unknown> {
   if (projectFilter) {
     if (!workspaceId) {
@@ -967,7 +968,11 @@ export async function runFrameReadOp(
       const { readGraphSkeleton } = await import("./frame-maps.js");
       return readGraphSkeleton(
         ctx,
-        { workspaceId, projectId: narrowTo ?? null },
+        {
+          workspaceId,
+          projectId: narrowTo ?? null,
+          placedWholeGraph: surface?.placedWholeGraph === true,
+        },
         heldVersion(p.version)
       );
     }
@@ -1089,12 +1094,18 @@ export async function readProjectGraphSkeleton(
   ctx: Context,
   projectId: string,
   p: Params,
-  inSpaces?: readonly string[]
+  inSpaces?: readonly string[],
+  placedWholeGraph = false
 ): Promise<GraphSkeletonRead> {
   const { readGraphSkeleton } = await import("./frame-maps.js");
   return readGraphSkeleton(
     ctx,
-    { workspaceId: null, projectId, ...(inSpaces ? { inSpaces } : {}) },
+    {
+      workspaceId: null,
+      projectId,
+      ...(inSpaces ? { inSpaces } : {}),
+      placedWholeGraph,
+    },
     heldVersion(p.version)
   );
 }

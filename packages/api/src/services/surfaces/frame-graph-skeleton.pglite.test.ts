@@ -25,7 +25,10 @@
  *    reads with the Entities list's scope: every thing of the pod and the
  *    links between them; inside a space lens, through an agent, a key bound
  *    to a space or a key with a grant she keeps her own floor (rules out
- *    "admin scope leaks to a key"), and Bob,
+ *    "admin scope leaks to a key"); through any surface but the Entities
+ *    page's placed whole-graph cell (a cell under review, a cell version, a
+ *    draft, another cell) too (rules out "Run with my data hands a reviewed
+ *    cell the pod"), and Bob,
  *    a member, keeps his (rules out "every viewer reads pod-wide").
  *
  * Stubbed: `db`/`getDb` → a PGlite drizzle over every schema table; the event
@@ -63,6 +66,7 @@ import { runWithGrant, type KeyGrant } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { runFrameReadOp, readProjectGraphSkeleton } from "./frame-read-ops.js";
 import { readGraphSkeleton } from "./frame-maps.js";
+import { placedWholeGraph } from "./frame-read.js";
 import type { Context } from "../../types/context.js";
 import type {
   GraphSkeletonAnswer,
@@ -92,14 +96,18 @@ async function skeleton(
   userId: string,
   workspaceId: string | null,
   params: Record<string, string> = {},
-  projectFilter?: string
+  projectFilter?: string,
+  // Read as the Entities page's own placed whole-graph cell (the one surface
+  // where a pod admin may read pod-wide), unless a case says otherwise.
+  placedWholeGraph = true
 ): Promise<GraphSkeletonAnswer> {
   const read = (await runFrameReadOp(
     as(userId),
     "graph.skeleton",
     params,
     workspaceId,
-    projectFilter
+    projectFilter,
+    { placedWholeGraph }
   )) as GraphSkeletonRead;
   if (read.unchanged) throw new Error("expected data");
   return read;
@@ -330,7 +338,9 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
         ctx as unknown as Context,
         "graph.skeleton",
         {},
-        null
+        null,
+        undefined,
+        { placedWholeGraph: true }
       )) as GraphSkeletonAnswer;
       expect(read.nodes.id).toEqual([]);
     }
@@ -343,8 +353,42 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
       clientId: null,
     };
     const read = (await runWithGrant(grant, () =>
-      runFrameReadOp(as(CAROL), "graph.skeleton", {}, null)
+      runFrameReadOp(as(CAROL), "graph.skeleton", {}, null, undefined, {
+        placedWholeGraph: true,
+      })
     )) as GraphSkeletonAnswer;
+    expect(read.nodes.id).toEqual([]);
+  });
+
+  it("through any other surface (a cell under review, a cell version, a draft), her own floor", async () => {
+    // The door judges the surface: only the Entities page's placed cell.
+    const BUNDLE = "synap-renderers";
+    expect(
+      placedWholeGraph(
+        { kind: "cell", typeKey: `cell:${BUNDLE}:entity-graph` },
+        BUNDLE
+      )
+    ).toBe(true);
+    for (const surface of [
+      { kind: "proposal", proposalId: randomUUID() },
+      { kind: "cell-version", cellId: randomUUID(), version: 2 },
+      { kind: "draft", draftId: randomUUID() },
+      { kind: "document", id: randomUUID() },
+      { kind: "cell", typeKey: "generated:person-card" },
+      { kind: "cell", typeKey: `cell:${BUNDLE}:data-map` },
+      // Another package's cell named like the graph (a marketplace install).
+      { kind: "cell", typeKey: "cell:other-pkg:entity-graph" },
+    ] as const) {
+      expect(placedWholeGraph(surface, BUNDLE), surface.kind).toBe(false);
+    }
+    // No renderer bundle installed: no cell is the placed graph.
+    expect(
+      placedWholeGraph(
+        { kind: "cell", typeKey: `cell:${BUNDLE}:entity-graph` },
+        null
+      )
+    ).toBe(false);
+    const read = await skeleton(CAROL, null, {}, undefined, false);
     expect(read.nodes.id).toEqual([]);
   });
 
