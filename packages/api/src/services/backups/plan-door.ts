@@ -22,22 +22,55 @@ import {
 import {
   checkBackupPlan,
   defaultBackupPlan,
+  parseAddedDestinations,
   parseBackupPlan,
   weakeningMoves,
+  type BackupAddedDestination,
+  type BackupAddedDestinationView,
   type BackupBase,
   type BackupPlan,
   type PlanProblem,
   type WeakeningMove,
 } from "./plan.js";
-import type { BackupBaseRead } from "./plan-files.js";
+import type {
+  BackupBaseRead,
+  DestinationResult,
+  DestinationResultsRead,
+} from "./plan-files.js";
+import {
+  repositoryOf,
+  resticEnvOf,
+  type DestinationInput,
+} from "./destination-test.js";
 
 export const BACKUP_PLAN_SETTINGS_KEY = "backups";
+/** The added destinations (W2b), beside the plan, never inside it. */
+export const BACKUP_DESTINATIONS_SETTINGS_KEY = "backupDestinations";
 
 export interface PlanDoorDeps {
   readBase(): Promise<BackupBaseRead>;
   readStored(): Promise<unknown>;
   writeStored(plan: BackupPlan): Promise<void>;
-  writeHostPlan(plan: BackupPlan): Promise<void>;
+  /** Renders plan.json, the added destinations' credentials resolved. */
+  writeHostPlan(
+    plan: BackupPlan,
+    added: BackupAddedDestination[]
+  ): Promise<void>;
+  readAdded(): Promise<unknown>;
+  writeAdded(list: BackupAddedDestination[]): Promise<void>;
+  /** Keeps a credential in the pod's secrets vault; answers its `vault://` ref. */
+  storeCredential(input: {
+    name: string;
+    value: string;
+    userId: string;
+  }): Promise<string>;
+  readResults(): Promise<DestinationResultsRead>;
+  writeRunNow(request: {
+    id: string;
+    requestedBy: string;
+    requestedAt: string;
+  }): Promise<void>;
+  newId(): string;
   now(): Date;
 }
 
@@ -53,6 +86,13 @@ export interface PlanView {
   base: BackupBase | null;
   /** false with `base: null`: the page says the places are not known yet. */
   placesKnown: boolean;
+  /** The places a pod admin added (W2b), without their credential refs. */
+  added: BackupAddedDestinationView[];
+  /**
+   * Each added destination's last push (`results.json`); `{}` before any,
+   * null when the file could not be read (said, never "no copy yet").
+   */
+  results: Record<string, DestinationResult> | null;
 }
 
 /** A refusal the page turns into words by its code. */
@@ -64,7 +104,9 @@ export class PlanRefusal extends Error {
       | "confirm_required"
       | "reauth_required"
       | "host_write_failed"
-      | "store_write_failed",
+      | "store_write_failed"
+      | "credential_failed"
+      | "run_request_failed",
     readonly moves: WeakeningMove[] = [],
     /** With `confirm_required`: the confirmed ask will need a sign-in. */
     readonly reauth = false
@@ -94,17 +136,69 @@ function resolveUnknown(plan: BackupPlan, base: BackupBase | null): BackupPlan {
   };
 }
 
+const viewOf = (d: BackupAddedDestination): BackupAddedDestinationView => ({
+  id: d.id,
+  kind: d.kind,
+  name: d.name,
+  repository: d.repository,
+  addedAt: d.addedAt,
+});
+
+async function addedOf(deps: PlanDoorDeps): Promise<BackupAddedDestination[]> {
+  return parseAddedDestinations(await deps.readAdded());
+}
+
+async function resultsOf(
+  deps: PlanDoorDeps
+): Promise<Record<string, DestinationResult> | null> {
+  const r = await deps.readResults();
+  return r.read === "ok" ? r.results : r.read === "absent" ? {} : null;
+}
+
+/** The plan with the added destinations it may name (an unknown id is dropped). */
+function withAdded(
+  plan: BackupPlan,
+  added: BackupAddedDestination[]
+): BackupPlan {
+  const ids = new Set(added.map((d) => d.id));
+  return {
+    ...plan,
+    database: {
+      ...plan.database,
+      added: plan.database.added.filter((i) => ids.has(i)),
+    },
+    files: { ...plan.files, added: plan.files.added.filter((i) => ids.has(i)) },
+  };
+}
+
 export async function readPlan(deps: PlanDoorDeps): Promise<PlanView> {
-  const base = await baseOf(deps);
-  const stored = parseBackupPlan(await deps.readStored());
+  const [base, raw, added, results] = await Promise.all([
+    baseOf(deps),
+    deps.readStored(),
+    addedOf(deps),
+    resultsOf(deps),
+  ]);
+  const stored = parseBackupPlan(raw);
   const placesKnown = base !== null;
+  const common = {
+    base,
+    placesKnown,
+    added: added.map(viewOf),
+    results,
+  };
   return stored
-    ? { plan: resolveUnknown(stored, base), source: "saved", base, placesKnown }
+    ? {
+        plan: withAdded(resolveUnknown(stored, base), added),
+        source: "saved",
+        ...common,
+      }
     : {
-        plan: defaultBackupPlan(base),
+        plan: defaultBackupPlan(
+          base,
+          added.map((d) => d.id)
+        ),
         source: "default",
-        base,
-        placesKnown,
+        ...common,
       };
 }
 
@@ -126,7 +220,12 @@ export async function savePlan(
       },
       files: { ...next.files, destinations: current.plan.files.destinations },
     };
-  const problem = checkBackupPlan(next, current.base);
+  const added = await addedOf(deps);
+  const problem = checkBackupPlan(
+    next,
+    current.base,
+    added.map((d) => d.id)
+  );
   if (problem) throw new PlanRefusal(problem);
   const moves = weakeningMoves(current.plan, next);
   // The recovery kit's rule (decision D2): a weakening move needs a sign-in
@@ -136,22 +235,115 @@ export async function savePlan(
     throw new PlanRefusal("confirm_required", moves, !privileged);
   if (moves.length > 0 && !privileged)
     throw new PlanRefusal("reauth_required", moves, true);
+  await writeBoth(next, current.plan, added, deps);
+  return { ...current, plan: next, source: "saved", moves };
+}
+
+/** Host file first, then the store; the previous plan back if the store fails. */
+async function writeBoth(
+  next: BackupPlan,
+  previous: BackupPlan,
+  added: BackupAddedDestination[],
+  deps: PlanDoorDeps
+): Promise<void> {
   try {
-    await deps.writeHostPlan(next);
+    await deps.writeHostPlan(next, added);
   } catch {
     throw new PlanRefusal("host_write_failed");
   }
   try {
     await deps.writeStored(next);
   } catch {
-    await deps.writeHostPlan(current.plan).catch(() => undefined);
+    await deps.writeHostPlan(previous, added).catch(() => undefined);
     throw new PlanRefusal("store_write_failed");
   }
-  return {
-    plan: next,
-    source: "saved",
-    base: current.base,
-    placesKnown: current.placesKnown,
-    moves,
+}
+
+/**
+ * Backups › Add a destination (W2b): the credential goes to the vault, the
+ * destination is kept beside the plan (`backupDestinations`), and every scope
+ * that is on copies to it. A strengthening move: no confirm, no fresh
+ * sign-in. The name is the one Backups and Settings then show.
+ */
+export async function addDestination(
+  input: { name: string; destination: DestinationInput },
+  userId: string,
+  deps: PlanDoorDeps
+): Promise<PlanView & { id: string }> {
+  const current = await readPlan(deps);
+  const added = await addedOf(deps);
+  const id = deps.newId();
+  let credentialRef: string;
+  try {
+    credentialRef = await deps.storeCredential({
+      name: `Backups: ${input.name}`,
+      value: JSON.stringify(resticEnvOf(input.destination)),
+      userId,
+    });
+  } catch {
+    throw new PlanRefusal("credential_failed");
+  }
+  const destination: BackupAddedDestination = {
+    id,
+    kind: input.destination.kind,
+    name: input.name,
+    repository: repositoryOf(input.destination),
+    credentialRef,
+    addedBy: userId,
+    addedAt: deps.now().toISOString(),
   };
+  const nextAdded = [...added, destination];
+  const plan: BackupPlan = {
+    ...current.plan,
+    database: {
+      ...current.plan.database,
+      added: current.plan.database.enabled
+        ? [...current.plan.database.added, id]
+        : current.plan.database.added,
+    },
+    files: {
+      ...current.plan.files,
+      added: current.plan.files.enabled
+        ? [...current.plan.files.added, id]
+        : current.plan.files.added,
+    },
+  };
+  // The destination is kept first: a plan naming an id the store does not
+  // hold would drop it on the next read.
+  try {
+    await deps.writeAdded(nextAdded);
+  } catch {
+    throw new PlanRefusal("store_write_failed");
+  }
+  try {
+    await writeBoth(plan, current.plan, nextAdded, deps);
+  } catch (err) {
+    await deps.writeAdded(added).catch(() => undefined);
+    throw err;
+  }
+  return {
+    ...current,
+    plan,
+    source: "saved",
+    added: nextAdded.map(viewOf),
+    id,
+  };
+}
+
+/** "Make the first copy": the loop takes the request within 30 s. */
+export async function requestCopyNow(
+  userId: string,
+  deps: PlanDoorDeps
+): Promise<{ requestedAt: string }> {
+  const requestedAt = deps.now().toISOString();
+  try {
+    await deps.writeRunNow({
+      id: deps.newId(),
+      requestedBy: userId,
+      requestedAt,
+    });
+  } catch {
+    throw new PlanRefusal("run_request_failed");
+  }
+  return { requestedAt };
 }

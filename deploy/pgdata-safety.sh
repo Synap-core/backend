@@ -677,11 +677,23 @@ _bk_restic() {
         RESTIC_PASSWORD_FILE="${BACKUP_PASSWORD_FILE:-$(_bk_password_file)}"
         RESTIC_CACHE_DIR="$(_bk_backups_dir)/.restic-cache"
         export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE RESTIC_CACHE_DIR
-        for _bk_v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION \
-                     B2_ACCOUNT_ID B2_ACCOUNT_KEY RESTIC_REST_USERNAME RESTIC_REST_PASSWORD; do
-            _bk_x="$(_bk_cfg "BACKUP_$_bk_v")"
-            [ -n "$_bk_x" ] && export "$_bk_v=$_bk_x"
-        done
+        if [ -n "${_BK_TO_ID:-}" ]; then
+            # An added destination (W2b): its repository and credentials come
+            # from plan.json, never from .env; only restic's own names
+            # (_bk_plan_repo_env filters them).
+            RESTIC_REPOSITORY="$_BK_TO_REPO"
+            while IFS= read -r _bk_kv; do
+                [ -n "$_bk_kv" ] && export "${_bk_kv%%=*}=${_bk_kv#*=}"
+            done <<EOF
+$(_bk_plan_repo_env "$_BK_TO_ID")
+EOF
+        else
+            for _bk_v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION \
+                         B2_ACCOUNT_ID B2_ACCOUNT_KEY RESTIC_REST_USERNAME RESTIC_REST_PASSWORD; do
+                _bk_x="$(_bk_cfg "BACKUP_$_bk_v")"
+                [ -n "$_bk_x" ] && export "$_bk_v=$_bk_x"
+            done
+        fi
         if [ -n "$t" ]; then
             command -v timeout >/dev/null 2>&1 && exec ${_BK_PRIO:-} timeout -k 60 "$t" "$bin" "$@"
             _pgs_warn "no timeout(1) here: this restic run is not time-bounded"
@@ -1022,15 +1034,17 @@ backup_run() {
     [ "${users:-0}" -gt 0 ] 2>/dev/null && { mkdir -p "$(_bk_state_dir)"; _bk_now > "$(_bk_state_dir)/postgres-initialized"; }
     rm -f "$b/.alarm"
     _bk_prune_good
+    rc=0
     if [ -z "$(_bk_cfg BACKUP_REPOSITORY)" ]; then
         _bk_record "$c" backup ok "$started" "$(( $(du -sk "$d" | cut -f1) * 1024 ))" "" "$fp" "" "local only — no off-host repository configured"
-        _bk_unlock; return 0
-    fi
-    if [ "$(_bk_plan database.offsite)" = false ]; then
+    elif [ "$(_bk_plan database.offsite)" = false ]; then
         _bk_record "$c" backup ok "$started" "$(( $(du -sk "$d" | cut -f1) * 1024 ))" "" "$fp" "" "local only — the backup plan keeps copies on this server"
-        _bk_unlock; return 0
+    else
+        _bk_push "$c" "$d" "$fp" "$started" "$trigger"; rc=$?
     fi
-    _bk_push "$c" "$d" "$fp" "$started" "$trigger"; rc=$?
+    # The added destinations (W2b) get the same dump, which passed the
+    # fingerprint gate above; each one's result goes to results.json.
+    _bk_push_destinations "$d" "$fp" "$trigger" || true
     _bk_unlock; return $rc
 }
 
@@ -1048,12 +1062,13 @@ _bk_push() {
     set -- "$d" "$(_bk_env_file)" "$(_bk_state_dir)"
     if [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ] && _bk_files_offsite; then
         _bk_minio_export "$stage" || { _bk_push_failed "$c" "$started" "$fp" "MinIO export failed"; return 1; }
+        _BK_STAGED=1
         set -- "$@" "$stage"
     fi
     limit="$(_bk_cfg BACKUP_PUSH_TIMEOUT_SECONDS)"; limit="${limit:-1800}"
     out="$(_bk_restic --timeout="$limit" backup --json --host "$_BK_HOST" --tag synap --tag "trigger:$trigger" --tag "fp:$fp" --tag "dump:$(basename "$d")" \
         --exclude "$(_bk_state_dir)/bin" --exclude "$(_bk_state_dir)/backup" --exclude "$(_bk_kit_dir)" --exclude "$(_bk_state_dir)/update.lock" \
-        "$@")" || {
+        --exclude "$(_bk_plan_dir)" "$@")" || {
         rc=$?
         case "$rc" in
             124|137) _bk_push_failed "$c" "$started" "$fp" "restic backup timed out after ${limit}s (stuck connection?) and was stopped" ;;
@@ -1076,6 +1091,175 @@ _bk_push_failed() {
     _pgs_err "[backup] PUSH FAILED: $4 (the local dump is kept)"
     echo "$4" > "$(_bk_backups_dir)/.push-failed"
     _bk_record "$1" backup failed "$2" "" "" "$3" "" "$4"
+}
+
+# ── Added destinations (W2b; design 427051bd §1.2) ───────────────────────────
+# plan.json's `repositories`: the places a pod admin added, each a restic
+# repository with its credentials (resolved by the backend, design §1.3). Each
+# gets the same snapshot as the .env repository, by its own `restic backup`
+# (one code path per repository), after the dump passed the fingerprint gate.
+# Nothing is ever pruned on an added destination yet, so "never prune without a
+# newer complete copy" holds there trivially.
+
+# One line per added repository of a valid plan: id<TAB>files<TAB>repository.
+_bk_plan_repos() {
+    local f; f="$(_bk_plan_dir)/plan.json"
+    [ -r "$f" ] && [ -n "$(_bk_plan enabled)" ] || return 0
+    python3 - "$f" <<'PY' 2>/dev/null || true
+import json, re, sys
+p = json.load(open(sys.argv[1]))
+for r in p.get("repositories") or []:
+    i, repo = r.get("id"), r.get("repository")
+    if not (isinstance(i, str) and re.fullmatch(r"d-[0-9a-f]{8}", i)):
+        continue
+    if not (isinstance(repo, str) and re.fullmatch(r"(s3|rest):\S+", repo)):
+        continue
+    print("%s\t%s\t%s" % (i, "1" if r.get("files") is True else "0", repo))
+PY
+}
+
+# The credentials of one added repository, KEY=VALUE lines, restic's own
+# names only: a plan can never set anything else in restic's environment.
+_bk_plan_repo_env() {
+    python3 - "$(_bk_plan_dir)/plan.json" "$1" <<'PY' 2>/dev/null || true
+import json, sys
+keys = {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION",
+        "RESTIC_REST_USERNAME", "RESTIC_REST_PASSWORD"}
+p = json.load(open(sys.argv[1]))
+for r in p.get("repositories") or []:
+    if r.get("id") != sys.argv[2]:
+        continue
+    for k, v in (r.get("env") or {}).items():
+        if k in keys and isinstance(v, str) and v and "\n" not in v:
+            print("%s=%s" % (k, v))
+PY
+}
+
+# One destination's last push into results.json, for Backups to say per
+# destination. state/backup-plan/ is the backend's (finding d40fbb18): the file
+# is made by mktemp in state/backup/ (root's, the same filesystem) and renamed
+# into place, never written through a link planted there.
+_bk_dest_result() { # <id> <ok|failed> <snapshot> <detail>
+    local d own tmp
+    d="$(_bk_plan_dir)"; own="$(_bk_state_dir)/backup"
+    (umask 077 && mkdir -p "$own") 2>/dev/null || return 0
+    [ -d "$own" ] && [ ! -L "$own" ] || return 0
+    tmp="$(mktemp "$own/.results.json.XXXXXX" 2>/dev/null)" || return 0
+    python3 - "$d/results.json" "$1" "$2" "$3" "$4" "$(_bk_now)" > "$tmp" 2>/dev/null <<'PY'
+import json, os, sys
+path, i, st, snap, detail, at = sys.argv[1:7]
+cur = {}
+try:
+    if not os.path.islink(path):
+        o = json.load(open(path))
+        if o.get("version") == 1 and isinstance(o.get("destinations"), dict):
+            cur = o["destinations"]
+except Exception:
+    pass
+cur[i] = {"at": at, "status": st, "snapshot": snap or None, "detail": detail or None}
+print(json.dumps({"version": 1, "destinations": cur}))
+PY
+    if [ -s "$tmp" ] && chmod 644 "$tmp" && mv -f -T "$tmp" "$d/results.json" 2>/dev/null; then :; else rm -f "$tmp"; fi
+}
+
+# What the recovery kit says about the added destinations. PENDING the
+# founder's answer ("Recovery kit: added destinations", session 095fd53a):
+# until then the password and each destination's repository, without its
+# credentials. The one place to change when the answer lands.
+_bk_kit_for_destinations() { # <password file>
+    printf '\n%s\n' "═══════════════════════ SYNAP BACKUP RECOVERY KIT ═══════════════════════"
+    printf '%s\n' "Password   : $(cat "$1")"
+    _bk_plan_repos | while IFS="$(printf '\t')" read -r _id _files _repo; do
+        printf '%s\n' "Repository : $_repo"
+    done
+    printf '%s\n' "Each repository above is a place this pod copies to; its keys are the"
+    printf '%s\n' "ones you gave when you added it."
+    printf '%s\n' "SAVE THIS IN TWO PLACES YOU CONTROL. Without it the backups cannot be read."
+    printf '%s\n\n' "═════════════════════════════════════════════════════════════════════════"
+}
+
+# A pod with no backup password yet (self-hosted, nothing off-site): the first
+# added destination creates it, and the recovery kit, marked pending so
+# Backups asks the owner to save it (W2b default A, named in the PR).
+_bk_dest_ensure_password() {
+    local pw kit
+    pw="$(_bk_password_file)"
+    [ -s "$pw" ] && return 0
+    _bk_ensure_restic || return 1
+    (umask 077 && mkdir -p "$(dirname "$pw")" && chmod 700 "$(dirname "$pw")" \
+        && od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$pw.new" && chmod 600 "$pw.new") \
+        || { rm -f "$pw.new"; return 1; }
+    kit="$(_bk_kit_file)"
+    (_bk_kit_layout && umask 077 && _bk_kit_for_destinations "$pw.new" > "$kit.new" \
+        && chmod 600 "$kit.new" && mv -f "$kit.new" "$kit") \
+        || { rm -f "$pw.new" "$kit.new"; return 1; }
+    mv "$pw.new" "$pw" || return 1
+    _bk_kit_mark pending
+    _pgs_log "[backup] backup password created for the added destinations; the recovery kit waits to be saved"
+}
+
+# The same snapshot to every added destination: init its repository with the
+# pod's password when it has none yet, then back up; each result recorded.
+_bk_push_destinations() { # <dump dir> <fingerprint> <trigger>
+    local d="$1" fp="$2" trigger="${3:-manual}" repos limit stage out sid
+    repos="$(_bk_plan_repos)"
+    [ -n "$repos" ] || return 0
+    if ! _bk_dest_ensure_password; then
+        printf '%s\n' "$repos" | while IFS="$(printf '\t')" read -r id _f _r; do
+            _bk_dest_result "$id" failed "" "no backup password: it could not be created"
+        done
+        return 1
+    fi
+    limit="$(_bk_cfg BACKUP_PUSH_TIMEOUT_SECONDS)"; limit="${limit:-1800}"
+    stage="$(_bk_backups_dir)/.minio-mirror"
+    printf '%s\n' "$repos" | while IFS="$(printf '\t')" read -r id files repo; do
+        [ -n "$id" ] || continue
+        set -- "$d" "$(_bk_env_file)" "$(_bk_state_dir)"
+        if [ "$files" = 1 ] && [ -n "$(_bk_cfg MINIO_ACCESS_KEY)" ]; then
+            if [ "${_BK_STAGED:-}" != 1 ]; then
+                _bk_minio_export "$stage" || { _bk_dest_result "$id" failed "" "MinIO export failed"; continue; }
+                _BK_STAGED=1
+            fi
+            set -- "$@" "$stage"
+        fi
+        if ! (_BK_TO_ID="$id"; _BK_TO_REPO="$repo"; _bk_restic cat config >/dev/null 2>&1) \
+            && ! (_BK_TO_ID="$id"; _BK_TO_REPO="$repo"; _bk_restic init >/dev/null 2>&1); then
+            _pgs_err "[backup] $id: could not open or create its repository"
+            _bk_dest_result "$id" failed "" "could not open or create the repository"
+            continue
+        fi
+        out="$(_BK_TO_ID="$id"; _BK_TO_REPO="$repo"; _bk_restic --timeout="$limit" backup --json --host "$_BK_HOST" \
+            --tag synap --tag "trigger:$trigger" --tag "fp:$fp" --tag "dump:$(basename "$d")" \
+            --exclude "$(_bk_state_dir)/bin" --exclude "$(_bk_state_dir)/backup" --exclude "$(_bk_kit_dir)" \
+            --exclude "$(_bk_state_dir)/update.lock" --exclude "$(_bk_plan_dir)" "$@")" || {
+            _pgs_err "[backup] $id: restic backup failed"
+            _bk_dest_result "$id" failed "" "restic backup failed"
+            continue
+        }
+        sid="$(printf '%s\n' "$out" | sed -n 's/.*"message_type": *"summary".*"snapshot_id": *"\([0-9a-f]*\)".*/\1/p' | tail -n 1)"
+        if [ -n "$sid" ]; then
+            _pgs_log "[backup] $id: pushed snapshot $sid"
+            _bk_dest_result "$id" ok "$sid" ""
+        else
+            _bk_dest_result "$id" failed "" "restic reported no snapshot id"
+        fi
+    done
+    return 0
+}
+
+# The wait between two cycles, in steps of at most 30 s: returns 0 at once when
+# the backend asked for a copy now (run-now.json, "Make the first copy", W2b),
+# which it removes (never reads: the backend owns that dir), 1 when the time
+# is up.
+_bk_wait() { # <seconds>
+    local left="$1" step f
+    f="$(_bk_plan_dir)/run-now.json"
+    while [ "$left" -gt 0 ]; do
+        if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; return 0; fi
+        step=30; [ "$left" -lt 30 ] && step="$left"
+        sleep "$step"; left=$((left - step))
+    done
+    return 1
 }
 
 # Run a command as the postgres OS user (postgres refuses to run as root; the
@@ -1500,7 +1684,7 @@ backup_loop() {
     # A mkdir lock left by this service's previous life (killed mid-run) is
     # not held by anyone now; flock needs no such cleanup.
     _bk_lock_flock || rm -rf "$(_bk_backups_dir)/.backup.lock"
-    local every why
+    local every why cycle=scheduled
     while :; do
         _bk_kit_layout || true
         _bk_plan_base_write || true
@@ -1515,13 +1699,15 @@ backup_loop() {
             : > "$(_bk_backups_dir)/.paused"
         else
             rm -f "$(_bk_backups_dir)/.paused"
-            if backup_run scheduled && ! _bk_offsite_off; then
+            # A copy asked for now (run-now) always dumps (`manual`), so a new
+            # destination gets its first copy even when nothing changed.
+            if backup_run "$cycle" && ! _bk_offsite_off; then
                 if _bk_drill_due; then _bk_lock drill && { backup_drill latest; _bk_unlock; }; fi
                 if _bk_retention_due; then _bk_lock retention && { backup_retention; _bk_unlock; }; fi
             fi
         fi
         _bk_write_usage || true
-        sleep "$every"
+        if _bk_wait "$every"; then cycle=manual; else cycle=scheduled; fi
     done
 }
 

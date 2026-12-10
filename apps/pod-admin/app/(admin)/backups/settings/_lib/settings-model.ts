@@ -14,7 +14,10 @@ import type { AppRouter } from "@synap-core/api-types";
 type Out = inferRouterOutputs<AppRouter>["backups"];
 export type PlanView = Out["getPlan"];
 export type Plan = PlanView["plan"];
-export type Place = NonNullable<PlanView["base"]>["destinations"][number];
+/** A place the host reports, or one a pod admin added (W2b, `added`). */
+export type Place =
+  | NonNullable<PlanView["base"]>["destinations"][number]
+  | PlanView["added"][number];
 export type SaveAnswer = Out["setPlan"];
 export type WeakeningMove = Extract<
   SaveAnswer,
@@ -25,10 +28,16 @@ export type Scope = "database" | "files";
 export const EVERY_MINUTES = [15, 60, 360, 1440] as const;
 export const DRILL_DAYS = [7, 14, 30] as const;
 
-/** The off-host places the host reports (empty: only this server). */
+/** The off-host places: the host's, then the added ones (empty: only this server). */
 export function placesOf(view: PlanView): Place[] {
-  return view.base?.destinations ?? [];
+  return [...(view.base?.destinations ?? []), ...view.added];
 }
+
+/** An added destination's id (`d-…`, W2b) lives in a scope's `added`. */
+const isAdded = (id: string) => id.startsWith("d-");
+
+const chosenOf = (plan: Plan, scope: Scope) =>
+  new Set([...(plan[scope].destinations ?? []), ...plan[scope].added]);
 
 /**
  * The host has not said where its off-site copies go (finding cfb51850):
@@ -46,13 +55,13 @@ export function copiesStayHere(view: PlanView): boolean {
 
 /** The places a scope copies to, in the host's order. */
 export function scopePlaces(view: PlanView, scope: Scope): Place[] {
-  const chosen = new Set(view.plan[scope].destinations ?? []);
+  const chosen = chosenOf(view.plan, scope);
   return placesOf(view).filter((p) => chosen.has(p.id));
 }
 
 /** The places a scope does not copy to yet (what its "+ Add" offers first). */
 export function placesToAdd(view: PlanView, scope: Scope): Place[] {
-  const chosen = new Set(view.plan[scope].destinations ?? []);
+  const chosen = chosenOf(view.plan, scope);
   return placesOf(view).filter((p) => !chosen.has(p.id));
 }
 
@@ -74,21 +83,26 @@ export function setEvery(
 }
 
 export function removePlace(plan: Plan, scope: Scope, id: string): Plan {
+  const sc = plan[scope];
   return {
     ...plan,
-    [scope]: {
-      ...plan[scope],
-      destinations: (plan[scope].destinations ?? []).filter((d) => d !== id),
-    },
+    [scope]: isAdded(id)
+      ? { ...sc, added: sc.added.filter((d) => d !== id) }
+      : {
+          ...sc,
+          destinations: (sc.destinations ?? []).filter((d) => d !== id),
+        },
   };
 }
 
 export function addPlace(plan: Plan, scope: Scope, id: string): Plan {
-  const now = plan[scope].destinations ?? [];
-  if (now.includes(id)) return plan;
+  const sc = plan[scope];
+  if (chosenOf(plan, scope).has(id)) return plan;
   return {
     ...plan,
-    [scope]: { ...plan[scope], destinations: [...now, id] },
+    [scope]: isAdded(id)
+      ? { ...sc, added: [...sc.added, id] }
+      : { ...sc, destinations: [...(sc.destinations ?? []), id] },
   };
 }
 

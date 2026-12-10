@@ -75,6 +75,8 @@ export default function BackupSettingsPage() {
           source: r.source,
           base: r.base,
           placesKnown: r.placesKnown,
+          added: r.added,
+          results: r.results,
         });
       } catch (err) {
         redirectToLoginIfUnauthorized(
