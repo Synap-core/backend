@@ -33748,6 +33748,37 @@ export interface ImportIdentitiesSummary {
 	};
 }
 /**
+ * How a folder is handled by default (decision 1ca54306). A review may later
+ * change it (Ignore / Tag / Container); this module only sets the default.
+ *  - `tag`: the folder stays as data on its notes (the `folder` property).
+ *  - `folder-note`: one of its notes is the folder note, parent of the others.
+ */
+export type CorpusFolderHandling = "folder-note" | "tag";
+export type CorpusFolderEntry = {
+	/** Op ref of the folder note, set when `handling` is `folder-note`. */
+	folderNoteRef?: string;
+	handling: CorpusFolderHandling;
+	/** Items filed directly in this folder (not in its sub-folders). */
+	items: number;
+	/** Normalized folder path, `/` separators. */
+	path: string;
+};
+/** What an import's proposal data and stats carry as `corpusMap`. */
+export type CorpusMapSummary = {
+	/**
+	 * Each folder with its default handling, for the review screen: every
+	 * `folder-note` folder, and the first `FOLDER_HANDLING_TAG_CAP` `tag` ones.
+	 */
+	folderHandling: CorpusFolderEntry[];
+	/** True when `tag` folders past the cap were left out (`folders` is the full count). */
+	folderHandlingTruncated: boolean;
+	/** Folders whose handling is `folder-note`. */
+	folderNotes: number;
+	/** Folder count. */
+	folders: number;
+	intentCounts: Record<string, number>;
+};
+/**
  * Per-op homes summary for an import graph — how create_entity ops are
  * distributed across workspaces / projects. Consumed by analyze/analyzeLarge
  * return payloads so the client can render multi-home placement before apply.
@@ -33797,7 +33828,8 @@ export type ImportQualityReport = {
 	findings: QualityFinding[];
 	hierarchy: {
 		containerCount: number;
-		filesWithContainer?: number;
+		/** Folders whose folder note parents the folder's other notes. */
+		folderNotes?: number;
 		intentCounts?: Record<string, number>;
 		parentOfEdges: number;
 	};
@@ -55730,11 +55762,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				stats: {
 					byType: Record<string, number>;
 					chunks: number;
-					corpusMap: {
-						containers: number;
-						folders: number;
-						intentCounts: Record<string, number>;
-					};
+					corpusMap: CorpusMapSummary;
 					degradedByProfile: Record<string, number>;
 					degradedToNote: number;
 					documentCount: number;
