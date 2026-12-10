@@ -253,8 +253,9 @@ const LEAF_OUTSIDE_FILES: Readonly<Record<string, string>> = {
   // The inputs a cell may declare and their one parser (frame contract v9),
   // which the renderer-bundle check applies to a cell's `inputs`.
   "../cell-bridge/proposed-input.js": "../cell-bridge/proposed-input.ts",
-  // The subject shape a content type is read from (content-types.ts,
-  // type-only; the file imports nothing).
+  // The subject and installed-cell shapes the content types and the local
+  // pack contract read (content-types.ts, local-pack.ts; type-only, the file
+  // imports nothing).
   "../renderer-resolution/index.js": "../renderer-resolution/index.ts",
 };
 const IMPORT_FROM = /^\s*(?:import|export)[^;]*?from\s+"([^"]+)"/gm;

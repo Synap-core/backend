@@ -213,6 +213,8 @@ describe("one surface key and one review opt-in, for both frames (review round, 
       { kind: "cell", typeKey: "generated:company-card" },
       { kind: "document", id: "11111111-1111-4111-8111-111111111111" },
       { kind: "cell-version", cellId: "c@1", version: 4 },
+      // A local pack's cell reads as the person's draft (`local-pack/`).
+      { kind: "draft", draftId: "6f1c1f3e-8b1a-4c3e-9d1e-2a3b4c5d6e7f" },
     ];
     for (const surface of surfaces) {
       expect(frameSurfaceOfKey(frameSurfaceKey(surface))).toEqual(surface);
@@ -220,7 +222,14 @@ describe("one surface key and one review opt-in, for both frames (review round, 
     // The page frame's mark keeps its spelling.
     expect(frameSurfaceKey(surfaces[0]!)).toBe("cell:generated:company-card");
     expect(frameSurfaceKey(surfaces[2]!)).toBe("cell-version:c@1@4");
-    for (const bad of ["", "cell:", "view:v1", "cell-version:c@0", "x"]) {
+    for (const bad of [
+      "",
+      "cell:",
+      "draft:",
+      "view:v1",
+      "cell-version:c@0",
+      "x",
+    ]) {
       expect(frameSurfaceOfKey(bad)).toBeNull();
     }
   });
