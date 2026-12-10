@@ -109,6 +109,31 @@ export const en = {
   // A cause kind a newer pod sends: the ask still lives in a session.
   "ask.cause.unknown": "From the {job}",
   "ask.cause.withDate": "{cause} · {at}",
+  // What closes a question without the person (`describeResolvesWhen`,
+  // `./card.ts`). `{pr}`, `{repo}`, `{job}` are the dev fact's one name
+  // (`untilFactLabel`); `{noun}` the vocabulary's, lower-cased.
+  "ask.resolvesWhen.changeMerged": "Closes by itself when {pr} merges",
+  "ask.resolvesWhen.changeClosed":
+    "Closes by itself when {pr} is closed without merging",
+  "ask.resolvesWhen.changeChecksFailed":
+    "Closes by itself when the checks on {pr} fail",
+  "ask.resolvesWhen.changeChecksGreen":
+    "Closes by itself when the checks on {pr} pass",
+  "ask.resolvesWhen.changeSettles":
+    "Closes by itself when {pr} merges, is closed or fails its checks",
+  "ask.resolvesWhen.mainGreen": "Closes by itself when {repo} is green again",
+  "ask.resolvesWhen.jobEnds":
+    "{verdict, select, passed {Closes by itself when {job} passes} failed {Closes by itself when {job} fails} other {Closes by itself when {job} finishes}}",
+  "ask.resolvesWhen.aiBack": "Closes by itself when this pod’s AI is back",
+  "ask.resolvesWhen.answered":
+    "{named, select, yes {Closes by itself when “{name}” is answered} other {Closes by itself when the other question is answered}}",
+  "ask.resolvesWhen.proposalDecided":
+    "Closes by itself when the change it waits on is approved or refused",
+  "ask.resolvesWhen.date": "Closes by itself on {date}",
+  "ask.resolvesWhen.moves":
+    "{named, select, yes {Closes by itself when “{name}” moves} other {Closes by itself when the {noun} it waits on moves}}",
+  "ask.resolvesWhen.movesTo":
+    "{named, select, yes {Closes by itself when “{name}” reaches {status}} other {Closes by itself when the {noun} it waits on reaches {status}}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -200,6 +225,29 @@ export const fr: Catalog<typeof en> = {
   "ask.cause.criterion": "Des vérifications du {job}",
   "ask.cause.unknown": "Du {job}",
   "ask.cause.withDate": "{cause} · {at}",
+  "ask.resolvesWhen.changeMerged": "Se ferme seule quand {pr} est fusionnée",
+  "ask.resolvesWhen.changeClosed":
+    "Se ferme seule quand {pr} est fermée sans fusion",
+  "ask.resolvesWhen.changeChecksFailed":
+    "Se ferme seule quand les vérifications de {pr} échouent",
+  "ask.resolvesWhen.changeChecksGreen":
+    "Se ferme seule quand les vérifications de {pr} passent",
+  "ask.resolvesWhen.changeSettles":
+    "Se ferme seule quand {pr} est fusionnée, fermée ou échoue à ses vérifications",
+  "ask.resolvesWhen.mainGreen": "Se ferme seule quand {repo} repasse au vert",
+  "ask.resolvesWhen.jobEnds":
+    "{verdict, select, passed {Se ferme seule quand {job} réussit} failed {Se ferme seule quand {job} échoue} other {Se ferme seule quand {job} se termine}}",
+  "ask.resolvesWhen.aiBack":
+    "Se ferme seule quand l’IA de ce pod est de retour",
+  "ask.resolvesWhen.answered":
+    "{named, select, yes {Se ferme seule quand « {name} » a sa réponse} other {Se ferme seule quand l’autre question a sa réponse}}",
+  "ask.resolvesWhen.proposalDecided":
+    "Se ferme seule quand la modification attendue est acceptée ou refusée",
+  "ask.resolvesWhen.date": "Se ferme seule le {date}",
+  "ask.resolvesWhen.moves":
+    "{named, select, yes {Se ferme seule quand « {name} » change} other {Se ferme seule quand l’élément attendu ({noun}) change}}",
+  "ask.resolvesWhen.movesTo":
+    "{named, select, yes {Se ferme seule quand « {name} » passe à {status}} other {Se ferme seule quand l’élément attendu ({noun}) passe à {status}}}",
 };
 
 export const askCopyCatalogs = { en, fr } as const;

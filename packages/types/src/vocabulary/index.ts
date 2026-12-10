@@ -3601,6 +3601,16 @@ export const OUTPUT_RETIRED_REASON_LABELS: Readonly<Record<string, string>> = {
   not_asked: "Not asked by anyone",
   /** A playbook param's value arrived by another door, so its question is moot. */
   param_supplied: "Value already given",
+  /** Nobody answered by its `lapsesAt`: it went back to the agent with its stated default. */
+  lapsed: "No answer in time",
+  /** Its `resolvesWhen` event happened: it closed by itself, no answer written. */
+  resolved: "Closed by itself",
+  /** Folded into an open question on the same subject. */
+  merged: "Merged into another question",
+  /** The answer reached it from elsewhere (the same subject, a decided decision). */
+  answered_elsewhere: "Answered elsewhere",
+  /** Dropped on purpose: a lapsed question whose default is to drop it, or dropped by the person. */
+  dropped: "Dropped",
 };
 
 /** The human label for a retired reason; unknown values humanize, never leak. */

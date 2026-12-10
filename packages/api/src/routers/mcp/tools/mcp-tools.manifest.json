@@ -2021,7 +2021,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -2409,7 +2409,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -3053,7 +3053,7 @@
               },
               "urgency": {
                 "type": "string",
-                "enum": ["today", "whenever"]
+                "enum": ["now", "today", "whenever"]
               },
               "answerBy": {
                 "description": "ISO-8601 with offset",
@@ -3140,9 +3140,9 @@
             ]
           },
           "urgency": {
-            "description": "A hint: today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower.",
+            "description": "A hint: now | today (default) | whenever. None RAISES the pod's priority: now ranks as today, whenever lower.",
             "type": "string",
-            "enum": ["today", "whenever"]
+            "enum": ["now", "today", "whenever"]
           },
           "answerBy": {
             "description": "When you need the answer: ISO-8601 with its offset ('2026-11-05T17:00:00Z'). Due within the hour, it is their top priority.",
@@ -4235,7 +4235,7 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"]
+                            "enum": ["now", "today", "whenever"]
                           },
                           "answerBy": {
                             "description": "ISO-8601 with offset",
@@ -4556,7 +4556,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -4898,7 +4898,7 @@
                           },
                           "urgency": {
                             "type": "string",
-                            "enum": ["today", "whenever"]
+                            "enum": ["now", "today", "whenever"]
                           },
                           "answerBy": {
                             "description": "ISO-8601 with offset",
@@ -5292,7 +5292,7 @@
                     },
                     "urgency": {
                       "type": "string",
-                      "enum": ["today", "whenever"]
+                      "enum": ["now", "today", "whenever"]
                     },
                     "answerBy": {
                       "description": "ISO-8601 with offset",
@@ -8471,7 +8471,7 @@
               },
               "urgency": {
                 "type": "string",
-                "enum": ["today", "whenever"]
+                "enum": ["now", "today", "whenever"]
               },
               "answerBy": {
                 "description": "ISO-8601 with offset",

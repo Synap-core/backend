@@ -354,6 +354,7 @@ export {
   holdProblem,
   holdDevMovesRef,
   holdDevRefLabel,
+  untilFactLabel,
   holdWokenBy,
   parseHoldDevRef,
   parseHoldMovesRef,

@@ -60,7 +60,6 @@ import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
 import {
   ASK_ANSWER_BY_PAST_MESSAGE,
-  ASK_LIMITS,
   ASK_LOOKED_AT_KINDS,
   AnswerProvenanceSchema,
   AskAnswerValueSchema,
@@ -72,22 +71,19 @@ import {
   askFingerprint,
   effectiveSlotAsk,
   type AnswerProvenance,
-  type Ask,
   type AskAnswerValue,
   type AskCause,
   type AskSnapshot,
-  type AskUrgency,
   type PendingRelayedAnswer,
 } from "@synap-core/types/ask";
+import { AskSlotWireFieldsSchema } from "@synap-core/types/ask/envelope";
 import type {
   OutputRefKind,
   SlotAnswerProvenance,
   SlotAnswerValue,
-  SlotAsk,
   SlotAskCause,
   SlotAskLookedAtKind,
   SlotAskSnapshot,
-  SlotAskUrgency,
   SlotBlocks,
   SlotClearedBy,
   SlotPendingRelay,
@@ -685,18 +681,6 @@ export const slotClearedByWireSchema = z.union([
   z.object({ capability: z.string().trim().min(1).max(120) }).strict(),
 ]);
 
-/**
- * `unblocksTarget` on the wire (`SlotUnblocksTarget`): exactly ONE key of the
- * same session — an output or a criterion. Whether that key exists is read
- * when the answer re-checks it, never at the parse: an output can be declared
- * after the ask.
- */
-const targetKeySchema = z.string().trim().min(1).max(80);
-export const unblocksTargetWireSchema = z.union([
-  z.object({ output: targetKeySchema }).strict(),
-  z.object({ criterion: targetKeySchema }).strict(),
-]);
-
 export const expectedOutputWireSchema = z.object({
   kind: z.string(),
   label: z.string(),
@@ -735,21 +719,10 @@ export const expectedOutputWireSchema = z.object({
   // half and would reject writes the merge is designed to accept.
   owner: z.enum(["human", "agent"]).optional(),
   blockedReason: z.enum(BLOCKED_REASONS).optional(),
-  why: z.string().max(500).optional(),
-  // WHAT MOVES on the person's answer — the agent's declaration, like `why`
-  // (decision E). Required when an agent hands a slot over
-  // (`slotsMissingUnblocks`), not at the parse: a wholesale patch may carry a
-  // stored slot that predates it.
-  unblocks: z
-    .string()
-    .trim()
-    .min(1)
-    .max(ASK_LIMITS.unblocksMaxChars)
-    .optional(),
-  // The same, as data: the ONE output or criterion of this session the
-  // answer re-checks (`SlotUnblocksTarget`, work-model W5). Optional; the prose
-  // line above is what the person reads.
-  unblocksTarget: unblocksTargetWireSchema.optional(),
+  // The question's fields (why, unblocks, unblocksTarget, subjectKey,
+  // resolvesWhen, lapses, receipts), defined once in `@synap-core/types/ask/
+  // envelope`; shape only, no clock. Who may write each: SERVER_STAMPED below.
+  ...AskSlotWireFieldsSchema.shape,
   // Server-stamped alongside `owner: 'human'` (see `reconcileOwedSince`). It is
   // ON the wire only so a caller round-tripping a stored slot does not lose it
   // at the parse — never so a client can author a time it did not observe; the
@@ -837,15 +810,15 @@ export const expectedOutputWireSchema = z.object({
 }) satisfies z.ZodType<ExpectedOutput, ExpectedOutput>;
 
 /**
- * COMPILE-TIME PARITY between the dependency-free structural mirror in
- * `@synap/playbooks` (`SlotAsk`, `SlotAnswerValue`) and the zod-inferred types
- * of the ONE schema in `@synap-core/types/ask`. MUTUAL assignability: a field
- * added, removed or retyped on either side makes one direction fail, the alias
- * resolves to `never`, and the build stops. (The wire's `satisfies` above only
- * checks one direction per io.)
+ * COMPILE-TIME PARITY between the structural mirrors in `@synap/playbooks`
+ * (`SlotAnswerValue`, `SlotAskSnapshot`…) and the zod-inferred types of the
+ * ONE schema in `@synap-core/types/ask`. MUTUAL assignability: a REQUIRED
+ * field added, removed or retyped on either side makes one direction fail, the
+ * alias resolves to `never`, and the build stops. (The wire's `satisfies`
+ * above only checks one direction per io.) It cannot see an OPTIONAL field
+ * present on one side only: that assigns both ways.
  */
 type _Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const _askParity: _Mutual<SlotAsk, Ask> = true;
 const _answerValueParity: _Mutual<SlotAnswerValue, AskAnswerValue> = true;
 const _askSnapshotParity: _Mutual<SlotAskSnapshot, AskSnapshot> = true;
 const _provenanceParity: _Mutual<SlotAnswerProvenance, AnswerProvenance> = true;
@@ -853,12 +826,8 @@ const _pendingRelayParity: _Mutual<SlotPendingRelay, PendingRelayedAnswer> =
   true;
 const _askCauseParity: _Mutual<SlotAskCause, AskCause> = true;
 void _askCauseParity;
-// The ask's urgency hint, mirrored by hand in `@synap/playbooks`.
-const _urgencyParity: _Mutual<SlotAskUrgency, AskUrgency> = true;
-void _urgencyParity;
 void _provenanceParity;
 void _pendingRelayParity;
-void _askParity;
 void _answerValueParity;
 void _askSnapshotParity;
 // "What I looked at" cites only kinds the ref floor can adjudicate: the leaf's
@@ -1039,6 +1008,22 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The output → subject edge receipt (`satisfy-expected-output.ts`). An agent
   // that could author it would claim a link nobody wrote.
   "subjectEdge",
+  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable,
+  // until the question door (`fileAsk`, A3) is their one writer: it checks an
+  // envelope first (a key's format, a wait on the asker's OWN session, a lapse
+  // at most 14 days out), which a wholesale patch would skip. An agent that
+  // could author them through a patch would keep its question alive past its
+  // lapse, close it on an event of another person's session, or file it under
+  // another question's subject.
+  "subjectKey",
+  "resolvesWhen",
+  "lapsesAt",
+  "onLapse",
+  // The two receipts of a question that closed without an answer. An agent
+  // that could author them would retire its own question as "resolved" or
+  // "merged" with no event and no question behind it.
+  "resolvedBy",
+  "mergedInto",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**

@@ -266,7 +266,7 @@ export function holdDevMovesRef(ref: HoldDevRef): string {
  * `goal/marks.ts`), the waiting-on ref (`holdWaitingOnRef`, api) and the
  * watcher's dev signals.
  */
-export function holdDevRefLabel(ref: HoldDevRef): string {
+export function untilFactLabel(ref: HoldDevRef): string {
   switch (ref.kind) {
     case "pr":
       return `${repoName(ref.repo)}#${ref.number}`;
@@ -278,6 +278,9 @@ export function holdDevRefLabel(ref: HoldDevRef): string {
       return "AI availability";
   }
 }
+
+/** The same function under its first name (callers outside this file keep it). */
+export const holdDevRefLabel = untilFactLabel;
 
 const repoName = (repo: string) => repo.split("/").pop() ?? repo;
 

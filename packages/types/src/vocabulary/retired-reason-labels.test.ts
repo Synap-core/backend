@@ -18,6 +18,16 @@ describe("resolveRetiredReasonLabel", () => {
     expect(resolveRetiredReasonLabel("param_supplied")).toBe(
       "Value already given"
     );
+    // The question's own ends (plan b4e8769a §11.4).
+    expect(resolveRetiredReasonLabel("lapsed")).toBe("No answer in time");
+    expect(resolveRetiredReasonLabel("resolved")).toBe("Closed by itself");
+    expect(resolveRetiredReasonLabel("merged")).toBe(
+      "Merged into another question"
+    );
+    expect(resolveRetiredReasonLabel("answered_elsewhere")).toBe(
+      "Answered elsewhere"
+    );
+    expect(resolveRetiredReasonLabel("dropped")).toBe("Dropped");
   });
 
   it("humanizes an unknown value instead of leaking it, and blanks absence", () => {
