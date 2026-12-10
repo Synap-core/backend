@@ -1162,39 +1162,98 @@ PY
     if [ -s "$tmp" ] && chmod 644 "$tmp" && mv -f -T "$tmp" "$d/results.json" 2>/dev/null; then :; else rm -f "$tmp"; fi
 }
 
-# What the recovery kit says about the added destinations. PENDING the
-# founder's answer ("Recovery kit: added destinations", session 095fd53a):
-# until then the password and each destination's repository, without its
-# credentials. The one place to change when the answer lands.
+# What the recovery kit says (founder, 10 Dec 2026: "The kit lists every
+# destination with its credentials"): the password, the .env repository with
+# its BACKUP_* credentials when there is one, and every added destination with
+# its repository and its credentials, as plan.json carries them (resolved from
+# the vault by the backend, design §1.3). Written only into the kit.
 _bk_kit_for_destinations() { # <password file>
+    local repo v kv
     printf '\n%s\n' "═══════════════════════ SYNAP BACKUP RECOVERY KIT ═══════════════════════"
     printf '%s\n' "Password   : $(cat "$1")"
+    repo="$(_bk_cfg BACKUP_REPOSITORY)"
+    if [ -n "$repo" ]; then
+        printf '%s\n' "Repository : $repo"
+        for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION B2_ACCOUNT_ID B2_ACCOUNT_KEY RESTIC_REST_USERNAME RESTIC_REST_PASSWORD; do
+            kv="$(_bk_cfg "BACKUP_$v")"; [ -n "$kv" ] && printf '%s\n' "BACKUP_$v=$kv"
+        done
+    fi
     _bk_plan_repos | while IFS="$(printf '\t')" read -r _id _files _repo; do
         printf '%s\n' "Repository : $_repo"
+        _bk_plan_repo_env "$_id" | while IFS= read -r _kv; do
+            [ -n "$_kv" ] && printf '%s\n' "  $_kv"
+        done
     done
-    printf '%s\n' "Each repository above is a place this pod copies to; its keys are the"
-    printf '%s\n' "ones you gave when you added it."
-    printf '%s\n' "SAVE THIS IN TWO PLACES YOU CONTROL. Without it the backups cannot be read."
+    printf '%s\n' "Restore on a fresh host: put the password in a file (umask 077), then"
+    printf '%s\n' "  RESTIC_REPOSITORY=<a repository above> <its credentials above> \\"
+    printf '%s\n' "  ./synap restore --from-snapshot latest --password-file <that file>"
+    printf '%s\n' "SAVE THIS IN TWO PLACES YOU CONTROL. It is not in the snapshots and not in"
+    printf '%s\n' "any log. Without it the backups cannot be read."
     printf '%s\n\n' "═════════════════════════════════════════════════════════════════════════"
+}
+
+# The added destinations as the kit lists them, as one digest ("none" for
+# none): when it changes, the kit is written again and waits to be saved.
+_bk_kit_destinations_sig() {
+    python3 - "$(_bk_plan_dir)/plan.json" <<'PY' 2>/dev/null || true
+import hashlib, json, sys
+try:
+    p = json.load(open(sys.argv[1]))
+except Exception:
+    p = {}
+rs = sorted([[r.get("id"), r.get("repository"), sorted((r.get("env") or {}).items())]
+             for r in p.get("repositories") or []], key=str)
+print(hashlib.sha256(json.dumps(rs, sort_keys=True).encode()).hexdigest() if rs else "none")
+PY
+}
+
+# The whole kit, made by mktemp in state/backup/ (root's) and renamed into
+# state/kit/ (the backend's: never written through a link planted there,
+# finding d40fbb18), then given to the backend's uid like _bk_kit_layout does.
+_bk_kit_write() { # <password file>
+    local own tmp kit
+    own="$(_bk_state_dir)/backup"; kit="$(_bk_kit_file)"
+    _bk_kit_layout || return 1
+    (umask 077 && mkdir -p "$own") 2>/dev/null || return 1
+    [ -d "$own" ] && [ ! -L "$own" ] || return 1
+    tmp="$(mktemp "$own/.kit.XXXXXX" 2>/dev/null)" || return 1
+    if _bk_kit_for_destinations "$1" > "$tmp" && chmod 600 "$tmp" && mv -f -T "$tmp" "$kit" 2>/dev/null; then
+        if [ "$(id -u)" = 0 ]; then chown "$_BK_BACKEND_UID" "$kit" 2>/dev/null || true; fi
+        return 0
+    fi
+    rm -f "$tmp"; return 1
+}
+
+# Adding or removing a destination changes what the kit must say: written
+# again, and marked pending so Backups asks to save it again. A kit already
+# saying this set of destinations is left alone (no churn).
+_bk_kit_sync() {
+    local pw stamp sig
+    pw="$(_bk_password_file)"
+    [ -s "$pw" ] && [ -n "$(_bk_plan enabled)" ] || return 0
+    stamp="$(_bk_state_dir)/backup/.kit-destinations"
+    sig="$(_bk_kit_destinations_sig)"
+    [ -n "$sig" ] || return 0
+    [ "$(cat "$stamp" 2>/dev/null || echo none)" = "$sig" ] && return 0
+    _bk_kit_write "$pw" || { _pgs_err "[backup] could not write the recovery kit for the added destinations"; return 1; }
+    printf '%s\n' "$sig" > "$stamp"
+    _bk_kit_mark pending
+    _pgs_log "[backup] the destinations changed: the recovery kit was written again and waits to be saved"
 }
 
 # A pod with no backup password yet (self-hosted, nothing off-site): the first
 # added destination creates it, and the recovery kit, marked pending so
 # Backups asks the owner to save it (W2b default A, named in the PR).
 _bk_dest_ensure_password() {
-    local pw kit
+    local pw
     pw="$(_bk_password_file)"
     [ -s "$pw" ] && return 0
     _bk_ensure_restic || return 1
     (umask 077 && mkdir -p "$(dirname "$pw")" && chmod 700 "$(dirname "$pw")" \
         && od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$pw.new" && chmod 600 "$pw.new") \
         || { rm -f "$pw.new"; return 1; }
-    kit="$(_bk_kit_file)"
-    (_bk_kit_layout && umask 077 && _bk_kit_for_destinations "$pw.new" > "$kit.new" \
-        && chmod 600 "$kit.new" && mv -f "$kit.new" "$kit") \
-        || { rm -f "$pw.new" "$kit.new"; return 1; }
     mv "$pw.new" "$pw" || return 1
-    _bk_kit_mark pending
+    _bk_kit_sync
     _pgs_log "[backup] backup password created for the added destinations; the recovery kit waits to be saved"
 }
 
@@ -1203,13 +1262,14 @@ _bk_dest_ensure_password() {
 _bk_push_destinations() { # <dump dir> <fingerprint> <trigger>
     local d="$1" fp="$2" trigger="${3:-manual}" repos limit stage out sid
     repos="$(_bk_plan_repos)"
-    [ -n "$repos" ] || return 0
+    [ -n "$repos" ] || { _bk_kit_sync || true; return 0; }
     if ! _bk_dest_ensure_password; then
         printf '%s\n' "$repos" | while IFS="$(printf '\t')" read -r id _f _r; do
             _bk_dest_result "$id" failed "" "no backup password: it could not be created"
         done
         return 1
     fi
+    _bk_kit_sync || true
     limit="$(_bk_cfg BACKUP_PUSH_TIMEOUT_SECONDS)"; limit="${limit:-1800}"
     stage="$(_bk_backups_dir)/.minio-mirror"
     printf '%s\n' "$repos" | while IFS="$(printf '\t')" read -r id files repo; do
