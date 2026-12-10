@@ -65,6 +65,7 @@ import {
  * 31 adds the block actions the host knows (`blockActions`: `answer-ask`,
  * `set-project-icon`, `set-space-icon`) to the shape: a bundle that sends
  * `set-space-icon` needs a pod that has it.
+ * 32 adds `relations.from` and its list param `sourceIds`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -97,6 +98,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   29: "63868b6d12d47a6016944362183eb0a6a18781d6cb5486ebef203d397c90c8cf",
   30: "642bd0a1bd45e97d9dd1c36f9ec00867bfb9b1062a9411e9b94ae139784758d9",
   31: "2c0bb570a5f9af28d7b6fad43ad348bd85343c38371fb1f9d831ad09f2963741",
+  32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
 };
 
 describe("the frame contract's version", () => {

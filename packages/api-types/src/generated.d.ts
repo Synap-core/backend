@@ -8046,6 +8046,12 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "propertyDefs.list": readonly [
 		"profileId"
 	];
+	readonly "relations.from": readonly [
+		"sourceIds",
+		"type",
+		"limit",
+		"offset"
+	];
 	readonly "search.records": readonly [
 		"query",
 		"collections",
