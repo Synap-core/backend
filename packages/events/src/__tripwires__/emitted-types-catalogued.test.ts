@@ -11,7 +11,7 @@
  *
  * WHAT IT SCANS (derived: every `.ts` under `apps/` and `packages/`, tests and
  * fixtures excluded, comments stripped), each door's own argument:
- *   - `emitSideEffects`, `recordDomainMutation` (the FAN-OUT doors):
+ *   - `emitSideEffects`, `recordDomainMutation`, `fanOutSideEffects` (the FAN-OUT doors):
  *     `${subjectType}.${action}.completed`;
  *   - `auditLog`, `createUnifiedEvent`: `${subjectType}.${action}.${phase}`;
  *   - `logEvent(userId, <type>, …)`: its second argument;
@@ -101,6 +101,10 @@ const MATCHER_WITHOUT_WORKSPACE = (type: string) =>
 const UNRESOLVED_CEILING: Record<string, number> = {
   emitSideEffects: 7,
   recordDomainMutation: 5,
+  // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts and
+  // side-effects.ts (a variable), and `fanOutSideEffects(build(row))` in
+  // inbound-delivery.ts (its builder is read by the builder pass).
+  fanOutSideEffects: 3,
   auditLog: 14,
   createUnifiedEvent: 3,
   logEvent: 1,
@@ -343,6 +347,7 @@ function scan(): Scan {
     for (const door of [
       "emitSideEffects",
       "recordDomainMutation",
+      "fanOutSideEffects",
       "auditLog",
       "createUnifiedEvent",
     ]) {
