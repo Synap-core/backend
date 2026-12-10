@@ -1,24 +1,33 @@
 /**
  * HOLDS WRITE WAITS (Waits plan W2, decision W1 "hybrid"): a hold stays the
  * pause's description (`on`, `ref`, `reason`, recorded in the transition that
- * entered the pause), and its CONDITION becomes one `waits` row: its `until`,
- * its resume and its `reviewBy`.
+ * entered the pause), and its CONDITION becomes `waits` rows. A hold with an
+ * `until` makes TWO Waits (lead decision, 10 Dec 2026: the review must never
+ * end the resume, so a PR merging after the 14-day review still resumes):
  *
- *  - `until` → the Wait's `until`, in the one grammar (`waitUntilOf`);
- *  - the resume → `then: { kind: "resume" }`; a session's CHECK GATE hold
- *    (`check:<stage>`) is never only un-paused, it is re-graded, so its Wait
- *    says `regrade_gate`;
- *  - `reviewBy` → `lapsesAt`, with a `notify` lapse (`signal: review_due`):
- *    the same review the status watcher raises off the hold today.
- *  - `since` = the hold's `since` (when the pause began: the look-back reads
- *    facts against it); `origin` = `hold`; the owner = the move's person.
+ *  1. THE RESUME WAIT: `until` = the hold's `until` (the one grammar,
+ *     `waitUntilOf`); `then: resume` (a session's CHECK GATE hold,
+ *     `check:<stage>`, is re-graded, never only un-paused: `regrade_gate`).
+ *     No `reviewBy` lapse: a safety lapse {@link HOLD_RESUME_SAFETY_LAPSE_DAYS}
+ *     after `since`, whose `onLapse` says "still waiting" and ends it (no Wait
+ *     without a lapse);
+ *  2. THE REVIEW WAIT, when the hold has a `reviewBy`: `until
+ *     date:<reviewBy>`, `then: notify` (`signal: review_due`). It fires once,
+ *     at review time; the resume Wait goes on waiting.
+ *
+ * Both: `since` = the hold's `since` (the look-back reads facts against it),
+ * `origin` = `hold`, owner = the move's person; a role's pause is its own
+ * (`subject_part` = `facet:<id>`). A hold with NO `until` makes no Wait at
+ * all: nothing resumes it, and its review stays the status watcher's (which
+ * reads `reviewBy` off the hold, as today), so a reaper's `stale` writes no
+ * row.
  *
  * {@link bindHoldWaits} runs inside every pause door's transaction, just
  * before the transitions are owed (`applyStatusMove`, `setSessionStatus`,
- * `setRunStatus`, `TrackRepository.transitionStatus`), and stamps the Wait's
- * id on the hold (`RecordedHold.waitId`): the pause and its Wait commit
- * together, or neither does. A hold with no `until` makes no Wait (nothing
- * resumes it). A hold carried by a `paused → paused` move keeps its Wait.
+ * `setRunStatus`, `TrackRepository.transitionStatus`), and stamps both ids on
+ * the hold (`RecordedHold.waitId`, `reviewWaitId`): the pause and its Waits
+ * commit together, or neither does. A hold carried by a `paused → paused`
+ * move keeps its Waits.
  *
  * What a Wait does NOT need from the doors: leaving the pause. The evaluator
  * (`@synap/jobs` `workers/waits.ts`) reads the subject's CURRENT hold before
@@ -59,13 +68,28 @@ const logger = createLogger({ module: "hold-waits" });
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
+const DAY_MS = 86_400_000;
+
 /** The `origin` of every Wait a hold makes. */
 export const HOLD_WAIT_ORIGIN = "hold";
 
-/** What a hold's Wait does when its `reviewBy` passes (plan decision W4). */
-export const HOLD_REVIEW_LAPSE: WaitEffect = {
+/**
+ * How long a resume Wait waits before it says "still waiting" and ends: a
+ * DEFAULT (lead decision, 10 Dec 2026), listed in the PR for the founder to
+ * change. Only the Wait ends; the pause and its hold stand.
+ */
+export const HOLD_RESUME_SAFETY_LAPSE_DAYS = 90;
+
+/** What the review Wait does at `reviewBy` (plan decision W4). */
+export const HOLD_REVIEW_SIGNAL: WaitEffect = {
   kind: "notify",
   params: { signal: "review_due" },
+};
+
+/** What the resume Wait does at its safety lapse. */
+export const HOLD_STILL_WAITING_SIGNAL: WaitEffect = {
+  kind: "notify",
+  params: { signal: "still_waiting" },
 };
 
 /** The hold a session's check gate records (`check:<stage>`, api stage-gate.ts). */
@@ -95,42 +119,70 @@ export function holdWaitPart(
   return facetId ? `facet:${facetId}` : null;
 }
 
+/** The Waits one hold makes (see the header). */
+export interface HoldWaitInputs {
+  resume: CreateWaitInput;
+  review: CreateWaitInput | null;
+}
+
+const validDate = (iso: string | null | undefined): Date | null => {
+  if (!iso) return null;
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? null : at;
+};
+
 /**
- * The Wait a hold makes, or null when it makes none (no `until`). Pure: the
- * one mapping the doors and the backfill share.
+ * The Waits a hold makes, or null when it makes none (no `until`). Pure: the
+ * one mapping the doors, the backfill and the evaluator's match share.
  */
-export function holdWaitInput(
+export function holdWaitInputs(
   subject: HoldWaitSubject,
   hold: RecordedHold
-): CreateWaitInput | null {
+): HoldWaitInputs | null {
   if (!hold.until) return null;
-  const lapsesAt = hold.reviewBy ? new Date(hold.reviewBy) : null;
-  return {
+  const since = new Date(hold.since);
+  const base = {
     userId: subject.userId,
     workspaceId: subject.workspaceId,
     subjectType: subject.subjectType,
     subjectId: subject.subjectId,
     subjectPart: holdWaitPart(subject.facetId),
-    until: hold.until,
-    then: {
-      kind: isCheckGateHold(subject.subjectType, hold)
-        ? "regrade_gate"
-        : "resume",
-    },
-    lapsesAt: lapsesAt && !Number.isNaN(lapsesAt.getTime()) ? lapsesAt : null,
-    onLapse:
-      lapsesAt && !Number.isNaN(lapsesAt.getTime()) ? HOLD_REVIEW_LAPSE : null,
-    since: new Date(hold.since),
+    since,
     cause: subject.cause ?? null,
     origin: HOLD_WAIT_ORIGIN,
+  };
+  const reviewBy = validDate(hold.reviewBy);
+  return {
+    resume: {
+      ...base,
+      until: hold.until,
+      then: {
+        kind: isCheckGateHold(subject.subjectType, hold)
+          ? "regrade_gate"
+          : "resume",
+      },
+      lapsesAt: new Date(
+        since.getTime() + HOLD_RESUME_SAFETY_LAPSE_DAYS * DAY_MS
+      ),
+      onLapse: HOLD_STILL_WAITING_SIGNAL,
+    },
+    review: reviewBy
+      ? {
+          ...base,
+          until: { date: reviewBy.toISOString() },
+          then: HOLD_REVIEW_SIGNAL,
+          lapsesAt: null,
+          onLapse: null,
+        }
+      : null,
   };
 }
 
 const sameTime = (a: Date | null, b: Date | null | undefined) =>
   (a?.getTime() ?? null) === (b?.getTime() ?? null);
 
-/** Is this waiting Wait the one this hold makes (same until, effect, since, lapse)? */
-function waitIsHold(wait: WaitRecord, input: CreateWaitInput): boolean {
+/** Is this Wait the one this input makes (same until, effect, since, lapse)? */
+function waitIsInput(wait: WaitRecord, input: CreateWaitInput): boolean {
   const until = waitUntilOf(input.until);
   return (
     until != null &&
@@ -145,22 +197,44 @@ function waitIsHold(wait: WaitRecord, input: CreateWaitInput): boolean {
 /**
  * Where a hold's Wait stands against the subject's CURRENT hold (read by the
  * caller with `listHolds`): `same` = the pause it was made for still stands
- * (its id is on the hold, or, for a hold recorded before W2, the same
- * `since` and `until`); `replaced` = the thing is paused on ANOTHER hold;
- * `gone` = the thing is no longer paused.
+ * (its id is on the hold, or, for a hold recorded before W2, it is one of the
+ * Waits that hold makes: same `until`, effect and `since`); `replaced` = the
+ * thing is paused on ANOTHER hold; `gone` = the thing is no longer paused.
  */
 export function holdStillWaits(
-  current: Pick<CurrentHold, "hold"> | null | undefined,
-  wait: Pick<WaitRecord, "id" | "untilRef" | "untilTo" | "since">
+  current: Pick<CurrentHold, "hold" | "subjectType"> | null | undefined,
+  wait: Pick<
+    WaitRecord,
+    "id" | "untilRef" | "untilTo" | "since" | "then" | "subjectType"
+  >
 ): "same" | "replaced" | "gone" {
   if (!current) return "gone";
   const hold = current.hold;
-  if (hold.waitId) return hold.waitId === wait.id ? "same" : "replaced";
-  const until = waitUntilOf(hold.until);
-  return until != null &&
-    until.ref === wait.untilRef &&
-    until.to === wait.untilTo &&
-    Date.parse(hold.since) === wait.since.getTime()
+  if (hold.waitId || hold.reviewWaitId) {
+    return hold.waitId === wait.id || hold.reviewWaitId === wait.id
+      ? "same"
+      : "replaced";
+  }
+  const made = holdWaitInputs(
+    {
+      subjectType: current.subjectType,
+      subjectId: "",
+      userId: "",
+      workspaceId: null,
+    },
+    hold
+  );
+  const inputs = made ? [made.resume, made.review] : [];
+  return inputs.some((input) => {
+    if (!input || input.then.kind !== wait.then.kind) return false;
+    const until = waitUntilOf(input.until);
+    return (
+      until != null &&
+      until.ref === wait.untilRef &&
+      until.to === wait.untilTo &&
+      sameTime(wait.since, input.since)
+    );
+  })
     ? "same"
     : "replaced";
 }
@@ -181,21 +255,25 @@ export async function currentHoldOf(
   return h ?? null;
 }
 
-type Bound =
-  | { status: "bound"; waitId: string; created: boolean }
-  | { status: "none" }
-  | { status: "invalid"; message: string };
+interface Bound {
+  /** The resume Wait's id and the review Wait's, when bound. */
+  waitId: string | null;
+  reviewWaitId: string | null;
+  created: number;
+  /** Waits that already stood (any state: an ended review is not raised twice). */
+  existed: number;
+  invalid: string[];
+}
 
 /**
- * Bind ONE hold to its Wait, inside the caller's transaction. `known` is the
- * subject's hold Waits in ANY state, read by the caller in one query:
- *  - the Wait this very hold already has (same until, effect, since and
- *    lapse; a `paused → paused` move carrying a hold recorded before W2, or
- *    a second backfill run) is kept, even when it already ended (a lapsed
- *    review is not raised twice);
+ * Bind ONE hold to its Waits, inside the caller's transaction. `known` is
+ * the subject's hold Waits in ANY state, read by the caller in one query:
+ *  - a Wait this very hold already has (same until, effect, since and lapse;
+ *    a `paused → paused` move carrying a hold recorded before W2, or a second
+ *    backfill run) is kept, even when it already ended;
  *  - a WAITING hold Wait of an earlier pause of the same thing no longer
  *    describes the pause: cancelled (`hold_replaced`);
- *  - else a new one is created.
+ *  - else each is created.
  */
 async function bindOne(
   tx: Db | Tx,
@@ -203,9 +281,9 @@ async function bindOne(
   hold: RecordedHold,
   known: readonly WaitRecord[],
   now: Date
-): Promise<Bound> {
-  const input = holdWaitInput(subject, hold);
-  if (!input) return { status: "none" };
+): Promise<Bound | null> {
+  const made = holdWaitInputs(subject, hold);
+  if (!made) return null;
   const part = holdWaitPart(subject.facetId);
   const mine = known.filter(
     (w) =>
@@ -213,25 +291,57 @@ async function bindOne(
       w.subjectId === subject.subjectId &&
       w.subjectPart === part
   );
-  const same =
-    mine.find((w) => w.state === "waiting" && waitIsHold(w, input)) ??
-    mine.find((w) => waitIsHold(w, input));
+  const bound: Bound = {
+    waitId: null,
+    reviewWaitId: null,
+    created: 0,
+    existed: 0,
+    invalid: [],
+  };
+  const kept = new Set<string>();
+  const plan: Array<["waitId" | "reviewWaitId", CreateWaitInput]> = [
+    ["waitId", made.resume],
+  ];
+  if (made.review) plan.push(["reviewWaitId", made.review]);
+  const same = new Map<string, WaitRecord>();
+  for (const [key, input] of plan) {
+    const hit =
+      mine.find((w) => w.state === "waiting" && waitIsInput(w, input)) ??
+      mine.find((w) => waitIsInput(w, input));
+    if (hit) {
+      same.set(key, hit);
+      kept.add(hit.id);
+    }
+  }
   for (const w of mine) {
-    if (w.id === same?.id || w.state !== "waiting") continue;
+    if (kept.has(w.id) || w.state !== "waiting") continue;
     await cancelWait(tx, { id: w.id, outcomeCode: "hold_replaced" }, now);
   }
-  if (same) return { status: "bound", waitId: same.id, created: false };
-  const made = await createWait(tx, input, now);
-  switch (made.status) {
-    case "created":
-      return { status: "bound", waitId: made.wait.id, created: true };
-    case "exists":
-      // Another pause door made it between our read and our insert (the
-      // subject's row lock makes that a bug, not a race): its Wait stands.
-      return { status: "bound", waitId: made.wait.id, created: false };
-    case "invalid":
-      return { status: "invalid", message: made.message };
+  for (const [key, input] of plan) {
+    const hit = same.get(key);
+    if (hit) {
+      bound[key] = hit.id;
+      bound.existed++;
+      continue;
+    }
+    const r = await createWait(tx, input, now);
+    switch (r.status) {
+      case "created":
+        bound[key] = r.wait.id;
+        bound.created++;
+        break;
+      case "exists":
+        // Another pause door made it between our read and our insert (the
+        // subject's row lock makes that a bug, not a race): its Wait stands.
+        bound[key] = r.wait.id;
+        bound.existed++;
+        break;
+      case "invalid":
+        bound.invalid.push(r.message);
+        break;
+    }
   }
+  return bound;
 }
 
 /** The hold Waits of these things, in any state, in one read (the subject index). */
@@ -252,13 +362,13 @@ async function holdWaitsOf(
 
 /**
  * THE PAUSE DOORS' STEP (see the header): for every transition INTO a pause
- * that records a new hold with an `until`, bind its Wait and stamp its id on
- * the hold, in the caller's transaction, before the transitions are owed.
+ * that records a new hold with an `until`, bind its Waits and stamp their ids
+ * on the hold, in the caller's transaction, before the transitions are owed.
  * Every other transition is left as it is, and reads nothing.
  *
  * A Wait the door cannot store (`invalid`: a bug, since the hold rule judged
  * the same `until`) never refuses the person's pause: it is logged, and the
- * hold keeps no `waitId` (hold-resume still resumes it during the dual-run).
+ * hold keeps no id for it (hold-resume still resumes it during the dual-run).
  */
 export async function bindHoldWaits(
   tx: Db | Tx,
@@ -289,19 +399,23 @@ export async function bindHoldWaits(
       known,
       new Date(t.recordedAt)
     );
-    if (bound.status === "bound") {
-      // A carried hold object is the one read off the log: copy, never
-      // mutate what another reader holds.
-      t.hold = { ...t.hold, waitId: bound.waitId };
-    } else if (bound.status === "invalid") {
+    if (!bound) continue;
+    // A carried hold object is the one read off the log: copy, never mutate
+    // what another reader holds.
+    t.hold = {
+      ...t.hold,
+      ...(bound.waitId ? { waitId: bound.waitId } : {}),
+      ...(bound.reviewWaitId ? { reviewWaitId: bound.reviewWaitId } : {}),
+    };
+    for (const message of bound.invalid) {
       logger.error(
         {
           subjectType: t.subjectType,
           subjectId: t.subjectId,
           transitionId: t.transitionId,
-          message: bound.message,
+          message,
         },
-        "hold: its Wait could not be stored — the pause stands, hold-resume resumes it"
+        "hold: a Wait could not be stored — the pause stands, hold-resume resumes it"
       );
     }
   }
@@ -310,15 +424,15 @@ export async function bindHoldWaits(
 export interface HoldWaitBackfillCounts {
   /** Current holds (paused things standing on their pause's hold). */
   liveHolds: number;
-  /** …of which have an `until` (the ones a Wait carries). */
+  /** …of which have an `until` (the ones that make Waits). */
   withUntil: number;
   /** Waiting hold Waits before and after the run. */
   waitingBefore: number;
   waitingAfter: number;
-  /** Waits this run made, and holds whose Wait already stood. */
+  /** Waits this run made, and Waits that already stood (any state). */
   created: number;
   alreadyBound: number;
-  /** Holds whose Wait could not be stored (logged, each). */
+  /** Waits that could not be stored (logged, each). */
   invalid: number;
 }
 
@@ -331,13 +445,14 @@ async function countWaitingHoldWaits(db: Db): Promise<number> {
 }
 
 /**
- * THE BACKFILL (Waits plan W2): every live hold with an `until` gets its Wait
- * (`origin` hold, `since` = `hold.since`, `lapsesAt` = `reviewBy`). Idempotent:
- * a hold whose Wait already stands is counted, not written again (the same
- * binding the doors use), so a second run creates nothing. The transition log
- * is not rewritten: a backfilled hold carries no `waitId` and is matched to
- * its Wait by `since` and `until` ({@link holdStillWaits}). Counted before and
- * after, and returned.
+ * THE BACKFILL (Waits plan W2): every live hold with an `until` gets its
+ * Waits (`origin` hold, `since` = `hold.since`: the resume Wait with its
+ * safety lapse, and the review Wait at `reviewBy` when it has one; a review
+ * date already past fires at the next tick). Idempotent: a Wait that already
+ * stands is counted, not written again (the same binding the doors use), so
+ * a second run creates nothing. The transition log is not rewritten: a
+ * backfilled hold carries no ids and is matched to its Waits by `since` and
+ * `until` ({@link holdStillWaits}). Counted before and after, and returned.
  */
 export async function backfillHoldWaits(
   db: Db,
@@ -366,19 +481,19 @@ export async function backfillHoldWaits(
         now
       );
     });
-    if (bound.status === "bound") {
-      if (bound.created) created++;
-      else alreadyBound++;
-    } else if (bound.status === "invalid") {
-      invalid++;
+    if (!bound) continue;
+    created += bound.created;
+    alreadyBound += bound.existed;
+    invalid += bound.invalid.length;
+    for (const message of bound.invalid) {
       logger.error(
         {
           subjectType: h.subjectType,
           subjectId: h.subjectId,
           transitionId: h.transitionId,
-          message: bound.message,
+          message,
         },
-        "hold backfill: its Wait could not be stored"
+        "hold backfill: a Wait could not be stored"
       );
     }
   }

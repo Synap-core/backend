@@ -80,6 +80,7 @@ import {
 } from "@synap/database";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+import { HOLD_RESUME_SAFETY_LAPSE_DAYS } from "@synap/database";
 import { handleHoldResume, registerHoldResumeFollowUp } from "./hold-resume.js";
 import {
   WAITS_QUEUE,
@@ -143,6 +144,12 @@ const waitsOf = async (subjectId: string) =>
       [subjectId]
     )
   ).rows;
+/** The hold's RESUME Wait (resume, or a check gate's re-grade), newest first. */
+const resumeWaitOf = async (subjectId: string) =>
+  (await waitsOf(subjectId)).filter((w) => w.then.kind !== "notify").at(-1);
+/** The hold's REVIEW Wait (`date:<reviewBy>`, then notify), newest first. */
+const reviewWaitOf = async (subjectId: string) =>
+  (await waitsOf(subjectId)).filter((w) => w.then.kind === "notify").at(-1);
 const statusOf = async (id: string) =>
   (
     await q<{ status: string }>(
@@ -267,7 +274,7 @@ beforeEach(() => {
 });
 
 describe("a pause writes its Wait (the doors)", () => {
-  it("records one Wait in the pause's transaction — until, resume, since, reviewBy as a signal lapse — and stamps its id on the hold", async () => {
+  it("records TWO Waits in the pause's transaction — the resume (safety lapse, no review lapse) and the review — and stamps both ids on the hold", async () => {
     const thing = await session();
     const waiter = await session();
     const reviewBy = at(3 * DAY);
@@ -276,26 +283,46 @@ describe("a pause writes its Wait (the doors)", () => {
       { moves: `focus_session:${thing}`, to: "done" },
       { reviewBy }
     );
-    const [wait] = await waitsOf(waiter);
-    expect(wait).toMatchObject({
+    expect(await waitsOf(waiter)).toHaveLength(2);
+    const resume = await resumeWaitOf(waiter);
+    const review = await reviewWaitOf(waiter);
+    const since = pauseMove.hold!.since;
+    expect(resume).toMatchObject({
       user_id: "u1",
       subject_type: "focus_session",
       until_ref: `focus_session:${thing}`,
       until_to: "done",
       then: { kind: "resume" },
-      on_lapse: { kind: "notify", params: { signal: "review_due" } },
+      on_lapse: { kind: "notify", params: { signal: "still_waiting" } },
       state: "waiting",
       origin: "hold",
     });
-    expect(new Date(wait!.since).toISOString()).toBe(pauseMove.hold!.since);
-    expect(new Date(wait!.lapses_at!).toISOString()).toBe(
+    expect(new Date(resume!.since).toISOString()).toBe(since);
+    // No review lapse: the safety lapse, HOLD_RESUME_SAFETY_LAPSE_DAYS after since.
+    expect(new Date(resume!.lapses_at!).getTime()).toBe(
+      Date.parse(since) + HOLD_RESUME_SAFETY_LAPSE_DAYS * DAY
+    );
+    expect(review).toMatchObject({
+      until_ref: `date:${new Date(reviewBy).toISOString()}`,
+      until_to: null,
+      then: { kind: "notify", params: { signal: "review_due" } },
+      lapses_at: null,
+      state: "waiting",
+      origin: "hold",
+    });
+    expect(new Date(review!.until_at!).toISOString()).toBe(
       new Date(reviewBy).toISOString()
     );
-    // The hold stays the pause's description, and names its Wait.
+    // The hold stays the pause's description, and names both Waits.
     const [owed] = (await movesOf(waiter)).slice(-1);
-    expect(owed!.hold).toMatchObject({ on: "thing", waitId: wait!.id });
-    expect(pauseMove.hold!.waitId).toBe(wait!.id);
-    expect(await waitEvents(wait!.id)).toEqual(["wait.created"]);
+    expect(owed!.hold).toMatchObject({
+      on: "thing",
+      waitId: resume!.id,
+      reviewWaitId: review!.id,
+    });
+    expect(pauseMove.hold!.waitId).toBe(resume!.id);
+    expect(await waitEvents(resume!.id)).toEqual(["wait.created"]);
+    expect(await waitEvents(review!.id)).toEqual(["wait.created"]);
   });
 
   it("a refused pause writes no Wait (one transaction), and a hold with no until makes none", async () => {
@@ -317,22 +344,26 @@ describe("a pause writes its Wait (the doors)", () => {
     expect(await waitsOf(waiter)).toEqual([]);
   });
 
-  it("a new hold on a paused thing cancels the Wait it replaces; a carried hold keeps its Wait", async () => {
+  it("a new hold on a paused thing cancels the Waits it replaces; a carried hold keeps its Waits", async () => {
     const a = await session();
     const b = await session();
     const waiter = await session();
     await pause(waiter, { moves: `focus_session:${a}` });
-    const [first] = await waitsOf(waiter);
-    // The reaper's paused → stale carries the hold: same Wait.
+    const first = await resumeWaitOf(waiter);
+    const firstReview = await reviewWaitOf(waiter);
+    // The reaper's paused → stale carries the hold: same Waits.
     await setSessionStatus(db, {
       sessionId: waiter,
       from: "paused",
       to: "stale",
       actor: { kind: "system" },
     });
-    expect((await movesOf(waiter)).at(-1)!.hold!.waitId).toBe(first!.id);
-    expect(await waitsOf(waiter)).toHaveLength(1);
-    // A re-hold on another thing: the first Wait no longer describes it.
+    expect((await movesOf(waiter)).at(-1)!.hold).toMatchObject({
+      waitId: first!.id,
+      reviewWaitId: firstReview!.id,
+    });
+    expect(await waitsOf(waiter)).toHaveLength(2);
+    // A re-hold on another thing: the first Waits no longer describe it.
     await setSessionStatus(db, {
       sessionId: waiter,
       from: "stale",
@@ -340,12 +371,15 @@ describe("a pause writes its Wait (the doors)", () => {
       actor: AGENT,
       hold: { on: "thing", until: { moves: `focus_session:${b}` } },
     });
-    const [old, now] = await waitsOf(waiter);
-    expect(old).toMatchObject({
-      id: first!.id,
-      state: "cancelled",
-      outcome_code: "hold_replaced",
-    });
+    const all = await waitsOf(waiter);
+    expect(all).toHaveLength(4);
+    for (const old of [first!, firstReview!]) {
+      expect(all.find((w) => w.id === old.id)).toMatchObject({
+        state: "cancelled",
+        outcome_code: "hold_replaced",
+      });
+    }
+    const now = await resumeWaitOf(waiter);
     expect(now).toMatchObject({
       state: "waiting",
       until_ref: `focus_session:${b}`,
@@ -381,7 +415,7 @@ describe("each ref kind fires its Wait through the effect's door", () => {
     await deliver(transitions[0]!);
     expect(await drain()).toEqual(["fired"]);
     expect(await statusOf(waiter)).toBe("active");
-    const [wait] = await waitsOf(waiter);
+    const wait = await resumeWaitOf(waiter);
     expect(wait).toMatchObject({
       state: "fired",
       outcome_code: "met",
@@ -486,7 +520,7 @@ describe("each ref kind fires its Wait through the effect's door", () => {
     await deliver(decided);
     expect(await drain()).toEqual(["fired"]);
     expect(await statusOf(waiter)).toBe("active");
-    expect((await waitsOf(waiter))[0]).toMatchObject({
+    expect(await resumeWaitOf(waiter)).toMatchObject({
       state: "fired",
       settled_event_id: decided.transitionId,
     });
@@ -527,7 +561,7 @@ describe("each ref kind fires its Wait through the effect's door", () => {
       await wakeWaits({ refs: [PR] }, { eventId: mine });
       expect(await drain()).toEqual(["fired"]);
       expect(await statusOf(waiter)).toBe("active");
-      expect((await waitsOf(waiter))[0]).toMatchObject({
+      expect(await resumeWaitOf(waiter)).toMatchObject({
         state: "fired",
         settled_event_id: mine,
       });
@@ -537,7 +571,7 @@ describe("each ref kind fires its Wait through the effect's door", () => {
       await merged("u1", 48);
       const waiter = await session();
       await deliver(await pause(waiter, { moves: "pr:Synap-core/backend#48" }));
-      expect((await waitsOf(waiter))[0]!.until_ref).toBe(
+      expect((await resumeWaitOf(waiter))!.until_ref).toBe(
         "pr:synap-core/backend#48"
       );
       expect(await drain()).toEqual(["fired"]);
@@ -550,7 +584,9 @@ describe("each ref kind fires its Wait through the effect's door", () => {
     const due = at(DAY);
     await deliver(await pause(waiter, { date: due }));
     expect(await drain()).toEqual(["waiting"]);
-    const [wait] = await waitsOf(waiter);
+    // A dated hold has no review (nothing to look at again): one Wait.
+    const [wait, ...more] = await waitsOf(waiter);
+    expect(more).toEqual([]);
     expect(wait!.until_ref).toBe(`date:${new Date(due).toISOString()}`);
     expect(new Date(wait!.until_at!).toISOString()).toBe(
       new Date(due).toISOString()
@@ -588,7 +624,7 @@ describe("the guards", () => {
     });
     await deliver(transitions[0]!);
     expect(await drain()).toEqual(["superseded"]);
-    const [wait] = await waitsOf(waiter);
+    const wait = await resumeWaitOf(waiter);
     expect(wait).toMatchObject({
       state: "superseded",
       outcome_code: "left_pause",
@@ -603,10 +639,8 @@ describe("the guards", () => {
     ).toHaveLength(1);
   });
 
-  it("depth: a fact already at the chain's cap does not fire it (it stays waiting); one link less fires it at the cap", async () => {
-    const thing = await session();
-    const waiter = await session();
-    await pause(waiter, { moves: `focus_session:${thing}` });
+  /** A thing's move to closed, caused at `depth` in chain `chainId`. */
+  async function closedAt(thing: string, depth: number, chainId: string) {
     const { transitions } = await setSessionStatus(db, {
       sessionId: thing,
       from: "active",
@@ -615,28 +649,70 @@ describe("the guards", () => {
       cause: {
         by: "reaction",
         reactionId: "r",
-        transitionId: "t0",
-        chainId: "deep",
-        depth: MAX_AUTOMATION_CHAIN_DEPTH,
+        transitionId: `t-${chainId}`,
+        chainId,
+        depth,
       },
     });
-    await deliver(transitions[0]!);
+    return transitions[0]!;
+  }
+
+  it("depth: a fact at the chain's cap ENDS the Wait (superseded, chain_depth, a durable notice); the safety net then fires nothing", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    await deliver(await closedAt(thing, MAX_AUTOMATION_CHAIN_DEPTH, "deep"));
     expect(await drain()).toEqual(["chain_depth"]);
     expect(await statusOf(waiter)).toBe("paused");
-    expect((await waitsOf(waiter))[0]!.state).toBe("waiting");
-
-    // The same fact one link shallower: fired, at the cap.
-    await deliver({
-      ...transitions[0]!,
-      cause: {
-        ...transitions[0]!.cause!,
-        depth: MAX_AUTOMATION_CHAIN_DEPTH - 1,
-      },
+    const wait = await resumeWaitOf(waiter);
+    expect(wait).toMatchObject({
+      state: "superseded",
+      outcome_code: "chain_depth",
     });
+    expect(await waitEvents(wait!.id)).toEqual([
+      "wait.created",
+      "wait.superseded",
+    ]);
+
+    // The safety net, which carries no cause: the Wait is no longer waiting.
+    const sweepMinute = new Date();
+    sweepMinute.setUTCMinutes(WAITS_SWEEP_MINUTE);
+    await handleWaits({}, sweepMinute);
+    await drain(sweepMinute);
+    expect(await statusOf(waiter)).toBe("paused");
+    expect(
+      (await movesOf(waiter)).filter((m) => m.from === "paused")
+    ).toHaveLength(0);
+  });
+
+  it("depth on a path that carries no cause: the safety net reads the chain the meeting move recorded, never restarts it at 0", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    // The capped move is never delivered: only the safety net sees it.
+    await closedAt(thing, MAX_AUTOMATION_CHAIN_DEPTH, "deep-lost");
+    const sweepMinute = new Date();
+    sweepMinute.setUTCMinutes(WAITS_SWEEP_MINUTE);
+    await handleWaits({}, sweepMinute);
+    expect(await drain(sweepMinute)).toContain("chain_depth");
+    expect(await statusOf(waiter)).toBe("paused");
+    expect(await resumeWaitOf(waiter)).toMatchObject({
+      state: "superseded",
+      outcome_code: "chain_depth",
+    });
+  });
+
+  it("depth: one link below the cap fires, at the cap, in the fact's chain", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    await deliver(
+      await closedAt(thing, MAX_AUTOMATION_CHAIN_DEPTH - 1, "shallow")
+    );
     expect(await drain()).toEqual(["fired"]);
     expect((await movesOf(waiter)).at(-1)!.cause).toMatchObject({
       by: "wait",
-      chainId: "deep",
+      chainId: "shallow",
       depth: MAX_AUTOMATION_CHAIN_DEPTH,
     });
   });
@@ -657,13 +733,13 @@ describe("the guards", () => {
     expect(
       (await movesOf(waiter)).filter((m) => m.from === "paused")
     ).toHaveLength(1);
-    expect(await waitEvents((await waitsOf(waiter))[0]!.id)).toEqual([
+    expect(await waitEvents((await resumeWaitOf(waiter))!.id)).toEqual([
       "wait.created",
       "wait.fired",
     ]);
   });
 
-  it("lapse: a passed reviewBy lapses the Wait (the review signal); the thing stays paused", async () => {
+  it("review: a passed reviewBy fires the REVIEW Wait only; a PR-like fact arriving after the review still resumes the hold (today's behaviour)", async () => {
     const thing = await session();
     const waiter = await session();
     await pause(
@@ -673,22 +749,62 @@ describe("the guards", () => {
     );
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["lapsed"]);
+    expect(await drain(later)).toEqual(["fired"]);
+    const review = await reviewWaitOf(waiter);
+    expect(review).toMatchObject({ state: "fired" });
+    expect(await waitEvents(review!.id)).toEqual([
+      "wait.created",
+      "wait.fired",
+    ]);
+    // The review moved nothing, and the resume Wait still waits.
     expect(await statusOf(waiter)).toBe("paused");
-    const [wait] = await waitsOf(waiter);
-    expect(wait!.state).toBe("lapsed");
-    expect(await waitEvents(wait!.id)).toEqual(["wait.created", "wait.lapsed"]);
+    expect((await resumeWaitOf(waiter))!.state).toBe("waiting");
+
+    // The awaited fact arrives AFTER the review date: the hold resumes.
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    await deliver(transitions[0]!);
+    expect(await drain(later)).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+    expect((await resumeWaitOf(waiter))!.state).toBe("fired");
+  });
+
+  it("safety lapse: a resume Wait still waiting HOLD_RESUME_SAFETY_LAPSE_DAYS after the pause says so (still_waiting) and ends; the thing stays paused", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    const resume = await resumeWaitOf(waiter);
+    const past = offSweep(
+      new Date(new Date(resume!.lapses_at!).getTime() + 60_000)
+    );
+    await handleWaits({}, past);
+    expect(await drain(past)).toContain("lapsed");
+    expect(await statusOf(waiter)).toBe("paused");
+    expect(await resumeWaitOf(waiter)).toMatchObject({
+      state: "lapsed",
+      on_lapse: { kind: "notify", params: { signal: "still_waiting" } },
+    });
+    expect(await waitEvents(resume!.id)).toEqual([
+      "wait.created",
+      "wait.lapsed",
+    ]);
   });
 
   it("a check gate's Wait is left to hold-resume during the dual-run (a re-grade is never run twice)", async () => {
     h.latest = { availableSince: at(-DAY), checkedAt: at(DAY) };
     const waiter = await session();
     await pause(waiter, { moves: "ai:available" }, { ref: "check:review" });
-    expect((await waitsOf(waiter))[0]!.then).toEqual({ kind: "regrade_gate" });
+    expect((await resumeWaitOf(waiter))!.then).toEqual({
+      kind: "regrade_gate",
+    });
     await wakeWaits({ refs: ["ai:available"] }, { eventId: null });
     expect(await drain()).toEqual(["left_to_hold_resume"]);
     expect(await statusOf(waiter)).toBe("paused");
-    expect((await waitsOf(waiter))[0]!.state).toBe("waiting");
+    expect((await resumeWaitOf(waiter))!.state).toBe("waiting");
   });
 
   it("the safety net (every 10 minutes) evaluates a waiting Wait whose wake was lost", async () => {
@@ -764,16 +880,19 @@ describe("the backfill", () => {
     await q(`delete from waits where subject_id = $1`, [waiter]);
     await q(
       `update lifecycle_transition_outbox
-          set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId')
+          set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId' - 'reviewWaitId')
         where transition->>'subjectId' = $1`,
       [waiter]
     );
     expect((await movesOf(waiter)).at(-1)!.hold).not.toHaveProperty("waitId");
 
     const first = await backfillHoldWaits(db);
-    expect(first.created).toBeGreaterThanOrEqual(1);
+    // Its resume Wait and its review Wait (a moves hold reviews in 14 days).
+    expect(first.created).toBeGreaterThanOrEqual(2);
     expect(first.waitingAfter - first.waitingBefore).toBe(first.created);
-    const [wait] = await waitsOf(waiter);
+    expect(await waitsOf(waiter)).toHaveLength(2);
+    expect((await reviewWaitOf(waiter))!.state).toBe("waiting");
+    const wait = await resumeWaitOf(waiter);
     expect(wait).toMatchObject({
       origin: "hold",
       state: "waiting",

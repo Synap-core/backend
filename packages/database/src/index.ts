@@ -600,16 +600,19 @@ export {
 } from "./services/waits/waits-service.js";
 // A hold's condition is a Wait (Waits plan W2): bound by every pause door.
 export {
-  HOLD_REVIEW_LAPSE,
+  HOLD_RESUME_SAFETY_LAPSE_DAYS,
+  HOLD_REVIEW_SIGNAL,
+  HOLD_STILL_WAITING_SIGNAL,
   HOLD_WAIT_ORIGIN,
   backfillHoldWaits,
   bindHoldWaits,
   currentHoldOf,
   holdStillWaits,
-  holdWaitInput,
+  holdWaitInputs,
   holdWaitPart,
   isCheckGateHold,
   type HoldWaitBackfillCounts,
+  type HoldWaitInputs,
   type HoldWaitSubject,
 } from "./services/waits/hold-waits.js";
 export {

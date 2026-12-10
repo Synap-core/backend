@@ -46,8 +46,9 @@
  * Known limits, said: a goal's resume emits its own receipt when its door's
  * transaction ends, which inside a fire is before the outer commit (a rolled
  * back fire, a lapse racing it, would leave that receipt). A Wait skipped
- * for chain depth stays waiting; the safety net, which carries no cause,
- * evaluates it again.
+ * for chain depth ends `superseded` (`chain_depth`), terminal: a path
+ * that carries no cause (the birth check, the safety net) reads the chain off
+ * the move that met it, so no path restarts a capped chain from 0.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -63,6 +64,7 @@ import {
   holdStillWaits,
   inArray,
   lapseWait,
+  lifecycleTransitionOutbox,
   listSubjectMoves,
   lte,
   proposals,
@@ -354,6 +356,36 @@ export function waitFireCause(
   };
 }
 
+/**
+ * The fact a fire is caused by: the job's (its fan-out carries the fact's
+ * cause), else, when the job carries none (a birth check, the safety net, a
+ * due date), the recorded move that met it, with the cause that move
+ * recorded on the transition log.
+ */
+async function sourceOf(
+  input: { eventId: string | null; cause?: TransitionCause | null },
+  met: WaitMet
+): Promise<{ eventId: string | null; cause: TransitionCause | null }> {
+  if (input.cause) return { eventId: input.eventId, cause: input.cause };
+  const moveId =
+    met.by === "moved" || met.by === "stands"
+      ? (met.move.transitionId ?? null)
+      : null;
+  if (!moveId) return { eventId: input.eventId, cause: null };
+  const [row] = await db
+    .select({
+      cause: drizzleSql<TransitionCause | null>`${lifecycleTransitionOutbox.transition}->'cause'`,
+    })
+    .from(lifecycleTransitionOutbox)
+    .where(eq(lifecycleTransitionOutbox.transitionId, moveId))
+    .limit(1);
+  const cause =
+    row?.cause && typeof row.cause === "object"
+      ? (row.cause as TransitionCause)
+      : null;
+  return { eventId: input.eventId ?? moveId, cause };
+}
+
 class EffectLost extends Error {
   constructor() {
     super("the held thing moved first");
@@ -435,15 +467,28 @@ export async function evaluateWait(
       wait.lapsesAt &&
       wait.lapsesAt.getTime() <= now.getTime()
     ) {
-      // `onLapse` is the review signal (`notify`, `signal: review_due`): the
-      // durable `wait.lapsed` row is it; the status watcher raises the same
-      // review off the hold. Nothing else to run.
+      // A resume Wait's safety lapse: `onLapse` is the "still waiting" signal
+      // (`notify`), and its durable `wait.lapsed` row is that notice to the
+      // owner. Only the Wait ends: the pause and its hold stand.
       const r = await lapseWait(db, { id: wait.id }, now);
       return log(r.status === "settled" ? "lapsed" : "ended");
     }
     return log("waiting");
   }
 
+  if (wait.then.kind === "notify") {
+    // The review Wait: its durable `wait.fired` row is the review signal
+    // (the status watcher raises the same review off the hold). It moves
+    // nothing, so no chain guard applies.
+    const r = await fireWait(
+      db,
+      { id: wait.id, settledEventId: settledEventIdOf(met, input.eventId) },
+      now
+    );
+    return log(r.status === "settled" ? "fired" : "ended", {
+      signal: wait.then.params?.signal ?? null,
+    });
+  }
   if (wait.then.kind === "regrade_gate") {
     // The dual-run: a check gate's re-grade stays hold-resume's (see header).
     return log("left_to_hold_resume");
@@ -452,15 +497,27 @@ export async function evaluateWait(
     return log("effect_unavailable", { effect: wait.then.kind });
   }
 
-  // R2's guard: the chain this fact belongs to may make one more link.
-  if (!chainAllowsNextLink(input.cause)) {
-    return log("chain_depth", {
-      depth: nextLinkDepth(input.cause),
-      chainId: input.cause?.chainId ?? null,
+  // R2's guard: the chain this fact belongs to may make one more link. The
+  // chain is the job's (a fact's own fan-out), else the one the fact that met
+  // it recorded (a birth check or the safety net carry none: a thing's move
+  // still names its chain), so no path evaluates a capped chain from 0.
+  const source = await sourceOf(input, met);
+  if (!chainAllowsNextLink(source.cause)) {
+    // TERMINAL (lead decision, 10 Dec 2026): a Wait the cap stopped never
+    // fires later through another path. Its durable `wait.superseded` row,
+    // with code `chain_depth`, is the owner's notice.
+    const r = await supersedeWait(
+      db,
+      { id: wait.id, outcomeCode: "chain_depth" },
+      now
+    );
+    return log(r.status === "settled" ? "chain_depth" : "ended", {
+      depth: nextLinkDepth(source.cause),
+      chainId: source.cause?.chainId ?? null,
     });
   }
-  const cause = waitFireCause(wait, input.eventId, input.cause);
-  const settledEventId = settledEventIdOf(met, input.eventId);
+  const cause = waitFireCause(wait, source.eventId, source.cause);
+  const settledEventId = settledEventIdOf(met, source.eventId);
 
   let afterCommit: (() => Promise<void>) | null = null;
   try {
