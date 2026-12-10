@@ -1191,10 +1191,6 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
-    // NOT `reachesMatcher: false`, though `routers/workspaces.ts` emits it with
-    // no workspace: the template door (`routers/workspaces/template-door.ts`)
-    // passes one, so a trigger on it fires for a space made from a template.
-    // The router site is the gap to close (pass `workspaceId`).
     waitable: false,
   },
   WORKSPACE_UPDATED: {

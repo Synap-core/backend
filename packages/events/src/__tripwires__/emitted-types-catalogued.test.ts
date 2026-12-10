@@ -540,6 +540,15 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     ).toContain(type);
   });
 
+  it("`workspace.create` passes the new space as its workspace at EVERY door, so a trigger fires for every space", () => {
+    // The router (`routers/workspaces.ts`) used to omit it: the trigger fired
+    // for template-made spaces only. Kept in the picker; this keeps it honest.
+    const sites = result.workspaced.get("workspace.create.completed");
+    expect(sites?.without).toBe(0);
+    // The router and the template door.
+    expect(sites?.with).toBeGreaterThanOrEqual(2);
+  });
+
   it("counts the BaseRepository echo as known debt (retired in wave W-c)", () => {
     // Its type is `${config.subjectType}.${action}.completed` (plural
     // subjects), so the scan cannot resolve it and nothing catalogues it.
