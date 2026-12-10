@@ -22504,7 +22504,6 @@ declare const OperationalEventTypes: {
 			status: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
-		readonly reachesMatcher: false;
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the role (facet row)";
@@ -22794,7 +22793,7 @@ declare const OperationalEventTypes: {
 	readonly EXTERNAL_WEBHOOK_RECEIVED: {
 		readonly class: "fact";
 		readonly description: "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.";
-		readonly domain: "Messaging";
+		readonly domain: "Webhooks";
 		readonly filterKeys: [
 			"event"
 		];
