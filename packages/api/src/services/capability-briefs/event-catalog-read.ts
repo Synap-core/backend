@@ -65,7 +65,7 @@ function line(e: ServedEventDefinition): string {
 }
 
 const LEGEND =
-  'Every event type the pod emits or logs. "fires reactions": automations, reactions and webhooks receive it, so a trigger can name it; "reactions only, no trigger": reactions receive it but every door emits it with no space, so no trigger can match it; "logged only": it is in the history and nothing receives it yet. "waitable": reserved for event-keyed Waits (a Wait keys on a status move, a dev fact, an answer or a proposal today). Filter keys are the `data` keys a trigger\'s `filters` can narrow on.';
+  'Every event type the pod emits or logs. "fires reactions": automations, reactions and webhooks receive it, so a trigger can name it; "reactions only, no trigger": reactions receive it but every door emits it with no space, so no trigger can match it; "logged only": it is in the history and nothing receives it yet. "waitable": reserved for event-keyed Waits (a Wait keys on a status move, a fact a producer posts, an answer or a proposal today). Filter keys are the `data` keys a trigger\'s `filters` can narrow on.';
 
 /** The first segment of a type: the subject it is about (`focus_session`). */
 const prefixOf = (type: string) => type.split(".")[0]!;

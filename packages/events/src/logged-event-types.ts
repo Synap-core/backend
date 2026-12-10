@@ -17,14 +17,13 @@
  * `__tripwires__/emitted-types-catalogued.test.ts`.
  *
  * SINGULAR/PLURAL TWINS (TODO, wave W-c): five subjects are catalogued twice,
- * the singular one by the doors that write the event (`workspace.*`,
- * `message.*`, `user.*`, `workspaceMember.*`, `projectMember.*`) and the
- * plural one by the repository echo and the older `auditLog` calls
- * (`workspaces.*`, `messages.delete`, `users.update`, `workspaceMembers.*`,
- * `projectMembers.*`). They are one fact each; the plural entries here are the
- * ones the BaseRepository echo writes today, and they go when wave W-c retires
- * the echo (see `UNRESOLVED_CEILING` in `emitted-types-catalogued.test.ts`).
- * Until then a reader must not treat `workspaces.create.completed` and
+ * the singular one by the doors that emit it (`workspace.*`, `message.*`,
+ * `user.*`, `workspaceMember.*`, `projectMember.*`) and the plural one by the
+ * literal `auditLog({ subjectType: "workspaces" | "messages" | "users" |
+ * "workspaceMembers" | "projectMembers", … })` doors (`routers/workspaces.ts`
+ * and its siblings: the permission-check logs). They are one fact each; the
+ * plural entries go when those doors take the singular subject. Until then a
+ * reader must not treat `workspaces.create.completed` and
  * `workspace.create.completed` as two events.
  */
 

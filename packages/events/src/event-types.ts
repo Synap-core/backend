@@ -878,8 +878,6 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
-    // Never reaches the matcher: `services/proposals/revert-creations.ts` emits it with no workspace.
-    reachesMatcher: false,
     waitable: true,
   },
 
@@ -1100,7 +1098,7 @@ const EmittedEventTypes = {
   EXTERNAL_WEBHOOK_RECEIVED: {
     type: "external_webhook.received.completed",
     label: "Webhook received",
-    domain: "Messaging",
+    domain: "Webhooks",
     description:
       "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.",
     filterKeys: ["event"],

@@ -212,6 +212,10 @@ async function appendWaitEvent(
         .insert(events)
         .values({ ...row, type: WAIT_EVENT_TYPES.superseded });
       break;
+    default: {
+      const never_: never = change;
+      throw new Error(`appendWaitEvent: unknown change ${String(never_)}`);
+    }
   }
   return id;
 }

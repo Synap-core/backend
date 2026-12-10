@@ -292,6 +292,8 @@ interface Scan {
   types: Map<string, Set<string>>;
   /** type → its fan-out emit sites that pass a workspace, and those that do not. */
   workspaced: Map<string, { with: number; without: number }>;
+  /** See `unresolvedActionSubjects` in `scan`. */
+  unresolvedActionSubjects: Set<string>;
 }
 
 function scan(): Scan {
@@ -304,6 +306,13 @@ function scan(): Scan {
   const unresolved = new Map<string, string[]>();
   const types = new Map<string, Set<string>>();
   const workspaced = new Map<string, { with: number; without: number }>();
+  /**
+   * Subjects of fan-out sites whose ACTION the scan cannot resolve
+   * (`emitFacetSideEffects` passes `action: opts.action`): such a site may emit
+   * any verb of its subject, with or without a workspace, so no verb of that
+   * subject is ever judged "emitted with no workspace anywhere".
+   */
+  const unresolvedActionSubjects = new Set<string>();
   /** Does the payload object pass a workspace (a key that is not a literal null)? */
   const noteWorkspace = (
     values: string[] | null,
@@ -379,6 +388,8 @@ function scan(): Scan {
           const subjects = resolve(keys.get("subjectType"));
           const actions = resolve(keys.get("action"));
           const phases = withPhase ? resolve(keys.get("phase")) : ["completed"];
+          if (FAN_OUT_DOORS.has(door) && subjects && !actions)
+            for (const sub of subjects) unresolvedActionSubjects.add(sub);
           if (subjects && actions && phases)
             values = subjects.flatMap((s) =>
               actions.flatMap((a) => phases.map((p) => `${s}.${a}.${p}`))
@@ -451,7 +462,7 @@ function scan(): Scan {
     }
   });
 
-  return { sites, unresolved, types, workspaced };
+  return { sites, unresolved, types, workspaced, unresolvedActionSubjects };
 }
 
 const result = scan();
@@ -492,7 +503,7 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
       with: 0,
       without: 1,
     });
-    // ...and one that passes it (`apps/api/src/webhooks/n8n.ts`).
+    // ...and one that passes it (the n8n item's builder, `inbound-delivery.ts`).
     expect(
       result.workspaced.get("inbox_item.received.completed")?.with
     ).toBeGreaterThan(0);
@@ -536,6 +547,7 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
         n.with === 0 &&
         n.without > 0 &&
         !MATCHER_WITHOUT_WORKSPACE(t) &&
+        !result.unresolvedActionSubjects.has(t.split(".")[0]!) &&
         CATALOG_BY_TYPE.has(t)
     )
     .map(([t]) => t)
@@ -570,6 +582,20 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(sites?.without).toBe(0);
     // The router and the template door.
     expect(sites?.with).toBeGreaterThanOrEqual(2);
+  });
+
+  it("never flags a type whose subject has a fan-out site with an unresolved action (entity_facet)", () => {
+    // `emitFacetSideEffects` passes `action: opts.action` with a workspace: it
+    // may emit `detach`, so `entity_facet.detach` reaches the matcher.
+    expect(result.unresolvedActionSubjects.has("entity_facet")).toBe(true);
+    expect(neverMatched).not.toContain("entity_facet.detach.completed");
+    expect(
+      (
+        CATALOG_BY_TYPE.get("entity_facet.detach.completed") as {
+          reachesMatcher?: false;
+        }
+      ).reachesMatcher
+    ).toBeUndefined();
   });
 
   it("counts the BaseRepository echo as known debt (retired in wave W-c)", () => {
