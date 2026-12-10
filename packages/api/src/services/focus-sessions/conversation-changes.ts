@@ -49,6 +49,7 @@ import {
   inArray,
   or,
   drizzleSql,
+  focusSessionColumnSql,
   runnerLiveSql,
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
@@ -114,7 +115,7 @@ export function conversationSessionsWhere(conversation: string, now?: Date) {
     // A live runner of this conversation (the runner primary key leads with
     // the session id, so this is one index probe per candidate).
     colon > 0
-      ? drizzleSql`EXISTS (SELECT 1 FROM ${sessionRunners} WHERE ${sessionRunners.sessionId} = ${focusSessions.id} AND ${sessionRunners.harness} = ${harness} AND ${sessionRunners.conversationId} = ${conversationId} AND ${runnerLiveSql("session_runners", { now: now ?? new Date() })})`
+      ? drizzleSql`EXISTS (SELECT 1 FROM ${sessionRunners} WHERE ${sessionRunners.sessionId} = ${focusSessionColumnSql(focusSessions.id)} AND ${sessionRunners.harness} = ${harness} AND ${sessionRunners.conversationId} = ${conversationId} AND ${runnerLiveSql("session_runners", { now: now ?? new Date() })})`
       : drizzleSql`false`
   );
 }

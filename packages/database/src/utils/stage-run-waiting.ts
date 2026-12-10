@@ -34,11 +34,19 @@ export function stageRunWaitsWhere(sessionId: AnyPgColumn | SQL): SQL {
 /**
  * SQL: the session whose id is `sessionId` has a step HANDED to an agent on a
  * computer (open `session_stage_runs` row, `running`, with `runner_agent_user_id`
- * and `computer_user_id`) AND that agent works it: a LIVE runner row of that
- * agent on that session (THE runner rule, `runnerLiveSql`). While true the
- * playbook-run reaper does not count the run as quiet. A key used by another
- * conversation on the same identity is not a run working the step; once no
- * run of the agent is live there, the run's own window applies.
+ * and `computer_user_id`) AND that agent works it:
+ *   - a LIVE runner row of that agent on that session (THE runner rule,
+ *     `runnerLiveSql`); or
+ *   - the agent is reached by DISPATCH through a binding that can be used:
+ *     exactly one `dispatched_via` edge, to a tool that exists, is an
+ *     `external` / `external-agent` tool and is not inactive. Its provider
+ *     works the step and writes no runner row. The SQL reading of
+ *     `resolveAgentBinding`'s health (@synap/api `agent-binding.ts`, which
+ *     the reaper cannot import), except its `malformed` config check.
+ * While true the playbook-run reaper does not count the run as quiet. A key
+ * used by another conversation on the same identity is not a run working
+ * the step. A run started by a CLI from before 0497 (no run headers, no
+ * heartbeat) has no runner row: its run is judged by the run's own window.
  */
 export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
   return drizzleSql`EXISTS (
@@ -48,11 +56,31 @@ export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
       AND ssr.ended_at IS NULL
       AND ssr.runner_agent_user_id IS NOT NULL
       AND ssr.computer_user_id IS NOT NULL
-      AND EXISTS (
-        SELECT 1 FROM session_runners ssr_runner
-        WHERE ssr_runner.session_id = ssr.session_id
-          AND ssr_runner.agent_user_id = ssr.runner_agent_user_id
-          AND ${runnerLiveSql("ssr_runner")}
+      AND (
+        EXISTS (
+          SELECT 1 FROM session_runners ssr_runner
+          WHERE ssr_runner.session_id = ssr.session_id
+            AND ssr_runner.agent_user_id = ssr.runner_agent_user_id
+            AND ${runnerLiveSql("ssr_runner")}
+        )
+        OR (
+          (SELECT count(*) FROM links ssr_bind
+            WHERE ssr_bind.from_type = 'participant'
+              AND ssr_bind.from_id = ssr.runner_agent_user_id
+              AND ssr_bind.to_type = 'tool'
+              AND ssr_bind.link_type = 'dispatched_via') = 1
+          AND EXISTS (
+            SELECT 1 FROM links ssr_bind
+            JOIN tools ssr_tool ON ssr_tool.id::text = ssr_bind.to_id
+            WHERE ssr_bind.from_type = 'participant'
+              AND ssr_bind.from_id = ssr.runner_agent_user_id
+              AND ssr_bind.to_type = 'tool'
+              AND ssr_bind.link_type = 'dispatched_via'
+              AND ssr_tool.kind = 'external'
+              AND ssr_tool.executor = 'external-agent'
+              AND coalesce(nullif(ssr_tool.status, ''), 'active') = 'active'
+          )
+        )
       )
   )`;
 }

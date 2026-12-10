@@ -27,11 +27,11 @@
  *
  * A handed session NOBODY RUNS (0497, THE rule in
  * `agent-dispatch/nobody-running.ts`: no live run of the agent it was handed
- * to and no live claim, at once when the agent cannot be woken, else after
- * the wake lease and the claim window) reads `agent_not_running`, ball: the
- * person, naming THE agent that rule names — the one the needs-you row
- * names ({@link withNobodyRunning}, applied after the derivation by every
- * holder read). Before it fires, it reads `agent_stopped` (with
+ * to and no claim of a run still alive, at once when the agent cannot be
+ * woken, else after the wake lease and the claim window) reads
+ * `agent_not_running`, ball: the person, naming THE agent that rule names —
+ * the one the needs-you row names ({@link withNobodyRunning}, applied after
+ * the derivation by every holder read). Before it fires, it reads `agent_stopped` (with
  * `agent.nobodyRuns` when measured).
  *
  * WHERE IT RUNS: `runner` names the process the holder's agent runs in, from

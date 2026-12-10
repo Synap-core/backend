@@ -40,6 +40,8 @@ import {
   lifecycleTransitionOutbox,
   sessionStageRuns,
   sessionRunners,
+  links,
+  tools,
   users,
 } from "@synap/database/schema";
 import { passedOverLine } from "@synap-core/types/agents";
@@ -154,6 +156,8 @@ beforeAll(async () => {
     lifecycleTransitionOutbox,
     sessionStageRuns,
     sessionRunners,
+    links,
+    tools,
     users,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));

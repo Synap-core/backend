@@ -979,6 +979,18 @@ describe("runner state (0384)", () => {
     expect((await row(sessionId))!.seen).toBe(seen);
   });
 
+  it("a report that is not an end never moves a row that said ended (THE runner rule: an ended runner is not live)", async () => {
+    const { sessionId } = await seed();
+    await stamp(sessionId, "busy");
+    expect(await as(() => reportRunnerState(), "ended")).toBe(1);
+    // Inside the live window, a later call of the same process says idle:
+    // the row stays ended (the heartbeat refuses ended rows too); only a
+    // wait opened after the end revives it (`stampSessionRunner`).
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await as(() => reportRunnerState(), "idle")).toBe(0);
+    expect((await row(sessionId))!.state).toBe("ended");
+  });
+
   it("an older report never overwrites a newer one (a long wait re-stamps the state it opened with)", async () => {
     const { sessionId } = await seed();
     // The wait opens while the turn runs...
