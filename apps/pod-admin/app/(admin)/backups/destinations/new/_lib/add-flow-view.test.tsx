@@ -232,6 +232,10 @@ describe("the flow's model", () => {
     expect(chooseKind(EMPTY_DRAFT, "rest", "My backup server").name).toBe(
       "My backup server"
     );
+    expect(
+      chooseKind({ ...EMPTY_DRAFT, name: "Office" }, "s3", "My backup server")
+        .name
+    ).toBe("Office");
   });
 
   it("the test waits for every field; the endpoint's placeholder is not an endpoint", () => {
