@@ -21,8 +21,10 @@
  *   failed         the failure (`DrawFailed`): its headline, the STEP that
  *                  failed and its cause behind Details (`draw-failure.ts`),
  *                  Try again, and the page's own content under it so its
- *                  door stays. A record whose renderer could not even be
- *                  chosen: its own content with one quiet line
+ *                  door stays; a page that asks `failureAlone` (a view's)
+ *                  gets the failure, Try again and the basic look only. A
+ *                  record whose renderer could not even be chosen: its own
+ *                  content with one quiet line
  *   partly read    the bindings read failed (`readFailed`): one quiet line,
  *                  "Showing the default", never an error above a drawn cell
  *   not installed  the page's own content; `fallback` is told, so a view's
@@ -336,6 +338,7 @@ export function CellByKey({
   initialHeight,
   sayTooLarge = false,
   bundleSlug,
+  failedContent = fallback,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -381,6 +384,8 @@ export function CellByKey({
    * Real data). Elsewhere the fallback stands alone.
    */
   sayTooLarge?: boolean;
+  /** Under a failed draw (default: `fallback`); null: the failure alone. */
+  failedContent?: ReactNode;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
@@ -408,7 +413,7 @@ export function CellByKey({
             </div>
           ) : undefined
         }
-        content={fallback}
+        content={failedContent}
       />
     );
   }
@@ -469,7 +474,7 @@ export function CellByKey({
         subject={subject}
         cover={cover}
         notDrawn={fallback}
-        failedContent={fallback}
+        failedContent={failedContent}
         door={basicDoor}
         // A proposed state joins no live room: it is read-only.
         room={proposed ? null : room}
@@ -527,9 +532,13 @@ export interface AttachedLookToDraw {
   title: string | null;
 }
 
-/** What the page's own content is told: whether no bundle is on this pod. */
+/**
+ * What the page's own content is told: whether no bundle is on this pod, and
+ * whether the person picked the basic look for this object.
+ */
 export interface FallbackContext {
   notInstalled: boolean;
+  basic: boolean;
 }
 
 /**
@@ -574,6 +583,7 @@ export function RenderedObject({
   anchor,
   sayTooLarge = false,
   hostSelects = false,
+  failureAlone = false,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -613,6 +623,13 @@ export function RenderedObject({
    * (its `FrameSelectionProvider`): the frame is asked to say which one.
    */
   hostSelects?: boolean;
+  /**
+   * A failed draw shows only its failure, Try again and the basic look,
+   * never the page's own content under it. A view's page asks it: pod admin
+   * is where its views are drawn (decisions 544dfb81, c91d26dc), so the card
+   * that sent the reader elsewhere does not belong under a failure.
+   */
+  failureAlone?: boolean;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -621,15 +638,17 @@ export function RenderedObject({
       : subject.kind === "entity"
         ? "entity"
         : "cell";
-  const own = (notInstalled: boolean): ReactNode =>
-    typeof fallback === "function" ? fallback({ notInstalled }) : fallback;
+  const own = (notInstalled: boolean, basic = false): ReactNode =>
+    typeof fallback === "function"
+      ? fallback({ notInstalled, basic })
+      : fallback;
   // A record's own content is complete without a renderer: it is drawn
   // while the reads load, and stays when they fail. So is an engine object's
   // hand-drawn page (its playbook, automation, run or capability body).
   const record = subject.kind === "entity" || subject.kind === "engine";
   // The person picked the basic look (the switch, or a failed draw's door):
   // the page's own content, whatever the renderers' reads say.
-  if (drawn.applied?.kind === "basic") return <>{own(false)}</>;
+  if (drawn.applied?.kind === "basic") return <>{own(false, true)}</>;
   const basicDoor = <BasicLookDoor subject={subject} />;
   if (state.state === "loading") {
     return record ? (
@@ -653,7 +672,7 @@ export function RenderedObject({
         failure={state.failure}
         retry={state.retry}
         door={basicDoor}
-        content={own(false)}
+        content={failureAlone ? null : own(false)}
       />
     );
   }
@@ -703,6 +722,7 @@ export function RenderedObject({
           roomDocumentId={roomDocumentId}
           proposed={proposed ?? null}
           basicDoor={basicDoor}
+          failedContent={failureAlone ? null : fallbackNode}
           // A record's card is drawn at its own height, not a page's.
           fit={subject.kind === "entity" && subject.slot === "entity-card"}
           // An engine object's canvas (a flow) gets room before it says

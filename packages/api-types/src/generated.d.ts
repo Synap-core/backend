@@ -7804,6 +7804,17 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 ];
 export type CompositeViewType = (typeof COMPOSITE_VIEW_TYPES)[number];
 /**
+ * One release note of a bundle: what changed for a person, in one or two
+ * plain sentences, on the day it was written (`YYYY-MM-DD`). The author
+ * writes them in the manifest (app-bases
+ * `renderer-bundles/<slug>.yaml` `spec.changes`, newest first); the build
+ * carries the newest `RENDERER_BUNDLE_MAX_CHANGES` into the definition.
+ */
+export interface RendererBundleChange {
+	date: string;
+	summary: string;
+}
+/**
  * The pod's pack choices: the default pack, and a pack per content type.
  * `default: null` = none chosen (a pod with one pack draws with it).
  */
@@ -15899,6 +15910,17 @@ export interface RendererBundleUpdateState {
 	waitReason: RendererBundleWaitReason | null;
 	/** When it applies on its own (`waitReason: "soak"` only). */
 	applyAfter: string | null;
+	/**
+	 * The installed version's release notes, newest first (its definition's
+	 * `changes`, kept on the pod); `[]` when it carries none.
+	 */
+	installedChanges: RendererBundleChange[];
+	/**
+	 * The newest version's release notes as the control plane's metadata read
+	 * sent them; null when it sent none (a control plane that does not send
+	 * them yet, or never read).
+	 */
+	latestChanges: RendererBundleChange[] | null;
 }
 declare const SHIP_STAGES: readonly [
 	"working",

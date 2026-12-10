@@ -21,6 +21,8 @@ export const en = {
   "view.handoff.title": "This view is not drawn here yet",
   "view.handoff.body":
     "Nothing installed here draws this layout, so this page says what the view is, without its live data.",
+  "view.handoff.bodyBasic":
+    "You chose the basic look for this view. Reset its look above to draw it here again.",
   "view.handoff.bodySnapshot":
     "This is a read-only summary. Moving cards and filtering are not available here yet.",
   "view.untitled": "Untitled view",
@@ -122,6 +124,8 @@ export const fr: Catalog<typeof en> = {
   "view.handoff.title": "Cette vue n’est pas encore dessinée ici",
   "view.handoff.body":
     "Rien d’installé ici ne dessine cette mise en page : cette page dit ce qu’est la vue, sans ses données en direct.",
+  "view.handoff.bodyBasic":
+    "Vous avez choisi l’apparence de base pour cette vue. Rétablissez son apparence ci-dessus pour la dessiner de nouveau ici.",
   "view.handoff.bodySnapshot":
     "Ceci est un résumé en lecture seule. Déplacer les cartes et filtrer n’est pas encore possible ici.",
   "view.untitled": "Vue sans titre",

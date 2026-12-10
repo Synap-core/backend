@@ -13,6 +13,8 @@ export const en = {
   "renderers.name": "Synap’s renderers",
   "renderers.version": "Version {version}",
   "renderers.version.justInstalled": "Version {version}, installed just now",
+  "renderers.whatsNew.installed": "What’s new in this version",
+  "renderers.whatsNew.available": "What’s new in {version}",
   "renderers.none": "Plain cards until installed",
   "renderers.other": "{slug} {version}",
   "renderers.other.why":
@@ -127,6 +129,8 @@ export const fr: Catalog<typeof en> = {
   "renderers.name": "Affichages de Synap",
   "renderers.version": "Version {version}",
   "renderers.version.justInstalled": "Version {version}, installée à l’instant",
+  "renderers.whatsNew.installed": "Les nouveautés de cette version",
+  "renderers.whatsNew.available": "Les nouveautés de la version {version}",
   "renderers.none": "De simples fiches tant qu’ils ne sont pas installés",
   "renderers.other": "{slug} {version}",
   "renderers.other.why":

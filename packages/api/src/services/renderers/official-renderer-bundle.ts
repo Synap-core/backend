@@ -55,7 +55,11 @@ import {
 import { rendererBundles, widgetDefinitions } from "@synap/database/schema";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
-import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
+import {
+  RENDERER_BUNDLE_KIND,
+  readRendererBundleChanges,
+  type RendererBundleChange,
+} from "@synap-core/types/renderables";
 import type { PackageUpdateReceipt } from "@synap-core/types/package-updates";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import { assertOfficialDefinition } from "../capabilities/official-catalog-trust.js";
@@ -148,6 +152,12 @@ export interface RendererBundleMeta {
   publishedAt: Date;
   /** Synap retired this row: a pod holding it converges without waiting. */
   retired: boolean;
+  /**
+   * The row's release notes (its definition's `changes`), when the control
+   * plane sends them; null when it sends none (an older control plane). Read
+   * tolerantly (`readRendererBundleChanges`): a note never fails the read.
+   */
+  changes: RendererBundleChange[] | null;
 }
 
 /**
@@ -322,6 +332,9 @@ export async function fetchOfficialRendererBundleMeta(input: {
     contentHash: pkg.contentHash,
     publishedAt,
     retired: pkg.retired,
+    changes: Array.isArray(pkg.changes)
+      ? readRendererBundleChanges(pkg.changes)
+      : null,
   };
 }
 

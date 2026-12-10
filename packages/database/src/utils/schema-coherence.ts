@@ -875,6 +875,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "waiting_since_published_at",
     addedBy: "0481_renderer_bundle_waiting_since.sql",
   },
+  // Renderer bundle release notes (0493): every update pass writes the
+  // newest version's notes; a missing column fails the pass.
+  {
+    table: "renderer_bundle_updates",
+    column: "latest_changes",
+    addedBy: "0493_renderer_bundle_latest_changes.sql",
+  },
   // Draft cell versions (0482): every version write names whether it is a
   // draft; a missing column fails every cell write.
   {

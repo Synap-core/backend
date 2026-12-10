@@ -38,6 +38,7 @@ const ready = (
     error: null,
     updates: "ok",
     proposalId: null,
+    whatsNew: null,
     ...view,
   },
   pending,
@@ -50,6 +51,30 @@ const ready = (
 });
 
 describe("RenderersBody", () => {
+  // Catches: release notes laid out at rest (they are one rung away).
+  it("What's new is a closed disclosure at rest: its title, never the notes", () => {
+    const out = render(
+      ready({
+        whatsNew: {
+          title: {
+            key: "renderers.whatsNew.available",
+            params: { version: "h-2" },
+          },
+          changes: [{ date: "2026-12-08", summary: "Tables are rebuilt." }],
+        },
+      })
+    );
+    expect(out).toContain("What’s new in h-2");
+    expect(out).toContain('aria-expanded="false"');
+    expect(out).not.toContain("Tables are rebuilt.");
+  });
+
+  it("no notes: no disclosure", () => {
+    const out = render(ready({}));
+    expect(out).not.toContain("What’s new");
+    expect(out).not.toContain("aria-expanded");
+  });
+
   it("loading draws a row skeleton, no state yet", () => {
     const out = render({ kind: "loading" });
     expect(out).toContain('aria-busy="true"');

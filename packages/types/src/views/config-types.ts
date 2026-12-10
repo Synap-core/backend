@@ -19,6 +19,7 @@ import {
   type BentoViewConfigSchema,
   type WhiteboardViewConfigSchema,
   type MindmapViewConfigSchema,
+  type MapViewConfigSchema,
 } from "./config-schemas.js";
 
 // =============================================================================
@@ -85,6 +86,11 @@ export type WhiteboardViewConfig = z.infer<typeof WhiteboardViewConfigSchema>;
  */
 export type MindmapViewConfig = z.infer<typeof MindmapViewConfigSchema>;
 
+/**
+ * Map view config type
+ */
+export type MapViewConfig = z.infer<typeof MapViewConfigSchema>;
+
 // =============================================================================
 // Discriminated Union (Type-Safe Config Access)
 // =============================================================================
@@ -105,4 +111,5 @@ export type ViewConfigByType =
   | { type: "graph"; config: GraphViewConfig }
   | { type: "bento"; config: BentoViewConfig }
   | { type: "whiteboard"; config: WhiteboardViewConfig }
-  | { type: "mindmap"; config: MindmapViewConfig };
+  | { type: "mindmap"; config: MindmapViewConfig }
+  | { type: "map"; config: MapViewConfig };

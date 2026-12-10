@@ -6799,7 +6799,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "View configuration. Table columns: visibleColumns (property slugs, in order), hiddenColumns, columnWidths; grouping: groupByField."
+            "View configuration. Table: visibleColumns (property slugs, in order), hiddenColumns, columnWidths, groupByField. Calendar: layout month|week|day|agenda. Map: latitudeField+longitudeField or locationField, colorField, sizeField, showRoutes, basemap blank|outline|none."
           ),
         initialContent: z
           .record(z.string(), z.unknown())

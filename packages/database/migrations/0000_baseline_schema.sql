@@ -5654,6 +5654,8 @@ CREATE TABLE IF NOT EXISTS "renderer_bundle_updates" (
 -- 0481: the soak counts from the oldest version the pod has waited on.
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_version" text;
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_published_at" timestamptz;
+-- 0493: the newest version's release notes, from the control plane's metadata read.
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "latest_changes" jsonb;
 
 -- Account recovery codes (0294). Pod-local one-time look-up secrets; only a
 -- scrypt hash is stored. One batch per user; used_at NULL = unused.
