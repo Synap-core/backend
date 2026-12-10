@@ -544,7 +544,11 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 25)
       lastRunAt: "2026-12-08T10:00:00.000Z",
       flowDefinition: {
         nodes: [
-          { id: "t", type: "trigger", data: { label: "When" } },
+          {
+            id: "t",
+            type: "trigger",
+            data: { label: "A thought is written" },
+          },
           {
             id: "c",
             type: "condition",
@@ -687,6 +691,7 @@ describe("engineMapAnswer: what wakes it, and what the panel reads (contract 25)
       every: null,
       source: null,
       timezone: null,
+      label: "A thought is written",
     });
     expect(a.condition).toBe("Has a body");
     expect(a.steps.map((s) => [s.type, s.label])).toEqual([
@@ -788,6 +793,7 @@ describe("engineMapAnswer: honest claims across spaces and caps (contract 25 rev
         every: null,
         source: null,
         timezone: null,
+        label: null,
       },
       "en"
     );
@@ -901,6 +907,63 @@ describe("engineMapAnswer: honest claims across spaces and caps (contract 25 rev
   });
 });
 
+/**
+ * Frame contract 27: an event's words come from where its automation is
+ * declared (the trigger step's label a catalog authors), never from this
+ * generic fold. Rules out "a domain's words hard-coded here" and "the label
+ * lost on the event node".
+ */
+describe("engineMapAnswer: the trigger's own words (contract 27)", () => {
+  const automation = (id: string, label: string | null) => ({
+    id,
+    name: id,
+    status: "active",
+    workspaceId: "w",
+    triggerType: "event",
+    triggerConfig: { eventPattern: "acme.order_shipped" },
+    triggerLabel: label,
+  });
+
+  it("an event says its first automation's trigger label, the generic sub under it", () => {
+    const map = engineMapAnswer({
+      joins: [],
+      grants: [],
+      tools: [],
+      capabilities: [],
+      playbooks: { playbooks: [], nextCursor: null },
+      automations: [
+        automation("a1", "An order ships"),
+        automation("a2", "Something else"),
+      ],
+    });
+    const ev = map.nodes.find((n) => n.type === "event")!;
+    expect(ev.trigger?.label).toBe("An order ships");
+    expect(engineMapWhenWords(ev.trigger!, "en")).toEqual({
+      name: "An order ships",
+      sub: "Event",
+    });
+    // Each automation keeps its own.
+    expect(map.nodes.find((n) => n.id === "a2")!.trigger?.label).toBe(
+      "Something else"
+    );
+  });
+
+  it("with no label, the generic words", () => {
+    const map = engineMapAnswer({
+      joins: [],
+      grants: [],
+      tools: [],
+      capabilities: [],
+      playbooks: { playbooks: [], nextCursor: null },
+      automations: [automation("a1", null)],
+    });
+    const ev = map.nodes.find((n) => n.type === "event")!;
+    expect(engineMapWhenWords(ev.trigger!, "en").name).toBe(
+      "Acme: order shipped"
+    );
+  });
+});
+
 describe("engineMapEveryOf", () => {
   it("words a schedule by its part of the day, else how often", () => {
     expect(engineMapEveryOf("0 5 * * *")).toBe("morning");
@@ -925,6 +988,7 @@ describe("engineMapWhenWords", () => {
     every: null,
     source: null,
     timezone: null,
+    label: null,
     ...over,
   });
   it("names an event the way the preview does, in en and fr", () => {
