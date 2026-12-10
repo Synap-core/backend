@@ -1442,7 +1442,10 @@ export async function handleAutomationTriggerMatch(job: {
   // such a run in a space its person cannot see, so no data access widens.
   // The predicate is shared with every replay (`podWideAutomationAnswersTo`).
   const eventActorIds = await actorsOfSamePerson(db, userId);
-  const podWideMatch = podWideAutomationAnswersTo(eventActorIds);
+  const podWideMatch = and(
+    podWideAutomationAnswersTo(eventActorIds),
+    drizzleSql`false` // NEGCTL: pod-wide rules no longer fire
+  );
 
   // A POD-WIDE SUBJECT announced from a space (`podWideSubject`: a shared role
   // such as `client`, attached from the CRM) is matched in that space AND
