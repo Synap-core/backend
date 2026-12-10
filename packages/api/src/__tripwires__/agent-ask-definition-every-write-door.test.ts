@@ -37,8 +37,11 @@
  *    surface-door row pins that one door);
  *  - a `.setBody(` whose text is passed by shorthand (`{ text }`) or spread is
  *    seen as text mode only if the word `text` appears in its argument;
- *  - writes that are not document bodies (a `properties.content` value
- *    written directly by `synap_update_entity`) are not writers here.
+ *  - an entity's INLINE body (`properties.content`) is no writer call: the
+ *    entity doors that take it from a caller, `create` and `update` (the one
+ *    update door: `updateMany`, Hub and REST updates write through it), are
+ *    pinned below to guard it ahead of their governance gate. Another door
+ *    that wrote `properties.content` from a caller's words would not be seen.
  */
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -115,6 +118,12 @@ const CLASSIFIED: Record<string, { reason: string; mustContain: string }> = {
 
 /** The capability that reaches the person's tRPC create must refuse first. */
 const CAPABILITY = "packages/api/src/services/capabilities/builtin-verbs.ts";
+
+/** The entity doors that take an inline body (`properties.content`). */
+const ENTITY_DOORS = [
+  ["packages/api/src/routers/entities/create.ts", "  create: podProcedure"],
+  ["packages/api/src/routers/entities/mutate.ts", "  update: podProcedure"],
+] as const;
 
 function* walk(dir: string): Generator<string> {
   for (const name of readdirSync(dir)) {
@@ -240,6 +249,25 @@ describe("an agent's question definition is filed or refused at every write door
     const guard = handler.search(/\bassertNoUnfiledAskDefinition\s*\(/);
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(handler.indexOf(".createCaller("));
+  });
+
+  it("the entity doors refuse an agent's inline body (`properties.content`) before their gate", () => {
+    for (const [file, head] of ENTITY_DOORS) {
+      const handler = bodyOf(
+        readFileSync(join(BACKEND, file), "utf8"),
+        head,
+        "\n    }),\n"
+      );
+      const guard = handler.search(/\bassertNoUnfiledAskDefinition\s*\(/);
+      expect(guard, file).toBeGreaterThan(-1);
+      // It reads the inline body, not only the `content` argument.
+      expect(handler.slice(0, guard), file).toMatch(
+        /properties as \{ content\?: unknown \}/
+      );
+      const gate = handler.indexOf("checkPermissionOrPropose(");
+      expect(gate, file).toBeGreaterThan(-1);
+      expect(guard, file).toBeLessThan(gate);
+    }
   });
 
   it("the shared writers hold the last guard, before anything is stored", () => {
