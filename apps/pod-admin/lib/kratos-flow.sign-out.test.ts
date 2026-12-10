@@ -59,9 +59,13 @@ describe("signOutInPlace", () => {
 });
 
 describe("signOutOfConsole", () => {
-  function stubWindow() {
+  /** The browser: the pod address is what the root layout injected. */
+  function stubWindow(podUrl: string | null = "https://pod.example.com") {
     const assign = vi.fn();
-    vi.stubGlobal("window", { location: { assign } });
+    vi.stubGlobal("window", {
+      location: { assign },
+      ...(podUrl ? { __SYNAP_POD_ADMIN_RUNTIME__: { podUrl } } : {}),
+    });
     return assign;
   }
 
@@ -80,8 +84,7 @@ describe("signOutOfConsole", () => {
   });
 
   it("stays put and sends nothing when the console has no pod address", async () => {
-    const assign = stubWindow();
-    delete process.env.POD_PUBLIC_URL;
+    const assign = stubWindow(null);
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     await expect(signOutOfConsole()).rejects.toThrow();
