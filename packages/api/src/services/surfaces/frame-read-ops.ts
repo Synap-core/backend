@@ -262,7 +262,7 @@ async function readRecentAutomationRuns(
  * space). A refusal or a failed read THROWS: the frame gets an error, never
  * an empty answer.
  *
- * `projectFilter` (frame contract 16): "this space, only what is filed in
+ * `projectFilter` (frame contract 18): "this space, only what is filed in
  * this project", already judged by the door (the caller sees the project and
  * it is homed in or used by the space). It needs a space; an op that
  * `CELL_BRIDGE_PROJECT_FILTER_OPS` says `filters` narrows to the INTERSECTION
