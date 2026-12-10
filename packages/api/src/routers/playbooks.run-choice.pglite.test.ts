@@ -295,8 +295,8 @@ describe("nothing remembered yet", () => {
       .map((o) => [o.label, o.wakeLabel]);
     expect(agentLabels).toEqual(
       expect.arrayContaining([
-        [expect.stringMatching(/^Claude Code · devbox$/i), "Awake"],
-        [expect.stringMatching(/^Claude Code · Studio$/i), "Awake"],
+        [expect.stringMatching(/^Claude Code · devbox$/i), "Online"],
+        [expect.stringMatching(/^Claude Code · Studio$/i), "Online"],
       ])
     );
     expect(new Set(read.options.map((o) => o.label)).size).toBe(

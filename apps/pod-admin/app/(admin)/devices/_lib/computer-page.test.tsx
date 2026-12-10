@@ -15,6 +15,10 @@ const h = vi.hoisted(() => ({
   mutations: new Set<string>(),
   /** Paths whose read fails. */
   failing: new Set<string>(),
+  /** The page's `?tab=` (the Overview when empty). */
+  tab: "",
+  /** A mutation's last answer, as react-query keeps it. */
+  settled: new Map<string, { error: unknown }>(),
 }));
 
 /** Every `trpc.<path>.useQuery` answers from `h.answers`, settled. */
@@ -40,7 +44,12 @@ vi.mock("../../../../lib/trpc", () => {
         if (key === "useMutation") {
           return () => {
             h.mutations.add(path);
-            return { mutate: vi.fn(), isPending: false };
+            return {
+              mutate: vi.fn(),
+              isPending: false,
+              error: null,
+              ...h.settled.get(path),
+            };
           };
         }
         if (key === "useUtils") return () => leaf("utils");
@@ -54,7 +63,7 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ id: h.id }),
   useRouter: () => ({ replace() {}, push() {} }),
   usePathname: () => `/devices/${h.id}`,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(h.tab ? { tab: h.tab } : {}),
 }));
 vi.mock("../../../_lib/object/use-reauth", () => ({
   useReauthOnUnauthorized: () => undefined,
@@ -83,6 +92,22 @@ function computer(over: Record<string, unknown>) {
   };
 }
 
+/** The first switch's `<input>` tag in `html`, and whether it is on. */
+function switchOf(html: string): { tag: string | null; on: boolean } {
+  const tag = html.match(/<input[^>]*role="switch"[^>]*>/)?.[0] ?? null;
+  return { tag, on: !!tag && /\schecked(="")?[\s/>]/.test(tag) };
+}
+
+/** The page on one of its tabs (`?tab=`). */
+function onTab(tab: string) {
+  h.tab = tab;
+  try {
+    return renderToStaticMarkup(<ComputerPage />);
+  } finally {
+    h.tab = "";
+  }
+}
+
 const text = (html: string) =>
   html
     .replace(/<[^>]+>/g, " ")
@@ -93,7 +118,7 @@ const text = (html: string) =>
 describe("/devices/[id] — whose computer it is", () => {
   it("names it as a fact and offers the three answers", () => {
     h.answers.set("machines.adminList", [computer({ belongsTo: "agent" })]);
-    const page = text(renderToStaticMarkup(<ComputerPage />));
+    const page = text(onTab("settings"));
     expect(page).toContain("Whose it is");
     expect(page).toContain("Whose computer it is");
     for (const label of ["Personal", "An agent's", "Shared"]) {
@@ -105,7 +130,7 @@ describe("/devices/[id] — whose computer it is", () => {
   // and a guessed answer.
   it("a row from before 0388 offers the three answers with none chosen", () => {
     h.answers.set("machines.adminList", [computer({})]);
-    const html = renderToStaticMarkup(<ComputerPage />);
+    const html = onTab("settings");
     const page = text(html);
     expect(page).toContain("Whose computer it is");
     expect(page).toContain("Not set yet. Choose one.");
@@ -120,63 +145,182 @@ describe("/devices/[id] — whose computer it is", () => {
 });
 
 // Rules out (backend#909 review): a command written as literal backticks in a
-// sentence, `waker install` handed to a computer it throws on (a Windows one),
-// `npx` handed to a computer that refuses to install a service from it,
-// and "installed but not running" read as "never ran".
-describe("/devices/[id] — the Wakes agents card", () => {
+// sentence, the service command handed to a computer it throws on (a Windows
+// one), `npx` handed to a computer that refuses to install a service from
+// it, and "set up but not answering" read as "never set up". Founder
+// decision e324f1be: the card says "start", never "waker" or "wake".
+describe("/devices/[id] — the Starts its agents card", () => {
   const render = (over: Record<string, unknown>) => {
     h.answers.set("machines.adminList", [computer(over)]);
     const html = renderToStaticMarkup(<ComputerPage />);
     return { html, page: text(html) };
   };
+  // From the anchor's own tag's end (its id is not a word anyone reads).
+  const card = (html: string) =>
+    html.slice(
+      html.indexOf(">", html.indexOf('id="wakes-agents"')) + 1,
+      html.indexOf("Keys on this computer")
+    );
 
-  it("no waker ever ran: the command that starts one, per OS, never in backticks", () => {
+  it("never set up: the command that sets it up, per OS, never in backticks", () => {
     const install =
       ">npm install -g @synap-core/cli &amp;&amp; synap waker install</code>";
     const linux = render({ wakesAgents: true, waker: null });
-    expect(linux.page).toContain("Start its waker on Build box:");
+    expect(linux.page).toContain("Starts its agents");
+    expect(linux.page).toContain("Not set up");
+    expect(linux.page).toContain("Set it up on Build box:");
     expect(linux.html).toContain(install);
     expect(linux.page).toContain(
-      "To keep it running on a server, run once: sudo loginctl enable-linger $USER"
+      "To keep it running on a server, run this once:"
     );
+    expect(linux.html).toContain(">sudo loginctl enable-linger $USER</code>");
     expect(linux.html).not.toContain("npx @synap-core/cli waker");
     expect(linux.page).not.toContain("`");
 
     const mac = render({ platform: "darwin", wakesAgents: false, waker: null });
     expect(mac.html).toContain(install);
     expect(mac.html).not.toContain("npx @synap-core/cli waker");
-    expect(mac.page).not.toContain("keep it running");
     expect(mac.page).not.toContain("loginctl");
-    expect(mac.page).not.toContain("`");
 
     const win = render({ platform: "win32", wakesAgents: true, waker: null });
     expect(win.html).toContain(">npx @synap-core/cli waker</code>");
-    expect(win.page).toContain(
-      "The waker installs as a service on macOS and Linux only. On Windows, keep it running"
-    );
+    expect(win.page).toContain("On Windows, it can’t start on its own");
     expect(win.page).not.toContain("synap waker install");
   });
 
-  it("a waker that ran but is not running now: says so and hands over status", () => {
+  it("set up but not answering: says so and hands over the status command", () => {
     const { html, page } = render({
       wakesAgents: true,
       waker: { online: false, wakesAgents: true },
     });
-    expect(page).toContain("Build box's waker isn't running right now.");
+    expect(page).toContain("Not running");
+    expect(page).toContain("Build box can’t start agents right now.");
     expect(html).toContain(">synap waker status</code>");
-    expect(page).not.toContain("Start its waker");
+    expect(page).not.toContain("Set it up on Build box");
   });
 
-  it("a running waker with the switch off: says it runs and what turning it on does", () => {
+  // SHOULD (audit): a sentence button ("Wake agents here") was the switch.
+  it("its setting is a switch whose state is its mark, named by what it lets the computer do", () => {
     const { html, page } = render({
       wakesAgents: false,
       waker: { online: true, wakesAgents: false },
     });
-    expect(page).toContain(
-      "Its waker is running. Turn this on and Build box starts its agents when work is handed to them."
+    const c = card(html);
+    expect(switchOf(c)).toMatchObject({ tag: expect.any(String), on: false });
+    expect(text(c)).toContain("Let Build box start its agents");
+    expect(text(c)).toContain("Off");
+    expect(page).not.toContain("Wake agents here");
+    expect(page).not.toContain("Stop waking agents");
+    const on = card(
+      render({ wakesAgents: true, waker: { online: true, wakesAgents: true } })
+        .html
     );
-    expect(html).not.toContain("@synap-core/cli waker");
-    expect(page).toContain("Wake agents here");
+    expect(switchOf(on).on).toBe(true);
+    expect(text(on)).toContain("Ready");
+    expect(on).not.toContain("@synap-core/cli waker");
+  });
+
+  it("no word on the card names the machinery", () => {
+    for (const over of [
+      { waker: null },
+      { waker: null, platform: "win32" },
+      { waker: { online: false, wakesAgents: true } },
+      { waker: { online: true, wakesAgents: true }, wakesAgents: true },
+    ]) {
+      const c = text(card(render(over).html));
+      // The commands are the CLI's own text; every other word is ours.
+      const words = c.replace(/synap waker \w+|@synap-core\/cli waker/g, "");
+      expect(words).not.toMatch(/waker|wake|réveil|protocol/i);
+    }
+  });
+
+  // MUST 2 (audit): a refused change folded away in a toast with the pod's
+  // raw sentence. It stays on its card, in our words.
+  it("a refused change stays on its card, our title, never the pod's raw sentence", () => {
+    h.settled.set("machines.setWakesAgents", {
+      error: {
+        message: "Error: proof expired at challenge 7f…",
+        data: { code: "INTERNAL_SERVER_ERROR" },
+      },
+    });
+    try {
+      const c = card(render({ waker: null }).html);
+      expect(c).toContain('role="alert"');
+      expect(text(c)).toContain("Couldn’t change this");
+      expect(text(c)).toContain("Nothing changed. Try again.");
+      expect(c).not.toContain("proof expired");
+    } finally {
+      h.settled.delete("machines.setWakesAgents");
+    }
+  });
+});
+
+// MUST 8 (audit): ~20 controls at rest and "Rename" as the header's main
+// action. The header's one primary is the next move its state names;
+// configuration is one step away (⋯ and the Settings tab).
+describe("/devices/[id] — one focus: the next move, settings one step away", () => {
+  const AGENT = {
+    id: "ag-1",
+    agentType: "claude-code",
+    name: "Claude",
+    displayName: "Claude on Build box",
+    lastSeenAt: null,
+    key: null,
+  };
+  const KEY = { id: "k-1", state: "active", expiresAt: null };
+  const header = (html: string) => html.slice(0, html.indexOf("</header>"));
+  const filledIn = (html: string) =>
+    (html.match(/<(button|a)[^>]*bg-primary[^>]*>/g) ?? []).length;
+
+  it("agents nothing can start: Set it up leads; Rename is in ⋯", () => {
+    h.answers.set("machines.adminList", [
+      computer({ key: KEY, agents: [AGENT], waker: null }),
+    ]);
+    const html = renderToStaticMarkup(<ComputerPage />);
+    const head = header(html);
+    expect(text(head)).toContain("Set it up");
+    expect(filledIn(head)).toBe(1);
+    expect(text(head)).not.toContain("Rename");
+    expect(head).toContain('aria-label="More for Build box"');
+  });
+
+  it("a revoked computer: Reconnect leads, and its command is on the Overview", () => {
+    h.answers.set("machines.adminList", [
+      computer({ key: { id: "k-1", state: "revoked", expiresAt: null } }),
+    ]);
+    const html = renderToStaticMarkup(<ComputerPage />);
+    expect(text(header(html))).toContain("Reconnect");
+    expect(html).toContain('id="reconnect"');
+    expect(text(html)).toContain("Connect it again");
+  });
+
+  it("nothing owed: no header primary; the settings are not on the Overview", () => {
+    h.answers.set("machines.adminList", [
+      computer({
+        key: KEY,
+        agents: [AGENT],
+        wakesAgents: true,
+        waker: { online: true, wakesAgents: true },
+      }),
+    ]);
+    const html = renderToStaticMarkup(<ComputerPage />);
+    expect(filledIn(header(html))).toBe(0);
+    const page = text(html);
+    for (const setting of [
+      "Runs scripts",
+      "Installs from the pod",
+      "Whose computer it is",
+      "Reconnect or rotate keys",
+    ])
+      expect(page).not.toContain(setting);
+    const settings = text(onTab("settings"));
+    for (const setting of [
+      "Runs scripts",
+      "Installs from the pod",
+      "Whose computer it is",
+      "Reconnect or rotate keys",
+    ])
+      expect(settings).toContain(setting);
   });
 });
 
@@ -236,7 +380,7 @@ describe("/devices/[id] — What it can do", () => {
   it("reads each area with its level and the key it comes from, folds the rest, lists its agents", () => {
     h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
     h.answers.set("access.forHolder", reading());
-    const page = text(renderToStaticMarkup(<ComputerPage />));
+    const page = text(onTab("settings"));
     h.answers.delete("access.forHolder");
     expect(page).toContain("What it can do");
     expect(page).toContain("Limited");
@@ -257,7 +401,7 @@ describe("/devices/[id] — What it can do", () => {
   it("a failed read is a failure with Retry, never “can’t touch anything”", () => {
     h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
     h.answers.delete("access.forHolder");
-    const page = text(renderToStaticMarkup(<ComputerPage />));
+    const page = text(onTab("settings"));
     expect(page).toContain("Couldn’t read what it can do.");
     expect(page).not.toContain("Can’t touch anything yet");
   });
@@ -281,7 +425,7 @@ describe("/devices/[id] — What it can do", () => {
         mayChange: false,
       })
     );
-    const page = text(renderToStaticMarkup(<ComputerPage />));
+    const page = text(onTab("settings"));
     h.answers.delete("access.forHolder");
     expect(page).toContain("Can’t touch anything yet");
     expect(page).toContain("No agent on it yet.");
@@ -292,55 +436,61 @@ describe("/devices/[id] — What it can do", () => {
 // Rules out (backend#779 follow-up): the CLI's refusal tells the person to
 // turn on "Installs from the pod" in pod admin › Computers, and no such
 // switch existed; `machines.setHostsServices` had no door anywhere.
-describe("/devices/[id] — the Installs from the pod card", () => {
+describe("/devices/[id] — the Installs from the pod card (Settings)", () => {
   const render = (over: Record<string, unknown>) => {
     h.mutations.clear();
     h.answers.set("machines.adminList", [computer(over)]);
-    return text(renderToStaticMarkup(<ComputerPage />));
+    const html = onTab("settings");
+    const at = html.indexOf("Installs from the pod");
+    return { html, card: html.slice(at, html.indexOf("</section>", at)) };
   };
 
   it("off: says what turning it on does, and wires machines.setHostsServices", () => {
-    const page = render({ hostsServices: false });
+    const { html, card } = render({ hostsServices: false });
+    const page = text(html);
     expect(page).toContain("Installs from the pod");
     expect(page).toContain(
       "Let Build box install, update and remove the tools Ada approves for it."
     );
-    expect(page).toContain("Install from the pod here");
+    expect(text(card)).toContain("Install from the pod here");
+    expect(switchOf(card)).toMatchObject({
+      tag: expect.any(String),
+      on: false,
+    });
     expect(h.mutations).toContain("machines.setHostsServices");
   });
 
-  it("on: says what it does now and offers to stop", () => {
-    const page = render({ hostsServices: true });
-    expect(page).toContain(
+  it("on: says what it does now; its switch is on", () => {
+    const { html, card } = render({ hostsServices: true });
+    expect(text(html)).toContain(
       "Build box installs, updates and removes the tools Ada approves for it."
     );
-    expect(page).toContain("Stop installing from the pod");
-    expect(page).not.toContain("Install from the pod here");
+    expect(switchOf(card).on).toBe(true);
   });
 
   // Rules out (X5 review): the switch reading "on" with no word while its
   // key cannot take installs, every install on it waiting silently.
   it("on, but the key lacks the permission: says so, with Repair", () => {
-    const page = render({ hostsServices: true, hostRunnerKey: false });
+    const page = text(
+      render({ hostsServices: true, hostRunnerKey: false }).html
+    );
     expect(page).toContain(
       "The switch is on, but Build box's key does not have the permission to install yet"
     );
     expect(page).toContain("Repair");
-    expect(page).toContain("Stop installing from the pod");
     expect(h.mutations).toContain("machines.setHostsServices");
-    const ok = render({ hostsServices: true, hostRunnerKey: true });
+    const ok = text(render({ hostsServices: true, hostRunnerKey: true }).html);
     expect(ok).not.toContain("does not have the permission to install");
     expect(ok).not.toContain("Repair");
   });
 
   it("a revoked computer offers no switch", () => {
-    const page = render({
-      hostsServices: true,
-      key: { state: "revoked" },
-    });
+    const page = text(
+      render({ hostsServices: true, key: { state: "revoked" } }).html
+    );
     expect(page).toContain("Build box");
     expect(page).not.toContain("Installs from the pod");
-    expect(page).not.toContain("Stop installing from the pod");
+    expect(page).not.toContain("Install from the pod here");
   });
 });
 
@@ -393,7 +543,7 @@ describe("/devices/[id] — the work it takes, in its Agents card", () => {
     expect(page).not.toContain("Work it takes");
   });
 
-  it("the Wakes agents card is the anchor its wake fixes land on", () => {
+  it("the Starts its agents card is the anchor its start fixes land on", () => {
     const { html } = render({});
     expect(html).toContain('id="wakes-agents"');
   });

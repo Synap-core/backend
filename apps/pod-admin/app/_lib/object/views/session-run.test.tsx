@@ -16,7 +16,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 const h = vi.hoisted(() => ({
   answers: new Map<string, unknown>(),
   failing: new Set<string>(),
+  /** Reads still in flight. */
+  loading: new Set<string>(),
   mutations: new Set<string>(),
+  /** A mutation's last answer, as react-query keeps it (`error`, `variables`). */
+  settled: new Map<string, { error: unknown; variables?: unknown }>(),
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -26,10 +30,11 @@ vi.mock("../../../../lib/trpc", () => {
         if (key === "useQuery") {
           return () => {
             const failed = h.failing.has(path);
-            const data = failed ? undefined : h.answers.get(path);
+            const loading = h.loading.has(path);
+            const data = failed || loading ? undefined : h.answers.get(path);
             return {
               data,
-              isLoading: false,
+              isLoading: loading,
               isSuccess: data !== undefined,
               isError: failed,
               error: failed ? new Error("down") : null,
@@ -40,7 +45,12 @@ vi.mock("../../../../lib/trpc", () => {
         if (key === "useMutation") {
           return () => {
             h.mutations.add(path);
-            return { mutate: vi.fn(), isPending: false };
+            return {
+              mutate: vi.fn(),
+              isPending: false,
+              error: null,
+              ...h.settled.get(path),
+            };
           };
         }
         if (key === "useUtils") return () => leaf("utils");
@@ -141,6 +151,8 @@ describe("SessionRunSection", () => {
     expect(html).toContain(`/${PC}"`);
     expect(page).toMatch(/since /);
     expect(filled(html)).toBe(0);
+    // The run line is a live region: a change of state is announced.
+    expect(html).toMatch(/<p role="status"[^>]*data-run="live"/);
     expect(runLineRefetchMs(sessionRunView(holder({})))).toBe(30_000);
   });
 
@@ -176,6 +188,13 @@ describe("SessionRunSection", () => {
     expect(summary).toContain("Failed");
     expect(summary).not.toContain("SIGTERM");
     expect(text(html)).toContain("Exit code: SIGTERM");
+    // How the process exited is machinery: one more rung down, behind Details.
+    const exit = html.slice(html.indexOf('data-run="exit"'));
+    expect(html).toContain('<details data-run="exit"');
+    expect(text(exit.slice(0, exit.indexOf("</summary>")))).toContain(
+      "Details"
+    );
+    expect(text(exit)).toContain("Exit code: SIGTERM");
     expect(
       runLineRefetchMs(
         sessionRunView(holder({ runner: null, waitKind: "answer" }))
@@ -217,6 +236,14 @@ describe("SessionRunSection", () => {
     expect(page).toContain("Agent not running");
     expect(page).toContain("Hand to Codex");
     expect(page).toContain("Computer offline");
+    // ONE line: the mark, why its agent can't start, the agent; never a
+    // second mark stacked under it.
+    const line = html.slice(
+      html.indexOf('<p role="status"'),
+      html.indexOf("</p>", html.indexOf('<p role="status"'))
+    );
+    expect(text(line)).toMatch(/Agent not running · Computer offline · Claude/);
+    expect(html.match(/rounded-full/g)).toHaveLength(1);
     expect(page).toContain(
       "Its computer is offline. Turn it on, or start Synap on it."
     );
@@ -247,10 +274,104 @@ describe("SessionRunSection", () => {
       })
     );
     const html = render({ holder: notRunning() });
-    expect(text(html)).toContain("Resume it");
-    expect(html).toContain(`href="/open/agent/${A}"`);
+    // Resumed right here (with Undo), never a link away to its page.
+    expect(text(html)).toContain("Resume Claude");
+    expect(h.mutations).toContain("agentUsers.setPaused");
+    expect(html).not.toMatch(/<a[^>]*bg-primary[^>]*href="\/open\/agent/);
     expect(filled(html)).toBe(1);
+    const filledAt = html.search(/<(button|a)[^>]*bg-primary/);
+    expect(html.slice(filledAt, filledAt + 7)).toBe("<button");
     expect(text(html)).not.toContain("Hand to");
+  });
+
+  it("no computer: the act moves it onto one, from its page's Computer section", () => {
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        live: false,
+        computer: null,
+        wake: { state: "cant_wake", why: "no_computer", how: null },
+      })
+    );
+    const html = render({ holder: notRunning() });
+    expect(text(html)).toContain("Move it to a computer");
+    expect(html).toContain(`href="/open/agent/${A}#computer"`);
+    expect(filled(html)).toBe(1);
+  });
+
+  // MUST 2 (audit, 10 Dec 2026): a refused hand-over folded away in a toast.
+  it("a refused hand-over stays on the section in the person's words, until the next act", () => {
+    roster(rosterAgent({}));
+    h.settled.set("focusSessions.attachAgent", {
+      error: {
+        message: "agent_wrong_work: synap_list_agents …",
+        data: { code: "FORBIDDEN", reasonCode: "wrong_work" },
+      },
+      variables: { id: SESSION, agentId: B, removeAgentId: A },
+    });
+    try {
+      const html = render({ holder: notRunning(), work: "work-folder" });
+      const alert = html.slice(html.indexOf('role="alert"'));
+      expect(text(alert)).toContain("Not handed over");
+      expect(text(alert)).toContain("Codex does not take");
+      expect(html).not.toContain("synap_list_agents");
+      expect(filled(html)).toBe(1);
+    } finally {
+      h.settled.delete("focusSessions.attachAgent");
+    }
+  });
+
+  it("an untyped hand-over failure says so with the plain hint, never the pod's sentence", () => {
+    roster(rosterAgent({}));
+    h.settled.set("focusSessions.attachAgent", {
+      error: {
+        message: "socket hang up",
+        data: { code: "INTERNAL_SERVER_ERROR" },
+      },
+      variables: { id: SESSION, agentId: B, removeAgentId: A },
+    });
+    try {
+      const page = text(render({ holder: notRunning() }));
+      expect(page).toContain("Couldn’t hand it over");
+      expect(page).toContain("Nothing changed. Try again.");
+      expect(page).not.toContain("socket hang up");
+    } finally {
+      h.settled.delete("focusSessions.attachAgent");
+    }
+  });
+
+  it("a refused resume stays on the section", () => {
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        live: false,
+        wake: { state: "cant_wake", why: "paused", how: null },
+      })
+    );
+    h.settled.set("agentUsers.setPaused", {
+      error: { message: "x", data: { code: "INTERNAL_SERVER_ERROR" } },
+    });
+    try {
+      const html = render({ holder: notRunning() });
+      expect(html).toContain('role="alert"');
+      expect(text(html)).toContain("Couldn’t resume Claude");
+    } finally {
+      h.settled.delete("agentUsers.setPaused");
+    }
+  });
+
+  it("while who else could take it is read: the line and the acts' shape, never nothing", () => {
+    h.loading.add("agentUsers.roster");
+    try {
+      const html = render({ holder: notRunning() });
+      expect(text(html)).toContain("Agent not running");
+      expect(html).toContain('data-run="acts-loading"');
+      expect(filled(html)).toBe(0);
+    } finally {
+      h.loading.delete("agentUsers.roster");
+    }
   });
 
   it("no agent takes this work and nothing here wakes it: EXPLAIN, with the computer whose Takes refuses it", () => {

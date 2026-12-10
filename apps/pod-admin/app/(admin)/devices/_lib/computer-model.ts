@@ -90,9 +90,9 @@ export interface ComputerLike {
    * applied to its key again (Repair) or the computer reconnects.
    */
   hostRunnerKey?: boolean;
-  /** "Wakes agents" is on: the pod may count on its waker to start its agents. */
+  /** "Starts its agents" is on: the pod may count on it to start its agents. */
   wakesAgents?: boolean;
-  /** Its waker as the wake rule reads it: null = none ever ran; online = within the lease. */
+  /** What starts its agents, as the start rule reads it: null = never set up; online = within the lease. */
   waker?: { online: boolean; wakesAgents: boolean } | null;
   /** Whose computer it is (0388): the person's own, an agent's, or shared. */
   belongsTo?: ComputerBelongsTo | null;
@@ -425,8 +425,8 @@ export function activityLine(
         : "Key lifetime back to the pod default";
     case "machine_wakes_agents":
       return data.enabled === true
-        ? "Set to wake its agents"
-        : "Stopped waking its agents";
+        ? "Set to start its agents"
+        : "Stopped starting its agents";
     case "machine_runs_scripts":
       return data.enabled === true
         ? `Set to run ${whose} scripts`
@@ -454,7 +454,7 @@ export function revokeLine(c: ComputerLike): string {
     : `Revokes ${keys}.`;
 }
 
-// ─── "Wakes agents": what the card says about the waker ──────────────
+// ─── "Starts its agents": the card, and the one command a computer runs ─
 
 /** The CLI package, as every command the console hands over names it. */
 const CLI_PACKAGE = AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
@@ -463,71 +463,130 @@ const CLI_PACKAGE = AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
 );
 /**
  * The ONE command a computer runs, once: installs the CLI globally (a service
- * cannot run from npx's cache, synap-cli `checkSynapEntry`), then installs the
- * waker as a login service (launchd on macOS, a systemd user unit on Linux).
+ * cannot run from npx's cache, synap-cli `checkSynapEntry`), then installs
+ * what starts its agents as a login service (launchd on macOS, a systemd user
+ * unit on Linux). A CLI command, copied verbatim: its words are the CLI's.
  */
 export const WAKER_INSTALL_COMMAND = `npm install -g ${CLI_PACKAGE} && synap waker install`;
-/** Runs the waker in the foreground: an OS with no service keeps it running itself. */
+/** Runs it in the foreground: an OS with no service keeps it running itself. */
 export const WAKER_RUN_COMMAND = `npx ${CLI_PACKAGE} waker`;
-/** Says whether the waker service runs and what the pod answers it. */
+/** Says whether it runs and what the pod answers it. */
 export const WAKER_STATUS_COMMAND = "synap waker status";
 /** Linux only: a user service stops at logout unless the user lingers (synap-cli prints this). */
-const LINGER_NOTE =
-  "It stops when you log out of this computer. To keep it running on a server, run once: sudo loginctl enable-linger $USER";
+export const LINGER_COMMAND = "sudo loginctl enable-linger $USER";
 
-export interface WakerWords {
-  /** The card's sentence. */
-  line: string;
-  /** The command to run on the computer, when one is owed. */
-  command: string | null;
-  /** A line under the command (how to keep it running off macOS). */
+/** What a computer runs, once, so it can start its agents: by its OS. */
+export interface SetupCommand {
+  command: string;
+  /** A line under the command (how to keep it running), when one is owed. */
   note: string | null;
+  /** A second command the note names (Linux: keep it running after logout). */
+  noteCommand: string | null;
 }
 
 /**
- * The "Wakes agents" card's words, from the switch and the waker as the wake
- * rule reads it (`computerWakerOf`): `waker === null` = no waker ever polled
- * (hand over the command that installs one, on macOS and Linux, the OSes it
- * installs a service on); `online === false` = one ran and its lease
- * lapsed (it is installed, so hand over `waker status`).
+ * THE command that lets a computer start its agents, for its OS
+ * (`platform` as the computer reports it). macOS and Linux install a login
+ * service; any other OS runs it in the foreground and is told to keep it
+ * running. The computer page and the agent page both read this one rule.
  */
-export function wakerWords(c: ComputerLike): WakerWords {
-  const name = c.name;
-  const waker = c.waker ?? null;
-  const promise = `${name} starts its agents when work is handed to them`;
-  if (waker?.online) {
+export function setupCommandFor(
+  platform: string | null | undefined
+): SetupCommand {
+  const t = computersT();
+  const os = platformLabel(platform);
+  if (os === "macOS")
+    return { command: WAKER_INSTALL_COMMAND, note: null, noteCommand: null };
+  if (os === "Linux")
     return {
-      line: c.wakesAgents
-        ? `${promise}. Its waker is running.`
-        : `Its waker is running. Turn this on and ${promise}.`,
-      command: null,
-      note: null,
+      command: WAKER_INSTALL_COMMAND,
+      note: t("start.note.linux"),
+      noteCommand: LINGER_COMMAND,
     };
-  }
-  const lead = c.wakesAgents
-    ? `${promise}, once its waker runs.`
-    : `Let ${name} start its agents when work is handed to them, without a terminal open.`;
-  if (waker) {
-    return {
-      line: `${lead} ${name}'s waker isn't running right now. Check it on ${name}:`,
-      command: WAKER_STATUS_COMMAND,
-      note: null,
-    };
-  }
-  const os = platformLabel(c.platform);
-  const service = os === "macOS" || os === "Linux";
   return {
-    line: `${lead} Start its waker on ${name}:`,
-    command: service ? WAKER_INSTALL_COMMAND : WAKER_RUN_COMMAND,
-    note: service
-      ? os === "Linux"
-        ? LINGER_NOTE
-        : null
-      : os
-        ? `The waker installs as a service on macOS and Linux only. On ${os}, keep it running (a service manager can start it at boot).`
-        : "Keep it running (a service manager can start it at boot).",
+    command: WAKER_RUN_COMMAND,
+    note: os ? t("start.note.noService", { os }) : t("start.note.unknownOs"),
+    noteCommand: null,
   };
 }
+
+/** The card's state mark: can this computer start its agents now. */
+export type StartAgentsMark = "ready" | "off" | "not_running" | "not_set_up";
+
+export interface StartAgentsCard {
+  mark: StartAgentsMark;
+  /** The mark's word. */
+  markLabel: string;
+  /** The card's sentence. */
+  line: string;
+  /** The command to run on the computer, when one is owed. */
+  setup: SetupCommand | null;
+}
+
+/**
+ * The "Starts its agents" card, from the switch and what the start rule
+ * reads (`computerWakerOf`): `waker === null` = nothing on it ever asked the
+ * pod for work (hand over the setup command for its OS); `online === false`
+ * = it was set up and is not answering now (hand over the status command).
+ */
+export function startAgentsCard(c: ComputerLike): StartAgentsCard {
+  const t = computersT();
+  const computer = c.name;
+  const waker = c.waker ?? null;
+  const mark = (
+    m: StartAgentsMark
+  ): Pick<StartAgentsCard, "mark" | "markLabel"> => ({
+    mark: m,
+    markLabel: t(
+      m === "ready"
+        ? "start.mark.ready"
+        : m === "off"
+          ? "start.mark.off"
+          : m === "not_running"
+            ? "start.mark.notRunning"
+            : "start.mark.notSetUp"
+    ),
+  });
+  if (waker?.online) {
+    return c.wakesAgents
+      ? { ...mark("ready"), line: t("start.ready", { computer }), setup: null }
+      : {
+          ...mark("off"),
+          line: t("start.readyOff", { computer }),
+          setup: null,
+        };
+  }
+  if (waker) {
+    return {
+      ...mark("not_running"),
+      line: t("start.notRunning", { computer }),
+      setup: { command: WAKER_STATUS_COMMAND, note: null, noteCommand: null },
+    };
+  }
+  return {
+    ...mark("not_set_up"),
+    line: t(c.wakesAgents ? "start.setUpOn" : "start.setUp", { computer }),
+    setup: setupCommandFor(c.platform),
+  };
+}
+
+/**
+ * The computer page's next move, its header's one primary: reconnect a
+ * computer whose key is gone, else set up one whose agents nothing can start
+ * (it never answered, or it stopped answering); otherwise none (its settings
+ * are one step away, never a header button).
+ */
+export type ComputerNextMove = "reconnect" | "set_up" | null;
+
+export function computerNextMove(c: ComputerLike): ComputerNextMove {
+  const state = computerKeyState(c);
+  if (state === "revoked" || state === "expired") return "reconnect";
+  if (c.agents.length > 0 && !c.waker?.online) return "set_up";
+  return null;
+}
+
+/** The page's anchors its next move lands on (focused on arrival). */
+export const RECONNECT_ANCHOR = "reconnect";
 
 // ─── Takes (decision a47cab7b) ───────────────────────────────────────
 

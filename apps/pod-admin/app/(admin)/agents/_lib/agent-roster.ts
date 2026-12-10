@@ -27,7 +27,10 @@ import {
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { computerHref, navHref } from "../../../../lib/console-nav";
-import { WAKER_INSTALL_COMMAND } from "../../devices/_lib/computer-model";
+import {
+  setupCommandFor,
+  type SetupCommand,
+} from "../../devices/_lib/computer-model";
 import {
   wakeFixDoor,
   type WakeFixDoorKind,
@@ -318,21 +321,25 @@ export type AgentWakeSource =
 export type AgentWakeView =
   /** Still reading, or the roster does not list it (the pod's own agents). */
   | { kind: "unknown" }
-  /** The roster read failed: said, never drawn as "can't wake". */
+  /** The roster read failed: said, never drawn as "can't start". */
   | { kind: "unavailable" }
   | {
       kind: "known";
       /** The template's name, or `null` when its type names none. */
       template: string | null;
-      /** "Awake" · "Can wake" · "Can't wake". */
+      /** "Online" · "Can start" · "Can’t start" (the vocabulary's words). */
       state: string;
       cantWake: boolean;
       /** Why not, in a few words; only when it can't wake. */
       why: string | null;
       /** What to do about it, one sentence; only when it can't wake. */
       fix: string | null;
-      /** The command the fix names, with this agent's name in it. */
-      command: string | null;
+      /**
+       * The command its computer runs so it can start agents (`no_waker`),
+       * for that computer's OS (`setupCommandFor`); null when the OS is not
+       * known here (the computer's own card then hands it over).
+       */
+      setup: SetupCommand | null;
       /** The page the fix names (`wakeFixDoor`), when there is one. */
       fixHref: string | null;
       /** Which page that is, for its words. */
@@ -353,17 +360,17 @@ export function agentWakeSource(read: {
   };
 }
 
-/** The reasons whose fix is to install the waker on a computer. */
-const WORKER_FIX = new Set(["no_computer", "no_waker"]);
-
 /**
  * One agent's wake, in words, with the door its fix names. The state and
  * reason come from the pod (`deriveAgentWake`, served by `agentUsers.roster`);
  * the words from the vocabulary door. Nothing is derived here.
+ * `hostPlatform` is its computer's OS when the viewer can read it: the setup
+ * command is OS-aware, never the macOS/Linux one handed to any computer.
  */
 export function agentWakeView(
   row: AgentRosterRowLike,
-  source: AgentWakeSource
+  source: AgentWakeSource,
+  hostPlatform?: string | null
 ): AgentWakeView {
   if (source.status === "failed") return { kind: "unavailable" };
   if (source.status === "loading") return { kind: "unknown" };
@@ -377,7 +384,6 @@ export function agentWakeView(
     computerHref,
     computerId: row.hostComputer?.id ?? null,
     marketplaceHref: navHref("marketplace"),
-    computersHref: navHref("computers"),
   });
   return {
     kind: "known",
@@ -386,14 +392,15 @@ export function agentWakeView(
     cantWake,
     why: why ? resolveAgentWakeRefusalLabel(why) : null,
     fix: why ? resolveAgentWakeRefusalFix(why) : null,
-    command: why && WORKER_FIX.has(why) ? WAKER_INSTALL_COMMAND : null,
+    setup:
+      why === "no_waker" && hostPlatform ? setupCommandFor(hostPlatform) : null,
     fixHref: door?.href ?? null,
     fixKind: door?.kind ?? null,
   };
 }
 
 /**
- * "Claude Code · Can't wake: No computer" — `null` when nothing is known. An
+ * "Claude Code · Can’t start: No computer" — `null` when nothing is known. An
  * agent with no template names none (the pod's own agents need none); when
  * that is why it can't wake, the reason says so.
  */

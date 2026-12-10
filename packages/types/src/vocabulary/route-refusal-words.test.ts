@@ -70,11 +70,29 @@ describe("route refusal words", () => {
         locale: "fr",
       })
     ).toBe(
-      "Codex ne prend pas le travail de code : il prend uniquement les exécutions de playbook sur les données du pod."
+      "Codex n’accepte pas le travail de code : il accepte uniquement les exécutions de playbook sur les données du pod."
     );
     expect(resolveWorkProtocolLabel("work-folder", { locale: "fr" })).toBe(
       "les exécutions de playbook sur les données du pod"
     );
+  });
+
+  // Rules out (audit, 10 Dec 2026): "prend" in one French line and
+  // "accepte" in the next for the same fact, the work an agent takes.
+  it("says « accepte » for the work an agent takes, never « prend »", () => {
+    for (const reason of ["paused", "wrong_work"] as const) {
+      for (const takes of [["work-folder"], []]) {
+        const line = resolveRouteRefusalLine({
+          reason,
+          who: "Codex",
+          work: "code",
+          takes,
+          locale: "fr",
+        });
+        expect(line).toMatch(/accepte/);
+        expect(line).not.toMatch(/\bprend\b/);
+      }
+    }
   });
 
   it("covers every reason; an unknown protocol humanizes", () => {

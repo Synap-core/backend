@@ -404,3 +404,95 @@ describe("/agents/[id] — What it can do", () => {
     );
   });
 });
+
+// MUST 9 (audit, 10 Dec 2026): why an agent can't start was buried in its
+// facts with a bare `<code>`. It leads the page: a mark in its header, then
+// the fix, the command its computer runs for ITS OS (with its Copy), and the
+// page the fix names.
+describe("/agents/[id] — an agent that can't start", () => {
+  const wake = (why: string) =>
+    h.answers.set("agentUsers.roster", {
+      agents: [
+        {
+          agentUserId: h.id,
+          template: {
+            slug: "claude-code",
+            label: "Claude Code",
+            version: null,
+            wake: null,
+            run: null,
+          },
+          wake: { state: "cant_wake", how: null, why },
+        },
+      ],
+      computers: [],
+    });
+  const header = (html: string) => html.slice(0, html.indexOf("</header>"));
+
+  it("nothing on its computer starts agents: header mark, the fix, its OS's command, its computer's card", () => {
+    answer();
+    wake("no_waker");
+    h.answers.set("machines.list", [
+      { id: COMPUTER, name: "Build box", platform: "win32" },
+    ]);
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      expect(text(header(html))).toContain(
+        "Can’t start · Nothing can start it yet"
+      );
+      const page = text(html);
+      expect(page).toContain("To start it");
+      expect(page).toContain(
+        "Nothing on its computer starts agents yet. Set that computer up to start its agents."
+      );
+      // Windows is never handed the macOS/Linux service command.
+      expect(html).toContain(">npx @synap-core/cli waker</code>");
+      expect(html).not.toContain("synap waker install");
+      expect(html).toContain('aria-label="Copy npx @synap-core/cli waker"');
+      expect(html).toContain(`href="/devices/${COMPUTER}#wakes-agents"`);
+      // The fix is not a fact any more, and never a bare <code> there.
+      expect(html).not.toContain("bg-content2 px-1.5 py-0.5 font-mono");
+      // The fix comes before what it is doing now (what drives it first).
+      expect(page.indexOf("To start it")).toBeLessThan(
+        page.indexOf("Scorecard")
+      );
+    } finally {
+      h.answers.delete("agentUsers.roster");
+      h.answers.delete("machines.list");
+    }
+  });
+
+  it("its computer's OS not readable here: no guessed command, the door to its computer's card", () => {
+    answer();
+    wake("no_waker");
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      expect(html).not.toContain("@synap-core/cli waker");
+      expect(html).toContain(`href="/devices/${COMPUTER}#wakes-agents"`);
+    } finally {
+      h.answers.delete("agentUsers.roster");
+    }
+  });
+
+  it("an agent that can start: no mark, no fix section", () => {
+    answer();
+    h.answers.set("agentUsers.roster", {
+      agents: [
+        {
+          agentUserId: h.id,
+          template: null,
+          wake: { state: "can_wake", how: "runner", why: null },
+        },
+      ],
+      computers: [],
+    });
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      expect(html).not.toContain('data-agent="cant-start"');
+      expect(text(html)).not.toContain("To start it");
+      expect(text(html)).toContain("Can start");
+    } finally {
+      h.answers.delete("agentUsers.roster");
+    }
+  });
+});

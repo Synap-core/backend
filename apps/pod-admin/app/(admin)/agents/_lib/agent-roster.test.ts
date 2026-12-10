@@ -307,37 +307,61 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     why,
   });
 
-  it("no computer: the reason, the fix, the waker install command and the computers page", () => {
+  // Lane B1: no_computer = the agent is on no computer. There is nothing to
+  // run a command on: the fix moves it onto one (its own page's Computer
+  // section, so no door from the page to itself) and hands over no command.
+  it("no computer: the reason and the fix to move it, no command", () => {
     const v = agentWakeView(
       row({}),
-      read([{ agentUserId: "a1", template: claude, wake: cant("no_computer") }])
+      read([
+        { agentUserId: "a1", template: claude, wake: cant("no_computer") },
+      ]),
+      "darwin"
     );
     expect(v).toMatchObject({
       kind: "known",
       template: "Claude Code",
-      state: "Can't wake",
+      state: "Can’t start",
       cantWake: true,
       why: "No computer",
-      command: "npm install -g @synap-core/cli && synap waker install",
-      fixHref: "/devices",
-      fixKind: "computers",
+      setup: null,
+      fixHref: null,
     });
-    expect(v.kind === "known" && v.command).not.toMatch(/synap worker/);
-    expect(v.kind === "known" && v.fix).toMatch(/Install the waker/);
-    expect(agentWakeLine(v)).toBe("Claude Code · Can't wake: No computer");
+    expect(v.kind === "known" && v.fix).toMatch(/Move it onto the computer/);
+    expect(agentWakeLine(v)).toBe("Claude Code · Can’t start: No computer");
   });
 
-  it("no waker: the install command and its computer's page", () => {
-    const v = agentWakeView(
-      row({ hostComputer: { id: "c1", name: "mac" } }),
-      read([{ agentUserId: "a1", template: claude, wake: cant("no_waker") }])
-    );
-    expect(v).toMatchObject({
+  // MUST 6 (audit, 10 Dec 2026): the Agents page handed a Windows computer
+  // the macOS/Linux service command. The command is its OS's, from the ONE
+  // rule the computer page reads (`setupCommandFor`).
+  it("nothing on its computer starts agents: the command for that computer's OS, and its card", () => {
+    const at = (platform: string | null) =>
+      agentWakeView(
+        row({ hostComputer: { id: "c1", name: "mac" } }),
+        read([{ agentUserId: "a1", template: claude, wake: cant("no_waker") }]),
+        platform
+      );
+    const mac = at("darwin");
+    expect(mac).toMatchObject({
       kind: "known",
-      command: "npm install -g @synap-core/cli && synap waker install",
+      setup: {
+        command: "npm install -g @synap-core/cli && synap waker install",
+        note: null,
+      },
     });
-    // THE map (`wakeFixDoor`): its computer's Wakes agents card.
-    expect(v.kind === "known" && v.fixHref).toBe("/devices/c1#wakes-agents");
+    expect(at("win32")).toMatchObject({
+      setup: { command: "npx @synap-core/cli waker" },
+    });
+    expect(at("linux")).toMatchObject({
+      setup: { noteCommand: "sudo loginctl enable-linger $USER" },
+    });
+    // Its OS not known here: no guessed command; its computer's card has it.
+    expect(at(null)).toMatchObject({ setup: null });
+    // THE map (`wakeFixDoor`): its computer's Starts its agents card.
+    expect(mac.kind === "known" && mac.fixHref).toBe(
+      "/devices/c1#wakes-agents"
+    );
+    expect(mac.kind === "known" && mac.fix).not.toMatch(/waker/i);
   });
 
   it("computer offline: the door is its computer's page, no command", () => {
@@ -345,9 +369,10 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       row({ hostComputer: { id: "c1", name: "mac" } }),
       read([
         { agentUserId: "a1", template: claude, wake: cant("computer_offline") },
-      ])
+      ]),
+      "darwin"
     );
-    expect(v).toMatchObject({ kind: "known", command: null });
+    expect(v).toMatchObject({ kind: "known", setup: null });
     expect(v.kind === "known" && v.fixHref).toBe(
       `${hostComputerHref(row({ hostComputer: { id: "c1", name: "mac" } }))}#wakes-agents`
     );
@@ -358,7 +383,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       row({}),
       read([{ agentUserId: "a1", template: null, wake: cant("no_template") }])
     );
-    expect(agentWakeLine(v)).toBe("Can't wake: No agent template");
+    expect(agentWakeLine(v)).toBe("Can’t start: No agent template");
     expect(v.kind === "known" && v.fix).toMatch(/Marketplace/);
     expect(v).toMatchObject({
       fixHref: "/marketplace",
@@ -382,9 +407,9 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       cantWake: false,
       why: null,
       fix: null,
-      command: null,
+      setup: null,
     });
-    expect(agentWakeLine(v)).toBe("Claude Code · Awake");
+    expect(agentWakeLine(v)).toBe("Claude Code · Online");
   });
 
   it("a pod's own agent with no template reads its state only, never 'No agent template'", () => {
@@ -398,7 +423,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
         },
       ])
     );
-    expect(agentWakeLine(v)).toBe("Awake");
+    expect(agentWakeLine(v)).toBe("Online");
   });
 
   it("a failed read is unavailable, never can't wake; loading or unlisted is unknown", () => {

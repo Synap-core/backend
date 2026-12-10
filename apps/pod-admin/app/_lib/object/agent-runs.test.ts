@@ -290,6 +290,25 @@ describe("a session nobody runs: who else, and which act leads", () => {
     ).toEqual({ primary: "fix_wake", secondary: null });
   });
 
+  // MUST 1 (audit, 10 Dec 2026): "Resume it" only linked to the agent's
+  // page; a paused agent is resumed right here, with Undo.
+  it("a paused agent is resumed in place, never sent to its page", () => {
+    expect(
+      notRunningActs({
+        wake: { state: "cant_wake", why: "paused" },
+        fixHref: null,
+        candidates: 0,
+      })
+    ).toEqual({ primary: "resume", secondary: null });
+    expect(
+      notRunningActs({
+        wake: { state: "cant_wake", why: "paused" },
+        fixHref: null,
+        candidates: 2,
+      })
+    ).toEqual({ primary: "hand_off", secondary: "resume" });
+  });
+
   it("with no fix page, another agent leads; with none, no act at all", () => {
     expect(
       notRunningActs({
@@ -314,12 +333,13 @@ describe("wakeFixDoor — THE page each wake refusal's fix names", () => {
     computerHref: (id: string) => `/devices/${id}`,
     computerId: "c1",
     marketplaceHref: "/marketplace",
-    computersHref: "/devices",
   };
+  // Lane B1: no_computer = the agent is on no computer: it is moved onto
+  // one from its own page, never sent to the Computers list.
   it.each([
-    ["paused", { kind: "agent", href: "/open/agent/a" }],
+    ["paused", null],
     ["no_template", { kind: "marketplace", href: "/marketplace" }],
-    ["no_computer", { kind: "computers", href: "/devices" }],
+    ["no_computer", { kind: "move", href: "/open/agent/a#computer" }],
     ["no_waker", { kind: "computer", href: "/devices/c1#wakes-agents" }],
     [
       "computer_offline",
@@ -335,7 +355,7 @@ describe("wakeFixDoor — THE page each wake refusal's fix names", () => {
 
   it("a computer reason with no computer, and a self page, have no door", () => {
     expect(wakeFixDoor("wakes_off", { ...at, computerId: null })).toBeNull();
-    expect(wakeFixDoor("paused", { ...at, agentHref: null })).toBeNull();
+    expect(wakeFixDoor("no_computer", { ...at, agentHref: null })).toBeNull();
   });
 });
 

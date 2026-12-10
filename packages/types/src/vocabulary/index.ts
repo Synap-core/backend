@@ -4488,22 +4488,33 @@ export function resolveAgentReachLabel(
  * Can the pod get an agent working now, as a mark's words (the roster's
  * `wake.state`, `agentUsers.roster`). Keyed by `AgentWakeState`;
  * `agents/wake.ts` holds the compile-time floor that a new state cannot ship
- * without its words.
+ * without its words. Words a person reads: an agent STARTS, it is never
+ * "woken" (founder decision e324f1be: no sleep metaphor).
  */
 export const AGENT_WAKE_STATE_LABELS = {
-  awake: "Awake",
-  can_wake: "Can wake",
-  cant_wake: "Can't wake",
+  awake: "Online",
+  can_wake: "Can start",
+  cant_wake: "Can’t start",
 } as const;
 
-/** A wake state's words; an unknown state humanizes rather than leaks. */
+/** The wake state rows, exactly typed: the keys of `agentWake.state.*`. */
+export type AgentWakeStateLabelRows = typeof AGENT_WAKE_STATE_LABELS;
+
+/**
+ * A wake state's words, in `locale` (else the ambient catalog locale),
+ * through `agentWake.state.<state>`; an unknown state humanizes rather than
+ * leaks.
+ */
 export function resolveAgentWakeStateLabel(
-  state: string | null | undefined
+  state: string | null | undefined,
+  locale?: Locale
 ): string {
   if (!state) return "";
+  if (!Object.hasOwn(AGENT_WAKE_STATE_LABELS, state))
+    return humanizeToken(state);
   return (
-    (AGENT_WAKE_STATE_LABELS as Readonly<Record<string, string>>)[state] ??
-    humanizeToken(state)
+    translatedWord(`agentWake.state.${state}`, catalogLocaleOf(locale)) ??
+    AGENT_WAKE_STATE_LABELS[state as keyof AgentWakeStateLabelRows]
   );
 }
 
@@ -4537,7 +4548,7 @@ export const AGENT_WAKE_REFUSAL_LABELS = {
   no_computer: "No computer",
   no_waker: "Nothing can start it yet",
   computer_offline: "Computer offline",
-  wakes_off: "Waking is off",
+  wakes_off: "Starting agents is off",
 } as const;
 
 /** The wake refusal rows, exactly typed: the keys of `agentWake.refusal.*`. */
@@ -4575,13 +4586,13 @@ export const AGENT_WAKE_REFUSAL_FIXES = {
   no_template_wake:
     "Its program cannot be started by a computer. It works when someone opens it.",
   no_computer:
-    "It is on no computer. Install the waker on the computer that has its program.",
+    "It is on no computer. Move it onto the computer that has its program.",
   no_waker:
-    "Nothing on its computer starts agents yet. Install the waker on that computer.",
+    "Nothing on its computer starts agents yet. Set that computer up to start its agents.",
   computer_offline:
     "Its computer is offline. Turn it on, or start Synap on it.",
   wakes_off:
-    "Waking agents is turned off on its computer. Turn it back on there.",
+    "Its computer is set not to start agents. Turn that back on there.",
 } as const;
 
 /** The wake fix rows, exactly typed: the keys of `agentWake.fix.*`. */
@@ -4766,6 +4777,7 @@ export const vocabularyEn = buildVocabularyEn({
   deviceStatuses: DEVICE_STATUS_LABELS,
   needs: NEED_LABELS,
   intents: INTENT_LABELS,
+  agentWakeStates: AGENT_WAKE_STATE_LABELS,
   agentWakeRefusals: AGENT_WAKE_REFUSAL_LABELS,
   agentWakeRefusalFixes: AGENT_WAKE_REFUSAL_FIXES,
 });

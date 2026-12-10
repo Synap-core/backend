@@ -12,6 +12,9 @@ import {
   seedsRevokedLine,
   computerCounts,
   computerFilterOf,
+  computerNextMove,
+  setupCommandFor,
+  startAgentsCard,
   computerMatches,
   computerSummary,
   expiredLine,
@@ -450,5 +453,142 @@ describe("Takes — the work a computer takes", () => {
     expect(takesSavedLine("devbox", null)).toBe(
       "devbox takes every kind of work again"
     );
+  });
+});
+
+// Founder decision e324f1be: an agent STARTS; no "waker" in a word a person
+// reads. The card's words, its mark, the ONE OS-aware command (the agent
+// page reads the same rule), and the page's next move.
+describe("Starts its agents — the card", () => {
+  const MACHINERY = /\bwaker\b|wake|réveil|protocol/i;
+
+  it("never set up: the setup command for its OS, the switch's state in the words", () => {
+    const off = startAgentsCard(computer({ platform: "darwin", waker: null }));
+    expect(off.mark).toBe("not_set_up");
+    expect(off.markLabel).toBe("Not set up");
+    expect(off.line).toBe(
+      "Let devbox start its agents when work is handed to them, without a terminal open. Set it up on devbox:"
+    );
+    expect(off.setup?.command).toBe(
+      "npm install -g @synap-core/cli && synap waker install"
+    );
+    const on = startAgentsCard(
+      computer({ platform: "darwin", waker: null, wakesAgents: true })
+    );
+    expect(on.line).toBe(
+      "devbox starts its agents once it is set up. Set it up on devbox:"
+    );
+  });
+
+  it("set up but not answering: says so and hands over the status command", () => {
+    const card = startAgentsCard(
+      computer({
+        wakesAgents: true,
+        waker: { online: false, wakesAgents: true },
+      })
+    );
+    expect(card.mark).toBe("not_running");
+    expect(card.line).toBe(
+      "devbox can’t start agents right now. Check it on devbox:"
+    );
+    expect(card.setup?.command).toBe("synap waker status");
+  });
+
+  it("answering: ready when on, off when off; no command", () => {
+    const ready = startAgentsCard(
+      computer({
+        wakesAgents: true,
+        waker: { online: true, wakesAgents: true },
+      })
+    );
+    expect(ready).toMatchObject({
+      mark: "ready",
+      markLabel: "Ready",
+      setup: null,
+    });
+    expect(ready.line).toBe(
+      "devbox starts its agents when work is handed to them."
+    );
+    const off = startAgentsCard(
+      computer({
+        wakesAgents: false,
+        waker: { online: true, wakesAgents: false },
+      })
+    );
+    expect(off).toMatchObject({ mark: "off", markLabel: "Off", setup: null });
+  });
+
+  it("no word a person reads names the machinery", () => {
+    for (const c of [
+      computer({ waker: null }),
+      computer({ waker: null, platform: "win32" }),
+      computer({ waker: null, platform: null }),
+      computer({ waker: { online: false, wakesAgents: true } }),
+      computer({
+        waker: { online: true, wakesAgents: true },
+        wakesAgents: true,
+      }),
+    ]) {
+      const card = startAgentsCard(c);
+      for (const words of [card.line, card.markLabel, card.setup?.note ?? ""])
+        expect(words).not.toMatch(MACHINERY);
+    }
+  });
+});
+
+describe("setupCommandFor — the ONE command, by OS", () => {
+  it("macOS and Linux install a service; Linux says how to keep it after logout", () => {
+    expect(setupCommandFor("darwin")).toEqual({
+      command: "npm install -g @synap-core/cli && synap waker install",
+      note: null,
+      noteCommand: null,
+    });
+    expect(setupCommandFor("linux")).toEqual({
+      command: "npm install -g @synap-core/cli && synap waker install",
+      note: "It stops when you log out. To keep it running on a server, run this once:",
+      noteCommand: "sudo loginctl enable-linger $USER",
+    });
+  });
+
+  it("any other OS is never handed the service command", () => {
+    expect(setupCommandFor("win32")).toEqual({
+      command: "npx @synap-core/cli waker",
+      note: "On Windows, it can’t start on its own: keep this running (a service manager can start it at boot).",
+      noteCommand: null,
+    });
+    expect(setupCommandFor(null).command).toBe("npx @synap-core/cli waker");
+    expect(setupCommandFor(null).note).toBe(
+      "Keep this running (a service manager can start it at boot)."
+    );
+  });
+});
+
+describe("computerNextMove — the header's one primary, from its state", () => {
+  const A = agent("claude", key("active"));
+  it("a key gone: reconnect", () => {
+    expect(computerNextMove(computer({ key: key("revoked") }))).toBe(
+      "reconnect"
+    );
+    expect(computerNextMove(computer({ key: key("expired") }))).toBe(
+      "reconnect"
+    );
+  });
+  it("agents nothing can start: set it up", () => {
+    expect(computerNextMove(computer({ agents: [A], waker: null }))).toBe(
+      "set_up"
+    );
+    expect(
+      computerNextMove(
+        computer({ agents: [A], waker: { online: false, wakesAgents: true } })
+      )
+    ).toBe("set_up");
+  });
+  it("nothing owed (no agent, or it answers): no primary, never Rename", () => {
+    expect(computerNextMove(computer({ agents: [], waker: null }))).toBeNull();
+    expect(
+      computerNextMove(
+        computer({ agents: [A], waker: { online: true, wakesAgents: true } })
+      )
+    ).toBeNull();
   });
 });

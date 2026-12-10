@@ -54,7 +54,7 @@ export const en = {
   "rules.target.everything": "Everything",
   "list.key": "Key",
   "list.showThem": "Show them",
-  "list.loadFailed": "Couldn't load computers.",
+  "list.loadFailed": "Couldn’t load computers.",
   "list.empty":
     "A computer appears here the first time an agent connects from it. To add one, run this on that machine:",
   "list.moreAgents": "{n, plural, one {# more agent} other {# more agents}}",
@@ -86,7 +86,38 @@ export const en = {
   "takes.savedOne": "{computer} now takes {work} only",
   "takes.proposed": "Waiting for review. Nothing changed yet.",
   "takes.failed": "Couldn’t change what it takes",
-  "takes.failedHint": "Nothing changed. Try again.",
+  "start.title": "Starts its agents",
+  "start.switch": "Let {computer} start its agents",
+  "start.mark.ready": "Ready",
+  "start.mark.off": "Off",
+  "start.mark.notRunning": "Not running",
+  "start.mark.notSetUp": "Not set up",
+  "start.ready": "{computer} starts its agents when work is handed to them.",
+  "start.readyOff": "{computer} can start its agents. Turn this on to let it.",
+  "start.notRunning":
+    "{computer} can’t start agents right now. Check it on {computer}:",
+  "start.setUp":
+    "Let {computer} start its agents when work is handed to them, without a terminal open. Set it up on {computer}:",
+  "start.setUpOn":
+    "{computer} starts its agents once it is set up. Set it up on {computer}:",
+  "start.note.linux":
+    "It stops when you log out. To keep it running on a server, run this once:",
+  "start.note.noService":
+    "On {os}, it can’t start on its own: keep this running (a service manager can start it at boot).",
+  "start.note.unknownOs":
+    "Keep this running (a service manager can start it at boot).",
+  "scripts.switch": "Run scripts here",
+  "installs.switch": "Install from the pod here",
+  "installs.repair": "Repair",
+  "change.proposed": "Waiting for review. Nothing changed yet.",
+  "change.failed": "Couldn’t change this",
+  "obj.setUp": "Set it up",
+  "obj.reconnect": "Reconnect",
+  "obj.more": "More for {computer}",
+  "tab.overview": "Overview",
+  "tab.agents": "Agents ({n})",
+  "tab.settings": "Settings",
+  "tab.activity": "Activity",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -165,8 +196,41 @@ export const fr: Catalog<typeof en> = {
   "takes.savedAll": "{computer} accepte de nouveau tout type de travail",
   "takes.savedOne": "{computer} accepte désormais uniquement {work}",
   "takes.proposed": "En attente de revue. Rien n’a encore changé.",
-  "takes.failed": "Impossible de changer ce qu’il prend",
-  "takes.failedHint": "Rien n’a changé. Réessayez.",
+  "takes.failed": "Impossible de changer ce qu’il accepte",
+  "start.title": "Démarre ses agents",
+  "start.switch": "Laisser {computer} démarrer ses agents",
+  "start.mark.ready": "Prêt",
+  "start.mark.off": "Désactivé",
+  "start.mark.notRunning": "Ne répond pas",
+  "start.mark.notSetUp": "Pas configuré",
+  "start.ready":
+    "{computer} démarre ses agents quand du travail leur est confié.",
+  "start.readyOff":
+    "{computer} peut démarrer ses agents. Activez ceci pour le laisser faire.",
+  "start.notRunning":
+    "{computer} ne peut pas démarrer d’agents pour le moment. Vérifiez sur {computer} :",
+  "start.setUp":
+    "Laissez {computer} démarrer ses agents quand du travail leur est confié, sans terminal ouvert. Configurez-le sur {computer} :",
+  "start.setUpOn":
+    "{computer} démarre ses agents une fois configuré. Configurez-le sur {computer} :",
+  "start.note.linux":
+    "Il s’arrête quand vous vous déconnectez. Pour qu’il continue sur un serveur, exécutez ceci une fois :",
+  "start.note.noService":
+    "Sur {os}, il ne peut pas démarrer seul : laissez ceci tourner (un gestionnaire de services peut le lancer au démarrage).",
+  "start.note.unknownOs":
+    "Laissez ceci tourner (un gestionnaire de services peut le lancer au démarrage).",
+  "scripts.switch": "Exécuter des scripts ici",
+  "installs.switch": "Installer depuis le pod ici",
+  "installs.repair": "Réparer",
+  "change.proposed": "En attente de revue. Rien n’a encore changé.",
+  "change.failed": "Impossible de changer ceci",
+  "obj.setUp": "Le configurer",
+  "obj.reconnect": "Le reconnecter",
+  "obj.more": "Plus pour {computer}",
+  "tab.overview": "Vue d’ensemble",
+  "tab.agents": "Agents ({n})",
+  "tab.settings": "Réglages",
+  "tab.activity": "Activité",
 };
 
 /** The words' translator, in the ambient catalog locale. */

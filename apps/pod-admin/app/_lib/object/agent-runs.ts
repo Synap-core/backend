@@ -15,9 +15,10 @@
  *     (`runningByAgent`), from the same holder on each list row.
  *   • Who else could take a session nobody runs, and takes its work
  *     (`handOffCandidates`), which act leads (`notRunningActs`: another
- *     agent when one can take it, else its wake fix), the ONE page each wake
- *     refusal's fix names (`wakeFixDoor`), and where to go when no agent
- *     takes the work (`noTakerDoor`).
+ *     agent when one can take it, else resuming a paused agent in place, else
+ *     its start fix), the ONE page each start refusal's fix names
+ *     (`wakeFixDoor`), and where to go when no agent takes the work
+ *     (`noTakerDoor`).
  *
  * Pure: no React, no tRPC. Words through the vocabulary door.
  */
@@ -306,14 +307,15 @@ export function handOverInput(
   return { id: sessionId, agentId: toAgentId, removeAgentId: fromAgentId };
 }
 
-export type NotRunningAct = "fix_wake" | "hand_off";
+export type NotRunningAct = "resume" | "fix_wake" | "hand_off";
 
 /**
  * The acts on a session nobody runs, the first one filled. Another agent
- * that can take it leads (the work moves now); its own agent's wake fix is
- * the other act, when the pod knows why it cannot wake and the fix has a
- * page (`wakeFixDoor`). With no candidate the fix leads. Absent when neither
- * applies (never a dead button).
+ * that can take it leads (the work moves now); its own agent's fix is the
+ * other act: a paused agent is resumed in place (`resume`, with Undo), any
+ * other reason it cannot start opens the page its fix names (`wakeFixDoor`).
+ * With no candidate the fix leads. Absent when neither applies (never a
+ * dead button).
  */
 export function notRunningActs(p: {
   /** Its agent's wake, as the roster reads it; null = not on the roster. */
@@ -322,23 +324,27 @@ export function notRunningActs(p: {
   fixHref: string | null;
   candidates: number;
 }): { primary: NotRunningAct | null; secondary: NotRunningAct | null } {
-  const fix = p.wake?.state === "cant_wake" && p.fixHref ? "fix_wake" : null;
+  const why = p.wake?.state === "cant_wake" ? p.wake.why : null;
+  const fix =
+    why === "paused" ? "resume" : why && p.fixHref ? "fix_wake" : null;
   const hand = p.candidates > 0 ? "hand_off" : null;
   if (hand) return { primary: hand, secondary: fix };
   return { primary: fix, secondary: null };
 }
 
-/** Where a wake fix is made, by kind of page (the words are the caller's). */
-export type WakeFixDoorKind =
-  "agent" | "marketplace" | "computer" | "computers";
+/** Where a start fix is made, by kind of page (the words are the caller's). */
+export type WakeFixDoorKind = "move" | "marketplace" | "computer";
 
 /**
- * THE page each wake refusal's fix names (`resolveAgentWakeRefusalFix` says
- * the sentence): paused → its agent's page (Resume it); no_template → the
- * Marketplace; no_computer → Computers; no_waker, computer_offline,
- * wakes_off → its computer's "Wakes agents" card (`#wakes-agents`). No page
- * fits the rest (binding_broken: the roster names no connector;
- * no_template_wake: nothing starts it) → null, no act.
+ * THE page each start refusal's fix names (`resolveAgentWakeRefusalFix` says
+ * the sentence): no_template → the Marketplace; no_computer (the agent is on
+ * no computer) → its agent page's "Computer" section, where it is moved onto
+ * one (`#computer`); no_waker, computer_offline, wakes_off → its computer's
+ * "Starts its agents" card (`#wakes-agents`). paused has no page: it is
+ * resumed in place (`notRunningActs`). No page fits the rest
+ * (binding_broken: the roster names no connector; no_template_wake: nothing
+ * starts it) → null, no act. A page needs no door to itself: on the agent's
+ * own page `agentHref` is null.
  */
 export function wakeFixDoor(
   why: string | null | undefined,
@@ -347,16 +353,15 @@ export function wakeFixDoor(
     computerHref: (id: string) => string;
     computerId: string | null;
     marketplaceHref: string;
-    computersHref: string;
   }
 ): { kind: WakeFixDoorKind; href: string } | null {
   switch (why) {
-    case "paused":
-      return at.agentHref ? { kind: "agent", href: at.agentHref } : null;
     case "no_template":
       return { kind: "marketplace", href: at.marketplaceHref };
     case "no_computer":
-      return { kind: "computers", href: at.computersHref };
+      return at.agentHref
+        ? { kind: "move", href: `${at.agentHref}#${MOVE_ANCHOR}` }
+        : null;
     case "no_waker":
     case "computer_offline":
     case "wakes_off":
@@ -374,6 +379,8 @@ export function wakeFixDoor(
 /** The computer page's anchors a fix lands on (focused on arrival). */
 export const WAKES_AGENTS_ANCHOR = "wakes-agents";
 export const TAKES_ANCHOR = "takes";
+/** The agent page's "Computer" section, where it is moved onto one. */
+export const MOVE_ANCHOR = "computer";
 
 /**
  * Where to go when NO agent takes a session's work (the EXPLAIN state): the

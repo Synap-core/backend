@@ -24,6 +24,8 @@ import { useState, type ReactNode } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { agentHref } from "../../../../lib/console-nav";
 import { DutyPicker } from "../../duty-picker";
+import { MOVE_ANCHOR } from "../agent-runs";
+import { FixAnchor } from "../fix-anchor";
 import { objectViewsT } from "./copy";
 
 const LINK =
@@ -79,95 +81,98 @@ export function AgentMove({
       {errorLine}
     </p>
   ) : null;
+  // The anchor a "Move it to a computer" fix lands on (`wakeFixDoor`).
   return (
-    <section className="flex flex-col gap-2.5" data-testid="agent-move">
-      <h2 className="text-tiny font-medium uppercase tracking-wide text-foreground/65">
-        {t("move.title")}
-      </h2>
-      {!targets.error && (
-        <p className="text-small text-foreground/85">
-          {!targets.data
-            ? t("move.reading")
-            : current
-              ? t("move.runsOn", { computer: current.name })
-              : t("move.runsOnNone")}
-        </p>
-      )}
-      {targets.error ? (
-        <div className="flex items-center gap-2">
-          <p role="alert" className="text-small text-danger">
-            {t("move.failed")}
+    <FixAnchor id={MOVE_ANCHOR}>
+      <section className="flex flex-col gap-2.5" data-testid="agent-move">
+        <h2 className="text-tiny font-medium uppercase tracking-wide text-foreground/65">
+          {t("move.title")}
+        </h2>
+        {!targets.error && (
+          <p className="text-small text-foreground/85">
+            {!targets.data
+              ? t("move.reading")
+              : current
+                ? t("move.runsOn", { computer: current.name })
+                : t("move.runsOnNone")}
           </p>
-          <Button
-            size="sm"
-            variant="light"
-            onPress={() => void targets.refetch()}
-          >
-            {t("move.retry")}
-          </Button>
-        </div>
-      ) : targets.data && computers.length === 0 ? (
-        <p className="text-small text-foreground/65">{t("move.none")}</p>
-      ) : targets.data ? (
-        <>
-          <Select
-            size="sm"
-            radius="md"
-            variant="bordered"
-            label={t("move.to")}
-            selectedKeys={computerId ? [computerId] : []}
-            isDisabled={move.isPending}
-            onSelectionChange={(keys) => {
-              setComputerId(Array.from(keys as Set<string>)[0] ?? null);
-              move.reset();
-            }}
-          >
-            {computers.map((c) => (
-              <SelectItem key={c.id}>{c.name}</SelectItem>
-            ))}
-          </Select>
-          <p className="text-small text-foreground/65">{t("move.same")}</p>
-          {selected && holder ? (
-            <AgentMoveTaken
-              holder={holder}
-              computerName={selected.name}
-              mayGiveJob={mayGiveJob}
-              jobRole={jobRole}
-              onJobRole={(role) => {
-                setJobRole(role);
+        )}
+        {targets.error ? (
+          <div className="flex items-center gap-2">
+            <p role="alert" className="text-small text-danger">
+              {t("move.failed")}
+            </p>
+            <Button
+              size="sm"
+              variant="light"
+              onPress={() => void targets.refetch()}
+            >
+              {t("move.retry")}
+            </Button>
+          </div>
+        ) : targets.data && computers.length === 0 ? (
+          <p className="text-small text-foreground/65">{t("move.none")}</p>
+        ) : targets.data ? (
+          <>
+            <Select
+              size="sm"
+              radius="md"
+              variant="bordered"
+              label={t("move.to")}
+              selectedKeys={computerId ? [computerId] : []}
+              isDisabled={move.isPending}
+              onSelectionChange={(keys) => {
+                setComputerId(Array.from(keys as Set<string>)[0] ?? null);
                 move.reset();
               }}
-              pending={move.isPending}
-              error={errorNode}
-              onGiveJob={() => {
-                if (jobRole)
-                  move.mutate({
-                    agentUserId,
-                    computerId: selected.id,
-                    role: jobRole,
-                  });
-              }}
-            />
-          ) : (
-            <>
-              {errorNode}
-              <Button
-                size="sm"
-                variant="flat"
-                className="self-start"
-                isDisabled={!computerId}
-                isLoading={move.isPending}
-                onPress={() =>
-                  computerId && move.mutate({ agentUserId, computerId })
-                }
-              >
-                {t("move.action")}
-              </Button>
-            </>
-          )}
-        </>
-      ) : null}
-    </section>
+            >
+              {computers.map((c) => (
+                <SelectItem key={c.id}>{c.name}</SelectItem>
+              ))}
+            </Select>
+            <p className="text-small text-foreground/65">{t("move.same")}</p>
+            {selected && holder ? (
+              <AgentMoveTaken
+                holder={holder}
+                computerName={selected.name}
+                mayGiveJob={mayGiveJob}
+                jobRole={jobRole}
+                onJobRole={(role) => {
+                  setJobRole(role);
+                  move.reset();
+                }}
+                pending={move.isPending}
+                error={errorNode}
+                onGiveJob={() => {
+                  if (jobRole)
+                    move.mutate({
+                      agentUserId,
+                      computerId: selected.id,
+                      role: jobRole,
+                    });
+                }}
+              />
+            ) : (
+              <>
+                {errorNode}
+                <Button
+                  size="sm"
+                  variant="flat"
+                  className="self-start"
+                  isDisabled={!computerId}
+                  isLoading={move.isPending}
+                  onPress={() =>
+                    computerId && move.mutate({ agentUserId, computerId })
+                  }
+                >
+                  {t("move.action")}
+                </Button>
+              </>
+            )}
+          </>
+        ) : null}
+      </section>
+    </FixAnchor>
   );
 }
 

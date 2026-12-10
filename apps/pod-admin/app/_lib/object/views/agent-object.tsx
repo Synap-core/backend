@@ -49,7 +49,7 @@ import {
 import { trpc } from "../../../../lib/trpc";
 import { useSetAgentPosture } from "../../presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
-import { formatRelative, readableError } from "../../../../lib/format";
+import { formatRelative } from "../../../../lib/format";
 import { ExitLink } from "../../../../lib/exit-link";
 import { openIn } from "../../../../lib/open-in";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
@@ -70,6 +70,9 @@ import { AgentApprovals } from "./agent-approvals";
 import { AgentJob } from "./agent-job";
 import { AgentMove } from "./agent-move";
 import { AgentLiveRuns } from "./agent-live-runs";
+import { RunMark } from "./session-run";
+import { CommandLine } from "../../command-line";
+import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { AccessPanel } from "../../access/access-panel";
 import { SynapAiAccess } from "../../access/synap-ai-access";
 import { objectViewsT } from "./copy";
@@ -142,7 +145,7 @@ export function agentFacts(
   keysHref: string | null = null,
   /** Where its owner opens, for a frame that has a page for people. */
   ownerHref?: (userId: string) => string,
-  /** Its template and whether it can be woken (`agentUsers.roster`). */
+  /** Its template and whether it can start (`agentUsers.roster`). */
   wake: AgentWakeView = { kind: "unknown" }
 ): Fact[] {
   const row = view.row;
@@ -218,55 +221,94 @@ export function agentFacts(
 }
 
 /**
- * Its template, and whether the pod can get it working. When it can't, the
- * reason and the fix in plain words, with the door the fix names: the
- * command to run (with its name), or its computer's page.
+ * Its template, and whether the pod can get it working, as one word. When it
+ * can't, why and the fix are not a fact: they lead the page (the header's
+ * mark, `AgentCantStartMark`, and the first section, `AgentStartFix`).
  */
 function wakeFacts(wake: AgentWakeView): Fact[] {
+  const t = objectViewsT();
   if (wake.kind === "unknown") return [];
   if (wake.kind === "unavailable")
     return [
       {
-        label: "Wake",
+        label: t("agent.start.label"),
         value: (
-          <span className="text-status-down">
-            Couldn&apos;t load whether it can be woken.
-          </span>
+          <span className="text-status-down">{t("agent.start.failed")}</span>
         ),
       },
     ];
   return [
     // The pod's own agents need no template: name one only when there is.
     ...(wake.template ? [{ label: "Template", value: wake.template }] : []),
-    {
-      label: "Wake",
-      value: wake.cantWake ? (
-        <span className="flex flex-col gap-1">
-          <span className="text-status-down">
-            {wake.state}
-            {wake.why ? `: ${wake.why}` : ""}
-          </span>
-          {wake.fix && <span>{wake.fix}</span>}
-          {wake.command && (
-            <code className="w-fit rounded bg-content2 px-1.5 py-0.5 font-mono text-[11.5px]">
-              {wake.command}
-            </code>
-          )}
-          {wake.fixHref && (
-            <Link href={wake.fixHref} className={FACT_LINK}>
-              {wake.fixKind === "marketplace"
-                ? objectViewsT()("run.door.marketplace")
-                : wake.fixKind === "computers"
-                  ? objectViewsT()("run.door.computers")
-                  : objectViewsT()("run.door.computer")}
-            </Link>
-          )}
-        </span>
-      ) : (
-        wake.state
-      ),
-    },
+    { label: t("agent.start.label"), value: wake.state },
   ];
+}
+
+/**
+ * "● Can’t start · No computer": the header's mark when the pod cannot get
+ * this agent working, beside its one-sentence summary. Nothing otherwise.
+ */
+function AgentCantStartMark({ wake }: { wake: AgentWakeView }) {
+  if (wake.kind !== "known" || !wake.cantWake) return null;
+  return (
+    <span className="mr-2 inline-flex" data-agent="cant-start">
+      <RunMark
+        tone="warning"
+        label={wake.why ? `${wake.state} · ${wake.why}` : wake.state}
+      />
+    </span>
+  );
+}
+
+/**
+ * What gets a can't-start agent working, first on its page (what drives
+ * it): the fix in one sentence, the command its computer runs (for that
+ * computer's OS, with its one Copy), and the page the fix names. Omitted
+ * when it can start, or when the pod names no fix.
+ */
+function AgentStartFix({
+  wake,
+  filled,
+}: {
+  wake: AgentWakeView;
+  /** The page's one filled button, when its header has no primary. */
+  filled: boolean;
+}) {
+  const t = objectViewsT();
+  if (wake.kind !== "known" || !wake.cantWake || !wake.fix) return null;
+  return (
+    <Section title={t("agent.start.title")}>
+      <p className="text-[12.5px] text-foreground/75">{wake.fix}</p>
+      {wake.setup && (
+        <>
+          <CommandLine command={wake.setup.command} />
+          {wake.setup.note && (
+            <p className="text-[12px] text-foreground/65">{wake.setup.note}</p>
+          )}
+          {wake.setup.noteCommand && (
+            <CommandLine command={wake.setup.noteCommand} />
+          )}
+        </>
+      )}
+      {wake.fixHref && (
+        <Button
+          as={Link}
+          href={wake.fixHref}
+          size="sm"
+          radius="md"
+          color={filled ? "primary" : "default"}
+          variant={filled ? "solid" : "flat"}
+          className="self-start"
+        >
+          {wake.fixKind === "marketplace"
+            ? t("run.door.marketplace")
+            : wake.fixKind === "move"
+              ? t("run.door.move")
+              : t("run.door.computer")}
+        </Button>
+      )}
+    </Section>
+  );
 }
 
 /** The facts as a drawer section. */
@@ -612,13 +654,9 @@ export function AgentPause({
       });
       await utils.agentUsers.list.invalidate();
     },
+    // A refusal stays on the section (`WriteRefusal`), never a folding toast.
     onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      addToast({
-        title: "Couldn't change this",
-        description: readableError(err.message) ?? "Try again.",
-        color: "danger",
-      });
+      redirectToLoginIfUnauthorized(err);
     },
   });
   if (row.pausedAt === undefined) return null;
@@ -658,6 +696,12 @@ export function AgentPause({
         <p className="text-[12px] text-foreground/65">
           Only its owner or a pod admin can pause it.
         </p>
+      )}
+      {set.error && (
+        <WriteRefusal
+          title="Couldn’t change this"
+          detail={writeRefusalDetail(set.error)}
+        />
       )}
     </Section>
   );
@@ -881,6 +925,18 @@ export function AgentObject({
     [list.data, viewerId]
   );
   const view = roster.find((v) => v.row.id === id) ?? null;
+  // Its computer's OS, so the command that lets it start agents is the one
+  // for that OS: read from the viewer's own computers, and only when the
+  // pod says nothing on its computer starts agents (`no_waker`).
+  const hostId = view?.row.hostComputer?.id ?? null;
+  const wakeRow = rosterRead.data?.agents.find((a) => a.agentUserId === id);
+  const computers = trpc.machines.list.useQuery(undefined, {
+    enabled: !!hostId && wakeRow?.wake.why === "no_waker",
+    staleTime: 60_000,
+    retry: false,
+  });
+  const hostPlatform =
+    computers.data?.find((m) => m.id === hostId)?.platform ?? null;
   // The viewer's own Synap AI (their personal agent): what it may do is ONE
   // grant, its pod-held key's (decision 9bd40dfc), so its page reads and
   // edits that key, never the agent's limits (`SynapAiAccess`). The same read
@@ -963,6 +1019,7 @@ export function AgentObject({
 
   const row = view.row;
   const tv = objectViewsT();
+  const wake = agentWakeView(row, agentWakeSource(rosterRead), hostPlatform);
   // Synap AI is named by what it is, never by its generated address.
   const title = synapAi
     ? tv("agent.synapAi.title")
@@ -971,7 +1028,14 @@ export function AgentObject({
     header: {
       kind: "agent",
       title,
-      summary: synapAi ? tv("agent.synapAi.summary") : view.sentence,
+      summary: synapAi ? (
+        tv("agent.synapAi.summary")
+      ) : (
+        <>
+          <AgentCantStartMark wake={wake} />
+          {view.sentence}
+        </>
+      ),
       // Its key never authenticates, so a key-based mark ("Not called yet")
       // would lie about it: its state is the access chip below.
       status: synapAi ? undefined : view.status,
@@ -994,10 +1058,12 @@ export function AgentObject({
       ownerName,
       viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
       ownerHref,
-      agentWakeView(row, agentWakeSource(rosterRead))
+      wake
     ),
     children: (
       <div className="flex flex-col gap-5">
+        {/* What drives it first: when it can't start, what gets it working. */}
+        <AgentStartFix wake={wake} filled={!view.needsReview} />
         {/* What it is doing now, before what it is (Object template). */}
         <AgentLiveRuns agentId={row.id} />
         <AgentScorecard

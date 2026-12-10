@@ -21,11 +21,19 @@ import {
 
 describe("agent wake state words", () => {
   it.each([
-    ["awake", "Awake"],
-    ["can_wake", "Can wake"],
-    ["cant_wake", "Can't wake"],
+    ["awake", "Online"],
+    ["can_wake", "Can start"],
+    ["cant_wake", "Can’t start"],
   ])("%s → %s", (state, words) => {
     expect(resolveAgentWakeStateLabel(state)).toBe(words);
+  });
+
+  it.each([
+    ["awake", "En ligne"],
+    ["can_wake", "Peut démarrer"],
+    ["cant_wake", "Ne peut pas démarrer"],
+  ])("%s → %s in French", (state, words) => {
+    expect(resolveAgentWakeStateLabel(state, "fr")).toBe(words);
   });
 
   it("covers exactly the declared states", () => {
@@ -60,7 +68,7 @@ describe("agent wake refusal words", () => {
     ["no_computer", "No computer"],
     ["no_waker", "Nothing can start it yet"],
     ["computer_offline", "Computer offline"],
-    ["wakes_off", "Waking is off"],
+    ["wakes_off", "Starting agents is off"],
   ])("%s → %s", (why, words) => {
     expect(resolveAgentWakeRefusalLabel(why)).toBe(words);
   });
@@ -81,8 +89,8 @@ describe("agent wake refusal fixes", () => {
 
   it.each([
     ["no_template", /Marketplace's Agents tab/],
-    ["no_computer", /Install the waker/],
-    ["no_waker", /Install the waker/],
+    ["no_computer", /Move it onto the computer/],
+    ["no_waker", /Set that computer up to start its agents/],
     ["computer_offline", /Turn it on/],
     ["paused", /Resume it/],
   ])("%s says what to do", (why, words) => {
@@ -92,6 +100,22 @@ describe("agent wake refusal fixes", () => {
   it("an unknown or absent reason gets no fix, never a guess", () => {
     expect(resolveAgentWakeRefusalFix("out_of_coffee")).toBeNull();
     expect(resolveAgentWakeRefusalFix(null)).toBeNull();
+  });
+});
+
+// Founder decision e324f1be: an agent STARTS. No sleep metaphor and no
+// machinery ("waker", "réveil", "protocol") in any word a person reads.
+describe("no machinery in the wake words, in any language", () => {
+  const MACHINERY = /wak|woken|réveil|protocol|protocole|host job/i;
+  it.each(["en", "fr"] as const)("%s", (locale) => {
+    const words = [
+      ...AGENT_WAKE_STATES.map((s) => resolveAgentWakeStateLabel(s, locale)),
+      ...AGENT_WAKE_REFUSALS.map((w) =>
+        resolveAgentWakeRefusalLabel(w, locale)
+      ),
+      ...AGENT_WAKE_REFUSALS.map((w) => resolveAgentWakeRefusalFix(w, locale)),
+    ];
+    for (const w of words) expect(w).not.toMatch(MACHINERY);
   });
 });
 
