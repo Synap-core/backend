@@ -8,6 +8,8 @@
  *   • loading, failed, hidden, closed, answered and "no host" each say what
  *     they are: a failed read is never drawn as "no question"
  *   • an answered or closed ask offers no control
+ *   • a question written but never sent (no session, no slot, an `ask`) is
+ *     explained (its question, how it gets sent, one door), never "broken"
  *   • the author's prose fallback stays wherever the card does not stand
  *     for the question
  */
@@ -425,6 +427,53 @@ describe("every other state says what it is", () => {
     expect(asked).toEqual([]);
     expect(html).toContain('data-ask-state="broken"');
     expect(text(html)).toContain("its reference is incomplete");
+    expect(text(html)).toContain(PROSE);
+  });
+
+  it("a question written but never sent is EXPLAINED, not called broken: its question, how it gets sent, one door", () => {
+    const definition = [
+      ":::synap-ask",
+      "```json",
+      JSON.stringify({ ask: ASK, label: "Ship it?" }),
+      "```",
+      PROSE,
+      ":::",
+    ].join("\n");
+    const { html, asked } = draw(openRead(), definition);
+    expect(asked).toEqual([]);
+    expect(html).toContain('data-ask-state="unfiled"');
+    expect(html).not.toContain('data-ask-state="broken"');
+    expect(html).toContain('aria-label="Question not sent yet"');
+    // Not answerable: never labelled as a question waiting for an answer.
+    expect(html).not.toContain("Question waiting for your answer");
+    const words = text(html);
+    expect(words).toContain(ASK.prompt);
+    expect(words).toContain("hasn’t been sent yet");
+    expect(words).toContain("sent from a session");
+    expect(words).toContain(PROSE);
+    // No jargon.
+    expect(words).not.toMatch(/reference|definition|materiali[sz]e|slot/i);
+    // The budget: at most one door, no filled button.
+    expect(html.match(/<a\b/g) ?? []).toHaveLength(1);
+    expect(html).toContain('href="/review"');
+    expect(buttons).toHaveLength(0);
+  });
+
+  it("a never-sent question with no prompt takes its label, and the prose stays", () => {
+    const definition = [
+      ":::synap-ask",
+      "```json",
+      JSON.stringify({
+        ask: { mode: "choose", options: [{ label: "A" }, { label: "B" }] },
+        label: "Pick a plan",
+      }),
+      "```",
+      PROSE,
+      ":::",
+    ].join("\n");
+    const { html } = draw(null, definition);
+    expect(html).toContain('data-ask-state="unfiled"');
+    expect(text(html)).toContain("Pick a plan");
     expect(text(html)).toContain(PROSE);
   });
 

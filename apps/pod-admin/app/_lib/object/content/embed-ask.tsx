@@ -24,7 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Embed } from "@synap-core/markdown-core";
-import { askEmbedRef } from "@synap-core/types/ask";
+import { askEmbedRef, askEmbedUnfiled } from "@synap-core/types/ask";
 import {
   nounInSentence,
   resolveObjectNoun,
@@ -52,6 +52,9 @@ const BOX =
   "rounded-lg bg-foreground/[0.02] px-4 pt-4 ring-1 ring-inset ring-foreground/10";
 
 type T = ReturnType<typeof askEmbedT>;
+
+/** Where a sent question waits for its person: the console's Needs you. */
+const QUESTIONS_SENT = "/review";
 
 function Line({
   icon: Icon,
@@ -350,6 +353,44 @@ function AskRead({
   );
 }
 
+/**
+ * A question written but never sent (`askEmbedUnfiled`): what it asks, that
+ * nobody can answer it yet and how it gets sent, and one door to the
+ * questions that were sent. Not answerable, so not labelled as waiting.
+ */
+function Unfiled({
+  question,
+  prose,
+  t,
+}: {
+  question: string | null;
+  prose: ReactNode;
+  t: T;
+}) {
+  const noun = nounInSentence(resolveObjectNoun("session"));
+  return (
+    <section
+      aria-label={t("unfiled.label")}
+      data-embed="ask"
+      data-ask-state="unfiled"
+      className="flex min-w-0 flex-col gap-2"
+    >
+      <div className="flex flex-col gap-1 rounded-lg px-3 py-2 ring-1 ring-inset ring-foreground/10">
+        {question && (
+          <p className="break-words text-[13.5px] font-medium text-foreground">
+            {question}
+          </p>
+        )}
+        <Line icon={Info}>{t("unfiled.line", { noun })}</Line>
+        <Link href={QUESTIONS_SENT} className={`text-[12.5px] ${DOOR}`}>
+          {t("unfiled.door")}
+        </Link>
+      </div>
+      {prose}
+    </section>
+  );
+}
+
 // Known limit: "Not mine" and relay-reject address the slot by LABEL server-side,
 // so with duplicate slot labels they can touch both; the session page does the same.
 /** The block form. `fallback` is the author's prose, drawn by the caller's walker. */
@@ -368,6 +409,11 @@ export function AskEmbed({
       <div className="flex flex-col gap-2 text-foreground/80">{fallback}</div>
     ) : null;
   if (!ref) {
+    // Written as a question but never sent: explained, never called broken.
+    const unfiled = askEmbedUnfiled(embed.ref, embed.props);
+    if (unfiled) {
+      return <Unfiled question={unfiled.question} prose={prose} t={t} />;
+    }
     // Diagnosed on write (`missing-ref`); a reader never drops it silently.
     return (
       <div data-ask-state="broken" className="flex flex-col gap-2">
