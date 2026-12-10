@@ -137,6 +137,7 @@ export function obsidianNoteToImportItem(
   return {
     title,
     path: segments,
+    sourceFile: path,
     metadata: frontmatter ?? {},
     body,
     links: extractWikilinks(body),
@@ -472,6 +473,7 @@ export function jsonFileToImportItem(
     return {
       title: fileTitle || "Imported JSON",
       path: segments,
+      sourceFile: path,
       metadata: {},
       body: content,
       links: [],
@@ -484,6 +486,7 @@ export function jsonFileToImportItem(
     return {
       title: flat.title || fileTitle || "Imported chat",
       path: segments,
+      sourceFile: path,
       metadata: {},
       body: flat.transcript,
       links: [],
@@ -495,6 +498,7 @@ export function jsonFileToImportItem(
   return {
     title: fileTitle || "Imported JSON",
     path: segments,
+    sourceFile: path,
     metadata: {},
     body: content,
     links: [],
