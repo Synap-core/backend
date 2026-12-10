@@ -79,7 +79,6 @@ export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
               AND ssr_bind.link_type = 'dispatched_via'
               AND ssr_tool.kind = 'external'
               AND ssr_tool.executor = 'external-agent'
-              AND coalesce(nullif(ssr_tool.status, ''), 'active') = 'active'
           )
         )
       )
