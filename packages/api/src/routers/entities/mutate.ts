@@ -304,7 +304,10 @@ export const mutateProcs = {
       if (typeof inlineBody === "string") {
         assertNoUnfiledAskDefinition(
           [inlineBody],
-          input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId() ?? null,
+          input.agentUserId ??
+            ctx.agentUserId ??
+            getActingAgentUserId() ??
+            null,
           ctx.governanceProposalId ? "approval" : "write",
           "body"
         );

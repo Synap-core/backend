@@ -140,7 +140,9 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
     expect(body).toMatch(/synap_create_document\(\{entityId\}\)/);
     // An entity that already has a body cannot take a second one: that case
     // names the door that changes it.
-    expect(body).toMatch(/already has one, change that body with synap_update_document/);
+    expect(body).toMatch(
+      /already has one, change that body with synap_update_document/
+    );
     // An indented opener is no definition the pod can file: the refusal adds
     // the scanner's own sentence (rules out a bare generic refusal).
     const indented = DEFINITION.split("\n")

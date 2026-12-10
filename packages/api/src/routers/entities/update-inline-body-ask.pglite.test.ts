@@ -149,7 +149,11 @@ describe("entities.update refuses an agent's unfiled question in its inline body
     const err = await (
       await caller({ governanceProposalId: "prop-1" })
     )
-      .update({ id: ID, properties: { content: DEFINITION }, agentUserId: AGENT })
+      .update({
+        id: ID,
+        properties: { content: DEFINITION },
+        agentUserId: AGENT,
+      })
       .catch((e: unknown) => e);
     expect(thrown(err).message).toBe(
       unfiledAskDefinitionMessage("approval", "body")
@@ -158,11 +162,15 @@ describe("entities.update refuses an agent's unfiled question in its inline body
   });
 
   it("a person's words, and an agent's filed reference, go on to the gate", async () => {
-    const person = await (await caller())
+    const person = await (
+      await caller()
+    )
       .update({ id: ID, properties: { content: DEFINITION } })
       .catch((e: unknown) => e);
     expect(atGate(person)).toBe(true);
-    const reference = await (await caller())
+    const reference = await (
+      await caller()
+    )
       .update({
         id: ID,
         properties: { content: REFERENCE },
