@@ -158,6 +158,8 @@ const {
       room: [] as unknown[],
       /** What the reply box holds (null = React's own empty start). */
       replyDraft: null as string | null,
+      /** `agentUsers.roster`: the agents and why each can't start. */
+      roster: [] as unknown[],
       /** A read that failed: with no data yet, or a poll after a good read. */
       failed: { signals: null, proposals: null } as Record<
         "signals" | "proposals",
@@ -270,6 +272,17 @@ vi.mock("../../../../lib/trpc", () => {
       },
       presence: {
         sensitivity: { useQuery: () => ({ data: undefined }) },
+      },
+      agentUsers: {
+        roster: {
+          useQuery: () => ({
+            data: { agents: seen.roster, computers: [] },
+            isLoading: false,
+            isError: false,
+            error: null,
+            refetch() {},
+          }),
+        },
       },
       chat: {
         getMessages: {
@@ -963,6 +976,65 @@ describe("Needs you acts on every card here, never in another app (founder, 7 De
     const seenText = text(html);
     expect(seenText).toContain("in the terminal on the computer where it runs");
     noOtherApp(seenText);
+  });
+});
+
+// Lane U2: the card for a session handed to an agent nobody runs said
+// "answer it in the terminal" (it read as session-permission). It carries
+// why its agent can't start and the session page's own fix door.
+describe("Needs you — a session handed to an agent nobody runs", () => {
+  const AGENT = "a0000000-0000-4000-8000-00000000000a";
+  it("why its agent can't start, the agent, and its fix; never the terminal", () => {
+    seen.signals = [
+      {
+        id: "permission:s",
+        kind: "session-permission",
+        waitKind: "agent_not_running",
+        why: "Agent not running",
+        notRunningAgent: { agentUserId: AGENT, name: "Claude" },
+        title: "Pod admin sidebar rebuild",
+        count: 1,
+        groupKey: `session:${SESSION_ID}`,
+        ageBucket: "recent",
+        repeatCount: 1,
+        occurredAt: "2026-12-06T21:47:12.099Z",
+        category: "ai",
+        target: { kind: "session", id: SESSION_ID },
+        sessionTitle: "Pod admin sidebar rebuild",
+      },
+    ];
+    seen.roster = [
+      {
+        agentUserId: AGENT,
+        name: "Claude",
+        canTakeYourWork: true,
+        paused: false,
+        live: false,
+        computer: {
+          agentUserId: "c0000000-0000-4000-8000-000000000001",
+          name: "devbox",
+        },
+        wake: { state: "cant_wake", why: "wakes_off", how: null },
+        allowedWork: ["code"],
+      },
+    ];
+    try {
+      const html = render(<NeedsYouSection sessionId={SESSION_ID} />);
+      expect(count(html, /data-owed-act="start"/)).toBe(1);
+      expect(count(html, /data-owed-act="terminal"/)).toBe(0);
+      const seenText = text(html);
+      expect(seenText).not.toContain("in the terminal");
+      expect(seenText).toContain("Claude");
+      // Why it can't start, and the door its fix names (the computer's
+      // start card; this file's Button stub drops a link's href, the
+      // session-run render test pins it).
+      expect(seenText).toContain("Starting agents is off");
+      expect(seenText).toContain("Open its computer");
+      noOtherApp(seenText);
+    } finally {
+      seen.signals = [];
+      seen.roster = [];
+    }
   });
 });
 

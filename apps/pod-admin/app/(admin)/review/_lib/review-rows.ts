@@ -257,6 +257,11 @@ export interface ReviewRow {
   ids: string[];
   /** Waited past the Review later age (the shared fold's mark); still listed. */
   reviewLater: boolean;
+  /**
+   * A session handed to an agent nobody runs (`agent_not_running`): that
+   * agent, so the row says why it can't start and offers its fix. Else null.
+   */
+  notRunningAgent: { agentUserId: string; name: string | null } | null;
 }
 
 /**
@@ -511,6 +516,10 @@ export function reviewRows(
       expired,
       count: Math.max(1, s.count),
       reviewLater: later.has(s.id),
+      notRunningAgent:
+        s.kind === "session-permission" && s.waitKind === "agent_not_running"
+          ? (s.notRunningAgent ?? null)
+          : null,
     };
   });
 }

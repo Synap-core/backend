@@ -40,8 +40,10 @@ import {
   apiKeys,
   devices,
   grants,
+  hostJobs,
   users,
   type AgentMetadata,
+  type HostJobStatus,
 } from "@synap/database/schema";
 import {
   MACHINE_AGENT_TYPE,
@@ -119,6 +121,17 @@ export interface HostedAgentView {
   displayName: string;
   lastSeenAt: Date | null;
   key: MachineKeyView | null;
+  /**
+   * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
+   * job's status, when it was queued and the template it adds; null = it
+   * was never added there. An open one (queued, leased, running) means the
+   * computer has not made it yet.
+   */
+  lastAdd: {
+    status: HostJobStatus;
+    queuedAt: Date;
+    templateSlug: string | null;
+  } | null;
 }
 
 export interface MachineView {
@@ -420,7 +433,42 @@ async function loadMachineViews(
     .from(users)
     .where(inArray(users.hostUserId, machineIds));
 
-  const principalIds = [...machineIds, ...hosted.map((a) => a.id)];
+  const hostedIds = hosted.map((a) => a.id);
+  // Each hosted agent's newest add from pod admin (`agent_add`): one read,
+  // bounded by these agents.
+  const adds = hostedIds.length
+    ? await db
+        .selectDistinctOn([drizzleSql`${hostJobs.spec} ->> 'agentUserId'`], {
+          agentUserId: drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
+          status: hostJobs.status,
+          queuedAt: hostJobs.queuedAt,
+          templateSlug: drizzleSql<
+            string | null
+          >`${hostJobs.spec} ->> 'templateSlug'`,
+        })
+        .from(hostJobs)
+        .where(
+          and(
+            eq(hostJobs.kind, "agent_add"),
+            inArray(
+              drizzleSql<string>`${hostJobs.spec} ->> 'agentUserId'`,
+              hostedIds
+            )
+          )
+        )
+        .orderBy(
+          drizzleSql`${hostJobs.spec} ->> 'agentUserId'`,
+          desc(hostJobs.queuedAt)
+        )
+    : [];
+  const lastAddOf = new Map(
+    adds.map((r) => [
+      r.agentUserId,
+      { status: r.status, queuedAt: r.queuedAt, templateSlug: r.templateSlug },
+    ])
+  );
+
+  const principalIds = [...machineIds, ...hostedIds];
   const keys: KeyRow[] = await db
     .select({
       id: apiKeys.id,
@@ -507,6 +555,7 @@ async function loadMachineViews(
               }),
               lastSeenAt: newest(agentKeys.map((k) => k.lastUsedAt)),
               key: keyView(pickKey(agentKeys, now), now),
+              lastAdd: lastAddOf.get(a.id) ?? null,
             };
           })
           .sort((a, b) => a.displayName.localeCompare(b.displayName)),

@@ -10,7 +10,9 @@
  *     devbox · Working since …"), a handed session waiting for its agent to
  *     start ("Starting…"), an ended one (its verdict the mark, its exit code
  *     one rung down), the handed session nobody runs (`agent_not_running`),
- *     or nothing (OMIT). A failed holder read is `failed`, never "nothing".
+ *     an open one with no agent on it at all (`unhanded`: one to hand it
+ *     to), or nothing (OMIT). A failed holder read is `failed`, never
+ *     "nothing".
  *   • An agent's live runs (`liveRunsOf`) and a computer's running agents
  *     (`runningByAgent`), from the same holder on each list row.
  *   • Who else could take a session nobody runs, and takes its work
@@ -53,6 +55,10 @@ export interface HolderRunnerLike {
 }
 
 export interface HolderLike {
+  /** Whose move (`agent` | `person` | `nobody`); absent on an older pod. */
+  kind?: string;
+  /** Nobody only: `ended`, or `no_agent` (no agent is on it). */
+  reason?: string | null;
   waitKind: string | null;
   since: string | null;
   agent: HolderAgentLike | null;
@@ -80,6 +86,8 @@ export type SessionRunView =
   | { kind: "failed" }
   /** No run of an agent to tell: the section is omitted. */
   | { kind: "none" }
+  /** Open, and no agent is on it at all (holder `nobody`, `no_agent`): one to hand it to. */
+  | { kind: "unhanded" }
   | {
       kind: "live";
       agent: RunAgent;
@@ -138,7 +146,10 @@ export function sessionRunView(
   if (!section || section.status !== "ok") return { kind: "failed" };
   const { holder } = section;
   const agent = holder.agent;
-  if (!agent) return { kind: "none" };
+  if (!agent)
+    return open && holder.kind === "nobody" && holder.reason === "no_agent"
+      ? { kind: "unhanded" }
+      : { kind: "none" };
   if (holder.waitKind === "agent_not_running") {
     return {
       kind: "not_running",
@@ -258,6 +269,58 @@ export function runningByAgent(
   return out;
 }
 
+/**
+ * Whether any row's run moves on its own (live, or handed and starting):
+ * what bounds a list's refetch. A settled list (nothing runs, or nobody runs
+ * what was handed) is read again only when a write invalidates it.
+ */
+export function runsMove(rows: readonly SessionRowLike[]): boolean {
+  return rows.some((row) => {
+    const kind = sessionRunView(row.holder).kind;
+    return kind === "live" || kind === "starting";
+  });
+}
+
+/** A session handed to an agent that is not running it yet, a door to it. */
+export interface WaitingRun {
+  sessionId: string;
+  title: string;
+  tone: UnitTone;
+  /** "Starting…" is the caller's word; this is the wait kind's ("Agent not running"). */
+  label: string | null;
+  /** Handed and its window not passed yet (`starting`), or nobody runs it. */
+  kind: "starting" | "not_running";
+}
+
+/**
+ * The sessions handed to this agent that nobody runs yet ("Waiting to
+ * start"), in the list's order: the holder names this agent and its run
+ * line reads starting or not running (`sessionRunView`).
+ */
+export function waitingRunsOf(
+  rows: readonly SessionRowLike[],
+  agentId: string
+): WaitingRun[] {
+  return rows.flatMap((row) => {
+    const h = row.holder;
+    if (h?.status !== "ok" || h.holder.agent?.agentUserId !== agentId)
+      return [];
+    const view = sessionRunView(h);
+    if (view.kind !== "starting" && view.kind !== "not_running") return [];
+    return [
+      {
+        sessionId: row.id,
+        title:
+          resolveSessionTitle({ title: row.title, goal: row.goal }) ||
+          resolveObjectNoun("session"),
+        tone: view.tone,
+        label: view.kind === "not_running" ? view.label : null,
+        kind: view.kind,
+      },
+    ];
+  });
+}
+
 /** A roster agent (`agentUsers.roster`, `HandoffAgent`) as the hand-off reads it. */
 export interface RosterAgentLike {
   agentUserId: string;
@@ -374,6 +437,37 @@ export function wakeFixDoor(
     default:
       return null;
   }
+}
+
+/**
+ * Why a handed agent nobody runs cannot start (its wake on the roster;
+ * null = it could start, or it is not on the roster) and the ONE page its
+ * fix names (`wakeFixDoor`): what the session page and every needs-you card
+ * about it read, so the card offers the session page's own fix.
+ */
+export function notRunningFixOf(
+  agents: readonly RosterAgentLike[],
+  agentId: string,
+  at: {
+    agentHref: string | null;
+    computerHref: (id: string) => string;
+    marketplaceHref: string;
+  }
+): {
+  own: RosterAgentLike | null;
+  why: string | null;
+  door: { kind: WakeFixDoorKind; href: string } | null;
+} {
+  const own = agents.find((a) => a.agentUserId === agentId) ?? null;
+  const why = own?.wake.state === "cant_wake" ? own.wake.why : null;
+  return {
+    own,
+    why,
+    door: wakeFixDoor(why, {
+      ...at,
+      computerId: own?.computer?.agentUserId ?? null,
+    }),
+  };
 }
 
 /** The computer page's anchors a fix lands on (focused on arrival). */

@@ -16,8 +16,11 @@ import {
   wakeFixDoor,
   liveRunsOf,
   notRunningActs,
+  notRunningFixOf,
   runningByAgent,
+  runsMove,
   sessionRunView,
+  waitingRunsOf,
   type HolderLike,
   type RosterAgentLike,
 } from "./agent-runs";
@@ -148,6 +151,26 @@ describe("sessionRunView", () => {
     ).toEqual({ kind: "none" });
   });
 
+  // Lane U2 (journey gap): an open session with no agent offered nothing.
+  // Rules out: inviting a hand-over on a closed session, on one the person
+  // holds (handed back), or on a holder this pod did not classify.
+  it("open with no agent on it at all: unhanded; closed or someone's move: nothing", () => {
+    const nobody = { kind: "nobody", reason: "no_agent", agent: null };
+    expect(sessionRunView(ok(holder(nobody)))).toEqual({ kind: "unhanded" });
+    expect(sessionRunView(ok(holder(nobody)), false)).toEqual({
+      kind: "none",
+    });
+    expect(sessionRunView(ok(holder({ ...nobody, reason: "ended" })))).toEqual({
+      kind: "none",
+    });
+    expect(sessionRunView(ok(holder({ kind: "person", agent: null })))).toEqual(
+      { kind: "none" }
+    );
+    expect(sessionRunView(ok(holder({ agent: null })))).toEqual({
+      kind: "none",
+    });
+  });
+
   it("handed, no run of it yet: starting, with its agent (never a vanished line)", () => {
     expect(
       sessionRunView(ok(holder({ waitKind: "agent_stopped", runner: null })))
@@ -218,6 +241,108 @@ describe("liveRunsOf / runningByAgent", () => {
     expect(by.get(A)?.sessionId).toBe("s1");
     expect(by.get(B)?.sessionId).toBe("s2");
     expect(by.size).toBe(2);
+  });
+});
+
+// Lane U2 (journey gap: agent and computer pages not live). Rules out a
+// blind timer (a settled list polled forever) and a handed session nobody
+// runs vanishing from its agent's page.
+describe("runsMove / waitingRunsOf", () => {
+  const starting = ok(holder({ waitKind: "agent_stopped", runner: null }));
+  const nobodyRuns = ok(
+    holder({ waitKind: "agent_not_running", runner: null })
+  );
+  const ended = ok(
+    holder({
+      waitKind: "agent_stopped",
+      runner: {
+        live: false,
+        state: "ended",
+        stateSince: null,
+        lastSeenAt: null,
+      },
+    })
+  );
+
+  it("a list moves while a run is live or starting, never while settled", () => {
+    expect(runsMove([{ id: "s1", holder: ok(holder({})) }])).toBe(true);
+    expect(runsMove([{ id: "s1", holder: starting }])).toBe(true);
+    expect(runsMove([{ id: "s1", holder: nobodyRuns }])).toBe(false);
+    expect(runsMove([{ id: "s1", holder: ended }])).toBe(false);
+    expect(runsMove([])).toBe(false);
+    expect(
+      runsMove([{ id: "s1", holder: { status: "unavailable", reason: "x" } }])
+    ).toBe(false);
+  });
+
+  it("waiting to start: this agent's handed sessions nothing runs yet, each with its mark", () => {
+    const rows = [
+      { id: "s1", title: "Live", holder: ok(holder({})) },
+      { id: "s2", title: "Handed", holder: starting },
+      { id: "s3", title: "Nobody", holder: nobodyRuns },
+      {
+        id: "s4",
+        title: "Other agent",
+        holder: ok(
+          holder({
+            agent: agent(B),
+            waitKind: "agent_not_running",
+            runner: null,
+          })
+        ),
+      },
+      { id: "s5", title: "Ended", holder: ended },
+    ];
+    expect(
+      waitingRunsOf(rows, A).map((w) => [w.sessionId, w.kind, w.label])
+    ).toEqual([
+      ["s2", "starting", null],
+      ["s3", "not_running", "Agent not running"],
+    ]);
+    expect(waitingRunsOf(rows, B).map((w) => w.sessionId)).toEqual(["s4"]);
+  });
+});
+
+describe("notRunningFixOf — the card's reason and the session page's fix", () => {
+  const roster = (wake: {
+    state: string;
+    why: string | null;
+  }): RosterAgentLike[] => [
+    {
+      agentUserId: A,
+      name: "Claude",
+      canTakeYourWork: true,
+      paused: false,
+      live: false,
+      computer: { agentUserId: PC, name: "devbox" },
+      wake,
+      allowedWork: ["code"],
+    },
+  ];
+  const at = {
+    agentHref: "/open/agent/a",
+    computerHref: (id: string) => `/devices/${id}`,
+    marketplaceHref: "/marketplace",
+  };
+
+  it("why it can't start and the computer card its fix is made on", () => {
+    expect(
+      notRunningFixOf(roster({ state: "cant_wake", why: "wakes_off" }), A, at)
+    ).toMatchObject({
+      why: "wakes_off",
+      door: { kind: "computer", href: `/devices/${PC}#start-agents` },
+    });
+  });
+
+  it("an agent that could start, or one not on the roster: no reason, no door", () => {
+    expect(
+      notRunningFixOf(roster({ state: "awake", why: null }), A, at)
+    ).toMatchObject({ why: null, door: null });
+    expect(notRunningFixOf([], A, at)).toEqual({
+      own: null,
+      why: null,
+      door: null,
+    });
   });
 });
 

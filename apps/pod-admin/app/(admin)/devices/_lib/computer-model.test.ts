@@ -3,9 +3,16 @@ import { AGENT_CONNECT_COMMAND } from "@synap-core/types/agents";
 import { NEVER_SEEN_LABEL } from "@synap-core/types/computers";
 import { catalogProblems, createT } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
+import { AGENT_ADD_REFUSALS } from "@synap-core/types/host-jobs";
 import {
+  ADD_POLL_MS,
   RECONNECT_COMMAND,
+  SETUP_COMMAND,
   activityLine,
+  addRefusalWords,
+  addableTemplates,
+  agentAddState,
+  computersRefetchMs,
   agentsPhrase,
   belongsToChangeNeedsConfirm,
   belongsToChoices,
@@ -464,39 +471,47 @@ describe("Takes — the work a computer takes", () => {
 describe("Starts its agents — the card", () => {
   const MACHINERY = /\bwaker\b|wake|réveil|protocol/i;
 
-  it("never set up: the setup command for its OS, the switch's state in the words", () => {
+  // Lane U2: three cards (the empty list's command, the service command,
+  // the switch) became ONE guided step that ends on the ready mark.
+  it("never set up: step one is the command for its OS; the switch is a step not reached", () => {
     const off = startAgentsCard(computer({ platform: "darwin", waker: null }));
-    expect(off.mark).toBe("not_set_up");
-    expect(off.markLabel).toBe("Not set up");
-    expect(off.line).toBe(
-      "Let devbox start its agents when work is handed to them, without a terminal open. Set it up on devbox:"
-    );
+    expect(off).toMatchObject({
+      mark: "not_set_up",
+      markLabel: "Not set up",
+      step: "run",
+      ran: false,
+      allowed: false,
+    });
+    expect(off.line).toBe("Run this once on devbox:");
     expect(off.setup?.command).toBe(
       "npm install -g @synap-core/cli && synap waker install"
     );
+    // Turned on before it was set up: step two is already done.
     const on = startAgentsCard(
       computer({ platform: "darwin", waker: null, wakesAgents: true })
     );
-    expect(on.line).toBe(
-      "devbox starts its agents once it is set up. Set it up on devbox:"
-    );
+    expect(on).toMatchObject({ step: "run", allowed: true });
   });
 
-  it("set up but not answering: says so and hands over the status command", () => {
+  it("set up but not answering: step one is to check it, with the status command", () => {
     const card = startAgentsCard(
       computer({
         wakesAgents: true,
         waker: { online: false, wakesAgents: true },
       })
     );
-    expect(card.mark).toBe("not_running");
+    expect(card).toMatchObject({
+      mark: "not_running",
+      step: "check",
+      ran: true,
+    });
     expect(card.line).toBe(
       "devbox can’t start agents right now. Check it on devbox:"
     );
     expect(card.setup?.command).toBe("synap waker status");
   });
 
-  it("answering: ready when on, off when off; no command", () => {
+  it("answering: step two until it may start its agents, then the ready mark", () => {
     const ready = startAgentsCard(
       computer({
         wakesAgents: true,
@@ -507,6 +522,7 @@ describe("Starts its agents — the card", () => {
       mark: "ready",
       markLabel: "Ready",
       setup: null,
+      step: null,
     });
     expect(ready.line).toBe(
       "devbox starts its agents when work is handed to them."
@@ -517,7 +533,14 @@ describe("Starts its agents — the card", () => {
         waker: { online: true, wakesAgents: false },
       })
     );
-    expect(off).toMatchObject({ mark: "off", markLabel: "Off", setup: null });
+    expect(off).toMatchObject({
+      mark: "off",
+      markLabel: "Off",
+      setup: null,
+      step: "allow",
+      ran: true,
+      allowed: false,
+    });
   });
 
   it("no word a person reads names the machinery", () => {
@@ -629,5 +652,95 @@ describe("the computer page's catalogs", () => {
       for (const [key, words] of Object.entries(catalog))
         if (key.startsWith("start.") || key.startsWith("obj."))
           expect(words).not.toMatch(/waker|wake|réveil|protocol/i);
+  });
+});
+
+describe("SETUP_COMMAND — the one command a new computer runs", () => {
+  // Rules out the old split: `npx … init` connects only (a service cannot
+  // run from npx's cache), then a second command set it up.
+  it("installs the CLI globally and runs init, which sets it up", () => {
+    expect(SETUP_COMMAND).toBe("npm install -g @synap-core/cli && synap init");
+    expect(SETUP_COMMAND).toContain(
+      AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(/ init$/, "")
+    );
+  });
+});
+
+// Lane U2: ADD AGENT HAD NO UI (machines.addAgent had no caller).
+describe("Add agent — what it offers, where an add stands, its refusals", () => {
+  const added = (status: string, k: ComputerKeyLike | null = null) => ({
+    ...agent("claude", k),
+    lastAdd: {
+      status,
+      queuedAt: new Date(NOW),
+      templateSlug: "claude-code",
+    },
+  });
+
+  it("adding while its job is open; failed only when it ended with no key", () => {
+    for (const status of ["queued", "leased", "running"])
+      expect(agentAddState(added(status))).toBe("adding");
+    expect(agentAddState(added("failed"))).toBe("failed");
+    expect(agentAddState(added("stopped"))).toBe("failed");
+    // An add that failed after the agent had a working key: nothing to say.
+    expect(agentAddState(added("failed", key("active")))).toBeNull();
+    expect(agentAddState(added("done", key("active")))).toBeNull();
+    expect(agentAddState(agent("old", key("active")))).toBeNull();
+  });
+
+  it("the computers read polls only while an add waits on one", () => {
+    expect(computersRefetchMs([computer({ agents: [added("queued")] })])).toBe(
+      ADD_POLL_MS
+    );
+    expect(computersRefetchMs([computer({ agents: [added("failed")] })])).toBe(
+      false
+    );
+    expect(computersRefetchMs([computer({})])).toBe(false);
+    expect(computersRefetchMs(undefined)).toBe(false);
+  });
+
+  it("offers only the templates whose program has no agent on it yet", () => {
+    const templates = [
+      { slug: "claude-code", name: "Claude Code", harness: "claude-code" },
+      { slug: "codex", name: "Codex", harness: "codex" },
+    ];
+    expect(
+      addableTemplates(templates, computer({ agents: [agent("c", null)] }))
+    ).toEqual([templates[1]]);
+    expect(addableTemplates(templates, computer({}))).toEqual(templates);
+  });
+
+  it("every typed refusal has its words; the fix page where one is made elsewhere", () => {
+    for (const reason of AGENT_ADD_REFUSALS) {
+      const words = addRefusalWords(reason, {
+        computer: "devbox",
+        agent: "Codex",
+      });
+      expect(words?.detail).toBeTruthy();
+      expect(words?.detail).not.toMatch(/\{|\bwaker\b|host job|protocol/i);
+    }
+    expect(
+      addRefusalWords("installs_off", { computer: "devbox", agent: "Codex" })
+    ).toEqual({
+      detail:
+        "devbox doesn’t install from the pod yet. Turn on “Installs from the pod” in its settings, then add it again.",
+      fix: "installs",
+    });
+    expect(
+      addRefusalWords("on_no_computer", { computer: "devbox", agent: "Codex" })
+        ?.fix
+    ).toBe("agents");
+    expect(
+      addRefusalWords("already_here", { computer: "devbox", agent: "Codex" })
+    ).toEqual({ detail: "Codex is already on devbox.", fix: null });
+  });
+
+  it("no typed reason: null (the caller says it couldn’t, never the pod's sentence)", () => {
+    expect(
+      addRefusalWords(undefined, { computer: "d", agent: "a" })
+    ).toBeNull();
+    expect(
+      addRefusalWords("NOT_FOUND", { computer: "d", agent: "a" })
+    ).toBeNull();
   });
 });

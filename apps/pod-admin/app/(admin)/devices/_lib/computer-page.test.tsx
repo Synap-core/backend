@@ -149,76 +149,97 @@ describe("/devices/[id] — whose computer it is", () => {
 // one), `npx` handed to a computer that refuses to install a service from
 // it, and "set up but not answering" read as "never set up". Founder
 // decision e324f1be: the card says "start", never "waker" or "wake".
-describe("/devices/[id] — the Starts its agents card", () => {
+// Lane U2: the command, the service and the switch were three cards; they
+// are ONE guided step, a step not reached is not drawn, it ends on Ready.
+describe("/devices/[id] — Set up this computer, one guided step", () => {
   const render = (over: Record<string, unknown>) => {
     h.answers.set("machines.adminList", [computer(over)]);
     const html = renderToStaticMarkup(<ComputerPage />);
     return { html, page: text(html) };
   };
-  // From the anchor's own tag's end (its id is not a word anyone reads).
-  const card = (html: string) =>
-    html.slice(
-      html.indexOf(">", html.indexOf('id="start-agents"')) + 1,
-      html.indexOf("Keys on this computer")
-    );
+  // From the anchor's own tag's end (its id is not a word anyone reads) to
+  // the next card: the agents card when setup leads, else the keys card.
+  const card = (html: string) => {
+    const from = html.indexOf(">", html.indexOf('id="start-agents"')) + 1;
+    const ends = ['id="agents-here"', "Keys on this computer"]
+      .map((m) => html.indexOf(m, from))
+      .filter((i) => i > 0);
+    return html.slice(from, Math.min(...ends));
+  };
 
-  it("never set up: the command that sets it up, per OS, never in backticks", () => {
+  it("never set up: step one, the command for its OS, never in backticks; no switch yet", () => {
     const install =
       ">npm install -g @synap-core/cli &amp;&amp; synap waker install</code>";
-    const linux = render({ wakesAgents: true, waker: null });
-    expect(linux.page).toContain("Starts its agents");
-    expect(linux.page).toContain("Not set up");
-    expect(linux.page).toContain("Set it up on Build box:");
-    expect(linux.html).toContain(install);
-    expect(linux.page).toContain(
-      "To keep it running on a server, run this once:"
+    const linux = render({ waker: null });
+    const c = card(linux.html);
+    expect(text(c)).toContain("Set up this computer");
+    expect(text(c)).toContain("Not set up");
+    expect(text(c)).toContain("Run this once on Build box:");
+    expect(c).toContain(install);
+    expect(text(c)).toContain("To keep it running on a server, run this once:");
+    expect(c).toContain(">sudo loginctl enable-linger $USER</code>");
+    expect(c).not.toContain("npx @synap-core/cli waker");
+    expect(text(c)).not.toContain("`");
+    // Step two is not reached: not drawn.
+    expect(switchOf(c).tag).toBeNull();
+    // Setting it up is the next move: it leads, above its agents.
+    expect(linux.html.indexOf('id="start-agents"')).toBeLessThan(
+      linux.html.indexOf('id="agents-here"')
     );
-    expect(linux.html).toContain(">sudo loginctl enable-linger $USER</code>");
-    expect(linux.html).not.toContain("npx @synap-core/cli waker");
-    expect(linux.page).not.toContain("`");
 
-    const mac = render({ platform: "darwin", wakesAgents: false, waker: null });
-    expect(mac.html).toContain(install);
-    expect(mac.html).not.toContain("npx @synap-core/cli waker");
+    const mac = render({ platform: "darwin", waker: null });
+    expect(card(mac.html)).toContain(install);
     expect(mac.page).not.toContain("loginctl");
 
-    const win = render({ platform: "win32", wakesAgents: true, waker: null });
-    expect(win.html).toContain(">npx @synap-core/cli waker</code>");
+    const win = render({ platform: "win32", waker: null });
+    expect(card(win.html)).toContain(">npx @synap-core/cli waker</code>");
     expect(win.page).toContain("On Windows, it can’t start on its own");
     expect(win.page).not.toContain("synap waker install");
   });
 
-  it("set up but not answering: says so and hands over the status command", () => {
-    const { html, page } = render({
-      wakesAgents: true,
-      waker: { online: false, wakesAgents: true },
-    });
-    expect(page).toContain("Not running");
-    expect(page).toContain("Build box can’t start agents right now.");
-    expect(html).toContain(">synap waker status</code>");
-    expect(page).not.toContain("Set it up on Build box");
-  });
-
-  // SHOULD (audit): a sentence button ("Wake agents here") was the switch.
-  it("its setting is a switch whose state is its mark, named by what it lets the computer do", () => {
-    const { html, page } = render({
-      wakesAgents: false,
-      waker: { online: true, wakesAgents: false },
-    });
-    const c = card(html);
-    expect(switchOf(c)).toMatchObject({ tag: expect.any(String), on: false });
-    expect(text(c)).toContain("Let Build box start its agents");
-    // Off says itself on the switch: no second mark.
-    expect(text(c)).not.toContain("Not set up");
-    expect(page).not.toContain("Wake agents here");
-    expect(page).not.toContain("Stop waking agents");
-    const on = card(
-      render({ wakesAgents: true, waker: { online: true, wakesAgents: true } })
+  it("set up but not answering: step one is to check it, with the status command", () => {
+    const c = card(
+      render({ wakesAgents: true, waker: { online: false, wakesAgents: true } })
         .html
     );
-    expect(switchOf(on).on).toBe(true);
-    expect(text(on)).toContain("Ready");
-    expect(on).not.toContain("@synap-core/cli waker");
+    expect(text(c)).toContain("Not running");
+    expect(text(c)).toContain("Build box can’t start agents right now.");
+    expect(c).toContain(">synap waker status</code>");
+    expect(text(c)).not.toContain("Run this once on Build box");
+    // Step one ran once (it answered before); step two is done too.
+    expect(text(c)).toContain("Set up on Build box");
+    expect(text(c)).toContain("Allowed to start its agents");
+  });
+
+  it("answering, not allowed: step one folds to its answer, step two is the switch", () => {
+    const c = card(
+      render({
+        wakesAgents: false,
+        waker: { online: true, wakesAgents: false },
+      }).html
+    );
+    expect(text(c)).toContain("Set up on Build box");
+    expect(switchOf(c)).toMatchObject({ tag: expect.any(String), on: false });
+    expect(text(c)).toContain("Let Build box start its agents");
+    expect(c).not.toContain("<code");
+    // Off says itself on the switch: no second mark.
+    expect(text(c)).not.toContain("Not set up");
+  });
+
+  it("ready: the card ends on its ready mark, the switch on, under its agents", () => {
+    const { html } = render({
+      wakesAgents: true,
+      waker: { online: true, wakesAgents: true },
+    });
+    const c = card(html);
+    expect(text(c)).toContain("Starts its agents");
+    expect(text(c)).toContain("Ready");
+    expect(text(c)).not.toContain("Set up this computer");
+    expect(switchOf(c).on).toBe(true);
+    expect(c).not.toContain("<code");
+    expect(html.indexOf('id="agents-here"')).toBeLessThan(
+      html.indexOf('id="start-agents"')
+    );
   });
 
   it("no word on the card names the machinery", () => {
@@ -226,6 +247,7 @@ describe("/devices/[id] — the Starts its agents card", () => {
       { waker: null },
       { waker: null, platform: "win32" },
       { waker: { online: false, wakesAgents: true } },
+      { waker: { online: true, wakesAgents: false } },
       { waker: { online: true, wakesAgents: true }, wakesAgents: true },
     ]) {
       const c = text(card(render(over).html));
@@ -245,13 +267,149 @@ describe("/devices/[id] — the Starts its agents card", () => {
       },
     });
     try {
-      const c = card(render({ waker: null }).html);
+      const c = card(
+        render({ waker: { online: true, wakesAgents: false } }).html
+      );
       expect(c).toContain('role="alert"');
       expect(text(c)).toContain("Couldn’t change this");
       expect(text(c)).toContain("Nothing changed. Try again.");
       expect(c).not.toContain("proof expired");
     } finally {
       h.settled.delete("machines.setWakesAgents");
+    }
+  });
+});
+
+// Lane U2 (journey gap): ADD AGENT HAD NO UI. The computer page offers it on
+// the person's own computer, shows the added agent waiting for its computer,
+// and a refusal stays on the card in the person's words, with its fix.
+describe("/devices/[id] — Add agent", () => {
+  const KEY = { id: "k-1", state: "active", expiresAt: null };
+  const TEMPLATES = [
+    { slug: "claude-code", name: "Claude Code", harness: "claude-code" },
+    { slug: "codex", name: "Codex", harness: "codex" },
+  ];
+  const agentsCard = (html: string) =>
+    html.slice(
+      html.indexOf('id="agents-here"'),
+      html.indexOf("Keys on this computer")
+    );
+  const render = (over: Record<string, unknown>, me = "u-1") => {
+    h.answers.set("users.me", { id: me });
+    h.answers.set("machines.agentTemplates", TEMPLATES);
+    h.answers.set("machines.adminList", [
+      computer({
+        key: KEY,
+        wakesAgents: true,
+        waker: { online: true, wakesAgents: true },
+        ...over,
+      }),
+    ]);
+    try {
+      return renderToStaticMarkup(<ComputerPage />);
+    } finally {
+      h.answers.delete("users.me");
+    }
+  };
+
+  it("on the person's own computer: one Add agent door in its agents card, not filled", () => {
+    const c = agentsCard(render({}));
+    expect(text(c)).toContain("Add agent");
+    expect(c).not.toMatch(/<button[^>]*bg-primary[^>]*>[^<]*Add agent/);
+  });
+
+  it("not offered on someone else's computer, nor on a revoked one", () => {
+    expect(text(agentsCard(render({}, "u-2")))).not.toContain("Add agent");
+    expect(
+      text(
+        agentsCard(
+          render({ key: { id: "k-1", state: "revoked", expiresAt: null } })
+        )
+      )
+    ).not.toContain("Add agent");
+  });
+
+  it("an added agent its computer has not made yet: Waiting for it, announced", () => {
+    const c = agentsCard(
+      render({
+        agents: [
+          {
+            id: "ag-1",
+            agentType: "codex",
+            name: "Codex",
+            displayName: "Codex on Build box",
+            lastSeenAt: null,
+            key: null,
+            lastAdd: {
+              status: "queued",
+              queuedAt: "2026-12-10T09:00:00.000Z",
+              templateSlug: "codex",
+            },
+          },
+        ],
+      })
+    );
+    expect(c).toMatch(/role="status"[^>]*>Waiting for Build box…/);
+    expect(text(c)).not.toContain("No key");
+  });
+
+  it("an add that failed: Not added, and Try again from its template", () => {
+    const c = agentsCard(
+      render({
+        agents: [
+          {
+            id: "ag-1",
+            agentType: "codex",
+            name: "Codex",
+            displayName: "Codex on Build box",
+            lastSeenAt: null,
+            key: null,
+            lastAdd: {
+              status: "failed",
+              queuedAt: "2026-12-10T09:00:00.000Z",
+              templateSlug: "codex",
+            },
+          },
+        ],
+      })
+    );
+    expect(text(c)).toContain("Couldn’t add it on Build box");
+    expect(text(c)).toContain("Not added");
+    expect(text(c)).toContain("Try again");
+  });
+
+  it("a typed refusal: our words and its fix's door, never the pod's sentence", () => {
+    h.settled.set("machines.addAgent", {
+      error: {
+        message: 'Turn on "Installs from the pod" for Build box first',
+        data: { code: "PRECONDITION_FAILED", reasonCode: "installs_off" },
+      },
+    });
+    try {
+      const c = agentsCard(render({}));
+      expect(c).toContain('role="alert"');
+      // The picked template names it at run time (the door's `variables`);
+      // a static render has none: "an agent".
+      expect(text(c)).toContain("Couldn’t add an agent");
+      expect(text(c)).toContain("Build box doesn’t install from the pod yet.");
+      expect(text(c)).toContain("Open its settings");
+      expect(c).not.toContain("for Build box first");
+    } finally {
+      h.settled.delete("machines.addAgent");
+    }
+  });
+
+  it("an untyped failure: Nothing changed. Try again.", () => {
+    h.settled.set("machines.addAgent", {
+      error: { message: "boom", data: { code: "INTERNAL_SERVER_ERROR" } },
+    });
+    try {
+      const c = agentsCard(render({}));
+      expect(c).toContain('role="alert"');
+      expect(text(c)).toContain("Nothing changed. Try again.");
+      expect(c).not.toContain("boom");
+    } finally {
+      h.settled.delete("machines.addAgent");
     }
   });
 });

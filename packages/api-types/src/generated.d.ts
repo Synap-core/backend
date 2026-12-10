@@ -10391,6 +10391,15 @@ declare const installations: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type InstallationRow = typeof installations.$inferSelect;
+declare const HOST_JOB_STATUSES: readonly [
+	"queued",
+	"leased",
+	"running",
+	"done",
+	"failed",
+	"stopped"
+];
+export type HostJobStatus = (typeof HOST_JOB_STATUSES)[number];
 /**
  * Server Faults Schema (0392)
  *
@@ -29495,6 +29504,17 @@ export interface HostedAgentView {
 	displayName: string;
 	lastSeenAt: Date | null;
 	key: MachineKeyView | null;
+	/**
+	 * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
+	 * job's status, when it was queued and the template it adds; null = it
+	 * was never added there. An open one (queued, leased, running) means the
+	 * computer has not made it yet.
+	 */
+	lastAdd: {
+		queuedAt: Date;
+		status: HostJobStatus;
+		templateSlug: string | null;
+	} | null;
 }
 export interface MachineView {
 	id: string;
@@ -37884,6 +37904,16 @@ export interface Signal {
 	blockerKey?: string;
 	/** `owed-slot`: what clears the blocker, as declared (`SlotClearedBy`). */
 	clearedBy?: SlotClearedBy;
+	/**
+	 * `session-permission` with wait kind `agent_not_running`: the agent the
+	 * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
+	 * card names it and offers the fix of why it cannot start (pod admin reads
+	 * that reason off the roster by this id). Absent on every other row.
+	 */
+	notRunningAgent?: {
+		agentUserId: string;
+		name: string | null;
+	};
 	/**
 	 * WHERE the row came from — the small provenance door (lens grammar §5: a
 	 * source is shown only when it differs from the page's scope; the client
@@ -52019,6 +52049,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "unavailable";
 			};
 		}>;
+		detachAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentId: string;
+				id: string;
+			};
+			meta: object;
+			output: {
+				agentIds: string[];
+				removed: boolean;
+			};
+		}>;
 		devboxJobs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				sessionId: string;
@@ -58214,6 +58255,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: AdminMachineView[];
+		}>;
+		agentTemplates: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				harness: string;
+				name: string;
+				slug: string;
+			}[];
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
