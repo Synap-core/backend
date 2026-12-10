@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_READ_OP_NAMES,
@@ -38,6 +39,9 @@ import {
   capabilitiesListAnswer,
   spaceHealthAnswer,
   podForecastsAnswer,
+  podHealthAnswer,
+  POD_HEALTH_MAX_SAMPLE,
+  POD_HEALTH_TREND_DAYS,
   POD_FORECAST_MAX_POINTS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   wrapHtmlForFrame,
@@ -507,6 +511,7 @@ describe("the read allowlist", () => {
         "capabilities.get",
         "space.health",
         "pod.forecasts",
+        "pod.health",
         "kinds.map",
         "data.map",
         "engine.map",
@@ -1666,5 +1671,177 @@ describe("what the pod forecasts (frame contract 14)", () => {
       /could not be read/
     );
     expect(() => podForecastsAnswer(null)).toThrow(/could not be read/);
+  });
+});
+
+describe("the pod's health by section (frame contract 28)", () => {
+  it("pod.health carries only `section` and reads no space: a pod-wide read", () => {
+    expect(CELL_BRIDGE_READ_OPS["pod.health"]).toEqual(["section"]);
+    expect(CELL_BRIDGE_SPACE_READ_OPS.has("pod.health")).toBe(false);
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("pod.health")).toBe(false);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["pod.health"]).toBe("unaffected");
+    expect(
+      pickBridgeParams("pod.health", {
+        workspaceId: "w",
+        section: "work",
+        userId: "x",
+      })
+    ).toEqual({ section: "work" });
+  });
+
+  it("the index keeps each section's key and name, and nothing else", () => {
+    expect(
+      podHealthAnswer({
+        kind: "index",
+        sections: [
+          { key: "work", name: "Work", secret: 1 },
+          { key: "reactions", name: "Reactions and automations" },
+          { name: "no key" },
+        ],
+        extra: "dropped",
+      })
+    ).toEqual({
+      kind: "index",
+      sections: [
+        { key: "work", name: "Work" },
+        { key: "reactions", name: "Reactions and automations" },
+      ],
+    });
+  });
+
+  const day = (i: number) => `2026-11-${String(i + 1).padStart(2, "0")}`;
+  const days = (n: number) => Array.from({ length: n }, (_, i) => day(i));
+
+  it("a section keeps its mark, measured count and trend; drops unknown fields; caps the sample at 10 and the trends at 14", () => {
+    const sample = Array.from({ length: 13 }, (_, i) => ({
+      kind: i === 0 ? "automation" : "session",
+      id: `id-${i}`,
+      label: `Thing ${i}`,
+      note: null,
+      sql: "dropped",
+    }));
+    const answer = podHealthAnswer({
+      kind: "section",
+      status: "ok",
+      section: "work",
+      name: "Work",
+      mark: "attention",
+      reason: "Two sessions are stuck.",
+      checkedAt: "2026-12-09T10:00:00.000Z",
+      source: "stored",
+      measured: 1,
+      trend: days(20).map((day) => ({ day, mark: "ok", hidden: true })),
+      internal: "dropped",
+      metrics: [
+        {
+          key: "work.stuck",
+          label: "Stuck sessions",
+          unit: "count",
+          windowDays: 7,
+          value: 2,
+          exact: false,
+          mark: "attention",
+          reason: "Two are stuck.",
+          at: "2026-12-09T10:00:00.000Z",
+          breakdown: { review: 2, bad: "x" },
+          sample,
+          trend: days(20).map((day) => ({ day, value: 1, mark: "ok" })),
+          query: "dropped",
+        },
+      ],
+    });
+    if (answer.kind !== "section" || answer.status !== "ok")
+      throw new Error("expected a read section");
+    expect(Object.keys(answer).sort()).toEqual(
+      [
+        "kind",
+        "status",
+        "section",
+        "name",
+        "mark",
+        "reason",
+        "checkedAt",
+        "source",
+        "measured",
+        "trend",
+        "metrics",
+      ].sort()
+    );
+    expect(answer.measured).toBe(1);
+    expect(answer.trend).toHaveLength(POD_HEALTH_TREND_DAYS);
+    expect(answer.trend[answer.trend.length - 1]).toEqual({
+      day: "2026-11-20",
+      mark: "ok",
+    });
+    const [m] = answer.metrics;
+    expect(m.exact).toBe(false);
+    expect(m.error).toBeNull();
+    expect(m.numerator).toBeNull();
+    expect(m.breakdown).toEqual({ review: 2 });
+    expect(m.sample).toHaveLength(POD_HEALTH_MAX_SAMPLE);
+    expect(m.sample[0]).toEqual({
+      kind: "automation",
+      id: "id-0",
+      label: "Thing 0",
+      note: null,
+    });
+    expect(m.trend).toHaveLength(POD_HEALTH_TREND_DAYS);
+    expect(m.trend[0].day).toBe("2026-11-07");
+    expect("query" in m).toBe(false);
+  });
+
+  it("an unknown mark is worth a look, never all good; a day with no reading stays null", () => {
+    const answer = podHealthAnswer({
+      kind: "section",
+      status: "ok",
+      section: "work",
+      mark: "great",
+      trend: [
+        { day: "2026-12-01", mark: null },
+        { day: "2026-12-02", mark: "fine" },
+      ],
+      metrics: [{ key: "work.x", mark: "fine", value: "3" }],
+    });
+    if (answer.kind !== "section" || answer.status !== "ok")
+      throw new Error("expected a read section");
+    expect(answer.mark).toBe("attention");
+    expect(answer.name).toBe("work");
+    expect(answer.measured).toBe(0);
+    expect(answer.trend.map((d) => d.mark)).toEqual([null, "attention"]);
+    expect(answer.metrics[0].mark).toBe("attention");
+    expect(answer.metrics[0].value).toBeNull();
+  });
+
+  it("a withheld section says why, with no metrics, never all good", () => {
+    expect(
+      podHealthAnswer({
+        kind: "section",
+        status: "withheld",
+        section: "reactions",
+        name: "Reactions and automations",
+        reason: "This key has an access limit.",
+        allowed: [],
+        metrics: [{ key: "leak" }],
+      })
+    ).toEqual({
+      kind: "section",
+      status: "withheld",
+      section: "reactions",
+      name: "Reactions and automations",
+      reason: "This key has an access limit.",
+    });
+  });
+
+  it("is an error, never all good, when the answer is not a health read", () => {
+    expect(() => podHealthAnswer({ kind: "index" })).toThrow(
+      /could not be read/
+    );
+    expect(() =>
+      podHealthAnswer({ kind: "section", status: "ok", section: "work" })
+    ).toThrow(/could not be read/);
+    expect(() => podHealthAnswer({ status: "ok", metrics: [] })).toThrow(
+      /could not be read/
+    );
+    expect(() => podHealthAnswer(null)).toThrow(/could not be read/);
   });
 });

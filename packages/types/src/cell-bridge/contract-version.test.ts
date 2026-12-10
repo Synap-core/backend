@@ -56,7 +56,8 @@ import {
  * selection's types, not the tables: its shape is 24's.
  * 26 adds how a frame embeds its kit layers (`kitLayerEmbedding`) and a
  * twelve-layer cap. 27 changes `engine.map`'s answer (a trigger's `label`),
- * not the tables: its shape is 26's.
+ * not the tables: its shape is 26's;
+ * 28 adds `pod.health`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -85,6 +86,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   25: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
   26: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
   27: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
+  28: "236270d64813ddc7b18027d8604618a677908cb5612d8beff4c5debea7efbe7e",
 };
 
 describe("the frame contract's version", () => {

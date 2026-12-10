@@ -148,5 +148,10 @@
  *      authors), and `engineMapWhenWords` says it first, so a domain's event
  *      words live in its catalog. The op tables are unchanged: the recorded
  *      shape is 26's.
+ *  28  the pod's health by section: `pod.health` (`section`; with none, the
+ *      index of sections; with one, its mark, reason, measured count, 14-day
+ *      mark strip and metrics, the same read as `synap_diagnose
+ *      type:<section>`; lean through `podHealthAnswer`), a pod admin's
+ *      pod-wide read.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 27;
+export const CELL_BRIDGE_CONTRACT_VERSION = 28;

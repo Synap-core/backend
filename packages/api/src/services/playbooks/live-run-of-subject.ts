@@ -34,6 +34,7 @@ import {
   desc,
   eq,
   inArray,
+  isNull,
   drizzleSql,
   focusSessions,
   playbookRuns,
@@ -68,6 +69,29 @@ export async function findLiveRunOfSubject(input: {
   subjectId: string;
   userId: string;
 }): Promise<LiveRunOfSubject | null> {
+  return findLiveRun(input);
+}
+
+/**
+ * The person's live run of `playbookId` that works NO object (a pod-wide
+ * playbook such as "Analyze pod health"), or null: the same statuses, the
+ * same exclusions (a step of another run, a trial) and the same order as
+ * {@link findLiveRunOfSubject}. The run door does not hold such a run to one
+ * (its `already_running` needs a subject); a surface that must not start a
+ * second one reads this first (pod admin's Pod health, `podHealth.analysis`).
+ */
+export async function findLiveRunWithoutSubject(input: {
+  playbookId: string;
+  userId: string;
+}): Promise<LiveRunOfSubject | null> {
+  return findLiveRun({ ...input, subjectId: null });
+}
+
+async function findLiveRun(input: {
+  playbookId: string;
+  subjectId: string | null;
+  userId: string;
+}): Promise<LiveRunOfSubject | null> {
   const db = await getDb();
   const [session] = await db
     .select()
@@ -75,7 +99,9 @@ export async function findLiveRunOfSubject(input: {
     .where(
       and(
         eq(focusSessions.playbookId, input.playbookId),
-        eq(focusSessions.subjectEntityId, input.subjectId),
+        input.subjectId === null
+          ? isNull(focusSessions.subjectEntityId)
+          : eq(focusSessions.subjectEntityId, input.subjectId),
         eq(focusSessions.userId, input.userId),
         inArray(focusSessions.status, [...LIVE_RUN_SESSION_STATUSES]),
         drizzleSql`NOT (coalesce(${focusSessions.metadata}, '{}'::jsonb) ? ${STAGE_OF_METADATA_KEY})`,

@@ -57,6 +57,7 @@ import {
   SEARCH_RECORDS_COLLECTIONS,
   spaceHealthAnswer,
   podForecastsAnswer,
+  podHealthAnswer,
   surfacesOfAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
@@ -916,6 +917,22 @@ export async function runFrameReadOp(
       const { podHealthRouter } = await import("../../routers/pod-health.js");
       return podForecastsAnswer(
         await podHealthRouter.createCaller(ctx).forecasts()
+      );
+    }
+    // ── The pod's health by section (frame contract 28): the index, or one
+    // section through `readHealthSection`, the ONE read `synap_diagnose
+    // type:<section>` and the verb `pod_health.read_section` make. Pod-wide:
+    // the lens is not read. A pod admin's read: anyone else gets FORBIDDEN; a
+    // key the grant fences gets `withheld`; a section the registry does not
+    // list is BAD_REQUEST; a read that fails is an error, never "all good".
+    case "pod.health": {
+      if (!ctx.userId) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+      }
+      const { readPodHealthForFrame } =
+        await import("../diagnose/health-section.js");
+      return podHealthAnswer(
+        await readPodHealthForFrame(ctx.userId, str(p.section))
       );
     }
     // ── The pod's maps (frame contract 17): lean networks a graph cell
