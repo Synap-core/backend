@@ -198,7 +198,7 @@ export interface HoldResumeJobData {
  * owner floor), since when, and the `to` it waits for. A hold and a Wait
  * (`workers/waits.ts`) read through the same reader.
  */
-export interface DevFactReader {
+export interface FactReader {
   ref: HoldDevEventRef;
   userId: string;
   /** ISO: when the wait began. */
@@ -225,8 +225,8 @@ export interface DevFactReader {
  * are the NEWEST one per owner and repo (job) since the earliest pause that
  * waits on it — what the per-hold `limit 1` read before.
  */
-export async function readDevFactRows(
-  holds: ReadonlyArray<DevFactReader>
+export async function readFactRows(
+  holds: ReadonlyArray<FactReader>
 ): Promise<DevLoopEventRowLike[][]> {
   // `id`: the fact's row, so the resume can name the event that ended it.
   const select = {
@@ -245,7 +245,7 @@ export async function readDevFactRows(
   // Only a hold on the PR's checks verdict (or on it settling: checks red,
   // merged or closed) reads its CI runs: a merged or closed hold reads
   // exactly the PR facts it read before.
-  const onChecks = (r: DevFactReader) => holdReadsChecks(r.to ?? undefined);
+  const onChecks = (r: FactReader) => holdReadsChecks(r.to ?? undefined);
   const prChecks = holds.flatMap((r) =>
     r.ref.kind === "pr" && onChecks(r)
       ? [
@@ -445,7 +445,7 @@ async function devHoldsMet(held: readonly CurrentHold[]): Promise<
   });
   const [rows, latest] = await Promise.all([
     dev.length > 0
-      ? readDevFactRows(
+      ? readFactRows(
           dev.map(({ h, ref, until }) => ({
             ref,
             userId: h.userId,

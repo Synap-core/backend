@@ -449,11 +449,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         await import("@synap/jobs/workers/waits.js");
       // Every transition: the holds that wait on the thing that moved.
       registerHoldResumeReactor();
+      // Every move some rule listens to: one reactions job.
+      registerReactionsReactor();
       // Every transition: its fact keys, for the Waits that wait on it, and
       // a pause's Wait its birth check (Waits plan W2, the dual-run).
       registerWaitsReactor();
-      // Every move some rule listens to: one reactions job.
-      registerReactionsReactor();
     },
   },
   {

@@ -74,10 +74,7 @@ import {
 } from "@synap/database";
 import { getBoss, registerReactor, type Reactor } from "@synap/events";
 import { createLogger } from "@synap-core/core";
-import {
-  parseHoldDevRef,
-  type TransitionCause,
-} from "@synap-core/types/lifecycle";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   parseWaitUntil,
@@ -88,7 +85,7 @@ import {
 } from "@synap-core/types/waits";
 import type { HoldEnded } from "@synap-core/types";
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
-import { readDevFactRows, resumeHeldThing } from "./hold-resume.js";
+import { readFactRows, resumeHeldThing } from "./hold-resume.js";
 import {
   WAITS_QUEUE,
   type WaitFactKeys,
@@ -245,7 +242,7 @@ async function readWaitFacts(wait: WaitRecord, now: Date): Promise<WaitFacts> {
         const { availability } = await readPodAiAvailability();
         return { now, ai: availability ?? null };
       }
-      const [rows] = await readDevFactRows([
+      const [rows] = await readFactRows([
         {
           ref: target.ref,
           userId: wait.userId,
@@ -330,8 +327,10 @@ function resumeReason(wait: WaitRecord, met: WaitMet): string {
 /** The dev fact that ended it, for the resume's follow-up (the wake's words). */
 function endedOf(wait: WaitRecord, met: WaitMet): HoldEnded | undefined {
   if (met.by !== "fact") return undefined;
-  const ref = parseHoldDevRef(wait.untilRef);
-  return ref && ref.kind !== "ai" ? { ref, settled: met.settled } : undefined;
+  const target = parseWaitUntil({ moves: wait.untilRef });
+  return target?.kind === "fact" && target.ref.kind !== "ai"
+    ? { ref: target.ref, settled: met.settled }
+    : undefined;
 }
 
 /**
