@@ -19374,7 +19374,7 @@ export interface ExpectedOutput {
 	 * the slot is handed back (`stampUnblocked`) — the ask was the person's to
 	 * answer; the answer's `question` keeps what was asked.
 	 */
-	ask?: SlotAsk | null;
+	ask?: SlotAskRead | null;
 	/**
 	 * WHO asked — the agent user that handed this slot to the person (or posed
 	 * its current ask). SERVER-STAMPED from the acting door's verified auth
@@ -19586,6 +19586,22 @@ export interface PlaybookActivator {
  * `@synap-core/types/ask`, where the schema, its limits and its rules live.
  */
 export type SlotAsk = Ask;
+/**
+ * The ask as a READER sees it: the owed read stamps a server-resolved `title`
+ * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
+ * the union stays a union. The write path keeps {@link SlotAsk}.
+ */
+export type SlotAskRead = Ask extends infer A ? A extends unknown ? Omit<A, "lookedAt"> & {
+	lookedAt?: SlotAskLookedAt[];
+} : never : never;
+/** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
+export interface SlotAskLookedAt {
+	kind: SlotAskLookedAtKind;
+	id: string;
+	/** Server-resolved on the owed read; never stored, never trusted. */
+	title?: string;
+}
 /** Mirrors `ASK_LOOKED_AT_KINDS` — a subset of {@link OUTPUT_REF_KINDS}. */
 export type SlotAskLookedAtKind = Extract<OutputRefKind, "automation" | "document" | "entity" | "playbook" | "view">;
 /** One offered answer (capture's chip minus its apply fields). */
@@ -23799,7 +23815,7 @@ export interface OwedSlot {
 	 * at") arrives with each ref's `title` resolved through the READER's access
 	 * floor; a ref the reader cannot see is dropped (`looked-at.ts`).
 	 */
-	ask?: SlotAsk;
+	ask?: SlotAskRead;
 	/**
 	 * A relayed answer waiting for the person's tap (`ExpectedOutput.
 	 * pendingRelay`, a `commitment` an agent relayed from a chat) — carried so
