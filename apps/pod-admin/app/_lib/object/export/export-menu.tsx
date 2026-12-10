@@ -7,11 +7,15 @@
  *   PDF on the pod        `documents.exportPdf` → `pdf.from_document`: a
  *                         governed PDF file, readable by whoever reads the
  *                         document, linked to it. Off WITH ITS REASON when
- *                         the engine is off or down (`documents.exportStatus`,
- *                         read when the menu opens), never silently. While it
- *                         runs the button says so; the answer is a mark that
+ *                         the engine is off or down, or when the person only
+ *                         reads the document's space (`documents.exportStatus`
+ *                         for this document, read when the menu opens), never
+ *                         silently. While it runs the button says so (its
+ *                         accessible name too); the answer is a mark that
  *                         opens the file ("PDF ready") or the review ("Sent
- *                         for review"); a failure is said in words.
+ *                         for review"), whose names start with what it shows;
+ *                         the answer, or a failure, is also said in a polite
+ *                         live region; a failure is said in words.
  *   Print or save as PDF  the print view (`printHref`), in a new tab: the
  *                         reader with an A4 print stylesheet that opens the
  *                         browser's print dialog. Nothing is written.
@@ -20,6 +24,10 @@
  * popover (L3) can hold it as is. Keyboard: the button opens the menu (Enter,
  * Space, ArrowDown), arrows move, Esc closes and gives focus back (React Aria,
  * through HeroUI). State shaping lives in `export-model.ts`.
+ *
+ * The mark lives in the page's state: a reload forgets it (the PDF itself is
+ * on the pod, linked to the document). Keeping it is a follow-up that needs
+ * a decision on where an export's receipt is read from.
  */
 
 import { useState } from "react";
@@ -53,11 +61,14 @@ import {
 export function ExportMenuView({
   state,
   receipt,
+  announcement = "",
   onOpenChange,
   onAction,
 }: {
   state: ExportMenuState;
   receipt: PdfExportReceipt | null;
+  /** What the last run came to, said once to a screen reader. */
+  announcement?: string;
   onOpenChange?: (open: boolean) => void;
   onAction: (key: ExportItemKey) => void;
 }) {
@@ -65,6 +76,9 @@ export function ExportMenuView({
   const disabledKeys = state.items.filter((i) => i.disabled).map((i) => i.key);
   return (
     <div className="flex flex-wrap items-center gap-2" data-export-menu="">
+      <span role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </span>
       {receipt?.kind === "ready" && (
         <Link
           href={objectPage("entity", receipt.fileEntityId) ?? "#"}
@@ -91,7 +105,13 @@ export function ExportMenuView({
           <Button
             size="sm"
             variant="bordered"
-            aria-label={t("export.trigger.aria")}
+            // The name follows the visible label: "Making the PDF…" while it
+            // runs (the spinner alone says nothing to a screen reader).
+            aria-label={
+              state.running
+                ? t("export.trigger.running")
+                : t("export.trigger.aria")
+            }
             isLoading={state.running}
             startContent={
               state.running ? null : (
@@ -126,6 +146,21 @@ export function ExportMenuView({
   );
 }
 
+/** What a run came to, in the words the live region says. */
+export function exportAnnouncement(
+  t: ReturnType<typeof exportT>,
+  out: PdfExportReceipt
+): string {
+  switch (out.kind) {
+    case "ready":
+      return t("export.done.live", { title: out.title });
+    case "sent":
+      return t("export.sent");
+    case "failed":
+      return t(out.words);
+  }
+}
+
 /** The document as the export menu needs it: the same read as its page (cached). */
 function useExportDocument(documentId: string): ExportDocumentRead {
   const query = trpc.documents.get.useQuery(
@@ -152,11 +187,10 @@ export function ExportMenu({ documentId }: { documentId: string }) {
   // The engine is asked only once the menu opens (a probe per page view
   // would cost every reader a round trip to the engine).
   const [opened, setOpened] = useState(false);
-  const status = trpc.documents.exportStatus.useQuery(undefined, {
-    enabled: opened,
-    retry: false,
-    staleTime: 60_000,
-  });
+  const status = trpc.documents.exportStatus.useQuery(
+    { documentId },
+    { enabled: opened, retry: false, staleTime: 60_000 }
+  );
   const engine: PdfEngineRead = status.error
     ? "unread"
     : status.data
@@ -164,17 +198,21 @@ export function ExportMenu({ documentId }: { documentId: string }) {
       : "checking";
   const exportPdf = trpc.documents.exportPdf.useMutation();
   const [receipt, setReceipt] = useState<PdfExportReceipt | null>(null);
+  const [announcement, setAnnouncement] = useState("");
   const state = exportMenuState({
     document,
     engine,
     running: exportPdf.isPending,
+    keep: status.data?.keep,
   });
 
   const run = async () => {
     setReceipt(null);
+    setAnnouncement("");
     try {
       const out = pdfExportReceipt(await exportPdf.mutateAsync({ documentId }));
       setReceipt(out.kind === "failed" ? null : out);
+      setAnnouncement(exportAnnouncement(t, out));
       if (out.kind === "failed") {
         addToast({
           title: t(out.words),
@@ -183,6 +221,7 @@ export function ExportMenu({ documentId }: { documentId: string }) {
         });
       }
     } catch (err) {
+      setAnnouncement(t("export.failed.other"));
       addToast({
         title: t("export.failed.other"),
         ...(err instanceof Error && err.message
@@ -197,6 +236,7 @@ export function ExportMenu({ documentId }: { documentId: string }) {
     <ExportMenuView
       state={state}
       receipt={receipt}
+      announcement={announcement}
       onOpenChange={(open) => {
         if (open) setOpened(true);
       }}

@@ -57,6 +57,35 @@ describe("PDF on the pod follows the engine, with its reason", () => {
     }
   });
 
+  it("a person who only READS the document's space: disabled WITH its reason, and Print stays offered", () => {
+    const state = exportMenuState({
+      document: TEXT,
+      engine: "ok",
+      running: false,
+      keep: "read_only",
+    });
+    expect(state.items.find((i) => i.key === "pod")).toMatchObject({
+      disabled: true,
+      description: "export.pod.readOnly",
+    });
+    expect(state.items.find((i) => i.key === "print")).toMatchObject({
+      disabled: false,
+      description: "export.print.desc",
+    });
+    expect(en["export.pod.readOnly"]).toMatch(
+      /read this space.*not add.*Print/
+    );
+    // Kept: the engine decides as before.
+    expect(
+      exportMenuState({
+        document: TEXT,
+        engine: "ok",
+        running: false,
+        keep: "ok",
+      }).items[0]!.disabled
+    ).toBe(false);
+  });
+
   it("while one runs: disabled, and it says it is making the PDF", () => {
     expect(item("pod", TEXT, "ok", true)).toMatchObject({
       disabled: true,
@@ -81,13 +110,16 @@ describe("PDF on the pod follows the engine, with its reason", () => {
     ];
     for (const d of docs) {
       for (const e of engines) {
-        for (const i of exportMenuState({
-          document: d,
-          engine: e,
-          running: false,
-        }).items) {
-          expect(en[i.description]).toBeTruthy();
-          expect(fr[i.description]).toBeTruthy();
+        for (const keep of ["ok", "read_only", undefined] as const) {
+          for (const i of exportMenuState({
+            document: d,
+            engine: e,
+            running: false,
+            keep,
+          }).items) {
+            expect(en[i.description]).toBeTruthy();
+            expect(fr[i.description]).toBeTruthy();
+          }
         }
       }
     }
@@ -150,20 +182,41 @@ describe("the answer of PDF on the pod", () => {
     ).toEqual({ kind: "sent", proposalId: "p1" });
   });
 
-  it("a typed refusal gets its own words; an unknown one the generic words, the detail kept", () => {
+  it("a typed refusal gets its own words; no code gets the generic words, the detail kept", () => {
     expect(
       pdfExportReceipt({
         status: "failed",
         code: "PDF_ENGINE_OFF",
-        detail: "x [PDF_ENGINE_OFF]",
+        detail: "The PDF engine is off on this pod.",
       })
     ).toEqual({
       kind: "failed",
       words: "export.failed.engineOff",
-      detail: "x [PDF_ENGINE_OFF]",
+      detail: "The PDF engine is off on this pod.",
     });
     expect(
-      pdfExportReceipt({ status: "failed", code: "WHAT", detail: "d" })
+      pdfExportReceipt({ status: "failed", code: null, detail: "d" })
     ).toMatchObject({ words: "export.failed.other", detail: "d" });
+  });
+
+  it("a reader refused because the PDF would not be kept: their own words (read, not add, Print), no code in them", () => {
+    const out = pdfExportReceipt({
+      status: "failed",
+      code: "PDF_RESULT_NOT_KEPT",
+      detail: "You can read the space the result would be kept in.",
+    });
+    expect(out).toMatchObject({
+      kind: "failed",
+      words: "export.failed.notKept",
+    });
+    expect(en["export.failed.notKept"]).toMatch(
+      /read this space.*not add.*Print/
+    );
+    for (const words of [
+      en["export.failed.notKept"],
+      fr["export.failed.notKept"],
+    ]) {
+      expect(words).not.toMatch(/[A-Z]{3,}_[A-Z_]+/);
+    }
   });
 });
