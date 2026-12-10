@@ -16,8 +16,12 @@
  */
 import type { AlertLevel, Evaluation } from "../pod-health/evaluate.js";
 import type { HostReadingsRead } from "../pod-health/host-readings.js";
-import { formatBytes } from "@synap-core/types/value-format";
-import { podCareText } from "./copy.js";
+import {
+  formatAbsoluteDate,
+  formatBytes,
+} from "@synap-core/types/value-format";
+import type { StorageUsage } from "../pod-health/storage-usage.js";
+import { podCareText, type PodCareCopyKey } from "./copy.js";
 import {
   declarationFor,
   POD_CARE_DECLARATIONS,
@@ -37,6 +41,8 @@ export interface DiskCondition {
   label: string;
   level: AlertLevel;
   usedPct: number | null;
+  /** df's used bytes: with `availBytes`, the disk as Storage's forecast says it. */
+  usedBytes: number | null;
   availBytes: number | null;
   daysLeft: number | null;
   growthBytesPerDay: number | null;
@@ -74,6 +80,7 @@ export function diskConditionsOf(read: {
       label: reading?.label ?? metric.slice(metric.indexOf(":") + 1),
       level: m.level,
       usedPct: reading?.value ?? null,
+      usedBytes: num(reading?.detail.usedBytes),
       availBytes: num(reading?.detail.availBytes),
       daysLeft: num(reading?.detail.daysLeft),
       growthBytesPerDay: num(reading?.detail.growthBytesPerDay),
@@ -144,6 +151,47 @@ export interface OfferedRemedy {
   description: string;
 }
 
+const DAY_MS = 86_400_000;
+
+/**
+ * The disk NOW and AFTER the fix (W3, ui-design 37fb7901 revision 2): "Now
+ * 62 GB of 132 GB, full around 27 Dec. After about 53 GB, full around 6 Jan."
+ * The tick's one forecast (used, used + free as the total, the days left)
+ * and Storage's one byte formatter (finding 4f60c3a3). Null when the freed
+ * space is not known to be on this disk (the DAYS RULE) or a figure is
+ * missing: the option then says what it frees, as before.
+ */
+export function nowAndAfter(
+  c: DiskCondition,
+  same: "same" | "unknown",
+  estimate: number | null,
+  days: number | null,
+  now: Date
+): string | null {
+  if (same !== "same" || estimate === null) return null;
+  if (c.usedBytes === null || c.availBytes === null) return null;
+  const used = formatBytes(c.usedBytes);
+  const total = formatBytes(c.usedBytes + c.availBytes);
+  const after = formatBytes(Math.max(0, c.usedBytes - estimate));
+  const at = (d: number) =>
+    formatAbsoluteDate(new Date(now.getTime() + d * DAY_MS), now.getTime());
+  if (c.daysLeft !== null && days !== null)
+    return podCareText("podCare.option.nowAfter", {
+      used,
+      total,
+      after,
+      fullNow: at(c.daysLeft),
+      fullAfter: at(c.daysLeft + days),
+    });
+  if (c.growthBytesPerDay === null || c.growthBytesPerDay <= 0)
+    return podCareText("podCare.option.nowAfterNotGrowing", {
+      used,
+      total,
+      after,
+    });
+  return null;
+}
+
 /**
  * The remedies that can run now, recommended first. A remedy whose estimate
  * the host says is 0 frees nothing and is not offered; an unknown estimate is
@@ -152,7 +200,9 @@ export interface OfferedRemedy {
 export function offeredRemedies(
   condition: DiskCondition,
   facts: HostDiskFacts,
-  declaration: PodCareConditionDeclaration
+  declaration: PodCareConditionDeclaration,
+  /** The tick's time: the "full around" dates count from it. */
+  now: Date
 ): OfferedRemedy[] {
   const out: OfferedRemedy[] = [];
   for (const remedy of declaration.remedies) {
@@ -164,11 +214,12 @@ export function offeredRemedies(
     const description =
       estimate === null
         ? podCareText("podCare.option.unknown")
-        : days !== null
-          ? podCareText("podCare.option.days", { freed, days })
-          : same === "same"
-            ? podCareText("podCare.option.notGrowing", { freed })
-            : podCareText("podCare.option.noDays", { freed });
+        : (nowAndAfter(condition, same, estimate, days, now) ??
+          (days !== null
+            ? podCareText("podCare.option.days", { freed, days })
+            : same === "same"
+              ? podCareText("podCare.option.notGrowing", { freed })
+              : podCareText("podCare.option.noDays", { freed })));
     out.push({ remedy, estimate, description });
   }
   return out.sort(
@@ -176,8 +227,62 @@ export function offeredRemedies(
   );
 }
 
-/** The card's "why": the condition, in numbers the server measured. */
-export function diskWhy(c: DiskCondition): string {
+const CATEGORY_WORDS: Record<
+  StorageUsage["disks"][number]["categories"][number]["key"],
+  PodCareCopyKey
+> = {
+  database: "podCare.cat.database",
+  files: "podCare.cat.files",
+  backups: "podCare.cat.backups",
+  images: "podCare.cat.images",
+  buildCache: "podCare.cat.buildCache",
+};
+
+/**
+ * What uses the alerting disk most: its two biggest MEASURED categories
+ * (`composeStorageUsage`, what Storage › What uses the disk shows), or says
+ * they are not measured. A category not measured is never a 0.
+ */
+export function biggestOn(label: string, storage: StorageUsage | null): string {
+  const disk = storage?.disks.find((d) => d.label === label);
+  const measured = (disk?.categories ?? [])
+    .filter(
+      (c): c is typeof c & { bytes: number } => c.bytes !== null && c.bytes > 0
+    )
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 2);
+  const [first, second] = measured;
+  if (!first) return podCareText("podCare.disk.why.notMeasured");
+  const name = (k: (typeof measured)[number]["key"]) =>
+    podCareText(CATEGORY_WORDS[k]);
+  return second
+    ? podCareText("podCare.disk.why.biggest2", {
+        first: name(first.key),
+        firstSize: formatBytes(first.bytes),
+        second: name(second.key),
+        secondSize: formatBytes(second.bytes),
+      })
+    : podCareText("podCare.disk.why.biggest1", {
+        first: name(first.key),
+        firstSize: formatBytes(first.bytes),
+      });
+}
+
+/**
+ * The card's "why": the condition, in numbers the server measured, then
+ * what uses the disk most (`biggestOn`) when Storage's figures were read.
+ */
+export function diskWhy(
+  c: DiskCondition,
+  storage?: StorageUsage | null
+): string {
+  const what = diskCondition(c);
+  return storage === undefined
+    ? what
+    : `${what} ${biggestOn(c.label, storage)}`;
+}
+
+function diskCondition(c: DiskCondition): string {
   const disk = c.label;
   const free = c.availBytes === null ? null : formatBytes(c.availBytes);
   if (
