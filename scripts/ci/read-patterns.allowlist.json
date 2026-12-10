@@ -324,6 +324,16 @@
         "count": 1
       }
     },
-    "document-working-state": {}
+    "document-working-state": {},
+    "subquery-unqualified-column": {
+      "packages/api/src/services/proposals/expire-lapsed-proposals.ts": {
+        "count": 1,
+        "reason": "correct today only because proposal_snoozes has no `id` column: bare \"id\" falls through to proposals.id; a migration adding one would break it silently. Spell it qualified"
+      },
+      "packages/jobs/src/utils/automation-parent-settle.ts": {
+        "count": 1,
+        "reason": "correct today only because focus_sessions has no `session_id` column: bare \"session_id\" falls through to playbook_runs.session_id. Spell it qualified"
+      }
+    }
   }
 }
