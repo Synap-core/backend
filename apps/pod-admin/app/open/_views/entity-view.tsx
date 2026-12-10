@@ -36,8 +36,10 @@ import {
   useProposedChanges,
 } from "../../_lib/object/proposed/proposed-changes";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
+import { ExportMenu } from "../../_lib/object/export/export-menu";
 import {
   EntityBody,
+  entityBodyDocumentId,
   entityDetailSubject,
   entityHeaderStatus,
   entityPageOf,
@@ -83,6 +85,7 @@ export function EntityView({
     entityPageOf(entity, data);
   const noun = data.profile?.displayName?.trim() || undefined;
   const properties = entity.properties ?? {};
+  const bodyDocumentId = entityBodyDocumentId(id, entity, data);
 
   return frame.object({
     header: {
@@ -94,8 +97,14 @@ export function EntityView({
       title,
       summary: summaryShownBelow ? null : summary.text,
       status: entityHeaderStatus(plan, id, next),
-      // A door out, not a next step: a record has no header primary.
-      secondaryActions: <OpenInAppLink type="entity" id={id} />,
+      // A door out, not a next step: a record has no header primary. Then
+      // Export, when it has a text body to export (its "Content").
+      secondaryActions: (
+        <>
+          <OpenInAppLink type="entity" id={id} />
+          {bodyDocumentId && <ExportMenu documentId={bodyDocumentId} />}
+        </>
+      ),
       // The renderer drawing its page, and the door to pick another or
       // its fields, as the ⋯ menu (absent when no renderer can draw it).
       overflow: (

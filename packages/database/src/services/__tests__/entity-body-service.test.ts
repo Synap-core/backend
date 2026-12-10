@@ -199,6 +199,53 @@ describe("EntityBodyService", () => {
       expect(res).toEqual({});
       expect(createSpy).not.toHaveBeenCalled();
     });
+
+    // An agent's body holding an unfiled question DEFINITION
+    // (`ask-definition-guard.ts`): refused, and never folded back into
+    // `inlineContent` (the fold-back below catches a create-door refusal, so
+    // without the guard in setBody the block would land raw on the entity).
+    // A definition carries a ```json fence, so the heuristic always makes it
+    // a document: the fold-back is the path that would store it.
+    const DEFINITION = [
+      ":::synap-ask",
+      "```json",
+      '{"key":"pick","ask":{"mode":"confirm"}}',
+      "```",
+      "",
+      "Ship it?",
+      ":::",
+    ].join("\n");
+    const AGENT: BodyProvenance = {
+      createdByKind: "ai_agent",
+      createdByUserId: "user-1",
+      agentUserId: "agent-1",
+    };
+
+    it("an agent's body with a question definition is refused, not folded back inline", async () => {
+      await expect(
+        svc.setBody({
+          entityId: "e-1",
+          userId: "user-1",
+          provenance: AGENT,
+          text: `Plan.\n\n${DEFINITION}\n`,
+        })
+      ).rejects.toThrow(/does not file questions/);
+      expect(createSpy).not.toHaveBeenCalled();
+      expect(storage.upload).not.toHaveBeenCalled();
+    });
+
+    it("a person's body with the same block keeps its bytes", async () => {
+      const res = await svc.setBody({
+        entityId: "e-1",
+        userId: "user-1",
+        provenance: HUMAN,
+        text: DEFINITION,
+      });
+      expect(res).toEqual({ documentId: "doc-1" });
+      expect(String((storage.upload as any).mock.calls[0]![1])).toContain(
+        "```json"
+      );
+    });
   });
 
   // --- bytes mode: ALWAYS a document (no heuristic) -------------------------

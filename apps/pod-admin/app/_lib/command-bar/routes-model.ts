@@ -12,7 +12,10 @@
  * Enter takes the first row, once the list has settled for the words typed.
  *
  * An attachment has no door to a find, and none to a process run: with one
- * attached, the list offers only the routes that can carry it.
+ * attached, the list offers only the routes that can carry it. "Start work
+ * on" carries it only when the session will sit in a space that can hold the
+ * file (`SESSION_FROM_WORDS_HOLDS_FILE`): a route known to lose the file is
+ * not offered.
  */
 
 import {
@@ -21,6 +24,7 @@ import {
 } from "@synap-core/types/ask";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 
+import { uploadRefusal, type SentFile, type Words } from "./attach-model";
 import type { CommandBarCopyKey } from "./copy";
 
 /** Words shorter than this start nothing (the find door's own floor). */
@@ -34,6 +38,16 @@ export const NOTE_TITLE_MAX = 80;
  * processes match most sentences.
  */
 export const STRONG_MATCH_TERMS = 2;
+
+/**
+ * Whether a session started from the input's words lands in a space that can
+ * hold a file. Today it does not, and that is known before the act: the start
+ * door places a session by what the start names (its playbook, subject,
+ * parent or project, `resolve-session-workspace.ts`), this input names none
+ * of them, and the upload door refuses a file with no space (finding
+ * 7d60729a). When a start from here can name a space, this becomes a read.
+ */
+export const SESSION_FROM_WORDS_HOLDS_FILE = false;
 
 // ─── The matched process ────────────────────────────────────────────────────
 
@@ -163,6 +177,11 @@ export function intentRows<F, P extends ProcessMatchLike>(input: {
   findKey: (result: F) => string;
   process: P | null;
   attached: boolean;
+  /**
+   * With a file: whether a session started here will hold it. Left out, the
+   * input's own answer (`SESSION_FROM_WORDS_HOLDS_FILE`).
+   */
+  sessionHoldsFile?: boolean;
   /** The find rows this placement draws (the pill caps, the bar does not). */
   cap?: number;
 }): IntentRow<F, P>[] {
@@ -184,8 +203,12 @@ export function intentRows<F, P extends ProcessMatchLike>(input: {
       rows.push({ kind: "find", key: input.findKey(result), result });
     }
   }
-  // A session needs a goal in words; a note can be the attachment alone.
-  if (words) rows.push({ kind: "session", key: "route-session" });
+  // A session needs a goal in words, and with a file a space to hold it; a
+  // note can be the attachment alone.
+  const holdsFile = input.sessionHoldsFile ?? SESSION_FROM_WORDS_HOLDS_FILE;
+  if (words && (!attached || holdsFile)) {
+    rows.push({ kind: "session", key: "route-session" });
+  }
   if (words || attached) rows.push({ kind: "note", key: "route-note" });
   return rows;
 }
@@ -254,6 +277,13 @@ export type RouteOutcome =
         | { text: string };
       /** The pod's own words about a failure: a detail, never the headline. */
       detail?: string;
+      /** A detail in our own words (why a file did not go). */
+      detailWords?: Words;
+      /**
+       * The route's own act happened (the note is kept) although the tone is
+       * `fail`: only its file did not follow. The input lets go of the words.
+       */
+      kept?: true;
       door?: {
         key: CommandBarCopyKey;
         to: { object: "session" | "entity" | "proposal"; id: string };
@@ -313,15 +343,31 @@ export interface KeepAnswerLike {
   created: ReadonlyArray<{ entityId: string; linked?: boolean }>;
   proposalIds?: readonly string[];
   proposalId?: string | null;
+  /** What happened to the file sent with the note (`keepRaw` + `file`). */
+  sourceFile?: {
+    status: string;
+    proposalId?: string;
+    reason?: string;
+  };
 }
 
-export function keepOutcome(answer: KeepAnswerLike): RouteOutcome {
+/**
+ * `attached`: the note was sent with a file. The door keeps the note first
+ * and says apart what happened to the file: a kept note whose file did not
+ * follow is never said as "kept, with its file".
+ */
+export function keepOutcome(
+  answer: KeepAnswerLike,
+  attached = false
+): RouteOutcome {
   if (answer.status === "proposed") {
     const proposalId = answer.proposalIds?.[0] ?? answer.proposalId ?? null;
     return {
       kind: "said",
       tone: "wait",
-      message: { key: "route.keep.proposed" },
+      message: {
+        key: attached ? "route.keep.proposedFile" : "route.keep.proposed",
+      },
       ...(proposalId
         ? {
             door: {
@@ -337,14 +383,79 @@ export function keepOutcome(answer: KeepAnswerLike): RouteOutcome {
   if (!note) {
     return { kind: "said", tone: "fail", message: { key: "route.keep.none" } };
   }
+  const noteDoor = {
+    key: "route.door.note",
+    to: { object: "entity", id: note.entityId },
+  } as const;
+  if (attached) {
+    const file = answer.sourceFile;
+    if (file?.status === "stored") {
+      return {
+        kind: "said",
+        tone: "ok",
+        message: { key: "route.keepFile.done" },
+        door: noteDoor,
+      };
+    }
+    if (file?.status === "proposed") {
+      return {
+        kind: "said",
+        tone: "wait",
+        message: { key: "route.keepFile.proposed" },
+        door: file.proposalId
+          ? {
+              key: "route.door.request",
+              to: { object: "proposal", id: file.proposalId },
+            }
+          : noteDoor,
+      };
+    }
+    // Denied, failed, or the door said nothing about the file: not stored.
+    return {
+      kind: "said",
+      tone: "fail",
+      kept: true,
+      message: {
+        key:
+          file?.status === "denied"
+            ? "route.keepFile.denied"
+            : "route.keepFile.failed",
+      },
+      ...(file?.reason ? { detail: file.reason } : {}),
+      door: noteDoor,
+    };
+  }
   return {
     kind: "said",
     tone: "ok",
     message: { key: note.linked ? "route.keep.already" : "route.keep.done" },
-    door: {
-      key: "route.door.note",
-      to: { object: "entity", id: note.entityId },
+    door: noteDoor,
+  };
+}
+
+/**
+ * What a session started WITH a file says: the session exists either way.
+ * `no-space`: it is in no space, so the upload door has nowhere to keep the
+ * file. A file that went lands on the session like any other start.
+ */
+export function sessionFileOutcome(
+  sessionId: string,
+  sent: SentFile | "no-space"
+): RouteOutcome {
+  const to = { object: "session", id: sessionId } as const;
+  if (sent !== "no-space" && sent.ok) return { kind: "go", to };
+  return {
+    kind: "said",
+    tone: "fail",
+    kept: true,
+    message: {
+      key:
+        sent === "no-space"
+          ? "route.session.fileNoSpace"
+          : "route.session.fileFailed",
     },
+    ...(sent === "no-space" ? {} : { detailWords: uploadRefusal(sent.status) }),
+    door: { key: "route.door.session", to },
   };
 }
 

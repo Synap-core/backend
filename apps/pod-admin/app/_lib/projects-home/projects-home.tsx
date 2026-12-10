@@ -197,7 +197,10 @@ function ProjectsSection() {
             {row.cards.map((card) => (
               <li
                 key={card.project.id}
-                className="grid w-[300px] shrink-0 snap-start"
+                // Equal cards: the one column may shrink to the fixed width
+                // (an `auto` column grows to a long name and its needs-you
+                // mark, and the card then covers the next one).
+                className="grid w-[300px] shrink-0 snap-start grid-cols-[minmax(0,1fr)]"
               >
                 <ProjectRowCardView card={card} role={role} />
               </li>

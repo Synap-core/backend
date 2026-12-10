@@ -210,6 +210,8 @@ async function storeWholeQuote(p: {
     userId: p.userId,
     workspaceId: p.workspaceId,
     sourceProposalId: null,
+    // The person's own words: kept as written.
+    draftedByAgentUserId: null,
   });
   return id;
 }
@@ -1258,6 +1260,15 @@ export async function answerSessionSlot(p: {
    * (hand-back, room post, decision, wake). `text` / `value` are not read.
    */
   confirmRelayed?: boolean;
+  /**
+   * Answer only a question still OPEN (owed to the person, unanswered, no
+   * relay waiting), re-checked under the answer's lock
+   * (`answerExpectedOutput`): an answer given meanwhile refuses this one
+   * (`not_open`, nothing written or posted). A block's action asks it, so a
+   * second answer from a stale card is refused, never archived over the
+   * first. Absent: a re-answer archives the first, as on the session page.
+   */
+  requireOpenAsk?: boolean;
 }): Promise<AnswerSessionSlotResult> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -1281,6 +1292,14 @@ export async function answerSessionSlot(p: {
   if ("refused" in chosen) return { status: chosen.refused };
   const slot = outputs[chosen.index]!;
   const label = slot.label;
+  // Only an open question (a block's action): refused here before anything
+  // is granted or posted, and again under the lock.
+  if (
+    p.requireOpenAsk &&
+    (slot.owner !== "human" || !!slot.answer || !!slot.pendingRelay)
+  ) {
+    return { status: "not_open" };
+  }
   // A decision slot stored without an ask answers its derived confirm.
   const ask = effectiveSlotAsk(slot);
   const seenAsk = askFingerprint(ask);
@@ -1474,6 +1493,8 @@ export async function answerSessionSlot(p: {
     // A Confirm confirms the relay the person was shown, re-checked under the
     // lock: a "Not what I said" or a re-ask in between refuses it.
     ...(pending ? { confirmsRelayAt: pending.relayedAt } : {}),
+    // Only an open question, re-checked under the lock (a block's action).
+    ...(p.requireOpenAsk ? { requireOpenAsk: true } : {}),
   });
   if (answered.status !== "answered") {
     await withdrawProvidedSecretGrant(createdGrantId);

@@ -156,7 +156,17 @@ vi.mock("../../../lib/trpc", async () => ({
       },
       repair: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
-    documents: { get: { useQuery: () => loaded(state.document) } },
+    documents: {
+      get: { useQuery: () => loaded(state.document) },
+      // The header's Export menu (not under test here).
+      exportStatus: { useQuery: () => loaded({ pdfEngine: "off" }) },
+      exportPdf: {
+        useMutation: () => ({
+          mutateAsync: async () => ({}),
+          isPending: false,
+        }),
+      },
+    },
     renderers: {
       status: {
         useQuery: () => loaded({ bundle: null, defaults: {}, installed: [] }),

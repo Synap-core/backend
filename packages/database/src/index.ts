@@ -57,6 +57,7 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
@@ -506,6 +507,8 @@ export {
   listDueInboundDeliveries,
   pruneInboundDeliveries,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
+  INBOUND_DELIVERY_SOURCES,
+  type InboundDeliverySource,
   type RecordInboundDeliveryInput,
 } from "./services/inbound-delivery-outbox.js";
 export {
@@ -580,6 +583,22 @@ export {
   type ReactionLogRow,
   type ReactionOutcome,
 } from "./services/lifecycle/reaction-log.js";
+// THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
+export {
+  cancelWait,
+  createWait,
+  createWaitProblem,
+  fireWait,
+  lapseWait,
+  settleWait,
+  supersedeWait,
+  waitRecordOf,
+  type CreateWaitInput,
+  type CreateWaitResult,
+  type SettleWaitInput,
+  type SettleWaitResult,
+  type WaitsExecutor,
+} from "./services/waits/waits-service.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

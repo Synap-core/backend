@@ -943,6 +943,21 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "INTERNAL ONLY — same rule; a model must never claim an automation run's identity. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
   },
+  // ── `viewContext`: a framed view's identity, stamped by a FRAME HOST ──────
+  {
+    service: "execute-capability",
+    param: "viewContext",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "NOT A FRAME HOST. `viewContext` is the identity of a framed view (a renderer cell, frame contract 24) that pod admin's frame host stamps on the person's tRPC run; the service resolves its trust from the cell's row and an untrusted view's run proposes. A Hub key is an agent or an app, never a frame: a key naming a view would only TIGHTEN its own run, and a frame never holds a key (no token crosses into a sandbox). Frames reach this service through `capabilities.execute` alone.",
+  },
+  {
+    service: "execute-capability",
+    param: "viewContext",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "NOT A FRAME HOST — same rule: an MCP caller is a model, never a framed view, and a frame never reaches MCP. Frames reach this service through `capabilities.execute` alone, where pod admin's frame host stamps the view.",
+  },
   // ── Identity: derived from the transport, never from the body ─────────────
   {
     service: "execute-capability",

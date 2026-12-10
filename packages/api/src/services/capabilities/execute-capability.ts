@@ -610,6 +610,15 @@ export async function executeCapability(input: {
    * be claiming another writer's identity.
    */
   automationRun?: AutomationRunContext | null;
+  /**
+   * The FRAMED VIEW that asked for this run (frame contract 24: a command bar
+   * drawn by a renderer cell), as the host stamped it: an IDENTITY, never a
+   * trust claim. Its trust is resolved here, server-side (`resolveViewTrust`:
+   * the cell's `trust_level`), and a view that cannot be proven trusted makes
+   * the run a proposal (the gate's UNTRUSTED_VIEW floor). Absent: no view
+   * asked, the run is governed as before.
+   */
+  viewContext?: { viewId?: string | null; typeKey?: string | null } | null;
 }): Promise<ExecuteCapabilityResult> {
   const { verbId, skillId, workspaceId, userId } = input;
   if (!verbId && !skillId) {
@@ -756,6 +765,15 @@ export async function executeCapability(input: {
   const actingChannelId =
     input.channelId ?? (await resolveActingChannelId(input.sourceMessageId));
 
+  // A framed view's run: its trust from the pod's own rows, never the call.
+  const untrustedView = input.viewContext
+    ? !(
+        await (
+          await import("../view-trust-service.js")
+        ).resolveViewTrust(input.viewContext, userId, workspaceId)
+      ).trusted
+    : false;
+
   // POD FILES (plan e7c3c98e): every file id the call names must be a file the
   // CALLER can read (an app key's grant narrows it), with stored bytes, under
   // the cap — checked before the gate, so a refusal files nothing and the
@@ -817,6 +835,8 @@ export async function executeCapability(input: {
     workspaceId,
     channelId: actingChannelId,
     issuer: "hub.capabilities-execute",
+    // A run an untrusted framed view asked for always proposes.
+    untrustedView,
     // A trial run's session refuses every write (the gate's trial rung).
     sessionId: input.sessionId ?? null,
     readOnly: autoRuns,

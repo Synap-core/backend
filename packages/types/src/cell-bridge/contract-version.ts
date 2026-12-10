@@ -98,13 +98,41 @@
  *      `spawned_from` links between them, folded from the pod's one work
  *      graph read (`work-graph.ts`); read once on a project
  *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
- *  22  Engine's When column and its panel (decision 5e8b28d8): `engine.map`
+ *  22  the command bar as a renderer cell (`command-bar.ts`, founder 7 Dec
+ *      2026): a bundle's `defaults["command-bar"]` names a cell whose
+ *      contentKind is `command-bar` (`HOST_SLOT_DEFAULT_SLOTS`); the host
+ *      tells the warm frame it is shown or hidden (`synap:command-bar`, with
+ *      the page's context) and the frame asks to close
+ *      (`synap:command-bar:dismiss`); what a bar reads: `find.things`,
+ *      `search.records`, `entities.recent`, `commands.list`, and
+ *      `playbooks.list` `params`; `catalogs`, `collections` and
+ *      `entityTypes` are list params. From 22 the shape also holds the host
+ *      slots, the bar's messages and its context's fields.
+ *  23  a block's action, as the person (`@synap-core/types/actions`): the
+ *      write op `act { action, subjectId, input, fingerprint }` (today
+ *      `answer-ask` → `focusSessions.answerOutput`), sent only by a frame its
+ *      host lets act (`CellFrameHostOptions.acts`; declared only by a
+ *      renderer bundle from Synap), answered `data.result` (`applied |
+ *      proposed | denied | stale | failed`); and the read `sessions.ask`
+ *      (`id`, `slot`): one question of a session, its stored slot, answer,
+ *      asker and the viewer's role (`askSlotAnswer`)
+ *  24  what a command bar runs and asks (founder 9 Dec 2026: the browser's
+ *      palette, whole): the write ops `run_playbook` (`playbooks.run`, its
+ *      launch choice `resolveRunChoice`) and `run_capability`
+ *      (`capabilities.execute`), each governed with the frame as its issuer
+ *      (an untrusted cell's run proposes); the read `ask.answer` (one
+ *      answer from the recall door, `askAnswerAnswer`); `commands.list`
+ *      rows name the page they open on (`opens`); a frame may open a
+ *      `capability`, `tool`, `skill` or `automation` (`FRAME_OPEN_KINDS`).
+ *      `synap:surface:open` is THE door a frame opens an object through;
+ *      `synap:navigate` stays a clicked link (an href).
+ *  25  Engine's When column and its panel (decision 5e8b28d8): `engine.map`
  *      answers `event` nodes (`when:<key>`, what wakes an automation or
  *      starts a process: an event, the clock, a webhook, a person) with
  *      `reacts_to` / `starts` edges, and each node carries `trigger`,
  *      `condition`, `steps`, `stages`, `writes`, `runs`, `health` and
  *      `startedBy` (`EngineMapNode`); a map selection may name an `event`
  *      (`MAP_SELECTION_TYPES`). The op tables are unchanged: the recorded
- *      shape is 21's.
+ *      shape is 24's.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 22;
+export const CELL_BRIDGE_CONTRACT_VERSION = 25;

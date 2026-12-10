@@ -65,5 +65,7 @@ describe("isReactionCause", () => {
         })
       )
     ).toBe(false);
+    // A Wait that fired (Waits plan W1) names its row, and is no reaction's.
+    expect(isReactionCause({ ...base, by: "wait", waitId: "w-1" })).toBe(false);
   });
 });

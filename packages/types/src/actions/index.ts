@@ -1,0 +1,313 @@
+/**
+ * BLOCK ACTIONS: what a block drawn inside a document lets the person DO in
+ * place (founder, 9 Dec 2026: an ask card in a document is answered there,
+ * like on the session page), as ONE contract every host and frame reads.
+ * Today one action, `answer-ask`; grading a criterion, moving a status and
+ * approving a proposal are later rows of the same table.
+ *
+ * The chain, end to end:
+ *   1. A markdown directive names only its object (`:::synap-ask{sessionId
+ *      slot}`): never a door, never an input.
+ *   2. The block's read (`askEmbedRead` over the `sessions.ask` frame read,
+ *      `ask/embed.ts`) is the only source of what the person may do:
+ *      {@link blockActions} derives each action from it, with the
+ *      fingerprint of what the person is shown and `canAct` (the viewer's
+ *      role; who may answer stays a SERVER verdict, the door re-checks it).
+ *   3. The frame sends `act { action, subjectId, input, fingerprint }`
+ *      (`CELL_BRIDGE_WRITE_OPS.act`, frame contract 23), built by
+ *      {@link blockActPayload}. Only a frame its host lets act sends it
+ *      (`CellFrameHostOptions.acts`; only a renderer bundle from Synap
+ *      declares `act`).
+ *   4. The host checks `input` against the action's own rule
+ *      ({@link pickBlockActionInput}), calls the ONE door the table names,
+ *      and answers what the door said ({@link blockActionAnswer},
+ *      {@link blockActionErrorResult}): `applied | proposed | denied | stale
+ *      | failed`. Nothing is applied optimistically; the frame reads the
+ *      result with {@link blockActionResult}.
+ *
+ * It EXTENDS the ask model (`../ask`: `askEmbedRead`, `askFingerprint`,
+ * `askRefusalIsStale`); it never re-derives a slot, a standing or a
+ * refusal's meaning. Pure: no React, no Intl, no I/O.
+ */
+import {
+  askCardSlotOf,
+  askFingerprint,
+  askRefusalIsStale,
+  effectiveSlotAsk,
+  type EmbedAskRead,
+} from "../ask/index.js";
+import {
+  pickBridgeFields,
+  type CellBridgeFieldRule,
+  type CellBridgeFieldsOf,
+  type CellBridgeJsonValue,
+  type CellBridgeMutateResult,
+} from "../cell-bridge/write-ops.js";
+
+/** What an action came to, as the door said it. */
+export const BLOCK_ACTION_RESULTS = [
+  "applied",
+  "proposed",
+  "denied",
+  "stale",
+  "failed",
+] as const;
+export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
+
+/**
+ * The CLOSED table: action → the one door it reaches, the kind of object it
+ * acts on, its input rule (the field rules of `write-ops.ts`; `oneOf` as
+ * there), and whether it asks to be confirmed or destroys something. A host
+ * calls no door outside this table.
+ *
+ *   answer-ask → `focusSessions.answerOutput`, on a session: `slot` (the
+ *     slot's key, bound by the read), and the person's words (`text`) or
+ *     typed answer (`value`, `AskAnswerValueSchema`, parsed by the door).
+ *     The host sends `fingerprint` as `askFingerprint` and asks the door to
+ *     refuse a question that is no longer open (an answer given meanwhile),
+ *     so a second answer is refused, never written over the first.
+ */
+export const BLOCK_ACTIONS = {
+  "answer-ask": {
+    door: "focusSessions.answerOutput",
+    subjectKind: "session",
+    input: { slot: "string!", text: "text", value: "object" },
+    oneOf: ["text", "value"],
+    confirm: false,
+    destructive: false,
+  },
+} as const satisfies Readonly<
+  Record<
+    string,
+    {
+      door: string;
+      subjectKind: string;
+      input: Readonly<Record<string, CellBridgeFieldRule>>;
+      oneOf?: readonly string[];
+      confirm: boolean;
+      destructive: boolean;
+    }
+  >
+>;
+
+export type BlockActionSlug = keyof typeof BLOCK_ACTIONS;
+export type BlockActionDoor = (typeof BLOCK_ACTIONS)[BlockActionSlug]["door"];
+
+/** Every action, in table order. */
+export const BLOCK_ACTION_SLUGS = Object.freeze(
+  Object.keys(BLOCK_ACTIONS)
+) as readonly BlockActionSlug[];
+
+/** True only for an action of the table (own keys only). */
+export function isBlockActionSlug(v: unknown): v is BlockActionSlug {
+  return (
+    typeof v === "string" &&
+    Object.prototype.hasOwnProperty.call(BLOCK_ACTIONS, v)
+  );
+}
+
+/** The checked input of one action. */
+export type BlockActionInput<A extends BlockActionSlug> = CellBridgeFieldsOf<
+  (typeof BLOCK_ACTIONS)[A]["input"]
+>;
+
+/** One action a block offers, derived from its read. */
+export interface BlockAction {
+  action: BlockActionSlug;
+  subject: {
+    kind: (typeof BLOCK_ACTIONS)[BlockActionSlug]["subjectKind"];
+    id: string;
+  };
+  door: BlockActionDoor;
+  /** The input rule the host checks (`pickBlockActionInput`). */
+  input: (typeof BLOCK_ACTIONS)[BlockActionSlug]["input"];
+  /** Input fields the read fixes (an ask's slot key): the person never picks them. */
+  bound: Record<string, string>;
+  confirm: boolean;
+  destructive: boolean;
+  /**
+   * The viewer may do it here: their role (an ask: `canAnswer`, the owner)
+   * and the host (`readOnly`). A false draws the block's read-only state;
+   * the door still decides (owner-only stays the server's verdict).
+   */
+  canAct: boolean;
+  /** What the person was shown (an ask: `askFingerprint` of its ask). */
+  fingerprint: string;
+}
+
+/** A block's read, by kind. Today: an ask card. */
+export type BlockRead = {
+  kind: "ask";
+  read: EmbedAskRead;
+};
+
+/** What the host says of the viewer. `readOnly`: a public page, a review. */
+export interface BlockViewer {
+  readOnly?: boolean;
+}
+
+/**
+ * The actions a block offers, from its read alone. A block whose read is not
+ * actionable (loading, failed, hidden, answered, answered elsewhere) offers
+ * none: the read's own state says why, an empty list is never a failure.
+ */
+export function blockActions(
+  block: BlockRead,
+  viewer: BlockViewer = {}
+): BlockAction[] {
+  const r = block.read;
+  if (r.state !== "open") return [];
+  const spec = BLOCK_ACTIONS["answer-ask"];
+  return [
+    {
+      action: "answer-ask",
+      subject: { kind: spec.subjectKind, id: r.session.id },
+      door: spec.door,
+      input: spec.input,
+      bound: { slot: r.key },
+      confirm: spec.confirm,
+      destructive: spec.destructive,
+      canAct: r.canAnswer && viewer.readOnly !== true,
+      // The ask the door compares, read off the card's own slot
+      // (`askCardSlotOf`, what the card draws) through `effectiveSlotAsk`:
+      // a decision slot stored without one answers its derived confirm.
+      fingerprint: askFingerprint(effectiveSlotAsk(askCardSlotOf(r.source))),
+    },
+  ];
+}
+
+/** The `act` payload for one action and what the person gave. */
+export function blockActPayload(
+  action: BlockAction,
+  input: Record<string, CellBridgeJsonValue>
+): {
+  action: BlockActionSlug;
+  subjectId: string;
+  input: Record<string, CellBridgeJsonValue>;
+  fingerprint: string;
+} {
+  return {
+    action: action.action,
+    subjectId: action.subject.id,
+    // The read's own fields win: the person never re-targets the action.
+    input: { ...input, ...action.bound },
+    fingerprint: action.fingerprint,
+  };
+}
+
+/** What a host answers an `act` naming an action outside the table. */
+export function blockActionUnknown(action: string): string {
+  return `"${action}" is not an action a block offers.`;
+}
+
+/**
+ * An `act`'s action and input, checked against the table: the action's own
+ * fields only, each by its rule, or why it is refused (nothing is sent).
+ */
+export function pickBlockActionInput(
+  action: unknown,
+  input: unknown
+):
+  | {
+      ok: true;
+      action: "answer-ask";
+      input: BlockActionInput<"answer-ask">;
+    }
+  | { ok: false; error: string } {
+  if (!isBlockActionSlug(action))
+    return { ok: false, error: blockActionUnknown(String(action)) };
+  const spec = BLOCK_ACTIONS[action];
+  const picked = pickBridgeFields(action, spec.input, input, spec.oneOf);
+  if (!picked.ok) return picked;
+  return {
+    ok: true,
+    action,
+    input: picked.value as BlockActionInput<typeof action>,
+  };
+}
+
+/** The codes of a door's refusal that the person cannot retry their way past. */
+const DENIED_CODES: ReadonlySet<string> = new Set([
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "BAD_REQUEST",
+]);
+
+/**
+ * What a door's thrown refusal means for the person: `stale` when the object
+ * moved on under them (CONFLICT, or the ask doors' own words,
+ * `askRefusalIsStale`): re-read and redraw; `denied` when the door refused
+ * this person or this input; `failed` for anything else (signed out, the pod
+ * unreachable, a 500): an error with a retry, never an empty card.
+ */
+export function blockActionErrorResult(err: unknown): BlockActionResult {
+  const e = (err ?? {}) as {
+    message?: unknown;
+    code?: unknown;
+    data?: { code?: unknown } | null;
+  };
+  const code =
+    typeof e.data?.code === "string"
+      ? e.data.code
+      : typeof e.code === "string"
+        ? e.code
+        : null;
+  const message = typeof e.message === "string" ? e.message : "";
+  if (code === "CONFLICT" || askRefusalIsStale(message)) return "stale";
+  if (code && DENIED_CODES.has(code)) return "denied";
+  return "failed";
+}
+
+/** What the frame reads when a host refused without a sentence of its own. */
+export const BLOCK_ACTION_REFUSED = "This could not be done here.";
+
+/**
+ * A host's answer to an `act`, as the bridge carries it: `data.result` holds
+ * the result; `approved` only for `applied`, `proposed` only for `proposed`,
+ * every other result is `denied` with its words.
+ */
+export function blockActionAnswer(
+  result: BlockActionResult,
+  detail: { error?: string; proposalId?: string } = {}
+): CellBridgeMutateResult {
+  switch (result) {
+    case "applied":
+      return { status: "approved", data: { result } };
+    case "proposed":
+      return {
+        status: "proposed",
+        data: { result },
+        ...(detail.proposalId ? { proposalId: detail.proposalId } : {}),
+      };
+    default:
+      return {
+        status: "denied",
+        data: { result },
+        error: detail.error?.trim() || BLOCK_ACTION_REFUSED,
+      };
+  }
+}
+
+const RESULTS_BY_STATUS: Readonly<
+  Record<CellBridgeMutateResult["status"], readonly BlockActionResult[]>
+> = {
+  approved: ["applied"],
+  proposed: ["proposed"],
+  denied: ["denied", "stale", "failed"],
+};
+
+/**
+ * The result of an `act`, as the frame reads the host's answer: the typed
+ * `data.result` when it agrees with the status, else what the status alone
+ * says (a host refusal before any door, such as review mode or the in-flight
+ * limit, carries no result: `denied`). Never `applied` unless approved.
+ */
+export function blockActionResult(
+  answer: Pick<CellBridgeMutateResult, "status" | "data">
+): BlockActionResult {
+  const allowed = RESULTS_BY_STATUS[answer.status] ?? ["denied"];
+  const typed = (answer.data as { result?: unknown } | undefined)?.result;
+  if ((allowed as readonly unknown[]).includes(typed))
+    return typed as BlockActionResult;
+  return allowed[0]!;
+}

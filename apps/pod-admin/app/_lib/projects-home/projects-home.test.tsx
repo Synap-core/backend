@@ -17,6 +17,7 @@ import { catalogProblems } from "@synap-core/types/i18n";
 
 import type { ConsoleRole } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
+import { en as barEn } from "../command-bar/copy";
 import { en, fr } from "./copy";
 import { PROJECT_COUNT_WINDOW } from "./projects-home-model";
 
@@ -27,6 +28,14 @@ interface Read {
 const pod = vi.hoisted(() => ({
   reads: {} as Record<string, { data?: unknown; isError?: boolean }>,
   calls: [] as Array<{ path: string; input: unknown; options: unknown }>,
+  /** What the transcription door and the browser allow (`useVoiceDoor`). */
+  voiceShown: false,
+}));
+
+// The door's own read (`GET /api/media/transcribe`) needs a browser and a
+// pod; its rule (`micShown`) is `attach-voice-model.test.ts`'s.
+vi.mock("../command-bar/voice-door", () => ({
+  useVoiceDoor: () => ({ shown: pod.voiceShown }),
 }));
 
 vi.mock("../../../lib/trpc", () => {
@@ -243,6 +252,7 @@ const callsTo = (path: string) => pod.calls.filter((c) => c.path === path);
 beforeEach(() => {
   pod.reads = atRest();
   pod.calls = [];
+  pod.voiceShown = false;
 });
 
 describe("the catalogs", () => {
@@ -276,6 +286,58 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain("Show all 2 projects");
     // Each card opens its project's own page.
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
+  });
+
+  it("the pill carries the way to attach a file, and no microphone while the pod cannot write a recording down", async () => {
+    const html = await drawHome();
+    expect(html).toContain(`aria-label="${barEn["attach.add"]}"`);
+    expect(html).not.toContain(barEn["voice.start"]);
+    expect(html).not.toContain("data-voice-control");
+  });
+
+  it("the microphone is drawn once the pod can write a recording down, and send stays the one filled control", async () => {
+    pod.voiceShown = true;
+    const html = await drawHome();
+    expect(html).toContain(`aria-label="${barEn["voice.start"]}"`);
+    expect(html).toContain('data-voice-control="start"');
+    // At rest nothing is attached and nothing is listening.
+    expect(html).not.toContain("data-attachment");
+    expect(html).not.toContain("data-voice-mark");
+    // HeroUI's filled button is the one whose colour fills it.
+    expect(html.match(/<button[^>]*\bbg-primary\b/g)).toHaveLength(1);
+  });
+
+  it("every card of the row has the same fixed width, whatever its name and its needs-you mark", async () => {
+    pod.reads["projects.adminList"] = {
+      data: [
+        project(1),
+        project(2, {
+          name: "A project whose name is much longer than its card is wide",
+        }),
+      ],
+    };
+    const html = await drawHome();
+    // Reached from each card drawn: the row item that holds it.
+    const items = [
+      ...html.matchAll(/<li class="([^"]*)"><div data-row-id="([^"]+)"/g),
+    ].map((m) => ({ id: m[2], classes: (m[1] ?? "").split(/\s+/) }));
+    expect(items.map((i) => i.id)).toEqual([uuid(2), uuid(1)]);
+    for (const item of items) {
+      // A fixed width that the row never squeezes…
+      expect(item.classes.some((c) => /^w-\[\d+px\]$/.test(c))).toBe(true);
+      expect(item.classes).toContain("shrink-0");
+      // …and a column that may be narrower than its content: without it the
+      // card grows to its longest line and covers the next card.
+      expect(item.classes).toContain("grid-cols-[minmax(0,1fr)]");
+    }
+    expect(items[0]?.classes).toEqual(items[1]?.classes);
+    // The long name is cut on its one line, beside the needs-you mark.
+    const title = html.match(
+      /<div class="([^"]*)"><a[^>]*class="([^"]*)"[^>]*>A project whose name/
+    );
+    expect(title?.[1]?.split(/\s+/)).toContain("min-w-0");
+    expect(title?.[2]?.split(/\s+/)).toContain("truncate");
+    expect(html).toContain("4 need you");
   });
 
   it("a card says how many of its pillars are moving, read from the cards themselves", async () => {

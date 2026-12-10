@@ -6340,6 +6340,23 @@ CREATE TABLE IF NOT EXISTS "observation_keys" (
   "claimed_at" timestamptz NOT NULL DEFAULT now()
 );
 
+-- 0500: a row names its inbound source OR its door (`source`, e.g. 'n8n')
+-- (mirrors 0500_inbound_deliveries_source.sql).
+ALTER TABLE "inbound_deliveries" ALTER COLUMN "subscription_id" DROP NOT NULL;
+ALTER TABLE "inbound_deliveries" ADD COLUMN IF NOT EXISTS "source" text;
+
+DO $$
+BEGIN
+  ALTER TABLE "inbound_deliveries"
+    ADD CONSTRAINT "inbound_deliveries_origin_ck"
+    CHECK (("subscription_id" IS NULL) <> ("source" IS NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "inbound_deliveries_source_delivery_uq"
+  ON "inbound_deliveries" ("source", "user_id", "delivery_id")
+  WHERE "subscription_id" IS NULL AND "delivery_id" IS NOT NULL;
+
 -- 0358b: document passages — a document body as recall-sized units, each with
 -- its own vector, and the per-document state the revision sweep reads (mirrors
 -- 0358b_document_passages.sql). Read only through the owning entity.
@@ -6421,6 +6438,59 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_status_wait_episode_open"
 
 CREATE INDEX IF NOT EXISTS "idx_status_wait_episode_subject"
   ON "status_wait_episode" ("subject_type", "subject_id", "opened_at");
+
+-- 0499: waits (Waits plan W1) — one row per Wait; the one write door is
+-- services/waits/waits-service.ts. Mirrors 0499_waits.sql.
+CREATE TABLE IF NOT EXISTS "waits" (
+  "id"               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  "user_id"          text        NOT NULL,
+  "workspace_id"     uuid,
+  "subject_type"     text        NOT NULL,
+  "subject_id"       text        NOT NULL,
+  "subject_part"     text,
+  "until_ref"        text        NOT NULL,
+  "until_to"         text,
+  "until_at"         timestamptz,
+  "then"             jsonb       NOT NULL,
+  "lapses_at"        timestamptz,
+  "on_lapse"         jsonb,
+  "since"            timestamptz NOT NULL DEFAULT now(),
+  "state"            text        NOT NULL DEFAULT 'waiting',
+  "settled_at"       timestamptz,
+  "settled_event_id" uuid,
+  "outcome_code"     text,
+  "cause"            jsonb,
+  "origin"           text        NOT NULL,
+  "created_at"       timestamptz NOT NULL DEFAULT now(),
+  "updated_at"       timestamptz NOT NULL DEFAULT now()
+);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'waits_state_check'
+  ) THEN
+    ALTER TABLE "waits" ADD CONSTRAINT "waits_state_check"
+      CHECK ("state" IN ('waiting', 'fired', 'lapsed', 'cancelled', 'superseded'));
+  END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_waits_waiting"
+  ON "waits" ("subject_type", "subject_id", "subject_part", "until_ref", "until_to", (("then"->>'kind')))
+  NULLS NOT DISTINCT
+  WHERE "state" = 'waiting';
+
+CREATE INDEX IF NOT EXISTS "idx_waits_until_ref"
+  ON "waits" ("until_ref") WHERE "state" = 'waiting';
+
+CREATE INDEX IF NOT EXISTS "idx_waits_until_at"
+  ON "waits" ("until_at") WHERE "state" = 'waiting';
+
+CREATE INDEX IF NOT EXISTS "idx_waits_lapses_at"
+  ON "waits" ("lapses_at") WHERE "state" = 'waiting';
+
+CREATE INDEX IF NOT EXISTS "idx_waits_subject"
+  ON "waits" ("subject_type", "subject_id");
 
 -- 0392: the exact cause of each 5xx, keyed by the client's errorId — mirrors
 -- 0392_server_faults.sql.

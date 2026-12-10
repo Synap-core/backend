@@ -44,6 +44,13 @@ const M0372 = readFileSync(
   ),
   "utf8"
 );
+// 0500 changes the same table (a door with no inbound source): applied after
+// 0372 here, so the columns check below compares with today's drizzle schema.
+// Its own behaviour is pinned in migrations-0500.pglite.test.ts.
+const M0500 = readFileSync(
+  resolve(HERE, "../migrations/0500_inbound_deliveries_source.sql"),
+  "utf8"
+);
 const BASELINE = readFileSync(
   resolve(HERE, "../migrations/0000_baseline_schema.sql"),
   "utf8"
@@ -65,6 +72,7 @@ beforeAll(async () => {
   );
   await pg.exec(M0372);
   await pg.exec(M0372);
+  await pg.exec(M0500);
   db = drizzle(pg);
 }, 60_000);
 afterAll(async () => pg?.close());

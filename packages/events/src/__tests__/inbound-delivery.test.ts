@@ -56,6 +56,7 @@ import {
   dispatchInboundDelivery,
   dispatchDueInboundDeliveries,
   INBOUND_NO_WORKSPACE,
+  N8N_INBOX_SOURCE,
 } from "../inbound-delivery.js";
 
 function row(over: Record<string, unknown> = {}) {
@@ -173,5 +174,56 @@ describe("dispatchInboundDelivery", () => {
     h.rows.set("row-2", row({ id: "row-2", deliveryId: "gh-2" }));
     const r = await dispatchDueInboundDeliveries();
     expect(r).toEqual({ due: 2, delivered: 2, pruned: 0 });
+  });
+
+  it("an n8n inbox row fans out inbox_item.received FROM the row (0500)", async () => {
+    h.rows.set(
+      "row-n",
+      row({
+        id: "row-n",
+        subscriptionId: null,
+        source: N8N_INBOX_SOURCE,
+        deliveryId: "gmail:me@x:msg-1",
+        event: "inbox_item",
+        payload: {
+          provider: "gmail",
+          account: "me@x",
+          externalId: "msg-1",
+          type: "email",
+          title: "Invoice",
+          timestamp: "2026-12-09T10:00:00.000Z",
+          data: { from: "a@b" },
+        },
+      })
+    );
+    expect(await dispatchInboundDelivery("row-n")).toBe(true);
+    const trigger = h.fanned.find(
+      (f) => f.reactor === "automation-trigger-match"
+    );
+    expect(trigger?.payload).toMatchObject({
+      subjectType: "inbox_item",
+      action: "received",
+      subjectId: "row-n",
+      userId: "owner-1",
+      workspaceId: "ws-1",
+      data: {
+        provider: "gmail",
+        externalId: "msg-1",
+        title: "Invoice",
+        rawData: { from: "a@b" },
+        inboundDeliveryId: "row-n",
+      },
+    });
+    expect(h.settled[0]).toMatchObject({ complete: true });
+  });
+
+  it("an n8n inbox row the queue did not take stays owed", async () => {
+    h.queueDown = true;
+    h.rows.set(
+      "row-n",
+      row({ id: "row-n", subscriptionId: null, source: N8N_INBOX_SOURCE })
+    );
+    expect(await dispatchInboundDelivery("row-n")).toBe(false);
+    expect(h.settled[0]).toMatchObject({ complete: false });
   });
 });

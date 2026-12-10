@@ -1,0 +1,282 @@
+"use client";
+
+/**
+ * The command bar drawn by a renderer cell (frame contract 22,
+ * `@synap-core/types/cell-bridge` `command-bar.ts`), in an overlay frame that
+ * is mounted HIDDEN as soon as the bar exists (after sign-in) and kept warm:
+ * ⌘K only shows it, it never waits for a boot.
+ *
+ *   - Its source is the cell's row on the viewer's floor
+ *     (`widgetDefinitions.get`), run in the module frame's sandbox with the
+ *     bundle's host modules, through the same frame host as every module
+ *     cell (`createModuleFrameHost`): reads go through THE frame read door as
+ *     the cell's type, stamped with the page's lens (never the cell's), and
+ *     writes through the governed doors (`synap:mutate`).
+ *   - Shown or hidden, it is told so with the page's context
+ *     (`synap:command-bar`); it asks to close with `synap:command-bar:dismiss`,
+ *     and ⌘K inside it closes it too. An object it opens (`synap:navigate`,
+ *     `synap:surface:open`, through the frame link door) closes it.
+ *   - Escape on the overlay, or a click outside the bar, closes it.
+ *   - It reports `ready` once the cell says so, and `failed` when the cell
+ *     cannot run (no source, no host modules, refused, an error, or no word
+ *     in time): the host then opens pod admin's own bar instead. A failed
+ *     boot is never shown as an empty bar.
+ */
+
+import {
+  buildCellModuleFrameSrcdoc,
+  cellModuleKitLayers,
+  commandBarMessage,
+  isCommandBarDismiss,
+  parseFrameHotkey,
+  postToFrame,
+  FRAME_NAVIGATE_TYPE,
+  FRAME_SURFACE_OPEN_TYPE,
+  type CellBridgeTarget,
+  type CommandBarContext,
+} from "@synap-core/types/cell-bridge";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTheme } from "next-themes";
+import { trpc } from "../../../lib/trpc";
+import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
+import { moduleCellSource } from "../object/content/markdown-model";
+import { useHostModules } from "../object/content/use-host-modules";
+import {
+  FRAME_START_TIMEOUT_MS,
+  ModuleSandbox,
+  createModuleFrameHost,
+  moduleFrameRefusal,
+  moduleFrameStatusOf,
+} from "../object/content/module-frame";
+import { useFrameLinkDoor } from "../object/content/frame-link-door";
+import { useFrameModuleDoor } from "../object/content/frame-module-door";
+import { frameT } from "../object/content/frame-copy";
+
+/** The bar's height until the cell says its own, and the most it takes. */
+export const COMMAND_BAR_INITIAL_HEIGHT = 440;
+export const COMMAND_BAR_MAX_VIEWPORT = 0.72;
+
+export type CommandBarFrameState = "starting" | "ready" | "failed";
+
+/**
+ * Whether a window message from THIS frame closes the bar: its dismiss, its
+ * ⌘K (the bar is open: the chord closes it), or an object it opened. Only
+ * this frame's window at the sandbox's opaque origin is heard.
+ */
+export function closesCommandBar(
+  event: { source: unknown; origin: string; data: unknown },
+  frameWindow: CellBridgeTarget | null
+): boolean {
+  if (!frameWindow || event.source !== frameWindow) return false;
+  if (event.origin !== "null") return false;
+  if (isCommandBarDismiss(event.data)) return true;
+  if (parseFrameHotkey(event.data)) return true;
+  const type =
+    event.data && typeof event.data === "object"
+      ? (event.data as { type?: unknown }).type
+      : undefined;
+  return type === FRAME_NAVIGATE_TYPE || type === FRAME_SURFACE_OPEN_TYPE;
+}
+
+export function CommandBarFrame({
+  cellKey,
+  open,
+  context,
+  onClose,
+  onState,
+}: {
+  cellKey: string;
+  /** Shown now. */
+  open: boolean;
+  /** The page the person is on: told to the cell, and the lens of its reads. */
+  context: CommandBarContext;
+  onClose: () => void;
+  onState: (state: CommandBarFrameState) => void;
+}) {
+  const utils = trpc.useUtils();
+  const client = utils.client;
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [status, setStatus] = useState<CommandBarFrameState>("starting");
+  const [height, setHeight] = useState(COMMAND_BAR_INITIAL_HEIGHT);
+  const { resolvedTheme } = useTheme();
+  const theme: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const locale = useConsoleLocale();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const query = trpc.widgetDefinitions.get.useQuery(
+    { typeKey: cellKey },
+    { retry: false }
+  );
+  const source = useMemo(() => moduleCellSource(query.data), [query.data]);
+  const layers = useMemo(
+    () => (source ? cellModuleKitLayers(source.code) : []),
+    [source]
+  );
+  const modules = useHostModules(source !== null, layers);
+  const ready = modules.state === "ready" ? modules : null;
+  const refusal = useMemo(
+    () =>
+      source && ready
+        ? moduleFrameRefusal(source.code, ready.modules, source.deps)
+        : null,
+    [source, ready]
+  );
+  // Nothing pod admin can run: the cell's read failed, it is not a module,
+  // the bundle's modules are missing or failed, or the frame refuses it.
+  const unusable =
+    !!query.error ||
+    (!query.isLoading && source === null) ||
+    modules.state === "failed" ||
+    modules.state === "none" ||
+    refusal !== null;
+
+  // Built once per cell: the theme is posted to the running frame after.
+  const srcDoc = useMemo(
+    () =>
+      source && ready && !refusal
+        ? buildCellModuleFrameSrcdoc({
+            code: source.code,
+            language: "react",
+            theme: themeRef.current,
+            externalHosts: source.externalHosts ?? [],
+            hostModules: ready.modules,
+            // Its ⌘K closes the bar (`closesCommandBar`).
+            hotkeys: true,
+          })
+        : "",
+    [source, ready, refusal]
+  );
+  const live = srcDoc !== "" && status !== "failed";
+  const lensKey = context.workspaceId ?? "";
+
+  useEffect(() => {
+    if (unusable) setStatus("failed");
+  }, [unusable]);
+  useEffect(() => {
+    onState(status);
+  }, [status, onState]);
+
+  // The bridge: the same frame host as every module cell, as the cell's
+  // type, in the page's lens. A new page rebuilds the host, never the frame.
+  useEffect(() => {
+    if (!live) return;
+    const host = createModuleFrameHost({
+      frameWindow: () => frameRef.current?.contentWindow ?? null,
+      client,
+      lens: { workspaceId: lensKey || null, projectId: null },
+      identity: { typeKey: cellKey },
+      theme: () => themeRef.current,
+      locale: () => localeRef.current,
+      onStatus: (s) =>
+        setStatus(moduleFrameStatusOf(s) === "ready" ? "ready" : "failed"),
+      onResize: (h) =>
+        setHeight(
+          Math.max(
+            120,
+            Math.min(
+              h,
+              Math.round(window.innerHeight * COMMAND_BAR_MAX_VIEWPORT)
+            )
+          )
+        ),
+    });
+    const onMessage = (event: MessageEvent) => {
+      void host(event);
+      const frame = (frameRef.current?.contentWindow ??
+        null) as CellBridgeTarget | null;
+      if (openRef.current && closesCommandBar(event, frame))
+        onCloseRef.current();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [live, client, cellKey, lensKey]);
+
+  // A cell that never says it is ready failed: the host's own bar opens.
+  useEffect(() => {
+    if (!live || status !== "starting") return;
+    const timer = setTimeout(
+      () => setStatus((s) => (s === "starting" ? "failed" : s)),
+      FRAME_START_TIMEOUT_MS
+    );
+    return () => clearTimeout(timer);
+  }, [live, status]);
+
+  // The link door (an object it opens) and the module door (a kit layer on
+  // demand), as for every module frame.
+  const linkDoor = useFrameLinkDoor(frameRef, live, 0);
+  useFrameModuleDoor(frameRef, live, 0);
+
+  // Shown or hidden: the cell is told, with the page it is on.
+  const contextKey = JSON.stringify(context);
+  useEffect(() => {
+    if (status !== "ready") return;
+    const frame = frameRef.current?.contentWindow;
+    if (!frame) return;
+    postToFrame(frame, commandBarMessage(open, JSON.parse(contextKey)));
+    if (open) frameRef.current?.focus({ preventScroll: true });
+  }, [open, status, contextKey]);
+
+  useEffect(() => {
+    const frame = frameRef.current?.contentWindow;
+    if (frame && status === "ready")
+      postToFrame(frame, { type: "synap:theme", theme });
+  }, [theme, status]);
+
+  // Escape while focus is on the overlay itself (inside the frame, the cell
+  // handles it and asks to close).
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  const label = frameT()("commandBar.label");
+  return (
+    <>
+      <div
+        data-command-bar-frame={open ? "open" : "warm"}
+        aria-hidden={open ? undefined : true}
+        className={
+          open
+            ? "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]"
+            : "pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
+        }
+        onMouseDown={(e) => {
+          if (open && e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          role={open ? "dialog" : undefined}
+          aria-modal={open ? true : undefined}
+          aria-label={label}
+          className="relative w-[min(640px,92vw)] overflow-hidden rounded-xl bg-background shadow-large"
+        >
+          {srcDoc && (
+            <ModuleSandbox
+              frameRef={frameRef}
+              title={label}
+              srcDoc={srcDoc}
+              height={height}
+              bare
+              hidden={!open}
+            />
+          )}
+        </div>
+      </div>
+      {linkDoor}
+    </>
+  );
+}

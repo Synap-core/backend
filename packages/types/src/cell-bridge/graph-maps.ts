@@ -329,7 +329,7 @@ export const ENGINE_MAP_EVERY = [
 export type EngineMapEvery = (typeof ENGINE_MAP_EVERY)[number];
 
 /**
- * What starts an automation or a process (frame contract 22): the When
+ * What starts an automation or a process (frame contract 25): the When
  * column's source. Lean: the event's pattern and the two filters a person
  * reads (the kind, the status it enters), the schedule, the webhook source;
  * never a filter's whole object or a payload.
@@ -975,7 +975,7 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
   };
 }
 
-// ── Engine's words for an event (frame contract 22) ─────────────────────────
+// ── Engine's words for an event (frame contract 25) ─────────────────────────
 
 /**
  * An event's words, the SAME in the map's frame and in pod admin's panel:
@@ -1197,7 +1197,7 @@ export function dataKindsAnswer(answer: unknown): DataKindsAnswer {
   };
 }
 
-// ── What the data map draws at rest (frame contract 22) ────────────────────
+// ── What the data map draws at rest (frame contract 25) ────────────────────
 
 /** The most kinds the data map draws at rest; the rest are "linked, not drawn". */
 export const DATA_KINDS_AT_REST = 40;
@@ -1284,7 +1284,7 @@ export const MAP_SELECTION_META_KEY = "mapSelection" as const;
 
 /**
  * What a map node is: a kind of the data map, a part of the engine (an
- * event from frame contract 22: `when:<key>`, `engineMapEventId`), or a
+ * event from frame contract 25: `when:<key>`, `engineMapEventId`), or a
  * thing of the whole graph (`graph.skeleton`, its entity id).
  */
 export const MAP_SELECTION_TYPES = [

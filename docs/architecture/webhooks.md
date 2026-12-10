@@ -57,6 +57,30 @@ deliveryId? }`, so an automation can trigger on it
   Delivered rows are kept 14 days. Not covered: a run that fails after it
   started is not re-run (its earlier steps may have written), and an
   automation that was paused when the delivery came is not replayed.
+- **n8n inbox is stored before it is answered too** (0500, durable-events
+  plan 0cd0e3bc decision E7). Each valid item is a row of
+  `inbound_deliveries` with `source = 'n8n'` and no subscription (n8n
+  authenticates with its own secret, and an inbound source is a credential
+  only a person mints). Its delivery id is
+  `provider:account:workspaceId:externalId`, unique per person and space, so
+  an item resent to the same space is stored and fired once, and the same item
+  posted to two spaces fires in both. The row fans
+  out `inbox_item.received` (`n8nInboxItemSideEffect`), retried by the same
+  sweeper. The door answers 500 when an item could not be stored, 400 when an
+  item was invalid (the valid ones are stored), else 200.
+- **Kratos `identity.updated`** answers 500 when the sync fails, or when
+  the sync landed but its fan-out had no queue (the sync is an upsert, so a
+  repeat is safe) (`apps/api/src/webhooks/kratos-identity-sync.ts`). Kratos
+  itself does not retry a webhook on 5xx, and no Kratos hook calls this route
+  today (it is not wired in `generate_kratos_config`): the 500 reports the
+  failure to whatever calls it; it does not by itself cause a retry.
+- **n8n payload retention (privacy).** An n8n item is kept in
+  `inbound_deliveries` for 14 days once delivered, and its payload is
+  readable through a source grant.
+- **Rolling back 0500:** settle the pending `source = 'n8n'` rows first
+  (let the sweeper deliver them, or delete the ones you accept losing). The
+  rollback makes `subscription_id` NOT NULL again, which those rows cannot
+  satisfy.
 - **Token-path providers** (`:token`): the token selects the provider's config on
   its tool (`metadata.<provider>.webhook`); an unknown token is a 404. Cal.com
   and Fireflies dedup on their own ids, and a backfill poller recovers events a

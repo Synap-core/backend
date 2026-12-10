@@ -47,6 +47,7 @@ import { agentTemplates } from "../schema/agent-templates.js";
 import { agentDuties } from "../schema/agent-duties.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { links } from "../schema/links.js";
+import { waits } from "../schema/waits.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -241,6 +242,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "blocker_key",
     addedBy: "0408_wait_episode_blocker.sql",
   },
+  // Waits (0499, Waits plan W1). The one write door inserts and
+  // compare-and-sets these; without them every create or settle fails.
+  { table: "waits", column: "until_ref", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "state", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "since", addedBy: "0499_waits.sql" },
+  { table: "waits", column: "settled_event_id", addedBy: "0499_waits.sql" },
   // A living document's scope and refresher (0387). Every document read
   // selects the row, so without them every document get and list 500s.
   {
@@ -2450,6 +2457,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "claimed_until",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
+  // The door of a row with no inbound source (0500, the n8n inbox). Absence
+  // means every n8n item fails to store, and its door answers 500.
+  {
+    table: "inbound_deliveries",
+    column: "source",
+    addedBy: "0500_inbound_deliveries_source.sql",
+  },
   {
     table: "observation_keys",
     column: "event_id",
@@ -3578,6 +3592,10 @@ const REQUIRED_INDEX_TABLES = [
   // idempotent link insert conflicts on it. Partial from L2; see
   // `LINK_UNIQUE_EDGE_CONFLICT`.
   links,
+  // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part
+  // and until"; the door's create conflicts on it (ON CONFLICT DO NOTHING).
+  // The partial ref, due-date and lapse indexes are what fires a Wait.
+  waits,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

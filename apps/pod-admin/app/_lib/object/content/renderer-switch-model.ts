@@ -77,6 +77,8 @@ export function pickKeyOf(subject: RendererSubject): string {
       return `engine:${subject.objectKind}:${subject.objectId}`;
     case "home":
       return `home:${subject.of}:${subject.id}`;
+    case "host-slot":
+      return `host-slot:${subject.slot}`;
   }
 }
 

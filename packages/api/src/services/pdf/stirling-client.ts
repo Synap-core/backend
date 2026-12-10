@@ -67,7 +67,8 @@ export const PDF_REFUSAL_CODES = {
   storageUnreadable: "STORAGE_UNREADABLE",
   notAPdf: "NOT_A_PDF",
   unsupportedType: "UNSUPPORTED_TYPE",
-  noSpace: "PDF_NO_SPACE",
+  documentNotReadable: "DOCUMENT_NOT_READABLE",
+  notATextDocument: "NOT_A_TEXT_DOCUMENT",
   resultNotKept: "PDF_RESULT_NOT_KEPT",
 } as const;
 
@@ -301,6 +302,9 @@ export function stirlingCallFor<V extends PdfVerb>(
       return std("/api/v1/convert/pdf/markdown", {}, "markdown");
     case "pdf.info":
       return std("/api/v1/security/get-info-on-pdf", {}, "json");
+    case "pdf.from_document":
+      // A document is sent as its readable Markdown (`run-pdf-verb.ts`).
+      return std(toPdfRouteFor("text/markdown")!.path);
   }
   throw new Error(`No engine call for ${String(verb)}`);
 }

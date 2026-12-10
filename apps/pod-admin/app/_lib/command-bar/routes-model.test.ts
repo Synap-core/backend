@@ -23,6 +23,7 @@ import {
   processAct,
   requiredInputs,
   runOutcome,
+  SESSION_FROM_WORDS_HOLDS_FILE,
   STRONG_MATCH_TERMS,
   type ProcessMatchLike,
 } from "./routes-model";
@@ -104,9 +105,28 @@ describe("the rows under what was typed", () => {
     expect(rows({ typed: "" })).toEqual([]);
   });
 
-  it("an attachment rides only on Start work and Keep as a note", () => {
-    const list = rows({ find: ["a"], process: process(), attached: true });
-    expect(list.map((r) => r.kind)).toEqual(["session", "note"]);
+  it("an attachment rides on Start work only when the session will hold it: a route known to lose the file is not offered", () => {
+    const input = {
+      typed: "prepare the prospect list",
+      find: ["a"],
+      findKey: (r: string) => r,
+      process: process(),
+      attached: true,
+    };
+    expect(
+      intentRows({ ...input, sessionHoldsFile: true }).map((r) => r.kind)
+    ).toEqual(["session", "note"]);
+    expect(
+      intentRows({ ...input, sessionHoldsFile: false }).map((r) => r.kind)
+    ).toEqual(["note"]);
+    // The input's own answer today: a session started from words has no
+    // space, so Keep as a note is the first row.
+    expect(SESSION_FROM_WORDS_HOLDS_FILE).toBe(false);
+    expect(intentRows(input).map((r) => r.kind)).toEqual(["note"]);
+    // Without a file the session row is offered as before.
+    expect(
+      intentRows({ ...input, attached: false }).map((r) => r.kind)
+    ).toContain("session");
   });
 
   it("an attachment with no words can only be kept", () => {

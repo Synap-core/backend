@@ -105,10 +105,21 @@ import { COMMAND_BAR_CATALOGS } from "../../_lib/command-bar/copy";
 import {
   processHref,
   RouteAsk,
+  RouteFileLine,
   RouteRowView,
   RouteSaid,
   useIntentRoutes,
 } from "../../_lib/command-bar/intent-routes";
+import {
+  AttachControl,
+  AttachmentChip,
+  InputSaid,
+  useAttachment,
+  useDictation,
+  VoiceControl,
+  VoiceMark,
+} from "../../_lib/command-bar/input-extras";
+import { withDictation } from "../../_lib/command-bar/voice-model";
 import {
   canTake,
   intentRows,
@@ -633,15 +644,34 @@ export function SearchModal({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
   const optionId = (idx: number) => `${listboxId}-option-${idx}`;
+  // The same file and dictation controls as Home's pill (`input-extras.tsx`).
+  const attach = useAttachment();
+  const attached = attach.file !== null;
+  const voice = useDictation({
+    onText: (said) => {
+      setQuery((q) => withDictation(q, said));
+      setActiveIdx(0);
+    },
+  });
+  const listening = voice.phase !== "idle";
 
   // Reset internal state every time the modal opens — operators expect a
   // clean slate, not whatever they typed last time (Home's pill hands over
   // what was typed there).
+  const clearAttachment = attach.clear;
+  const cancelVoice = voice.cancel;
   useEffect(() => {
     if (isOpen) {
       setQuery(initialQuery);
       setActiveIdx(0);
+    } else {
+      // Closed: the file is let go and the microphone stops; nothing that
+      // was being said is sent.
+      clearAttachment();
+      cancelVoice();
     }
+    // Only opening and closing run this; the two closers do the same thing
+    // on every draw.
   }, [isOpen, initialQuery]);
 
   // Auto-focus the input on open. HeroUI sometimes steals focus during
@@ -661,18 +691,21 @@ export function SearchModal({
     failedFind,
     retryFind,
     searching,
-  } = usePodSearch({ active: isOpen, query });
+    // A file has no door to a find: with one attached, nothing is searched.
+  } = usePodSearch({ active: isOpen && !attached, query });
 
   const typed = query.trim();
   const routes = useIntentRoutes({
     active: isOpen,
     query,
+    attachment: attach.file,
     onGo: (href) => {
       router.push(href);
       onClose();
     },
     // Words typed while the note was being saved are not the note: kept.
     onKept: (saved) => setQuery((q) => (q.trim() === saved ? "" : q)),
+    onFileSent: attach.clear,
   });
   // The rows in the order they are DRAWN (group by group), so the highlight
   // and Enter always name the same row.
@@ -685,9 +718,10 @@ export function SearchModal({
     find: found,
     findKey: (r) => `${r.category}-${r.id}`,
     process: routes.process,
-    attached: false,
+    attached,
   });
-  const settling = searching || routes.settling;
+  // With a file nothing is searched: only the routes can still settle.
+  const settling = (!attached && searching) || routes.settling;
   const lead = rows[0]?.kind === "process" ? rows[0] : null;
   const routeRows = rows.filter(
     (r) => r.kind === "session" || r.kind === "note"
@@ -700,7 +734,8 @@ export function SearchModal({
   }, [rows.length, activeIdx]);
 
   function take(row: IntentRow<SearchResult> | undefined) {
-    if (!row || !canTake(row, settling)) return;
+    // While the bar listens or writes, nothing is taken.
+    if (!row || listening || !canTake(row, settling)) return;
     if (row.kind === "find") {
       router.push(row.result.href);
       onClose();
@@ -715,7 +750,7 @@ export function SearchModal({
     if (e.nativeEvent.isComposing) return;
     // While a process asks for its inputs the rows are not drawn: no key
     // moves or takes one.
-    if (routes.asking) return;
+    if (routes.asking || listening) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       setActiveIdx((i) => moveHighlight(i, e.key as "ArrowDown", rows.length));
@@ -734,6 +769,7 @@ export function SearchModal({
         id={optionId(idx)}
         row={row}
         typed={typed}
+        attachedName={attach.file?.name}
         active={idx === activeIdx}
         matchFailed={routes.matchFailed}
         onSelect={() => take(row)}
@@ -771,10 +807,31 @@ export function SearchModal({
                   setQuery(next);
                   // New words, new rows: Enter takes the first again.
                   setActiveIdx(0);
+                  attach.dismiss();
+                  voice.dismiss();
                 }}
                 onKeyDown={handleKeyDown}
+                isReadOnly={listening}
                 startContent={
-                  <Search className="h-3.5 w-3.5 text-foreground/45" />
+                  <span className="flex min-w-0 shrink-0 items-center gap-2">
+                    <Search className="h-3.5 w-3.5 shrink-0 text-foreground/45" />
+                    <AttachmentChip attach={attach} />
+                    <VoiceMark voice={voice} />
+                  </span>
+                }
+                endContent={
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <AttachControl
+                      attach={attach}
+                      size="sm"
+                      isDisabled={routes.pending || listening}
+                    />
+                    <VoiceControl
+                      voice={voice}
+                      size="sm"
+                      isDisabled={routes.pending}
+                    />
+                  </span>
                 }
                 aria-label="Pod Console search"
                 role="combobox"
@@ -794,6 +851,7 @@ export function SearchModal({
               />
             </div>
 
+            <InputSaid attach={attach} voice={voice} />
             {routes.asking && <RouteAsk routes={routes} />}
             <div
               id={listboxId}
@@ -804,7 +862,7 @@ export function SearchModal({
             >
               <>
                 {lead && <div className="px-2 pb-1">{routeRow(lead)}</div>}
-                {results.length === 0 ? (
+                {attached ? null : results.length === 0 ? (
                   <SearchEmpty
                     hasQuery={typed.length > 0}
                     categories={reachable}
@@ -855,6 +913,7 @@ export function SearchModal({
               </>
             </div>
 
+            {!routes.asking && <RouteFileLine attached={attached} />}
             <RouteSaid routes={routes} onDoor={onClose} />
 
             {findFailed && (

@@ -611,6 +611,33 @@ export interface DecisionRecordOption {
 	recommended: boolean;
 	chosen: boolean;
 }
+export type StoredAskSlot = Record<string, unknown>;
+/**
+ * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
+ * contract 23): the session's title and status, the viewer's role, the asker
+ * and the ONE slot the reference names, its key stamped, in the shape
+ * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
+ * this instead of the whole session; `askEmbedRead` over it says what it
+ * says over the whole session (the seam test). `session` is the viewer's own
+ * `focusSessions` read (owner floored server-side); `null` when the reference
+ * names no slot, or several (never a guess): the door answers that as an
+ * error, never as an empty question.
+ */
+export interface AskSlotAnswer {
+	title: string | null;
+	status: string | null;
+	/** `owner` | `member`: only the owner answers. */
+	viewerRole: string | null;
+	/** The asking agent only, when the session names it. */
+	participants: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** The one slot, as stored, with its key. */
+	expectedOutputs: [
+		StoredAskSlot
+	];
+}
 declare const AskSecretPurposeSchema: z.ZodObject<{
 	action: z.ZodOptional<z.ZodString>;
 	for: z.ZodString;
@@ -875,11 +902,13 @@ export interface TransitionCause {
 	 * stored before R1 was a reaction's. Only a reaction's cause names a rule
 	 * the reactions guards look up (`causedBy`, `not_chained`).
 	 */
-	by?: "automation" | "reaction";
+	by?: "automation" | "reaction" | "wait";
 	/** The reaction that fired (`by` reaction). */
 	reactionId?: string;
 	/** The automation that fired (`by: "automation"`). */
 	automationId?: string;
+	/** The Wait that fired (`by: "wait"`, Waits plan W1): one row of `waits`. */
+	waitId?: string;
 	/** What fired it: a move's transition, or the automation run that wrote. */
 	transitionId: string;
 	/** The chain's first link: the first move's transition, or the root run. */
@@ -7437,6 +7466,10 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 ];
 export type CompositeViewType = (typeof COMPOSITE_VIEW_TYPES)[number];
 declare const CELL_BRIDGE_READ_OPS: {
+	readonly "ask.answer": readonly [
+		"query",
+		"limit"
+	];
 	readonly "attention.count": readonly [
 		"profileSlug",
 		"trackId"
@@ -7468,6 +7501,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "commands.list": readonly [
+		"limit"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -7492,6 +7528,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"includeDescendants",
 		"limit",
 		"offset"
+	];
+	readonly "entities.recent": readonly [
+		"profileSlug",
+		"limit"
+	];
+	readonly "find.things": readonly [
+		"query",
+		"catalogs",
+		"limit"
 	];
 	readonly "flow.of": readonly [
 		"profileSlug",
@@ -7553,7 +7598,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "playbooks.list": readonly [
 		"status",
 		"limit",
-		"cursor"
+		"cursor",
+		"params"
 	];
 	readonly "pod.forecasts": readonly [
 	];
@@ -7569,6 +7615,17 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "propertyDefs.list": readonly [
 		"profileId"
+	];
+	readonly "search.records": readonly [
+		"query",
+		"collections",
+		"entityTypes",
+		"limit",
+		"prefix"
+	];
+	readonly "sessions.ask": readonly [
+		"id",
+		"slot"
 	];
 	readonly "sessions.get": readonly [
 		"id"
@@ -7668,6 +7725,12 @@ export interface PodForecastsAnswer {
 	forecasts: PodForecast[];
 }
 declare const CELL_BRIDGE_WRITE_OPS: {
+	readonly act: {
+		readonly action: "slug64!";
+		readonly fingerprint: "string!";
+		readonly input: "object!";
+		readonly subjectId: "uuid!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -7680,6 +7743,14 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly run_capability: {
+		readonly params: "object";
+		readonly verbId: "string!";
+	};
+	readonly run_playbook: {
+		readonly params: "object";
+		readonly playbookId: "uuid!";
 	};
 	readonly update_entity: {
 		readonly expectedStatus: "string|null";
@@ -11905,150 +11976,27 @@ export interface GuidelineValue {
 	text: string;
 	posture?: "auto" | "propose";
 }
-/**
- * EventRecord - Database representation of an event
- *
- * This is the format returned from the database.
- * It maps directly to the events table structure.
- */
-export interface EventRecord {
-	id: string;
-	timestamp: Date;
-	subjectId: string;
-	subjectType: string;
-	eventType: string;
-	userId: string;
-	data: Record<string, unknown>;
-	metadata?: Record<string, unknown>;
-	version: number;
-	causationId?: string;
-	correlationId?: string;
-	source: string;
-	isAgent?: boolean;
-	agentUserId?: string;
-	agentType?: string;
-	model?: string;
-	provider?: string;
-	costUsd?: number | null;
-	tokensIn?: number;
-	tokensOut?: number;
-	tokensTotal?: number;
-	latencyMs?: number;
-	toolCount?: number;
-	runStatus?: string;
-	finishReason?: string;
-	workspaceId?: string;
-	proposalId?: string;
-	sessionId?: string;
-	appId?: string;
-	ceilingExempt?: boolean;
-}
-/**
- * One bucket of agent-run spend — a UTC day, or the whole window (`total`).
- *
- * `costUsd === null` means NOT "$0": it means no run in the bucket carried a
- * known price. Read it together with `costedRunCount` / `uncostedRunCount`
- * before rendering any currency. Same contract for `tokensIn` / `tokensOut`.
- */
-export interface AgentSpendBucket {
-	/** SUM of the known prices. null = nothing in this bucket had a known price. */
-	costUsd: number | null;
-	tokensIn: number | null;
-	tokensOut: number | null;
-	/** All runs in the bucket, priced or not. */
-	runCount: number;
-	/** Runs with `run_status = 'failed'`. */
-	failedCount: number;
-	/** Runs the provider DID report a price for — the denominator of `costUsd`. */
-	costedRunCount: number;
-	/** Runs with NO reported price. `> 0` means `costUsd` is a FLOOR, not a total. */
-	uncostedRunCount: number;
-}
-/** A single UTC calendar day of the window. */
-export interface AgentSpendDay extends AgentSpendBucket {
-	/** UTC calendar day, ISO `YYYY-MM-DD`. */
-	day: string;
-}
-export interface AgentSpendSummary {
-	/** Every UTC day in the window, oldest → newest, gaps filled with empties. */
-	days: AgentSpendDay[];
-	/** The whole window, aggregated in the SAME SQL pass as `days`. */
-	total: AgentSpendBucket;
-	/** Inclusive window bounds as UTC calendar days (ISO `YYYY-MM-DD`). */
-	windowStart: string;
-	windowEnd: string;
-}
-declare const EVENT_ACTIONS: readonly [
-	"create",
-	"update",
-	"delete",
-	"archive",
-	"restore"
+declare const PROMOTE_TO_BODY_REFUSALS: readonly [
+	"not_body_property",
+	"empty_value",
+	"body_exists",
+	"agent_caller"
 ];
-export type EventAction = (typeof EVENT_ACTIONS)[number];
-/** Minimal message fields for list/preview */
-export interface LinkedMessagePreview {
-	id: string;
-	channelId: string;
-	role: string;
-	content: string;
-	timestamp: Date;
-	userId: string;
-}
-export interface LinkedMessageItem {
-	link: MessageLink;
-	message: LinkedMessagePreview;
-}
+export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
+declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
+	"edited_since",
+	"not_promoted"
+];
+export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
 /**
- * A property key the caller wrote that the profile does not model.
- * Reported, never rejected — see `ValidationResult.unmodeled`.
- */
-export interface UnmodeledProperty {
-	key: string;
-	/** Closest VALID property slug, when one is close enough to be a likely typo. */
-	didYouMean?: string;
-	/** The kind's status field the value was moved to (a batch create). */
-	movedTo?: string;
-}
-/**
- * One field a profile MODELS, as a writer needs it before the write: the key,
- * its type and the constraints `validateConstraints` below enforces. Without
- * it an agent told "`price` is unmodeled" could only guess what IS modelled
- * (fb1020: `offer` reported `price`/`description` unmodeled; a decision
- * `summary` over its 500-char limit rejected a whole 8-entity capture).
- * Flags are present only when true / set, so the list stays short.
- */
-export interface ModeledField {
-	key: string;
-	/** valueType: string | number | boolean | date | entity_id | array | object | secret */
-	type: string;
-	required?: true;
-	/** The closed set of admissible values (the one option resolver). */
-	options?: string[];
-	maxLength?: number;
-	minLength?: number;
-	min?: number;
-	max?: number;
-	format?: string;
-	/** This field is the kind's lifecycle: it moves through the status door. */
-	lifecycle?: true;
-}
-/**
- * One property a write cannot carry as it stands, in a shape a repair reads.
+ * Field errors of a refused input: dotted input path (`items.0.title`) →
+ * the messages for that field; `""` is the input as a whole.
  *
- *  - `not_in_options`: a value outside the field's closed set (`options` on
- *    its {@link ModeledField}); `rejected` holds the values refused, and
- *    `didYouMean` the allowed one a single typo away, when there is one.
- *  - `required`: a required field with no value and no default.
- *  - `invalid`: any other refusal (type, length, range); `message` says which.
+ * The pod sends it as tRPC `error.data.fieldErrors` and as `fieldErrors` on a
+ * Hub REST 400, built from the Zod refusal (messages only, never the values
+ * the caller sent). Absent when the refusal is not a validation one.
  */
-export interface PropertyIssue {
-	key: string;
-	kind: "invalid" | "not_in_options" | "required";
-	message: string;
-	rejected?: string[];
-	didYouMean?: string;
-}
+export type FieldErrors = Record<string, string[]>;
 declare const VIEW_FILTER_OPERATORS: readonly [
 	"equals",
 	"not_equals",
@@ -12114,315 +12062,14 @@ export interface EntityQuery {
 	/** Group by field (for kanban, timeline) */
 	groupBy?: string;
 }
-/**
- * Column definition for views
- */
-export interface ViewColumn {
-	id: string;
-	field: string;
-	title?: string;
-	valueType?: string;
-	indexed?: boolean;
-	visible?: boolean;
-	width?: number;
-}
-export interface BackfillTeamPersonBridgeResult {
-	scanned: number;
-	created: number;
-	linked: number;
-	updated: number;
-	skipped: number;
-	errors: number;
-}
-export interface ProjectDedupCandidate {
-	id: string;
-	name: string;
-	/** Token-set overlap score with the requested name. */
-	score: number;
-}
-/**
- * The transition, as the event carries it (`entity.transition.completed`) —
- * the entity half of the ONE transition shape (`@synap-core/types/lifecycle`;
- * goals and sessions write the same base, `work-unit-transition.ts`).
- */
-export type StatusTransition = LifecycleTransitionPayload;
-export type ApplyStatusMoveResult = {
-	status: "moved";
-	transition: StatusTransition;
-} | {
-	current: string;
-	status: "unchanged";
-} | {
-	actual: string | null;
-	expectedFrom: string | null;
-	status: "conflict";
-} | {
-	code: "UNKNOWN_OPTION" | Extract<MoveHoldDecision, {
-		ok: false;
-	}>["code"];
-	reason: string;
-	status: "refused";
-};
-declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
-	"document",
-	"entity"
+declare const EVENT_ACTIONS: readonly [
+	"create",
+	"update",
+	"delete",
+	"archive",
+	"restore"
 ];
-export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
-/**
- * What ONE key may touch: the UNION of its active grant scopes. A request is
- * permitted when ANY scope permits it on its own — scopes never combine, so an
- * app approved for "create People in Sales" and "read Notes in Finance" holds
- * two scopes and can NOT create People in Finance (one flattened scope would
- * have been the cross product). Never empty: a revoked/expired grant arrives as
- * one deny-all scope (`permissions: []`).
- */
-export interface KeyGrant {
-	readonly scopes: readonly GrantScope[];
-	/**
-	 * The APPLICATION this credential acts as (`grants.client_id` = the app's
-	 * `public_id`), or null for a bare key. Attribution, and never a widening:
-	 * the one place it is enforced TIGHTENS — an app's run of an outward verb
-	 * always proposes (`@synap/capability-gate`, decision 4A).
-	 */
-	readonly clientId: string | null;
-}
-/**
- * What a key may touch, as a key list shows it:
- *   - `ungranted` — it never had a grant: it may touch NOTHING (P5);
- *   - `granted`   — `grants` holds every live one (a key holds a SET);
- *   - `ended`     — it had grants and none is live: it may touch NOTHING.
- */
-export type KeyAccess = "ended" | "granted" | "ungranted";
-declare const COMPUTER_BELONGS_TO: readonly [
-	"person",
-	"agent",
-	"shared"
-];
-export type ComputerBelongsTo = (typeof COMPUTER_BELONGS_TO)[number];
-/**
- * Where a run ran, DERIVED at read time from what already exists (a box run's
- * lease, a session's runner row, an agent's computer, an agent's reach), never
- * stored beside `executor`. Where CODE runs stays `skills.execution_mode`.
- *   - `pod`: the pod itself ran it (automations, captures, chat, a sync skill,
- *     an agent the pod runs);
- *   - `computer`: a computer ran it — `computer` names it;
- *   - `outside`: an agent outside the pod with no computer of record.
- * `null` on the run = nothing records where (a box run still queued, a session
- * nobody worked yet): unknown, never "the pod".
- */
-export type RunWhereKind = "computer" | "outside" | "pod";
-export interface RunWhere {
-	kind: RunWhereKind;
-	/** Set when `kind` is `computer`. */
-	computer: {
-		belongsTo: ComputerBelongsTo | null;
-		id: string;
-		name: string;
-	} | null;
-}
-declare const CONNECTION_NOTIFY_LEVELS: readonly [
-	"everything",
-	"problems",
-	"nothing"
-];
-export type ConnectionNotifyLevel = (typeof CONNECTION_NOTIFY_LEVELS)[number];
-/**
- * One of an app's keys, as the detail surface shows it. Carries no secret:
- * `api_keys` holds a bcrypt hash only. `keyPrefix` is the SCHEME
- * (`synap_hub_live_` …), not the key's own opening characters — those are not
- * stored anywhere and cannot be recovered.
- */
-export interface AppKeySummary {
-	id: string;
-	keyName: string;
-	keyPrefix: string;
-	createdAt: Date;
-	lastUsedAt: Date | null;
-	usageCount: number;
-	isActive: boolean;
-	revokedAt: Date | null;
-	/** `null` = never expires. What "Key expired" is read from. */
-	expiresAt: Date | null;
-}
-/**
- * A user's own explicit choice for one kind's content, read from their
- * binding HISTORY, revoked rows included:
- *   - `"source"` — their latest binding is live and opens the source app;
- *   - `"synap"`  — their latest binding is live and renders in Synap, or they
- *     unbound it (a tombstone with nothing newer: rebinding always inserts a
- *     newer row, so a revoked latest row is an explicit unbind);
- *   - `null`     — they never bound this kind.
- *
- * Resolution sources cannot answer this: after an unbind the ladder falls to
- * the profile or default rung exactly as for someone who never chose.
- */
-export type UserRendererChoice = "source" | "synap" | null;
-export type ResolutionRung = 1 | 2 | 3 | 4 | 5 | 6;
-export interface WorkspaceCandidate {
-	id: string;
-	name: string;
-}
-export interface WorkspacePlacement {
-	/** The resolved lens — `null` means pod-wide (visible in every workspace). */
-	workspaceId: string | null;
-	/** Which rung decided (for telemetry + explainability, invariant I6). */
-	rung: ResolutionRung;
-	/** Code-generated, auditable reason. Never references a non-member workspace. */
-	reason: string;
-	/** 1.0 for deterministic rungs (1–4, 6); the hint's confidence for rung 5. */
-	confidence: number;
-	/**
-	 * The reduced set surfaced when a rung couldn't pick a single winner.
-	 * When `ask` is true, `candidates[0]` IS the suggested workspace.
-	 */
-	candidates: WorkspaceCandidate[];
-	/**
-	 * A suggestion the caller must confirm before moving. Set by EVERY rung-5
-	 * resolution (a rung-5 AI guess proposes, it never acts), regardless of
-	 * routing mode. `workspaceId` stays on the ambient workspace when this is
-	 * true, so ignoring it is safe — it means "didn't move", never "didn't write".
-	 */
-	ask: boolean;
-}
-/**
- * 3.5 is deliberately fractional: the declared-focus rung was inserted BETWEEN
- * the channel and relational rungs, and renumbering 4 → 5 would silently move
- * every existing assertion and telemetry value that already means "relational
- * gravity".
- */
-export type ProjectResolutionRung = 1 | 2 | 3 | 3.5 | 4;
-export type BackupHealth = "failed" | "never" | "ok" | "stale" | "suspect";
-/** What a run used: recorded in the run's definition snapshot. */
-export interface GuidanceUsed {
-	ref: string;
-	label: string;
-	/** Content hash of the item (its declaration and current rows). */
-	hash: string;
-	rows: Array<{
-		id: string;
-		replaces?: string;
-		version: string | null;
-	}>;
-}
-export interface GuidanceLeftOut {
-	ref: string;
-	label: string;
-	/** Over the budget: how the agent loads it. Not available: why. */
-	reason: string;
-}
-export interface RenderedGuidance {
-	/** The section; "" when the playbook declares no guidance. */
-	text: string;
-	/** cyrb53 of `text`; `null` when there is no section. */
-	hash: string | null;
-	/** The items rendered in full, in declared order. */
-	used: GuidanceUsed[];
-	/** Items left out to stay within the budget (named in the section). */
-	demoted: Array<GuidanceLeftOut & {
-		hash: string;
-	}>;
-	/** Items with no current version (named in the section). */
-	missing: GuidanceLeftOut[];
-	/** Estimated tokens of the heading plus the rendered items. */
-	tokens: number;
-}
-/** What a run records in its definition snapshot under `guidance`. */
-export type GuidanceSnapshot = {
-	demoted: RenderedGuidance["demoted"];
-	hash: string | null;
-	missing: GuidanceLeftOut[];
-	status: "ok";
-	used: GuidanceUsed[];
-} | {
-	error: string;
-	status: "unavailable";
-};
-/**
- * Write-free preview of what `createWorkspaceFromDefinition` WOULD do to the pod
- * catalog — computed by running the REAL create-path resolver
- * (`resolveProfileForApply`) with `dryRun:true`, so a template author (notably
- * an AI that can't dogfood) sees profileKind conflicts and other resolution
- * failures at install time BEFORE anything is written.
- *
- * The shape mirrors `ReconcileReport` where the two overlap — the resolver is
- * the ONE shared door, so `create`/`reused`/`conflicts`/`deferred` mean exactly
- * what the create loop and the reconcile loop do with the same `resolution`.
- */
-export interface WorkspacePreflightReport {
-	dryRun: true;
-	/**
-	 * `true` when the apply would complete with NO skips/orphans: no structural
-	 * validation errors, no profileKind conflicts, no unresolved entityLinks, no
-	 * scope-orphaned views. `deferred` and `scopeConflicts` are ADVISORY (the
-	 * apply still succeeds) and do NOT flip this false.
-	 */
-	ok: boolean;
-	/** Structural / cross-reference errors (same set the create door throws on). */
-	validationErrors: string[];
-	profiles: {
-		/**
-		 * Declared slug matches an existing profile of a DIFFERENT profileKind
-		 * (kind vs role). The create door SKIPS these entirely — never overlaid,
-		 * never mutated. The load-bearing thing a template author must see.
-		 */
-		conflicts: Array<{
-			declaredKind: string;
-			existingKind: string;
-			slug: string;
-		}>;
-		/** Slugs that don't exist pod-wide → a fresh profile would be CREATED. */
-		create: string[];
-		/**
-		 * A same-slug profile exists but could not be safely promoted to shared
-		 * (another user's private row, or the pod-wide seat is held by a
-		 * soft-deleted shared row), so a DUPLICATE workspace-scoped profile would be
-		 * created. Advisory — the apply still succeeds.
-		 */
-		deferred: Array<{
-			reason: string;
-			slug: string;
-		}>;
-		/** Slugs resolving to an existing pod profile (grant / promote-and-share). */
-		reused: string[];
-		/**
-		 * Declared `scope`/`entityScope` on a REUSED slug diverges from the live
-		 * row. Advisory: the row is reused untouched, the declared scope NOT applied
-		 * (the first creator owns placement/visibility).
-		 */
-		scopeConflicts: Array<{
-			declaredEntityScope: "pod" | "workspace" | null;
-			declaredScope: string;
-			existingEntityScope: string;
-			existingScope: string;
-			slug: string;
-		}>;
-	};
-	/**
-	 * entityLinks whose source or target profile would NOT resolve (because that
-	 * profile is a kind CONFLICT and gets skipped) — the relation would be
-	 * silently dropped at apply. `"source → target (type)"`.
-	 */
-	entityLinks: {
-		unresolved: string[];
-	};
-	/**
-	 * Structured views that declare a `scopeProfileSlug(s)` where NONE resolve
-	 * (the scoping profile is a skipped conflict) — the view would be created
-	 * scope-less (orphaned). View name.
-	 */
-	views: {
-		wouldOrphan: string[];
-	};
-}
-export type PackageDependencyKind = "automation" | "capability" | "cell" | "skill" | "view" | "workflow" | "workspace";
-export type PackageDependencyRelation = "compose" | "require";
-export type RecordSessionSpawnResult = {
-	linked: true;
-	suspendedIntentRecorded: boolean;
-} | {
-	linked: false;
-	reason: "parent_not_found" | "self_parent";
-};
+export type EventAction = (typeof EVENT_ACTIONS)[number];
 /**
  * REACH — what something that acts on its own can touch outside the pod, and
  * the ONE set of words every surface says it with.
@@ -14088,439 +13735,753 @@ export interface ProposalMaterializedRecord {
 		winnerId: string;
 	};
 }
-declare const FLOOR_CLASS_PATTERNS: readonly [
-	"@agent-defines-kinds",
-	"@agent-builds-structure"
+declare enum MessageLinkTargetType {
+	ENTITY = "entity",
+	DOCUMENT = "document",
+	PROPOSAL = "proposal",
+	MESSAGE = "message",
+	EVENT = "event",
+	USER = "user",
+	WORKSPACE = "workspace",
+	VIEW = "view",
+	RELATION = "relation",
+	PROJECT = "project",
+	TAG = "tag",
+	ROLE = "role",
+	API_KEY = "apiKey",
+	SKILL = "skill",
+	AGENT = "agent",
+	CHAT_THREAD = "chatThread",
+	TEMPLATE = "template",
+	INBOX_ITEM = "inboxItem"
+}
+declare enum MessageLinkRelationshipType {
+	CREATED = "created",// Message created this object
+	UPDATED = "updated",// Message updated this object
+	REFERENCES = "references",// Message references/mentions this object
+	APPROVES = "approves",// Message approves this proposal
+	REJECTS = "rejects",// Message rejects this proposal
+	COMMENTS = "comments",// Message is a comment on this object
+	REVIEWS = "reviews",// Message reviews this object
+	RESPONDS_TO = "responds_to",// Message responds to another message
+	QUOTES = "quotes",// Message quotes this object
+	CONTEXT = "context"
+}
+export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
+export interface SentenceAction {
+	type: ActionType | null;
+	config: Record<string, unknown>;
+}
+declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
+	"entity",
+	"document",
+	"proposal",
+	"relation",
+	"link",
+	"role",
+	"project",
+	"workspace",
+	"view",
+	"skill",
+	"template",
+	"tool",
+	"apiKey",
+	"focus_session",
+	"command",
+	"capture",
+	"notification",
+	"proactive",
+	"feed",
+	"hydration",
+	"connector_sync",
+	"channel_message",
+	"external_message",
+	"external_webhook",
+	"messaging_account",
+	"inbox_item"
 ];
-export type FloorClassPattern = (typeof FLOOR_CLASS_PATTERNS)[number];
-export interface ReversibleDefaultState {
-	enabled: boolean;
-	/** The active row, so a surface can open it; null when off. */
-	ruleId: string | null;
+export type TriggerSubjectCategory = (typeof TRIGGER_SUBJECT_CATEGORIES)[number];
+export type ActionVerb = "approved" | "closed" | "completed" | "created" | "deleted" | "received" | "rejected" | "transitioned" | "updated";
+export type ConditionOperator = "changed_to" | "contains" | "greater_than" | "is" | "is_false" | "is_not" | "is_true" | "is_within" | "less_than" | "starts_with";
+export interface ConditionRow {
+	id: string;
+	key: string;
+	operator: ConditionOperator;
+	value: string;
 }
-declare const POD_NUMBER_SETTINGS: {
-	readonly "governance.own_work_fresh_hours": {
-		readonly default: 24;
-		readonly max: 168;
-		readonly min: 1;
-		readonly parameterOf: "@own-organise";
-	};
-	readonly "governance.project_evidence_min": {
-		readonly default: 5;
-		readonly max: 50;
-		readonly min: 0;
-	};
-};
-export type PodNumberSettingKey = keyof typeof POD_NUMBER_SETTINGS;
-declare const POD_CHOICE_SETTINGS: {
-	readonly "governance.read_recipe_trust": {
-		readonly default: "official";
-		readonly options: readonly [
-			"official",
-			"official_and_mine"
-		];
-	};
-};
-export type PodChoiceSettingKey = keyof typeof POD_CHOICE_SETTINGS;
-declare const LIBRARY_STORAGES: readonly [
-	"pod",
-	"computer",
-	"provider"
-];
-export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
-declare const APP_KIND: "app";
-declare const APP_TYPES: readonly [
-	"site",
-	"private-app",
-	"landing"
-];
-export type AppType = (typeof APP_TYPES)[number];
-declare const APP_MADE_BY: readonly [
-	"website-factory",
-	"playbook"
-];
-export type AppMadeBy = (typeof APP_MADE_BY)[number];
-declare const APP_READ_SCOPES: readonly [
-	"space",
-	"pod"
-];
-export type AppReadScope = (typeof APP_READ_SCOPES)[number];
-/** One kind the app reads (`reads`): kinds, never entity ids. */
-export interface AppRead {
-	kind: string;
-	scope: AppReadScope;
-}
-/** Why a declared `relation` was not written to `relation_def_id`. */
-export type PropertyRelationRefusedReason = 
-/** The owning profile never entered `profileMap` (kind conflict → skipped). */
-"owner-profile-unresolved"
-/** No relation_def with this slug resolves in this workspace's lens. */
- | "relation-def-not-found"
-/** No profile-owned property-def with this slug exists on the owning profile. */
- | "property-def-not-found"
-/** The live def is not an `entity_id`: no value of it can be linked. */
- | "property-not-entity-id"
-/** `visible_to` / `belongs_to_project` are exposure relations: they have their own doors. */
- | "exposure-relation"
-/** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
- | "shared-property-def"
-/** Another property of the SAME kind already declares the same relation. */
- | "duplicate-relation"
-/** Reading the live defs failed (transient) — retried on the next reconcile. */
- | "read-failed"
-/** The UPDATE failed — retried on the next reconcile. */
- | "write-failed";
-export interface PropertyRelationEntry {
-	profile: string;
-	slug: string;
-	relation: string;
-}
-export interface PropertyRelationResolutionReport {
-	/** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
-	set: Array<PropertyRelationEntry & {
-		replaced?: true;
-	}>;
-	/** Declarations not applied, each with why. Never silent. */
-	refused: Array<PropertyRelationEntry & {
-		message: string;
-		reason: PropertyRelationRefusedReason;
-	}>;
-}
-declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
-	"purpose",
-	"goal",
-	"framing",
-	"expertise",
-	"collect",
-	"openingQuestions",
-	"doneWhen",
-	"anchors",
-	"fetch",
-	"intents"
-];
-export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
-export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
-export interface BriefFieldConflict {
-	field: SpaceBriefSeededField;
-	/** `edited` = the user changed a value the template since changed too;
-	 *  `unstamped` = a value written before the stamp existed differs from the
-	 *  template, so this pass cannot tell template from user. */
-	reason: "edited" | "unstamped";
-}
-export interface SpaceBriefConvergence {
-	/** The brief to store; `null` when nothing changes (no write needed). */
-	next: WorkspaceSpaceBrief | null;
-	/** The marker to store alongside `next` (or alone, when only stamps move). */
-	nextSeed: SpaceBriefSeed | null;
-	outcomes: Partial<Record<SpaceBriefSeededField, BriefFieldOutcome>>;
-	conflicts: BriefFieldConflict[];
-}
-/** Why a declared `targetProfileSlug` did not become a `target_profile_id`. */
-export type PropertyTargetUnresolvedReason = 
-/** The owning profile never entered `profileMap` (kind conflict → skipped). */
-"owner-profile-unresolved"
-/** The target slug resolves to no profile visible in this workspace's lens. */
- | "target-profile-unresolved"
-/** No property-def with this slug exists on the owning profile. */
- | "property-def-not-found"
-/** The live def is not an `entity_id` — a target would be meaningless. */
- | "property-not-entity-id"
-/** Reading the live def failed (transient) — retried on the next reconcile. */
- | "read-failed"
-/** The def resolved but the UPDATE failed — retried on the next reconcile. */
- | "write-failed";
-export interface PropertyTargetEntry {
-	profile: string;
-	slug: string;
-	targetProfileSlug: string;
-}
-export interface PropertyTargetResolutionReport {
-	/** Defs whose NULL `target_profile_id` was filled in by this pass. */
-	set: PropertyTargetEntry[];
-	/** Declared targets left NULL — non-fatal, surfaced rather than swallowed. */
-	unresolved: Array<PropertyTargetEntry & {
-		reason: PropertyTargetUnresolvedReason;
-	}>;
+export type CronFrequency = "custom" | "daily" | "hourly" | "monthly" | "weekdays" | "weekly";
+export interface SentenceTrigger {
+	triggerType: "cron" | "event";
+	subjectCategory?: TriggerSubjectCategory;
+	profileSlug?: string;
+	/**
+	 * `"role"` when an ENTITY trigger's `profileSlug` names a ROLE (Kind +
+	 * Facets). Only `created` reads it: a role is never created, it is
+	 * ATTACHED, so "a lead is created" compiles to the facet-attach event
+	 * (`entity_facet.attach.completed`, see {@link buildEventPattern}).
+	 * Absent = a kind — every rule written before roles could be subjects.
+	 */
+	profileKind?: "kind" | "role";
+	actionVerb?: ActionVerb;
+	conditions?: ConditionRow[];
+	cronFrequency?: CronFrequency;
+	cronTime?: string;
+	cronDays?: number[];
+	cronDayOfMonth?: number;
+	cronTimezone?: string;
 }
 /**
- * INSTALL LAYER — one axis of "did this install fully land?".
- *
- * Prior art is K8s `status.conditions[]`: a LIST of typed axes, not a boolean,
- * so an object can honestly report "the workspace exists and is usable, but
- * this layer is degraded". dpkg's `iF` half-configured state and Terraform's
- * partially-updated state are the same idea — record the partial, name it, and
- * give the caller a read door, rather than rolling back or claiming success.
- *
- * WHY THIS EXISTS. A workspace install has two layers:
- *   1. `template-reconcile` — profiles / property-defs / views / entity links
- *      (`reconcileWorkspaceFromDefinition`).
- *   2. `post-workspace` — capabilities / playbooks / automations / loops / cells
- *      / action placements (`applyPackagePostWorkspace`).
- * Layer 2 failing does NOT make the workspace unusable, so `createFromDefinition`
- * deliberately does not throw — but it also had nowhere to SAY so, and therefore
- * returned a clean report for an install whose living layers all failed. The
- * applier already stamps the durable half of this truth into
- * `workspace.settings` (`provisioningStatus:"failed"`, `failedStep`,
- * `failedStepError`, projected by Hub `GET /workspaces`); this is the
- * response-shaped half, for the caller that is holding the install result right
- * now.
- *
- * OPTIONAL BY CONTRACT. Both UI consumers derive their type via
- * `RouterOutputs[...]`, so an optional field keeps them compiling and lets each
- * surface opt in to rendering it. ABSENT means "no layer reported a failure",
- * never "unknown".
+ * The whole sentence a rule editor edits: a trigger (null until chosen), the
+ * WHERE conditions, and the ordered THEN actions. This is the canonical shape
+ * both editor lineages hold in state and pass through the converters below.
  */
-export interface InstallLayerReport {
-	/** Which install layer this axis describes. */
-	layer: "post-workspace" | "template-reconcile";
-	/** `applied` = the layer ran to completion. `failed` = it threw; the workspace
-	 *  itself still exists and the install is resumable (re-run to resume). */
-	status: "applied" | "failed";
-	/** Operator-facing failure detail. Present only for `failed`. */
-	message?: string;
+export interface RuleSentenceValue {
+	trigger: SentenceTrigger | null;
+	conditions: ConditionRow[];
+	actions: SentenceAction[];
 }
-export interface ReconcileReport {
-	workspaceId: string;
-	dryRun: boolean;
-	settings: {
-		merged: string[];
+/** A narrowing the text asked for, before any property is resolved. */
+export interface ParsedClause {
+	/** The property words exactly as typed — `"deadline"`, `"total amount"`. */
+	field: string;
+	operator: ConditionOperator;
+	/** A window key, a literal, or `''` for a valueless operator. */
+	value: string;
+}
+declare const IMPORT_PHASES: readonly [
+	"collecting",
+	"curating",
+	"building",
+	"done"
+];
+export type ImportPhase = (typeof IMPORT_PHASES)[number];
+declare const IMPORT_CONTENT_STATUSES: readonly [
+	"readable",
+	"captions",
+	"file",
+	"needs_file",
+	"title_only"
+];
+export type ImportContentStatus = (typeof IMPORT_CONTENT_STATUSES)[number];
+declare const IMPORT_ITEM_DECISIONS: readonly [
+	"keep",
+	"later",
+	"exclude"
+];
+export type ImportItemDecision = (typeof IMPORT_ITEM_DECISIONS)[number];
+declare const IMPORT_GROUP_OUTPUTS: readonly [
+	"things",
+	"list",
+	"project",
+	"tool",
+	"template",
+	"rule"
+];
+export type ImportGroupOutput = (typeof IMPORT_GROUP_OUTPUTS)[number];
+declare const IMPORT_PLATFORMS: readonly [
+	"youtube",
+	"instagram",
+	"tiktok",
+	"x",
+	"linkedin",
+	"github",
+	"web"
+];
+export type ImportPlatform = (typeof IMPORT_PLATFORMS)[number];
+/** A preview card, read from oEmbed / OpenGraph / the upload — never the body. */
+export interface ImportItemCard {
+	title?: string;
+	description?: string;
+	imageUrl?: string;
+	authorName?: string;
+	siteName?: string;
+	durationSeconds?: number;
+}
+export interface ImportItemSource {
+	kind: "file" | "text" | "url";
+	url?: string;
+	host?: string;
+	platform?: ImportPlatform;
+	filename?: string;
+	mimeType?: string;
+	sizeBytes?: number;
+	/**
+	 * The document holding the item's bytes when they are not on the item's own
+	 * row — a file the person attached later to a `needs_file` link.
+	 */
+	documentId?: string;
+}
+export interface ImportGroup {
+	/** Stable within the import (slug-like). */
+	key: string;
+	name: string;
+	/** The person's instruction for the whole group; every item inherits it. */
+	note?: string;
+	/** Who made the group: the AI, the person, or the deterministic fallback (`rule` — by platform / host / file type, no AI). */
+	origin: "ai" | "rule" | "user";
+	/** What Build should propose for this group. */
+	outputs: ImportGroupOutput[];
+	/** One line: why the AI grouped these (shown behind "Why these"). */
+	reason?: string;
+	/** Set while a Build holds the group (cleared when it lands or fails). */
+	buildingAt?: string;
+	/** Set once the group was built. */
+	builtAt?: string;
+	buildProposalId?: string;
+}
+/** One staged item as every client reads it (`imports.get`). */
+export interface ImportItemView {
+	/** The staged source document's id. */
+	id: string;
+	title: string;
+	source: ImportItemSource;
+	card?: ImportItemCard;
+	contentStatus: ImportContentStatus;
+	decision: ImportItemDecision;
+	note?: string;
+	groupKeys: string[];
+	stagedAt: string;
+}
+export interface ImportView {
+	sessionId: string;
+	title: string;
+	phase: ImportPhase;
+	origin?: string;
+	groups: ImportGroup[];
+	items: ImportItemView[];
+	counts: ImportCounts;
+	/** Opaque cursor when more items exist (`imports.get({ cursor })`). */
+	nextCursor?: string | null;
+}
+export interface ImportCounts {
+	items: number;
+	keep: number;
+	later: number;
+	excluded: number;
+	groups: number;
+	groupsWithNote: number;
+	ungrouped: number;
+}
+/**
+ * Why one item was not read by Build. `unreadable`: its content could not be
+ * read or structured (no captions reader, the page did not answer, the AI
+ * failed on it) — it was filed from its title and card only.
+ */
+export type ImportBuildSkipReason = "excluded" | "later" | "needs_file" | "unreadable";
+/** Result of `imports.build`. `proposed` is success: the bundle awaits review. */
+export interface ImportBuildResult {
+	status: "applied" | "proposed" | "refused";
+	proposalId?: string;
+	reason?: string;
+	read: number;
+	skipped: Array<{
+		itemId: string;
+		reason: ImportBuildSkipReason;
+	}>;
+	/** Existing Templates / Rules the group matched — reused, not proposed again. */
+	matched?: Array<{
+		id: string;
+		kind: "rule" | "template";
+		name: string;
+	}>;
+	/** The Tools/Templates/Rules were written from the note alone (the AI did not answer). */
+	infrastructureDegraded?: boolean;
+}
+/** Result of `import.stage`. A refused item keeps its input index so the door can say which one. */
+export interface ImportStageResult {
+	sessionId: string;
+	staged: Array<{
+		deduplicated: boolean;
+		itemId: string;
+	}>;
+	refused: Array<{
+		index: number;
+		reason: string;
+	}>;
+}
+/** One open import in `import.list` (newest first). */
+export interface ImportListEntry {
+	sessionId: string;
+	title: string;
+	phase: ImportPhase;
+	origin?: string;
+	counts: ImportCounts;
+	updatedAt: string;
+}
+/** Result of `import.group`: the view, plus whether the AI pass fell back to the deterministic one. */
+export type ImportGroupResult = ImportView & {
+	groupingDegraded?: boolean;
+};
+declare const URL_READ_BLOCK_REASONS: readonly [
+	"login_wall",
+	"paywall",
+	"challenge",
+	"ip_reputation",
+	"not_found",
+	"private",
+	"unsupported",
+	"needs_reader"
+];
+export type UrlReadBlockReason = (typeof URL_READ_BLOCK_REASONS)[number];
+declare const URL_READ_NEXT_STEPS: readonly [
+	"open_in_my_browser",
+	"attach_file",
+	"install_reader",
+	"enable_reader",
+	"connect_reader",
+	"retry_later"
+];
+export type UrlReadNextStep = (typeof URL_READ_NEXT_STEPS)[number];
+declare const URL_READ_FAILURE_CLASSES: readonly [
+	"rate_limited",
+	"unavailable",
+	"network",
+	"extract_busy",
+	"extract_timeout",
+	"extract_failed",
+	"auth",
+	"refused",
+	"bad_output",
+	"unknown"
+];
+export type UrlReadFailureClass = (typeof URL_READ_FAILURE_CLASSES)[number];
+/** Who read it. Stamped by the door that ran the reader — a reader never self-stamps. */
+export interface ReaderStamp {
+	/**
+	 * `builtin:<rung>` — `builtin:article` (the pod fetched the page),
+	 * `builtin:page` (the page the person's browser sent), `builtin:policy`
+	 * (refused before any request), `builtin:adapter:<site>` (a site adapter,
+	 * e.g. `builtin:adapter:youtube` for its oEmbed) — or a reader verb id.
+	 */
+	id: string;
+	name: string;
+	capabilityId?: string;
+	verbId?: string;
+	contentHash?: string;
+	correlationId?: string;
+	/** true when the read ran on the person's paid account */
+	billed: boolean;
+	/** ISO timestamp */
+	readAt: string;
+}
+declare const READER_OFFER_STATES: readonly [
+	"ready",
+	"enable",
+	"connect",
+	"install",
+	"unavailable"
+];
+export type ReaderOfferState = (typeof READER_OFFER_STATES)[number];
+/** One reader the Library can offer for an item. Computed live, never stored. */
+export interface UrlReaderOffer {
+	readerId: string;
+	name: string;
+	/** a `@synap-core/types/service-marks` id */
+	serviceId?: string;
+	verbId?: string;
+	capabilityId?: string;
+	/**
+	 * The `skills` row backing the verb (installed readers only): the id
+	 * `capabilities.setToolEnabled({ skillId, enabled: true })` turns on for an
+	 * `enable` offer. Absent when no backing skill row is visible to the person
+	 * (open the capability's page instead) and on install / built-in offers.
+	 */
+	skillId?: string;
+	installSlug?: string;
+	/** `account` = runs on the person's paid account */
+	billing: "account" | "none";
+	state: ReaderOfferState;
+	hint?: string;
+	proposalId?: string;
+	/** the reader that produced the item's current read */
+	current?: boolean;
+	/**
+	 * Per-tap choices this reader DECLARES (its verb takes the matching
+	 * parameter), e.g. `["withVideo"]`. Absent = none. A choice the reader does
+	 * not declare is never sent to it (`library.readWith` drops it).
+	 */
+	options?: ReaderOption[];
+}
+declare const READER_OPTIONS: readonly [
+	"withVideo"
+];
+export type ReaderOption = (typeof READER_OPTIONS)[number];
+declare const LIBRARY_READ_STATUSES: readonly [
+	"read",
+	"not_read",
+	"over_budget",
+	"unreadable",
+	"needs_file",
+	"title_only"
+];
+export type LibraryReadStatus = (typeof LIBRARY_READ_STATUSES)[number];
+declare const LIBRARY_ACTION_KINDS: readonly [
+	"date",
+	"receipt",
+	"contact",
+	"task"
+];
+export type LibraryActionKind = (typeof LIBRARY_ACTION_KINDS)[number];
+export interface LibraryAction {
+	/** Stable within the item (`date-0`, `receipt-0`, …). */
+	id: string;
+	kind: LibraryActionKind;
+	/** The chip's words (`libraryActionLabel`: "Add to calendar", "Add expense", "Add person", "Add task"). Chips stored before 2026-10-13 may carry older words; render `libraryActionLabel(kind)`. */
+	label: string;
+	/** What the chip would file (date, amount + merchant, email, task title…). */
+	value: Record<string, unknown>;
+	/** 0..1. */
+	confidence: number;
+	/** `rule` = a deterministic detector; `ai` = the light read's AI pass. */
+	source: "ai" | "rule";
+	/** Set once the chip was run: the ONE governed proposal it filed. */
+	proposalId?: string;
+}
+/** `documents.metadata.importRead` — written by the light read only. */
+export interface LibraryItemRead {
+	status: LibraryReadStatus;
+	/** A short summary (a few sentences) when `status === "read"`. */
+	summary?: string;
+	/** Characters of body text read. */
+	chars?: number;
+	readAt?: string;
+	suggestedActions: LibraryAction[];
+	/** Who produced this read (the reader door stamps it; a reader never self-stamps). */
+	reader?: ReaderStamp;
+	/**
+	 * Why the reader could not read the link (a blocked read): kept on
+	 * `needs_file` (no reader yet) and `unreadable` (login wall, paywall,
+	 * challenge…) so a client can say WHY and offer the next step.
+	 */
+	blocked?: LibraryReadBlocked;
+	/**
+	 * The read text carries a transcript (labelled in the text): `platform` =
+	 * the site's own captions; `stt` = speech-to-text of the stored video (AI).
+	 */
+	transcript?: {
+		lang?: string;
+		source: "platform" | "stt";
 	};
 	/**
-	 * The space brief's three-way convergence (`settings.onboarding`). Absent
-	 * when this reconcile does not own the brief (no identity: a compose
-	 * overlay or the base-defaults pass). `conflicts` are fields the user edited
-	 * while the template moved too — left alone, reported here.
+	 * Why the last try did not read, as a class — set while a read waits to be
+	 * tried again (`not_read`), on an `unreadable` item, and on a `needs_file`
+	 * item a billed reader gave up on. Absent = the last try did not fail.
 	 */
-	brief?: {
-		conflicts: SpaceBriefConvergence["conflicts"];
-		outcomes: SpaceBriefConvergence["outcomes"];
-		/** A concurrent brief write won the compare-and-set; retried next pass. */
-		raced?: true;
-	};
-	profiles: {
-		added: string[];
-		/**
-		 * Declared slug matched an existing profile of a DIFFERENT profileKind
-		 * (kind vs role). The merge was SKIPPED and the existing row left untouched
-		 * — the caller decides (never a silent kind flip).
-		 */
-		conflicts: Array<{
-			declaredKind: string;
-			existingKind: string;
-			slug: string;
-		}>;
-		/**
-		 * Slugs where an existing same-slug profile was found but could NOT be
-		 * safely promoted (another user's private row, or the pod-wide slug seat is
-		 * held by a soft-deleted shared row), so a DUPLICATE workspace-scoped
-		 * profile was created instead. This is the one branch where the dedup
-		 * keystone knowingly fails to dedup — surfaced, never silent.
-		 */
-		deferred: string[];
-		/**
-		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
-		 * through `setProfilePresentation`. Absent when none moved.
-		 */
-		presentations?: string[];
-		/** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
-		promoted: string[];
-		reused: string[];
-		/**
-		 * Declared `scope`/`entityScope` on a REUSED slug diverged from the live
-		 * row. ADVISORY (unlike `conflicts`, which skips): the profile was still
-		 * reused and the live row left untouched — the declared scope was NOT
-		 * applied. Surfaced so `market install`/reconcile callers can decide whether
-		 * to escalate; the first creator owns placement/visibility.
-		 */
-		scopeConflicts: Array<{
-			declaredEntityScope: "pod" | "workspace" | null;
-			declaredScope: string;
-			existingEntityScope: string;
-			existingScope: string;
-			slug: string;
-		}>;
-	};
-	properties: {
-		/** New overlay/base property-defs added. */
-		added: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/** Template type differs from the live type — NOT changed; needs a decision. */
-		conflicts: Array<{
-			liveType: string;
-			profile: string;
-			slug: string;
-			templateType: string;
-		}>;
-		/** Existing property whose enum options were synced to the template (values added). */
-		enumsUpdated: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/**
-		 * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
-		 * NULL) with this slug, so the template's declaration was NOT applied: a
-		 * global def is shared by every kind that links it, and one template's
-		 * enum/constraints must never narrow it for all of them (the 2026-10-12
-		 * `source` incident). Rename the template's property to claim it. Optional
-		 * so older report fixtures stay valid.
-		 */
-		globalsKept?: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/**
-		 * Lifecycle declarations (0319, work model L1): `declared` = the profile's
-		 * lifecycle link was set (or already was — `unchanged` is not listed);
-		 * `refused` = the template's declaration could not be applied, with why.
-		 * Optional so pre-0319 report fixtures stay valid.
-		 */
-		lifecycles?: {
-			declared: Array<{
-				profile: string;
-				property: string;
-			}>;
-			/** The template's `initialStatus`, filled on a lifecycle that had none. */
-			initial?: Array<{
-				profile: string;
-				status: string;
-			}>;
-			refused: Array<{
-				profile: string;
-				reason: string;
-			}>;
-		};
-		/**
-		 * `entity_id` properties whose declared `relation` (a relation_def slug)
-		 * was written to `property_defs.relation_def_id`, so their values link
-		 * through the property sync; `refused` says why a declaration was not
-		 * applied. Optional so older report fixtures stay valid. See
-		 * `resolve-property-relation-defs.ts`.
-		 */
-		relations?: PropertyRelationResolutionReport;
-		/** Already present (same slug, same type) — left as-is. */
-		skipped: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/**
-		 * `entity_id` properties whose declared `targetProfileSlug` was resolved to
-		 * a live profile and written to `property_defs.target_profile_id` — the key
-		 * the entity picker constrains on. `set` covers defs this run created AND
-		 * pre-existing defs that were still NULL (the backfill); `unresolved` is
-		 * non-fatal, mirroring `entityLinks.unresolved`. See
-		 * `resolve-property-target-profiles.ts`.
-		 */
-		targets: PropertyTargetResolutionReport;
-	};
-	views: {
-		added: string[];
-		deferred: string[];
-		skipped: string[];
-	};
+	failure?: LibraryReadFailure;
 	/**
-	 * Template documents (`utils/template-documents.ts`, the installer the create
-	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
-	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
-	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 * The person's "Read with X" waits on this item (its read was over today's
+	 * budget, or failed and waits for its retry): the reader they chose and when
+	 * that consent ENDS. Also on a `read` item: a re-read (or "Get the
+	 * pictures") waiting BESIDE its read — the status stays `read`. Projected by
+	 * the pod's item views (`library.list` / `group` / `search`), never by
+	 * {@link readLibraryItemRead} (the end depends on the pod's setting). After
+	 * `expiresAt` the pod never runs it: the item goes back to waiting for a
+	 * reader (a read item keeps its read) and the choice is forgotten.
+	 * `library.cancelReadWith` ends it at once. Absent = no remembered choice
+	 * (or it already ended).
 	 */
-	documents: {
-		added: string[];
-		skipped: string[];
-	};
+	consent?: LibraryReadConsent;
+}
+/** A remembered "Read with X" that waits to run (see {@link LibraryItemRead.consent}). */
+export interface LibraryReadConsent {
+	/** The reader id the person chose (`library.readers` offer id). */
+	readerId: string;
+	/** When the person tapped (ISO). */
+	givenAt: string;
+	/** When the consent ends (ISO): `givenAt` + the pod's consent days. */
+	expiresAt: string;
 	/**
-	 * Schema-level links between entity types (relation_defs + profile_relations).
-	 * `added` = a (source, target, type) edge that did not exist and was created.
-	 * `updated` = already present, and its `required` mark was rewritten to
-	 * what the template declares now (`withRequiredLinkMark`).
-	 * `skipped` = already present (idempotent no-op).
-	 * `unresolved` = a source/target profile slug could not be resolved to a live
-	 * profile in this workspace — left untouched, non-fatal.
+	 * The person also chose "with video" (`ReaderOption` `withVideo`) on that
+	 * tap: the waiting read downloads the video too. Absent = without.
 	 */
-	entityLinks: {
-		added: string[];
-		skipped: string[];
-		unresolved: string[];
-		updated: string[];
-	};
+	withVideo?: true;
+}
+/** A failed read's class, as kept on the item. */
+export interface LibraryReadFailure {
+	class: UrlReadFailureClass;
 	/**
-	 * Home bento dashboard merge (an overlay's `bentoLayout` widgets +
-	 * `bentoViewBlocks` views). ADDITIVE: an overlay never overwrites the base's
-	 * dashboard.
-	 *   `created`   = the workspace had no home view yet, so one was created from
-	 *                 the overlay's bento (mirrors the create path).
-	 *   `blocksAdded` = block ids appended below the base blocks (see the merge
-	 *                 semantics in the step-5 comment).
-	 *   `skipped`   = overlay declared no bento, or an existing home view already
-	 *                 rendered every declared view block (nothing to append).
+	 * The failure was temporary (`isTransientUrlReadFailure`: the site, the
+	 * vendor or the pod's AI was down, busy or rate limiting) — a later try may
+	 * read it, so never say "could not be read" for it.
 	 */
-	home: {
-		blocksAdded: string[];
-		created: boolean;
-		skipped: boolean;
-	};
+	transient: boolean;
 	/**
-	 * Sidebar layout merge (an overlay's `layoutConfig.sidebarItems`). Base items
-	 * kept, overlay items appended, deduped by a stable per-kind key. `added` =
-	 * the dedup keys of overlay items appended to the workspace's sidebar.
-	 *
-	 * `primarySurfaceChanged` follows the replacement contract: absent preserves
-	 * the live value, null clears to workspace home, and a descriptor replaces it.
+	 * When the pod tries again BY ITSELF (ISO). Absent = it will not: the
+	 * person's "Read again" / "Read with X" is the way on.
 	 */
-	layout: {
-		primarySurfaceChanged: boolean;
-		sidebarItemsAdded: string[];
-	};
+	nextAttemptAt?: string;
+}
+/** A blocked read's reason, as kept on the item. */
+export interface LibraryReadBlocked {
+	reason: UrlReadBlockReason;
+	nextStep?: UrlReadNextStep;
+	detail?: string;
+}
+declare const LIBRARY_MEDIA_FAILURE_REASONS: readonly [
+	"blocked",
+	"expired",
+	"http_4xx",
+	"http_retry_later",
+	"http_5xx",
+	"too_large",
+	"not_image",
+	"not_video",
+	"empty",
+	"timeout",
+	"fetch_failed",
+	"store_failed",
+	"store_unavailable"
+];
+export type LibraryMediaFailureReason = (typeof LIBRARY_MEDIA_FAILURE_REASONS)[number];
+/**
+ * One media file of an item the pod copied into itself (images, video), in
+ * reading order. Stored on `documents.metadata.importMedia` (an array, written
+ * by the media copy only); failed copies are counted on
+ * `documents.metadata.importMediaFailed`. Read back with {@link readLibraryItemMedia}.
+ */
+export type LibraryItemMedia = EntityMediaCopy & {
+	kind: "image" | "video";
+	order: number;
+	role?: "cover" | "slide";
+};
+export interface LibraryItemView extends ImportItemView {
+	read: LibraryItemRead;
+	/** Library groups (ids of `library_groups`) the item belongs to. */
+	groupIds: string[];
+	/** Groups the AI suggested and the person has not accepted or dismissed. */
+	suggestedGroupIds: string[];
+	/** The import run (focus session) that staged the item — the undo unit. */
+	runId: string;
+	/** Set when the item was archived (by hand or quietly after N days unseen). Still searchable. */
+	archivedAt?: string;
+	/** Set once a Build of one of its groups read it. */
+	builtAt?: string;
+	/** The capture holding the note typed at share time, linked to the item. */
+	captureNoteId?: string;
+	/** Media copied into the pod for this item, in order (absent when none). */
+	media?: LibraryItemMedia[];
+	/** Media files whose copy failed (absent when none) — shown, never silent. */
+	mediaFailed?: number;
 	/**
-	 * Flow automations reconciled version-aware (keyed on `(workspaceId, name)`).
-	 *   `created` = no row for that name → inserted.
-	 *   `updated` = a row existed but its stored `metadata.seedVersion` (content
-	 *               hash, or a legacy int) differed from the definition's hash →
-	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
-	 *               `automations.version` bumped.
-	 *   `skipped` = stored hash equals the definition hash → no-op.
-	 * Values are automation names.
+	 * Why they failed, each reason once (absent when none failed). When every
+	 * reason `isPermanentLibraryMediaFailure` (an expired CDN link…), "Try
+	 * again" cannot succeed: do not offer it.
 	 */
-	automations: {
-		created: string[];
-		/** Flows refused by `opts.validateFlow` — not stored; `error` says why. */
-		rejected?: Array<{
-			error: string;
-			name: string;
-		}>;
-		skipped: string[];
-		updated: string[];
-	};
+	mediaFailedReasons?: LibraryMediaFailureReason[];
 	/**
-	 * Default intelligence commands seeded create-if-missing (keyed on `title`).
-	 * `created` = title absent → inserted; `skipped` = title already present
-	 * (left untouched — a seeded command is owned by the user after first seed).
+	 * When the newest failed copy was last tried (absent when none failed). A
+	 * `library.retryMedia` landed when this moved: tried again, kept or not.
 	 */
-	commands: {
-		created: string[];
-		skipped: string[];
-	};
+	mediaFailedAt?: string;
 	/**
-	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
-	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
-	 * which reuses the def that resolves for a slug and creates one only when
-	 * nothing does.
-	 * `created` = slug absent → inserted; `skipped` = slug already present
-	 * (workspace-scoped or pod-wide) → left untouched.
+	 * A reader OTHER than the one that produced the read can serve this item's
+	 * link (installed: ready / enable / connect, or one to install from the
+	 * catalog) — the row's "Needs a reader" without asking `library.readers`
+	 * per row. Set only on a weak read (needs_file / title_only / unreadable)
+	 * by the person's doors (`library.list` / `group` / `search`); absent =
+	 * not a weak read, or not known (the lookup failed — never guessed false).
 	 */
-	relationDefs: {
-		created: string[];
-		skipped: string[];
-	};
+	readerAvailable?: boolean;
 	/**
-	 * PER-LAYER install health — see `InstallLayerReport`. OPTIONAL and additive:
-	 * absent means no layer reported a failure. Populated by the callers that own
-	 * the multi-layer install (`createFromDefinition`), not by this reconciler
-	 * itself — layer 2 is not the reconciler's business, but the report is the
-	 * only channel the caller has back to the installer.
+	 * The item's picture was never kept because its signed CDN link (old
+	 * Instagram / TikTok posts) had already EXPIRED: the pod skipped it quietly
+	 * — no failure, no error mark; draw the platform tile. Re-reading the post
+	 * with a reader brings fresh pictures (`library.readWith` with
+	 * `missingMedia: true`, or this item's id). Absent = not skipped.
 	 */
-	layers?: InstallLayerReport[];
+	mediaExpired?: true;
+}
+export interface LibraryGroupView {
+	id: string;
+	/** Stable slug-like key (unique per person). */
+	key: string;
+	name: string;
+	/** The person's instruction for the whole group; every item inherits it. */
+	note?: string;
+	/** Who made it: the AI, the person, or the deterministic fallback. */
+	origin: "ai" | "rule" | "user";
+	outputs: ImportGroupOutput[];
+	/** The collection entity Build minted (or reused); rebuilds update it. */
+	containerEntityId?: string;
+	builtAt?: string;
+	/** Set while a Build holds the group. */
+	buildingAt?: string;
+	/**
+	 * The group's newest bundle while it still waits for review: a rebuild is
+	 * refused until it is decided (`previous_build_pending`). "Open the review".
+	 */
+	pendingBuildProposalId?: string;
+	counts: {
+		/** Suggested chips not run yet, over the group's unarchived items. */
+		actions: number;
+		items: number;
+		needsFile: number;
+		/** Kept items staged after `builtAt` (all items when never built). */
+		newSinceBuilt: number;
+		notRead: number;
+		read: number;
+	};
+	workspaceId?: string;
+	archivedAt?: string;
+	updatedAt: string;
+}
+/** Library health for orient's `StartHere.library`. No inbox counters in UI. */
+export interface LibraryHealth {
+	/** Items not read yet (`not_read` + `over_budget`), archived excluded. */
+	unread: number;
+	/** Unarchived groups with items never built (or new since built). */
+	groupsWaiting: number;
+	/** Age in days of the oldest such waiting item, null when none waits. */
+	oldestWaitDays: number | null;
+}
+/** Result of `library.propose`: always a proposal for an agent — nothing changed yet. */
+export interface LibraryProposeResult {
+	status: "proposed";
+	proposalId: string;
+	reviewUrl?: string;
+}
+export interface LibraryAddResult {
+	runId: string;
+	staged: Array<{
+		deduplicated: boolean;
+		itemId: string;
+	}>;
+	refused: Array<{
+		index: number;
+		reason: string;
+	}>;
+	captureNoteId?: string;
+	readNowProposalId?: string;
+	/** Read now was asked and did not file a bundle: why (the item is kept regardless). */
+	readNowFailed?: string;
+}
+export interface LibraryListResult {
+	items: LibraryItemView[];
+	nextCursor?: string;
+}
+export interface LibraryGroupsResult {
+	groups: LibraryGroupView[];
+	/** Unarchived items in no group. */
+	ungrouped: number;
+	/** Archived items. */
+	archived: number;
+}
+/**
+ * One reader offer for an item, a group or the whole Library's waiting items
+ * (`library.readers`). For many items, `count` = how many of the WAITING
+ * items (needs a reader / title only / could not be read) this reader reads.
+ */
+export type LibraryReaderOffer = UrlReaderOffer & {
+	count?: number;
+};
+/** Result of `library.readers` — live, never stored. */
+export interface LibraryReadersResult {
+	offers: LibraryReaderOffer[];
+	/**
+	 * The items with a link that were looked at: a group's or the whole
+	 * Library's WAITING items (`groupId` / `waiting`), or the items missing
+	 * their pictures (`missingMedia`); at most 1 000, oldest first. Absent for
+	 * one item.
+	 */
+	waiting?: number;
+	/**
+	 * `missingMedia` only: those items by the platform of their link (a
+	 * `@synap-core/types/service-marks` id: `instagram`, `tiktok`), most first —
+	 * the "<platform>" of "Get pictures for N old <platform> posts". Items of
+	 * another site are counted in `waiting`, not here.
+	 */
+	platforms?: Array<{
+		count: number;
+		serviceId: string;
+	}>;
+	/**
+	 * `groupId` / `waiting` only: the items of that scope (the group's, or the
+	 * whole Library's; archived excluded) that hold a LIVE "Read with X" consent
+	 * — waiting for tomorrow's budget or a retry, each showing `read.consent`.
+	 * What `library.cancelReadWith` with the same scope ends: "Cancel 37
+	 * waiting reads". 0 when none.
+	 */
+	consented?: number;
+}
+/** Result of `library.cancelReadWith`. */
+export interface LibraryCancelReadWithResult {
+	/** Items whose waiting consent was ended (0 = none held one). */
+	cancelled: number;
+}
+/** Result of `library.retryMedia`: the failed copies queued to be tried again (0 = none failed). */
+export interface LibraryRetryMediaResult {
+	queued: number;
+}
+/** Result of `library.readWith`. */
+export interface LibraryReadWithResult {
+	/** Reads queued (one job per item). */
+	queued: number;
+	/**
+	 * Items not read now: this reader bills your account and today's read
+	 * budget is spent. They wait (`over_budget`, the reader remembered) and are
+	 * read with it once the budget has room; an item already read keeps its read.
+	 */
+	overBudget: number;
+	/** Items this reader cannot read now (no link, not a link it reads, not ready, gone). */
+	skipped: number;
+	/**
+	 * When `overBudget > 0`: when the consent the tap gave for those waiting
+	 * items ends (ISO) — "waits for tomorrow's reading budget, until <date>".
+	 */
+	consentExpiresAt?: string;
+}
+export interface LibraryRunActionResult {
+	proposalId: string;
+	status: "applied" | "proposed";
+}
+/** Result of `library.curate`: what changed, so a client can reconcile its optimistic state. */
+export interface LibraryCurateResult {
+	/** Ids of groups made by `group.create` ops, in op order. */
+	createdGroupIds: string[];
+	changedGroupIds: string[];
+	changedItemIds: string[];
+	/** The created and changed groups as they now read (archived ones included). */
+	groups: LibraryGroupView[];
+}
+/** Result of `library.group`: one group and the first page of its items. */
+export interface LibraryGroupResult {
+	group: LibraryGroupView;
+	items: LibraryItemView[];
+	nextCursor?: string;
+}
+/** One of the person's captures (their own words) found by `library.search`. */
+export interface LibraryCaptureHit {
+	/** The capture's source document id (`captures.get`). */
+	id: string;
+	title: string;
+	createdAt: string;
+}
+/** Result of `library.search`: ONE search over Capture (your words) and the Library. */
+export interface LibrarySearchResult {
+	captures: LibraryCaptureHit[];
+	items: LibraryItemView[];
+	/**
+	 * Whether the search over items' READ TEXT ran: `"down"` = the index could
+	 * not be asked, so items found only by their read text may be missing —
+	 * say so, never present the list as complete. Absent = not reported.
+	 */
+	readTextSearch?: "down" | "ok";
+}
+export interface ImportModelingSuggestion {
+	profileSlug: string;
+	profileLabel: string;
+	confidence: number;
+	suggestedProperties: Array<{
+		label: string;
+		reason?: string;
+		slug: string;
+		valueType: "array" | "boolean" | "date" | "entity_id" | "number" | "object" | "string";
+	}>;
+	suggestedViews: Array<{
+		reason?: string;
+		title: string;
+		type: "calendar" | "kanban" | "list" | "table";
+	}>;
 }
 /**
  * SESSION RECALL — the ONE reader of what recall left on a session.
@@ -15605,6 +15566,950 @@ declare const WORK_GRAPH_EDGE_KINDS: readonly [
 	"replaces"
 ];
 export type WorkGraphEdgeKind = (typeof WORK_GRAPH_EDGE_KINDS)[number];
+/**
+ * Capture routing — the ONE mapping from a `capture.structure` result to the
+ * routing hints `capture.execute` takes.
+ *
+ * Every capture door (MCP, hub REST, the shared app capture pipeline, intake
+ * UI, relay, CLI) forwards the structure step's placement advice to execute.
+ * Each door used to hand-copy a different subset of fields, so the same
+ * capture recorded different data depending on where it came from (only MCP
+ * forwarded the decision distribution). Doors call `captureExecuteRoutingHints`
+ * instead, so what reaches execute — and what the route decision event stores
+ * — is identical everywhere.
+ *
+ * These are ADVISORY hints: execute's placement ladder decides (an AI pick
+ * proposes a move, it never moves data). A user's deliberate choice is NOT a
+ * hint — doors pass it as execute's `targetWorkspaceId` / `projectId`.
+ *
+ * Pure, dependency-free: safe in browser, Electron, React Native, Node, CLI.
+ */
+/**
+ * The distribution behind an AI workspace pick, as the IS decision door
+ * reported it: which decider answered (`jev` = the TypeSafe decision model,
+ * `llm` = the cascade fallback), the model, the probability per candidate
+ * workspace id (+ `none` for the decision model's abstain outcome) and the
+ * candidate set it was asked over.
+ */
+export interface WorkspaceDecisionRecord {
+	decider: "jev" | "llm";
+	model?: string;
+	probabilities?: Record<string, number>;
+	candidates?: Array<{
+		id: string;
+		name: string;
+	}>;
+}
+/**
+ * Where a capture will land, as `capture.structure` resolved it — the honest
+ * replacement for reading the AI's pick out of `targetWorkspaceId`.
+ */
+export interface CapturePlacement {
+	/**
+	 * Where the capture lands if no suggestion is applied: a deterministic
+	 * placement (explicit pin, ontology, focus session, relational), or the
+	 * ambient workspace. `null` = pod-wide.
+	 */
+	workspaceId: string | null;
+	workspaceName: string | null;
+	/** A deterministic rung placed it — never an AI guess. */
+	deterministic: boolean;
+	/** The AI's suggestion — present only when it differs from `workspaceId`. */
+	suggestion?: {
+		/**
+		 * Ranked options for the "Why?" disclosure, suggestion first, at most 3.
+		 * `weight` (0..1) sizes a bar; it is never rendered as a number.
+		 * Empty when the decider reported no distribution.
+		 */
+		alternatives: Array<{
+			weight: number;
+			workspaceId: string;
+			workspaceName: string;
+		}>;
+		reason: string | null;
+		workspaceId: string;
+		workspaceName: string;
+	};
+}
+/**
+ * EventRecord - Database representation of an event
+ *
+ * This is the format returned from the database.
+ * It maps directly to the events table structure.
+ */
+export interface EventRecord {
+	id: string;
+	timestamp: Date;
+	subjectId: string;
+	subjectType: string;
+	eventType: string;
+	userId: string;
+	data: Record<string, unknown>;
+	metadata?: Record<string, unknown>;
+	version: number;
+	causationId?: string;
+	correlationId?: string;
+	source: string;
+	isAgent?: boolean;
+	agentUserId?: string;
+	agentType?: string;
+	model?: string;
+	provider?: string;
+	costUsd?: number | null;
+	tokensIn?: number;
+	tokensOut?: number;
+	tokensTotal?: number;
+	latencyMs?: number;
+	toolCount?: number;
+	runStatus?: string;
+	finishReason?: string;
+	workspaceId?: string;
+	proposalId?: string;
+	sessionId?: string;
+	appId?: string;
+	ceilingExempt?: boolean;
+}
+/**
+ * One bucket of agent-run spend — a UTC day, or the whole window (`total`).
+ *
+ * `costUsd === null` means NOT "$0": it means no run in the bucket carried a
+ * known price. Read it together with `costedRunCount` / `uncostedRunCount`
+ * before rendering any currency. Same contract for `tokensIn` / `tokensOut`.
+ */
+export interface AgentSpendBucket {
+	/** SUM of the known prices. null = nothing in this bucket had a known price. */
+	costUsd: number | null;
+	tokensIn: number | null;
+	tokensOut: number | null;
+	/** All runs in the bucket, priced or not. */
+	runCount: number;
+	/** Runs with `run_status = 'failed'`. */
+	failedCount: number;
+	/** Runs the provider DID report a price for — the denominator of `costUsd`. */
+	costedRunCount: number;
+	/** Runs with NO reported price. `> 0` means `costUsd` is a FLOOR, not a total. */
+	uncostedRunCount: number;
+}
+/** A single UTC calendar day of the window. */
+export interface AgentSpendDay extends AgentSpendBucket {
+	/** UTC calendar day, ISO `YYYY-MM-DD`. */
+	day: string;
+}
+export interface AgentSpendSummary {
+	/** Every UTC day in the window, oldest → newest, gaps filled with empties. */
+	days: AgentSpendDay[];
+	/** The whole window, aggregated in the SAME SQL pass as `days`. */
+	total: AgentSpendBucket;
+	/** Inclusive window bounds as UTC calendar days (ISO `YYYY-MM-DD`). */
+	windowStart: string;
+	windowEnd: string;
+}
+/** Minimal message fields for list/preview */
+export interface LinkedMessagePreview {
+	id: string;
+	channelId: string;
+	role: string;
+	content: string;
+	timestamp: Date;
+	userId: string;
+}
+export interface LinkedMessageItem {
+	link: MessageLink;
+	message: LinkedMessagePreview;
+}
+/**
+ * A property key the caller wrote that the profile does not model.
+ * Reported, never rejected — see `ValidationResult.unmodeled`.
+ */
+export interface UnmodeledProperty {
+	key: string;
+	/** Closest VALID property slug, when one is close enough to be a likely typo. */
+	didYouMean?: string;
+	/** The kind's status field the value was moved to (a batch create). */
+	movedTo?: string;
+}
+/**
+ * One field a profile MODELS, as a writer needs it before the write: the key,
+ * its type and the constraints `validateConstraints` below enforces. Without
+ * it an agent told "`price` is unmodeled" could only guess what IS modelled
+ * (fb1020: `offer` reported `price`/`description` unmodeled; a decision
+ * `summary` over its 500-char limit rejected a whole 8-entity capture).
+ * Flags are present only when true / set, so the list stays short.
+ */
+export interface ModeledField {
+	key: string;
+	/** valueType: string | number | boolean | date | entity_id | array | object | secret */
+	type: string;
+	required?: true;
+	/** The closed set of admissible values (the one option resolver). */
+	options?: string[];
+	maxLength?: number;
+	minLength?: number;
+	min?: number;
+	max?: number;
+	format?: string;
+	/** This field is the kind's lifecycle: it moves through the status door. */
+	lifecycle?: true;
+}
+/**
+ * One property a write cannot carry as it stands, in a shape a repair reads.
+ *
+ *  - `not_in_options`: a value outside the field's closed set (`options` on
+ *    its {@link ModeledField}); `rejected` holds the values refused, and
+ *    `didYouMean` the allowed one a single typo away, when there is one.
+ *  - `required`: a required field with no value and no default.
+ *  - `invalid`: any other refusal (type, length, range); `message` says which.
+ */
+export interface PropertyIssue {
+	key: string;
+	kind: "invalid" | "not_in_options" | "required";
+	message: string;
+	rejected?: string[];
+	didYouMean?: string;
+}
+/**
+ * Column definition for views
+ */
+export interface ViewColumn {
+	id: string;
+	field: string;
+	title?: string;
+	valueType?: string;
+	indexed?: boolean;
+	visible?: boolean;
+	width?: number;
+}
+export interface BackfillTeamPersonBridgeResult {
+	scanned: number;
+	created: number;
+	linked: number;
+	updated: number;
+	skipped: number;
+	errors: number;
+}
+export interface ProjectDedupCandidate {
+	id: string;
+	name: string;
+	/** Token-set overlap score with the requested name. */
+	score: number;
+}
+/**
+ * The transition, as the event carries it (`entity.transition.completed`) —
+ * the entity half of the ONE transition shape (`@synap-core/types/lifecycle`;
+ * goals and sessions write the same base, `work-unit-transition.ts`).
+ */
+export type StatusTransition = LifecycleTransitionPayload;
+export type ApplyStatusMoveResult = {
+	status: "moved";
+	transition: StatusTransition;
+} | {
+	current: string;
+	status: "unchanged";
+} | {
+	actual: string | null;
+	expectedFrom: string | null;
+	status: "conflict";
+} | {
+	code: "UNKNOWN_OPTION" | Extract<MoveHoldDecision, {
+		ok: false;
+	}>["code"];
+	reason: string;
+	status: "refused";
+};
+declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
+	"document",
+	"entity"
+];
+export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
+/**
+ * What ONE key may touch: the UNION of its active grant scopes. A request is
+ * permitted when ANY scope permits it on its own — scopes never combine, so an
+ * app approved for "create People in Sales" and "read Notes in Finance" holds
+ * two scopes and can NOT create People in Finance (one flattened scope would
+ * have been the cross product). Never empty: a revoked/expired grant arrives as
+ * one deny-all scope (`permissions: []`).
+ */
+export interface KeyGrant {
+	readonly scopes: readonly GrantScope[];
+	/**
+	 * The APPLICATION this credential acts as (`grants.client_id` = the app's
+	 * `public_id`), or null for a bare key. Attribution, and never a widening:
+	 * the one place it is enforced TIGHTENS — an app's run of an outward verb
+	 * always proposes (`@synap/capability-gate`, decision 4A).
+	 */
+	readonly clientId: string | null;
+}
+/**
+ * What a key may touch, as a key list shows it:
+ *   - `ungranted` — it never had a grant: it may touch NOTHING (P5);
+ *   - `granted`   — `grants` holds every live one (a key holds a SET);
+ *   - `ended`     — it had grants and none is live: it may touch NOTHING.
+ */
+export type KeyAccess = "ended" | "granted" | "ungranted";
+declare const COMPUTER_BELONGS_TO: readonly [
+	"person",
+	"agent",
+	"shared"
+];
+export type ComputerBelongsTo = (typeof COMPUTER_BELONGS_TO)[number];
+/**
+ * Where a run ran, DERIVED at read time from what already exists (a box run's
+ * lease, a session's runner row, an agent's computer, an agent's reach), never
+ * stored beside `executor`. Where CODE runs stays `skills.execution_mode`.
+ *   - `pod`: the pod itself ran it (automations, captures, chat, a sync skill,
+ *     an agent the pod runs);
+ *   - `computer`: a computer ran it — `computer` names it;
+ *   - `outside`: an agent outside the pod with no computer of record.
+ * `null` on the run = nothing records where (a box run still queued, a session
+ * nobody worked yet): unknown, never "the pod".
+ */
+export type RunWhereKind = "computer" | "outside" | "pod";
+export interface RunWhere {
+	kind: RunWhereKind;
+	/** Set when `kind` is `computer`. */
+	computer: {
+		belongsTo: ComputerBelongsTo | null;
+		id: string;
+		name: string;
+	} | null;
+}
+declare const CONNECTION_NOTIFY_LEVELS: readonly [
+	"everything",
+	"problems",
+	"nothing"
+];
+export type ConnectionNotifyLevel = (typeof CONNECTION_NOTIFY_LEVELS)[number];
+/**
+ * One of an app's keys, as the detail surface shows it. Carries no secret:
+ * `api_keys` holds a bcrypt hash only. `keyPrefix` is the SCHEME
+ * (`synap_hub_live_` …), not the key's own opening characters — those are not
+ * stored anywhere and cannot be recovered.
+ */
+export interface AppKeySummary {
+	id: string;
+	keyName: string;
+	keyPrefix: string;
+	createdAt: Date;
+	lastUsedAt: Date | null;
+	usageCount: number;
+	isActive: boolean;
+	revokedAt: Date | null;
+	/** `null` = never expires. What "Key expired" is read from. */
+	expiresAt: Date | null;
+}
+/**
+ * A user's own explicit choice for one kind's content, read from their
+ * binding HISTORY, revoked rows included:
+ *   - `"source"` — their latest binding is live and opens the source app;
+ *   - `"synap"`  — their latest binding is live and renders in Synap, or they
+ *     unbound it (a tombstone with nothing newer: rebinding always inserts a
+ *     newer row, so a revoked latest row is an explicit unbind);
+ *   - `null`     — they never bound this kind.
+ *
+ * Resolution sources cannot answer this: after an unbind the ladder falls to
+ * the profile or default rung exactly as for someone who never chose.
+ */
+export type UserRendererChoice = "source" | "synap" | null;
+export type ResolutionRung = 1 | 2 | 3 | 4 | 5 | 6;
+export interface WorkspaceCandidate {
+	id: string;
+	name: string;
+}
+export interface WorkspacePlacement {
+	/** The resolved lens — `null` means pod-wide (visible in every workspace). */
+	workspaceId: string | null;
+	/** Which rung decided (for telemetry + explainability, invariant I6). */
+	rung: ResolutionRung;
+	/** Code-generated, auditable reason. Never references a non-member workspace. */
+	reason: string;
+	/** 1.0 for deterministic rungs (1–4, 6); the hint's confidence for rung 5. */
+	confidence: number;
+	/**
+	 * The reduced set surfaced when a rung couldn't pick a single winner.
+	 * When `ask` is true, `candidates[0]` IS the suggested workspace.
+	 */
+	candidates: WorkspaceCandidate[];
+	/**
+	 * A suggestion the caller must confirm before moving. Set by EVERY rung-5
+	 * resolution (a rung-5 AI guess proposes, it never acts), regardless of
+	 * routing mode. `workspaceId` stays on the ambient workspace when this is
+	 * true, so ignoring it is safe — it means "didn't move", never "didn't write".
+	 */
+	ask: boolean;
+}
+/**
+ * 3.5 is deliberately fractional: the declared-focus rung was inserted BETWEEN
+ * the channel and relational rungs, and renumbering 4 → 5 would silently move
+ * every existing assertion and telemetry value that already means "relational
+ * gravity".
+ */
+export type ProjectResolutionRung = 1 | 2 | 3 | 3.5 | 4;
+export type BackupHealth = "failed" | "never" | "ok" | "stale" | "suspect";
+/** What a run used: recorded in the run's definition snapshot. */
+export interface GuidanceUsed {
+	ref: string;
+	label: string;
+	/** Content hash of the item (its declaration and current rows). */
+	hash: string;
+	rows: Array<{
+		id: string;
+		replaces?: string;
+		version: string | null;
+	}>;
+}
+export interface GuidanceLeftOut {
+	ref: string;
+	label: string;
+	/** Over the budget: how the agent loads it. Not available: why. */
+	reason: string;
+}
+export interface RenderedGuidance {
+	/** The section; "" when the playbook declares no guidance. */
+	text: string;
+	/** cyrb53 of `text`; `null` when there is no section. */
+	hash: string | null;
+	/** The items rendered in full, in declared order. */
+	used: GuidanceUsed[];
+	/** Items left out to stay within the budget (named in the section). */
+	demoted: Array<GuidanceLeftOut & {
+		hash: string;
+	}>;
+	/** Items with no current version (named in the section). */
+	missing: GuidanceLeftOut[];
+	/** Estimated tokens of the heading plus the rendered items. */
+	tokens: number;
+}
+/** What a run records in its definition snapshot under `guidance`. */
+export type GuidanceSnapshot = {
+	demoted: RenderedGuidance["demoted"];
+	hash: string | null;
+	missing: GuidanceLeftOut[];
+	status: "ok";
+	used: GuidanceUsed[];
+} | {
+	error: string;
+	status: "unavailable";
+};
+/**
+ * Write-free preview of what `createWorkspaceFromDefinition` WOULD do to the pod
+ * catalog — computed by running the REAL create-path resolver
+ * (`resolveProfileForApply`) with `dryRun:true`, so a template author (notably
+ * an AI that can't dogfood) sees profileKind conflicts and other resolution
+ * failures at install time BEFORE anything is written.
+ *
+ * The shape mirrors `ReconcileReport` where the two overlap — the resolver is
+ * the ONE shared door, so `create`/`reused`/`conflicts`/`deferred` mean exactly
+ * what the create loop and the reconcile loop do with the same `resolution`.
+ */
+export interface WorkspacePreflightReport {
+	dryRun: true;
+	/**
+	 * `true` when the apply would complete with NO skips/orphans: no structural
+	 * validation errors, no profileKind conflicts, no unresolved entityLinks, no
+	 * scope-orphaned views. `deferred` and `scopeConflicts` are ADVISORY (the
+	 * apply still succeeds) and do NOT flip this false.
+	 */
+	ok: boolean;
+	/** Structural / cross-reference errors (same set the create door throws on). */
+	validationErrors: string[];
+	profiles: {
+		/**
+		 * Declared slug matches an existing profile of a DIFFERENT profileKind
+		 * (kind vs role). The create door SKIPS these entirely — never overlaid,
+		 * never mutated. The load-bearing thing a template author must see.
+		 */
+		conflicts: Array<{
+			declaredKind: string;
+			existingKind: string;
+			slug: string;
+		}>;
+		/** Slugs that don't exist pod-wide → a fresh profile would be CREATED. */
+		create: string[];
+		/**
+		 * A same-slug profile exists but could not be safely promoted to shared
+		 * (another user's private row, or the pod-wide seat is held by a
+		 * soft-deleted shared row), so a DUPLICATE workspace-scoped profile would be
+		 * created. Advisory — the apply still succeeds.
+		 */
+		deferred: Array<{
+			reason: string;
+			slug: string;
+		}>;
+		/** Slugs resolving to an existing pod profile (grant / promote-and-share). */
+		reused: string[];
+		/**
+		 * Declared `scope`/`entityScope` on a REUSED slug diverges from the live
+		 * row. Advisory: the row is reused untouched, the declared scope NOT applied
+		 * (the first creator owns placement/visibility).
+		 */
+		scopeConflicts: Array<{
+			declaredEntityScope: "pod" | "workspace" | null;
+			declaredScope: string;
+			existingEntityScope: string;
+			existingScope: string;
+			slug: string;
+		}>;
+	};
+	/**
+	 * entityLinks whose source or target profile would NOT resolve (because that
+	 * profile is a kind CONFLICT and gets skipped) — the relation would be
+	 * silently dropped at apply. `"source → target (type)"`.
+	 */
+	entityLinks: {
+		unresolved: string[];
+	};
+	/**
+	 * Structured views that declare a `scopeProfileSlug(s)` where NONE resolve
+	 * (the scoping profile is a skipped conflict) — the view would be created
+	 * scope-less (orphaned). View name.
+	 */
+	views: {
+		wouldOrphan: string[];
+	};
+}
+export type PackageDependencyKind = "automation" | "capability" | "cell" | "skill" | "view" | "workflow" | "workspace";
+export type PackageDependencyRelation = "compose" | "require";
+export type RecordSessionSpawnResult = {
+	linked: true;
+	suspendedIntentRecorded: boolean;
+} | {
+	linked: false;
+	reason: "parent_not_found" | "self_parent";
+};
+declare const FLOOR_CLASS_PATTERNS: readonly [
+	"@agent-defines-kinds",
+	"@agent-builds-structure"
+];
+export type FloorClassPattern = (typeof FLOOR_CLASS_PATTERNS)[number];
+export interface ReversibleDefaultState {
+	enabled: boolean;
+	/** The active row, so a surface can open it; null when off. */
+	ruleId: string | null;
+}
+declare const POD_NUMBER_SETTINGS: {
+	readonly "governance.own_work_fresh_hours": {
+		readonly default: 24;
+		readonly max: 168;
+		readonly min: 1;
+		readonly parameterOf: "@own-organise";
+	};
+	readonly "governance.project_evidence_min": {
+		readonly default: 5;
+		readonly max: 50;
+		readonly min: 0;
+	};
+};
+export type PodNumberSettingKey = keyof typeof POD_NUMBER_SETTINGS;
+declare const POD_CHOICE_SETTINGS: {
+	readonly "governance.read_recipe_trust": {
+		readonly default: "official";
+		readonly options: readonly [
+			"official",
+			"official_and_mine"
+		];
+	};
+};
+export type PodChoiceSettingKey = keyof typeof POD_CHOICE_SETTINGS;
+declare const LIBRARY_STORAGES: readonly [
+	"pod",
+	"computer",
+	"provider"
+];
+export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_KIND: "app";
+declare const APP_TYPES: readonly [
+	"site",
+	"private-app",
+	"landing"
+];
+export type AppType = (typeof APP_TYPES)[number];
+declare const APP_MADE_BY: readonly [
+	"website-factory",
+	"playbook"
+];
+export type AppMadeBy = (typeof APP_MADE_BY)[number];
+declare const APP_READ_SCOPES: readonly [
+	"space",
+	"pod"
+];
+export type AppReadScope = (typeof APP_READ_SCOPES)[number];
+/** One kind the app reads (`reads`): kinds, never entity ids. */
+export interface AppRead {
+	kind: string;
+	scope: AppReadScope;
+}
+/** Why a declared `relation` was not written to `relation_def_id`. */
+export type PropertyRelationRefusedReason = 
+/** The owning profile never entered `profileMap` (kind conflict → skipped). */
+"owner-profile-unresolved"
+/** No relation_def with this slug resolves in this workspace's lens. */
+ | "relation-def-not-found"
+/** No profile-owned property-def with this slug exists on the owning profile. */
+ | "property-def-not-found"
+/** The live def is not an `entity_id`: no value of it can be linked. */
+ | "property-not-entity-id"
+/** `visible_to` / `belongs_to_project` are exposure relations: they have their own doors. */
+ | "exposure-relation"
+/** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
+ | "shared-property-def"
+/** Another property of the SAME kind already declares the same relation. */
+ | "duplicate-relation"
+/** Reading the live defs failed (transient) — retried on the next reconcile. */
+ | "read-failed"
+/** The UPDATE failed — retried on the next reconcile. */
+ | "write-failed";
+export interface PropertyRelationEntry {
+	profile: string;
+	slug: string;
+	relation: string;
+}
+export interface PropertyRelationResolutionReport {
+	/** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
+	set: Array<PropertyRelationEntry & {
+		replaced?: true;
+	}>;
+	/** Declarations not applied, each with why. Never silent. */
+	refused: Array<PropertyRelationEntry & {
+		message: string;
+		reason: PropertyRelationRefusedReason;
+	}>;
+}
+declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
+	"purpose",
+	"goal",
+	"framing",
+	"expertise",
+	"collect",
+	"openingQuestions",
+	"doneWhen",
+	"anchors",
+	"fetch",
+	"intents"
+];
+export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
+export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
+export interface BriefFieldConflict {
+	field: SpaceBriefSeededField;
+	/** `edited` = the user changed a value the template since changed too;
+	 *  `unstamped` = a value written before the stamp existed differs from the
+	 *  template, so this pass cannot tell template from user. */
+	reason: "edited" | "unstamped";
+}
+export interface SpaceBriefConvergence {
+	/** The brief to store; `null` when nothing changes (no write needed). */
+	next: WorkspaceSpaceBrief | null;
+	/** The marker to store alongside `next` (or alone, when only stamps move). */
+	nextSeed: SpaceBriefSeed | null;
+	outcomes: Partial<Record<SpaceBriefSeededField, BriefFieldOutcome>>;
+	conflicts: BriefFieldConflict[];
+}
+/** Why a declared `targetProfileSlug` did not become a `target_profile_id`. */
+export type PropertyTargetUnresolvedReason = 
+/** The owning profile never entered `profileMap` (kind conflict → skipped). */
+"owner-profile-unresolved"
+/** The target slug resolves to no profile visible in this workspace's lens. */
+ | "target-profile-unresolved"
+/** No property-def with this slug exists on the owning profile. */
+ | "property-def-not-found"
+/** The live def is not an `entity_id` — a target would be meaningless. */
+ | "property-not-entity-id"
+/** Reading the live def failed (transient) — retried on the next reconcile. */
+ | "read-failed"
+/** The def resolved but the UPDATE failed — retried on the next reconcile. */
+ | "write-failed";
+export interface PropertyTargetEntry {
+	profile: string;
+	slug: string;
+	targetProfileSlug: string;
+}
+export interface PropertyTargetResolutionReport {
+	/** Defs whose NULL `target_profile_id` was filled in by this pass. */
+	set: PropertyTargetEntry[];
+	/** Declared targets left NULL — non-fatal, surfaced rather than swallowed. */
+	unresolved: Array<PropertyTargetEntry & {
+		reason: PropertyTargetUnresolvedReason;
+	}>;
+}
+/**
+ * INSTALL LAYER — one axis of "did this install fully land?".
+ *
+ * Prior art is K8s `status.conditions[]`: a LIST of typed axes, not a boolean,
+ * so an object can honestly report "the workspace exists and is usable, but
+ * this layer is degraded". dpkg's `iF` half-configured state and Terraform's
+ * partially-updated state are the same idea — record the partial, name it, and
+ * give the caller a read door, rather than rolling back or claiming success.
+ *
+ * WHY THIS EXISTS. A workspace install has two layers:
+ *   1. `template-reconcile` — profiles / property-defs / views / entity links
+ *      (`reconcileWorkspaceFromDefinition`).
+ *   2. `post-workspace` — capabilities / playbooks / automations / loops / cells
+ *      / action placements (`applyPackagePostWorkspace`).
+ * Layer 2 failing does NOT make the workspace unusable, so `createFromDefinition`
+ * deliberately does not throw — but it also had nowhere to SAY so, and therefore
+ * returned a clean report for an install whose living layers all failed. The
+ * applier already stamps the durable half of this truth into
+ * `workspace.settings` (`provisioningStatus:"failed"`, `failedStep`,
+ * `failedStepError`, projected by Hub `GET /workspaces`); this is the
+ * response-shaped half, for the caller that is holding the install result right
+ * now.
+ *
+ * OPTIONAL BY CONTRACT. Both UI consumers derive their type via
+ * `RouterOutputs[...]`, so an optional field keeps them compiling and lets each
+ * surface opt in to rendering it. ABSENT means "no layer reported a failure",
+ * never "unknown".
+ */
+export interface InstallLayerReport {
+	/** Which install layer this axis describes. */
+	layer: "post-workspace" | "template-reconcile";
+	/** `applied` = the layer ran to completion. `failed` = it threw; the workspace
+	 *  itself still exists and the install is resumable (re-run to resume). */
+	status: "applied" | "failed";
+	/** Operator-facing failure detail. Present only for `failed`. */
+	message?: string;
+}
+export interface ReconcileReport {
+	workspaceId: string;
+	dryRun: boolean;
+	settings: {
+		merged: string[];
+	};
+	/**
+	 * The space brief's three-way convergence (`settings.onboarding`). Absent
+	 * when this reconcile does not own the brief (no identity: a compose
+	 * overlay or the base-defaults pass). `conflicts` are fields the user edited
+	 * while the template moved too — left alone, reported here.
+	 */
+	brief?: {
+		conflicts: SpaceBriefConvergence["conflicts"];
+		outcomes: SpaceBriefConvergence["outcomes"];
+		/** A concurrent brief write won the compare-and-set; retried next pass. */
+		raced?: true;
+	};
+	profiles: {
+		added: string[];
+		/**
+		 * Declared slug matched an existing profile of a DIFFERENT profileKind
+		 * (kind vs role). The merge was SKIPPED and the existing row left untouched
+		 * — the caller decides (never a silent kind flip).
+		 */
+		conflicts: Array<{
+			declaredKind: string;
+			existingKind: string;
+			slug: string;
+		}>;
+		/**
+		 * Slugs where an existing same-slug profile was found but could NOT be
+		 * safely promoted (another user's private row, or the pod-wide slug seat is
+		 * held by a soft-deleted shared row), so a DUPLICATE workspace-scoped
+		 * profile was created instead. This is the one branch where the dedup
+		 * keystone knowingly fails to dedup — surfaced, never silent.
+		 */
+		deferred: string[];
+		/**
+		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
+		 * through `setProfilePresentation`. Absent when none moved.
+		 */
+		presentations?: string[];
+		/** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
+		promoted: string[];
+		reused: string[];
+		/**
+		 * Declared `scope`/`entityScope` on a REUSED slug diverged from the live
+		 * row. ADVISORY (unlike `conflicts`, which skips): the profile was still
+		 * reused and the live row left untouched — the declared scope was NOT
+		 * applied. Surfaced so `market install`/reconcile callers can decide whether
+		 * to escalate; the first creator owns placement/visibility.
+		 */
+		scopeConflicts: Array<{
+			declaredEntityScope: "pod" | "workspace" | null;
+			declaredScope: string;
+			existingEntityScope: string;
+			existingScope: string;
+			slug: string;
+		}>;
+	};
+	properties: {
+		/** New overlay/base property-defs added. */
+		added: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/** Template type differs from the live type — NOT changed; needs a decision. */
+		conflicts: Array<{
+			liveType: string;
+			profile: string;
+			slug: string;
+			templateType: string;
+		}>;
+		/** Existing property whose enum options were synced to the template (values added). */
+		enumsUpdated: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/**
+		 * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
+		 * NULL) with this slug, so the template's declaration was NOT applied: a
+		 * global def is shared by every kind that links it, and one template's
+		 * enum/constraints must never narrow it for all of them (the 2026-10-12
+		 * `source` incident). Rename the template's property to claim it. Optional
+		 * so older report fixtures stay valid.
+		 */
+		globalsKept?: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/**
+		 * Lifecycle declarations (0319, work model L1): `declared` = the profile's
+		 * lifecycle link was set (or already was — `unchanged` is not listed);
+		 * `refused` = the template's declaration could not be applied, with why.
+		 * Optional so pre-0319 report fixtures stay valid.
+		 */
+		lifecycles?: {
+			declared: Array<{
+				profile: string;
+				property: string;
+			}>;
+			/** The template's `initialStatus`, filled on a lifecycle that had none. */
+			initial?: Array<{
+				profile: string;
+				status: string;
+			}>;
+			refused: Array<{
+				profile: string;
+				reason: string;
+			}>;
+		};
+		/**
+		 * `entity_id` properties whose declared `relation` (a relation_def slug)
+		 * was written to `property_defs.relation_def_id`, so their values link
+		 * through the property sync; `refused` says why a declaration was not
+		 * applied. Optional so older report fixtures stay valid. See
+		 * `resolve-property-relation-defs.ts`.
+		 */
+		relations?: PropertyRelationResolutionReport;
+		/** Already present (same slug, same type) — left as-is. */
+		skipped: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/**
+		 * `entity_id` properties whose declared `targetProfileSlug` was resolved to
+		 * a live profile and written to `property_defs.target_profile_id` — the key
+		 * the entity picker constrains on. `set` covers defs this run created AND
+		 * pre-existing defs that were still NULL (the backfill); `unresolved` is
+		 * non-fatal, mirroring `entityLinks.unresolved`. See
+		 * `resolve-property-target-profiles.ts`.
+		 */
+		targets: PropertyTargetResolutionReport;
+	};
+	views: {
+		added: string[];
+		deferred: string[];
+		skipped: string[];
+	};
+	/**
+	 * Template documents (`utils/template-documents.ts`, the installer the create
+	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
+	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
+	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 */
+	documents: {
+		added: string[];
+		skipped: string[];
+	};
+	/**
+	 * Schema-level links between entity types (relation_defs + profile_relations).
+	 * `added` = a (source, target, type) edge that did not exist and was created.
+	 * `updated` = already present, and its `required` mark was rewritten to
+	 * what the template declares now (`withRequiredLinkMark`).
+	 * `skipped` = already present (idempotent no-op).
+	 * `unresolved` = a source/target profile slug could not be resolved to a live
+	 * profile in this workspace — left untouched, non-fatal.
+	 */
+	entityLinks: {
+		added: string[];
+		skipped: string[];
+		unresolved: string[];
+		updated: string[];
+	};
+	/**
+	 * Home bento dashboard merge (an overlay's `bentoLayout` widgets +
+	 * `bentoViewBlocks` views). ADDITIVE: an overlay never overwrites the base's
+	 * dashboard.
+	 *   `created`   = the workspace had no home view yet, so one was created from
+	 *                 the overlay's bento (mirrors the create path).
+	 *   `blocksAdded` = block ids appended below the base blocks (see the merge
+	 *                 semantics in the step-5 comment).
+	 *   `skipped`   = overlay declared no bento, or an existing home view already
+	 *                 rendered every declared view block (nothing to append).
+	 */
+	home: {
+		blocksAdded: string[];
+		created: boolean;
+		skipped: boolean;
+	};
+	/**
+	 * Sidebar layout merge (an overlay's `layoutConfig.sidebarItems`). Base items
+	 * kept, overlay items appended, deduped by a stable per-kind key. `added` =
+	 * the dedup keys of overlay items appended to the workspace's sidebar.
+	 *
+	 * `primarySurfaceChanged` follows the replacement contract: absent preserves
+	 * the live value, null clears to workspace home, and a descriptor replaces it.
+	 */
+	layout: {
+		primarySurfaceChanged: boolean;
+		sidebarItemsAdded: string[];
+	};
+	/**
+	 * Flow automations reconciled version-aware (keyed on `(workspaceId, name)`).
+	 *   `created` = no row for that name → inserted.
+	 *   `updated` = a row existed but its stored `metadata.seedVersion` (content
+	 *               hash, or a legacy int) differed from the definition's hash →
+	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
+	 *               `automations.version` bumped.
+	 *   `skipped` = stored hash equals the definition hash → no-op.
+	 * Values are automation names.
+	 */
+	automations: {
+		created: string[];
+		/** Flows refused by `opts.validateFlow` — not stored; `error` says why. */
+		rejected?: Array<{
+			error: string;
+			name: string;
+		}>;
+		skipped: string[];
+		updated: string[];
+	};
+	/**
+	 * Default intelligence commands seeded create-if-missing (keyed on `title`).
+	 * `created` = title absent → inserted; `skipped` = title already present
+	 * (left untouched — a seeded command is owned by the user after first seed).
+	 */
+	commands: {
+		created: string[];
+		skipped: string[];
+	};
+	/**
+	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
+	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
+	 * which reuses the def that resolves for a slug and creates one only when
+	 * nothing does.
+	 * `created` = slug absent → inserted; `skipped` = slug already present
+	 * (workspace-scoped or pod-wide) → left untouched.
+	 */
+	relationDefs: {
+		created: string[];
+		skipped: string[];
+	};
+	/**
+	 * PER-LAYER install health — see `InstallLayerReport`. OPTIONAL and additive:
+	 * absent means no layer reported a failure. Populated by the callers that own
+	 * the multi-layer install (`createFromDefinition`), not by this reconciler
+	 * itself — layer 2 is not the reconciler's business, but the report is the
+	 * only channel the caller has back to the installer.
+	 */
+	layers?: InstallLayerReport[];
+}
 declare const REACTION_OUTCOMES: readonly [
 	"applied",
 	"proposed",
@@ -15848,840 +16753,6 @@ export interface RevertSkip {
 export interface RevertPass {
 	startedAt: Date;
 	entityIds: Set<string>;
-}
-declare const PROMOTE_TO_BODY_REFUSALS: readonly [
-	"not_body_property",
-	"empty_value",
-	"body_exists",
-	"agent_caller"
-];
-export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
-declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
-	"edited_since",
-	"not_promoted"
-];
-export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
-/**
- * Field errors of a refused input: dotted input path (`items.0.title`) →
- * the messages for that field; `""` is the input as a whole.
- *
- * The pod sends it as tRPC `error.data.fieldErrors` and as `fieldErrors` on a
- * Hub REST 400, built from the Zod refusal (messages only, never the values
- * the caller sent). Absent when the refusal is not a validation one.
- */
-export type FieldErrors = Record<string, string[]>;
-declare enum MessageLinkTargetType {
-	ENTITY = "entity",
-	DOCUMENT = "document",
-	PROPOSAL = "proposal",
-	MESSAGE = "message",
-	EVENT = "event",
-	USER = "user",
-	WORKSPACE = "workspace",
-	VIEW = "view",
-	RELATION = "relation",
-	PROJECT = "project",
-	TAG = "tag",
-	ROLE = "role",
-	API_KEY = "apiKey",
-	SKILL = "skill",
-	AGENT = "agent",
-	CHAT_THREAD = "chatThread",
-	TEMPLATE = "template",
-	INBOX_ITEM = "inboxItem"
-}
-declare enum MessageLinkRelationshipType {
-	CREATED = "created",// Message created this object
-	UPDATED = "updated",// Message updated this object
-	REFERENCES = "references",// Message references/mentions this object
-	APPROVES = "approves",// Message approves this proposal
-	REJECTS = "rejects",// Message rejects this proposal
-	COMMENTS = "comments",// Message is a comment on this object
-	REVIEWS = "reviews",// Message reviews this object
-	RESPONDS_TO = "responds_to",// Message responds to another message
-	QUOTES = "quotes",// Message quotes this object
-	CONTEXT = "context"
-}
-export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
-export interface SentenceAction {
-	type: ActionType | null;
-	config: Record<string, unknown>;
-}
-declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
-	"entity",
-	"document",
-	"proposal",
-	"relation",
-	"link",
-	"role",
-	"project",
-	"workspace",
-	"view",
-	"skill",
-	"template",
-	"tool",
-	"apiKey",
-	"focus_session",
-	"command",
-	"capture",
-	"notification",
-	"proactive",
-	"feed",
-	"hydration",
-	"connector_sync",
-	"channel_message",
-	"external_message",
-	"external_webhook",
-	"messaging_account",
-	"inbox_item"
-];
-export type TriggerSubjectCategory = (typeof TRIGGER_SUBJECT_CATEGORIES)[number];
-export type ActionVerb = "approved" | "closed" | "completed" | "created" | "deleted" | "received" | "rejected" | "transitioned" | "updated";
-export type ConditionOperator = "changed_to" | "contains" | "greater_than" | "is" | "is_false" | "is_not" | "is_true" | "is_within" | "less_than" | "starts_with";
-export interface ConditionRow {
-	id: string;
-	key: string;
-	operator: ConditionOperator;
-	value: string;
-}
-export type CronFrequency = "custom" | "daily" | "hourly" | "monthly" | "weekdays" | "weekly";
-export interface SentenceTrigger {
-	triggerType: "cron" | "event";
-	subjectCategory?: TriggerSubjectCategory;
-	profileSlug?: string;
-	/**
-	 * `"role"` when an ENTITY trigger's `profileSlug` names a ROLE (Kind +
-	 * Facets). Only `created` reads it: a role is never created, it is
-	 * ATTACHED, so "a lead is created" compiles to the facet-attach event
-	 * (`entity_facet.attach.completed`, see {@link buildEventPattern}).
-	 * Absent = a kind — every rule written before roles could be subjects.
-	 */
-	profileKind?: "kind" | "role";
-	actionVerb?: ActionVerb;
-	conditions?: ConditionRow[];
-	cronFrequency?: CronFrequency;
-	cronTime?: string;
-	cronDays?: number[];
-	cronDayOfMonth?: number;
-	cronTimezone?: string;
-}
-/**
- * The whole sentence a rule editor edits: a trigger (null until chosen), the
- * WHERE conditions, and the ordered THEN actions. This is the canonical shape
- * both editor lineages hold in state and pass through the converters below.
- */
-export interface RuleSentenceValue {
-	trigger: SentenceTrigger | null;
-	conditions: ConditionRow[];
-	actions: SentenceAction[];
-}
-/** A narrowing the text asked for, before any property is resolved. */
-export interface ParsedClause {
-	/** The property words exactly as typed — `"deadline"`, `"total amount"`. */
-	field: string;
-	operator: ConditionOperator;
-	/** A window key, a literal, or `''` for a valueless operator. */
-	value: string;
-}
-declare const IMPORT_PHASES: readonly [
-	"collecting",
-	"curating",
-	"building",
-	"done"
-];
-export type ImportPhase = (typeof IMPORT_PHASES)[number];
-declare const IMPORT_CONTENT_STATUSES: readonly [
-	"readable",
-	"captions",
-	"file",
-	"needs_file",
-	"title_only"
-];
-export type ImportContentStatus = (typeof IMPORT_CONTENT_STATUSES)[number];
-declare const IMPORT_ITEM_DECISIONS: readonly [
-	"keep",
-	"later",
-	"exclude"
-];
-export type ImportItemDecision = (typeof IMPORT_ITEM_DECISIONS)[number];
-declare const IMPORT_GROUP_OUTPUTS: readonly [
-	"things",
-	"list",
-	"project",
-	"tool",
-	"template",
-	"rule"
-];
-export type ImportGroupOutput = (typeof IMPORT_GROUP_OUTPUTS)[number];
-declare const IMPORT_PLATFORMS: readonly [
-	"youtube",
-	"instagram",
-	"tiktok",
-	"x",
-	"linkedin",
-	"github",
-	"web"
-];
-export type ImportPlatform = (typeof IMPORT_PLATFORMS)[number];
-/** A preview card, read from oEmbed / OpenGraph / the upload — never the body. */
-export interface ImportItemCard {
-	title?: string;
-	description?: string;
-	imageUrl?: string;
-	authorName?: string;
-	siteName?: string;
-	durationSeconds?: number;
-}
-export interface ImportItemSource {
-	kind: "file" | "text" | "url";
-	url?: string;
-	host?: string;
-	platform?: ImportPlatform;
-	filename?: string;
-	mimeType?: string;
-	sizeBytes?: number;
-	/**
-	 * The document holding the item's bytes when they are not on the item's own
-	 * row — a file the person attached later to a `needs_file` link.
-	 */
-	documentId?: string;
-}
-export interface ImportGroup {
-	/** Stable within the import (slug-like). */
-	key: string;
-	name: string;
-	/** The person's instruction for the whole group; every item inherits it. */
-	note?: string;
-	/** Who made the group: the AI, the person, or the deterministic fallback (`rule` — by platform / host / file type, no AI). */
-	origin: "ai" | "rule" | "user";
-	/** What Build should propose for this group. */
-	outputs: ImportGroupOutput[];
-	/** One line: why the AI grouped these (shown behind "Why these"). */
-	reason?: string;
-	/** Set while a Build holds the group (cleared when it lands or fails). */
-	buildingAt?: string;
-	/** Set once the group was built. */
-	builtAt?: string;
-	buildProposalId?: string;
-}
-/** One staged item as every client reads it (`imports.get`). */
-export interface ImportItemView {
-	/** The staged source document's id. */
-	id: string;
-	title: string;
-	source: ImportItemSource;
-	card?: ImportItemCard;
-	contentStatus: ImportContentStatus;
-	decision: ImportItemDecision;
-	note?: string;
-	groupKeys: string[];
-	stagedAt: string;
-}
-export interface ImportView {
-	sessionId: string;
-	title: string;
-	phase: ImportPhase;
-	origin?: string;
-	groups: ImportGroup[];
-	items: ImportItemView[];
-	counts: ImportCounts;
-	/** Opaque cursor when more items exist (`imports.get({ cursor })`). */
-	nextCursor?: string | null;
-}
-export interface ImportCounts {
-	items: number;
-	keep: number;
-	later: number;
-	excluded: number;
-	groups: number;
-	groupsWithNote: number;
-	ungrouped: number;
-}
-/**
- * Why one item was not read by Build. `unreadable`: its content could not be
- * read or structured (no captions reader, the page did not answer, the AI
- * failed on it) — it was filed from its title and card only.
- */
-export type ImportBuildSkipReason = "excluded" | "later" | "needs_file" | "unreadable";
-/** Result of `imports.build`. `proposed` is success: the bundle awaits review. */
-export interface ImportBuildResult {
-	status: "applied" | "proposed" | "refused";
-	proposalId?: string;
-	reason?: string;
-	read: number;
-	skipped: Array<{
-		itemId: string;
-		reason: ImportBuildSkipReason;
-	}>;
-	/** Existing Templates / Rules the group matched — reused, not proposed again. */
-	matched?: Array<{
-		id: string;
-		kind: "rule" | "template";
-		name: string;
-	}>;
-	/** The Tools/Templates/Rules were written from the note alone (the AI did not answer). */
-	infrastructureDegraded?: boolean;
-}
-/** Result of `import.stage`. A refused item keeps its input index so the door can say which one. */
-export interface ImportStageResult {
-	sessionId: string;
-	staged: Array<{
-		deduplicated: boolean;
-		itemId: string;
-	}>;
-	refused: Array<{
-		index: number;
-		reason: string;
-	}>;
-}
-/** One open import in `import.list` (newest first). */
-export interface ImportListEntry {
-	sessionId: string;
-	title: string;
-	phase: ImportPhase;
-	origin?: string;
-	counts: ImportCounts;
-	updatedAt: string;
-}
-/** Result of `import.group`: the view, plus whether the AI pass fell back to the deterministic one. */
-export type ImportGroupResult = ImportView & {
-	groupingDegraded?: boolean;
-};
-declare const URL_READ_BLOCK_REASONS: readonly [
-	"login_wall",
-	"paywall",
-	"challenge",
-	"ip_reputation",
-	"not_found",
-	"private",
-	"unsupported",
-	"needs_reader"
-];
-export type UrlReadBlockReason = (typeof URL_READ_BLOCK_REASONS)[number];
-declare const URL_READ_NEXT_STEPS: readonly [
-	"open_in_my_browser",
-	"attach_file",
-	"install_reader",
-	"enable_reader",
-	"connect_reader",
-	"retry_later"
-];
-export type UrlReadNextStep = (typeof URL_READ_NEXT_STEPS)[number];
-declare const URL_READ_FAILURE_CLASSES: readonly [
-	"rate_limited",
-	"unavailable",
-	"network",
-	"extract_busy",
-	"extract_timeout",
-	"extract_failed",
-	"auth",
-	"refused",
-	"bad_output",
-	"unknown"
-];
-export type UrlReadFailureClass = (typeof URL_READ_FAILURE_CLASSES)[number];
-/** Who read it. Stamped by the door that ran the reader — a reader never self-stamps. */
-export interface ReaderStamp {
-	/**
-	 * `builtin:<rung>` — `builtin:article` (the pod fetched the page),
-	 * `builtin:page` (the page the person's browser sent), `builtin:policy`
-	 * (refused before any request), `builtin:adapter:<site>` (a site adapter,
-	 * e.g. `builtin:adapter:youtube` for its oEmbed) — or a reader verb id.
-	 */
-	id: string;
-	name: string;
-	capabilityId?: string;
-	verbId?: string;
-	contentHash?: string;
-	correlationId?: string;
-	/** true when the read ran on the person's paid account */
-	billed: boolean;
-	/** ISO timestamp */
-	readAt: string;
-}
-declare const READER_OFFER_STATES: readonly [
-	"ready",
-	"enable",
-	"connect",
-	"install",
-	"unavailable"
-];
-export type ReaderOfferState = (typeof READER_OFFER_STATES)[number];
-/** One reader the Library can offer for an item. Computed live, never stored. */
-export interface UrlReaderOffer {
-	readerId: string;
-	name: string;
-	/** a `@synap-core/types/service-marks` id */
-	serviceId?: string;
-	verbId?: string;
-	capabilityId?: string;
-	/**
-	 * The `skills` row backing the verb (installed readers only): the id
-	 * `capabilities.setToolEnabled({ skillId, enabled: true })` turns on for an
-	 * `enable` offer. Absent when no backing skill row is visible to the person
-	 * (open the capability's page instead) and on install / built-in offers.
-	 */
-	skillId?: string;
-	installSlug?: string;
-	/** `account` = runs on the person's paid account */
-	billing: "account" | "none";
-	state: ReaderOfferState;
-	hint?: string;
-	proposalId?: string;
-	/** the reader that produced the item's current read */
-	current?: boolean;
-	/**
-	 * Per-tap choices this reader DECLARES (its verb takes the matching
-	 * parameter), e.g. `["withVideo"]`. Absent = none. A choice the reader does
-	 * not declare is never sent to it (`library.readWith` drops it).
-	 */
-	options?: ReaderOption[];
-}
-declare const READER_OPTIONS: readonly [
-	"withVideo"
-];
-export type ReaderOption = (typeof READER_OPTIONS)[number];
-declare const LIBRARY_READ_STATUSES: readonly [
-	"read",
-	"not_read",
-	"over_budget",
-	"unreadable",
-	"needs_file",
-	"title_only"
-];
-export type LibraryReadStatus = (typeof LIBRARY_READ_STATUSES)[number];
-declare const LIBRARY_ACTION_KINDS: readonly [
-	"date",
-	"receipt",
-	"contact",
-	"task"
-];
-export type LibraryActionKind = (typeof LIBRARY_ACTION_KINDS)[number];
-export interface LibraryAction {
-	/** Stable within the item (`date-0`, `receipt-0`, …). */
-	id: string;
-	kind: LibraryActionKind;
-	/** The chip's words (`libraryActionLabel`: "Add to calendar", "Add expense", "Add person", "Add task"). Chips stored before 2026-10-13 may carry older words; render `libraryActionLabel(kind)`. */
-	label: string;
-	/** What the chip would file (date, amount + merchant, email, task title…). */
-	value: Record<string, unknown>;
-	/** 0..1. */
-	confidence: number;
-	/** `rule` = a deterministic detector; `ai` = the light read's AI pass. */
-	source: "ai" | "rule";
-	/** Set once the chip was run: the ONE governed proposal it filed. */
-	proposalId?: string;
-}
-/** `documents.metadata.importRead` — written by the light read only. */
-export interface LibraryItemRead {
-	status: LibraryReadStatus;
-	/** A short summary (a few sentences) when `status === "read"`. */
-	summary?: string;
-	/** Characters of body text read. */
-	chars?: number;
-	readAt?: string;
-	suggestedActions: LibraryAction[];
-	/** Who produced this read (the reader door stamps it; a reader never self-stamps). */
-	reader?: ReaderStamp;
-	/**
-	 * Why the reader could not read the link (a blocked read): kept on
-	 * `needs_file` (no reader yet) and `unreadable` (login wall, paywall,
-	 * challenge…) so a client can say WHY and offer the next step.
-	 */
-	blocked?: LibraryReadBlocked;
-	/**
-	 * The read text carries a transcript (labelled in the text): `platform` =
-	 * the site's own captions; `stt` = speech-to-text of the stored video (AI).
-	 */
-	transcript?: {
-		lang?: string;
-		source: "platform" | "stt";
-	};
-	/**
-	 * Why the last try did not read, as a class — set while a read waits to be
-	 * tried again (`not_read`), on an `unreadable` item, and on a `needs_file`
-	 * item a billed reader gave up on. Absent = the last try did not fail.
-	 */
-	failure?: LibraryReadFailure;
-	/**
-	 * The person's "Read with X" waits on this item (its read was over today's
-	 * budget, or failed and waits for its retry): the reader they chose and when
-	 * that consent ENDS. Also on a `read` item: a re-read (or "Get the
-	 * pictures") waiting BESIDE its read — the status stays `read`. Projected by
-	 * the pod's item views (`library.list` / `group` / `search`), never by
-	 * {@link readLibraryItemRead} (the end depends on the pod's setting). After
-	 * `expiresAt` the pod never runs it: the item goes back to waiting for a
-	 * reader (a read item keeps its read) and the choice is forgotten.
-	 * `library.cancelReadWith` ends it at once. Absent = no remembered choice
-	 * (or it already ended).
-	 */
-	consent?: LibraryReadConsent;
-}
-/** A remembered "Read with X" that waits to run (see {@link LibraryItemRead.consent}). */
-export interface LibraryReadConsent {
-	/** The reader id the person chose (`library.readers` offer id). */
-	readerId: string;
-	/** When the person tapped (ISO). */
-	givenAt: string;
-	/** When the consent ends (ISO): `givenAt` + the pod's consent days. */
-	expiresAt: string;
-	/**
-	 * The person also chose "with video" (`ReaderOption` `withVideo`) on that
-	 * tap: the waiting read downloads the video too. Absent = without.
-	 */
-	withVideo?: true;
-}
-/** A failed read's class, as kept on the item. */
-export interface LibraryReadFailure {
-	class: UrlReadFailureClass;
-	/**
-	 * The failure was temporary (`isTransientUrlReadFailure`: the site, the
-	 * vendor or the pod's AI was down, busy or rate limiting) — a later try may
-	 * read it, so never say "could not be read" for it.
-	 */
-	transient: boolean;
-	/**
-	 * When the pod tries again BY ITSELF (ISO). Absent = it will not: the
-	 * person's "Read again" / "Read with X" is the way on.
-	 */
-	nextAttemptAt?: string;
-}
-/** A blocked read's reason, as kept on the item. */
-export interface LibraryReadBlocked {
-	reason: UrlReadBlockReason;
-	nextStep?: UrlReadNextStep;
-	detail?: string;
-}
-declare const LIBRARY_MEDIA_FAILURE_REASONS: readonly [
-	"blocked",
-	"expired",
-	"http_4xx",
-	"http_retry_later",
-	"http_5xx",
-	"too_large",
-	"not_image",
-	"not_video",
-	"empty",
-	"timeout",
-	"fetch_failed",
-	"store_failed",
-	"store_unavailable"
-];
-export type LibraryMediaFailureReason = (typeof LIBRARY_MEDIA_FAILURE_REASONS)[number];
-/**
- * One media file of an item the pod copied into itself (images, video), in
- * reading order. Stored on `documents.metadata.importMedia` (an array, written
- * by the media copy only); failed copies are counted on
- * `documents.metadata.importMediaFailed`. Read back with {@link readLibraryItemMedia}.
- */
-export type LibraryItemMedia = EntityMediaCopy & {
-	kind: "image" | "video";
-	order: number;
-	role?: "cover" | "slide";
-};
-export interface LibraryItemView extends ImportItemView {
-	read: LibraryItemRead;
-	/** Library groups (ids of `library_groups`) the item belongs to. */
-	groupIds: string[];
-	/** Groups the AI suggested and the person has not accepted or dismissed. */
-	suggestedGroupIds: string[];
-	/** The import run (focus session) that staged the item — the undo unit. */
-	runId: string;
-	/** Set when the item was archived (by hand or quietly after N days unseen). Still searchable. */
-	archivedAt?: string;
-	/** Set once a Build of one of its groups read it. */
-	builtAt?: string;
-	/** The capture holding the note typed at share time, linked to the item. */
-	captureNoteId?: string;
-	/** Media copied into the pod for this item, in order (absent when none). */
-	media?: LibraryItemMedia[];
-	/** Media files whose copy failed (absent when none) — shown, never silent. */
-	mediaFailed?: number;
-	/**
-	 * Why they failed, each reason once (absent when none failed). When every
-	 * reason `isPermanentLibraryMediaFailure` (an expired CDN link…), "Try
-	 * again" cannot succeed: do not offer it.
-	 */
-	mediaFailedReasons?: LibraryMediaFailureReason[];
-	/**
-	 * When the newest failed copy was last tried (absent when none failed). A
-	 * `library.retryMedia` landed when this moved: tried again, kept or not.
-	 */
-	mediaFailedAt?: string;
-	/**
-	 * A reader OTHER than the one that produced the read can serve this item's
-	 * link (installed: ready / enable / connect, or one to install from the
-	 * catalog) — the row's "Needs a reader" without asking `library.readers`
-	 * per row. Set only on a weak read (needs_file / title_only / unreadable)
-	 * by the person's doors (`library.list` / `group` / `search`); absent =
-	 * not a weak read, or not known (the lookup failed — never guessed false).
-	 */
-	readerAvailable?: boolean;
-	/**
-	 * The item's picture was never kept because its signed CDN link (old
-	 * Instagram / TikTok posts) had already EXPIRED: the pod skipped it quietly
-	 * — no failure, no error mark; draw the platform tile. Re-reading the post
-	 * with a reader brings fresh pictures (`library.readWith` with
-	 * `missingMedia: true`, or this item's id). Absent = not skipped.
-	 */
-	mediaExpired?: true;
-}
-export interface LibraryGroupView {
-	id: string;
-	/** Stable slug-like key (unique per person). */
-	key: string;
-	name: string;
-	/** The person's instruction for the whole group; every item inherits it. */
-	note?: string;
-	/** Who made it: the AI, the person, or the deterministic fallback. */
-	origin: "ai" | "rule" | "user";
-	outputs: ImportGroupOutput[];
-	/** The collection entity Build minted (or reused); rebuilds update it. */
-	containerEntityId?: string;
-	builtAt?: string;
-	/** Set while a Build holds the group. */
-	buildingAt?: string;
-	/**
-	 * The group's newest bundle while it still waits for review: a rebuild is
-	 * refused until it is decided (`previous_build_pending`). "Open the review".
-	 */
-	pendingBuildProposalId?: string;
-	counts: {
-		/** Suggested chips not run yet, over the group's unarchived items. */
-		actions: number;
-		items: number;
-		needsFile: number;
-		/** Kept items staged after `builtAt` (all items when never built). */
-		newSinceBuilt: number;
-		notRead: number;
-		read: number;
-	};
-	workspaceId?: string;
-	archivedAt?: string;
-	updatedAt: string;
-}
-/** Library health for orient's `StartHere.library`. No inbox counters in UI. */
-export interface LibraryHealth {
-	/** Items not read yet (`not_read` + `over_budget`), archived excluded. */
-	unread: number;
-	/** Unarchived groups with items never built (or new since built). */
-	groupsWaiting: number;
-	/** Age in days of the oldest such waiting item, null when none waits. */
-	oldestWaitDays: number | null;
-}
-/** Result of `library.propose`: always a proposal for an agent — nothing changed yet. */
-export interface LibraryProposeResult {
-	status: "proposed";
-	proposalId: string;
-	reviewUrl?: string;
-}
-export interface LibraryAddResult {
-	runId: string;
-	staged: Array<{
-		deduplicated: boolean;
-		itemId: string;
-	}>;
-	refused: Array<{
-		index: number;
-		reason: string;
-	}>;
-	captureNoteId?: string;
-	readNowProposalId?: string;
-	/** Read now was asked and did not file a bundle: why (the item is kept regardless). */
-	readNowFailed?: string;
-}
-export interface LibraryListResult {
-	items: LibraryItemView[];
-	nextCursor?: string;
-}
-export interface LibraryGroupsResult {
-	groups: LibraryGroupView[];
-	/** Unarchived items in no group. */
-	ungrouped: number;
-	/** Archived items. */
-	archived: number;
-}
-/**
- * One reader offer for an item, a group or the whole Library's waiting items
- * (`library.readers`). For many items, `count` = how many of the WAITING
- * items (needs a reader / title only / could not be read) this reader reads.
- */
-export type LibraryReaderOffer = UrlReaderOffer & {
-	count?: number;
-};
-/** Result of `library.readers` — live, never stored. */
-export interface LibraryReadersResult {
-	offers: LibraryReaderOffer[];
-	/**
-	 * The items with a link that were looked at: a group's or the whole
-	 * Library's WAITING items (`groupId` / `waiting`), or the items missing
-	 * their pictures (`missingMedia`); at most 1 000, oldest first. Absent for
-	 * one item.
-	 */
-	waiting?: number;
-	/**
-	 * `missingMedia` only: those items by the platform of their link (a
-	 * `@synap-core/types/service-marks` id: `instagram`, `tiktok`), most first —
-	 * the "<platform>" of "Get pictures for N old <platform> posts". Items of
-	 * another site are counted in `waiting`, not here.
-	 */
-	platforms?: Array<{
-		count: number;
-		serviceId: string;
-	}>;
-	/**
-	 * `groupId` / `waiting` only: the items of that scope (the group's, or the
-	 * whole Library's; archived excluded) that hold a LIVE "Read with X" consent
-	 * — waiting for tomorrow's budget or a retry, each showing `read.consent`.
-	 * What `library.cancelReadWith` with the same scope ends: "Cancel 37
-	 * waiting reads". 0 when none.
-	 */
-	consented?: number;
-}
-/** Result of `library.cancelReadWith`. */
-export interface LibraryCancelReadWithResult {
-	/** Items whose waiting consent was ended (0 = none held one). */
-	cancelled: number;
-}
-/** Result of `library.retryMedia`: the failed copies queued to be tried again (0 = none failed). */
-export interface LibraryRetryMediaResult {
-	queued: number;
-}
-/** Result of `library.readWith`. */
-export interface LibraryReadWithResult {
-	/** Reads queued (one job per item). */
-	queued: number;
-	/**
-	 * Items not read now: this reader bills your account and today's read
-	 * budget is spent. They wait (`over_budget`, the reader remembered) and are
-	 * read with it once the budget has room; an item already read keeps its read.
-	 */
-	overBudget: number;
-	/** Items this reader cannot read now (no link, not a link it reads, not ready, gone). */
-	skipped: number;
-	/**
-	 * When `overBudget > 0`: when the consent the tap gave for those waiting
-	 * items ends (ISO) — "waits for tomorrow's reading budget, until <date>".
-	 */
-	consentExpiresAt?: string;
-}
-export interface LibraryRunActionResult {
-	proposalId: string;
-	status: "applied" | "proposed";
-}
-/** Result of `library.curate`: what changed, so a client can reconcile its optimistic state. */
-export interface LibraryCurateResult {
-	/** Ids of groups made by `group.create` ops, in op order. */
-	createdGroupIds: string[];
-	changedGroupIds: string[];
-	changedItemIds: string[];
-	/** The created and changed groups as they now read (archived ones included). */
-	groups: LibraryGroupView[];
-}
-/** Result of `library.group`: one group and the first page of its items. */
-export interface LibraryGroupResult {
-	group: LibraryGroupView;
-	items: LibraryItemView[];
-	nextCursor?: string;
-}
-/** One of the person's captures (their own words) found by `library.search`. */
-export interface LibraryCaptureHit {
-	/** The capture's source document id (`captures.get`). */
-	id: string;
-	title: string;
-	createdAt: string;
-}
-/** Result of `library.search`: ONE search over Capture (your words) and the Library. */
-export interface LibrarySearchResult {
-	captures: LibraryCaptureHit[];
-	items: LibraryItemView[];
-	/**
-	 * Whether the search over items' READ TEXT ran: `"down"` = the index could
-	 * not be asked, so items found only by their read text may be missing —
-	 * say so, never present the list as complete. Absent = not reported.
-	 */
-	readTextSearch?: "down" | "ok";
-}
-export interface ImportModelingSuggestion {
-	profileSlug: string;
-	profileLabel: string;
-	confidence: number;
-	suggestedProperties: Array<{
-		label: string;
-		reason?: string;
-		slug: string;
-		valueType: "array" | "boolean" | "date" | "entity_id" | "number" | "object" | "string";
-	}>;
-	suggestedViews: Array<{
-		reason?: string;
-		title: string;
-		type: "calendar" | "kanban" | "list" | "table";
-	}>;
-}
-/**
- * Capture routing — the ONE mapping from a `capture.structure` result to the
- * routing hints `capture.execute` takes.
- *
- * Every capture door (MCP, hub REST, the shared app capture pipeline, intake
- * UI, relay, CLI) forwards the structure step's placement advice to execute.
- * Each door used to hand-copy a different subset of fields, so the same
- * capture recorded different data depending on where it came from (only MCP
- * forwarded the decision distribution). Doors call `captureExecuteRoutingHints`
- * instead, so what reaches execute — and what the route decision event stores
- * — is identical everywhere.
- *
- * These are ADVISORY hints: execute's placement ladder decides (an AI pick
- * proposes a move, it never moves data). A user's deliberate choice is NOT a
- * hint — doors pass it as execute's `targetWorkspaceId` / `projectId`.
- *
- * Pure, dependency-free: safe in browser, Electron, React Native, Node, CLI.
- */
-/**
- * The distribution behind an AI workspace pick, as the IS decision door
- * reported it: which decider answered (`jev` = the TypeSafe decision model,
- * `llm` = the cascade fallback), the model, the probability per candidate
- * workspace id (+ `none` for the decision model's abstain outcome) and the
- * candidate set it was asked over.
- */
-export interface WorkspaceDecisionRecord {
-	decider: "jev" | "llm";
-	model?: string;
-	probabilities?: Record<string, number>;
-	candidates?: Array<{
-		id: string;
-		name: string;
-	}>;
-}
-/**
- * Where a capture will land, as `capture.structure` resolved it — the honest
- * replacement for reading the AI's pick out of `targetWorkspaceId`.
- */
-export interface CapturePlacement {
-	/**
-	 * Where the capture lands if no suggestion is applied: a deterministic
-	 * placement (explicit pin, ontology, focus session, relational), or the
-	 * ambient workspace. `null` = pod-wide.
-	 */
-	workspaceId: string | null;
-	workspaceName: string | null;
-	/** A deterministic rung placed it — never an AI guess. */
-	deterministic: boolean;
-	/** The AI's suggestion — present only when it differs from `workspaceId`. */
-	suggestion?: {
-		/**
-		 * Ranked options for the "Why?" disclosure, suggestion first, at most 3.
-		 * `weight` (0..1) sizes a bar; it is never rendered as a number.
-		 * Empty when the decider reported no distribution.
-		 */
-		alternatives: Array<{
-			weight: number;
-			workspaceId: string;
-			workspaceName: string;
-		}>;
-		reason: string | null;
-		workspaceId: string;
-		workspaceName: string;
-	};
 }
 /**
  * Who the viewer is TO this session — the field read doors expose so a UI can
@@ -23032,6 +23103,27 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+export type PdfEngineState = "down" | "off" | "ok";
+/** What a page shows after "PDF on the pod". */
+export type DocumentPdfExportAnswer = {
+	fileEntityId: string;
+	status: "created";
+	title: string;
+} | {
+	proposalId: string | null;
+	reviewUrl: string | null;
+	status: "proposed";
+} | {
+	/**
+	 * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
+	 * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
+	 * failure carried none.
+	 */
+	code: string | null;
+	/** The door's own sentence: a detail, never the headline. */
+	detail: string;
+	status: "failed";
+};
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -39536,6 +39628,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skillId?: string | undefined;
 				sourceMessageId?: string | undefined;
 				verbId: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId: string;
 			};
 			meta: object;
@@ -44535,6 +44631,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		exportPdf: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: DocumentPdfExportAnswer;
+		}>;
+		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				pdfEngine: PdfEngineState;
+			};
+		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -46863,6 +46973,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expectedLabel?: string | undefined;
 				questionId?: string | undefined;
 				rejectRelayed?: true | undefined;
+				requireOpen?: true | undefined;
 				secretUses?: "once" | "session" | undefined;
 				sessionId: string;
 				text?: string | undefined;
@@ -47009,6 +47120,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				laterUntil: Date;
 				sessionId: string;
 			};
+		}>;
+		askSlot: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+				slot: string;
+			};
+			meta: object;
+			output: AskSlotAnswer;
 		}>;
 		attachAgent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -58325,6 +58444,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				trackStage?: string | undefined;
 				trial?: {
 					guidanceOverride: Record<string, string>;
+				} | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
 				} | undefined;
 				workspaceId?: string | undefined;
 			};
