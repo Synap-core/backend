@@ -14,9 +14,10 @@
  * never a `workspaceId` or `projectId` among them.
  *
  * A cell may instead carry the host's project FILTER (`projectFilter`, frame
- * contract 16): the read stays in the one space and answers only what is
+ * contract 18): the read stays in the one space and answers only what is
  * filed in that project. The host stamps it, never the cell's params; it is
- * never sent with a project lens.
+ * never sent with a project lens (a read that names both is refused, not
+ * narrowed).
  *
  * A refusal (403 `FRAME_READ_UNDECLARED` / `FRAME_SPACE_FORBIDDEN`, 400
  * `FRAME_READ_UNKNOWN_OP`, 404) throws: the frame host answers the frame with
@@ -153,6 +154,15 @@ export function readThroughFrameDoor(
   params: Record<string, CellBridgeParamValue>,
   lens: FrameReadLens
 ): Promise<unknown> {
+  // The door answers 400 to a project lens with a project filter: refuse here
+  // too, loudly, never by quietly reading the whole space.
+  if (surface.kind === "cell" && lens.projectId && lens.projectFilter) {
+    return Promise.reject(
+      new Error(
+        "A frame cannot carry a project lens (projectId) and a project filter (projectFilter) together."
+      )
+    );
+  }
   return client.surfaces.frameRead.query({
     surface,
     op,
@@ -163,9 +173,7 @@ export function readThroughFrameDoor(
       ? {
           workspaceId: lens.workspaceId,
           ...(lens.projectId ? { projectId: lens.projectId } : {}),
-          ...(lens.projectFilter && !lens.projectId
-            ? { projectFilter: lens.projectFilter }
-            : {}),
+          ...(lens.projectFilter ? { projectFilter: lens.projectFilter } : {}),
         }
       : {}),
     // Only a review surface carries the person's opt-in, and only when given.

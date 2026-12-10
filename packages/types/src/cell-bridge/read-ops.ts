@@ -299,7 +299,7 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
 
 /**
- * How an op answers under the host's PROJECT FILTER (frame contract 16,
+ * How an op answers under the host's PROJECT FILTER (frame contract 18,
  * `projectFilter` beside `workspaceId`; founder, 7 Dec 2026): "this space,
  * only what is filed in this project". Distinct from the project LENS above
  * (`projectId`, which runs an op in every space of a project).

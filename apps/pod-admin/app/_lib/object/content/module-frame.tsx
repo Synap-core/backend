@@ -135,7 +135,7 @@ export interface ModuleFrameIdentity {
   /** The host's filters on what it shows (`?layer=`), over the context's. */
   filters?: Record<string, unknown>;
   /**
-   * The host's project FILTER (frame contract 16): this space, only what is
+   * The host's project FILTER (frame contract 18): this space, only what is
    * filed in this project (the space's start page, picked by project). The
    * host stamps it on every read, never the cell's params; another project
    * is another frame (the host keys the cell on it).
