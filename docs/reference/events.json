@@ -1559,7 +1559,10 @@
       "label": "Inbox item received",
       "domain": "Inbox",
       "description": "A new item arrived from an external integration.",
-      "subject": { "type": "inbox_item", "id": "the inbox item" },
+      "subject": {
+        "type": "inbox_item",
+        "id": "the stored delivery (`inbound_deliveries.id`, also `inboundDeliveryId`), stable across retries"
+      },
       "source": "connector:n8n",
       "class": "fact",
       "reach": "fan-out",
@@ -1577,7 +1580,8 @@
           "preview": { "type": "string" },
           "timestamp": { "type": "string" },
           "deepLink": { "type": "string" },
-          "rawData": {}
+          "rawData": {},
+          "inboundDeliveryId": { "type": "string" }
         },
         "required": ["provider", "externalId", "type"]
       }
@@ -2217,7 +2221,7 @@
       "description": "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.",
       "subject": {
         "type": "external_webhook",
-        "id": "the source subscription"
+        "id": "the source subscription, else the stored delivery"
       },
       "source": "connector:*",
       "class": "fact",
@@ -2228,7 +2232,7 @@
       "payloadSchema": {
         "type": "object",
         "properties": {
-          "subscriptionId": { "type": "string" },
+          "subscriptionId": { "type": ["string", "null"] },
           "payload": {},
           "event": { "type": "string" },
           "deliveryId": { "type": "string" },
