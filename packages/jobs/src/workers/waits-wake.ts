@@ -50,7 +50,8 @@ export type WaitsJobData =
       why: "event" | "birth" | "due" | "lapse" | "sweep";
     }
   | { backfill: true }
-  | Record<string, never>;
+  /** The cron's `{}`: the minute tick. */
+  | { tick?: true };
 
 /** Wake the Waits on these fact keys (best-effort, never throws). */
 export async function wakeWaits(

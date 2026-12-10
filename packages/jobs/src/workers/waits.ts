@@ -59,6 +59,7 @@ import {
   eq,
   fireWait,
   focusSessions,
+  HOLD_WAIT_ORIGIN,
   holdStillWaits,
   inArray,
   lapseWait,
@@ -403,6 +404,11 @@ export async function evaluateWait(
     return outcome;
   };
 
+  // Only a hold makes Waits so far (W2): another door's Wait has no effect
+  // here yet, and is never judged against a hold it does not describe.
+  if (wait.origin !== HOLD_WAIT_ORIGIN) {
+    return log("effect_unavailable", { origin: wait.origin });
+  }
   // A hold's Wait is judged against the subject's CURRENT hold first.
   const current = await currentHoldOf(db, wait);
   const stands = holdStillWaits(current, wait);
@@ -538,10 +544,8 @@ export const waitsReactor: Reactor = {
       typeof d.transitionId === "string"
         ? d.transitionId
         : (payload.eventId ?? null);
-    const cause =
-      ((payload as { cause?: TransitionCause | null }).cause ??
-        (d.cause as TransitionCause | undefined)) ||
-      null;
+    // The move's own cause (the fan-out carries it as `cause`).
+    const cause = payload.cause ?? null;
     const ended =
       payload.subjectType === "focus_session" &&
       (d.category === "done" || d.category === "lost");
