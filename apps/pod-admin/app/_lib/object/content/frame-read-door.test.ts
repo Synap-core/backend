@@ -187,13 +187,16 @@ describe("the host's project filter rides the door for a cell in a space only", 
     expect(sent).not.toHaveProperty("projectId");
   });
 
-  it("never with a project lens, never for a page, never without one", async () => {
-    const both = await door(
-      { kind: "cell", typeKey: "cell:x:y" },
-      { workspaceId: WS, projectId: PROJECT, projectFilter: PROJECT }
-    );
-    expect(both).toMatchObject({ projectId: PROJECT });
-    expect(both).not.toHaveProperty("projectFilter");
+  it("a project lens WITH a project filter is refused loudly, nothing is read", async () => {
+    await expect(
+      door(
+        { kind: "cell", typeKey: "cell:x:y" },
+        { workspaceId: WS, projectId: PROJECT, projectFilter: PROJECT }
+      )
+    ).rejects.toThrow(/project lens .* project filter/);
+  });
+
+  it("never for a page, never without one", async () => {
     const page = await door(
       { kind: "document", id: DOC },
       { workspaceId: WS, projectFilter: PROJECT }
