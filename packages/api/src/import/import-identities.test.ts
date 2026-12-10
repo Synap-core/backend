@@ -131,7 +131,7 @@ describe("planImportIdentities", () => {
   });
 
   it("two same-title notes from different files stay two notes, both bodies kept", () => {
-    // Two `README.md` in two folders of one vault: no strong signal, so the
+    // Two `index.md` in two folders of one vault: no strong signal, so the
     // name alone folded the second into the first and its body was lost.
     const note = (
       ref: string,
@@ -141,7 +141,7 @@ describe("planImportIdentities", () => {
       op: "create_entity",
       profileSlug: "note",
       ref,
-      title: "README",
+      title: "index",
       properties: { folder, content },
     });
     const plan = planImportIdentities({
@@ -152,8 +152,8 @@ describe("planImportIdentities", () => {
       podCandidates: new Map(),
       signalHits: new Map(),
       sourceByRef: new Map([
-        ["t1", "alpha/README.md"],
-        ["t2", "beta/README.md"],
+        ["t1", "alpha/index.md"],
+        ["t2", "beta/index.md"],
       ]),
     });
     const creates = plan.operations.filter(

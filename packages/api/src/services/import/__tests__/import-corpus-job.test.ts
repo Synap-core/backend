@@ -129,7 +129,9 @@ describe("runImportCorpusJob — the run session hears about the run", () => {
   });
 
   it("a job queued without a session posts its finish in the session analyzeLarge resolved", async () => {
-    const notice = vi.fn(async () => {});
+    const notice = vi.fn(
+      async (_sessionId: string | null, _content: string, _key: string) => {}
+    );
     await runImportCorpusJob(
       payload({ sessionId: undefined }),
       { jobId: JOB },

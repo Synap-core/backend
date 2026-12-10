@@ -11,7 +11,7 @@
  * and runs one job at a time (`work-policy.ts`), so a minute is many polls.
  */
 
-import type PgBoss from "pg-boss";
+import type { getBoss } from "@synap/jobs";
 import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
 
 /** Below this, a queued job with an idle queue is simply about to start. */
@@ -95,7 +95,7 @@ export function describeCorpusWait(input: {
  * queue could not be read), never zero: zero would claim the worker is down.
  */
 export async function readCorpusQueueCounts(
-  boss: Pick<PgBoss, "getQueueSize">
+  boss: Pick<ReturnType<typeof getBoss>, "getQueueSize">
 ): Promise<CorpusQueueCounts | null> {
   try {
     // `before` counts states below it: created < retry < active < completed.
