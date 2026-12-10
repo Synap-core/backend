@@ -1,14 +1,7 @@
 import type {
-  WorkspaceLayoutConfig,
   WorkspacePrimarySurface,
   WorkspacePrimarySurfaceDefinition,
 } from "../schema/workspaces.js";
-import { stableStringify } from "./stable-stringify.js";
-
-export interface PrimarySurfaceMergeResult {
-  layout: WorkspaceLayoutConfig;
-  changed: boolean;
-}
 
 export interface WorkspacePrimarySurfaceViewCandidate {
   id: string;
@@ -58,40 +51,5 @@ export function resolveWorkspacePrimarySurface(
     kind: "view",
     viewId: matches[0].id,
     ...(surface.title ? { title: surface.title } : {}),
-  };
-}
-
-/**
- * Apply the persisted primary-surface three-state contract without touching
- * unrelated layout preferences.
- *
- * - missing property: preserve
- * - null: clear to workspace home
- * - descriptor: replace
- */
-export function mergeWorkspacePrimarySurface(
-  liveLayout: WorkspaceLayoutConfig,
-  incomingLayout: WorkspaceLayoutConfig | undefined
-): PrimarySurfaceMergeResult {
-  if (
-    !incomingLayout ||
-    !Object.prototype.hasOwnProperty.call(incomingLayout, "primarySurface")
-  ) {
-    return { layout: liveLayout, changed: false };
-  }
-
-  if (
-    stableStringify(liveLayout.primarySurface) ===
-    stableStringify(incomingLayout.primarySurface)
-  ) {
-    return { layout: liveLayout, changed: false };
-  }
-
-  return {
-    layout: {
-      ...liveLayout,
-      primarySurface: incomingLayout.primarySurface,
-    },
-    changed: true,
   };
 }

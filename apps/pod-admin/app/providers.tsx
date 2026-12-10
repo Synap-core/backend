@@ -18,6 +18,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, httpLink, splitLink } from "@trpc/client";
 import SuperJSON from "superjson";
 import { trpc, POD_URL } from "../lib/trpc";
+import { podFetch } from "../lib/pod-fetch";
+import { PodUrlMissing } from "./_lib/pod-url-missing";
 import {
   indexedDbQueryCacheStore,
   keepQueryCache,
@@ -70,9 +72,7 @@ export function Providers({
     const transport = {
       url: `${POD_URL}/trpc`,
       transformer: SuperJSON,
-      fetch(url: URL | RequestInfo, options?: RequestInit) {
-        return fetch(url, { ...options, credentials: "include" });
-      },
+      fetch: podFetch,
     };
     return trpc.createClient({
       links: [
@@ -116,6 +116,10 @@ export function Providers({
       buster: QUERY_CACHE_BUSTER,
     });
   }, [queryClient, identityId]);
+
+  // No pod address (a deployment error, or a browser that rendered alone after
+  // a failed server render): say so once, send nothing (`lib/pod-fetch.ts`).
+  if (POD_URL === "") return <PodUrlMissing />;
 
   return (
     <NextThemesProvider
