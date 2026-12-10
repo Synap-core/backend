@@ -175,6 +175,12 @@ export function createModuleFrameHost(options: {
    */
   acts?: boolean;
   /**
+   * No write door at all: every write the frame asks is answered denied (a
+   * local pack's cell while the person has not turned writes on for the
+   * tab, `local-pack/`). Reads are unchanged.
+   */
+  readOnly?: boolean;
+  /**
    * The object as a pending request would leave it (frame contract v9), for
    * a cell that DECLARED the `proposed` input (its cell read checks it): it
    * rides `synap:init`, and every write from the frame is answered denied.
@@ -261,17 +267,22 @@ export function createModuleFrameHost(options: {
     // In review the leaf denies every write and every link, and reads sample
     // data unless the person opted in (`cellFrameReviewRead`).
     ...(options.review ? { review: options.review } : {}),
-    write: async (request) => {
-      let result: CellBridgeMutateResult;
-      try {
-        result = await writeForFrame(client, request);
-      } catch (err) {
-        options.onWriteError?.(err, request);
-        throw err;
-      }
-      options.onWriteAnswer?.(result, request);
-      return result;
-    },
+    // Read-only: no write door, so the leaf answers every write denied.
+    ...(options.readOnly
+      ? {}
+      : {
+          write: async (request: CellFrameWriteRequest) => {
+            let result: CellBridgeMutateResult;
+            try {
+              result = await writeForFrame(client, request);
+            } catch (err) {
+              options.onWriteError?.(err, request);
+              throw err;
+            }
+            options.onWriteAnswer?.(result, request);
+            return result;
+          },
+        }),
     on: {
       status: options.onStatus,
       resize: options.onResize,
@@ -879,6 +890,7 @@ export function ModuleFrame({
   review,
   readSurface,
   initialHeight,
+  readOnly = false,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -935,6 +947,8 @@ export function ModuleFrame({
   readSurface?: FrameSurface | null;
   /** Its height until the cell says its own (default `FRAME_INITIAL_HEIGHT`). */
   initialHeight?: number;
+  /** Every write answered denied (a local pack's cell with writes off). */
+  readOnly?: boolean;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -1080,6 +1094,7 @@ export function ModuleFrame({
       ...(readSurfaceKey
         ? { readSurface: frameSurfaceOfKey(readSurfaceKey) }
         : {}),
+      ...(readOnly ? { readOnly: true } : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       context: {
@@ -1142,6 +1157,7 @@ export function ModuleFrame({
     proposedKey,
     reviewKey,
     readSurfaceKey,
+    readOnly,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.

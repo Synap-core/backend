@@ -163,10 +163,8 @@ export function fetchHostModule(
   podUrl: string = POD_URL,
   fetchImpl: typeof fetch = fetch
 ): Promise<string> {
-  const held = downloads.get(sha256);
-  if (held && held.state !== "failed") return held.promise;
   const url = hostModuleUrl(podUrl, sha256);
-  const promise = (async () => {
+  return downloadHostModule(sha256, async () => {
     for (let failures = 0; ; failures++) {
       try {
         return await downloadOnce(url, fetchImpl);
@@ -177,7 +175,29 @@ export function fetchHostModule(
         throw err;
       }
     }
-  })();
+  });
+}
+
+/** Where a module's bytes come from: the pod's module door, or a local pack's (`local-pack-reads.ts`). */
+export type HostModuleFetcher = (sha256: string) => Promise<string>;
+
+/** The pod's own module door, the default fetcher. */
+export const podHostModuleFetcher: HostModuleFetcher = (sha256) =>
+  fetchHostModule(sha256);
+
+/**
+ * One module's source by its sha256 through `load`, into the page's ONE map
+ * of downloads: the download already pending or done for that sha256, else
+ * a new one (a failed one is asked anew). A sha256 names the bytes, so two
+ * sources of the same module share one download.
+ */
+export function downloadHostModule(
+  sha256: string,
+  load: () => Promise<string>
+): Promise<string> {
+  const held = downloads.get(sha256);
+  if (held && held.state !== "failed") return held.promise;
+  const promise = load();
   publish(sha256, { state: "pending", promise });
   promise.then(
     (source) => {
@@ -273,13 +293,18 @@ export function hostModulesRead(
 export function startHostModuleDownloads(
   manifest: HostModuleManifest,
   names: readonly string[] | null,
-  again = false
+  again = false,
+  fetcher: HostModuleFetcher = podHostModuleFetcher
 ): void {
   for (const { sha256 } of manifestEntries(manifest, names)) {
     const download = downloads.get(sha256);
     if (!download || (again && download.state === "failed")) {
       // Its outcome is read from the map; this promise is not awaited here.
-      fetchHostModule(sha256).catch(() => {});
+      const started =
+        fetcher === podHostModuleFetcher
+          ? fetchHostModule(sha256)
+          : downloadHostModule(sha256, () => fetcher(sha256));
+      started.catch(() => {});
     }
   }
 }
