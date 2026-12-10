@@ -1,0 +1,803 @@
+/**
+ * Stable identity of an imported file across runs (intake plan wave 2).
+ *
+ * Before this, the ONLY identity a re-import had was the name: a note edited
+ * since the last run was linked to the existing note by title and only its
+ * EMPTY properties were filled, so the edit was silently not applied
+ * (`import-identities.ts` rule 2).
+ *
+ * The key. A caller that names its source root (`sourceRootId`: the same value
+ * on every run of the same folder, e.g. the CLI's id for a vault) gives every
+ * item read one per file (`ImportItem.sourceFile`) the identity
+ *   provider   `import:<userId>:<sourceRootId>`
+ *   externalId `<relative path>`
+ * stored through the existing external-link door (`entity_external_links`, the
+ * op's `externalLinks`, registered on every resolution path at approval). The
+ * provider carries the user because the link table is unique per (provider,
+ * externalId, connection) across the pod: two members importing one shared
+ * vault must each keep their own link. The source kind (obsidian / markdown /
+ * json) is NOT part of it: the same folder can be read as either, and a file's
+ * identity is its path in its root, not the parser that read it.
+ *
+ * What the import WROTE is kept on the entity, so a later run can tell the
+ * file's changes from the person's:
+ *   `sourcePath`        the relative path;
+ *   `contentHash`       sha256 of the file's text (CRLF and BOM normalised),
+ *                       set only once every change of that text is applied;
+ *   `importFieldHashes` per field (title, body, each property), a hash of the
+ *                       value the import wrote.
+ *
+ * A re-run, per keyed file (`planReimport`, pure):
+ *   - same hash                → UNCHANGED: no op;
+ *   - new hash                 → CHANGED: per field, file-now vs file-then:
+ *       the file did not change it            → left alone (a pod edit stays);
+ *       the file changed it, the pod did not  → updated;
+ *       both changed it                       → a CONFLICT, listed, never
+ *                                               written;
+ *     a body that lives in a document is listed, not rewritten
+ *     (`BODY_PENDING`, founder decision pending);
+ *   - unknown path, same hash as a file of this root gone from this run → a
+ *     MOVE: the link follows the file, nothing is created;
+ *   - its entity deleted in the pod → listed, never re-created;
+ *   - otherwise                → NEW: created with its key.
+ * A file this root imported before and absent now is reported (`missing`),
+ * never deleted.
+ *
+ * Callers that send no `sourceRootId` (connector sync, a CSV of rows, an older
+ * CLI) get no key and behave exactly as before.
+ */
+
+import { createHash } from "node:crypto";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+
+/** Every stable-key provider starts with this (the op-keyed one is `import`). */
+export const IMPORT_SOURCE_PROVIDER_PREFIX = "import:";
+
+/** The `sourceRootId` a request may carry: opaque, short, no separators that matter. */
+export const SOURCE_ROOT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
+
+/** The external-link provider of one source root, for one user. */
+export function importSourceProvider(
+  userId: string,
+  sourceRootId: string
+): string {
+  return `${IMPORT_SOURCE_PROVIDER_PREFIX}${userId}:${sourceRootId}`;
+}
+
+/** True for a stable import key's provider (never the op-keyed `import`). */
+export function isImportSourceProvider(provider: string): boolean {
+  return provider.startsWith(IMPORT_SOURCE_PROVIDER_PREFIX);
+}
+
+/**
+ * True when an `import:` provider belongs to this user. A key is only ever
+ * minted for the user who imports; one naming another user is refused at the
+ * link door, so nobody can pre-register (or adopt) another member's file.
+ */
+export function importSourceProviderBelongsTo(
+  provider: string,
+  userId: string
+): boolean {
+  return provider.startsWith(`${IMPORT_SOURCE_PROVIDER_PREFIX}${userId}:`);
+}
+
+/** The per-run pointer to the staged source document (see the stamp below). */
+export const IMPORT_SOURCE_DOCUMENT_PROPERTY = "importSourceDocumentId";
+
+/**
+ * What the import keeps about itself on the entity. Never compared as content,
+ * never filled onto an entity linked by name (`import-identities.ts`): they are
+ * recorded only when the import actually writes the entity.
+ */
+export const IMPORT_PROVENANCE_PROPERTIES: ReadonlySet<string> = new Set([
+  "sourcePath",
+  "contentHash",
+  "importFieldHashes",
+  IMPORT_SOURCE_DOCUMENT_PROPERTY,
+]);
+
+/** Line endings and a UTF-8 BOM do not make a file different. */
+export function normalizeImportText(content: string): string {
+  return content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+}
+
+/** sha256 of a file's text — what tells an edited file from an unchanged one. */
+export function importContentHash(content: string): string {
+  return createHash("sha256")
+    .update(normalizeImportText(content), "utf8")
+    .digest("hex");
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(obj).sort()) out[k] = canonical(obj[k]);
+    return out;
+  }
+  return typeof value === "string" ? normalizeImportText(value) : value;
+}
+
+/** A field value's hash (32 hex): what the import wrote, compared later. */
+export function importValueHash(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify(canonical(value ?? null)))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+const isEmptyValue = (v: unknown): boolean =>
+  v === undefined ||
+  v === null ||
+  (typeof v === "string" && v.trim() === "") ||
+  (Array.isArray(v) && v.length === 0);
+
+type EntityOp = Extract<CompositeProposalOperation, { op: "create_entity" }>;
+
+/** The fields an import writes for one file: title, body, each property. */
+function fileFields(op: EntityOp): Map<string, unknown> {
+  const fields = new Map<string, unknown>();
+  if (op.title !== undefined) fields.set("title", op.title);
+  if (op.content !== undefined) fields.set("body", op.content);
+  for (const [k, v] of Object.entries(op.properties ?? {})) {
+    if (!IMPORT_PROVENANCE_PROPERTIES.has(k)) fields.set(k, v);
+  }
+  return fields;
+}
+
+/** The baseline a create writes: each field's hash. */
+export function importFieldHashesOf(op: EntityOp): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of fileFields(op)) out[k] = importValueHash(v);
+  return out;
+}
+
+/** One link row of the root, as read (`readImportSourceLinks`). */
+export interface ImportSourceLinkRow {
+  path: string;
+  entityId: string;
+  kind: string;
+  title: string | null;
+  /** `properties.contentHash`; null when the import never wrote it. */
+  contentHash: string | null;
+  /** `properties.sourcePath`; null when the import never wrote it. */
+  sourcePath: string | null;
+  /** The entity's body lives in a document (`entities.document_id`). */
+  hasBodyDocument: boolean;
+  deleted: boolean;
+}
+
+/** What this root imported before, by relative path. */
+export type KnownImportedItem = ImportSourceLinkRow;
+
+/**
+ * Path → what this root imported there. A live entity wins over a deleted one;
+ * a link left behind by a MOVE (the entity's `sourcePath` names another path)
+ * is stale and ignored, so a new file at the old path is a new file.
+ */
+export function indexImportSourceLinks(
+  rows: ReadonlyArray<ImportSourceLinkRow>
+): Map<string, KnownImportedItem> {
+  const known = new Map<string, KnownImportedItem>();
+  for (const r of rows) {
+    if (!r.deleted && r.sourcePath !== null && r.sourcePath !== r.path) {
+      continue;
+    }
+    const prior = known.get(r.path);
+    if (!prior || (prior.deleted && !r.deleted)) known.set(r.path, r);
+  }
+  return known;
+}
+
+/** One keyed file of this run; `ref` is its op's ref when it has one. */
+export interface KeyedImportFile {
+  path: string;
+  contentHash: string;
+  ref?: string;
+}
+
+export type ImportFileStatus =
+  "new" | "unchanged" | "changed" | "moved" | "deletedInPod";
+
+export interface ImportFileClassification {
+  status: Map<string, ImportFileStatus>;
+  /** path → the entity it is (unchanged, changed, moved, deleted). */
+  entityOf: Map<string, KnownImportedItem>;
+  /** new path → the path it moved from. */
+  movedFrom: Map<string, string>;
+  /** Imported before under this root, absent now, not moved. */
+  missing: KnownImportedItem[];
+}
+
+/**
+ * Sort this run's files against what the root imported before. Pure; the
+ * deep (AI) path calls it BEFORE structuring, to read only the new files.
+ */
+export function classifyImportFiles(
+  files: ReadonlyArray<KeyedImportFile>,
+  known: ReadonlyMap<string, KnownImportedItem>
+): ImportFileClassification {
+  const status = new Map<string, ImportFileStatus>();
+  const entityOf = new Map<string, KnownImportedItem>();
+  const movedFrom = new Map<string, string>();
+  const present = new Set(files.map((f) => f.path));
+  // A live entity none of whose paths is in this run.
+  const absent = [...known.entries()].filter(
+    ([path, k]) => !k.deleted && !present.has(path)
+  );
+  const absentByHash = new Map<string, Array<[string, KnownImportedItem]>>();
+  for (const entry of absent) {
+    if (!entry[1].contentHash) continue;
+    const list = absentByHash.get(entry[1].contentHash) ?? [];
+    list.push(entry);
+    absentByHash.set(entry[1].contentHash, list);
+  }
+  const unknownByHash = new Map<string, number>();
+  for (const f of files) {
+    if (!known.has(f.path)) {
+      unknownByHash.set(
+        f.contentHash,
+        (unknownByHash.get(f.contentHash) ?? 0) + 1
+      );
+    }
+  }
+  const movedAway = new Set<string>();
+  for (const f of files) {
+    const k = known.get(f.path);
+    if (k?.deleted) {
+      status.set(f.path, "deletedInPod");
+      entityOf.set(f.path, k);
+    } else if (k) {
+      status.set(
+        f.path,
+        k.contentHash === f.contentHash ? "unchanged" : "changed"
+      );
+      entityOf.set(f.path, k);
+    } else {
+      // A move only when the pairing is unambiguous on both sides.
+      const candidates = absentByHash.get(f.contentHash) ?? [];
+      if (candidates.length === 1 && unknownByHash.get(f.contentHash) === 1) {
+        const [from, item] = candidates[0]!;
+        status.set(f.path, "moved");
+        entityOf.set(f.path, item);
+        movedFrom.set(f.path, from);
+        movedAway.add(from);
+      } else {
+        status.set(f.path, "new");
+      }
+    }
+  }
+  const missing = absent
+    .filter(([path]) => !movedAway.has(path))
+    .map(([, k]) => k)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  return { status, entityOf, movedFrom, missing };
+}
+
+/** Why a changed file's op does not rewrite its body (the decision it waits on). */
+export const BODY_PENDING =
+  "the file's body changed and the body lives in a document: a re-import does not rewrite a document body yet";
+
+/** Why a field is not written: the person changed it in the pod too. */
+export const FIELD_CONFLICT =
+  "changed in the pod since the last import and in the file: not overwritten";
+
+/** Rows listed per bucket (counts are always complete). */
+const REIMPORT_LIST_CAP = 200;
+/** Characters of a value shown in a row. */
+const VALUE_EXCERPT = 200;
+
+const excerpt = (v: unknown): string | null => {
+  if (v === undefined || v === null) return null;
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  return s.length > VALUE_EXCERPT ? s.slice(0, VALUE_EXCERPT) : s;
+};
+
+export interface ReimportRow {
+  path: string;
+  entityId: string;
+  title: string | null;
+}
+
+export interface ReimportFieldChange {
+  field: string;
+  /** The pod's value now (excerpt). */
+  before: string | null;
+  /** The file's value now (excerpt). */
+  after: string | null;
+  status: "update" | "conflict" | "body_pending";
+}
+
+export interface ReimportChangedRow extends ReimportRow {
+  /** True when this proposal carries an update of this entity. */
+  applied: boolean;
+  fields: ReimportFieldChange[];
+  /** Why some or all of it is not written. */
+  reason?: string;
+}
+
+/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
+export interface ReimportSummary {
+  provider: string;
+  /** Keyed files in this run. */
+  files: number;
+  new: number;
+  unchanged: number;
+  /** Changed files, applied or not. */
+  changed: number;
+  /** Changed files this proposal updates. */
+  updated: number;
+  /** Fields left alone because the person changed them too. */
+  conflicts: number;
+  moved: number;
+  deletedInPod: number;
+  /** Imported before under this root, absent from this run: never deleted. */
+  missing: number;
+  rows: {
+    changed: ReimportChangedRow[];
+    moved: Array<ReimportRow & { from: string }>;
+    deletedInPod: ReimportRow[];
+    missing: ReimportRow[];
+  };
+}
+
+export interface ReimportPlan {
+  operations: CompositeProposalOperation[];
+  /** Paths of the unchanged files: nothing of theirs is filed or staged again. */
+  unchangedPaths: Set<string>;
+  /** Dropped refs → the entity they are. */
+  resolvedRefs: Map<string, string>;
+  /** Refs of files whose file did not change: their links did not either. */
+  unchangedRefs: Set<string>;
+  /** Refs whose entity existed before this run. */
+  madeBefore: Set<string>;
+  /** Refs whose entity was deleted in the pod: no edge may touch them. */
+  goneRefs: Set<string>;
+  /** True when the plan carries a create, an update or a move. */
+  filesSomething: boolean;
+  summary: ReimportSummary;
+}
+
+const rowOf = (path: string, k: KnownImportedItem): ReimportRow => ({
+  path,
+  entityId: k.entityId,
+  title: k.title,
+});
+
+/**
+ * Per field, what the FILE changed since the import wrote it (file-now vs the
+ * stored `importFieldHashes`): a field the file did not change is left alone,
+ * whatever the pod holds; one the file changed is updated when the pod still
+ * holds what the import wrote (or nothing, when there is no record of it), and
+ * is a conflict when the person changed it too. A body in a document is never
+ * rewritten here (`body_pending`).
+ */
+function diffFields(
+  op: EntityOp,
+  k: KnownImportedItem,
+  current:
+    { title: string | null; properties: Record<string, unknown> } | undefined
+): {
+  fields: ReimportFieldChange[];
+  updates: Record<string, unknown>;
+  newTitle: string | undefined;
+  baseline: Record<string, string>;
+  bodyPending: boolean;
+} {
+  const then =
+    current?.properties.importFieldHashes &&
+    typeof current.properties.importFieldHashes === "object"
+      ? (current.properties.importFieldHashes as Record<string, string>)
+      : undefined;
+  const baseline: Record<string, string> = { ...(then ?? {}) };
+  const fields: ReimportFieldChange[] = [];
+  const updates: Record<string, unknown> = {};
+  let newTitle: string | undefined;
+  let bodyPending = false;
+  for (const [field, value] of fileFields(op)) {
+    const nowHash = importValueHash(value);
+    if (then?.[field] === nowHash) continue; // the file did not change it
+    const isBody =
+      field === "body" || (field === "content" && k.hasBodyDocument);
+    if (isBody) {
+      bodyPending = true;
+      fields.push({
+        field,
+        before: null,
+        after: excerpt(value),
+        status: "body_pending",
+      });
+      continue;
+    }
+    const podValue =
+      field === "title" ? current?.title : current?.properties[field];
+    if (importValueHash(podValue) === nowHash) {
+      baseline[field] = nowHash; // already what the file says
+      continue;
+    }
+    const podUntouched =
+      then?.[field] !== undefined
+        ? importValueHash(podValue) === then[field]
+        : isEmptyValue(podValue);
+    if (podUntouched) {
+      if (field === "title") newTitle = value as string;
+      else updates[field] = value;
+      baseline[field] = nowHash;
+      fields.push({
+        field,
+        before: excerpt(podValue),
+        after: excerpt(value),
+        status: "update",
+      });
+    } else {
+      fields.push({
+        field,
+        before: excerpt(podValue),
+        after: excerpt(value),
+        status: "conflict",
+      });
+    }
+  }
+  return { fields, updates, newTitle, baseline, bodyPending };
+}
+
+/**
+ * Fold this run's keyed files into the operations: unchanged → dropped,
+ * changed → `update_entity` of what the file (and only the file) changed,
+ * moved → the link follows the file, new → a keyed create. A keyed file with
+ * no op (the deep path reads only new files) is classified all the same; a
+ * changed one is listed with `changedWithoutOpReason`.
+ *
+ * `currentByEntityId` holds the title and properties of the CHANGED entities
+ * (the caller reads those only).
+ */
+export function planReimport(args: {
+  operations: ReadonlyArray<CompositeProposalOperation>;
+  provider: string;
+  files: ReadonlyArray<KeyedImportFile>;
+  known: ReadonlyMap<string, KnownImportedItem>;
+  currentByEntityId: ReadonlyMap<
+    string,
+    { title: string | null; properties: Record<string, unknown> }
+  >;
+  changedWithoutOpReason?: string;
+}): ReimportPlan {
+  const cls = classifyImportFiles(args.files, args.known);
+  const fileByRef = new Map(
+    args.files.flatMap((f) => (f.ref ? [[f.ref, f] as const] : []))
+  );
+  const resolvedRefs = new Map<string, string>();
+  const unchangedRefs = new Set<string>();
+  const madeBefore = new Set<string>();
+  const goneRefs = new Set<string>();
+  const unchangedPaths = new Set<string>();
+  const changedRows: ReimportChangedRow[] = [];
+  const movedRows: Array<ReimportRow & { from: string }> = [];
+  const deletedRows: ReimportRow[] = [];
+  const moveLinks: CompositeProposalOperation[] = [];
+  let created = 0;
+  let unchangedCount = 0;
+  let conflicts = 0;
+  const opRefs = new Set(
+    args.operations.flatMap((op) =>
+      op.op === "create_entity" && op.ref ? [op.ref] : []
+    )
+  );
+
+  const out = args.operations.map((op): CompositeProposalOperation | null => {
+    if (op.op !== "create_entity" || !op.ref) return op;
+    const file = fileByRef.get(op.ref);
+    if (!file) return op;
+    const status = cls.status.get(file.path)!;
+    const k = cls.entityOf.get(file.path);
+    const provenance = {
+      sourcePath: file.path,
+      contentHash: file.contentHash,
+      importFieldHashes: importFieldHashesOf(op),
+    };
+    if (status === "new") {
+      created++;
+      return {
+        ...op,
+        properties: { ...(op.properties ?? {}), ...provenance },
+        externalLinks: [
+          ...(op.externalLinks ?? []),
+          { provider: args.provider, externalId: file.path },
+        ],
+      };
+    }
+    if (status === "deletedInPod") {
+      goneRefs.add(op.ref);
+      deletedRows.push(rowOf(file.path, k!));
+      return null;
+    }
+    madeBefore.add(op.ref);
+    if (status === "unchanged") {
+      unchangedCount++;
+      unchangedPaths.add(file.path);
+      unchangedRefs.add(op.ref);
+      resolvedRefs.set(op.ref, k!.entityId);
+      return null;
+    }
+    if (status === "moved") {
+      const from = cls.movedFrom.get(file.path)!;
+      movedRows.push({ ...rowOf(file.path, k!), from });
+      unchangedRefs.add(op.ref);
+      // The link follows the file (a linked op registers it), and the
+      // entity says where it lives now. Its content is the same file.
+      moveLinks.push({
+        op: "create_entity",
+        ref: `${op.ref}~moved`,
+        profileSlug: k!.kind,
+        ...(k!.title ? { title: k!.title } : {}),
+        existingEntityId: k!.entityId,
+        externalLinks: [{ provider: args.provider, externalId: file.path }],
+      });
+      // Same text; what the path itself sets (its folder) may differ.
+      const moved = diffFields(op, k!, args.currentByEntityId.get(k!.entityId));
+      conflicts += moved.fields.filter((f) => f.status === "conflict").length;
+      return {
+        op: "update_entity",
+        ref: op.ref,
+        entityId: k!.entityId,
+        patch: {
+          ...(moved.newTitle !== undefined ? { title: moved.newTitle } : {}),
+          properties: {
+            ...moved.updates,
+            sourcePath: file.path,
+            importFieldHashes: moved.baseline,
+          },
+        },
+      };
+    }
+    // CHANGED: what the file changed since the import wrote it.
+    const { fields, updates, newTitle, baseline, bodyPending } = diffFields(
+      op,
+      k!,
+      args.currentByEntityId.get(k!.entityId)
+    );
+    conflicts += fields.filter((f) => f.status === "conflict").length;
+    const hasConflict = fields.some((f) => f.status === "conflict");
+    const applied = newTitle !== undefined || Object.keys(updates).length > 0;
+    if (!applied && !hasConflict && !bodyPending) {
+      // Nothing the pod does not already say: as good as unchanged.
+      unchangedCount++;
+      unchangedRefs.add(op.ref);
+      resolvedRefs.set(op.ref, k!.entityId);
+      return null;
+    }
+    const reasons = [
+      ...(hasConflict ? [FIELD_CONFLICT] : []),
+      ...(bodyPending ? [BODY_PENDING] : []),
+    ];
+    changedRows.push({
+      ...rowOf(file.path, k!),
+      applied,
+      fields,
+      ...(reasons.length > 0 ? { reason: reasons.join("; ") } : {}),
+    });
+    if (!applied) {
+      resolvedRefs.set(op.ref, k!.entityId);
+      return null;
+    }
+    return {
+      op: "update_entity",
+      ref: op.ref,
+      entityId: k!.entityId,
+      patch: {
+        ...(newTitle !== undefined ? { title: newTitle } : {}),
+        properties: {
+          ...updates,
+          sourcePath: file.path,
+          importFieldHashes: baseline,
+          // The file's text counts as imported only once all of it is.
+          ...(reasons.length === 0 ? { contentHash: file.contentHash } : {}),
+        },
+      },
+    };
+  });
+
+  // Keyed files with no op of their own (the deep path read only new files).
+  for (const f of args.files) {
+    if (f.ref && opRefs.has(f.ref)) continue;
+    const status = cls.status.get(f.path)!;
+    const k = cls.entityOf.get(f.path);
+    if (status === "unchanged") {
+      unchangedCount++;
+      unchangedPaths.add(f.path);
+    } else if (status === "changed") {
+      changedRows.push({
+        ...rowOf(f.path, k!),
+        applied: false,
+        fields: [],
+        ...(args.changedWithoutOpReason
+          ? { reason: args.changedWithoutOpReason }
+          : {}),
+      });
+    } else if (status === "deletedInPod") {
+      deletedRows.push(rowOf(f.path, k!));
+    } else if (status === "moved") {
+      const from = cls.movedFrom.get(f.path)!;
+      movedRows.push({ ...rowOf(f.path, k!), from });
+      moveLinks.push(
+        {
+          op: "create_entity",
+          ref: `moved:${f.path}`,
+          profileSlug: k!.kind,
+          ...(k!.title ? { title: k!.title } : {}),
+          existingEntityId: k!.entityId,
+          externalLinks: [{ provider: args.provider, externalId: f.path }],
+        },
+        {
+          op: "update_entity",
+          ref: `moved-path:${f.path}`,
+          entityId: k!.entityId,
+          patch: { properties: { sourcePath: f.path } },
+        }
+      );
+    }
+  }
+
+  const operations = [
+    ...out.filter((op): op is CompositeProposalOperation => op !== null),
+    ...moveLinks,
+  ];
+  const updated = changedRows.filter((r) => r.applied).length;
+  const missing = cls.missing.map((k) => rowOf(k.path, k));
+  return {
+    operations,
+    unchangedPaths,
+    resolvedRefs,
+    unchangedRefs,
+    madeBefore,
+    goneRefs,
+    filesSomething: created > 0 || updated > 0 || movedRows.length > 0,
+    summary: {
+      provider: args.provider,
+      files: args.files.length,
+      new: created,
+      unchanged: unchangedCount,
+      changed: changedRows.length,
+      updated,
+      conflicts,
+      moved: movedRows.length,
+      deletedInPod: deletedRows.length,
+      missing: missing.length,
+      rows: {
+        changed: changedRows.slice(0, REIMPORT_LIST_CAP),
+        moved: movedRows.slice(0, REIMPORT_LIST_CAP),
+        deletedInPod: deletedRows.slice(0, REIMPORT_LIST_CAP),
+        missing: missing.slice(0, REIMPORT_LIST_CAP),
+      },
+    },
+  };
+}
+
+/**
+ * Settle the graph's relations against a re-run, whatever stage made them
+ * (the item's own links, folder notes): an edge touching an entity deleted in
+ * the pod is dropped; an edge from an unchanged file to an entity that
+ * existed before is dropped (its file, so its links, did not change: the edge
+ * exists, or the person removed it), and so is a folder note's `parent_of`
+ * between two notes that existed before; every end naming a dropped item
+ * targets its entity id (a relation op accepts a real id). Returns a new
+ * array.
+ */
+export function settleReimportRelations(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  plan: Pick<
+    ReimportPlan,
+    "resolvedRefs" | "unchangedRefs" | "madeBefore" | "goneRefs"
+  >
+): CompositeProposalOperation[] {
+  return operations
+    .filter(
+      (op) =>
+        op.op !== "create_relation" ||
+        !(
+          plan.goneRefs.has(op.sourceRef) ||
+          plan.goneRefs.has(op.targetRef) ||
+          (plan.madeBefore.has(op.targetRef) &&
+            (plan.unchangedRefs.has(op.sourceRef) ||
+              // A folder's hierarchy between two notes an earlier run made
+              // was filed then; it is not the file's content.
+              (op.type === "parent_of" && plan.madeBefore.has(op.sourceRef))))
+        )
+    )
+    .map((op): CompositeProposalOperation =>
+      op.op === "create_relation"
+        ? {
+            ...op,
+            sourceRef: plan.resolvedRefs.get(op.sourceRef) ?? op.sourceRef,
+            targetRef: plan.resolvedRefs.get(op.targetRef) ?? op.targetRef,
+          }
+        : op
+    );
+}
+
+/** The entities whose fields a re-run compares (changed and moved files). */
+export function changedEntityIds(
+  files: ReadonlyArray<KeyedImportFile>,
+  known: ReadonlyMap<string, KnownImportedItem>
+): string[] {
+  const cls = classifyImportFiles(files, known);
+  const ids = new Set<string>();
+  for (const [path, status] of cls.status) {
+    if (status === "changed" || status === "moved") {
+      ids.add(cls.entityOf.get(path)!.entityId);
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * Point each created or updated entity at its staged source document, by the
+ * file it was read from. Not content, so the graph's dedup key leaves it out
+ * (`computeImportGraphIdempotencyKey`): a re-sent analyze in a new session
+ * stages new document rows for the same files. A linked op (`existingEntityId`)
+ * writes no property of its own, so it is left alone. Returns a new array.
+ */
+export function stampImportSourceDocuments(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  fileByRef: ReadonlyMap<string, string>,
+  documentIdByPath: Readonly<Record<string, string>>
+): CompositeProposalOperation[] {
+  return operations.map((op): CompositeProposalOperation => {
+    if (op.op !== "create_entity" && op.op !== "update_entity") return op;
+    const file = op.ref ? fileByRef.get(op.ref) : undefined;
+    const documentId = file ? documentIdByPath[file] : undefined;
+    if (!documentId) return op;
+    if (op.op === "create_entity") {
+      if (op.existingEntityId) return op;
+      return {
+        ...op,
+        properties: {
+          ...(op.properties ?? {}),
+          [IMPORT_SOURCE_DOCUMENT_PROPERTY]: documentId,
+        },
+      };
+    }
+    return {
+      ...op,
+      patch: {
+        ...op.patch,
+        properties: {
+          ...(op.patch.properties ?? {}),
+          [IMPORT_SOURCE_DOCUMENT_PROPERTY]: documentId,
+        },
+      },
+    };
+  });
+}
+
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The re-run's part of the proposal title and room line: what it changes in
+ * files it imported before, and what it leaves alone. Empty when none.
+ */
+export function describeReimport(summary: ReimportSummary): string {
+  const pending = summary.changed - summary.updated;
+  const parts = [
+    summary.updated > 0
+      ? `updating ${plural(summary.updated, "changed file", "changed files")}`
+      : "",
+    summary.conflicts > 0
+      ? `${plural(summary.conflicts, "field", "fields")} changed in the pod too (kept)`
+      : "",
+    pending > 0
+      ? `${plural(pending, "changed file", "changed files")} not applied`
+      : "",
+    summary.moved > 0 ? `${summary.moved} moved` : "",
+    summary.unchanged > 0 ? `${summary.unchanged} unchanged` : "",
+    summary.deletedInPod > 0
+      ? `${summary.deletedInPod} deleted in the pod (not re-created)`
+      : "",
+    summary.missing > 0
+      ? `${summary.missing} no longer in the folder (kept)`
+      : "",
+  ].filter(Boolean);
+  return parts.join(", ");
+}

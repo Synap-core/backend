@@ -1,0 +1,484 @@
+/**
+ * A re-run of a source root, planned from what the root imported before
+ * (`planReimport`, pure): unchanged → nothing filed; changed → an update of
+ * what the FILE changed since the import (a field the person changed in the
+ * pod too is a conflict, never overwritten); moved → the link follows;
+ * deleted in the pod → listed, never re-created; gone → reported, never
+ * deleted; new → a keyed create.
+ */
+import { describe, it, expect } from "vitest";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import {
+  BODY_PENDING,
+  FIELD_CONFLICT,
+  IMPORT_SOURCE_DOCUMENT_PROPERTY,
+  changedEntityIds,
+  classifyImportFiles,
+  describeReimport,
+  importContentHash,
+  importFieldHashesOf,
+  importSourceProvider,
+  importSourceProviderBelongsTo,
+  importValueHash,
+  indexImportSourceLinks,
+  isImportSourceProvider,
+  planReimport,
+  settleReimportRelations,
+  stampImportSourceDocuments,
+  type ImportSourceLinkRow,
+  type KeyedImportFile,
+} from "./import-stable-identity.js";
+
+const PROVIDER = importSourceProvider("user-1", "vault-a");
+
+type EntityOp = Extract<CompositeProposalOperation, { op: "create_entity" }>;
+const note = (
+  ref: string,
+  title: string,
+  properties: Record<string, unknown>,
+  content?: string
+): EntityOp => ({
+  op: "create_entity",
+  ref,
+  profileSlug: "note",
+  title,
+  properties,
+  ...(content ? { content } : {}),
+});
+
+const link = (
+  path: string,
+  entityId: string,
+  contentHash: string | null,
+  over: Partial<ImportSourceLinkRow> = {}
+): ImportSourceLinkRow => ({
+  path,
+  entityId,
+  kind: "note",
+  title: entityId,
+  contentHash,
+  sourcePath: path,
+  hasBodyDocument: false,
+  deleted: false,
+  ...over,
+});
+
+describe("the stable key", () => {
+  it("is per user and per source root, and never the op-keyed `import`", () => {
+    expect(PROVIDER).toBe("import:user-1:vault-a");
+    expect(isImportSourceProvider(PROVIDER)).toBe(true);
+    expect(isImportSourceProvider("import")).toBe(false);
+    expect(isImportSourceProvider("google")).toBe(false);
+    expect(importSourceProviderBelongsTo(PROVIDER, "user-1")).toBe(true);
+    expect(importSourceProviderBelongsTo(PROVIDER, "user-2")).toBe(false);
+  });
+
+  it("reads CRLF line endings and a BOM as the same text", () => {
+    expect(importContentHash("\uFEFFa\r\nb\r\n")).toBe(
+      importContentHash("a\nb\n")
+    );
+    expect(importContentHash("a")).not.toBe(importContentHash("b"));
+  });
+});
+
+describe("indexImportSourceLinks", () => {
+  it("prefers a live entity, ignores a link a move left behind", () => {
+    const known = indexImportSourceLinks([
+      link("a.md", "e-dead", "h", { deleted: true }),
+      link("a.md", "e-live", "h"),
+      // e-moved now lives at b.md: its old a2.md link is stale.
+      link("a2.md", "e-moved", "h", { sourcePath: "b.md" }),
+      link("b.md", "e-moved", "h", { sourcePath: "b.md" }),
+    ]);
+    expect(known.get("a.md")?.entityId).toBe("e-live");
+    expect(known.has("a2.md")).toBe(false);
+    expect(known.get("b.md")?.entityId).toBe("e-moved");
+  });
+});
+
+describe("planReimport", () => {
+  // What run 1 wrote for edited.md: title, content "old body", stage "draft".
+  const edited1 = note("x", "Edited", { content: "old body", stage: "draft" });
+  const operations: CompositeProposalOperation[] = [
+    note("t1", "Same", { content: "same body" }),
+    note("t2", "Edited", { content: "new body", stage: "final" }),
+    note("t3", "Fresh", { content: "fresh body" }),
+    note("t4", "Long", {}, "# Long\n\n## Body\n\nchanged"),
+    note("t5", "Moved", { content: "moved body" }),
+    note("t6", "Deleted", { content: "deleted body" }),
+    {
+      op: "create_relation",
+      type: "references",
+      sourceRef: "t1",
+      targetRef: "t3",
+    },
+    {
+      op: "create_relation",
+      type: "references",
+      sourceRef: "t1",
+      targetRef: "t2",
+    },
+    {
+      op: "create_relation",
+      type: "references",
+      sourceRef: "t2",
+      targetRef: "t1",
+    },
+    {
+      op: "create_relation",
+      type: "references",
+      sourceRef: "t3",
+      targetRef: "t6",
+    },
+  ];
+  const files: KeyedImportFile[] = [
+    { path: "same.md", contentHash: "h-same", ref: "t1" },
+    { path: "edited.md", contentHash: "h-edited-2", ref: "t2" },
+    { path: "fresh.md", contentHash: "h-fresh", ref: "t3" },
+    { path: "long.md", contentHash: "h-long-2", ref: "t4" },
+    { path: "archive/moved.md", contentHash: "h-moved", ref: "t5" },
+    { path: "deleted.md", contentHash: "h-deleted", ref: "t6" },
+  ];
+  const known = indexImportSourceLinks([
+    link("same.md", "e-same", "h-same"),
+    link("edited.md", "e-edited", "h-edited-1"),
+    link("long.md", "e-long", "h-long-1", { hasBodyDocument: true }),
+    link("moved.md", "e-moved", "h-moved"),
+    link("deleted.md", "e-deleted", "h-deleted", { deleted: true }),
+    link("gone.md", "e-gone", "h-gone"),
+  ]);
+  const plan = planReimport({
+    operations,
+    provider: PROVIDER,
+    files,
+    known,
+    currentByEntityId: new Map([
+      [
+        "e-edited",
+        {
+          title: "Edited",
+          properties: {
+            content: "old body",
+            // The person moved the stage on in the pod since the import.
+            stage: "review",
+            importFieldHashes: importFieldHashesOf(edited1),
+          },
+        },
+      ],
+      [
+        "e-long",
+        {
+          title: "Long",
+          properties: {
+            importFieldHashes: importFieldHashesOf(
+              note("x", "Long", {}, "# Long\n\n## Body\n\nold")
+            ),
+          },
+        },
+      ],
+      [
+        "e-moved",
+        {
+          title: "Moved",
+          properties: {
+            content: "moved body",
+            importFieldHashes: importFieldHashesOf(
+              note("x", "Moved", { content: "moved body" })
+            ),
+          },
+        },
+      ],
+    ]),
+  });
+  const opOf = (ref: string) =>
+    plan.operations.find((op) => "ref" in op && op.ref === ref);
+
+  it("files nothing for an unchanged file", () => {
+    expect(plan.unchangedPaths).toEqual(new Set(["same.md"]));
+    expect(opOf("t1")).toBeUndefined();
+    expect(plan.resolvedRefs.get("t1")).toBe("e-same");
+  });
+
+  it("updates what the FILE changed, never what the person changed in the pod", () => {
+    expect(opOf("t2")).toMatchObject({
+      op: "update_entity",
+      entityId: "e-edited",
+      patch: { properties: { content: "new body", sourcePath: "edited.md" } },
+    });
+    const patch = (opOf("t2") as { patch: { properties: object } }).patch
+      .properties;
+    // `stage`: the file changed it AND the person did: kept, listed.
+    expect(patch).not.toHaveProperty("stage");
+    // Not every change is applied, so the text is not yet "imported".
+    expect(patch).not.toHaveProperty("contentHash");
+    const row = plan.summary.rows.changed.find((r) => r.path === "edited.md");
+    expect(row).toMatchObject({ applied: true, reason: FIELD_CONFLICT });
+    expect(row?.fields).toEqual([
+      {
+        field: "content",
+        before: "old body",
+        after: "new body",
+        status: "update",
+      },
+      { field: "stage", before: "review", after: "final", status: "conflict" },
+    ]);
+  });
+
+  it("leaves a pod edit alone when the file did not change that field", () => {
+    const quiet = planReimport({
+      operations: [
+        note("t2", "Edited", { content: "new body", stage: "draft" }),
+      ],
+      provider: PROVIDER,
+      files: [{ path: "edited.md", contentHash: "h-edited-2", ref: "t2" }],
+      known,
+      currentByEntityId: new Map([
+        [
+          "e-edited",
+          {
+            title: "Edited",
+            properties: {
+              content: "old body",
+              stage: "review",
+              importFieldHashes: importFieldHashesOf(edited1),
+            },
+          },
+        ],
+      ]),
+    });
+    const update = quiet.operations[0] as {
+      patch: { properties: Record<string, unknown> };
+    };
+    expect(update.patch.properties.content).toBe("new body");
+    expect(update.patch.properties).not.toHaveProperty("stage");
+    // Every change the file made is applied: the text is imported.
+    expect(update.patch.properties.contentHash).toBe("h-edited-2");
+    expect(
+      (update.patch.properties.importFieldHashes as Record<string, string>)
+        .content
+    ).toBe(importValueHash("new body"));
+    expect(quiet.summary.conflicts).toBe(0);
+  });
+
+  it("keys a new file: the external link, its path, its hash, its baseline", () => {
+    expect(opOf("t3")).toMatchObject({
+      op: "create_entity",
+      properties: {
+        content: "fresh body",
+        sourcePath: "fresh.md",
+        contentHash: "h-fresh",
+        importFieldHashes: {
+          title: importValueHash("Fresh"),
+          content: importValueHash("fresh body"),
+        },
+      },
+      externalLinks: [{ provider: PROVIDER, externalId: "fresh.md" }],
+    });
+  });
+
+  it("names a changed document body, does not rewrite it", () => {
+    expect(opOf("t4")).toBeUndefined();
+    expect(
+      plan.summary.rows.changed.find((r) => r.path === "long.md")
+    ).toMatchObject({ applied: false, reason: BODY_PENDING });
+  });
+
+  it("follows a moved file: the link moves, nothing is created", () => {
+    expect(opOf("t5")).toMatchObject({
+      op: "update_entity",
+      entityId: "e-moved",
+      patch: { properties: { sourcePath: "archive/moved.md" } },
+    });
+    expect(opOf("t5~moved")).toMatchObject({
+      op: "create_entity",
+      existingEntityId: "e-moved",
+      externalLinks: [{ provider: PROVIDER, externalId: "archive/moved.md" }],
+    });
+    expect(plan.summary.rows.moved).toEqual([
+      {
+        path: "archive/moved.md",
+        from: "moved.md",
+        entityId: "e-moved",
+        title: "e-moved",
+      },
+    ]);
+    // Not reported missing at its old path.
+    expect(plan.summary.rows.missing.map((r) => r.path)).toEqual(["gone.md"]);
+  });
+
+  it("does not re-create a file whose entity was deleted in the pod", () => {
+    expect(opOf("t6")).toBeUndefined();
+    expect(plan.summary.rows.deletedInPod).toEqual([
+      { path: "deleted.md", entityId: "e-deleted", title: "e-deleted" },
+    ]);
+  });
+
+  it("reports a file imported before and absent now, never deletes it", () => {
+    expect(
+      plan.operations.some((op) => "entityId" in op && op.entityId === "e-gone")
+    ).toBe(false);
+  });
+
+  it("settles every edge against the re-run, whatever stage made it", () => {
+    const relations = settleReimportRelations(plan.operations, plan).filter(
+      (op) => op.op === "create_relation"
+    );
+    expect(relations).toEqual([
+      // t1 → t3: t3 is new, the link could not resolve before.
+      {
+        op: "create_relation",
+        type: "references",
+        sourceRef: "e-same",
+        targetRef: "t3",
+      },
+      // t1 → t2 (made before) is gone; t2 changed, its links are kept;
+      // t3 → t6 is gone: t6's entity was deleted in the pod.
+      {
+        op: "create_relation",
+        type: "references",
+        sourceRef: "t2",
+        targetRef: "e-same",
+      },
+    ]);
+  });
+
+  it("drops a folder note's parent_of between two notes made before, keeps one to a new note", () => {
+    const folderEdges = settleReimportRelations(
+      [
+        ...plan.operations,
+        // t2 (a changed folder note) parents t1 (unchanged) and t3 (new).
+        {
+          op: "create_relation",
+          type: "parent_of",
+          sourceRef: "t2",
+          targetRef: "t1",
+        },
+        {
+          op: "create_relation",
+          type: "parent_of",
+          sourceRef: "t2",
+          targetRef: "t3",
+        },
+      ],
+      plan
+    ).filter((op) => op.op === "create_relation" && op.type === "parent_of");
+    expect(folderEdges).toEqual([
+      {
+        op: "create_relation",
+        type: "parent_of",
+        sourceRef: "t2",
+        targetRef: "t3",
+      },
+    ]);
+  });
+
+  it("counts every bucket", () => {
+    expect(plan.summary).toMatchObject({
+      provider: PROVIDER,
+      files: 6,
+      new: 1,
+      unchanged: 1,
+      changed: 2,
+      updated: 1,
+      conflicts: 1,
+      moved: 1,
+      deletedInPod: 1,
+      missing: 1,
+    });
+    expect(plan.filesSomething).toBe(true);
+    expect(describeReimport(plan.summary)).toBe(
+      "updating 1 changed file, 1 field changed in the pod too (kept), 1 changed file not applied, 1 moved, 1 unchanged, 1 deleted in the pod (not re-created), 1 no longer in the folder (kept)"
+    );
+  });
+
+  it("reads only the entities whose fields it compares", () => {
+    expect(changedEntityIds(files, known).sort()).toEqual([
+      "e-edited",
+      "e-long",
+      "e-moved",
+    ]);
+  });
+
+  it("classifies a keyed file with no op (the AI path reads only new files)", () => {
+    const deep = planReimport({
+      operations: [],
+      provider: PROVIDER,
+      files: files.map(({ ref: _ref, ...f }) => f),
+      known,
+      currentByEntityId: new Map(),
+      changedWithoutOpReason: "not re-read",
+    });
+    expect(deep.summary).toMatchObject({
+      unchanged: 1,
+      changed: 2,
+      updated: 0,
+      moved: 1,
+      deletedInPod: 1,
+      missing: 1,
+    });
+    expect(deep.summary.rows.changed[0]).toMatchObject({
+      applied: false,
+      reason: "not re-read",
+    });
+    // The move still follows the file.
+    expect(
+      deep.operations.some(
+        (op) => op.op === "create_entity" && op.existingEntityId === "e-moved"
+      )
+    ).toBe(true);
+  });
+
+  it("an unambiguous pairing only: two new files with the moved hash are two new files", () => {
+    const cls = classifyImportFiles(
+      [
+        { path: "x/moved.md", contentHash: "h-moved" },
+        { path: "y/moved.md", contentHash: "h-moved" },
+      ],
+      known
+    );
+    expect(cls.status.get("x/moved.md")).toBe("new");
+    expect(cls.status.get("y/moved.md")).toBe("new");
+  });
+});
+
+describe("stampImportSourceDocuments", () => {
+  it("points created and updated entities at their staged source, not linked ones", () => {
+    const ops: CompositeProposalOperation[] = [
+      note("t1", "A", { content: "a" }),
+      {
+        op: "create_entity",
+        ref: "t2",
+        profileSlug: "note",
+        title: "B",
+        existingEntityId: "e-b",
+      },
+      {
+        op: "update_entity",
+        ref: "t3",
+        entityId: "e-c",
+        patch: { properties: { content: "c" } },
+      },
+    ];
+    const stamped = stampImportSourceDocuments(
+      ops,
+      new Map([
+        ["t1", "a.md"],
+        ["t2", "b.md"],
+        ["t3", "c.md"],
+      ]),
+      { "a.md": "doc-a", "b.md": "doc-b", "c.md": "doc-c" }
+    );
+    expect(stamped[0]).toMatchObject({
+      properties: { content: "a", [IMPORT_SOURCE_DOCUMENT_PROPERTY]: "doc-a" },
+    });
+    expect(stamped[1]).toEqual(ops[1]);
+    expect(stamped[2]).toMatchObject({
+      patch: {
+        properties: {
+          content: "c",
+          [IMPORT_SOURCE_DOCUMENT_PROPERTY]: "doc-c",
+        },
+      },
+    });
+  });
+});
