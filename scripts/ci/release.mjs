@@ -13,11 +13,15 @@
  *       changelog of the pull requests since the last stable tag, push the
  *       tag and print the run to approve. The founder's act (decision
  *       ffaafe15): once approved, every client pod that is not pinned updates.
- *   node scripts/ci/release.mjs blocked          (docker-publish.yml, job release-blocked)
- *       After an automatic release run: when BLOCKED_THRESHOLD automatic runs
- *       in a row failed their checks, open ONE pod session "release blocked:
- *       backend" with a card for the founder (Needs you); when a release
- *       publishes again, say so in that session's room.
+ *   node scripts/ci/release.mjs blocked          (release-blocked.yml)
+ *       After an automatic release run of docker-publish.yml has finished
+ *       (RUN_ID = that run): when BLOCKED_THRESHOLD automatic runs in a row
+ *       failed their checks, open ONE pod session "release blocked: backend"
+ *       with a card for the founder (Needs you); when a release publishes
+ *       again, say so in that session's room. Its own workflow, triggered by
+ *       `workflow_run` on docker-publish.yml's completion: a job inside
+ *       docker-publish.yml would need `always()`, which no release door may
+ *       carry (security-audit.tripwire.test.ts).
  *
  * ── HOW BACKEND RELEASES WORK (all in .github/workflows/docker-publish.yml) ─
  *   fast, automatic  every green main commit (workflow_run, decision ce5fb987)
@@ -36,10 +40,9 @@
  * audit; the issue it opened stayed unowned for three days and nobody saw it:
  * a red release is no PR check, no card and no room post. A run is
  *   released  its publish-release job succeeded;
- *   blocked   a job other than ci-gate or release-blocked FAILED (ci-gate
- *             only decides whether the commit may be built at all: a red or
- *             superseded commit is not a blocked release; release-blocked only
- *             reports);
+ *   blocked   a job other than ci-gate FAILED (ci-gate only decides whether
+ *             the commit may be built at all: a red or superseded commit is not
+ *             a blocked release);
  *   neutral   anything else (skipped, cancelled, still running).
  * The streak counts the blocked automatic runs since the last released one;
  * neutral runs neither count nor break it.
@@ -63,8 +66,8 @@ export const BLOCKED_TITLE = "release blocked: backend";
 export const BLOCKED_GOAL =
   "Unblock backend releases: the automatic releases keep failing their checks";
 export const MIGRATIONS_DIR = "packages/database/migrations";
-/** Jobs whose failure is not a failed release: ci-gate decides whether the commit may be built; release-blocked only reports. */
-export const NOT_A_RELEASE_STEP = new Set(["ci-gate", "release-blocked"]);
+/** Jobs whose failure is not a failed release: ci-gate decides whether the commit may be built. */
+export const NOT_A_RELEASE_STEP = new Set(["ci-gate"]);
 
 // ── pure rules (pinned by release.tripwire.test.ts) ─────────────────────────
 
@@ -508,6 +511,8 @@ async function blocked(env = process.env, fetchImpl = globalThis.fetch) {
   const runId = Number(env.RUN_ID);
   if (!runId) throw new Error("RUN_ID is not set");
   const runs = recentRuns(repo, 20);
+  // RUN_ID is the release run that just finished (release-blocked.yml passes
+  // github.event.workflow_run.id): it must be one of docker-publish.yml's.
   const current = runs.find((r) => r.id === runId);
   if (!current)
     throw new Error(

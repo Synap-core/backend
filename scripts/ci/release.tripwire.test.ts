@@ -5,7 +5,13 @@
  * streak that opens the card, the card itself, the version and changelog
  * rules, and, end to end through a fake `gh` and a fake pod, that the
  * workflow's `blocked` call really opens ONE card and later says releases
- * flow again. Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
+ * flow again. The call lives in its own workflow (release-blocked.yml,
+ * `workflow_run` on docker-publish.yml's completion), never in a job of
+ * docker-publish.yml, where it would need `always()` and every job after
+ * ci-gate is a release door (security-audit.tripwire.test.ts).
+ * NOT COVERED: that GitHub fires the `workflow_run` event (the file is read as
+ * text here; only a real run proves it) and that the pod accepts the card.
+ * Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
  */
 import { spawn } from "node:child_process";
 import {
@@ -18,13 +24,14 @@ import {
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BLOCKED_GOAL,
   BLOCKED_THRESHOLD,
   BLOCKED_TITLE,
+  NOT_A_RELEASE_STEP,
   blockedAction,
   blockedCard,
   blockedStreak,
@@ -69,15 +76,6 @@ describe("classifyRun: released, blocked or neutral", () => {
   it("ci-gate alone failing (the commit may not be built) is not a blocked release", () => {
     expect(
       classifyRun([job("ci-gate", "failure"), job(RELEASE_CHECKS, "skipped")])
-    ).toBe("neutral");
-  });
-  it("the reporting job failing is not a blocked release either", () => {
-    expect(
-      classifyRun([
-        job("ci-gate", "success"),
-        job(RELEASE_CHECKS, "skipped"),
-        job("release-blocked", "failure"),
-      ])
     ).toBe("neutral");
   });
   it("skipped, cancelled, running or unreadable jobs are neutral", () => {
@@ -229,29 +227,115 @@ describe("versions and changelog", () => {
   });
 });
 
-describe("wiring: the workflow calls it and `pnpm release` reaches it", () => {
-  const wf = readFileSync(
-    join(ROOT, ".github/workflows/docker-publish.yml"),
-    "utf8"
-  );
-  const block = wf.slice(wf.indexOf("\n  release-blocked:"));
-  it("docker-publish.yml has a release-blocked job after every release job, automatic doors only", () => {
-    expect(block.length).toBeGreaterThan(20);
-    for (const need of ["ci-gate", "release-checks", "publish-release"])
-      expect(block).toContain(`- ${need}`);
-    expect(block).toMatch(/always\(\)/);
-    expect(block).toMatch(
-      /github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_run'/
+describe("wiring: release-blocked.yml calls it and `pnpm release` reaches it", () => {
+  const WF = join(ROOT, ".github/workflows");
+  const publish = readFileSync(join(WF, "docker-publish.yml"), "utf8");
+  const wf = readFileSync(join(WF, "release-blocked.yml"), "utf8");
+  // docker-publish.yml's jobs: id and display name (the API's job `name`).
+  const publishJobs = publish
+    .slice(publish.indexOf("\njobs:\n"))
+    .split(/\n(?= {2}[A-Za-z0-9_-]+:\s*\n)/)
+    .slice(1)
+    .map((block) => ({
+      id: /^ {2}([A-Za-z0-9_-]+):/.exec(block)?.[1] ?? "",
+      name: /^ {4}name:\s*"?([^"\n]+)"?$/m.exec(block)?.[1] ?? null,
+    }));
+
+  it("the job names classifyRun keys on are docker-publish.yml jobs, named by their id", () => {
+    expect(publishJobs.length).toBeGreaterThanOrEqual(6);
+    for (const id of ["publish-release", ...NOT_A_RELEASE_STEP]) {
+      const j = publishJobs.find((x) => x.id === id);
+      expect(j, id).toBeTruthy();
+      // A display `name:` would be what the jobs API returns instead.
+      expect(j?.name, id).toBeNull();
+    }
+    // The scan sees display names (release-checks has one).
+    expect(publishJobs.find((x) => x.id === "release-checks")?.name).toBe(
+      RELEASE_CHECKS
     );
-    expect(block).toContain("node scripts/ci/release.mjs blocked");
-    expect(block).toContain("RUN_ID: ${{ github.run_id }}");
+  });
+
+  it("docker-publish.yml calls it from no job (a job there would need always())", () => {
+    expect(publish).not.toContain("release.mjs blocked");
+    expect(publishJobs.map((j) => j.id)).not.toContain("release-blocked");
+  });
+
+  it("release-blocked.yml runs on docker-publish.yml's completion, automatic runs only, with that run's id", () => {
+    // The trigger names docker-publish.yml by its `name:` (GitHub matches
+    // workflow_run on the name, not the file): a rename silences the card.
+    const publishName = /^name:\s*(.+)$/m.exec(publish)?.[1].trim();
+    expect(publishName).toBe("Publish Docker Images");
+    // The `on:` block, up to the next top-level key.
+    const on = /^on:\n((?: .*\n|\n)+)/m.exec(wf)?.[1] ?? "";
+    // Its only trigger: a push, a PR or a schedule would run it with no
+    // finished release run to read.
+    expect(on.match(/^ {2}[a-z_]+:/gm)).toEqual(["  workflow_run:"]);
+    expect(on).toMatch(/^ {4}workflows: \[(.+)\]$/m);
+    expect(/^ {4}workflows: \[(.+)\]$/m.exec(on)?.[1]).toBe(publishName);
+    expect(on).toMatch(/^ {4}types: \[completed\]$/m);
+    expect(wf).toMatch(
+      /github\.event\.workflow_run\.event == 'schedule' \|\|\s+github\.event\.workflow_run\.event == 'workflow_run'/
+    );
+    expect(wf).not.toMatch(/\b(always|cancelled|failure)\(\)/);
+    expect(wf).toContain("node scripts/ci/release.mjs blocked");
+    expect(wf).toContain("RUN_ID: ${{ github.event.workflow_run.id }}");
     for (const env of [
       "SYNAP_POD_URL",
       "SYNAP_OBS_KEY",
       "SYNAP_POD_WORKSPACE_ID",
     ])
-      expect(block).toContain(env);
+      expect(wf).toContain(env);
   });
+
+  it("release-blocked.yml holds the least it needs: read-only token, no persisted credentials", () => {
+    expect(wf).toMatch(/^permissions: \{\}$/m);
+    const granted = [...wf.matchAll(/^ {6}([a-z-]+): (read|write)$/gm)].map(
+      (m) => `${m[1]}: ${m[2]}`
+    );
+    expect(granted.sort()).toEqual(["actions: read", "contents: read"]);
+    expect(wf).toContain("persist-credentials: false");
+    // Every action pinned to a commit.
+    const uses = [...wf.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+    expect(uses.length).toBeGreaterThanOrEqual(2);
+    for (const u of uses) expect(u, u).toMatch(/@[0-9a-f]{40}$/);
+  });
+
+  it("its sparse checkout holds release.mjs and every module it imports", () => {
+    const seen = new Set<string>();
+    const walk = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const m of readFileSync(file, "utf8").matchAll(
+        /^(?:import|export)\b[^;]*?\bfrom\s+["'](\.[^"']+)["']/gm
+      ))
+        walk(resolve(dirname(file), m[1]));
+    };
+    walk(SCRIPT);
+    const files = [...seen].map((f) => relative(ROOT, f));
+    // The closure is not vacuous: it reaches past scripts/ci.
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "scripts/ci/release.mjs",
+        "scripts/ci/culprit-finder.mjs",
+        "scripts/pod-observation.mjs",
+      ])
+    );
+    const cone = /sparse-checkout: \|\n((?: {12}\S.*\n)+)/.exec(wf)?.[1];
+    expect(cone, "a sparse-checkout block").toBeTruthy();
+    expect(wf).not.toMatch(/sparse-checkout-cone-mode: false/);
+    const dirs = cone!
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    // Cone mode checks out the root's files and each listed directory.
+    for (const f of files)
+      expect(
+        !f.includes("/") || dirs.some((d) => f.startsWith(`${d}/`)),
+        f
+      ).toBe(true);
+    expect(wf).toContain('node-version-file: ".node-version"');
+  });
+
   it("package.json: `pnpm release` runs this script", () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
     expect(pkg.scripts.release).toBe("node scripts/ci/release.mjs");
@@ -383,7 +467,7 @@ describe("blocked, end to end", () => {
         "workflows/docker-publish\\.yml/runs",
         {
           workflow_runs: [
-            run(3, "workflow_run", { status: "in_progress", conclusion: null }),
+            run(3, "workflow_run"),
             run(2, "schedule"),
             run(1, "workflow_run", { conclusion: "success" }),
           ],
@@ -438,7 +522,7 @@ describe("blocked, end to end", () => {
         "workflows/docker-publish\\.yml/runs",
         {
           workflow_runs: [
-            run(4, "workflow_run", { status: "in_progress", conclusion: null }),
+            run(4, "workflow_run", { conclusion: "success" }),
             run(3, "workflow_run"),
             run(2, "schedule"),
           ],
