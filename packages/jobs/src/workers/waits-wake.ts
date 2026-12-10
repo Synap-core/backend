@@ -1,0 +1,79 @@
+/**
+ * WAKE THE WAITS (Waits plan W2): what a fact's producer calls once the fact
+ * is recorded, so the Waits that wait on it are looked up and evaluated now
+ * (`workers/waits.ts`). A send only; the lookup by the fact's key runs in the
+ * job, never on the producer's path.
+ *
+ * Kept apart from the evaluator so the producers (hold-resume's AI wake, the
+ * api's observation and answer doors) import a queue name and a send, not the
+ * evaluator and what it imports.
+ *
+ * Best-effort, like the hold-resume sends beside it: a failed send is logged
+ * and the minute tick's safety net (every 10 minutes) evaluates every waiting
+ * Wait anyway. Never throws.
+ */
+import { getBoss } from "@synap/events";
+import { createLogger } from "@synap-core/core";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
+
+const logger = createLogger({ module: "waits-wake" });
+
+/** The Waits queue: fan-out, per-Wait evaluation, the minute tick, the backfill. */
+export const WAITS_QUEUE = "waits";
+
+/**
+ * The fact keys of one recorded fact: Waits whose `until_ref` is one of
+ * `refs` (in the one spelling, `waitUntilOf`), or, for a session that ended or
+ * was answered, whose ref is an `answer:` on one of its slots.
+ */
+export interface WaitFactKeys {
+  refs?: string[];
+  answerSessionId?: string;
+}
+
+/** The job data of the Waits queue. `{}` (the cron) = the minute tick. */
+export type WaitsJobData =
+  | {
+      /** One fact's keys: look up the Waits on them, one job each. */
+      fanout: WaitFactKeys;
+      /** The recorded fact (an `events` id, a transition id), when there is one. */
+      eventId: string | null;
+      /** What caused the fact (a move's cause): the Wait's fire goes one link deeper. */
+      cause?: TransitionCause | null;
+    }
+  | {
+      /** One Wait to evaluate. */
+      waitId: string;
+      eventId: string | null;
+      cause?: TransitionCause | null;
+      /** Why it is evaluated now (logged; `lapse` may lapse it). */
+      why: "event" | "birth" | "due" | "lapse" | "sweep";
+    }
+  | { backfill: true }
+  | Record<string, never>;
+
+/** Wake the Waits on these fact keys (best-effort, never throws). */
+export async function wakeWaits(
+  keys: WaitFactKeys,
+  source: { eventId: string | null; cause?: TransitionCause | null },
+  /** One wake per fact: the fact's own id, when it has one. */
+  singletonKey?: string
+): Promise<void> {
+  if (!keys.refs?.length && !keys.answerSessionId) return;
+  try {
+    await getBoss().send(
+      WAITS_QUEUE,
+      {
+        fanout: keys,
+        eventId: source.eventId,
+        cause: source.cause ?? null,
+      } satisfies WaitsJobData,
+      singletonKey ? { singletonKey: `waits:fanout:${singletonKey}` } : {}
+    );
+  } catch (err) {
+    logger.warn(
+      { err, keys },
+      "waits wake not sent — the minute tick's safety net evaluates what waited on it"
+    );
+  }
+}

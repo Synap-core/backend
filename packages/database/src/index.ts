@@ -598,6 +598,20 @@ export {
   type SettleWaitResult,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
+// A hold's condition is a Wait (Waits plan W2): bound by every pause door.
+export {
+  HOLD_REVIEW_LAPSE,
+  HOLD_WAIT_ORIGIN,
+  backfillHoldWaits,
+  bindHoldWaits,
+  currentHoldOf,
+  holdStillWaits,
+  holdWaitInput,
+  holdWaitPart,
+  isCheckGateHold,
+  type HoldWaitBackfillCounts,
+  type HoldWaitSubject,
+} from "./services/waits/hold-waits.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

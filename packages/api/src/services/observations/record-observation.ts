@@ -46,6 +46,7 @@ import {
   HOLD_RESUME_QUEUE,
   type HoldResumeJobData,
 } from "@synap/jobs/workers/hold-resume.js";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 
 import { apiKeyService } from "../api-keys.js";
 import {
@@ -468,6 +469,9 @@ export async function recordObservation(
         "observation: enqueueing the hold resume failed — recorded, the hourly sweep resumes what waited on it"
       );
     }
+    // The Waits on the same fact (Waits plan W2, the dual-run): best-effort,
+    // the minute tick's safety net finds them anyway.
+    await wakeWaits({ refs: [devFact] }, { eventId: row.id }, row.id);
   }
 
   return { id: row.id };

@@ -84,6 +84,15 @@ export const HOLD_WAKE_NOT_A_SESSION_MESSAGE =
 export interface RecordedHold extends Hold {
   resumeTo: string | null;
   since: string;
+  /**
+   * The Wait that carries this hold's `until`, resume and `reviewBy` (Waits
+   * plan W2, decision W1 "hybrid": the hold stays the pause's description,
+   * its condition is a `waits` row). Stamped by the pause's own door in the
+   * same transaction (`bindHoldWaits`, @synap/database). Absent on a hold
+   * with no `until` (nothing resumes it), and on one recorded before W2 (the
+   * backfill made its Wait; it is matched by its `since` and `until`).
+   */
+  waitId?: string;
 }
 
 /**

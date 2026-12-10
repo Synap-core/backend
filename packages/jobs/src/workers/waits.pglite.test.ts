@@ -1,0 +1,802 @@
+/**
+ * HOLDS WRITE WAITS, evaluated on the dispatcher (Waits plan W2), on PGlite.
+ *
+ * Real: the pause doors (`setSessionStatus`, which binds the hold's Wait in
+ * its transaction), the one write door of `waits` (the 0499 migration as
+ * shipped: its unique index and defaults), `listHolds`, the evaluator
+ * (`waitMet`), the shared resume (`resumeHeldThing`), hold-resume itself for
+ * the dual-run. Stubbed: the queue (`getBoss().send` is recorded and drained
+ * here by hand) and the event delivery.
+ *
+ * Each ref kind of the one grammar is driven through the path that wakes it
+ * in production: a thing's move and a proposal's through the reactor, a dev
+ * fact and an answer through `wakeWaits`, a date and a lapse through the
+ * minute tick, and every pause through its birth check.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  sent: [] as Array<{ queue: string; data: unknown; options: unknown }>,
+  latest: null as null | { availableSince: string | null; checkedAt: string },
+  followUps: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  return {
+    ...actual,
+    db: drizzle(client, { schema }),
+    readPodAiAvailability: async () => ({
+      availability: h.latest ?? undefined,
+      sync: null,
+    }),
+    EventRepository: class {
+      async append() {
+        return {};
+      }
+    },
+  };
+});
+
+vi.mock("@synap/events", () => ({
+  getBoss: () => ({
+    send: async (queue: string, data: unknown, options: unknown) => {
+      h.sent.push({ queue, data, options });
+      return "job";
+    },
+  }),
+  dispatchLifecycleTransition: vi.fn(async () => true),
+  emitSideEffects: vi.fn(async () => undefined),
+  registerReactor: vi.fn(),
+}));
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import {
+  events,
+  focusSessions,
+  lifecycleTransitionOutbox,
+  projectTracks,
+  projects,
+  proposals,
+} from "@synap/database/schema";
+import {
+  backfillHoldWaits,
+  db,
+  HoldRefusedError,
+  setSessionStatus,
+} from "@synap/database";
+import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
+import { handleHoldResume, registerHoldResumeFollowUp } from "./hold-resume.js";
+import {
+  WAITS_QUEUE,
+  WAITS_SWEEP_MINUTE,
+  handleWaits,
+  waitsReactor,
+  type WaitsJobData,
+} from "./waits.js";
+import { wakeWaits } from "./waits-wake.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const M0499 = readFileSync(
+  join(HERE, "../../../database/migrations/0499_waits.sql"),
+  "utf8"
+);
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    const def =
+      type.startsWith("timestamp") && c.hasDefault ? " default now()" : "";
+    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
+  });
+  return `create table "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+const AGENT = { kind: "agent" as const, userId: "u1", agentUserId: "a1" };
+const HUMAN = { kind: "human" as const, userId: "u1" };
+const DAY = 86_400_000;
+const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+interface WaitRow {
+  id: string;
+  user_id: string;
+  subject_type: string;
+  subject_id: string;
+  until_ref: string;
+  until_to: string | null;
+  until_at: string | null;
+  then: { kind: string };
+  lapses_at: string | null;
+  on_lapse: { kind: string; params?: Record<string, unknown> } | null;
+  since: string;
+  state: string;
+  outcome_code: string | null;
+  settled_event_id: string | null;
+  origin: string;
+}
+
+const waitsOf = async (subjectId: string) =>
+  (
+    await q<WaitRow>(
+      `select * from waits where subject_id = $1 order by created_at, id`,
+      [subjectId]
+    )
+  ).rows;
+const statusOf = async (id: string) =>
+  (
+    await q<{ status: string }>(
+      `select status from focus_sessions where id = $1`,
+      [id]
+    )
+  ).rows[0]!.status;
+/** Every move of a thing, oldest first (the transition log). */
+const movesOf = async (id: string) =>
+  (
+    await q<{ transition: AnyTransitionPayload }>(
+      `select transition from lifecycle_transition_outbox
+        where transition->>'subjectId' = $1
+        order by (transition->>'recordedAt'), created_at`,
+      [id]
+    )
+  ).rows.map((r) => r.transition);
+const waitEvents = async (waitId: string) =>
+  (
+    await q<{ type: string }>(
+      `select type from events where subject_type = 'wait' and subject_id = $1 order by timestamp`,
+      [waitId]
+    )
+  ).rows.map((r) => r.type);
+
+async function session(
+  status = "active",
+  user = "u1",
+  expectedOutputs?: unknown[]
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, goal, status, expected_outputs, updated_at)
+     values ($1, $2, 'g', $3, $4::jsonb, now())`,
+    [id, user, status, JSON.stringify(expectedOutputs ?? [])]
+  );
+  return id;
+}
+
+async function pause(
+  id: string,
+  until: { moves: string; to?: string } | { date: string },
+  extra: { ref?: string; reviewBy?: string } = {}
+): Promise<AnyTransitionPayload> {
+  const { transitions } = await setSessionStatus(db, {
+    sessionId: id,
+    from: "active",
+    to: "paused",
+    actor: AGENT,
+    hold: { on: "thing", until, ...extra },
+  });
+  return transitions[0]!;
+}
+
+/** The fan-out the outbox makes of a move: the reactor, as dispatch calls it. */
+async function deliver(t: AnyTransitionPayload): Promise<void> {
+  await waitsReactor.handler(
+    {
+      subjectType: t.subjectType,
+      subjectId: t.subjectId,
+      action: "transition",
+      eventId: t.transitionId,
+      ...(t.cause ? { cause: t.cause } : {}),
+      data: t as unknown as Record<string, unknown>,
+    } as never,
+    {
+      boss: {
+        send: async (queue: string, data: unknown, options: unknown) => {
+          h.sent.push({ queue, data, options });
+          return "job";
+        },
+      },
+    } as never
+  );
+}
+
+/**
+ * Run every queued Waits job (and what they queue), as the worker would, in
+ * order. Returns what each ONE-WAIT job decided (a fan-out's or a tick's own
+ * count is not an outcome).
+ */
+async function drain(now = new Date()): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < 500; i++) {
+    const next = h.sent.findIndex((s) => s.queue === WAITS_QUEUE);
+    if (next < 0) return out;
+    const [job] = h.sent.splice(next, 1);
+    const r = await handleWaits(job!.data as WaitsJobData, now);
+    if (typeof r === "string") out.push(r);
+  }
+  throw new Error("drain: the Waits queue never emptied");
+}
+
+/** A tick time whose minute is not the safety net's (a test reads one path). */
+function offSweep(d: Date): Date {
+  if (d.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
+    d.setUTCMinutes(d.getUTCMinutes() + 1);
+  }
+  return d;
+}
+
+beforeAll(async () => {
+  registerHoldResumeFollowUp(async (r) => {
+    h.followUps.push(r);
+  });
+  for (const t of [
+    events,
+    focusSessions,
+    lifecycleTransitionOutbox,
+    projects,
+    projectTracks,
+    proposals,
+  ]) {
+    await h.client!.exec(ddlFor(t as unknown as PgTable));
+  }
+  await h.client!.exec(M0499);
+}, 120_000);
+
+beforeEach(() => {
+  h.sent = [];
+  h.latest = null;
+});
+
+describe("a pause writes its Wait (the doors)", () => {
+  it("records one Wait in the pause's transaction — until, resume, since, reviewBy as a signal lapse — and stamps its id on the hold", async () => {
+    const thing = await session();
+    const waiter = await session();
+    const reviewBy = at(3 * DAY);
+    const pauseMove = await pause(
+      waiter,
+      { moves: `focus_session:${thing}`, to: "done" },
+      { reviewBy }
+    );
+    const [wait] = await waitsOf(waiter);
+    expect(wait).toMatchObject({
+      user_id: "u1",
+      subject_type: "focus_session",
+      until_ref: `focus_session:${thing}`,
+      until_to: "done",
+      then: { kind: "resume" },
+      on_lapse: { kind: "notify", params: { signal: "review_due" } },
+      state: "waiting",
+      origin: "hold",
+    });
+    expect(new Date(wait!.since).toISOString()).toBe(pauseMove.hold!.since);
+    expect(new Date(wait!.lapses_at!).toISOString()).toBe(
+      new Date(reviewBy).toISOString()
+    );
+    // The hold stays the pause's description, and names its Wait.
+    const [owed] = (await movesOf(waiter)).slice(-1);
+    expect(owed!.hold).toMatchObject({ on: "thing", waitId: wait!.id });
+    expect(pauseMove.hold!.waitId).toBe(wait!.id);
+    expect(await waitEvents(wait!.id)).toEqual(["wait.created"]);
+  });
+
+  it("a refused pause writes no Wait (one transaction), and a hold with no until makes none", async () => {
+    const other = await session("active", "u2", [{ key: "k", label: "K" }]);
+    const waiter = await session();
+    await expect(
+      pause(waiter, { moves: `answer:${other}/k` })
+    ).rejects.toBeInstanceOf(HoldRefusedError);
+    expect(await statusOf(waiter)).toBe("active");
+    expect(await waitsOf(waiter)).toEqual([]);
+
+    await setSessionStatus(db, {
+      sessionId: waiter,
+      from: "active",
+      to: "paused",
+      actor: HUMAN,
+    });
+    expect(await statusOf(waiter)).toBe("paused");
+    expect(await waitsOf(waiter)).toEqual([]);
+  });
+
+  it("a new hold on a paused thing cancels the Wait it replaces; a carried hold keeps its Wait", async () => {
+    const a = await session();
+    const b = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${a}` });
+    const [first] = await waitsOf(waiter);
+    // The reaper's paused → stale carries the hold: same Wait.
+    await setSessionStatus(db, {
+      sessionId: waiter,
+      from: "paused",
+      to: "stale",
+      actor: { kind: "system" },
+    });
+    expect((await movesOf(waiter)).at(-1)!.hold!.waitId).toBe(first!.id);
+    expect(await waitsOf(waiter)).toHaveLength(1);
+    // A re-hold on another thing: the first Wait no longer describes it.
+    await setSessionStatus(db, {
+      sessionId: waiter,
+      from: "stale",
+      to: "paused",
+      actor: AGENT,
+      hold: { on: "thing", until: { moves: `focus_session:${b}` } },
+    });
+    const [old, now] = await waitsOf(waiter);
+    expect(old).toMatchObject({
+      id: first!.id,
+      state: "cancelled",
+      outcome_code: "hold_replaced",
+    });
+    expect(now).toMatchObject({
+      state: "waiting",
+      until_ref: `focus_session:${b}`,
+    });
+    expect((await movesOf(waiter)).at(-1)!.hold!.waitId).toBe(now!.id);
+  });
+});
+
+describe("each ref kind fires its Wait through the effect's door", () => {
+  it("a subject move: the thing's transition fires it, through the session's door, caused by the Wait one link deeper", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await deliver(
+      await pause(waiter, { moves: `focus_session:${thing}`, to: "done" })
+    );
+    // Born before the fact: the birth check finds nothing yet.
+    expect(await drain()).toEqual(["waiting"]);
+    expect(await statusOf(waiter)).toBe("paused");
+
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: { kind: "system" },
+      cause: {
+        by: "automation",
+        automationId: "auto-1",
+        transitionId: "run-1",
+        chainId: "chain-1",
+        depth: 1,
+      },
+    });
+    await deliver(transitions[0]!);
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+    const [wait] = await waitsOf(waiter);
+    expect(wait).toMatchObject({
+      state: "fired",
+      outcome_code: "met",
+      settled_event_id: transitions[0]!.transitionId,
+    });
+    expect((await movesOf(waiter)).at(-1)).toMatchObject({
+      from: "paused",
+      to: "active",
+      actorKind: "system",
+      reason: `What it waited on (focus_session:${thing}) moved to closed.`,
+      cause: {
+        by: "wait",
+        waitId: wait!.id,
+        transitionId: transitions[0]!.transitionId,
+        chainId: "chain-1",
+        depth: 2,
+      },
+    });
+    expect(await waitEvents(wait!.id)).toEqual(["wait.created", "wait.fired"]);
+    // The api's follow-up (the wake, a goal's notices) ran, once.
+    expect(
+      h.followUps.filter((f) => f.subjectId === waiter && f.to === "active")
+    ).toHaveLength(1);
+  });
+
+  it("a subject move born AFTER the fact: the thing already ended, the birth check fires it", async () => {
+    const thing = await session("closed");
+    await setSessionStatus(db, {
+      sessionId: thing,
+      from: "closed",
+      to: "active",
+      actor: HUMAN,
+    });
+    await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    const waiter = await session();
+    await deliver(await pause(waiter, { moves: `focus_session:${thing}` }));
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+  });
+
+  it("an answer: the owner's answer fires it (another person's words do not); an answer given before the pause fires it at birth", async () => {
+    const SLOT = { key: "host", label: "Founder picks a host", owner: "human" };
+    const answered = (by: string) => [
+      {
+        ...SLOT,
+        answer: { text: "Hetzner", answeredBy: by, answeredAt: at(0) },
+      },
+    ];
+    const waiter = await session("active", "u1", [SLOT]);
+    await deliver(await pause(waiter, { moves: `answer:${waiter}/host` }));
+    expect(await drain()).toEqual(["waiting"]);
+
+    await q(`update focus_sessions set expected_outputs = $2 where id = $1`, [
+      waiter,
+      JSON.stringify(answered("u2")),
+    ]);
+    await wakeWaits({ answerSessionId: waiter }, { eventId: null });
+    expect(await drain()).toEqual(["waiting"]);
+    expect(await statusOf(waiter)).toBe("paused");
+
+    await q(`update focus_sessions set expected_outputs = $2 where id = $1`, [
+      waiter,
+      JSON.stringify(answered("u1")),
+    ]);
+    await wakeWaits({ answerSessionId: waiter }, { eventId: null });
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+
+    // The early fact: answered BEFORE the wait began.
+    const early = await session("active", "u1", answered("u1"));
+    await deliver(await pause(early, { moves: `answer:${early}/host` }));
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(early)).toBe("active");
+  });
+
+  it("a proposal: its decision's transition fires the Wait (the reactor's `proposal:<id>` key)", async () => {
+    const waiter = await session();
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, target_type, proposal_type, data, status, session_id, created_at, updated_at)
+       values ($1, 'entity', 'create', '{}'::jsonb, 'pending', $2, now(), now())`,
+      [proposalId, waiter]
+    );
+    await deliver(await pause(waiter, { moves: `proposal:${proposalId}` }));
+    expect(await drain()).toEqual(["waiting"]);
+
+    await q(`update proposals set status = 'approved' where id = $1`, [
+      proposalId,
+    ]);
+    const decided = {
+      transitionId: randomUUID(),
+      subjectType: "proposal",
+      subjectId: proposalId,
+      to: "approved",
+      category: "done",
+    } as unknown as AnyTransitionPayload;
+    await deliver(decided);
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+    expect((await waitsOf(waiter))[0]).toMatchObject({
+      state: "fired",
+      settled_event_id: decided.transitionId,
+    });
+  });
+
+  describe("a dev fact (pr:)", () => {
+    const PR = "pr:synap-core/backend#47";
+    async function merged(user: string, number = 47): Promise<string> {
+      const id = randomUUID();
+      await q(
+        `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
+         values ($1, 'dev.pr_merged', $2, $3, 'observation', $4::jsonb, now())`,
+        [
+          id,
+          user,
+          randomUUID(),
+          JSON.stringify({
+            repo: "Synap-core/backend",
+            number,
+            url: `https://github.com/Synap-core/backend/pull/${number}`,
+            intoDefault: true,
+          }),
+        ]
+      );
+      return id;
+    }
+
+    it("the owner's merge fires it, naming the recorded fact; another person's merge does not", async () => {
+      const waiter = await session();
+      await deliver(await pause(waiter, { moves: PR }));
+      expect(await drain()).toEqual(["waiting"]);
+
+      const theirs = await merged("u2");
+      await wakeWaits({ refs: [PR] }, { eventId: theirs });
+      expect(await drain()).toEqual(["waiting"]);
+
+      const mine = await merged("u1");
+      await wakeWaits({ refs: [PR] }, { eventId: mine });
+      expect(await drain()).toEqual(["fired"]);
+      expect(await statusOf(waiter)).toBe("active");
+      expect((await waitsOf(waiter))[0]).toMatchObject({
+        state: "fired",
+        settled_event_id: mine,
+      });
+    });
+
+    it("a merge recorded BEFORE the pause is counted at birth (today's gap: it waited for the sweep)", async () => {
+      await merged("u1", 48);
+      const waiter = await session();
+      await deliver(await pause(waiter, { moves: "pr:Synap-core/backend#48" }));
+      expect((await waitsOf(waiter))[0]!.until_ref).toBe(
+        "pr:synap-core/backend#48"
+      );
+      expect(await drain()).toEqual(["fired"]);
+      expect(await statusOf(waiter)).toBe("active");
+    });
+  });
+
+  it("a date: the minute tick fires it once it is due, not before", async () => {
+    const waiter = await session();
+    const due = at(DAY);
+    await deliver(await pause(waiter, { date: due }));
+    expect(await drain()).toEqual(["waiting"]);
+    const [wait] = await waitsOf(waiter);
+    expect(wait!.until_ref).toBe(`date:${new Date(due).toISOString()}`);
+    expect(new Date(wait!.until_at!).toISOString()).toBe(
+      new Date(due).toISOString()
+    );
+
+    const now = offSweep(new Date());
+    await handleWaits({}, now);
+    expect(await drain(now)).toEqual([]);
+    const later = offSweep(new Date(Date.now() + 2 * DAY));
+    await handleWaits({}, later);
+    expect(await drain(later)).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+    expect((await movesOf(waiter)).at(-1)!.reason).toBe(
+      `Its hold ran until ${new Date(due).toISOString()}.`
+    );
+  });
+});
+
+describe("the guards", () => {
+  it("superseded: a person resumed the thing first; the fact that comes later ends the Wait, never moves it again", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    await setSessionStatus(db, {
+      sessionId: waiter,
+      from: "paused",
+      to: "active",
+      actor: HUMAN,
+    });
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    await deliver(transitions[0]!);
+    expect(await drain()).toEqual(["superseded"]);
+    const [wait] = await waitsOf(waiter);
+    expect(wait).toMatchObject({
+      state: "superseded",
+      outcome_code: "left_pause",
+    });
+    expect(await waitEvents(wait!.id)).toEqual([
+      "wait.created",
+      "wait.superseded",
+    ]);
+    // Only the person's resume: the Wait moved nothing.
+    expect(
+      (await movesOf(waiter)).filter((m) => m.from === "paused")
+    ).toHaveLength(1);
+  });
+
+  it("depth: a fact already at the chain's cap does not fire it (it stays waiting); one link less fires it at the cap", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: { kind: "system" },
+      cause: {
+        by: "reaction",
+        reactionId: "r",
+        transitionId: "t0",
+        chainId: "deep",
+        depth: MAX_AUTOMATION_CHAIN_DEPTH,
+      },
+    });
+    await deliver(transitions[0]!);
+    expect(await drain()).toEqual(["chain_depth"]);
+    expect(await statusOf(waiter)).toBe("paused");
+    expect((await waitsOf(waiter))[0]!.state).toBe("waiting");
+
+    // The same fact one link shallower: fired, at the cap.
+    await deliver({
+      ...transitions[0]!,
+      cause: {
+        ...transitions[0]!.cause!,
+        depth: MAX_AUTOMATION_CHAIN_DEPTH - 1,
+      },
+    });
+    expect(await drain()).toEqual(["fired"]);
+    expect((await movesOf(waiter)).at(-1)!.cause).toMatchObject({
+      by: "wait",
+      chainId: "deep",
+      depth: MAX_AUTOMATION_CHAIN_DEPTH,
+    });
+  });
+
+  it("idempotent re-delivery: the same fact delivered twice resumes once and fires once", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    await deliver(transitions[0]!);
+    await deliver(transitions[0]!);
+    expect(await drain()).toEqual(["fired", "ended"]);
+    expect(
+      (await movesOf(waiter)).filter((m) => m.from === "paused")
+    ).toHaveLength(1);
+    expect(await waitEvents((await waitsOf(waiter))[0]!.id)).toEqual([
+      "wait.created",
+      "wait.fired",
+    ]);
+  });
+
+  it("lapse: a passed reviewBy lapses the Wait (the review signal); the thing stays paused", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(
+      waiter,
+      { moves: `focus_session:${thing}` },
+      { reviewBy: at(DAY) }
+    );
+    const later = offSweep(new Date(Date.now() + 2 * DAY));
+    await handleWaits({}, later);
+    expect(await drain(later)).toEqual(["lapsed"]);
+    expect(await statusOf(waiter)).toBe("paused");
+    const [wait] = await waitsOf(waiter);
+    expect(wait!.state).toBe("lapsed");
+    expect(await waitEvents(wait!.id)).toEqual(["wait.created", "wait.lapsed"]);
+  });
+
+  it("a check gate's Wait is left to hold-resume during the dual-run (a re-grade is never run twice)", async () => {
+    h.latest = { availableSince: at(-DAY), checkedAt: at(DAY) };
+    const waiter = await session();
+    await pause(waiter, { moves: "ai:available" }, { ref: "check:review" });
+    expect((await waitsOf(waiter))[0]!.then).toEqual({ kind: "regrade_gate" });
+    await wakeWaits({ refs: ["ai:available"] }, { eventId: null });
+    expect(await drain()).toEqual(["left_to_hold_resume"]);
+    expect(await statusOf(waiter)).toBe("paused");
+    expect((await waitsOf(waiter))[0]!.state).toBe("waiting");
+  });
+
+  it("the safety net (every 10 minutes) evaluates a waiting Wait whose wake was lost", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    // The thing ends; its delivery is lost (nothing is delivered).
+    await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    const offMinute = new Date();
+    offMinute.setUTCMinutes(WAITS_SWEEP_MINUTE + 1);
+    await handleWaits({}, offMinute);
+    expect(await drain(offMinute)).toEqual([]);
+    const sweepMinute = new Date();
+    sweepMinute.setUTCMinutes(WAITS_SWEEP_MINUTE);
+    await handleWaits({}, sweepMinute);
+    expect(await drain(sweepMinute)).toContain("fired");
+    expect(await statusOf(waiter)).toBe("active");
+  });
+});
+
+describe("the dual-run with hold-resume", () => {
+  it("hold-resume resumes first: the Wait's fire finds the pause gone and ends superseded; one resume in all", async () => {
+    const waiter = await session();
+    await pause(waiter, { date: at(DAY) });
+    const later = offSweep(new Date(Date.now() + 2 * DAY));
+    expect((await handleHoldResume({}, later)).resumed).toBeGreaterThan(0);
+    await handleWaits({}, later);
+    expect(await drain(later)).toEqual(["superseded"]);
+    expect(
+      (await movesOf(waiter)).filter((m) => m.from === "paused")
+    ).toHaveLength(1);
+  });
+
+  it("the Wait fires first: hold-resume then finds nothing to resume", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    await deliver(transitions[0]!);
+    expect(await drain()).toEqual(["fired"]);
+    const t = transitions[0]!;
+    const r = await handleHoldResume({
+      awaiting: {
+        subjectType: t.subjectType,
+        subjectId: t.subjectId,
+        to: t.to,
+        category: t.category,
+      },
+    });
+    expect(r.resumed).toBe(0);
+    expect(
+      (await movesOf(waiter)).filter((m) => m.from === "paused")
+    ).toHaveLength(1);
+  });
+});
+
+describe("the backfill", () => {
+  it("gives a live hold recorded before W2 its Wait, matched by since and until; a second run creates nothing", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    // As a pod before this release: no Wait, no `waitId` on the hold.
+    await q(`delete from waits where subject_id = $1`, [waiter]);
+    await q(
+      `update lifecycle_transition_outbox
+          set transition = jsonb_set(transition, '{hold}', (transition->'hold') - 'waitId')
+        where transition->>'subjectId' = $1`,
+      [waiter]
+    );
+    expect((await movesOf(waiter)).at(-1)!.hold).not.toHaveProperty("waitId");
+
+    const first = await backfillHoldWaits(db);
+    expect(first.created).toBeGreaterThanOrEqual(1);
+    expect(first.waitingAfter - first.waitingBefore).toBe(first.created);
+    const [wait] = await waitsOf(waiter);
+    expect(wait).toMatchObject({
+      origin: "hold",
+      state: "waiting",
+      until_ref: `focus_session:${thing}`,
+    });
+    expect(new Date(wait!.since).toISOString()).toBe(
+      (await movesOf(waiter)).at(-1)!.hold!.since
+    );
+
+    const second = await backfillHoldWaits(db);
+    expect(second.created).toBe(0);
+    expect(second.alreadyBound).toBe(first.created + first.alreadyBound);
+    expect(second.waitingAfter).toBe(second.waitingBefore);
+
+    // The backfilled Wait is the hold's (no waitId to match): it fires.
+    const { transitions } = await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    await deliver(transitions[0]!);
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+  });
+});

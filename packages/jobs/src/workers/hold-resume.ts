@@ -68,6 +68,7 @@ import {
   focusSessions,
   gt,
   inArray,
+  isCheckGateHold as isCheckGateHoldOf,
   listHolds,
   listSubjectMoves,
   proposals,
@@ -85,6 +86,7 @@ import {
   type Reactor,
 } from "@synap/events";
 import { settleParentAutomationRunFromChild } from "../utils/automation-parent-settle.js";
+import { wakeWaits } from "./waits-wake.js";
 import { createLogger } from "@synap-core/core";
 import {
   CHECK_GATE_METADATA_KEY,
@@ -97,6 +99,7 @@ import {
   parseHoldWaitRef,
   HOLD_AI_MOVES,
   type HoldWaitRef,
+  type TransitionCause,
 } from "@synap-core/types/lifecycle";
 import {
   answerWaitMet,
@@ -135,6 +138,11 @@ export const AI_HOLD_RETRY_AFTER_S = 120;
  * `afterSeconds` (one delayed wake per window, however many ask for it).
  */
 export async function wakeAiHolds(afterSeconds = 0): Promise<void> {
+  // The Waits on AI too (Waits plan W2, the dual-run). A delayed wake is a
+  // check gate's re-grade retry, which stays hold-resume's: only now.
+  if (afterSeconds <= 0) {
+    await wakeWaits({ refs: [HOLD_AI_MOVES] }, { eventId: null });
+  }
   await getBoss().send(
     HOLD_RESUME_QUEUE,
     { devFact: HOLD_AI_MOVES } satisfies HoldResumeJobData,
@@ -186,6 +194,19 @@ export interface HoldResumeJobData {
 }
 
 /**
+ * One wait on a dev fact, as its facts are read: the ref, whose facts (the
+ * owner floor), since when, and the `to` it waits for. A hold and a Wait
+ * (`workers/waits.ts`) read through the same reader.
+ */
+export interface DevFactReader {
+  ref: HoldDevEventRef;
+  userId: string;
+  /** ISO: when the wait began. */
+  since: string;
+  to: string | null | undefined;
+}
+
+/**
  * The facts the dev holds are decided on — ONE query per kind of ref, for
  * every hold at once (never one per hold: the sweep re-checks every
  * dev hold). Each hold then reads its own rows: its owner's, of its ref,
@@ -204,8 +225,8 @@ export interface HoldResumeJobData {
  * are the NEWEST one per owner and repo (job) since the earliest pause that
  * waits on it — what the per-hold `limit 1` read before.
  */
-async function readDevFactRows(
-  holds: ReadonlyArray<{ ref: HoldDevEventRef; h: CurrentHold }>
+export async function readDevFactRows(
+  holds: ReadonlyArray<DevFactReader>
 ): Promise<DevLoopEventRowLike[][]> {
   // `id`: the fact's row, so the resume can name the event that ended it.
   const select = {
@@ -216,42 +237,39 @@ async function readDevFactRows(
     data: events.data,
   };
   const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
-  const prs = holds.flatMap(({ ref, h }) =>
+  const prs = holds.flatMap(({ ref, userId }) =>
     ref.kind === "pr"
-      ? [{ user: h.userId, repo: ref.repo.toLowerCase(), number: ref.number }]
+      ? [{ user: userId, repo: ref.repo.toLowerCase(), number: ref.number }]
       : []
   );
   // Only a hold on the PR's checks verdict (or on it settling: checks red,
   // merged or closed) reads its CI runs: a merged or closed hold reads
   // exactly the PR facts it read before.
-  const onChecks = (h: CurrentHold) =>
-    h.hold.until != null &&
-    "moves" in h.hold.until &&
-    holdReadsChecks(h.hold.until.to);
-  const prChecks = holds.flatMap(({ ref, h }) =>
-    ref.kind === "pr" && onChecks(h)
+  const onChecks = (r: DevFactReader) => holdReadsChecks(r.to ?? undefined);
+  const prChecks = holds.flatMap((r) =>
+    r.ref.kind === "pr" && onChecks(r)
       ? [
           {
-            user: h.userId,
-            repo: ref.repo.toLowerCase(),
-            number: ref.number,
-            since: h.hold.since,
+            user: r.userId,
+            repo: r.ref.repo.toLowerCase(),
+            number: r.ref.number,
+            since: r.since,
           },
         ]
       : []
   );
-  const mains = holds.flatMap(({ ref, h }) =>
+  const mains = holds.flatMap(({ ref, userId, since }) =>
     ref.kind === "main"
-      ? [{ user: h.userId, repo: ref.repo.toLowerCase(), since: h.hold.since }]
+      ? [{ user: userId, repo: ref.repo.toLowerCase(), since }]
       : []
   );
-  const jobs = holds.flatMap(({ ref, h }) =>
+  const jobs = holds.flatMap(({ ref, userId, since }) =>
     ref.kind === "job"
       ? [
           {
-            user: h.userId,
+            user: userId,
             workflow: devboxJobWorkflow(ref.name),
-            since: h.hold.since,
+            since,
           },
         ]
       : []
@@ -343,7 +361,8 @@ async function readDevFactRows(
   const data = (r: Row) => (r.data ?? {}) as Record<string, unknown>;
   const after = (r: Row, since: string) =>
     new Date(r.timestamp).getTime() > Date.parse(since);
-  return holds.map(({ ref, h }) => {
+  return holds.map((h) => {
+    const { ref } = h;
     const mine = (r: Row) => r.userId === h.userId;
     switch (ref.kind) {
       case "pr": {
@@ -362,7 +381,7 @@ async function readDevFactRows(
               mine(r) &&
               String(data(r).repo ?? "").toLowerCase() === repo &&
               data(r).pr === ref.number &&
-              after(r, h.hold.since)
+              after(r, h.since)
           ),
         ];
       }
@@ -372,14 +391,13 @@ async function readDevFactRows(
           (r) =>
             mine(r) &&
             String(data(r).repo ?? "").toLowerCase() === repo &&
-            after(r, h.hold.since)
+            after(r, h.since)
         );
       }
       case "job": {
         const workflow = devboxJobWorkflow(ref.name);
         return (jobRows as Row[]).filter(
-          (r) =>
-            mine(r) && data(r).workflow === workflow && after(r, h.hold.since)
+          (r) => mine(r) && data(r).workflow === workflow && after(r, h.since)
         );
       }
     }
@@ -426,7 +444,16 @@ async function devHoldsMet(held: readonly CurrentHold[]): Promise<
     return [{ h, ref, until, moves: until.moves }];
   });
   const [rows, latest] = await Promise.all([
-    dev.length > 0 ? readDevFactRows(dev) : Promise.resolve([]),
+    dev.length > 0
+      ? readDevFactRows(
+          dev.map(({ h, ref, until }) => ({
+            ref,
+            userId: h.userId,
+            since: h.hold.since,
+            to: until.to,
+          }))
+        )
+      : Promise.resolve([]),
     ai.length > 0
       ? readPodAiAvailability().then((r) => r.availability)
       : Promise.resolve(null),
@@ -783,9 +810,9 @@ export function registerAiHeldGateRegrader(fn: AiHeldGateRegrader): void {
   aiHeldGateRegrader = fn;
 }
 
-/** The hold a session's check gate records (`check:<stage>`, api stage-gate.ts). */
+/** The hold a session's check gate records (`check:<stage>`): the one rule, shared with its Wait. */
 function isCheckGateHold(h: CurrentHold): boolean {
-  return h.subjectType === "focus_session" && /^check:/.test(h.hold.ref ?? "");
+  return isCheckGateHoldOf(h.subjectType, h.hold);
 }
 
 async function regradeAiHeldGate(
@@ -830,18 +857,50 @@ async function resumeHold(
   reason: string,
   ended?: HoldEnded
 ): Promise<boolean> {
+  const done = await resumeHeldThing(db, h, reason, { ended });
+  await done.afterCommit();
+  return done.moved;
+}
+
+/** A database or an open transaction: the resume nests in the caller's. */
+type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * THE RESUME of a held thing (status-flow W4), shared by hold-resume and a
+ * hold's Wait (Waits plan W2, `workers/waits.ts`): back to the status its
+ * pause began from, as the SYSTEM, through the subject's own write (a
+ * compare-and-set from the paused status it stands in, so a thing someone
+ * moved meanwhile is left as it is). Runs in `executor` (a Wait's fire runs
+ * it in the transaction that also fires the Wait); what must happen only once
+ * the move committed (its delivery, the api's follow-up, a goal's emit, a
+ * parent run's settle) is returned as `afterCommit`, never run here.
+ *
+ * `cause`: the move that caused this resume (a Wait firing: `by: "wait"`),
+ * stamped on the resume's transition so the chain's depth carries.
+ */
+export async function resumeHeldThing(
+  executor: Executor,
+  h: CurrentHold,
+  reason: string,
+  opts: { ended?: HoldEnded; cause?: TransitionCause | null } = {}
+): Promise<{ moved: boolean; afterCommit: () => Promise<void> }> {
+  const { ended, cause } = opts;
+  const none = { moved: false, afterCommit: async () => {} };
   const to = h.hold.resumeTo;
   // A pause recorded before anyone knew where it came from has nowhere to go.
-  if (!to) return false;
+  if (!to) return none;
+  // The doors take the pod's database; a transaction is one at run time (a
+  // nested call opens a savepoint).
+  const tx = executor as typeof db;
   switch (h.subjectType) {
     case "entity": {
-      const resolved = await resolveStatusMoveTarget(db, {
+      const resolved = await resolveStatusMoveTarget(tx, {
         entityId: h.subjectId,
         facetId: h.facetId,
         workspaceId: h.workspaceId,
       });
-      if (!resolved.ok) return false;
-      const result = await applyStatusMove(db, {
+      if (!resolved.ok) return none;
+      const result = await applyStatusMove(tx, {
         target: resolved.target,
         expectedFrom: h.status,
         to,
@@ -849,14 +908,21 @@ async function resumeHold(
         strict: true,
         reason,
         lensWorkspaceId: h.workspaceId,
+        ...(cause ? { cause } : {}),
       });
-      if (result.status !== "moved") return false;
-      await dispatchLifecycleTransition(result.transition.transitionId);
-      return true;
+      if (result.status !== "moved") return none;
+      return {
+        moved: true,
+        afterCommit: async () => {
+          await dispatchLifecycleTransition(result.transition.transitionId);
+        },
+      };
     }
     case "track": {
+      // The goal's door emits its own receipt once its transaction ends: in a
+      // Wait's fire that is before the outer commit (said in workers/waits.ts).
       const row = await new TrackRepository(
-        db,
+        tx,
         new EventRepository(sql)
       ).transitionStatus(
         h.subjectId,
@@ -867,31 +933,36 @@ async function resumeHold(
           dropMetadataKey: CHECK_GATE_METADATA_KEY,
           actor: { kind: "system" },
           reason,
+          ...(cause ? { cause } : {}),
         },
         h.userId
       );
-      if (!row) return false;
-      await followUp(h, to, reason, ended);
-      // The goal loop reads a goal's status moves off this event.
-      void emitSideEffects({
-        subjectType: "track",
-        action: "update",
-        subjectId: row.id,
-        userId: h.userId,
-        workspaceId: h.workspaceId,
-        data: {
-          trackId: row.id,
-          projectId: row.projectId,
-          fromStatus: h.status,
-          toStatus: to,
+      if (!row) return none;
+      return {
+        moved: true,
+        afterCommit: async () => {
+          await followUp(h, to, reason, ended);
+          // The goal loop reads a goal's status moves off this event.
+          void emitSideEffects({
+            subjectType: "track",
+            action: "update",
+            subjectId: row.id,
+            userId: h.userId,
+            workspaceId: h.workspaceId,
+            data: {
+              trackId: row.id,
+              projectId: row.projectId,
+              fromStatus: h.status,
+              toStatus: to,
+            },
+          }).catch((err) =>
+            logger.warn({ err, trackId: row.id }, "track.update emit failed")
+          );
         },
-      }).catch((err) =>
-        logger.warn({ err, trackId: row.id }, "track.update emit failed")
-      );
-      return true;
+      };
     }
     case "focus_session": {
-      const { rows, transitions } = await setSessionStatus(db, {
+      const { rows, transitions } = await setSessionStatus(tx, {
         sessionId: h.subjectId,
         from: h.status as SessionStatus,
         to: to as SessionStatus,
@@ -899,40 +970,52 @@ async function resumeHold(
         reason,
         // Resuming is activity: the idle clock starts again.
         set: { updatedAt: new Date() },
+        ...(cause ? { cause } : {}),
       });
-      for (const t of transitions) {
-        await dispatchLifecycleTransition(t.transitionId);
-      }
-      if (rows.length > 0) await followUp(h, to, reason, ended);
-      return rows.length > 0;
+      return {
+        moved: rows.length > 0,
+        afterCommit: async () => {
+          for (const t of transitions) {
+            await dispatchLifecycleTransition(t.transitionId);
+          }
+          if (rows.length > 0) await followUp(h, to, reason, ended);
+        },
+      };
     }
     case "playbook_run": {
       // A run's own door. A run's pause resumes to where it was (live, as a
       // rule); a run that a pause leaves into a verdict settles its parent
       // like every terminal writer (tripwire playbook-run-terminal-settles-parent).
-      const { rows, transitions } = await setRunStatus(db, {
+      const { rows, transitions } = await setRunStatus(tx, {
         runId: h.subjectId,
         from: h.status as PlaybookRunStatus,
         to: to as PlaybookRunStatus,
         actor: { kind: "system" },
         reason,
+        ...(cause ? { cause } : {}),
       });
-      for (const t of transitions) {
-        await dispatchLifecycleTransition(t.transitionId);
-      }
-      if (
-        transitions.some((t) => t.category === "done" || t.category === "lost")
-      ) {
-        await settleParentAutomationRunFromChild({
-          playbookRunId: h.subjectId,
-        });
-      }
-      return rows.length > 0;
+      return {
+        moved: rows.length > 0,
+        afterCommit: async () => {
+          for (const t of transitions) {
+            await dispatchLifecycleTransition(t.transitionId);
+          }
+          if (
+            transitions.some(
+              (t) => t.category === "done" || t.category === "lost"
+            )
+          ) {
+            await settleParentAutomationRunFromChild({
+              playbookRunId: h.subjectId,
+            });
+          }
+        },
+      };
     }
     // A proposal or a slot never pauses: nothing of theirs is held.
     case "proposal":
     case "slot":
-      return false;
+      return none;
   }
 }
 

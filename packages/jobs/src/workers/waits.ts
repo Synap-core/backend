@@ -1,0 +1,588 @@
+/**
+ * THE WAITS EVALUATOR (Waits plan W2): a Wait fires on R2's dispatcher.
+ *
+ *   1. A recorded fact's KEYS (today: every transition off the outbox, a dev
+ *      fact the observation door records, an answer, the pod's AI coming
+ *      back) are sent here as one fan-out job ({@link waitsReactor},
+ *      `wakeWaits`).
+ *   2. The fan-out looks the waiting Waits up by their `until_ref` (the
+ *      partial index `idx_waits_until_ref`) and sends ONE job per Wait
+ *      (`singletonKey wait:<waitId>:<eventId>`: a redelivered fact is one
+ *      evaluation).
+ *   3. The job reads the Wait, judges it against the subject's CURRENT hold
+ *      (a pause that ended or a hold replaced ends it `superseded` /
+ *      `cancelled`, `holdStillWaits`), reads the one fact its `until` names
+ *      and asks THE evaluator (`waitMet`, `@synap-core/types/waits`): the
+ *      rules hold-resume calls too.
+ *   4. R2's guard: the chain depth (`chainAllowsNextLink`, the cap both
+ *      engines share). The fire's cause is `by: "wait"`, one link deeper than
+ *      the fact that met it.
+ *   5. The effect through its existing door, IN ONE TRANSACTION with the
+ *      Wait's `waiting → fired` compare-and-set: `resume` is the held thing's
+ *      own status door (`resumeHeldThing`, shared with hold-resume). When the
+ *      effect's compare-and-set loses (someone moved it first) the Wait ends
+ *      `superseded`; when the Wait already ended, the move is rolled back.
+ *
+ * THE BIRTH CHECK. A pause that records a Wait (its transition carries
+ * `hold.waitId`) sends that Wait one job at once: it is judged against the
+ * facts ALREADY recorded, read with W1's look-back rules (a state ref is met
+ * by what stands now, an edge ref only by a fact after `since`), so a fact
+ * that came before the wait (a PR merged before the pause, an answer given
+ * before it) fires it now, not at the next sweep.
+ *
+ * THE MINUTE TICK (`WAITS_TICK_CRON`, the existing cron scheduler): Waits
+ * whose `until_at` came, Waits whose `lapses_at` came (lapsed, unless met),
+ * and every 10 minutes a safety net that evaluates every waiting Wait (a lost
+ * wake, a fact recorded while the queue was down).
+ *
+ * THE DUAL-RUN (one release): hold-resume keeps evaluating holds as before,
+ * and the Waits act too. A resume is a compare-and-set from the paused
+ * status, so the second one finds the thing moved and does nothing: a Wait
+ * that loses to hold-resume ends `superseded` (`left_pause`). A CHECK GATE's
+ * Wait (`regrade_gate`) does not act during the dual-run: a re-grade runs the
+ * AI judge, which a second run would repeat (not harmless like a resume); it
+ * stays hold-resume's until the next PR turns hold-resume's evaluation off.
+ *
+ * Known limits, said: a goal's resume emits its own receipt when its door's
+ * transaction ends, which inside a fire is before the outer commit (a rolled
+ * back fire, a lapse racing it, would leave that receipt). A Wait skipped
+ * for chain depth stays waiting; the safety net, which carries no cause,
+ * evaluates it again.
+ */
+import { randomUUID } from "node:crypto";
+import {
+  and,
+  backfillHoldWaits,
+  currentHoldOf,
+  db,
+  drizzleSql,
+  eq,
+  fireWait,
+  focusSessions,
+  holdStillWaits,
+  inArray,
+  lapseWait,
+  listSubjectMoves,
+  lte,
+  proposals,
+  readPodAiAvailability,
+  supersedeWait,
+  cancelWait,
+  waitRecordOf,
+  waits,
+} from "@synap/database";
+import { getBoss, registerReactor, type Reactor } from "@synap/events";
+import { createLogger } from "@synap-core/core";
+import {
+  parseHoldDevRef,
+  type TransitionCause,
+} from "@synap-core/types/lifecycle";
+import { isUuid } from "@synap-core/types/property-render";
+import {
+  parseWaitUntil,
+  waitMet,
+  type WaitFacts,
+  type WaitMet,
+  type WaitRecord,
+} from "@synap-core/types/waits";
+import type { HoldEnded } from "@synap-core/types";
+import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
+import { readDevFactRows, resumeHeldThing } from "./hold-resume.js";
+import {
+  WAITS_QUEUE,
+  type WaitFactKeys,
+  type WaitsJobData,
+} from "./waits-wake.js";
+
+export { WAITS_QUEUE, type WaitsJobData } from "./waits-wake.js";
+
+const logger = createLogger({ module: "waits" });
+
+/** Every minute: a `date:` Wait fires within a minute of its time (holds: 10). */
+export const WAITS_TICK_CRON = "* * * * *";
+
+/** The safety net runs on the tick whose minute is this, modulo 10. */
+export const WAITS_SWEEP_MINUTE = 7;
+
+/** Bound on what one tick or one fan-out sends (logged when reached). */
+const TICK_LIMIT = 1000;
+
+export type WaitOutcome =
+  | "fired"
+  | "waiting"
+  | "lapsed"
+  | "superseded"
+  | "cancelled"
+  | "ended"
+  | "not_found"
+  | "chain_depth"
+  | "left_to_hold_resume"
+  | "effect_unavailable";
+
+// ── Fan-out: a fact's keys → one job per waiting Wait ─────────────────────
+
+/** The waiting Waits on these keys (the until-ref index). */
+async function waitsOn(keys: WaitFactKeys): Promise<string[]> {
+  const refs = [...new Set(keys.refs ?? [])];
+  const answer = keys.answerSessionId?.toLowerCase();
+  if (refs.length === 0 && !answer) return [];
+  const byRef = refs.length > 0 ? inArray(waits.untilRef, refs) : undefined;
+  // An `answer:<session>/<slot>` ref names one slot: an ended or answered
+  // session wakes every Wait on any of its slots (a uuid holds no LIKE
+  // wildcard).
+  const byAnswer = answer
+    ? drizzleSql`${waits.untilRef} LIKE ${`answer:${answer}/%`}`
+    : undefined;
+  const rows = await db
+    .select({ id: waits.id })
+    .from(waits)
+    .where(
+      and(
+        eq(waits.state, "waiting"),
+        byRef && byAnswer
+          ? drizzleSql`(${byRef} OR ${byAnswer})`
+          : (byRef ?? byAnswer)
+      )
+    )
+    .limit(TICK_LIMIT);
+  return rows.map((r) => r.id);
+}
+
+async function sendEach(
+  ids: readonly string[],
+  job: (id: string) => {
+    data: Extract<WaitsJobData, { waitId: string }>;
+    key: string;
+  }
+): Promise<void> {
+  const boss = getBoss();
+  for (const id of ids) {
+    const { data, key } = job(id);
+    await boss.send(WAITS_QUEUE, data, { singletonKey: key });
+  }
+}
+
+// ── The minute tick ───────────────────────────────────────────────────────
+
+async function tick(now: Date): Promise<{ sent: number }> {
+  const [due, lapsing] = await Promise.all([
+    db
+      .select({ id: waits.id })
+      .from(waits)
+      .where(and(eq(waits.state, "waiting"), lte(waits.untilAt, now)))
+      .limit(TICK_LIMIT),
+    db
+      .select({ id: waits.id })
+      .from(waits)
+      .where(and(eq(waits.state, "waiting"), lte(waits.lapsesAt, now)))
+      .limit(TICK_LIMIT),
+  ]);
+  await sendEach(
+    due.map((r) => r.id),
+    (id) => ({
+      data: { waitId: id, eventId: null, why: "due" },
+      key: `wait:${id}:due`,
+    })
+  );
+  await sendEach(
+    lapsing.map((r) => r.id),
+    (id) => ({
+      data: { waitId: id, eventId: null, why: "lapse" },
+      key: `wait:${id}:lapse`,
+    })
+  );
+  let swept = 0;
+  if (now.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
+    // The safety net: every waiting Wait on a fact (a date one is the tick's).
+    const rows = await db
+      .select({ id: waits.id })
+      .from(waits)
+      .where(
+        and(eq(waits.state, "waiting"), drizzleSql`${waits.untilAt} IS NULL`)
+      )
+      .limit(TICK_LIMIT);
+    swept = rows.length;
+    await sendEach(
+      rows.map((r) => r.id),
+      (id) => ({
+        data: { waitId: id, eventId: null, why: "sweep" },
+        key: `wait:${id}:sweep`,
+      })
+    );
+  }
+  for (const [name, n] of [
+    ["due", due.length],
+    ["lapsing", lapsing.length],
+    ["swept", swept],
+  ] as const) {
+    if (n >= TICK_LIMIT) {
+      logger.warn(
+        { name, limit: TICK_LIMIT },
+        "waits tick: reached its bound — the rest is sent on the next tick"
+      );
+    }
+  }
+  return { sent: due.length + lapsing.length + swept };
+}
+
+// ── One Wait ──────────────────────────────────────────────────────────────
+
+/** What one Wait's `until` names, read for THE evaluator (`WaitFacts`). */
+async function readWaitFacts(wait: WaitRecord, now: Date): Promise<WaitFacts> {
+  const target = parseWaitUntil({
+    moves: wait.untilRef,
+    ...(wait.untilTo != null ? { to: wait.untilTo } : {}),
+  });
+  if (!target) {
+    throw new Error(`wait ${wait.id}: "${wait.untilRef}" is not an until.`);
+  }
+  switch (target.kind) {
+    case "date":
+      return { now };
+    case "fact": {
+      if (target.ref.kind === "ai") {
+        const { availability } = await readPodAiAvailability();
+        return { now, ai: availability ?? null };
+      }
+      const [rows] = await readDevFactRows([
+        {
+          ref: target.ref,
+          userId: wait.userId,
+          since: wait.since.toISOString(),
+          to: wait.untilTo,
+        },
+      ]);
+      return { now, factRows: rows ?? [] };
+    }
+    case "subject": {
+      const moves = await listSubjectMoves(db, [
+        { subjectType: target.subjectType, subjectId: target.subjectId },
+      ]);
+      return {
+        now,
+        moves: moves.map((m) => ({
+          to: m.to,
+          category: m.category,
+          recordedAt: m.recordedAt,
+          transitionId: m.transitionId,
+        })),
+      };
+    }
+    case "wait": {
+      if (target.ref.kind === "answer") {
+        const [session] = await db
+          .select({
+            userId: focusSessions.userId,
+            status: focusSessions.status,
+            expectedOutputs: focusSessions.expectedOutputs,
+          })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, target.ref.sessionId))
+          .limit(1);
+        return { now, session: session ?? null };
+      }
+      const [proposal] = await db
+        .select({ status: proposals.status, ownerId: focusSessions.userId })
+        .from(proposals)
+        .innerJoin(focusSessions, eq(focusSessions.id, proposals.sessionId))
+        .where(eq(proposals.id, target.ref.proposalId))
+        .limit(1);
+      return { now, proposal: proposal ?? null };
+    }
+  }
+}
+
+/** The recorded fact that ended it, when it names one (an `events` id). */
+function settledEventIdOf(met: WaitMet, eventId: string | null): string | null {
+  const own =
+    met.by === "fact"
+      ? met.eventId
+      : met.by === "moved" || met.by === "stands"
+        ? (met.move.transitionId ?? null)
+        : null;
+  const id = own ?? eventId;
+  return id && isUuid(id) ? id : null;
+}
+
+/** Why it resumed, in the words hold-resume's moves record. */
+function resumeReason(wait: WaitRecord, met: WaitMet): string {
+  const ref = wait.untilRef;
+  switch (met.by) {
+    case "date":
+      return `Its hold ran until ${met.at.toISOString()}.`;
+    case "fact":
+    case "ai":
+      return `What it waited on (${ref}) is in.`;
+    case "moved":
+      return `What it waited on (${ref}) moved to ${met.move.to}.`;
+    case "stands":
+      return `What it waited on (${ref}) was already ${met.move.to}.`;
+    case "answered":
+      return `The person answered what it waited on (${ref}).`;
+    case "ended":
+      return `What it waited on (${ref}) ended without an answer.`;
+    case "decided":
+      return `What it waited on (${ref}) was decided.`;
+  }
+}
+
+/** The dev fact that ended it, for the resume's follow-up (the wake's words). */
+function endedOf(wait: WaitRecord, met: WaitMet): HoldEnded | undefined {
+  if (met.by !== "fact") return undefined;
+  const ref = parseHoldDevRef(wait.untilRef);
+  return ref && ref.kind !== "ai" ? { ref, settled: met.settled } : undefined;
+}
+
+/**
+ * THE FIRE'S CAUSE: `by: "wait"`, one link deeper than the fact that met it,
+ * in that fact's chain (a fact nothing caused starts one: link 1).
+ */
+export function waitFireCause(
+  wait: Pick<WaitRecord, "id">,
+  eventId: string | null,
+  source: TransitionCause | null | undefined
+): TransitionCause {
+  const from = eventId ?? wait.id;
+  const seen = source?.seenAutomationIds ?? [];
+  return {
+    by: "wait",
+    waitId: wait.id,
+    transitionId: from,
+    chainId: source?.chainId ?? from,
+    depth: nextLinkDepth(source),
+    ...(seen.length > 0 ? { seenAutomationIds: [...seen] } : {}),
+  };
+}
+
+class EffectLost extends Error {
+  constructor() {
+    super("the held thing moved first");
+  }
+}
+class WaitEndedMeanwhile extends Error {
+  constructor(readonly state: string) {
+    super(`the Wait already ended (${state})`);
+  }
+}
+
+/**
+ * Evaluate ONE Wait (see the header). Idempotent: an ended Wait is left as
+ * it is, so a redelivered job, two facts at once, or hold-resume's own resume
+ * never act twice.
+ */
+export async function evaluateWait(
+  input: {
+    waitId: string;
+    eventId: string | null;
+    cause?: TransitionCause | null;
+    why: Extract<WaitsJobData, { waitId: string }>["why"];
+  },
+  now: Date = new Date()
+): Promise<WaitOutcome> {
+  const [row] = await db
+    .select()
+    .from(waits)
+    .where(eq(waits.id, input.waitId))
+    .limit(1);
+  if (!row) return "not_found";
+  const wait = waitRecordOf(row);
+  if (wait.state !== "waiting") return "ended";
+  const log = (outcome: WaitOutcome, extra: Record<string, unknown> = {}) => {
+    logger.info(
+      {
+        waitId: wait.id,
+        why: input.why,
+        eventId: input.eventId,
+        subject: `${wait.subjectType}:${wait.subjectId}`,
+        until: wait.untilRef,
+        outcome,
+        ...extra,
+      },
+      "wait evaluated"
+    );
+    return outcome;
+  };
+
+  // A hold's Wait is judged against the subject's CURRENT hold first.
+  const current = await currentHoldOf(db, wait);
+  const stands = holdStillWaits(current, wait);
+  if (stands === "gone") {
+    const r = await supersedeWait(
+      db,
+      { id: wait.id, outcomeCode: "left_pause" },
+      now
+    );
+    return log(r.status === "settled" ? "superseded" : "ended");
+  }
+  if (stands === "replaced") {
+    const r = await cancelWait(
+      db,
+      { id: wait.id, outcomeCode: "hold_replaced" },
+      now
+    );
+    return log(r.status === "settled" ? "cancelled" : "ended");
+  }
+
+  const met = waitMet(wait, await readWaitFacts(wait, now));
+  if (!met) {
+    if (
+      input.why === "lapse" &&
+      wait.lapsesAt &&
+      wait.lapsesAt.getTime() <= now.getTime()
+    ) {
+      // `onLapse` is the review signal (`notify`, `signal: review_due`): the
+      // durable `wait.lapsed` row is it; the status watcher raises the same
+      // review off the hold. Nothing else to run.
+      const r = await lapseWait(db, { id: wait.id }, now);
+      return log(r.status === "settled" ? "lapsed" : "ended");
+    }
+    return log("waiting");
+  }
+
+  if (wait.then.kind === "regrade_gate") {
+    // The dual-run: a check gate's re-grade stays hold-resume's (see header).
+    return log("left_to_hold_resume");
+  }
+  if (wait.then.kind !== "resume" || !current) {
+    return log("effect_unavailable", { effect: wait.then.kind });
+  }
+
+  // R2's guard: the chain this fact belongs to may make one more link.
+  if (!chainAllowsNextLink(input.cause)) {
+    return log("chain_depth", {
+      depth: nextLinkDepth(input.cause),
+      chainId: input.cause?.chainId ?? null,
+    });
+  }
+  const cause = waitFireCause(wait, input.eventId, input.cause);
+  const settledEventId = settledEventIdOf(met, input.eventId);
+
+  let afterCommit: (() => Promise<void>) | null = null;
+  try {
+    await db.transaction(async (tx) => {
+      // The effect's compare-and-set first (the subject's lock before the
+      // Wait's, the order every pause door takes), then the Wait's.
+      const done = await resumeHeldThing(tx, current, resumeReason(wait, met), {
+        cause,
+        ended: endedOf(wait, met),
+      });
+      if (!done.moved) throw new EffectLost();
+      const fired = await fireWait(tx, { id: wait.id, settledEventId }, now);
+      if (fired.status !== "settled") {
+        throw new WaitEndedMeanwhile(
+          fired.status === "conflict" ? fired.state : fired.status
+        );
+      }
+      afterCommit = done.afterCommit;
+    });
+  } catch (err) {
+    if (err instanceof EffectLost) {
+      const r = await supersedeWait(
+        db,
+        { id: wait.id, outcomeCode: "moved_first" },
+        now
+      );
+      return log(r.status === "settled" ? "superseded" : "ended");
+    }
+    if (err instanceof WaitEndedMeanwhile) {
+      return log("ended", { state: err.state });
+    }
+    throw err;
+  }
+  await (afterCommit as (() => Promise<void>) | null)?.();
+  return log("fired", { by: met.by, depth: cause.depth });
+}
+
+// ── The job ───────────────────────────────────────────────────────────────
+
+export async function handleWaits(
+  data: WaitsJobData = {},
+  now: Date = new Date()
+): Promise<unknown> {
+  if ("waitId" in data && typeof data.waitId === "string") {
+    return evaluateWait(data, now);
+  }
+  if ("fanout" in data && data.fanout) {
+    const ids = await waitsOn(data.fanout);
+    const eventId = data.eventId ?? null;
+    // A wake with no fact id (the AI coming back) is one evaluation per
+    // Wait per wake: its own key.
+    const occurrence = eventId ?? randomUUID();
+    await sendEach(ids, (id) => ({
+      data: { waitId: id, eventId, cause: data.cause ?? null, why: "event" },
+      key: `wait:${id}:${occurrence}`,
+    }));
+    return { sent: ids.length };
+  }
+  if ("backfill" in data && data.backfill) {
+    return backfillHoldWaits(db, now);
+  }
+  return tick(now);
+}
+
+// ── The reactor: every transition's fact keys ─────────────────────────────
+
+/**
+ * Every transition is a fact some Wait may wait on (a thing's move, a
+ * proposal decided, a session ended): its keys are sent to the queue (off the
+ * emit path), where the job looks the Waits up. A pause that recorded a Wait
+ * sends that Wait its birth check.
+ */
+export const waitsReactor: Reactor = {
+  id: "waits",
+  match: (payload) => payload.action === "transition",
+  async handler(payload, { boss }) {
+    const d = (payload.data ?? {}) as Record<string, unknown>;
+    if (typeof d.to !== "string" || typeof d.category !== "string") return;
+    const transitionId =
+      typeof d.transitionId === "string"
+        ? d.transitionId
+        : (payload.eventId ?? null);
+    const cause =
+      ((payload as { cause?: TransitionCause | null }).cause ??
+        (d.cause as TransitionCause | undefined)) ||
+      null;
+    const ended =
+      payload.subjectType === "focus_session" &&
+      (d.category === "done" || d.category === "lost");
+    await boss.send(
+      WAITS_QUEUE,
+      {
+        fanout: {
+          // A thing's move, and a proposal's (`proposal:<id>` is its key too).
+          refs: [`${payload.subjectType}:${payload.subjectId}`],
+          ...(ended ? { answerSessionId: payload.subjectId } : {}),
+        },
+        eventId: transitionId,
+        cause,
+      } satisfies WaitsJobData,
+      transitionId ? { singletonKey: `waits:fanout:${transitionId}` } : {}
+    );
+    const waitId = (d.hold as { waitId?: unknown } | null | undefined)?.waitId;
+    if (d.category === "paused" && typeof waitId === "string") {
+      await boss.send(
+        WAITS_QUEUE,
+        {
+          waitId,
+          eventId: transitionId,
+          cause,
+          why: "birth",
+        } satisfies WaitsJobData,
+        { singletonKey: `wait:${waitId}:${transitionId ?? "birth"}` }
+      );
+    }
+  },
+};
+
+let registered = false;
+
+/**
+ * Register the reactor. Called by apps/api's side-effect-reactors starter, in
+ * EVERY process role (as hold-resume's): the reactor runs where the move is
+ * appended. Idempotent.
+ */
+export function registerWaitsReactor(): void {
+  if (registered) return;
+  registered = true;
+  registerReactor(waitsReactor);
+}
