@@ -22,6 +22,7 @@ import type { CorpusMapSummary } from "../import/corpus-map.js";
 const h = vi.hoisted(() => ({
   deep: vi.fn(),
   resolveIS: vi.fn(),
+  identityCandidates: vi.fn(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -34,10 +35,7 @@ vi.mock("@synap/database", async (importOriginal) => ({
 }));
 vi.mock("./import/structuring.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  lookupImportIdentityCandidates: vi.fn(async () => ({
-    podCandidates: new Map(),
-    signalHits: new Map(),
-  })),
+  lookupImportIdentityCandidates: h.identityCandidates,
   resolveProfileHints: vi.fn(async () => ({
     availableProfiles: [],
     validSlugs: new Set(["note"]),
@@ -59,6 +57,7 @@ vi.mock("../utils/intelligence-routing.js", () => ({
 }));
 
 import { ImportOrchestrator } from "./import-orchestrator.js";
+import { normalizeLinkTargetName } from "../import/import-items.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const orchestrator = () =>
@@ -147,6 +146,11 @@ function expectFolderGraph(
 }
 
 beforeEach(() => {
+  // The pod holds nobody these notes could be, unless a test says so.
+  h.identityCandidates.mockReset().mockResolvedValue({
+    podCandidates: new Map(),
+    signalHits: new Map(),
+  });
   h.resolveIS.mockReset().mockResolvedValue({ client: {} });
   h.deep
     .mockReset()
@@ -219,5 +223,37 @@ describe("a folder is path data, a folder note is the parent", () => {
     );
     expect(h.deep).toHaveBeenCalledTimes(2);
     expectFolderGraph(out.operations, corpusMapOf(out.stats));
+  });
+
+  it("default path: a folder note linked by NAME to an older pod note parents nothing", async () => {
+    // An older import's "WineSafe" note: the identity step links this vault's
+    // WineSafe.md to it on the name alone. Parenting the folder from it would
+    // hang this folder's notes under an unrelated entity.
+    const older = {
+      id: "22222222-2222-4222-8222-222222222222",
+      type: "note",
+      title: "WineSafe",
+      properties: {},
+    };
+    h.identityCandidates.mockResolvedValue({
+      podCandidates: new Map([
+        [`note|${normalizeLinkTargetName("WineSafe")}`, [older]],
+      ]),
+      signalHits: new Map(),
+    });
+    const out = await orchestrator().analyze({
+      source: "obsidian",
+      items: vault,
+      previewOnly: true,
+    });
+    const hub = creates(out.operations).find((o) => o.title === "WineSafe");
+    expect(hub?.existingEntityId).toBe(older.id);
+    expect(parentOf(out.operations)).toEqual([]);
+    expect(
+      corpusMapOf(out.stats).folderHandling.find(
+        (f) => f.path === "Projects/WineSafe"
+      )
+    ).toEqual({ path: "Projects/WineSafe", items: 3, handling: "tag" });
+    expect(corpusMapOf(out.stats).folderNotes).toBe(0);
   });
 });

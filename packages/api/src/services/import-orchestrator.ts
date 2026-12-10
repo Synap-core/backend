@@ -632,23 +632,13 @@ export class ImportOrchestrator {
         validSlugs
       );
       const composite = importProposalToComposite(proposal);
-      // Item i's entity is `proposal.items[i].tempId` (one per item).
-      const folders = planFolderHandling(
-        items,
-        corpusMap,
-        (i) => proposal.items[i]?.tempId
-      );
-      corpusMapSummary = folders.corpusMap;
       // Who each row IS, decided the way the create door will decide it at
       // apply: a strong-signal or name match links (and fills) the existing
       // entity, a same-name row with a different strong signal is created as
       // a distinct subject (`separate`). Otherwise one same-name row refuses
       // the whole approval at the weak same-name gate.
       const identityPlan = planImportIdentities({
-        operations: [
-          ...(composite.operations as CompositeProposalOperation[]),
-          ...folders.operations,
-        ],
+        operations: composite.operations as CompositeProposalOperation[],
         // Each row's source file, for rows read one per file: two same-name
         // rows from different files are two things, never folded by name
         // (rule 4). Rows of a table or export carry none and fold as before.
@@ -664,7 +654,38 @@ export class ImportOrchestrator {
       });
       identities = summarizeIdentities(identityPlan);
       proposedIdentityResolutionByRef = identityPlan.identityResolutionByRef;
-      operations = identityPlan.operations;
+      // Folder notes, decided on the rows as identities left them: a row
+      // folded into an earlier one is that row, and a note linked to an older
+      // pod entity by NAME alone never parents this folder (its notes would
+      // hang under an unrelated entity); that folder stays `tag`.
+      const keptRefs = new Set(
+        identityPlan.operations.flatMap((o) =>
+          o.op === "create_entity" && o.ref ? [o.ref] : []
+        )
+      );
+      const foldedInto = new Map(
+        [...identityPlan.linkedBySignal, ...identityPlan.matchedByName].flatMap(
+          (d) =>
+            !keptRefs.has(d.ref) && d.target ? [[d.ref, d.target] as const] : []
+        )
+      );
+      const linkedByName = new Set(
+        identityPlan.matchedByName.flatMap((d) =>
+          keptRefs.has(d.ref) ? [d.ref] : []
+        )
+      );
+      const folders = planFolderHandling(
+        items,
+        corpusMap,
+        // Item i's entity is `proposal.items[i].tempId` (one per item).
+        (i) => {
+          const ref = proposal.items[i]?.tempId;
+          return ref ? (foldedInto.get(ref) ?? ref) : undefined;
+        },
+        { canBeFolderNote: (ref) => !linkedByName.has(ref) }
+      );
+      corpusMapSummary = folders.corpusMap;
+      operations = [...identityPlan.operations, ...folders.operations];
       droppedReferences = composite.droppedReferences;
       stats = {
         ...proposal.stats,
@@ -749,16 +770,11 @@ export class ImportOrchestrator {
       projectId: this.ctx.projectId ?? null,
     });
 
-    // Every folder with its default handling (no graph built: all `tag`).
-    const corpusMapMeta =
-      corpusMapSummary ??
-      planFolderHandling(items, corpusMap, () => undefined).corpusMap;
-
     const quality = buildImportQualityReport({
       operations: ops,
       homes,
       stats,
-      corpusMap: corpusMapMeta,
+      corpusMap: corpusMapSummary,
       itemCount: input.items.length,
     });
 
@@ -871,7 +887,7 @@ export class ImportOrchestrator {
             : {}),
           quality,
           homes,
-          corpusMap: corpusMapMeta,
+          corpusMap: corpusMapSummary,
           ...(identities ? { identities } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0
             ? { proposedIdentityResolutionByRef }

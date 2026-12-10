@@ -291,9 +291,17 @@ export type CorpusMapSummary = {
   /** Folders whose handling is `folder-note`. */
   folderNotes: number;
   intentCounts: Record<string, number>;
-  /** Every folder with its default handling, for the review screen. */
+  /**
+   * Each folder with its default handling, for the review screen: every
+   * `folder-note` folder, and the first `FOLDER_HANDLING_TAG_CAP` `tag` ones.
+   */
   folderHandling: CorpusFolderEntry[];
+  /** True when `tag` folders past the cap were left out (`folders` is the full count). */
+  folderHandlingTruncated: boolean;
 };
+
+/** `tag` folders listed in `folderHandling` (counts are always complete). */
+export const FOLDER_HANDLING_TAG_CAP = 200;
 
 export type FolderNoteItem = {
   /** Folder segments, outermost first (ImportItem.path). */
@@ -320,16 +328,20 @@ function markdownStem(sourceFile: string | undefined): string | null {
  * A folder note is a markdown file filed directly in the folder whose stem is,
  * case-insensitively and in this order of preference, the folder's own name,
  * `index` or `readme`. It counts only when `refOf` names its op (a note with no
- * op, e.g. an empty body on the AI path, cannot be a parent).
+ * op, e.g. an empty body on the AI path, cannot be a parent) and
+ * `canBeFolderNote` accepts that op.
  *
  * @param items The import's items, in the order their refs were assigned.
  * @param map   `buildCorpusMap` over the same items.
  * @param refOf Op ref of item `i`, or undefined when it has no create op.
+ * @param opts.canBeFolderNote Whether the op `ref` may parent its folder (the
+ *   default path refuses a note linked to an older pod entity by name alone).
  */
 export function planFolderHandling(
   items: FolderNoteItem[],
   map: CorpusMap,
-  refOf: (index: number) => string | undefined
+  refOf: (index: number) => string | undefined,
+  opts?: { canBeFolderNote?: (ref: string) => boolean }
 ): {
   corpusMap: CorpusMapSummary;
   operations: CompositeProposalOperation[];
@@ -343,28 +355,37 @@ export function planFolderHandling(
     itemsByFolder.set(folder, list);
   });
 
+  const canParent = (i: number): boolean => {
+    const ref = refOf(i);
+    return ref !== undefined && (opts?.canBeFolderNote?.(ref) ?? true);
+  };
   const operations: CompositeProposalOperation[] = [];
+  const edges = new Set<string>();
   const folderHandling: CorpusFolderEntry[] = [];
+  let tagFolders = 0;
+  let folderNotes = 0;
   for (const folder of map.folders) {
     const members = itemsByFolder.get(folder.path) ?? [];
     const preferred = [folder.name.trim().toLowerCase(), ...FOLDER_NOTE_STEMS];
     let noteIndex: number | undefined;
     for (const stem of preferred) {
       noteIndex = members.find(
-        (i) =>
-          markdownStem(items[i]!.sourceFile) === stem && refOf(i) !== undefined
+        (i) => markdownStem(items[i]!.sourceFile) === stem && canParent(i)
       );
       if (noteIndex !== undefined) break;
     }
     const noteRef = noteIndex !== undefined ? refOf(noteIndex) : undefined;
     if (!noteRef) {
-      folderHandling.push({
-        path: folder.path,
-        items: members.length,
-        handling: "tag",
-      });
+      if (tagFolders++ < FOLDER_HANDLING_TAG_CAP) {
+        folderHandling.push({
+          path: folder.path,
+          items: members.length,
+          handling: "tag",
+        });
+      }
       continue;
     }
+    folderNotes++;
     folderHandling.push({
       path: folder.path,
       items: members.length,
@@ -373,7 +394,10 @@ export function planFolderHandling(
     });
     for (const i of members) {
       const ref = refOf(i);
-      if (!ref || ref === noteRef) continue;
+      // Two items can name one op (rows folded into one): one edge each.
+      const edge = `${noteRef}|${ref}`;
+      if (!ref || ref === noteRef || edges.has(edge)) continue;
+      edges.add(edge);
       operations.push({
         op: "create_relation",
         type: "parent_of",
@@ -386,10 +410,10 @@ export function planFolderHandling(
   return {
     corpusMap: {
       folders: map.folders.length,
-      folderNotes: folderHandling.filter((f) => f.handling === "folder-note")
-        .length,
+      folderNotes,
       intentCounts: map.intentCounts,
       folderHandling,
+      folderHandlingTruncated: tagFolders > FOLDER_HANDLING_TAG_CAP,
     },
     operations,
   };

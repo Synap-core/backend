@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildCorpusMap,
+  FOLDER_HANDLING_TAG_CAP,
   inferFolderIntent,
   orderItemsByCorpusMap,
   planFolderHandling,
@@ -196,5 +197,68 @@ describe("planFolderHandling — folders are path + tags, a folder note is the p
       "tag",
       "tag",
     ]);
+  });
+
+  it("a candidate the caller refuses is not a folder note: the folder stays tag", () => {
+    const items = [file("Book/book.md"), file("Book/ch1.md")];
+    const { operations, corpusMap } = planFolderHandling(
+      items,
+      mapOf(items),
+      refAll,
+      { canBeFolderNote: (ref) => ref !== "t1" }
+    );
+    expect(operations).toEqual([]);
+    expect(corpusMap.folderHandling).toEqual([
+      { path: "Book", items: 2, handling: "tag" },
+    ]);
+    expect(corpusMap.folderNotes).toBe(0);
+  });
+
+  it("two items naming one op get one edge", () => {
+    const items = [file("Book/book.md"), file("Book/a.md"), file("Book/b.md")];
+    // b was folded into a (one subject): both name a's op.
+    const { operations } = planFolderHandling(items, mapOf(items), (i) =>
+      i === 2 ? "t2" : refAll(i)
+    );
+    expect(operations).toEqual([
+      {
+        op: "create_relation",
+        type: "parent_of",
+        sourceRef: "t1",
+        targetRef: "t2",
+      },
+    ]);
+  });
+
+  it("lists every folder-note folder and caps the tag ones", () => {
+    const tagged = Array.from({ length: FOLDER_HANDLING_TAG_CAP + 5 }, (_, i) =>
+      file(`F${String(i).padStart(3, "0")}/n.md`)
+    );
+    const items = [...tagged, file("Zed/index.md"), file("Zed/z.md")];
+    const { corpusMap } = planFolderHandling(items, mapOf(items), refAll);
+    expect(corpusMap.folders).toBe(FOLDER_HANDLING_TAG_CAP + 6);
+    expect(corpusMap.folderHandlingTruncated).toBe(true);
+    expect(
+      corpusMap.folderHandling.filter((f) => f.handling === "tag")
+    ).toHaveLength(FOLDER_HANDLING_TAG_CAP);
+    expect(
+      corpusMap.folderHandling.filter((f) => f.handling === "folder-note")
+    ).toEqual([
+      {
+        path: "Zed",
+        items: 2,
+        handling: "folder-note",
+        folderNoteRef: `t${FOLDER_HANDLING_TAG_CAP + 6}`,
+      },
+    ]);
+    expect(corpusMap.folderNotes).toBe(1);
+  });
+
+  it("a complete list says it is not truncated", () => {
+    const items = [file("A/a.md")];
+    expect(
+      planFolderHandling(items, mapOf(items), refAll).corpusMap
+        .folderHandlingTruncated
+    ).toBe(false);
   });
 });
