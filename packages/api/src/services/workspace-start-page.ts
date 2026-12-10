@@ -35,6 +35,9 @@ import {
   type WorkspacePrimarySurface,
 } from "@synap/database";
 
+import type { WorkspacePrimarySurfaceDefinition } from "@synap/database";
+import type { SurfaceRow } from "@synap-core/types/surfaces";
+
 import { setScopeHome, type ScopeHomeChoice } from "./surfaces/scope-home.js";
 
 /**
@@ -136,4 +139,76 @@ export async function applyDeclaredStartPage(input: {
     userId: input.userId,
     workspaceId: input.workspaceId,
   });
+}
+
+/**
+ * The inverse of `homeChoiceOfStartPage`, for a template EXPORT: the start page
+ * a space's Home row says, in the shape a definition declares. A link document
+ * is a url (a website) or an app (it has an `appId`); a cell is its key (its
+ * instance's props are not on the row and are not exported); a view is named by
+ * its view NAME and slug, since an id means nothing on another pod. A Home that
+ * has no start-page form (a document, an HTML artifact) answers `undefined`.
+ * A view the space no longer has throws, as the export always did.
+ */
+export function startPageDefinitionOfHome(
+  home: SurfaceRow,
+  viewNameById: Record<string, string>,
+  viewSlugById: Record<string, string>
+): WorkspacePrimarySurfaceDefinition | undefined {
+  // The title is kept only when the person named it (a stored title that is
+  // just the address or the app id is the default, not a choice).
+  const titled = (own: string[]) =>
+    home.title && !own.includes(home.title) ? { title: home.title } : {};
+  switch (home.body) {
+    case "app": {
+      if (home.appId) {
+        const title = titled([home.appId, home.url ?? ""]);
+        if (home.rendererType === "native") {
+          return {
+            kind: "app",
+            appId: home.appId,
+            rendererType: "native",
+            ...title,
+          };
+        }
+        if (!home.url) return undefined;
+        return {
+          kind: "app",
+          appId: home.appId,
+          rendererType: "external",
+          url: home.url,
+          ...title,
+        };
+      }
+      if (!home.url) return undefined;
+      return {
+        kind: "url",
+        url: home.url,
+        ...titled([home.url]),
+        ...(home.podAppClientId
+          ? { podApp: { clientId: home.podAppClientId } }
+          : {}),
+      };
+    }
+    case "cell":
+      return home.cellKey ? { kind: "cell", cellKey: home.cellKey } : undefined;
+    case "bento":
+    case "view":
+    case "whiteboard": {
+      const viewName = viewNameById[home.id];
+      if (!viewName) {
+        throw new Error(
+          `Cannot export primary view ${home.id}: workspace view not found`
+        );
+      }
+      return {
+        kind: "view",
+        viewName,
+        ...(viewSlugById[home.id] ? { viewSlug: viewSlugById[home.id] } : {}),
+        ...(home.title && home.title !== viewName ? { title: home.title } : {}),
+      };
+    }
+    default:
+      return undefined;
+  }
 }

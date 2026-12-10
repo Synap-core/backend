@@ -33,9 +33,10 @@
 import { randomUUID } from "node:crypto";
 import { db, eq } from "@synap/database";
 import { cellInstances, projects } from "@synap/database/schema";
-import type { SurfaceRef } from "@synap-core/types/surfaces";
+import type { SurfaceRef, SurfaceRow } from "@synap-core/types/surfaces";
 
-import { replaceSlot } from "./attach.js";
+import type { AccessContext } from "../../access/context.js";
+import { readAttachedSurfaces, replaceSlot } from "./attach.js";
 import {
   findHomeLinkDocument,
   homeLinkTitle,
@@ -185,4 +186,19 @@ export async function setScopeHome(
     attribution,
   });
   return { surface, removed: out.removed };
+}
+
+/**
+ * The Home a scope holds: the surface attached in its `detail` slot, as the
+ * `home` row of `surfaces.forObject` reads it (a link document is an `app` row
+ * with its `url` / `appId`), or null when it has none. The reader's floor
+ * applies to the surface, as everywhere; a failed read THROWS (never "none").
+ */
+export async function readScopeHome(
+  access: AccessContext,
+  anchor: ScopeHomeAnchor
+): Promise<SurfaceRow | null> {
+  const rows = await readAttachedSurfaces(access, anchor);
+  const home = rows.find((r) => r.slot === "detail");
+  return home ? { ...home, relation: "home" } : null;
 }

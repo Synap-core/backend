@@ -36,13 +36,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   // The relational query API (`db.query.projects`) needs the tables declared.
-  const db = drizzle(client, {
-    schema: {
-      projects: actual.projects as never,
-      onboardingJourneys: actual.onboardingJourneys as never,
-    },
-  });
-  return { ...actual, getDb: async () => db };
+  const schemaModule = await import("@synap/database/schema");
+  // The relational query API (`db.query.projects`) and the surface reader (the
+  // Home: `db` itself) both run on this one PGlite.
+  const db = drizzle(client, { schema: schemaModule });
+  return { ...actual, db, getDb: async () => db };
 });
 
 // podProcedure's read-only guard reads `sync_generation` on the real pool; the
@@ -67,10 +65,11 @@ const OWNER = "owner-project";
 const OTHER = "other-project";
 
 // A project's settings carry the same keys a workspace's settings do: the
-// space brief (`onboarding`), the layout, and `packageVersion`.
+// space brief (`onboarding`) and `packageVersion`. Its start page is NOT in the
+// settings (the retired `layout.primarySurface` mirror): it is the project's
+// Home, the surface attached in its `detail` slot (`seedProjectHome`).
 const PROJECT_SETTINGS = {
   packageVersion: "2",
-  layout: { primarySurface: { kind: "app" as const, appId: "crm" } },
   onboarding: {
     purpose: "Run the client engagement",
     goal: "Get the client's data in",
@@ -92,6 +91,35 @@ async function seedProject(over: {
       over.workspaceId ?? null,
       JSON.stringify(over.settings),
     ]
+  );
+}
+
+/** A link-document Home (a website, or an app when `appId`) on a project. */
+async function seedProjectHome(
+  projectId: string,
+  userId: string,
+  link: { url: string; appId?: string }
+) {
+  const docId = randomUUID();
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type, storage_url, size, metadata)
+     values ($1, $2, null, 'Home', 'markdown', $3, 0, $4::jsonb)`,
+    [
+      docId,
+      userId,
+      link.url,
+      JSON.stringify({
+        external: true,
+        homeLink: true,
+        homeAnchor: { kind: "project", id: projectId },
+        ...(link.appId ? { appId: link.appId, rendererType: "external" } : {}),
+      }),
+    ]
+  );
+  await q(
+    `insert into links (from_type, from_id, to_type, to_id, link_type, metadata, created_by)
+     values ('project', $1, 'document', $2, 'attaches', '{"position":0,"slot":"detail"}'::jsonb, $3)`,
+    [projectId, docId, userId]
   );
 }
 
@@ -123,17 +151,47 @@ describe("onboarding.resolveContext — project lens (real procedure, PGlite)", 
       userId: OWNER,
       settings: PROJECT_SETTINGS,
     });
+    await seedProjectHome(projectId, OWNER, {
+      url: "https://crm.example.com",
+      appId: "crm",
+    });
 
     const context = await caller(OWNER).resolveContext({
       lens: { kind: "project", projectId },
     });
 
-    // The discriminating assertions: both are derived ONLY from the project's
-    // settings, which pre-fix stayed unreachable (context was null).
+    // The version and the brief come from the project's own settings (pre-fix
+    // they stayed unreachable: context was null); the start page comes from its
+    // Home, the attached link document, NOT from a settings mirror.
     expect(context.templateVersion).toBe("2");
     expect(context.signals.hasPrimarySurface).toBe(true);
     expect(context.signals.primarySurfaceKind).toBe("app");
     expect(context.signals.hasOnboardingRecipe).toBe(true);
+  });
+
+  it("a website Home reads as kind url; a mirror in the settings reads as nothing; no Home reads as none", async () => {
+    const site = randomUUID();
+    await seedProject({ id: site, userId: OWNER, settings: PROJECT_SETTINGS });
+    await seedProjectHome(site, OWNER, { url: "https://site.example.com" });
+    const siteCtx = await caller(OWNER).resolveContext({
+      lens: { kind: "project", projectId: site },
+    });
+    expect(siteCtx.signals.primarySurfaceKind).toBe("url");
+
+    const mirrored = randomUUID();
+    await seedProject({
+      id: mirrored,
+      userId: OWNER,
+      settings: {
+        ...PROJECT_SETTINGS,
+        layout: { primarySurface: { kind: "app", appId: "crm" } },
+      },
+    });
+    const ctx = await caller(OWNER).resolveContext({
+      lens: { kind: "project", projectId: mirrored },
+    });
+    expect(ctx.signals.hasPrimarySurface).toBe(false);
+    expect(ctx.signals.primarySurfaceKind).toBeNull();
   });
 
   it("authorizes a project MEMBER (not only the owner)", async () => {

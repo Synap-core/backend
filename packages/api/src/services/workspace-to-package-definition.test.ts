@@ -13,7 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { sentinel, rowsByTable, workspaceRow } = vi.hoisted(() => ({
+const { sentinel, rowsByTable, workspaceRow, homeRow } = vi.hoisted(() => ({
   sentinel: {
     workspaces: { id: "id" },
     views: {},
@@ -30,6 +30,15 @@ const { sentinel, rowsByTable, workspaceRow } = vi.hoisted(() => ({
   workspaceRow: {
     ref: { current: null as Record<string, unknown> | null },
   },
+  /** The space's Home, as `readScopeHome` answers it (the one store). */
+  homeRow: { ref: { current: null as Record<string, unknown> | null } },
+}));
+
+vi.mock("../access/context.js", () => ({
+  AccessContext: { operator: (c: unknown) => c },
+}));
+vi.mock("./surfaces/scope-home.js", () => ({
+  readScopeHome: async () => homeRow.ref.current,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -107,6 +116,7 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
   beforeEach(() => {
     vi.clearAllMocks();
     rowsByTable.clear();
+    homeRow.ref.current = null;
 
     workspaceRow.ref.current = {
       id: "ws-1",
@@ -174,21 +184,22 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
     });
   });
 
-  it("round-trips primarySurface even without sidebar items", async () => {
+  it("exports an app Home (a link document with an appId) as the definition's start page, with no layout in the settings", async () => {
     workspaceRow.ref.current = {
       id: "ws-1",
       name: "Hosted CRM",
       description: "CRM workspace",
-      settings: {
-        layout: {
-          primarySurface: {
-            kind: "app",
-            appId: "crm",
-            rendererType: "external",
-            url: "https://crm.synap.live",
-          },
-        },
-      },
+      settings: {},
+    };
+    homeRow.ref.current = {
+      id: "doc-1",
+      body: "app",
+      relation: "home",
+      slot: "detail",
+      title: "https://crm.synap.live",
+      url: "https://crm.synap.live",
+      appId: "crm",
+      rendererType: "external",
     };
 
     const def = await workspaceToPackageDefinition({
@@ -206,12 +217,81 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
     });
   });
 
-  it("retains an explicit primarySurface clear", async () => {
+  it("exports a website Home as a url start page, keeping a chosen title and the pod app", async () => {
+    homeRow.ref.current = {
+      id: "doc-2",
+      body: "app",
+      relation: "home",
+      slot: "detail",
+      title: "Our site",
+      url: "https://site.example.com",
+      podAppClientId: "https://site.example.com/client.json",
+    };
+    const def = await workspaceToPackageDefinition({
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+    expect(def.layoutConfig?.primarySurface).toEqual({
+      kind: "url",
+      url: "https://site.example.com",
+      title: "Our site",
+      podApp: { clientId: "https://site.example.com/client.json" },
+    });
+  });
+
+  it("exports a native app Home and a cell Home", async () => {
+    homeRow.ref.current = {
+      id: "doc-3",
+      body: "app",
+      relation: "home",
+      slot: "detail",
+      title: "notes",
+      url: "synap://app/notes",
+      appId: "notes",
+      rendererType: "native",
+    };
+    let def = await workspaceToPackageDefinition({
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+    expect(def.layoutConfig?.primarySurface).toEqual({
+      kind: "app",
+      appId: "notes",
+      rendererType: "native",
+    });
+    homeRow.ref.current = {
+      id: "cell-1",
+      body: "cell",
+      relation: "home",
+      slot: "detail",
+      title: "Cockpit",
+      cellKey: "cell:acme:cockpit",
+    };
+    def = await workspaceToPackageDefinition({
+      workspaceId: "ws-1",
+      userId: "user-1",
+    });
+    expect(def.layoutConfig?.primarySurface).toEqual({
+      kind: "cell",
+      cellKey: "cell:acme:cockpit",
+    });
+  });
+
+  it("a space with no Home exports no primarySurface, and a mirror left in the settings is NOT read", async () => {
     workspaceRow.ref.current = {
       id: "ws-1",
       name: "Home-first",
       description: "No primary application",
-      settings: { layout: { primarySurface: null, defaultApp: null } },
+      settings: {
+        layout: {
+          defaultApp: null,
+          primarySurface: {
+            kind: "app",
+            appId: "stale",
+            rendererType: "native",
+          },
+        },
+      },
     };
 
     const def = await workspaceToPackageDefinition({
@@ -219,26 +299,23 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
       userId: "user-1",
     });
 
-    expect(def.layoutConfig).toEqual({
-      primarySurface: null,
-      defaultApp: null,
-    });
+    expect(def.layoutConfig).toEqual({ defaultApp: null });
   });
 
-  it("de-references a persisted primary view for package re-application", async () => {
+  it("de-references a view Home by name and slug for package re-application", async () => {
     workspaceRow.ref.current = {
       id: "ws-1",
       name: "Sales",
       description: "Pipeline workspace",
-      settings: {
-        layout: {
-          primarySurface: {
-            kind: "view",
-            viewId: "view-pipeline",
-            title: "Pipeline",
-          },
-        },
-      },
+      settings: {},
+    };
+    homeRow.ref.current = {
+      id: "view-pipeline",
+      body: "view",
+      relation: "home",
+      slot: "detail",
+      title: "Pipeline board",
+      viewType: "kanban",
     };
     rowsByTable.set(sentinel.views, [
       {
@@ -260,7 +337,7 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
       kind: "view",
       viewName: "Pipeline",
       viewSlug: "pipeline",
-      title: "Pipeline",
+      title: "Pipeline board",
     });
   });
 
@@ -458,11 +535,14 @@ describe("workspaceToPackageDefinition — captures automations + playbooks", ()
     workspaceRow.ref.current = {
       id: "ws-1",
       name: "Broken",
-      settings: {
-        layout: {
-          primarySurface: { kind: "view", viewId: "view-missing" },
-        },
-      },
+      settings: {},
+    };
+    homeRow.ref.current = {
+      id: "view-missing",
+      body: "view",
+      relation: "home",
+      slot: "detail",
+      title: "Gone",
     };
 
     await expect(
