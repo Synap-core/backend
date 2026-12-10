@@ -112,7 +112,11 @@ export class AgentBindingError extends Error {
   }
 }
 
-/** Validate a tool row as an agent-binding tool. Throws `AgentBindingError`. */
+/**
+ * Validate a tool row as an agent-binding tool. Throws `AgentBindingError`.
+ * The playbook-run reaper reads the same health in SQL
+ * (`stageRunAgentLiveWhere`, @synap/database): change both together.
+ */
 export function parseAgentBindingTool(
   agentUserId: string,
   tool: {

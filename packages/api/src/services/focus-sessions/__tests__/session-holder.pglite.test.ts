@@ -21,8 +21,9 @@
  *     so it proves sameness only: a batch loader that mis-keys one session's
  *     facts onto another fails it, which one-row reads never could;
  *   - the bound: ~500 rows cost the same number of queries as 5.
- * Nobody running it (0497) adds: a claim hides it only while its holder runs
- * it (bug 0b982dee), and the header names the agent the Inbox names.
+ * Nobody running it (0497) adds: a claim hides it unless the runner ledger
+ * says its run died (bug 0b982dee), and the header names the agent the
+ * Inbox names when the session reads agent_not_running.
  *
  * Only `getEffectiveLifecycle` is stubbed (no lifecycle is under test).
  */
@@ -63,7 +64,12 @@ import {
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
 import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
-import { attachSessionHolder, readSessionHolder } from "../session-holder.js";
+import {
+  attachSessionHolder,
+  deriveSessionHolder,
+  readSessionHolder,
+} from "../session-holder.js";
+import { loadSessionRunners } from "../session-runners.js";
 import { attachSessionLiveness } from "../session-list-rows.js";
 import { attachNextMove } from "../session-path-sections.js";
 import { readAgentsForHandoff } from "../../agent-dispatch/agents-for-handoff.js";
@@ -861,7 +867,7 @@ describe("nobody is running it: handed at reads THIS session's run and room", ()
   });
 });
 
-describe("nobody is running it: a claim counts only while its holder runs it (bug 0b982dee)", () => {
+describe("nobody is running it: a claim counts unless its run died (bug 0b982dee)", () => {
   /** A `running` playbook run on `sessionId`, held by `holder`. */
   const claim = (sessionId: string, holder: { kind: string; id: string }) =>
     q(
@@ -929,14 +935,40 @@ describe("nobody is running it: a claim counts only while its holder runs it (bu
     const S = randomUUID();
     await session(S, { agentIds: [STALE] });
     await claim(S, { kind: "agent", id: STALE });
-    // Last heard of ten minutes ago, never said it ended.
-    await runnerOf(S, STALE, "busy", 600);
+    // Last heard of 45 minutes ago (past the quiet clock), never said it ended.
+    await runnerOf(S, STALE, "busy", 45 * 60);
     try {
       expect(await nobody(S)).toEqual([[S, STALE]]);
     } finally {
       await q(`delete from playbook_runs where session_id = $1`, [S]);
       await q(`delete from session_runners where session_id = $1`, [S]);
       await q(`delete from focus_sessions where id = $1`, [S]);
+    }
+  });
+
+  it("a claim with no evidence its run died still counts: claimed by a write (no runner row), or quiet inside the quiet clock", async () => {
+    // An agent that writes to the session claims its run
+    // (`reviveSessionForWrite`) without any runner header: Cursor,
+    // claude.ai, an old CLI. No row is no evidence (review of #1805).
+    const S_WRITE = randomUUID();
+    await session(S_WRITE, { agentIds: [STALE] });
+    await claim(S_WRITE, { kind: "agent", id: STALE });
+    // Heard of 10 minutes ago, not ended: a long edit, not a death.
+    const S_QUIET = randomUUID();
+    await session(S_QUIET, { agentIds: [STALE] });
+    await claim(S_QUIET, { kind: "agent", id: STALE });
+    await runnerOf(S_QUIET, STALE, "busy", 600);
+    try {
+      expect(await nobody(S_WRITE)).toEqual([]);
+      expect(await nobody(S_QUIET)).toEqual([]);
+    } finally {
+      await q(`delete from playbook_runs where session_id = any($1::uuid[])`, [
+        [S_WRITE, S_QUIET],
+      ]);
+      await q(`delete from session_runners where session_id = $1`, [S_QUIET]);
+      await q(`delete from focus_sessions where id = any($1::uuid[])`, [
+        [S_WRITE, S_QUIET],
+      ]);
     }
   });
 
@@ -987,7 +1019,37 @@ describe("nobody is running it: the header names the agent the Inbox names", () 
     const S = randomUUID();
     // STALE was handed it, then PAUSED_A (last on the roster), now paused.
     await session(S, { agentIds: [STALE, PAUSED_A] });
+    // PAUSED_A ran here once and went quiet: the derivation names it, with
+    // that runner, before nobody-running names STALE.
+    await q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, 'claude-code', 'conv-paused', 'mac-a:1:1', 'idle', now() - interval '1 hour', now() - interval '10 minutes')`,
+      [
+        S,
+        `key:${randomUUID()}|conv:claude-code:conv-paused`,
+        OWNER,
+        PAUSED_A,
+        randomUUID(),
+      ]
+    );
     try {
+      // Non-vacuity: before the overlay, the holder carries PAUSED_A's runner.
+      const before = deriveSessionHolder({
+        session: {
+          status: "active",
+          agentIds: [STALE, PAUSED_A],
+          expectedOutputs: [],
+        },
+        externalAgent: null,
+        runners: await loadSessionRunners(S),
+        live: { turnInFlight: false, since: null, lastAt: null },
+        waitingOn: [],
+        now: Date.now(),
+      });
+      expect(before).toMatchObject({
+        agentUserId: PAUSED_A,
+        runner: { processHost: null, live: false },
+      });
       const inbox = await listSessionsNobodyRuns({
         userId: OWNER,
         sessionIds: [S],
@@ -1000,11 +1062,12 @@ describe("nobody is running it: the header names the agent the Inbox names", () 
           kind: "person",
           waitKind: "agent_not_running",
           agent: { agentUserId: STALE },
-          // PAUSED_A's runner (none here) is never shown as STALE's.
+          // PAUSED_A's runner is never shown as STALE's.
           runner: null,
         },
       });
     } finally {
+      await q(`delete from session_runners where session_id = $1`, [S]);
       await q(`delete from focus_sessions where id = $1`, [S]);
       await q(`delete from api_keys where user_id = $1`, [PAUSED_A]);
       await q(`delete from users where id = $1`, [PAUSED_A]);

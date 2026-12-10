@@ -27833,7 +27833,7 @@ export interface SessionRunner {
 	provider: ModelProviderSlug | null;
 	firstSeenAt: string;
 	lastSeenAt: string;
-	/** Stamped within {@link RUNNER_LIVE_WINDOW_SECONDS} of `now`, and not `ended`. */
+	/** Stamped within `RUNNER_LIVE_WINDOW_SECONDS` of `now`, and not `ended`. */
 	live: boolean;
 	/**
 	 * How the run ended, as its last call said (0497, `X-Synap-Run-Exit` /
