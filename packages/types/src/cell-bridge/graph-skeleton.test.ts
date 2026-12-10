@@ -20,6 +20,7 @@ import {
   MAP_SELECTION_TYPES,
   graphSkeletonAnswer,
   graphSkeletonTitle,
+  isWholeGraphCellKey,
   parseGraphSkeleton,
   parseMapSelection,
 } from "./index.js";
@@ -185,6 +186,22 @@ describe("parseGraphSkeleton", () => {
       expect(() => parseGraphSkeleton(answer)).toThrow(
         "The graph could not be read."
       );
+    }
+  });
+});
+
+describe("isWholeGraphCellKey", () => {
+  it("is a bundle's entity-graph cell, nothing else", () => {
+    expect(isWholeGraphCellKey("cell:synap-renderers:entity-graph")).toBe(true);
+    expect(isWholeGraphCellKey("cell:my-pack:entity-graph")).toBe(true);
+    for (const key of [
+      "cell:synap-renderers:data-map",
+      "generated:entity-graph",
+      "cell::entity-graph",
+      "cell:a:b:entity-graph",
+      "entity-graph",
+    ]) {
+      expect(isWholeGraphCellKey(key), key).toBe(false);
     }
   });
 });

@@ -153,6 +153,7 @@ import {
   pickBridgeParams,
   storedDeclaredReads,
   type CellBridgeDeclaredReads,
+  isWholeGraphCellKey,
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
 import { canRead, userPrincipal, type Principal } from "../../access/door.js";
@@ -1070,7 +1071,8 @@ export async function frameRead(
         ctx,
         input.projectId,
         params,
-        limited ? projectSpaces.ids : undefined
+        limited ? projectSpaces.ids : undefined,
+        placedWholeGraph(input.surface)
       );
     }
     if (op === "work.graph") {
@@ -1088,5 +1090,18 @@ export async function frameRead(
       projectSpaces.names
     );
   }
-  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter);
+  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter, {
+    placedWholeGraph: placedWholeGraph(input.surface),
+  });
+}
+
+/**
+ * Is this frame the Entities page's own placed whole-graph cell? Only a
+ * `cell` surface naming a bundle's `entity-graph` (`isWholeGraphCellKey`).
+ * A proposal or a cell version under review ("Run with my data" included),
+ * a draft, a page or a board is not: there a pod admin reads what they read
+ * as a person (founder, 9 Dec 2026: "No, own floor only").
+ */
+export function placedWholeGraph(surface: FrameSurface): boolean {
+  return surface.kind === "cell" && isWholeGraphCellKey(surface.typeKey);
 }

@@ -308,6 +308,13 @@ export interface GraphSkeletonLens {
    * then left out, as a space's lens leaves them out.
    */
   inSpaces?: readonly string[];
+  /**
+   * The read comes from the Entities page's own placed whole-graph cell
+   * (`isWholeGraphCellKey` on a `cell` surface, judged by the door). Only
+   * then may a pod admin read pod-wide; a cell under review, a cell
+   * version, a draft, a page or any other cell reads the person's floor.
+   */
+  placedWholeGraph?: boolean;
 }
 
 /**
@@ -326,7 +333,8 @@ export interface GraphSkeletonLens {
  *     predicate: a space's edges follow membership, a pod-wide edge stays
  *     its author's), in the same lens.
  *
- * A pod admin reading as themself, with no space lens, reads with the
+ * A pod admin reading as themself, through the Entities page's own placed
+ * whole-graph cell (`placedWholeGraph`), with no space lens, reads with the
  * Entities list's scope (`entities.adminList`): every thing of the pod and
  * the relations between them, the listing rule kept.
  *
@@ -373,7 +381,10 @@ export async function readGraphSkeleton(
   // already holds the whole space for whoever the door lets read it, and
   // the things that carry a role there). Only for the person themself: an
   // agent, a key bound to a space or granted some keeps the person's floor.
-  const asPodAdmin = !lens.workspaceId && (await readsAsPodAdmin(ctx, userId));
+  const asPodAdmin =
+    lens.placedWholeGraph === true &&
+    !lens.workspaceId &&
+    (await readsAsPodAdmin(ctx, userId));
   const maxNodes = ceilings.maxNodes ?? GRAPH_SKELETON_MAX_NODES;
   const maxLinks = ceilings.maxLinks ?? GRAPH_SKELETON_MAX_LINKS;
   const workspaceLens = lens.workspaceId ?? undefined;
