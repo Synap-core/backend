@@ -14,7 +14,8 @@
  * the inbound delivery outbox (`inbound-delivery-outbox.ts`, 0372). How a
  * row is owed (its insert, its dedupe) and what a dispatch records as
  * progress stay with the store; the lease, the backoff and the due order are
- * here, once. Tripwire: `__tests__/one-outbox-engine.tripwire.test.ts`.
+ * here, once. Tripwire: `one-outbox-engine.tripwire.test.ts`
+ * (@synap-core/types, lifecycle/).
  *
  * Exactly once per row: the claim is a conditional UPDATE, so two
  * dispatchers never hold one row.

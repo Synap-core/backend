@@ -17,6 +17,12 @@
  * `packages/database/src/schema` (2). Each scan asserts it found a plausible
  * number of things and can still see a literal sample of what it hunts.
  *
+ * WHY IT LIVES HERE (a scan of the whole repo, so any package could hold
+ * it): CI runs every tripwire in one shard of 360 s, and main sat at 360 s;
+ * a tripwire costs its package's measured seconds per test file
+ * (scripts/test-ratchet-shards.mjs), and this package's are among the
+ * cheapest. In `@synap/database` (2.1 s a file) it split the shard in two.
+ *
  * Does NOT cover: a lease written through raw SQL text with another column
  * name (`locked_until`), or a backoff written without `power(2` (a lookup
  * table, `2 ^ n`). It catches the copy-paste of today's two shapes, which is
@@ -26,7 +32,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-const REPO = path.resolve(__dirname, "../../../../../..");
+const REPO = path.resolve(__dirname, "../../../..");
 const ENGINE = "packages/database/src/services/outbox/engine.ts";
 const SCHEMA_DIR = "packages/database/src/schema";
 
