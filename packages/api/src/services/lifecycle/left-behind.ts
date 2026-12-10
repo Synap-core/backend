@@ -33,7 +33,13 @@
  * SESSION-KIND-LENS-EXEMPT: returns things, each with ONE ended-session MARK
  * (id, label, terminal status, when), never a page of session rows.
  */
-import { db, and, drizzleSql, WORKER_TARGET_LINK_ROLE } from "@synap/database";
+import {
+  db,
+  and,
+  drizzleSql,
+  uuidFromTextSql,
+  WORKER_TARGET_LINK_ROLE,
+} from "@synap/database";
 import {
   entities,
   entityFacets,
@@ -199,7 +205,11 @@ export async function readLeftBehind(
              ended.session_id, ended.session_title, ended.session_goal,
              ended.session_status, ended.ended_at
         FROM ended
-        JOIN ${entities} ON ${entities.id}::text = ended.thing_id
+        -- The ended things are few, the entities many: probe the primary key
+        -- with the thing id as a uuid. Casting the key to text hid it and
+        -- scanned every entity through the visibility floor (5.4 to 6.6 s
+        -- of each agent orient on the founder pod, 10 Dec 2026).
+        JOIN ${entities} ON ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
         LEFT JOIN LATERAL (
           SELECT profiles.slug AS slug,
                  entity_facets.workspace_id::text AS workspace_id,

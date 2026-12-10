@@ -544,3 +544,41 @@ describe("loose ends — what the agent's own ended sessions left behind", () =>
     expect(moving).toEqual(expect.arrayContaining([deal, theirs]));
   });
 });
+
+describe("left behind — the read probes each thing by its key", () => {
+  // 10 Dec 2026, founder's pod: the join cast the entities key to text
+  // (`entities.id::text = ended.thing_id`), so every agent orient scanned all
+  // 18.5k entities through the visibility floor: 5.4 to 6.6 s, the whole
+  // orient wait. With sequential scans off, a key probe shows as an index
+  // condition on `id`; the cast leaves no plan but a scan of every entity.
+  it("joins the ended things to entities through the primary key", async () => {
+    const { db, drizzleSql } = await import("@synap/database");
+    const { rowsOf } = await import("../../../utils/execute-rows.js");
+    const { readLeftBehind } = await import("../left-behind.js");
+    const handle = db as unknown as {
+      execute: (query: unknown) => Promise<unknown>;
+    };
+    const real = handle.execute.bind(handle);
+    let plan: string[] = [];
+    handle.execute = async (query: unknown) => {
+      await h.client!.exec("SET enable_seqscan = off");
+      try {
+        const res = await real(drizzleSql`EXPLAIN ${query as never}`);
+        plan = rowsOf<Record<string, string>>(res).map(
+          (r) => Object.values(r)[0] ?? ""
+        );
+      } finally {
+        await h.client!.exec("SET enable_seqscan = on");
+      }
+      return { rows: [] };
+    };
+    try {
+      await readLeftBehind({ userId: USER, roster: false }, { limit: 20 });
+    } finally {
+      handle.execute = real;
+    }
+    const at = plan.findIndex((l) => /using entities_pkey on entities/.test(l));
+    expect(at, plan.join("\n")).toBeGreaterThanOrEqual(0);
+    expect(plan[at + 1], plan.join("\n")).toMatch(/Index Cond: \(id = /);
+  });
+});
