@@ -2714,6 +2714,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "apply_after",
     addedBy: "0449_renderer_bundle_updates.sql",
   },
+  // Renderer pack choices (0503): `renderers.status` reads them on every page
+  // that draws pod content, and every install and removal of a pack writes
+  // them; absence means every one of those would fail (42P01).
+  {
+    table: "renderer_pack_choices",
+    column: "content_type",
+    addedBy: "0503_renderer_packs.sql",
+  },
 
   // Document passages (0358b) — a document body as recall-sized units, and
   // the per-document state the revision sweep reads. Absence means every
