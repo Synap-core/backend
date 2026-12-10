@@ -47,7 +47,7 @@ import { runEntityVisibilityWhere } from "../entity-query-scope.js";
 import { isUuid } from "@synap-core/types/property-render";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../automation-executor-types.js";
 
 /**
@@ -191,7 +191,7 @@ export async function executePlaybookRun(
   ownerId: string,
   // F2 safety floor: the chain context of the automation run spawning this
   // playbook's agent — forwarded to the spine, which stamps it onto the session.
-  automationContext?: ExecutionPayload["automationContext"],
+  automationContext?: RunChainContext,
   // CONFUSED-DEPUTY GUARD: the causal-chain producer. A playbook_run launches an
   // IS agent session AS the owner (`userId: ownerId`); an agent-produced trigger
   // firing a HUMAN-owned automation would launder that agent kickoff through

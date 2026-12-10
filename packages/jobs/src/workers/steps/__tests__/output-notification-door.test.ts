@@ -77,7 +77,7 @@ vi.mock("../../../utils/notification-creator.js", () => ({
 import { executeOutputStep, notificationDigest } from "../output.js";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../../automation-executor-types.js";
 
 const context = () =>
@@ -90,7 +90,7 @@ const context = () =>
 const autoCtx = {
   automationId: "auto-1",
   automationRunId: "run-1",
-} as unknown as ExecutionPayload["automationContext"];
+} as unknown as RunChainContext;
 
 const run = (config: Record<string, unknown>) =>
   executeOutputStep(

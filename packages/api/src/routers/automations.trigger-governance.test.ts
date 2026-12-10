@@ -204,7 +204,7 @@ describe("automations.trigger — agent caller is governed", () => {
     // rules even when a person approved its flow (`resolveAutomationPrincipal`
     // reads this; the executor never takes it from a client).
     expect(h.bossSends[0]?.payload).toMatchObject({
-      automationContext: { requestedByAgentUserId: AGENT },
+      runContext: { requestedByAgentUserId: AGENT },
     });
   });
 
@@ -213,7 +213,7 @@ describe("automations.trigger — agent caller is governed", () => {
       caller().trigger({ id: h.automation.id as string })
     );
     expect(h.bossSends[0]?.payload).toMatchObject({
-      automationContext: { requestedByAgentUserId: AGENT },
+      runContext: { requestedByAgentUserId: AGENT },
     });
   });
 });
@@ -229,10 +229,10 @@ describe("automations.trigger — operator caller is NOT regressed", () => {
     // A person's own "run now" names no requesting agent.
     const ctxSent = (
       h.bossSends[0]?.payload as {
-        automationContext: Record<string, unknown>;
+        runContext?: Record<string, unknown>;
       }
-    ).automationContext;
-    expect(ctxSent.requestedByAgentUserId).toBeUndefined();
+    ).runContext;
+    expect(ctxSent?.requestedByAgentUserId).toBeUndefined();
   });
 });
 

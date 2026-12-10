@@ -296,6 +296,27 @@ describe("facet_update moves a role's status through the move door", () => {
         to: "engaged",
       },
     });
+    // ONE CHAIN (reactions plan R2): the move carries the run's own link as
+    // its cause, stored on the transition the outbox delivers, so the
+    // reactions engine and the matcher continue the same chain from it.
+    const db = (await h.init()) as any;
+    const owed = (await db
+      .select()
+      .from(schema.lifecycleTransitionOutbox)) as Array<{
+      transition: Record<string, unknown>;
+      emitContext: Record<string, unknown>;
+    }>;
+    const moved = owed.find((r) => r.transition.facetId === F_OUTREACH);
+    expect(moved, "the move owes no transition").toBeDefined();
+    expect(moved!.transition.cause).toEqual({
+      by: "automation",
+      automationId: "auto-1",
+      transitionId: "run-1",
+      chainId: "run-1",
+      depth: 0,
+      seenAutomationIds: [],
+    });
+    expect(moved!.emitContext).not.toHaveProperty("automationContext");
   });
 
   it("a lead at qualified is skipped: never pulled back, nothing governed or written", async () => {

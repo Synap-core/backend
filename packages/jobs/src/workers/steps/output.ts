@@ -34,6 +34,7 @@ import type { SQL } from "@synap/database";
 import { MessageRole, MessageAuthorType } from "@synap/database/schema";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { emitSideEffects } from "@synap/events";
+import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
   checkAutomationWriteOrPropose,
@@ -63,7 +64,7 @@ import { createNotificationViaService } from "../../utils/notification-creator.j
 import { logger } from "../automation-executor-logger.js";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../automation-executor-types.js";
 
 // CONFUSED-DEPUTY BACKSTOP: output sub-types whose confused-deputy posture has
@@ -120,7 +121,7 @@ export async function executeOutputStep(
   },
   context: StepContext,
   workspaceId: string,
-  automationContext: ExecutionPayload["automationContext"],
+  automationContext: RunChainContext,
   ownerId: string,
   actingUserId: string,
   // Workflow attribution (D3a): the executing flow node + its step-run row, so a
@@ -428,8 +429,8 @@ export async function executeOutputStep(
       // used to be invisible to every rule: `entity_update` manually fires
       // `emitSideEffects` (below), but `entity_create` did not, and rules never
       // fired on the rows automations produced (the "bare bookmark" severance).
-      // Mirror the update branch: fire `emitSideEffects` with the SAME
-      // `automationContext` so rules fire AND the chain-depth guard prevents a
+      // Mirror the update branch: fire `emitSideEffects` with the run's chain
+      // as its `cause` so rules fire AND the chain-depth guard prevents a
       // create→trigger→create loop. This does NOT double-fire the fact bus —
       // `emitSideEffects` only drives reactors, never `eventRepo.append` (which
       // `materializeEntity` already did once, above).
@@ -440,7 +441,7 @@ export async function executeOutputStep(
         userId: ownerId,
         workspaceId,
         data: { profileSlug, createdProperties: Object.keys(properties) },
-        automationContext,
+        cause: causeOfAutomationChain(automationContext),
       });
 
       return {
@@ -622,7 +623,7 @@ export async function executeOutputStep(
           updatedProperties: Object.keys(properties),
           ...(title !== undefined ? { titleChanged: true } : {}),
         },
-        automationContext,
+        cause: causeOfAutomationChain(automationContext),
       });
 
       // finding d8186ad1: a status move that was PROPOSED while the other

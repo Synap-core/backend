@@ -92,7 +92,7 @@ import { executeFetchStep } from "../fetch.js";
 import { executeOutputStep } from "../output.js";
 import type {
   StepContext,
-  ExecutionPayload,
+  RunChainContext,
 } from "../../automation-executor-types.js";
 
 const context = (payload: Record<string, unknown> = {}) =>
@@ -188,7 +188,7 @@ describe("webhook node: vault references only where the author wrote them", () =
   const autoCtx = {
     automationId: "auto-1",
     automationRunId: "run-1",
-  } as unknown as ExecutionPayload["automationContext"];
+  } as unknown as RunChainContext;
   const runWebhook = (
     headers: Record<string, string>,
     payload: Record<string, unknown> = {}
@@ -333,7 +333,7 @@ describe("vault secrets go only to the origin written in the node (f14cdea7)", (
         {
           automationId: "auto-1",
           automationRunId: "run-1",
-        } as unknown as ExecutionPayload["automationContext"],
+        } as unknown as RunChainContext,
         "human-owner",
         "human-owner",
         { nodeId: "n-1", stepRunId: "sr-1" },

@@ -38,6 +38,7 @@ import { auditLog, type AuditLogOpts } from "./audit-log.js";
 import { emitSideEffects, type SideEffectPayload } from "@synap/events";
 import { isConnectionSyncProposal, type EventRecord } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { chainCauseOf } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "domain-mutation" });
 
@@ -179,6 +180,10 @@ export async function recordDomainMutation(
     throwOnError: opts.throwOnError,
   });
 
+  // The chain leaves as THE cause record (reactions plan R2); the caller's
+  // option keeps its older names.
+  const cause = chainCauseOf({ automationContext: opts.automationContext });
+
   // Fire-and-forget fan-out. The origin lookup runs INSIDE the chain: it must
   // resolve before the matcher job is enqueued, but the caller never waits on it.
   // `resolveFanOutOrigin` never rejects and emitSideEffects self-isolates every
@@ -207,7 +212,7 @@ export async function recordDomainMutation(
         // exactly-once claim. See `SideEffectPayload.eventId`.
         eventId: record?.id ?? null,
         sessionId: opts.sessionId ?? null,
-        automationContext: opts.automationContext,
+        ...(cause ? { cause } : {}),
         ...(origin ? { origin } : {}),
         data: opts.data,
       })

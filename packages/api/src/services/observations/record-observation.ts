@@ -24,7 +24,10 @@ import {
   holdDevFactOf,
   isDevLoopEventType,
 } from "@synap-core/types";
-import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import {
+  causeOfAutomationChain,
+  type AutomationChainCause,
+} from "@synap-core/types/lifecycle";
 import {
   claimObservationKey,
   db,
@@ -389,8 +392,10 @@ export async function recordObservation(
         // governed against it (proposal, never an ungoverned effect).
         // Null for a human producer → owner-only governance, unchanged.
         producerAgentUserId: input.triggerProducerUserId ?? agentUserId ?? null,
+        // The chain, as THE cause record (R2): the trigger-match job carries
+        // only `cause`.
         ...(input.automationContext
-          ? { automationContext: input.automationContext }
+          ? { cause: causeOfAutomationChain(input.automationContext) }
           : {}),
       });
     } else {
