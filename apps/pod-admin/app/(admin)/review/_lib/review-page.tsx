@@ -3,9 +3,13 @@
 /**
  * Review — everything waiting on the viewer's decision, in one place.
  *
- * ONE read: `signals.list({ lens: "needs-you" })`, the same population and
- * order the browser and relay trays read, so a count here can never disagree
- * with theirs. `proposals.list` adds, per pending proposal, the viewer's own
+ * ONE read: the lens page's Blocking class (`signals.list({ lens: "page" })`,
+ * `page.blocking`), the needs-you population and order the browser and relay
+ * trays read, so a count here can never disagree with theirs. The page names
+ * each half it could not read (`unreadable`) instead of failing whole: what
+ * did load is listed, with a note that the list may be missing some and a
+ * Retry (FAILED is not EMPTY; the single needs-you lens threw on the first
+ * failed half, so one broken read blanked every request, report 1eb818d9). `proposals.list` adds, per pending proposal, the viewer's own
  * verdict (`viewerCanReview`) and the names the pod resolved — what decides
  * whether a row may be approved inline or batched (`review-rows.ts`).
  *
@@ -107,6 +111,7 @@ import { useAllowRequestFromRow } from "../../../_lib/access/use-allow-request";
 import { SessionFilter } from "./review-session-filter";
 import { ReviewSetPage } from "./review-set";
 import { nextRowKey } from "./ask-detail";
+import { reviewReadState } from "./review-read-state";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
 import { en, fr } from "./copy";
@@ -169,7 +174,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   // proposals' `session_id`) — never a client filter over the pod-wide page.
   const scope = sessionId ? { sessionId } : {};
   const signals = trpc.signals.list.useQuery(
-    { lens: "needs-you", limit: NEEDS_YOU_PAGE_LIMIT, ...scope },
+    { lens: "page", caps: { blocking: NEEDS_YOU_PAGE_LIMIT }, ...scope },
     // Live through `useAttentionLive`; the poll is the fallback.
     { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
@@ -207,7 +212,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   }, [pending.data]);
 
   const rows = useMemo(
-    () => reviewRows(signals.data?.signals ?? [], facts),
+    () => reviewRows(signals.data?.page?.blocking.rows ?? [], facts),
     [signals.data, facts]
   );
   // Narrowed to a session, the pod-wide count says nothing about its rows.
@@ -216,6 +221,15 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     sessionId ? null : (count.data ?? null)
   );
   const visible = filter === "history" ? [] : rowsInView(rows, filter);
+  // FAILED is not EMPTY: a failed half leaves the rows that loaded, said once.
+  const readState = reviewReadState(
+    {
+      isLoading: signals.isLoading,
+      isError: signals.isError,
+      unreadable: signals.data?.page?.blocking.unreadable,
+    },
+    visible.length
+  );
   const [pickerOpen, setPickerOpen] = useState(false);
 
   // ── The drawer, and the `?focus=` receiver ────────────────────────────────
@@ -603,6 +617,28 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
             </div>
           )}
 
+          {/* With no row loaded, the list's own error row says it (once). */}
+          {filter !== "history" && readState === "partial" && (
+            <Alert
+              color="warning"
+              variant="flat"
+              className="mb-3"
+              title={t("partial.title")}
+              description={t("partial.description")}
+              endContent={
+                <Button
+                  size="sm"
+                  color="warning"
+                  variant="flat"
+                  isLoading={signals.isFetching}
+                  onPress={() => void signals.refetch()}
+                >
+                  {t("partial.retry")}
+                </Button>
+              }
+            />
+          )}
+
           {suggestion && (
             <Alert
               color="success"
@@ -752,9 +788,9 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                     setOpen({ detail: { kind: "proposal", proposalId }, title })
                   }
                 />
-              ) : signals.isLoading ? (
+              ) : readState === "loading" ? (
                 <ResourceRowSkeleton count={5} />
-              ) : signals.isError ? (
+              ) : readState === "failed" ? (
                 <ResourceRowError
                   message={t("failed")}
                   onRetry={() => void signals.refetch()}

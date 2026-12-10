@@ -471,6 +471,7 @@ describe("the read allowlist", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
+        "entities.count",
         "entities.get",
         "views.list",
         "profiles.list",
@@ -520,6 +521,26 @@ describe("the read allowlist", () => {
         "ask.answer",
       ].sort()
     );
+  });
+
+  it("the count door carries the list's filters, never a page or the lens", () => {
+    expect(
+      pickBridgeParams("entities.count", {
+        profileSlug: "task",
+        statusCategories: ["done", "done"],
+        statuses: "closed, won",
+        createdAfter: "2026-12-01T00:00:00.000Z",
+        limit: 100,
+        offset: 5,
+        workspaceId: "w",
+        projectId: "p",
+      })
+    ).toEqual({
+      profileSlug: "task",
+      statusCategories: "done",
+      statuses: "closed,won",
+      createdAfter: "2026-12-01T00:00:00.000Z",
+    });
   });
 
   it("the work reads name one object by its id, and nothing else", () => {

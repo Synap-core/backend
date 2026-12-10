@@ -56,6 +56,7 @@ import {
  * selection's types, not the tables: its shape is 24's.
  * 26 adds how a frame embeds its kit layers (`kitLayerEmbedding`) and a
  * twelve-layer cap.
+ * 27 adds the count door (`entities.count`) and its list params.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -83,6 +84,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   24: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
   25: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
   26: "f65edf98f11ffa3257cb76de5ad1450111dd693a081fb20d364569db770ee6aa",
+  27: "PENDING",
 };
 
 describe("the frame contract's version", () => {
@@ -153,6 +155,22 @@ describe("the frame contract's version", () => {
     ]);
   });
 
+  it("is at least 27 from the count door on (entities.count: the list's params, no page)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(27);
+    expect(CELL_BRIDGE_READ_OPS["entities.count"]).toEqual([
+      "profileSlug",
+      "facetSlug",
+      "includeDescendants",
+      "createdAfter",
+      "statuses",
+      "statusCategories",
+    ]);
+    // A count reads no page: it carries no limit and no offset.
+    expect(CELL_BRIDGE_READ_OPS["entities.count"]).not.toContain("limit");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statusCategories")).toBe(true);
+  });
+
   it("is at least 23 from the block action on (act, and one question of a session)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(23);
     expect(CELL_BRIDGE_WRITE_OPS.act).toEqual({
@@ -178,7 +196,9 @@ describe("the frame contract's version", () => {
     // project filter").
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
+    // `entities.count` (frame contract 27) is the list's own WHERE, counted.
     expect(narrowed.sort()).toEqual([
+      "entities.count",
       "entities.list",
       "entities.recent",
       "graph.skeleton",

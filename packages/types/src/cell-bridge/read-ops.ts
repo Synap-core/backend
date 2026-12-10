@@ -25,6 +25,21 @@ export const CELL_BRIDGE_READ_OPS = {
     "limit",
     "offset",
   ],
+  // HOW MANY things `entities.list` would page through for the same params,
+  // with no row read (frame contract 27): the count door (`entities.count`,
+  // Hub `GET /entities/counts`). A stat card or a badge counts through it,
+  // never by the length of a capped list (a card counted 100 of 440 tasks,
+  // ranked report 1eb818d9 #13). `createdAfter` is an ISO instant;
+  // `statuses` and `statusCategories` narrow to those lifecycle keys or
+  // categories (list params), what a completion card divides by the total.
+  "entities.count": [
+    "profileSlug",
+    "facetSlug",
+    "includeDescendants",
+    "createdAfter",
+    "statuses",
+    "statusCategories",
+  ],
   "entities.get": ["id"],
   "views.list": ["type", "profileSlug", "limit", "offset"],
   "profiles.list": ["creatableOnly"],
@@ -323,6 +338,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   Record<CellBridgeReadOp, CellBridgeProjectFilterMode>
 > = {
   "entities.list": "filters",
+  // The list's own WHERE, counted (frame contract 27): narrows as it does.
+  "entities.count": "filters",
   // A KIND's board; a ROLE's board reads the project across spaces
   // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
   "lifecycle.board": "filters",
@@ -2146,6 +2163,10 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "catalogs",
   "collections",
   "entityTypes",
+  // A narrowing list (frame contract 27): the lifecycle keys or categories
+  // `entities.count` counts.
+  "statuses",
+  "statusCategories",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */
