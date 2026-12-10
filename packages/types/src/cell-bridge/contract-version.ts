@@ -126,5 +126,13 @@
  *      `capability`, `tool`, `skill` or `automation` (`FRAME_OPEN_KINDS`).
  *      `synap:surface:open` is THE door a frame opens an object through;
  *      `synap:navigate` stays a clicked link (an href).
+ *  25  Engine's When column and its panel (decision 5e8b28d8): `engine.map`
+ *      answers `event` nodes (`when:<key>`, what wakes an automation or
+ *      starts a process: an event, the clock, a webhook, a person) with
+ *      `reacts_to` / `starts` edges, and each node carries `trigger`,
+ *      `condition`, `steps`, `stages`, `writes`, `runs`, `health` and
+ *      `startedBy` (`EngineMapNode`); a map selection may name an `event`
+ *      (`MAP_SELECTION_TYPES`). The op tables are unchanged: the recorded
+ *      shape is 24's.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 24;
+export const CELL_BRIDGE_CONTRACT_VERSION = 25;
