@@ -48,8 +48,9 @@ import {
 // pg-boss-backed `emitSideEffects`, and a mock replaces the WHOLE module, so a
 // barrel import of a pure constant table makes four unrelated suites fail at
 // IMPORT time with "No `getEventCatalog` export is defined on the mock". The
-// sub-path is not mocked, and `event-types.ts` pulls in nothing (its only
-// import is the pure `generator.ts`), so this costs no runtime weight.
+// sub-path is not mocked, and `event-types.ts` pulls in nothing impure (the
+// pure `generator.ts`, its logged half and the zod payload schemas of
+// `@synap-core/types/fact-catalog`), so this costs no runtime weight.
 import { getEventCatalog } from "@synap/events/event-types";
 // Vocabulary door — the ONE place machine tokens become human words. Trigger
 // events use PAST mood ("A task was created"); actions use IMPERATIVE mood
