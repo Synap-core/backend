@@ -1731,7 +1731,7 @@
       "source": "pod",
       "class": "fact",
       "reach": "fan-out",
-      "reachesMatcher": false,
+      "reachesMatcher": true,
       "waitable": true,
       "filterKeys": [
         "batchId",
@@ -2217,7 +2217,7 @@
       "key": "EXTERNAL_WEBHOOK_RECEIVED",
       "type": "external_webhook.received.completed",
       "label": "Webhook received",
-      "domain": "Messaging",
+      "domain": "Webhooks",
       "description": "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.",
       "subject": {
         "type": "external_webhook",
