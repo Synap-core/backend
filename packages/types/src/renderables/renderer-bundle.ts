@@ -66,16 +66,30 @@ export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
  */
 export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
 /**
- * The most kit layers one bundle carries. Every pod's install check holds it
- * (`validateRendererBundleDefinition`), so it is part of the frame contract's
- * shape (contract 13): a bundle carrying more layers than an older pod allows
- * names a contract that pod does not answer, and the pod HOLDS it instead of
- * refusing it. Raised from 4 to 5 on 6 Dec 2026 (founder, plan 34bf6393 ask 1):
- * the live cells of a document come on demand as a fifth layer, `kit:cells`.
- * Raised from 5 to 6 on 7 Dec 2026 (wave eb60e1fd): the flow view is its own
- * layer, `kit:flow`, so it does not weigh on every frame.
+ * The most kit layers one bundle carries. 12 from frame contract 26 (6 before; 4 before 13):
+ * a library the kit and the layers share goes in a layer of its own, grouped
+ * by the modules that use it (kit+editor, editor+whiteboard, all three…), so
+ * a frame never loads a library it does not use (founder default, 3 Dec
+ * 2026). With the kit, the editor and the whiteboard that is up to 4 shared
+ * layers beside 2 body layers; 12 leaves room for more body layers and stays
+ * under the 16 modules one `renderers.hostModules` read may name.
  */
-export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 6;
+export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 12;
+/**
+ * The most modules one `renderers.hostModules` read may name (its router's
+ * input). A host reads each kit layer by name: every layer a bundle may carry
+ * must fit in one read (`RENDERER_BUNDLE_MAX_KIT_LAYERS` is at most this,
+ * pinned by a test).
+ */
+export const RENDERER_HOST_MODULES_READ_MAX = 16;
+/**
+ * The most code one bundle carries in all (host modules and cells): 16 MB,
+ * the control plane's renderer-bundle publish body (CP 45771cd3,
+ * `RENDERER_BUNDLE_PUBLISH_BODY_LIMIT_BYTES`). With 12 layers of up to 4 MB
+ * each, one frame could otherwise be handed far more than any host should
+ * inline into one srcdoc.
+ */
+export const RENDERER_BUNDLE_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 /**
  * A kit layer's working budget: 3 MiB of UTF-8, under the 4 MiB ceiling every
  * host module has. Like `RENDERER_BUNDLE_KIT_BUDGET_BYTES`, Synap's official
@@ -103,9 +117,24 @@ export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = Math.floor(
   3.9 * 1024 * 1024
 );
 
-/** The base kit's specifier, read as `cellModuleNeedsKit` reads it. */
-const IMPORTS_BASE_KIT = /["']@synap\/kit["']/;
-const KIT_LAYER_SPECIFIER = /["']@synap\/kit\/([a-z][a-z0-9-]{0,31})["']/g;
+/**
+ * An import of the base kit or of a kit layer: the quoted specifier right
+ * after `from`, after a bare `import`, or in `import(` (minified or not). A
+ * quoted "@synap/kit/x" anywhere else (an error message, a comment) is not an
+ * import: frame contract 26 reads the kit's and the layers' sources too
+ * (`cellModuleFrameKit`), and a published module may hold such a string.
+ */
+const IMPORT_OF = String.raw`(?:\bfrom|\bimport)\s*\(?\s*`;
+const IMPORTS_BASE_KIT = new RegExp(`${IMPORT_OF}["']@synap/kit["']`);
+const KIT_LAYER_SPECIFIER = new RegExp(
+  `${IMPORT_OF}["']@synap/kit/([a-z][a-z0-9-]{0,31})["']`,
+  "g"
+);
+
+/** Whether this code imports the base kit (`@synap/kit`), by import syntax only. */
+export function importsBaseKit(code: string): boolean {
+  return IMPORTS_BASE_KIT.test(code);
+}
 
 /** The host-module name of a kit layer (`editor` → `kit:editor`). */
 export function rendererKitLayerModule(layer: string): `kit:${string}` {
@@ -118,9 +147,9 @@ export function rendererKitLayerOf(module: string): string | null {
 }
 
 /**
- * The kit layers a cell's code imports (`@synap/kit/<layer>`), sorted, each
- * once. Read the way the base kit's import is read (`cellModuleNeedsKit`): a
- * quoted specifier anywhere in the source.
+ * The kit layers a module's code imports (`@synap/kit/<layer>`), sorted, each
+ * once. Read the way the base kit's import is read (`importsBaseKit`): an
+ * import or export-from specifier, never a string that only names one.
  */
 export function kitLayersImportedBy(code: string): string[] {
   const layers = new Set<string>();
@@ -430,6 +459,19 @@ export function validateRendererBundleDefinition(
         "hostModules",
         `A bundle carries at most ${RENDERER_BUNDLE_MAX_KIT_LAYERS} kit layers.`
       );
+    // The kit and its layers may import a layer (a shared one, frame contract
+    // 8): the frame embeds it with them (`cellModuleFrameKit`), so the bundle
+    // must carry it.
+    for (const name of ["kit", ...[...layers].map((l) => `kit:${l}`)]) {
+      const m = modules[name];
+      if (!isRecord(m) || !text(m.source)) continue;
+      for (const layer of kitLayersImportedBy(m.source))
+        if (!layers.has(layer))
+          add(
+            `hostModules.${name}`,
+            `The ${name} module imports @synap/kit/${layer}, and the bundle has no kit:${layer} module.`
+          );
+    }
   }
 
   /** Each layer's exports, by layer (only the well-formed lists). */
@@ -672,5 +714,20 @@ export function validateRendererBundleDefinition(
         add(`defaults.${name}`, `"${name}" is not a default slot.`);
     }
   }
+  // The whole definition's code (every host module and cell): one frame
+  // embeds only what it reaches, but 12 layers at 4 MB each would otherwise
+  // be admitted into one srcdoc.
+  let total = 0;
+  if (isRecord(modules))
+    for (const m of Object.values(modules))
+      if (isRecord(m) && text(m.source)) total += htmlByteLength(m.source);
+  if (Array.isArray(d.cells))
+    for (const cell of d.cells)
+      if (isRecord(cell) && text(cell.code)) total += htmlByteLength(cell.code);
+  if (total > RENDERER_BUNDLE_MAX_TOTAL_BYTES)
+    add(
+      "hostModules",
+      `The bundle's code is larger than ${RENDERER_BUNDLE_MAX_TOTAL_BYTES / (1024 * 1024)} MB in all.`
+    );
   return problems;
 }

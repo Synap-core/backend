@@ -53,7 +53,6 @@ import type {
 import {
   CELL_FRAME_MAX_BYTES,
   cellDeclaresInput,
-  cellModuleKitLayers,
   cellMayAct,
   type CellFrameProposed,
   type CellFrameReview,
@@ -228,9 +227,9 @@ export function ModuleCell({
   /** Its height until the cell says its own (`ModuleFrame`). */
   initialHeight?: number;
 }) {
-  // The kit layers the cell imports (`@synap/kit/editor`), read on demand.
-  const layers = useMemo(() => cellModuleKitLayers(source.code), [source.code]);
-  const modules = useHostModules(true, layers);
+  // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
+  // kit and layers import: frame contract 10), read on demand.
+  const modules = useHostModules(true, source.code);
   switch (modules.state) {
     case "loading":
       return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;

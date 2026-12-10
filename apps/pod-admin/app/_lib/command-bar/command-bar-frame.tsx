@@ -25,7 +25,6 @@
 
 import {
   buildCellModuleFrameSrcdoc,
-  cellModuleKitLayers,
   commandBarMessage,
   isCommandBarDismiss,
   parseFrameHotkey,
@@ -115,11 +114,8 @@ export function CommandBarFrame({
     { retry: false }
   );
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
-  const layers = useMemo(
-    () => (source ? cellModuleKitLayers(source.code) : []),
-    [source]
-  );
-  const modules = useHostModules(source !== null, layers);
+  // The kit layers it reaches (frame contract 26) are read from its code.
+  const modules = useHostModules(source !== null, source?.code ?? "");
   const ready = modules.state === "ready" ? modules : null;
   const refusal = useMemo(
     () =>
