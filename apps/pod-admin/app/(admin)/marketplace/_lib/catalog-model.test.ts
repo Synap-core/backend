@@ -26,6 +26,10 @@ describe("countNoun", () => {
     expect(countNoun("automation", 1)).toBe("1 automation");
     expect(countNoun("automation", 3)).toBe("3 automations");
     expect(countNoun("view", 2)).toBe("2 views");
+    // A capability's actions (its verbs) are not a registry kind: their
+    // curated plural, never the singular (founder dogfood of B1: "9 action").
+    expect(countNoun("verb", 1)).toBe("1 action");
+    expect(countNoun("verb", 9)).toBe("9 actions");
   });
 });
 

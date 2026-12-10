@@ -15,6 +15,7 @@ import {
   OBJECT_KIND_ALIASES,
   TOOL_KIND_LABELS,
   resolveObjectNoun,
+  resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import { formatRelative } from "../../../../lib/format";
 import type { CatalogSource, InstallOutcome } from "./types";
@@ -31,7 +32,7 @@ export function countNoun(kind: string, count: number): string {
   const word =
     count === 1
       ? (entry?.label ?? resolveObjectNoun(kind))
-      : (entry?.labelPlural ?? resolveObjectNoun(kind));
+      : (entry?.labelPlural ?? resolveObjectNounPlural(kind));
   return `${count} ${word.toLowerCase()}`;
 }
 
