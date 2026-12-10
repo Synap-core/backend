@@ -15,6 +15,7 @@
     "test:floor:record": "node scripts/test-floor.mjs --record",
     "tripwires": "node scripts/tripwires.mjs",
     "preflight": "node scripts/preflight.mjs",
+    "release": "node scripts/ci/release.mjs",
     "test:e2e": "pnpm --filter @synap/test-e2e test:e2e",
     "test:e2e:watch": "pnpm --filter @synap/test-e2e test:watch",
     "test:system": "pnpm build && tsx scripts/test-system.ts",
