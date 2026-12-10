@@ -50,6 +50,8 @@ export function destinationName(
   d: DestinationLike | null | undefined,
   locale: Locale = "en"
 ): string {
-  if (d && (d.kind === "s3" || d.kind === "rest")) return d.name;
-  return createT(locale, DESTINATION_CATALOGS)(destinationNameKey(d));
+  const t = createT(locale, DESTINATION_CATALOGS);
+  if (d === null || d === undefined) return t(destinationNameKey(d));
+  if (d.kind === "s3" || d.kind === "rest") return d.name;
+  return t(destinationNameKey(d));
 }

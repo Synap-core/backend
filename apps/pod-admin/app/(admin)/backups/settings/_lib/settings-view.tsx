@@ -406,7 +406,13 @@ function PlaceChip({
   const label = destinationName(place, useConsoleLocale());
   return (
     <span className="inline-flex items-center gap-0.5 rounded-md bg-default-100 pl-2 text-[12.5px]">
-      <span title={place.display ?? undefined}>{label}</span>
+      <span
+        title={
+          ("display" in place ? place.display : place.repository) ?? undefined
+        }
+      >
+        {label}
+      </span>
       <Button
         isIconOnly
         size="sm"
