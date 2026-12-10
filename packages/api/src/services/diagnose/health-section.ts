@@ -232,7 +232,7 @@ export async function readHealthSection(
   return { status: "ok", section, report };
 }
 
-// ── pod.health: the frame read (frame contract 25) ──────────────────────────
+// ── pod.health: the frame read (frame contract 26) ──────────────────────────
 
 /** PURE: whether `v` names a health section. */
 export function isHealthSection(v: unknown): v is HealthSectionKey {

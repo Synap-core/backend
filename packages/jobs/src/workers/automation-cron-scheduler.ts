@@ -22,6 +22,7 @@ import {
   setAutomationStatus,
 } from "@synap/database";
 import { getBoss } from "@synap/events";
+import { rootRunCause, startAutomationRun } from "../utils/automation-start.js";
 import { createLogger } from "@synap-core/core";
 import { nextCronRunAtFor } from "@synap/shared-utils";
 // The expiry predicate + the rule back-reference reader, IMPORTED from the
@@ -250,18 +251,12 @@ export async function handleAutomationCronScheduler(): Promise<void> {
 
       if (!run) continue;
 
-      // Enqueue execution
-      await boss.send("automation-execute", {
+      // Enqueue execution, through the one starter: a tick roots its own chain.
+      await startAutomationRun(boss, {
         runId: run.id,
         automationId: automation.id,
         workspaceId: automation.workspaceId,
-        automationContext: {
-          automationRunId: run.id,
-          automationId: automation.id,
-          chainDepth: 0,
-          rootRunId: run.id,
-          chainAutomationIds: [automation.id],
-        },
+        cause: rootRunCause(run.id, automation.id),
       });
 
       // Compute and set next run time. `runCount` is the executor's: it

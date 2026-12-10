@@ -13,7 +13,12 @@
  * ask-wire-schema.test.ts.
  */
 import { z } from "zod";
-import { ASK_CHOOSE_PRESENTATIONS } from "@synap-core/types/ask";
+import {
+  ASK_CHOOSE_PRESENTATIONS,
+  ASK_RISK_LEVELS,
+  ASK_STAKES,
+  ASK_URGENCIES,
+} from "@synap-core/types/ask";
 import { wireInputSchema } from "../tool-input.js";
 
 export const ASK_SKILL_REF = "system/synap/asks";
@@ -59,9 +64,9 @@ export const ASK_INPUT = z
     provide: OBJ.optional().describe(
       "provide: {kind:'connection',service} | {kind:'file',accept?} | {kind:'secret',name}"
     ),
-    risk: z.enum(["high", "medium", "low"]).optional(),
-    stakes: z.enum(["routine", "commitment"]).optional(),
-    urgency: z.enum(["today", "whenever"]).optional(),
+    risk: z.enum(ASK_RISK_LEVELS).optional(),
+    stakes: z.enum(ASK_STAKES).optional(),
+    urgency: z.enum(ASK_URGENCIES).optional(),
     answerBy: z.string().optional().describe("ISO-8601 with offset"),
     consequence: z.string().optional().describe("what the answer will DO"),
     reversible: z.boolean().optional(),

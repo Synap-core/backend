@@ -87,7 +87,9 @@ import {
   frameReviewKey,
   frameSurfaceKey,
   frameSurfaceOfKey,
+  isProjectFilterRefusal,
   reviewLens,
+  type FrameRead,
   type FrameSurface,
 } from "./frame-read-door";
 import { useFrameLinkDoor } from "./frame-link-door";
@@ -139,6 +141,12 @@ export interface ModuleFrameIdentity {
    * is another frame (the host keys the cell on it).
    */
   projectFilter?: string;
+  /**
+   * Called when the pod refuses a read of this frame because it cannot narrow
+   * it to `projectFilter` (`isProjectFilterRefusal`). The page says so with
+   * "Show all"; the frame itself still gets the error.
+   */
+  onProjectFilterRefused?: () => void;
 }
 
 /**
@@ -153,6 +161,8 @@ export function createModuleFrameHost(options: {
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
   projectFilter?: string;
+  /** See `ModuleFrameIdentity.onProjectFilterRefused`. */
+  onProjectFilterRefused?: () => void;
   theme: () => "light" | "dark";
   /** The console's language: the frame's words follow it (`synap:init` `locale`). */
   locale?: () => Locale;
@@ -229,19 +239,24 @@ export function createModuleFrameHost(options: {
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens (or the
     // surface the caller names: a kept version, previewed).
-    read: frameReadFor(
-      client,
-      options.readSurface ??
-        (identity.typeKey ? { kind: "cell", typeKey: identity.typeKey } : null),
-      {
-        workspaceId: lens.workspaceId,
-        projectId: lens.projectId ?? null,
-        ...(options.projectFilter
-          ? { projectFilter: options.projectFilter }
-          : {}),
-        // The person's opt-in rides the read only when they gave it.
-        ...reviewLens(options.review),
-      }
+    read: refusalAware(
+      frameReadFor(
+        client,
+        options.readSurface ??
+          (identity.typeKey
+            ? { kind: "cell", typeKey: identity.typeKey }
+            : null),
+        {
+          workspaceId: lens.workspaceId,
+          projectId: lens.projectId ?? null,
+          ...(options.projectFilter
+            ? { projectFilter: options.projectFilter }
+            : {}),
+          // The person's opt-in rides the read only when they gave it.
+          ...reviewLens(options.review),
+        }
+      ),
+      options.projectFilter ? options.onProjectFilterRefused : undefined
     ),
     // In review the leaf denies every write and every link, and reads sample
     // data unless the person opted in (`cellFrameReviewRead`).
@@ -262,6 +277,22 @@ export function createModuleFrameHost(options: {
       resize: options.onResize,
     },
   });
+}
+
+/** A read that tells the host when the pod refused its project filter, then fails as before. */
+function refusalAware(
+  read: FrameRead,
+  onRefused: (() => void) | undefined
+): FrameRead {
+  if (!onRefused) return read;
+  return async (op, params) => {
+    try {
+      return await read(op, params);
+    } catch (err) {
+      if (isProjectFilterRefusal(err)) onRefused();
+      throw err;
+    }
+  };
 }
 
 /** Our own words for a denial: the receipt says the hint, never these. */
@@ -1027,6 +1058,8 @@ export function ModuleFrame({
     run,
     client,
   });
+  const filterRefusedRef = useRef(identity.onProjectFilterRefused);
+  filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
   roomGateRef.current = liveRoom.gate;
   useEffect(() => {
@@ -1037,6 +1070,7 @@ export function ModuleFrame({
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
+      onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
       ...(proposedKey

@@ -3709,7 +3709,7 @@ export function toolDefinitions() {
           .enum(ASK_URGENCIES)
           .optional()
           .describe(
-            "A hint: today (default) | whenever. It can only LOWER the priority the pod derives: 'whenever' ranks the ask lower."
+            "A hint: now | today (default) | whenever. None RAISES the pod's priority: now ranks as today, whenever lower."
           ),
         answerBy: z
           .string()

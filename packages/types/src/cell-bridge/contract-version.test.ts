@@ -51,7 +51,8 @@ import {
  * 23 adds the block action (`act`) and one question of a session
  * (`sessions.ask`).
  * 24 adds the runs (`run_playbook`, `run_capability`), `ask.answer` and
- * four open kinds; 25 adds `pod.health`.
+ * four open kinds; 25 changes `engine.map`'s answer and the map
+ * selection's types, not the tables: its shape is 24's. 26 adds `pod.health`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -77,7 +78,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   22: "06b6d4dbb9d38cf9c4250ce5fc04540eae50740d1a1e7909dbc95929158c8752",
   23: "dde3e57d6605fd38e3a6027613ab207b1bc1862a8fcdbc1fecd13f3ddbcb4543",
   24: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
-  25: "b868256ae8bcbbe98e5b65cde03dbc3b75370b2310b99469ea1841e9ffb1ee0d",
+  25: "d46eb4af6ebc15db70dd1d57e7e4a401ebf73038cec6a1ad0ddb30b8d21ca201",
+  26: "PLACEHOLDER",
 };
 
 describe("the frame contract's version", () => {

@@ -20,7 +20,11 @@ import {
   OUTREACH_TOUCH_KIND,
 } from "@synap/database/interaction-kinds";
 import type { Reactor } from "./reactors.js";
-import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import {
+  chainCauseOf,
+  type AutomationChainCause,
+  type TransitionCause,
+} from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "side-effects" });
 
@@ -32,7 +36,18 @@ export interface SideEffectPayload {
   /** Pass null for workspace-less (hydration / pod-wide) operations. */
   workspaceId?: string | null;
   data?: Record<string, unknown>;
-  /** Automation chain tracking — prevents circular triggers */
+  /**
+   * The chain this emit belongs to, as THE cause record (reactions plan R2):
+   * the automation run or the reaction whose write it is. The matcher counts
+   * its depth and its self-cycle list, the same chain the reactions engine
+   * counts. Absent: nothing caused it.
+   */
+  cause?: TransitionCause;
+  /**
+   * The older form of `cause`. Nothing writes it since R2 (every door emits
+   * `cause`); still READ through `chainCauseOf` for one release, and removed
+   * with the other readers of the older form.
+   */
   automationContext?: AutomationChainCause;
   /**
    * Focus session that produced this event. When set, the automation-trigger
@@ -228,6 +243,9 @@ const automationTriggerMatchReactor: Reactor = {
     payload.subjectType === "external_message" ||
     (payload.subjectType === "entity_facet" && payload.action === "attach"),
   async handler(payload, { boss }) {
+    // The chain, as THE cause record whichever form the emit carried it in:
+    // the job carries only `cause` (R2).
+    const cause = chainCauseOf(payload);
     await boss.send("automation-trigger-match", {
       eventType: `${payload.subjectType}.${payload.action}.completed`,
       subjectId: payload.subjectId,
@@ -238,7 +256,7 @@ const automationTriggerMatchReactor: Reactor = {
       // — see the fingerprint warning on `SideEffectPayload.eventId`. Null for
       // an emit with no log row, which is the honest answer, not a loss.
       eventId: payload.eventId ?? null,
-      automationContext: payload.automationContext,
+      ...(cause ? { cause } : {}),
       sessionId: payload.sessionId ?? null,
       // Sync-origin payloads reach the matcher (so an opted-in automation can
       // still fire); the matcher, not this reactor, decides who skips.

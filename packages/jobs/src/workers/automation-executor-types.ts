@@ -4,59 +4,99 @@
  * module — and the main worker — can depend on the SAME `StepContext` /
  * `ExecutionPayload` shape without a circular import.
  */
-import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import type {
+  AutomationChainCause,
+  TransitionCause,
+} from "@synap-core/types/lifecycle";
 
+/**
+ * The run's chain as the code inside a run reads it, every link named under
+ * its wire names, plus what rides along with the run (none of it read by the
+ * depth or cycle guard). Built by the executor from the job
+ * (`runChainContextOf`, `utils/automation-start.ts`); never sent as is.
+ */
+export type RunChainContext = Required<AutomationChainCause> & {
+  /**
+   * The `events` row that fired this run (`automation_runs.trigger_event_id`,
+   * 0256). Absent for cron / manual / webhook runs, which have no triggering
+   * event. Carried for PROVENANCE only — the depth and cycle guards never
+   * read it — so a `playbook_run` step can stamp it onto the session it opens
+   * and back-stamp `events.session_id` on the event row.
+   */
+  triggerEventId?: string;
+  /**
+   * The focus session opened for this run (non-playbook-delegate automations
+   * only — see `executeAutomationFlow`). Threaded through delay-resumption
+   * re-enqueues so a suspended run reuses the SAME session on resume instead
+   * of opening a second one. Deliberately NOT inherited by `sub_automation`
+   * children — each chained automation run is its own reviewable unit and
+   * gets its own session.
+   */
+  focusSessionId?: string;
+  /** True when this run created the session fresh (vs. reusing a channel's
+   *  existing active session) — only the owner closes it at genuine finish. */
+  focusSessionOwned?: boolean;
+  /**
+   * The agent whose ladder judges this run's governed writes, set by the
+   * executor from `resolveAutomationPrincipal` (never from the payload): the
+   * automation's authoring agent, or null when the run is judged on its
+   * owner's rights (a person's own automation, or the exact steps its owner
+   * approved, 0466). The run always executes as the owner.
+   */
+  actorAgentUserId?: string | null;
+  /**
+   * The agent that wrote the automation (`agent_user_id`), for ATTRIBUTION
+   * only (the run session's agent, a created row's provenance). Set by the
+   * executor from `resolveAutomationPrincipal`; never read for governance.
+   */
+  authorAgentUserId?: string | null;
+  /**
+   * An agent asked for this run: `automations.trigger` called with an
+   * acting agent, or a parent's steps (`sub_automation`) judged under an
+   * agent's rules. Keeps the run under its automation's agent's rules even
+   * when a person approved its steps. Server-written only.
+   */
+  requestedByAgentUserId?: string | null;
+};
+
+/**
+ * What rides along with a run on its job, beside its cause. The principal
+ * (`actorAgentUserId`, `authorAgentUserId`) never does: the executor resolves
+ * it on every delivery.
+ */
+export type RunRideAlong = Pick<
+  RunChainContext,
+  | "triggerEventId"
+  | "focusSessionId"
+  | "focusSessionOwned"
+  | "requestedByAgentUserId"
+>;
+
+/**
+ * The `automation-execute` job, sent only by the one starter
+ * (`startAutomationRun`, `utils/automation-start.ts`).
+ */
 export interface ExecutionPayload {
   runId: string;
   automationId: string;
   workspaceId: string;
   /**
-   * The run's chain, every link named, plus what rides along with the run
-   * (none of it read by the depth or cycle guard).
+   * The run's own link in its chain, as THE cause record (`by:
+   * "automation"`, this run as `transitionId`). Every job the starter sends
+   * carries it.
    */
-  automationContext: Required<AutomationChainCause> & {
-    /**
-     * The `events` row that fired this run (`automation_runs.trigger_event_id`,
-     * 0256). Absent for cron / manual / webhook runs, which have no triggering
-     * event. Carried for PROVENANCE only — the depth and cycle guards never
-     * read it — so a `playbook_run` step can stamp it onto the session it opens
-     * and back-stamp `events.session_id` on the event row.
-     */
-    triggerEventId?: string;
-    /**
-     * The focus session opened for this run (non-playbook-delegate automations
-     * only — see `executeAutomationFlow`). Threaded through delay-resumption
-     * re-enqueues so a suspended run reuses the SAME session on resume instead
-     * of opening a second one. Deliberately NOT inherited by `sub_automation`
-     * children — each chained automation run is its own reviewable unit and
-     * gets its own session.
-     */
-    focusSessionId?: string;
-    /** True when this run created the session fresh (vs. reusing a channel's
-     *  existing active session) — only the owner closes it at genuine finish. */
-    focusSessionOwned?: boolean;
-    /**
-     * The agent whose ladder judges this run's governed writes, set by the
-     * executor from `resolveAutomationPrincipal` (never from the payload): the
-     * automation's authoring agent, or null when the run is judged on its
-     * owner's rights (a person's own automation, or the exact flow its owner
-     * approved, 0466). The run always executes as the owner.
-     */
-    actorAgentUserId?: string | null;
-    /**
-     * The agent that wrote the automation (`agent_user_id`), for ATTRIBUTION
-     * only (the run session's agent, a created row's provenance). Set by the
-     * executor from `resolveAutomationPrincipal`; never read for governance.
-     */
-    authorAgentUserId?: string | null;
-    /**
-     * An agent asked for this run: `automations.trigger` called with an
-     * acting agent, or a parent flow (`sub_automation`) judged under an
-     * agent's rules. Keeps the run under its automation's agent's rules even
-     * when a person approved its flow. Server-written only.
-     */
-    requestedByAgentUserId?: string | null;
-  };
+  cause?: TransitionCause;
+  /** What rides along with the run, beside its cause. */
+  runContext?: RunRideAlong;
+  /**
+   * The older wire form of the chain and its ride-alongs, for one release.
+   * READ when a job has no `cause` (queued before R2: a `delay` step can
+   * resume weeks later). WRITTEN beside `cause` by the starter, the same
+   * chain, only so an executor from before R2 still runs a job this one
+   * queued (rollback); never read when `cause` is there. Removed by the R2
+   * follow-up.
+   */
+  automationContext?: RunChainContext;
   /** For delay resumption: skip nodes that were already executed */
   completedNodeIds?: string[];
   /**

@@ -1,5 +1,5 @@
 /**
- * The pod's health by section (`pod.health`, frame contract 25), driven
+ * The pod's health by section (`pod.health`, frame contract 26), driven
  * through the frame read table (`runFrameReadOp`) into the ONE section read
  * (`readHealthSection` → `diagnoseHealthSection`) and the registry's rule
  * (`sectionMark`, `sectionTrend`), with only the pod-admin check, the

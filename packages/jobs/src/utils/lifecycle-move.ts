@@ -7,8 +7,9 @@
  * (`entity.transition`, `lifecycleMove`) → `applyStatusMove` (one
  * compare-and-set: columns = truth, `properties[slug]` = read projection, and
  * the owed event in the same transaction) → `dispatchLifecycleTransition`
- * (the ONE event, carrying the automation chain so the depth/cycle guards see
- * it, retried by the sweeper if delivery fails). A proposed move is filed as
+ * (the ONE event; the move carries the automation's chain as its `cause`, so
+ * the reactions engine and the matcher both see it; retried by the sweeper if
+ * delivery fails). A proposed move is filed as
  * `entity/transition`; its approval replays the move (api executor).
  *
  * The automation is the actor (`system`, strict compare-and-set), attributed to
@@ -34,8 +35,8 @@ import {
 import {
   dispatchLifecycleTransition,
   type SideEffectPayload,
-  type TransitionEmitContext,
 } from "@synap/events";
+import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { checkAutomationWriteOrPropose } from "./automation-governance.js";
 import { automationMovesSentence } from "@synap-core/types/proposals";
 
@@ -261,18 +262,12 @@ export async function moveStatusFromAutomation(input: {
     sessionId: ctx?.focusSessionId ?? null,
     reason: input.reason ?? null,
     lensWorkspaceId: input.workspaceId,
-    // Replayed by the dispatcher, so a retried delivery keeps the chain.
-    emitContext: (ctx
-      ? {
-          automationContext: {
-            automationRunId: ctx.automationRunId,
-            automationId: ctx.automationId,
-            chainDepth: ctx.chainDepth,
-            rootRunId: ctx.rootRunId,
-            chainAutomationIds: ctx.chainAutomationIds,
-          },
-        }
-      : {}) satisfies TransitionEmitContext,
+    // ONE CHAIN (reactions plan R2): the move carries the run's own link as
+    // THE cause record (`by: "automation"`), stored on the transition. The
+    // reactions engine continues the chain from it, and the dispatcher hands
+    // the same cause to the matcher (a retried delivery reads it off the
+    // outbox row), so a loop through both engines stops at one cap.
+    ...(ctx ? { cause: causeOfAutomationChain(ctx) } : {}),
   });
   if (result.status === "moved") {
     await dispatchLifecycleTransition(result.transition.transitionId);

@@ -1065,7 +1065,12 @@ export interface FocusSessionExpectedOutput {
     | "withdrawn"
     | "session_ended"
     | "not_asked"
-    | "param_supplied";
+    | "param_supplied"
+    | "lapsed"
+    | "resolved"
+    | "merged"
+    | "answered_elsewhere"
+    | "dropped";
   /**
    * WHERE to go for this deliverable — an in-pod object or an external link.
    * ONE union, two arms; nothing else (free text is `why`).

@@ -178,6 +178,47 @@ export function causeOfAutomationChain(
 }
 
 /**
+ * An automation's hop under its wire names, from THE cause record: the
+ * inverse of {@link causeOfAutomationChain}, for the code inside a run that
+ * still reads its chain under those names. `null` for a cause that is not an
+ * automation's (a reaction's names no run).
+ */
+export function automationChainOfCause(
+  cause: TransitionCause
+): Required<AutomationChainCause> | null {
+  if (cause.by !== "automation" || !cause.automationId) return null;
+  return {
+    automationRunId: cause.transitionId,
+    automationId: cause.automationId,
+    chainDepth: cause.depth,
+    rootRunId: cause.chainId,
+    chainAutomationIds: cause.seenAutomationIds ?? [],
+  };
+}
+
+/**
+ * THE chain a payload carries (reactions plan R2): its `cause`, else, for one
+ * release, the older wire form `automationContext` that jobs queued before R2
+ * still hold. `null` = nothing caused it (a person's or an agent's own act).
+ * Every reader of a queued chain goes through this, so removing the old form
+ * is one deletion here.
+ */
+export function chainCauseOf(
+  payload:
+    | {
+        cause?: TransitionCause | null;
+        automationContext?: AutomationChainCause | null;
+      }
+    | null
+    | undefined
+): TransitionCause | null {
+  if (payload?.cause) return payload.cause;
+  return payload?.automationContext
+    ? causeOfAutomationChain(payload.automationContext)
+    : null;
+}
+
+/**
  * ONE TRANSITION SHAPE (status-flow plan W1): what every status move carries,
  * whatever moved. Emitted as `<subjectType>.transition.completed`
  * (`entity.transition.completed`, `track.…`, `focus_session.…`).
@@ -354,6 +395,7 @@ export {
   holdProblem,
   holdDevMovesRef,
   holdDevRefLabel,
+  untilFactLabel,
   holdWokenBy,
   parseHoldDevRef,
   parseHoldMovesRef,

@@ -35,6 +35,31 @@ export const GRAPH_SKELETON_TITLE_MAX = 60;
 /** The longest `version` a frame may pass back. */
 export const GRAPH_SKELETON_VERSION_MAX = 64;
 
+/**
+ * The renderer-bundle cell pod admin's Entities page places to draw the
+ * whole graph (`cell:<bundle slug>:entity-graph`, `bundleCellKey`).
+ */
+export const WHOLE_GRAPH_CELL = "entity-graph";
+
+/**
+ * Is `typeKey` the Entities page's own whole-graph cell: the `entity-graph`
+ * of the pod's active renderer bundle (`bundleSlug`, the one host set), the
+ * cell pod admin places (`bundleCellKey`)? Only that cell may read a pod
+ * admin's pod-wide graph (founder, 9 Dec 2026: a cell under review, a cell
+ * version, a draft or any other package's cell reads what the person reads
+ * as a person, never the admin-wide graph). No bundle: never.
+ */
+export function isWholeGraphCellKey(
+  typeKey: string,
+  bundleSlug: string | null
+): boolean {
+  return (
+    typeof bundleSlug === "string" &&
+    bundleSlug.length > 0 &&
+    typeKey === `cell:${bundleSlug}:${WHOLE_GRAPH_CELL}`
+  );
+}
+
 export interface GraphSkeletonNodes {
   /** Each thing's id. */
   id: string[];

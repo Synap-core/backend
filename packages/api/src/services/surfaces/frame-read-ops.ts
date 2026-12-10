@@ -274,7 +274,8 @@ export async function runFrameReadOp(
   op: CellBridgeReadOp,
   p: Params,
   workspaceId: string | null,
-  projectFilter?: string | null
+  projectFilter?: string | null,
+  surface?: { placedWholeGraph?: boolean }
 ): Promise<unknown> {
   if (projectFilter) {
     if (!workspaceId) {
@@ -918,7 +919,7 @@ export async function runFrameReadOp(
         await podHealthRouter.createCaller(ctx).forecasts()
       );
     }
-    // ── The pod's health by section (frame contract 25): the index, or one
+    // ── The pod's health by section (frame contract 26): the index, or one
     // section through `readHealthSection`, the ONE read `synap_diagnose
     // type:<section>` and the verb `pod_health.read_section` make. Pod-wide:
     // the lens is not read. A pod admin's read: anyone else gets FORBIDDEN; a
@@ -984,7 +985,11 @@ export async function runFrameReadOp(
       const { readGraphSkeleton } = await import("./frame-maps.js");
       return readGraphSkeleton(
         ctx,
-        { workspaceId, projectId: narrowTo ?? null },
+        {
+          workspaceId,
+          projectId: narrowTo ?? null,
+          placedWholeGraph: surface?.placedWholeGraph === true,
+        },
         heldVersion(p.version)
       );
     }
@@ -1106,12 +1111,18 @@ export async function readProjectGraphSkeleton(
   ctx: Context,
   projectId: string,
   p: Params,
-  inSpaces?: readonly string[]
+  inSpaces?: readonly string[],
+  placedWholeGraph = false
 ): Promise<GraphSkeletonRead> {
   const { readGraphSkeleton } = await import("./frame-maps.js");
   return readGraphSkeleton(
     ctx,
-    { workspaceId: null, projectId, ...(inSpaces ? { inSpaces } : {}) },
+    {
+      workspaceId: null,
+      projectId,
+      ...(inSpaces ? { inSpaces } : {}),
+      placedWholeGraph,
+    },
     heldVersion(p.version)
   );
 }
@@ -1151,6 +1162,9 @@ export async function runEngineAcrossProjectSpaces(
 ): Promise<EngineMapAnswer> {
   const read = spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES);
   const answers = await Promise.all(read.map((ws) => run(ws)));
-  const merged = mergeEngineMaps(answers as EngineMapAnswer[]);
-  return spaces.length > read.length ? { ...merged, cut: true } : merged;
+  // Spaces past the cap cut it before the merge, so no process is claimed
+  // "started by a person" that a space left out might start.
+  return mergeEngineMaps(answers as EngineMapAnswer[], {
+    cut: spaces.length > read.length,
+  });
 }

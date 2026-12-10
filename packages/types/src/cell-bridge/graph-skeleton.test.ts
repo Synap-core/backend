@@ -20,6 +20,7 @@ import {
   MAP_SELECTION_TYPES,
   graphSkeletonAnswer,
   graphSkeletonTitle,
+  isWholeGraphCellKey,
   parseGraphSkeleton,
   parseMapSelection,
 } from "./index.js";
@@ -185,6 +186,27 @@ describe("parseGraphSkeleton", () => {
       expect(() => parseGraphSkeleton(answer)).toThrow(
         "The graph could not be read."
       );
+    }
+  });
+});
+
+describe("isWholeGraphCellKey", () => {
+  it("is the active bundle's entity-graph cell, nothing else", () => {
+    expect(
+      isWholeGraphCellKey(
+        "cell:synap-renderers:entity-graph",
+        "synap-renderers"
+      )
+    ).toBe(true);
+    for (const [key, slug] of [
+      // Another package's cell with the same name (a marketplace install).
+      ["cell:my-pack:entity-graph", "synap-renderers"],
+      ["cell:synap-renderers:data-map", "synap-renderers"],
+      ["generated:entity-graph", "synap-renderers"],
+      ["cell:synap-renderers:entity-graph", null],
+      ["cell::entity-graph", ""],
+    ] as const) {
+      expect(isWholeGraphCellKey(key, slug), key).toBe(false);
     }
   });
 });

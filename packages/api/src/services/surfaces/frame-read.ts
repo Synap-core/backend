@@ -153,6 +153,7 @@ import {
   pickBridgeParams,
   storedDeclaredReads,
   type CellBridgeDeclaredReads,
+  isWholeGraphCellKey,
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
 import { canRead, userPrincipal, type Principal } from "../../access/door.js";
@@ -165,6 +166,7 @@ import {
   listProjectSpaceIds,
 } from "../../utils/project-workspace.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { readActiveRendererBundleSlug } from "../renderers/read-renderer-bundle.js";
 import {
   runAcrossProjectSpaces,
   readProjectDataKinds,
@@ -1070,7 +1072,8 @@ export async function frameRead(
         ctx,
         input.projectId,
         params,
-        limited ? projectSpaces.ids : undefined
+        limited ? projectSpaces.ids : undefined,
+        await placedWholeGraphFor(op, input.surface)
       );
     }
     if (op === "work.graph") {
@@ -1088,5 +1091,33 @@ export async function frameRead(
       projectSpaces.names
     );
   }
-  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter);
+  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter, {
+    placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+  });
+}
+
+/**
+ * Is this frame the Entities page's own placed whole-graph cell? Only a
+ * `cell` surface naming the active renderer bundle's `entity-graph`
+ * (`isWholeGraphCellKey` with `bundleSlug`). A proposal or a cell version
+ * under review ("Run with my data" included), a draft, a page, a board or
+ * another package's cell is not: there a pod admin reads what they read as
+ * a person (founder, 9 Dec 2026: "No, own floor only").
+ */
+export function placedWholeGraph(
+  surface: FrameSurface,
+  bundleSlug: string | null
+): boolean {
+  return (
+    surface.kind === "cell" && isWholeGraphCellKey(surface.typeKey, bundleSlug)
+  );
+}
+
+/** `placedWholeGraph` for a `graph.skeleton` read, the bundle read once, only then. */
+async function placedWholeGraphFor(
+  op: string,
+  surface: FrameSurface
+): Promise<boolean> {
+  if (op !== "graph.skeleton" || surface.kind !== "cell") return false;
+  return placedWholeGraph(surface, await readActiveRendererBundleSlug());
 }
