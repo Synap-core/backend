@@ -459,7 +459,8 @@ export const MessagingAccountPayload = z.object({
  * The matcher's webhook branch reads it.
  */
 export const ExternalWebhookReceivedPayload = z.object({
-  subscriptionId: id,
+  /** The source subscription; null for a delivery stored with none. */
+  subscriptionId: id.nullable(),
   /** What the outside service sent, as received. */
   payload: z.unknown(),
   event: z.string().optional(),
@@ -521,6 +522,8 @@ export const InboxItemReceivedPayload = z.object({
   timestamp: z.string().optional(),
   deepLink: z.string().optional(),
   rawData: z.unknown().optional(),
+  /** The stored delivery this item was built from (`inbound_deliveries.id`). */
+  inboundDeliveryId: id.optional(),
 });
 
 export const InboxItemAnalyzedPayload = z.object({

@@ -780,7 +780,10 @@ const EmittedEventTypes = {
     domain: "Inbox",
     description: "A new item arrived from an external integration.",
     filterKeys: ["provider", "type"],
-    subject: { type: "inbox_item", id: "the inbox item" },
+    subject: {
+      type: "inbox_item",
+      id: "the stored delivery (`inbound_deliveries.id`, also `inboundDeliveryId`), stable across retries",
+    },
     payload: P.InboxItemReceivedPayload,
     source: "connector:n8n",
     class: "fact",
@@ -1101,7 +1104,10 @@ const EmittedEventTypes = {
     description:
       "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.",
     filterKeys: ["event"],
-    subject: { type: "external_webhook", id: "the source subscription" },
+    subject: {
+      type: "external_webhook",
+      id: "the source subscription, else the stored delivery",
+    },
     payload: P.ExternalWebhookReceivedPayload,
     source: "connector:*",
     class: "fact",

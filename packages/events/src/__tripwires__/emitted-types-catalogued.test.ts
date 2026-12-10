@@ -102,9 +102,9 @@ const UNRESOLVED_CEILING: Record<string, number> = {
   emitSideEffects: 7,
   recordDomainMutation: 5,
   // `fanOutSideEffects(payload, skip)` in lifecycle-transition.ts and
-  // side-effects.ts (a variable), and `fanOutSideEffects(build(row))` in
-  // inbound-delivery.ts (its builder is read by the builder pass).
-  fanOutSideEffects: 3,
+  // side-effects.ts: a variable payload. A call with a payload BUILDER
+  // (`inbound-delivery.ts`) is read by the builder pass, not counted here.
+  fanOutSideEffects: 2,
   auditLog: 14,
   createUnifiedEvent: 3,
   logEvent: 1,
@@ -344,6 +344,12 @@ function scan(): Scan {
     const isDefinition = (i: number) =>
       /function\s*$|\.\s*$/.test(src.slice(Math.max(0, i - 30), i));
 
+    const builderNames = [
+      ...src.matchAll(
+        /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\b/g
+      ),
+    ].map((b) => b[1]!);
+
     for (const door of [
       "emitSideEffects",
       "recordDomainMutation",
@@ -354,6 +360,18 @@ function scan(): Scan {
       const withPhase = door === "auditLog" || door === "createUnifiedEvent";
       for (const m of src.matchAll(new RegExp(`\\b${door}\\(`, "g"))) {
         if (isDefinition(m.index!)) continue;
+        // `fanOutSideEffects(build(row))` hands a stored row's payload BUILDER
+        // (`function build(…): SideEffectPayload`): the builder pass below
+        // reads its type, so this call is not an unresolved site.
+        if (
+          FAN_OUT_DOORS.has(door) &&
+          builderNames.some((n) =>
+            new RegExp(`^\\(\\s*${n}\\s*\\(`).test(
+              src.slice(m.index! + door.length, m.index! + door.length + 80)
+            )
+          )
+        )
+          continue;
         const obj = firstObject(m.index! + door.length);
         let values: string[] | null = null;
         if (obj !== null) {
