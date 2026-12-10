@@ -549,7 +549,8 @@ fresh_second
 ct sh -c '. "$1"; backup_run scheduled' _ "$SAFETY" >"$T/out" 2>&1; rc=$?
 [ "$rc" = 0 ] && calls_since "$m" | grep "^restic backup" | grep >/dev/null -- "--tag trigger:scheduled" \
     && ok "the loop's push (backup_run scheduled) is tagged trigger:scheduled" || bad "scheduled tag: rc=$rc $(calls_since "$m" | grep '^restic backup')"
-grep -qE '^ +if backup_run scheduled ' "$SAFETY" && ok "backup_loop pushes as scheduled" || bad "backup_loop does not call backup_run scheduled"
+grep -qE '^ +if backup_run "\$cycle" ' "$SAFETY" && grep -qE '^ +local every why cycle=scheduled$' "$SAFETY" \
+    && ok "backup_loop pushes as scheduled (manual only for a copy asked for now, W2b)" || bad "backup_loop does not call backup_run scheduled"
 
 echo "── U. lowest priority, and an unchanged hour pushes nothing (finding 8e977380, decision D4 109ff6c8)"
 sched() { ct "$@" sh -c '. "$1"; backup_run scheduled' _ "$SAFETY"; }
