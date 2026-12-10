@@ -114,11 +114,6 @@ import { listEnabledWorkers } from "./workers.js";
 import { readPlaybookSkills } from "./playbook-skills.js";
 import { requiresOf } from "./requires-of.js";
 import { readPreApprovedVersion } from "./pre-approved-run.js";
-import {
-  filterUsedInSpace,
-  spaceAutomationCandidatesWhere,
-  SPACE_AUTOMATION_SCAN_CAP,
-} from "../automations/space-relevance.js";
 
 const logger = createLogger({ module: "process-read" });
 
@@ -512,6 +507,13 @@ async function readAutomationsOutside(
     .innerJoin(playbooks, eq(playbooks.id, playbookAutomations.playbookId))
     .where(and(access.predicate(playbooks), ne(playbooks.status, "archived")));
   const inSpace = narrowSpace !== "all" && narrowSpace !== null;
+  // Lazy: space-relevance reaches the space-contract chain, which imports the
+  // playbooks router back (a load-time cycle: `updateInputSchema` undefined).
+  const {
+    filterUsedInSpace,
+    spaceAutomationCandidatesWhere,
+    SPACE_AUTOMATION_SCAN_CAP,
+  } = await import("../automations/space-relevance.js");
   const space =
     narrowSpace === "all"
       ? undefined
