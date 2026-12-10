@@ -40,6 +40,8 @@ import {
   lifecycleTransitionOutbox,
   sessionStageRuns,
   sessionRunners,
+  links,
+  tools,
   apiKeys,
 } from "@synap/database/schema";
 import { handlePlaybookRunReaper } from "../playbook-run-reaper.js";
@@ -67,12 +69,14 @@ const closed: string[] = [];
  * An IS run started 3 hours ago, its session quiet as long. `agent`: its step
  * is handed to an agent on a computer; `keyAgeMin` = its key was last used
  * that many minutes ago; `runner` = its runner row on the session, last seen
- * `ageMin` minutes ago, in `state` (null = no agent step).
+ * `ageMin` minutes ago, in `state`; `dispatch` = it is bound for dispatch to
+ * an external-agent tool in that `status` (null = no agent step).
  */
 async function isRun(
   agent: {
     keyAgeMin?: number;
     runner?: { ageMin: number; state: string | null };
+    dispatch?: { toolStatus: string };
   } | null
 ): Promise<{ run: string; sess: string }> {
   const sess = randomUUID();
@@ -92,6 +96,19 @@ async function isRun(
       `insert into api_keys (id, user_id, key_type, last_used_at)
        values ($1, $2, 'hub_inbound', now() - ($3::int * interval '1 minute'))`,
       [randomUUID(), agentId, agent.keyAgeMin]
+    );
+  }
+  if (agent?.dispatch) {
+    const tool = randomUUID();
+    await q(
+      `insert into tools (id, name, kind, executor, status, config)
+       values ($1, 'provider', 'external', 'external-agent', $2, '{}'::jsonb)`,
+      [tool, agent.dispatch.toolStatus]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type)
+       values ($1, 'participant', $2, 'tool', $3, 'dispatched_via')`,
+      [randomUUID(), agentId, tool]
     );
   }
   if (agent?.runner) {
@@ -138,6 +155,8 @@ beforeAll(async () => {
     lifecycleTransitionOutbox,
     sessionStageRuns,
     sessionRunners,
+    links,
+    tools,
     apiKeys,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
@@ -154,7 +173,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   closed.length = 0;
   await h.client!.exec(
-    "delete from focus_sessions; delete from playbook_runs; delete from session_stage_runs; delete from lifecycle_transition_outbox; delete from api_keys; delete from session_runners;"
+    "delete from focus_sessions; delete from playbook_runs; delete from session_stage_runs; delete from lifecycle_transition_outbox; delete from api_keys; delete from session_runners; delete from links; delete from tools;"
   );
 });
 
@@ -179,5 +198,14 @@ describe("a step handed to a computer agent", () => {
     expect(closed.sort()).toEqual(
       [keyOnly.sess, quiet.sess, ended.sess, noAgent.sess].sort()
     );
+  });
+
+  it("a step handed to an agent reached by dispatch through a binding that works is exempt; an inactive binding is not", async () => {
+    // Its provider works the step and writes no runner row (review of #1805).
+    const bound = await isRun({ dispatch: { toolStatus: "active" } });
+    const broken = await isRun({ dispatch: { toolStatus: "inactive" } });
+    await handlePlaybookRunReaper();
+    expect(await statusOf(bound.run)).toBe("running");
+    expect(await statusOf(broken.run)).toBe("failed");
   });
 });
