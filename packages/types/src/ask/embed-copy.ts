@@ -17,7 +17,7 @@ const en = {
   "broken.line": "This question can’t be shown: its reference is incomplete.",
   "unfiled.label": "Question not sent yet",
   "unfiled.line":
-    "This question hasn’t been sent yet, so nobody can answer it here. It’s asked once it’s sent from a {noun}.",
+    "This question hasn’t been sent yet, so nobody can answer it here. It’s asked once it’s sent from the {noun} that wrote it.",
   "unfiled.door": "See the questions sent to you",
   "closed.line": "This question was closed without an answer.",
   "elsewhere.line": "This one is answered on the {noun}’s own page.",
@@ -44,7 +44,7 @@ const fr: Catalog<typeof en> = {
     "Cette question ne peut pas s’afficher : sa référence est incomplète.",
   "unfiled.label": "Question pas encore envoyée",
   "unfiled.line":
-    "Cette question n’a pas encore été envoyée : personne ne peut y répondre ici. Elle sera posée une fois envoyée depuis un {noun}.",
+    "Cette question n’a pas encore été envoyée : personne ne peut y répondre ici. Elle sera posée une fois envoyée depuis le {noun} qui l’a écrite.",
   "unfiled.door": "Voir les questions qui vous sont envoyées",
   "closed.line": "Cette question a été clôturée sans réponse.",
   "elsewhere.line": "On y répond depuis la page du {noun}.",

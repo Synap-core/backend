@@ -16,6 +16,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { askFingerprint, type Ask } from "@synap-core/types/ask";
+import {
+  nounInSentence,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 
 const { calls, buttons, toasts, mutations, SESSION } = vi.hoisted(() => ({
   SESSION: "6f1c2c1e-0000-4000-8000-000000000001",
@@ -449,7 +453,8 @@ describe("every other state says what it is", () => {
     const words = text(html);
     expect(words).toContain(ASK.prompt);
     expect(words).toContain("hasn’t been sent yet");
-    expect(words).toContain("sent from a session");
+    const noun = nounInSentence(resolveObjectNoun("session"));
+    expect(words).toContain(`sent from the ${noun} that wrote it`);
     expect(words).toContain(PROSE);
     // No jargon.
     expect(words).not.toMatch(/reference|definition|materiali[sz]e|slot/i);
