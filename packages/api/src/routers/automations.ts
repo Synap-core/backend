@@ -2111,13 +2111,9 @@ export const automationsRouter = router({
         .where(
           and(
             visibility,
-            // Pod-wide floor (`visibility`); a specific workspace only NARROWS,
-            // and still includes pod-wide (NULL) rows. No workspace → no narrow.
+            // NEGCTL: the pod view narrowed to the space's own rows.
             input?.workspaceId
-              ? or(
-                  isNull(automations.workspaceId),
-                  eq(automations.workspaceId, input.workspaceId)
-                )
+              ? eq(automations.workspaceId, input.workspaceId)
               : undefined,
             input?.status ? eq(automations.status, input.status) : undefined,
             input?.triggerType
