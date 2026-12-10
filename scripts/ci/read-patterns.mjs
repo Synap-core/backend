@@ -43,6 +43,26 @@
  *    the column out itself (`withDefaultColumns`, unit-tested), and a
  *    relational `with: { document: … }`.
  *
+ * 5. `subquery-unqualified-column`: a WRONG read, not a slow one. In a
+ *    single-table select (no join) or a write's `.returning({…})`, drizzle
+ *    prints each column placed DIRECTLY in a selected `sql` template bare
+ *    (`${focusSessions.id}` becomes `"id"`: drizzle-orm 0.45 pg-core
+ *    `buildSelection`, `isSingleTable`). Inside a subquery of that template a
+ *    bare name resolves to the INNER table first (`pr.id`, `bl.id`), and
+ *    `cm.channel_id = "channel_id"` is always true. It shipped twice (finding
+ *    6046b8d0; fixed by backend#1791 in nobody-running.ts and owed-outputs.ts).
+ *    Fix: spell the outer column qualified,
+ *    `${focusSessions}.${drizzleSql.identifier(focusSessions.id.name)}`, or
+ *    hard-code `"focus_sessions"."id"`. Seen: a `${<from table>.<col>}`
+ *    placeholder inside `(SELECT …)` (also `EXISTS (SELECT`, `ARRAY(SELECT`)
+ *    of a template that is a selected field, directly, through `.as()` /
+ *    `.mapWith()`, or through a same-file `const` (one level).
+ *    Not seen: a field object built in another module, a join added later to
+ *    a `$dynamic()` query (it would make the select multi-table, so a site
+ *    there is a false positive), a subquery spliced in from a nested template
+ *    (a nested `sql` keeps its columns qualified: drizzle maps only the
+ *    field's own chunks, so that form is correct and is not reported).
+ *
  * Static analysis on the TypeScript AST (drizzle builder chains, the
  * relational `db.query.<table>.findMany` API, and SQL text in template and
  * string literals). Regex is used only on SQL TEXT, never to find the code
@@ -84,6 +104,7 @@ export const PATTERNS = /** @type {const} */ ([
   "key-cast-to-text",
   "proposal-data-whole",
   "document-working-state",
+  "subquery-unqualified-column",
 ]);
 
 export const MARKER = "read-guard:";
@@ -280,6 +301,10 @@ const FROM_METHODS = new Set([
   "innerJoinLateral",
   "leftJoinLateral",
 ]);
+
+const JOIN_METHODS = new Set([...FROM_METHODS].filter((m) => m !== "from"));
+const WRITE_ROOTS = new Set(["insert", "update", "delete"]);
+const FIELD_WRAPPERS = new Set(["as", "mapWith", "inlineParams"]);
 
 const isSqlTag = (tag) => /(^|\.)(sql|drizzleSql|raw)$/i.test(tag);
 
@@ -657,6 +682,47 @@ export function findReadPatternSites(fileName, text) {
         if (whole) add("proposal-data-whole", line, "query.proposals.findMany");
       }
     }
+    // ── a single-table select prints a field's columns bare ───────────────
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      (n.expression.name.text === "from" ||
+        n.expression.name.text === "returning") &&
+      n.arguments.length >= 1
+    ) {
+      const calls = chainOf(n);
+      const root = calls[0];
+      const rootMethod = methodOf(root);
+      const multiTable = calls.some(
+        (c) =>
+          JOIN_METHODS.has(methodOf(c)) ||
+          (WRITE_ROOTS.has(rootMethod) && methodOf(c) === "from")
+      );
+      let sel;
+      let outer;
+      if (n.expression.name.text === "from" && SELECT_ROOTS.has(rootMethod)) {
+        sel =
+          rootMethod === "selectDistinctOn"
+            ? root.arguments[1]
+            : root.arguments[0];
+        outer = n.arguments[0];
+      } else if (
+        n.expression.name.text === "returning" &&
+        WRITE_ROOTS.has(rootMethod)
+      ) {
+        sel = n.arguments[0];
+        outer = root.arguments[0];
+      }
+      if (sel && outer && !multiTable)
+        // Reported on the line the template starts on (a marker goes above
+        // it: inside the template it would be SQL text).
+        for (const site of bareOuterColumnSites(sf, sel, outer.getText(sf)))
+          add(
+            "subquery-unqualified-column",
+            lineOf(site.template.parent.getStart(sf)),
+            `\${${site.column.getText(sf)}} inside a subquery of a single-table select prints bare`
+          );
+    }
     // ── SQL text in literals ──────────────────────────────────────────────
     if (
       ts.isTemplateExpression(n) ||
@@ -769,6 +835,148 @@ function findConstObject(sf, name) {
   return found;
 }
 
+/** Same-file variable initializers named `name` (every declaration, any scope). */
+function findInitializers(sf, name) {
+  const out = [];
+  const visit = (n) => {
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.name.text === name &&
+      n.initializer
+    )
+      out.push(n.initializer);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+/** The `sql` templates a selected field evaluates to: direct, `.as()`/`.mapWith()`, a ternary, a same-file const (one level). */
+function fieldTemplates(sf, expr, depth = 0) {
+  let e = expr;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(e) ||
+      ts.isAsExpression(e) ||
+      ts.isSatisfiesExpression(e) ||
+      ts.isNonNullExpression(e)
+    )
+      e = e.expression;
+    else if (
+      ts.isCallExpression(e) &&
+      ts.isPropertyAccessExpression(e.expression) &&
+      FIELD_WRAPPERS.has(e.expression.name.text)
+    )
+      e = e.expression.expression;
+    else break;
+  }
+  if (ts.isTaggedTemplateExpression(e))
+    return isSqlTag(e.tag.getText(sf)) && ts.isTemplateExpression(e.template)
+      ? [e.template]
+      : [];
+  if (ts.isConditionalExpression(e))
+    return [
+      ...fieldTemplates(sf, e.whenTrue, depth),
+      ...fieldTemplates(sf, e.whenFalse, depth),
+    ];
+  if (ts.isIdentifier(e) && depth < 1)
+    return findInitializers(sf, e.text).flatMap((i) =>
+      fieldTemplates(sf, i, depth + 1)
+    );
+  return [];
+}
+
+const RELATION_RE =
+  /\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:\$\{@(\d+)\}|(?!LATERAL\b)([A-Za-z_][\w.]*)(?![\w.]|\s*\())/gi;
+
+/**
+ * The placeholders `${<outer>.<col>}` that sit inside a subquery of a
+ * selected field's own template, where that subquery (or one around it, up to
+ * the field) reads a TABLE: `FROM ${table}`, `FROM table alias`, `JOIN …`.
+ * Only a table can hold a column of the same name; a subquery over a function
+ * (`jsonb_array_elements(…) AS s(v)`, `unnest(…) AS x`) or a derived table
+ * names its own columns, so a bare outer name there still reaches the outer
+ * row and is not reported. Parentheses are counted on the literal text,
+ * outside '…' strings; a `(` directly followed by SELECT opens a subquery.
+ */
+function bareOuterColumnSites(sf, sel, outerText) {
+  let obj = sel;
+  if (ts.isIdentifier(sel)) obj = findConstObject(sf, sel.text) ?? sel;
+  if (!ts.isObjectLiteralExpression(obj)) return [];
+  const sites = [];
+  for (const prop of obj.properties) {
+    const value = ts.isPropertyAssignment(prop)
+      ? prop.initializer
+      : ts.isShorthandPropertyAssignment(prop)
+        ? prop.name
+        : null;
+    if (!value) continue;
+    for (const tpl of fieldTemplates(sf, value)) {
+      // The template as one text, each `${expr}` as `${@<i>}`.
+      const spans = tpl.templateSpans.map((sp) => {
+        let ex = sp.expression;
+        while (ts.isParenthesizedExpression(ex)) ex = ex.expression;
+        return ex;
+      });
+      let full = tpl.head.text;
+      const at = [];
+      tpl.templateSpans.forEach((sp, i) => {
+        at.push(full.length);
+        full += "${@" + i + "}" + sp.literal.text;
+      });
+      // Balanced parentheses outside strings; `select` marks a subquery.
+      const pairs = [];
+      const open = [];
+      let inString = false;
+      for (let i = 0; i < full.length; i++) {
+        const ch = full[i];
+        if (ch === "'") inString = !inString;
+        else if (inString) continue;
+        else if (ch === "(")
+          open.push({
+            open: i,
+            select: /^\s*SELECT\b/i.test(full.slice(i + 1)),
+          });
+        else if (ch === ")" && open.length)
+          pairs.push({ ...open.pop(), close: i });
+      }
+      const readsTable = (pr) => {
+        let own = "";
+        for (let i = pr.open + 1; i < pr.close; i++)
+          if (
+            !pairs.some(
+              (q) =>
+                q.open > pr.open &&
+                q.close < pr.close &&
+                i > q.open &&
+                i < q.close
+            )
+          )
+            own += full[i];
+        for (const m of own.matchAll(RELATION_RE)) {
+          if (m[2] !== undefined) return true;
+          const ex = spans[Number(m[1])];
+          if (ex && ts.isIdentifier(ex)) return true;
+        }
+        return false;
+      };
+      spans.forEach((ex, i) => {
+        if (
+          !ts.isPropertyAccessExpression(ex) ||
+          ex.expression.getText(sf) !== outerText
+        )
+          return;
+        const around = pairs.filter(
+          (pr) => pr.select && pr.open < at[i] && at[i] < pr.close
+        );
+        if (around.some(readsTable)) sites.push({ column: ex, template: tpl });
+      });
+    }
+  }
+  return sites;
+}
+
 /**
  * A cheap text pre-check, so the AST is built only for files that could hold
  * a site: every trigger the detector reads (SQL text naming the tables, a
@@ -779,6 +987,7 @@ export function mayHoldSite(text) {
   return (
     text.includes(MARKER) ||
     /::\s*text\b|\bAS\s+text\b/i.test(text) ||
+    (/\(\s*SELECT\b/i.test(text) && /\.(?:from|returning)\(/.test(text)) ||
     /\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:public\.)?"?(?:events|proposals|documents)"?(?![\w."])/i.test(
       text
     ) ||
