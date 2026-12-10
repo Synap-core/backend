@@ -42,7 +42,8 @@ export function stageRunWaitsWhere(sessionId: AnyPgColumn | SQL): SQL {
  *     `external` / `external-agent` tool and is not inactive. Its provider
  *     works the step and writes no runner row. The SQL reading of
  *     `resolveAgentBinding`'s health (@synap/api `agent-binding.ts`, which
- *     the reaper cannot import), except its `malformed` config check.
+ *     the reaper cannot import), except its `malformed` config check. Held
+ *     equal by `agent-binding-reaper-parity.pglite.test.ts` (@synap/api).
  * While true the playbook-run reaper does not count the run as quiet. A key
  * used by another conversation on the same identity is not a run working
  * the step. A run started by a CLI from before 0497 (no run headers, no
