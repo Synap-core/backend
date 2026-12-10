@@ -5,7 +5,7 @@
  * the page pretend the account changed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { signOutInPlace } from "./kratos-flow";
+import { signOutInPlace, signOutOfConsole } from "./kratos-flow";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -55,5 +55,40 @@ describe("signOutInPlace", () => {
   it("throws when the logout step fails", async () => {
     answer(json({ error: {} }, 410));
     await expect(signOutInPlace()).rejects.toThrow(/Could not sign out/);
+  });
+});
+
+describe("signOutOfConsole", () => {
+  /** The browser: the pod address is what the root layout injected. */
+  function stubWindow(podUrl: string | null = "https://pod.example.com") {
+    const assign = vi.fn();
+    vi.stubGlobal("window", {
+      location: { assign },
+      ...(podUrl ? { __SYNAP_POD_ADMIN_RUNTIME__: { podUrl } } : {}),
+    });
+    return assign;
+  }
+
+  it("lands on sign-in once the pod confirmed", async () => {
+    const assign = stubWindow();
+    answer(new Response(null, { status: 204 }));
+    await signOutOfConsole();
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
+  it("stays put and throws when the pod did not confirm", async () => {
+    const assign = stubWindow();
+    answer(json({ error: {} }, 410));
+    await expect(signOutOfConsole()).rejects.toThrow(/Could not sign out/);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("stays put and sends nothing when the console has no pod address", async () => {
+    const assign = stubWindow(null);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(signOutOfConsole()).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
   });
 });
