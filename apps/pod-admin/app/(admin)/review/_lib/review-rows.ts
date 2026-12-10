@@ -141,6 +141,8 @@ export interface ReviewSignal extends LensNeedsYouSignal {
    * then classified here, through the same function.
    */
   package?: string | null;
+  /** `agent_not_running`: the agent the session was handed to that nobody runs. */
+  notRunningAgent?: { agentUserId: string; name: string | null } | null;
 }
 
 /**
@@ -349,6 +351,7 @@ type RowShape = Omit<
   | "count"
   | "reviewLater"
   | "expired"
+  | "notRunningAgent"
 > & { title?: string };
 
 function proposalRow(

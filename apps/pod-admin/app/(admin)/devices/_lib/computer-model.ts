@@ -605,7 +605,7 @@ export function startAgentsCard(c: ComputerLike): StartAgentsCard {
         }
       : {
           ...mark("off"),
-          line: t("setup.allowLine", { computer }),
+          line: t("setup.allowLine"),
           setup: null,
           step: "allow",
           ran,
@@ -799,17 +799,28 @@ export function addRefusalWords(
     return null;
   const t = computersT();
   const reason = reasonCode as AgentAddRefusal;
-  const key = {
-    not_signed_in: "add.refused.notSignedIn",
-    installs_off: "add.refused.installsOff",
-    several_users: "add.refused.severalUsers",
-    no_template: "add.refused.noTemplate",
-    already_here: "add.refused.alreadyHere",
-    other_template: "add.refused.otherTemplate",
-    on_no_computer: "add.refused.onNoComputer",
-  } as const satisfies Record<AgentAddRefusal, string>;
+  // One message per reason, each with its own params (a switch: the
+  // catalog types each message's params, so no shared call fits them all).
+  const words = (r: AgentAddRefusal): string => {
+    switch (r) {
+      case "not_signed_in":
+        return t("add.refused.notSignedIn");
+      case "installs_off":
+        return t("add.refused.installsOff", { computer: p.computer });
+      case "several_users":
+        return t("add.refused.severalUsers", p);
+      case "no_template":
+        return t("add.refused.noTemplate", { agent: p.agent });
+      case "already_here":
+        return t("add.refused.alreadyHere", p);
+      case "other_template":
+        return t("add.refused.otherTemplate", p);
+      case "on_no_computer":
+        return t("add.refused.onNoComputer", p);
+    }
+  };
   return {
-    detail: t(key[reason], p),
+    detail: words(reason),
     fix:
       reason === "installs_off"
         ? "installs"

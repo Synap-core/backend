@@ -125,9 +125,10 @@ export interface HostedAgentView {
    * Its newest add from pod admin (`agent_add`, `machines.addAgent`): the
    * job's status, when it was queued and the template it adds; null = it
    * was never added there. An open one (queued, leased, running) means the
-   * computer has not made it yet.
+   * computer has not made it yet. Optional on the type so a reader built
+   * against an older pod (or a sample world) need not set it.
    */
-  lastAdd: {
+  lastAdd?: {
     status: HostJobStatus;
     queuedAt: Date;
     templateSlug: string | null;
