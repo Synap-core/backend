@@ -5,41 +5,48 @@
  * (`ask-definition-guard.ts`), before the governance gate, so no proposal
  * carries it raw. At an approval replay the approval sentence is used.
  *
- * Driven through the real `entities.update` procedure; the row read is a stub
- * (the record exists, no kind), the gate a recorder that stops the call where
- * it is reached. Rows rule out: the agent's definition reaching the gate (the
- * defect), a person's words refused, a filed reference refused, the write
- * sentence used at approval.
+ * Driven on PGlite (every schema table, `pglite-ddl.ts`) through the real
+ * `entities.update` procedure, the real row read and write floor; the gate is
+ * a recorder that stops the call where it is reached. Rows rule out: the
+ * agent's definition reaching the gate (the defect), a person's words
+ * refused, a filed reference refused, the write sentence used at approval.
  *
  * Cannot see: what is written once the gate grants (other tests own that).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 
-const holder = vi.hoisted(() => ({
+const h = vi.hoisted(() => ({
   perm: undefined as unknown as import("vitest").Mock,
+  client: undefined as
+    | undefined
+    | {
+        exec: (q: string) => Promise<unknown>;
+        query: (q: string, p?: unknown[]) => Promise<unknown>;
+      },
 }));
 
 const ID = "eeeeeeee-1111-4111-8111-111111111111";
-const USER = "user-1";
+const USER = "bbbbbbbb-1111-4111-8111-111111111111";
 const AGENT = "aaaaaaaa-1111-4111-8111-111111111111";
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const row = {
-    id: "eeeeeeee-1111-4111-8111-111111111111",
-    workspaceId: "ws-1",
-    type: "note",
-    documentId: null,
-    profileId: null,
-    properties: {},
-    homeWorkspaceId: null,
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    registerIdentitySignals: async () => undefined,
   };
-  const db = { query: { entities: { findFirst: async () => row } } };
-  return { ...actual, db, getDb: async () => db };
 });
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  checkPermissionOrPropose: (...a: unknown[]) => holder.perm(...a),
+  checkPermissionOrPropose: (...a: unknown[]) => h.perm(...a),
 }));
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -57,6 +64,7 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   })),
 }));
 
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { unfiledAskDefinitionMessage } from "@synap/database";
 
 const DEFINITION = [
@@ -91,8 +99,26 @@ async function caller(extra: Record<string, unknown> = {}) {
   } as never);
 }
 
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.query(
+    `insert into users (id, email, user_type) values ($1,'owner@example.test','human')`,
+    [USER]
+  );
+  await h.client!.query(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1,'agent@example.test','agent',$2)`,
+    [AGENT, USER]
+  );
+  // A pod-wide note the person owns (the write floor admits its owner).
+  await h.client!.query(
+    `insert into entities (id, user_id, workspace_id, type, title, properties)
+     values ($1,$2,null,'note','Plan','{}'::jsonb)`,
+    [ID, USER]
+  );
+});
+
 beforeEach(() => {
-  holder.perm = vi.fn(async () => {
+  h.perm = vi.fn(async () => {
     throw new AtGate("reached the gate");
   });
 });
@@ -116,7 +142,7 @@ describe("entities.update refuses an agent's unfiled question in its inline body
     });
     // The fix names the door that changes an existing body.
     expect(thrown(err).message).toMatch(/synap_update_document/);
-    expect(holder.perm).not.toHaveBeenCalled();
+    expect(h.perm).not.toHaveBeenCalled();
   });
 
   it("an approval replay of such a proposal is refused with the approval sentence", async () => {
@@ -128,7 +154,7 @@ describe("entities.update refuses an agent's unfiled question in its inline body
     expect(thrown(err).message).toBe(
       unfiledAskDefinitionMessage("approval", "body")
     );
-    expect(holder.perm).not.toHaveBeenCalled();
+    expect(h.perm).not.toHaveBeenCalled();
   });
 
   it("a person's words, and an agent's filed reference, go on to the gate", async () => {
@@ -145,6 +171,6 @@ describe("entities.update refuses an agent's unfiled question in its inline body
       })
       .catch((e: unknown) => e);
     expect(atGate(reference)).toBe(true);
-    expect(holder.perm).toHaveBeenCalledTimes(2);
+    expect(h.perm).toHaveBeenCalledTimes(2);
   });
 });
