@@ -16790,8 +16790,9 @@ export interface ReconcileReport {
 	 * kept, overlay items appended, deduped by a stable per-kind key. `added` =
 	 * the dedup keys of overlay items appended to the workspace's sidebar.
 	 *
-	 * `primarySurfaceChanged` follows the replacement contract: absent preserves
-	 * the live value, null clears to workspace home, and a descriptor replaces it.
+	 * `primarySurfaceChanged` is always false: `settings.layout.primarySurface`
+	 * is no longer written by a reconcile (a space's Home is its attached
+	 * surface). The field stays so readers of the report keep compiling.
 	 */
 	layout: {
 		primarySurfaceChanged: boolean;
@@ -32914,6 +32915,20 @@ export interface SurfaceRow {
 	viewType?: string;
 	/** For a cell body: the cell's key. */
 	cellKey?: string;
+	/**
+	 * For a LINK-DOCUMENT row (`body: "app"` on an `attaches` row, e.g. a
+	 * space's Home that is a website or an app): where it points. A website is
+	 * a row with `url` and no `appId`; an app has `appId` (and, when external,
+	 * its `url`). A native app that has no address carries the deep link
+	 * `synap://app/<appId>` in `url`.
+	 */
+	url?: string;
+	/** Link document: the pod app this website is (its Client ID Metadata Document URL). A launch hint only. */
+	podAppClientId?: string;
+	/** Link document: the desktop app's id. */
+	appId?: string;
+	/** Link document: how an app is drawn, `external` (its `url`) or `native`. */
+	rendererType?: "external" | "native";
 	/** For a renders row: the renderer slot (list, detail, card, dashboard). */
 	slot?: string;
 	/**

@@ -770,6 +770,25 @@ export interface RetireProjectTwinsOp extends BaseOp {
  *                        reader may answer a Home from them any more, and
  *                        each scope gets a `home.migrated` event naming
  *                        every row dropped. The mirror stays.
+ *   - `scope-home-link`  a space's start page that is a WEBSITE or an APP
+ *                        (`settings.layout.primarySurface` kind url | app),
+ *                        which `scope-home` counted and left, for a space
+ *                        with no live Home attached, AND a project's `url`
+ *                        or `external-app` home binding that `scope-home`
+ *                        revoked without moving (read from that op's
+ *                        `home.migrated` event, so a binding revoked by
+ *                        anything else is never brought back), for a
+ *                        project with no live Home → a LINK DOCUMENT (a
+ *                        reference document: address in `storage_url`, no
+ *                        bytes; a native app under `synap://app/<appId>`)
+ *                        attached in slot `detail`, with `podAppClientId` /
+ *                        `appId` / `rendererType` kept in its metadata, and
+ *                        ONE `home.migrated` event per scope naming the
+ *                        pointer it read. Only an http(s) address with no
+ *                        credentials is moved (the rule of `webUrlSchema`);
+ *                        anything else is counted as kept. The mirror stays
+ *                        (no longer written by any door; the desktop app
+ *                        reads the attached Home instead).
  */
 export const ATTACHMENT_FOLD_SOURCES = [
   "entity-renderer",
@@ -777,6 +796,7 @@ export const ATTACHMENT_FOLD_SOURCES = [
   "entity-bento",
   "cell-relation",
   "scope-home",
+  "scope-home-link",
 ] as const;
 export type AttachmentFoldSource = (typeof ATTACHMENT_FOLD_SOURCES)[number];
 
@@ -2505,6 +2525,13 @@ export const CONVERSION_MANIFEST: ConversionManifest = {
       op: "foldAnchorsIntoAttachments",
       opKey: "h3.surfaces.scope-home",
       source: "scope-home",
+    },
+    // A website or app start page becomes a link-document Home (founder,
+    // 9 Dec 2026): what `scope-home` counted and left.
+    {
+      op: "foldAnchorsIntoAttachments",
+      opKey: "h3.surfaces.scope-home-link",
+      source: "scope-home-link",
     },
   ],
 };

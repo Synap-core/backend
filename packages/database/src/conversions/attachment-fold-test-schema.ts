@@ -1,6 +1,6 @@
 /**
  * TEST SUPPORT — the tables and columns `foldAnchorsIntoAttachments` (Surfaces
- * P3, `p3.surfaces.*`; lane H3, `h3.surfaces.scope-home`) reads and writes, for the conversion PGlite harnesses
+ * P3, `p3.surfaces.*`; lane H3, `h3.surfaces.scope-home` and `h3.surfaces.scope-home-link`) reads and writes, for the conversion PGlite harnesses
  * that hand-write their schema and run those ops. Additive and idempotent, like
  * `LIFECYCLE_PROJECTION_TEST_SCHEMA`: append it; a table or column the harness
  * already has is left as it is.
@@ -69,8 +69,18 @@ ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT '
 ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS settings jsonb DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS projects (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS workspace_id uuid;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS user_id text;
 CREATE TABLE IF NOT EXISTS documents (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS user_id text;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS workspace_id uuid;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS title text;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS type text;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_url text;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS size integer NOT NULL DEFAULT 0;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS mime_type text;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS metadata jsonb;
 CREATE TABLE IF NOT EXISTS widget_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
 ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS type_key text;
 ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;

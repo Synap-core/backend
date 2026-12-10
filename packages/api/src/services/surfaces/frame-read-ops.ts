@@ -919,7 +919,7 @@ export async function runFrameReadOp(
         await podHealthRouter.createCaller(ctx).forecasts()
       );
     }
-    // ── The pod's health by section (frame contract 27): the index, or one
+    // ── The pod's health by section (frame contract 28): the index, or one
     // section through `readHealthSection`, the ONE read `synap_diagnose
     // type:<section>` and the verb `pod_health.read_section` make. Pod-wide:
     // the lens is not read. A pod admin's read: anyone else gets FORBIDDEN; a

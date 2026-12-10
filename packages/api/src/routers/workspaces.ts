@@ -726,7 +726,7 @@ const coreProcedures = {
       }
 
       // The workspace's Home (the surface in its `detail` slot, the one Home
-      // store) and its `primarySurface` mirror (`workspace-start-page.ts`).
+      // store; a website or an app is a link document): `workspace-start-page.ts`.
       await applyWorkspaceStartPage({
         workspaceId: input.workspaceId,
         primarySurface: input.primarySurface,

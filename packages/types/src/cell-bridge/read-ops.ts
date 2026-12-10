@@ -148,7 +148,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // admin's read only. Lean (`podForecastsAnswer`); a failed read is an
   // error, never "nothing to forecast".
   "pod.forecasts": [],
-  // The pod's HEALTH by section (frame contract 27, pod health W3): with no
+  // The pod's HEALTH by section (frame contract 28, pod health W3): with no
   // `section`, the index (each section's key and name, no metric read); with
   // `section`, that section as `synap_diagnose type:<section>` and the verb
   // `pod_health.read_section` read it (`readHealthSection`, the ONE read):
@@ -2380,7 +2380,7 @@ export function podForecastsAnswer(answer: unknown): PodForecastsAnswer {
   };
 }
 
-// ── The pod's health by section (frame contract 27) ─────────────────────────
+// ── The pod's health by section (frame contract 28) ─────────────────────────
 
 /** A section's mark: All good / Worth a look / Act now. */
 export type PodHealthMark = "ok" | "attention" | "degraded";

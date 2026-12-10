@@ -95,6 +95,7 @@ import {
 } from "../services/capabilities/market-preflight.js";
 import {
   assessMarketRisks,
+  connectionsAsTheyStand,
   requiredAcknowledgements,
   type MarketRisks,
 } from "../services/capabilities/market-risk.js";
@@ -1028,6 +1029,23 @@ export const marketplaceRouter = router({
 
       const summary = summarizeMarketInstall(input.kind, definition);
       const risks = assessMarketRisks(definition);
+      // "Uses your existing GitHub connection" only of one that exists: the
+      // live list splits the static one, and one not connected yet becomes
+      // "Connect GitHub after install" (founder dogfood of B1, 10 Dec 2026).
+      // An unread list changes nothing (`connected: null`).
+      let shownConnections = risks.connections;
+      if (risks.connections.length > 0) {
+        const { loadConnState } =
+          await import("../services/capabilities/capability-catalog.js");
+        const conn = await loadConnState(ctx.userId, []);
+        const stand = connectionsAsTheyStand(
+          definition,
+          risks,
+          conn.providerConnFault ? null : new Set(conn.providerConn.keys())
+        );
+        shownConnections = stand.connections;
+        if (stand.notice) summary.notices.push(stand.notice);
+      }
       const blockers: string[] = [];
       if (decision.allow === "refuse") blockers.push(decision.reason);
       if (view.source.official) {
@@ -1081,7 +1099,7 @@ export const marketplaceRouter = router({
         ok: blockers.length === 0,
         blockers,
         report,
-        risks,
+        risks: { ...risks, connections: shownConnections },
         // The extra confirm is the trusted-source rule; Synap's own catalog
         // discloses the same facts without asking twice.
         requires: view.source.official
