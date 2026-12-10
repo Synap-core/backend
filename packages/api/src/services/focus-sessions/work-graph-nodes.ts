@@ -10,7 +10,8 @@
  *     (`withPullRequestStates` → `foldPullRequestState`), once for every node;
  *   - holds: `listHolds`, the current hold of each paused session;
  *   - goals: `project_tracks` under its VisibilityRule (visible iff its project
- *     is), as `getTrack` / `listTracks` read it.
+ *     is), as `getTrack` / `listTracks` read it; where each sits (its parent
+ *     goal) through `readGoalPlacements`, the goal lists' own grouped read.
  *   - `serves` edges: `readServes`, the status read's own reader of the edge.
  *   - decisions and things (a pathway, B4): `entities` under its
  *     VisibilityRule; a decision's options and marks through
@@ -55,6 +56,7 @@ import {
   isOpenDecisionAsk,
 } from "../decisions/decision-ask-reactor.js";
 import { readServes } from "../status/status-read.js";
+import { readGoalPlacements } from "../tracks/goal-placement.js";
 import {
   withPullRequestStates,
   workUnitsSection,
@@ -118,6 +120,14 @@ export interface WorkGraphGoal {
   currentStage: string | null;
   /** The method's stages in order, each placed against `currentStage`; `[]` = stageless. */
   stages: WorkGraphGoalStage[];
+  /**
+   * The goal it sits under: its PRIMARY parent (`goal --serves--> parent`,
+   * `readGoalPlacements`), when the reader may see that goal. `null` = a root
+   * of the project, or a parent the reader cannot see (its id is never
+   * named). One hop: the parent itself is in `goals` only when the read holds
+   * it for its own reason (a session filed in it, the far end of an edge).
+   */
+  parentGoalId: string | null;
 }
 
 /**
@@ -223,7 +233,15 @@ export async function readGraphGoals(
   userId: string
 ): Promise<WorkGraphGoal[]> {
   if (trackIds.length === 0) return [];
-  const rows = await db
+  // Where each goal sits: ONE grouped read for all of them (the reader the
+  // goal lists use), then ONE floored read of the goals and their parents
+  // together, so a parent the reader cannot see is never named.
+  const placements = await readGoalPlacements(trackIds);
+  const asked = new Set(trackIds);
+  const parentIds = [...placements.values()].flatMap((p) =>
+    p.parentGoalId && !asked.has(p.parentGoalId) ? [p.parentGoalId] : []
+  );
+  const read = await db
     .select({
       id: projectTracks.id,
       name: projectTracks.name,
@@ -236,10 +254,16 @@ export async function readGraphGoals(
     .from(projectTracks)
     .where(
       and(
-        inArray(projectTracks.id, [...trackIds]),
+        inArray(projectTracks.id, [...new Set([...trackIds, ...parentIds])]),
         scopedDb(AccessContext.from({ userId })).predicate(projectTracks)
       )
     );
+  const visible = new Set(read.map((t) => t.id));
+  const rows = read.filter((t) => asked.has(t.id));
+  const parentOf = (id: string): string | null => {
+    const parent = placements.get(id)?.parentGoalId ?? null;
+    return parent && visible.has(parent) ? parent : null;
+  };
   return rows.map((t) => ({
     id: t.id,
     name: t.name,
@@ -247,6 +271,7 @@ export async function readGraphGoals(
     projectId: t.projectId,
     playbookId: t.playbookId,
     currentStage: t.currentStage,
+    parentGoalId: parentOf(t.id),
     stages: deriveTrackStages(
       (t.definitionSnapshot as { stages?: unknown } | null)?.stages,
       t.currentStage

@@ -2,8 +2,8 @@
 
 /**
  * The pod's MAPS in pod admin (graph consolidation step 7, inventory
- * 4049a8d4): the `data-map` cell on /data, `engine-map` on /engine and
- * `kinds-map` on /kinds, each a cell of the pod's renderer bundle run in a
+ * 4049a8d4): the `data-map` cell on /data, `engine-map` on /engine,
+ * `kinds-map` on /kinds and `entity-graph` on /entities, each a cell of the pod's renderer bundle run in a
  * module frame with no space (the viewer's whole floor; the frame door
  * floors every read). Pod admin never draws a graph itself (decision
  * c91d26dc): this file only places the cell.
@@ -32,8 +32,17 @@ import { RendererSkeleton } from "../object/content/module-frame";
 import { CellByKey, FailedWithDoor } from "../object/content/rendered-object";
 import { GRAPH_CELL_CATALOGS } from "./copy";
 
-/** The map cells of Synap's renderer bundle (`synap-renderers.yaml`). */
-export const GRAPH_MAPS = ["data-map", "engine-map", "kinds-map"] as const;
+/**
+ * The map cells of Synap's renderer bundle (`synap-renderers.yaml`).
+ * `entity-graph`: the whole graph, every thing the viewer reads
+ * (`graph.skeleton`), on the Entities page (decision 2329f2e0).
+ */
+export const GRAPH_MAPS = [
+  "data-map",
+  "engine-map",
+  "kinds-map",
+  "entity-graph",
+] as const;
 export type GraphMapId = (typeof GRAPH_MAPS)[number];
 
 const NO_FILTERS = { filters: {} };

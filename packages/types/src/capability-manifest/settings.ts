@@ -58,13 +58,29 @@
  *               items        list: `{ type: "choice" }` or `{ type: "app" }`
  *                            (with options or choicesFrom on the field) or
  *                            `{ type: "object",
- *                            fields }` (text, number, boolean or choice
- *                            sub-fields, at most 8)
+ *                            fields }` (text, number, boolean, choice or app
+ *                            sub-fields, at most 8; a choice or an app
+ *                            sub-field takes options or choicesFrom, the
+ *                            same rules as a top-level one, except that a
+ *                            required one needs no default: an item exists
+ *                            only once someone gives it). A sub-field may
+ *                            carry `showWhen: { field, tag }`: DISPLAY ONLY,
+ *                            the form shows it when the sibling choice or
+ *                            app `field` holds an option carrying `tag` (and
+ *                            when it cannot tell: no choices known yet); the
+ *                            pod never refuses a value for it. An item given
+ *                            as a bare string is read as
+ *                            `{ <first choice or app sub-field>: <string> }`
+ *                            (a value kept from a declaration whose list
+ *                            held plain apps: `apps: ["com.apple.mail"]`)
  *               maxItems     list: at most this many items (default 100)
  *
  * An `app` is a choice whose options carry an icon (`{ value, label?,
  * icon? }`, the icon a small `data:image/…;base64,` picture), usually read
  * from the computer (`choicesFrom`, the recipe prints the same objects).
+ * A choice's or an app's option (and a `choicesFrom` answer's entry) may
+ * carry `tags`: a few short slugs (`["browser"]`) a sub-field's `showWhen`
+ * reads.
  *
  * A `location` is where a tool's data lives: `{ computerId, path }`, one of
  * the SAME person's computers (the pod refuses another's, as the install
@@ -170,7 +186,13 @@ export const SETTING_OBJECT_FIELD_TYPES = [
   "number",
   "boolean",
   "choice",
+  "app",
 ] as const satisfies readonly SettingType[];
+
+/** An option's tag: a short slug (`browser`), what a `showWhen` reads. */
+export const SETTING_TAG = /^[a-z][a-z0-9-]{0,31}$/;
+/** At most this many tags on one option. */
+export const SETTING_TAGS_MAX = 8;
 
 export const SETTINGS_MAX_FIELDS = 24;
 export const SETTING_OBJECT_MAX_FIELDS = 8;
@@ -397,6 +419,11 @@ const optionSchema = z
         message: "an icon is a data:image/png|jpeg|webp|gif;base64 picture",
       })
       .optional(),
+    /** Short slugs a sub-field's `showWhen` reads (`["browser"]`). */
+    tags: z
+      .array(z.string().regex(SETTING_TAG, "a tag is a short slug (browser)"))
+      .max(SETTING_TAGS_MAX)
+      .optional(),
   })
   .strict();
 
@@ -412,13 +439,27 @@ export interface SettingChoice {
   value: string;
   label?: string;
   icon?: string;
+  /** Short slugs (`SETTING_TAG`) a sub-field's `showWhen` reads. */
+  tags?: string[];
+}
+
+/** The valid tags of a raw `tags` value, deduplicated, at most {@link SETTING_TAGS_MAX}; others dropped. */
+function tagsOf(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const t of raw)
+    if (typeof t === "string" && SETTING_TAG.test(t) && !out.includes(t)) {
+      out.push(t);
+      if (out.length >= SETTING_TAGS_MAX) break;
+    }
+  return out;
 }
 
 /**
  * The choices a `choicesFrom` read recipe printed: a JSON array of strings or
- * of `{ value, label?, icon? }`. A malformed entry is dropped, never the whole
- * answer; an icon that is not a small inlined picture is dropped from its
- * choice (the choice stays). At most {@link SETTING_OPTIONS_MAX} kept. Null
+ * of `{ value, label?, icon?, tags? }`. A malformed entry is dropped, never the whole
+ * answer; an icon that is not a small inlined picture, or a tag that is not a
+ * short slug, is dropped from its choice (the choice stays). At most {@link SETTING_OPTIONS_MAX} kept. Null
  * when the answer is not an array at all (a FAILED read, never "no choices").
  */
 export function settingChoicesFromAnswer(
@@ -441,6 +482,8 @@ export function settingChoicesFromAnswer(
       choice.label = o.label.slice(0, 200);
     if (o.icon !== undefined && settingIconProblem(o.icon) === null)
       choice.icon = o.icon as string;
+    const tags = tagsOf(o.tags);
+    if (tags.length > 0) choice.tags = tags;
     out.push(choice);
     if (out.length >= SETTING_OPTIONS_MAX) break;
   }
@@ -465,9 +508,22 @@ const objectSubFieldSchema = z
     ...baseField,
     type: z.enum(SETTING_OBJECT_FIELD_TYPES),
     options: z.array(optionSchema).min(1).max(SETTING_OPTIONS_MAX).optional(),
+    choicesFrom: choicesFromSchema.optional(),
     min: z.number().optional(),
     max: z.number().optional(),
     integer: z.boolean().optional(),
+    /**
+     * DISPLAY ONLY: the form shows this sub-field when the sibling choice or
+     * app sub-field `field` holds an option carrying `tag`, and when it
+     * cannot tell (no choices known yet). The pod never refuses a value for it.
+     */
+    showWhen: z
+      .object({
+        field: z.string().regex(SETTING_KEY, "a sibling sub-field's key"),
+        tag: z.string().regex(SETTING_TAG, "a tag is a short slug (browser)"),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -589,9 +645,7 @@ function fieldShapeProblems(
     if (hasOptions === hasFrom)
       out.push([
         path,
-        sub
-          ? "a choice lists its options"
-          : "a choice takes its values from options or from choicesFrom, exactly one",
+        "a choice takes its values from options or from choicesFrom, exactly one",
       ]);
   } else {
     if (hasOptions)
@@ -600,8 +654,11 @@ function fieldShapeProblems(
       out.push([[...path, "choicesFrom"], "choicesFrom is for a choice"]);
   }
   // The computer lists the choices only once the tool is installed: the
-  // first install takes a typed value or the default.
-  if (hasFrom && f.required && f.default === undefined)
+  // first install takes a typed value or the default. Not for a sub-field:
+  // an item exists only once someone gives it (the list's default, or a
+  // row the person adds and types), so `required` there means "every item
+  // names one" and never blocks a first install.
+  if (!sub && hasFrom && f.required && f.default === undefined)
     out.push([
       [...path, "choicesFrom"],
       "a choice from choicesFrom is listed by the computer only once the tool is installed: give it a default or make it optional",
@@ -656,7 +713,8 @@ function fieldShapeProblems(
     out.push([path, "items and maxItems are for a list"]);
   if (full.items?.type === "object") {
     const keys = new Set<string>();
-    full.items.fields.forEach((sub, i) => {
+    const subs = full.items.fields;
+    subs.forEach((sub, i) => {
       const subPath = [...path, "items", "fields", i];
       if (keys.has(sub.key))
         out.push([
@@ -665,6 +723,24 @@ function fieldShapeProblems(
         ]);
       keys.add(sub.key);
       out.push(...fieldShapeProblems(sub, subPath, true));
+      if (sub.showWhen) {
+        const target = subs.find((x) => x.key === sub.showWhen!.field);
+        if (
+          !target ||
+          target.key === sub.key ||
+          (target.type !== "choice" && target.type !== "app")
+        )
+          out.push([
+            [...subPath, "showWhen", "field"],
+            `showWhen names a sibling choice or app sub-field: ${sub.showWhen.field} is ${
+              !target
+                ? "not one of its sub-fields"
+                : target.key === sub.key
+                  ? "this sub-field itself"
+                  : `a ${target.type}`
+            }`,
+          ]);
+      }
       if (sub.default !== undefined) {
         const bad = valueProblem(sub, sub.default);
         if (bad) out.push([[...subPath, "default"], bad]);
@@ -837,11 +913,29 @@ function objectProblem(
   return null;
 }
 
+/**
+ * A list of objects with each bare-string item read as an object: `{ <the
+ * first choice or app sub-field>: <string> }` (the value a declaration whose
+ * list held plain apps kept: `apps: ["com.apple.mail"]`). Any other value as
+ * it is. What the pod checks (`resolveSettings`) and what a form starts from
+ * read it the same way.
+ */
+export function objectListItems(f: SettingField, value: unknown): unknown {
+  if (f.items?.type !== "object" || !Array.isArray(value)) return value;
+  const first = f.items.fields.find(
+    (s) => s.type === "choice" || s.type === "app"
+  );
+  if (!first) return value;
+  return value.map((item: unknown) =>
+    typeof item === "string" ? { [first.key]: item } : item
+  );
+}
+
 /** A list of objects with each item's sub-field defaults filled, like a top-level field's. */
 function withSubDefaults(f: SettingField, value: unknown): unknown {
   if (f.items?.type !== "object" || !Array.isArray(value)) return value;
   const fields = f.items.fields;
-  return value.map((item: unknown) => {
+  return (objectListItems(f, value) as unknown[]).map((item: unknown) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
     const out: Record<string, unknown> = {};
     for (const sub of fields) {

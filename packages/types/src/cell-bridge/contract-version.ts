@@ -88,14 +88,60 @@
  *  19  what the pod holds by kind: `data.kinds` (each kind's count and how
  *      the things of two kinds link, `dataKindsAnswer`); `engine.map` also
  *      draws the tools an automation's flow calls (`uses` edges)
- *  20  kit layers embed TRANSITIVELY (`FRAME_KIT_LAYER_EMBEDDING`,
+ *  20  the whole graph: `graph.skeleton` (`version`), every thing the viewer
+ *      reads as a columnar skeleton and the relations between two of them
+ *      (`graph-skeleton.ts`), or `{ unchanged: true }` when the version the
+ *      host holds is current; read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a project filter
+ *  21  the work graph: `work.graph` (`trackId`), the goals (each with the
+ *      goal it sits under), the sessions and the `serves`, `blocked_by` and
+ *      `spawned_from` links between them, folded from the pod's one work
+ *      graph read (`work-graph.ts`); read once on a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), refused under a project filter
+ *  22  the command bar as a renderer cell (`command-bar.ts`, founder 7 Dec
+ *      2026): a bundle's `defaults["command-bar"]` names a cell whose
+ *      contentKind is `command-bar` (`HOST_SLOT_DEFAULT_SLOTS`); the host
+ *      tells the warm frame it is shown or hidden (`synap:command-bar`, with
+ *      the page's context) and the frame asks to close
+ *      (`synap:command-bar:dismiss`); what a bar reads: `find.things`,
+ *      `search.records`, `entities.recent`, `commands.list`, and
+ *      `playbooks.list` `params`; `catalogs`, `collections` and
+ *      `entityTypes` are list params. From 22 the shape also holds the host
+ *      slots, the bar's messages and its context's fields.
+ *  23  a block's action, as the person (`@synap-core/types/actions`): the
+ *      write op `act { action, subjectId, input, fingerprint }` (today
+ *      `answer-ask` → `focusSessions.answerOutput`), sent only by a frame its
+ *      host lets act (`CellFrameHostOptions.acts`; declared only by a
+ *      renderer bundle from Synap), answered `data.result` (`applied |
+ *      proposed | denied | stale | failed`); and the read `sessions.ask`
+ *      (`id`, `slot`): one question of a session, its stored slot, answer,
+ *      asker and the viewer's role (`askSlotAnswer`)
+ *  24  what a command bar runs and asks (founder 9 Dec 2026: the browser's
+ *      palette, whole): the write ops `run_playbook` (`playbooks.run`, its
+ *      launch choice `resolveRunChoice`) and `run_capability`
+ *      (`capabilities.execute`), each governed with the frame as its issuer
+ *      (an untrusted cell's run proposes); the read `ask.answer` (one
+ *      answer from the recall door, `askAnswerAnswer`); `commands.list`
+ *      rows name the page they open on (`opens`); a frame may open a
+ *      `capability`, `tool`, `skill` or `automation` (`FRAME_OPEN_KINDS`).
+ *      `synap:surface:open` is THE door a frame opens an object through;
+ *      `synap:navigate` stays a clicked link (an href).
+ *  25  Engine's When column and its panel (decision 5e8b28d8): `engine.map`
+ *      answers `event` nodes (`when:<key>`, what wakes an automation or
+ *      starts a process: an event, the clock, a webhook, a person) with
+ *      `reacts_to` / `starts` edges, and each node carries `trigger`,
+ *      `condition`, `steps`, `stages`, `writes`, `runs`, `health` and
+ *      `startedBy` (`EngineMapNode`); a map selection may name an `event`
+ *      (`MAP_SELECTION_TYPES`). The op tables are unchanged: the recorded
+ *      shape is 24's.
+ *  26  kit layers embed TRANSITIVELY (`FRAME_KIT_LAYER_EMBEDDING`,
  *      `cellModuleFrameKit`): a frame carries the layers its kit and its
  *      layers import, not only the ones its code names, so a bundle can
  *      hold the libraries its kit and layers share in shared layers,
  *      grouped by who uses them; a bundle may carry twelve kit layers
- *      (`RENDERER_BUNDLE_MAX_KIT_LAYERS`, was six). A bundle built for 20
- *      imports such a layer from its kit; a pod on 19 would not embed it,
- *      so it holds the bundle. From 20 the shape also holds how a frame
+ *      (`RENDERER_BUNDLE_MAX_KIT_LAYERS`, was six). A bundle built for 26
+ *      imports such a layer from its kit; a pod on 25 would not embed it,
+ *      so it holds the bundle. From 26 the shape also holds how a frame
  *      embeds its layers.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 20;
+export const CELL_BRIDGE_CONTRACT_VERSION = 26;

@@ -73,7 +73,7 @@ export type CellFrameHostModules = {
   /**
    * Kit LAYERS by layer name (`editor` → its source), each imported as
    * `@synap/kit/<layer>` (frame contract v6). A frame embeds only the layers
-   * its code imports and, from contract 20, the layers those modules import
+   * its code imports and, from contract 26, the layers those modules import
    * (`cellModuleFrameKit`), so a host may pass every layer it holds, or only
    * the ones it read for this frame.
    */
@@ -194,7 +194,7 @@ export function cellModuleKitLayers(code: string): string[] {
 }
 
 /**
- * How a frame finds the kit modules it embeds (frame contract 20): its code's
+ * How a frame finds the kit modules it embeds (frame contract 26): its code's
  * imports, then what THOSE modules import, to a fixed point. A library the
  * kit and the layers share is one layer they all import (a bundle's
  * `kit:shared`), so a cell that names only `@synap/kit` still gets it.
@@ -224,10 +224,10 @@ export interface CellModuleFrameKit {
 }
 
 /**
- * The kit modules a frame embeds (frame contract 20): the base kit when its
+ * The kit modules a frame embeds (frame contract 26): the base kit when its
  * code imports it, the layers its code imports, and every layer or kit THOSE
  * import, read from the sources the host holds, to a fixed point. A source the
- * host does not hold adds nothing (the refusal names it). Before contract 20 a
+ * host does not hold adds nothing (the refusal names it). Before contract 26 a
  * frame embedded only what its own code named: the kit a layer imports, never
  * a layer the kit imports.
  */

@@ -449,7 +449,7 @@ describe("kit layers (frame contract v6)", () => {
   });
 });
 
-describe("kit layers embed transitively (frame contract 20)", () => {
+describe("kit layers embed transitively (frame contract 26)", () => {
   // A bundle's SHARED layer: the libraries its kit and its layers both use,
   // held once. The kit imports it, and so does a self-contained layer.
   const SHARED = "export const Icon = () => null, Doc = class {};";

@@ -53,6 +53,7 @@ import type {
 import {
   CELL_FRAME_MAX_BYTES,
   cellDeclaresInput,
+  cellMayAct,
   type CellFrameProposed,
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
@@ -187,6 +188,7 @@ export function ModuleCell({
   notDrawn,
   failedContent,
   room,
+  acts,
   proposed,
   review,
   readSurface,
@@ -214,6 +216,8 @@ export function ModuleCell({
   failedContent?: ReactNode;
   /** The page's live room, when the cell declares one (`roomTargetFor`). */
   room?: FrameRoomTarget | null;
+  /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
+  acts?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
   proposed?: CellFrameProposed | null;
   /** A cell not approved yet: run in review mode (`ModuleFrame`). */
@@ -261,6 +265,7 @@ export function ModuleCell({
           notDrawn={notDrawn}
           failedContent={failedContent}
           room={room}
+          acts={acts}
           proposed={proposed}
           review={review}
           readSurface={readSurface}
@@ -433,6 +438,9 @@ export function CellByKey({
         door={basicDoor}
         // A proposed state joins no live room: it is read-only.
         room={proposed ? null : room}
+        // A block's action only from a cell whose installed row declares it
+        // (only a bundle from Synap may); a proposed state never acts.
+        acts={!proposed && cellMayAct(query.data)}
         proposed={proposed ?? null}
         initialHeight={initialHeight}
       />

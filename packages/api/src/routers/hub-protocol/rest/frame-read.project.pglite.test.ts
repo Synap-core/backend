@@ -617,6 +617,8 @@ describe("a space's health, on a space and on a project (frame contract 10)", ()
       "playbook-undeclared-status",
       "always-on-skills",
       "items-stuck",
+      "produced-vs-declared",
+      "outputs-undeclared",
     ]);
     expect(answer).not.toHaveProperty("spaces");
   });
@@ -640,7 +642,7 @@ describe("a space's health, on a space and on a project (frame contract 10)", ()
       WC,
     ]);
     for (const space of answer.spaces) {
-      expect((space.answer as Health).checks).toHaveLength(8);
+      expect((space.answer as Health).checks).toHaveLength(10);
     }
     expect(JSON.stringify(answer)).not.toContain(WB);
   });
@@ -739,8 +741,121 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     expect(JSON.stringify(answer)).not.toContain(D_B);
   });
 
+  it("graph.skeleton: what is filed in the project that A reads, through the door", async () => {
+    const res = await read({
+      surface,
+      op: "graph.skeleton",
+      params: {},
+      workspaceId: null,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as {
+      nodes: { id: string[] };
+      total: number;
+      version: string;
+    };
+    // D_A only: D_C is not filed in P, D_B is B's.
+    expect(answer.nodes.id).toContain(D_A);
+    expect(answer.nodes.id).not.toContain(D_C);
+    expect(JSON.stringify(answer)).not.toContain(D_B);
+    expect(typeof answer.version).toBe("string");
+    expect(await lastLog()).toMatchObject({
+      op: "graph.skeleton",
+      project_id: P,
+    });
+  });
+
+  it("graph.skeleton: a key bound to WA reads WA's part of the project only, never A's whole floor", async () => {
+    // D_C (A's, in WC) is filed in P for this case only.
+    const FILE_C = randomUUID();
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+      [FILE_C, A, D_C, P]
+    );
+    try {
+      const body = {
+        surface,
+        op: "graph.skeleton",
+        params: {},
+        workspaceId: WA,
+        projectId: P,
+      };
+      const person = await read(body);
+      expect(person.status).toBe(200);
+      const all = (await person.json()) as { nodes: { id: string[] } };
+      expect(all.nodes.id).toEqual(expect.arrayContaining([D_A, D_C]));
+      const bound = await read(body, A, WA);
+      expect(bound.status).toBe(200);
+      const text = JSON.stringify(await bound.json());
+      expect(text).toContain(D_A);
+      expect(text).not.toContain(D_C);
+    } finally {
+      await q(`delete from relations where id = $1`, [FILE_C]);
+    }
+  });
+
+  it("work.graph: the project's goals and sessions that A reads, through the door", async () => {
+    const GOAL = randomUUID();
+    const PARENT = randomUUID();
+    const SESSION = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values
+         ($1,$3,$4,'Sub goal','active'), ($2,$3,$4,'Parent goal','active')`,
+      [GOAL, PARENT, P, A]
+    );
+    await q(
+      `insert into links (from_type, from_id, to_type, to_id, link_type, metadata)
+       values ('track',$1,'track',$2,'serves','{"primary":true}'::jsonb)`,
+      [GOAL, PARENT]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, origin, workspace_id, project_id, track_id)
+       values ($1,$2,'Work','g','active','human',$3,$4,$5)`,
+      [SESSION, A, WA, P, GOAL]
+    );
+    try {
+      const body = {
+        surface,
+        op: "work.graph",
+        params: {},
+        workspaceId: null,
+        projectId: P,
+      };
+      const res = await read(body);
+      expect(res.status).toBe(200);
+      const answer = (await res.json()) as {
+        goals: Array<{ id: string; parentGoalId: string | null }>;
+        sessions: Array<{ id: string; goalId: string | null }>;
+        sections: Record<string, { status: string }>;
+      };
+      // One graph, not one entry per space.
+      expect(answer).not.toHaveProperty("spaces");
+      expect(
+        Object.fromEntries(answer.goals.map((g) => [g.id, g.parentGoalId]))
+      ).toEqual({ [GOAL]: PARENT, [PARENT]: null });
+      expect(answer.sessions.map((s) => [s.id, s.goalId])).toEqual([
+        [SESSION, GOAL],
+      ]);
+      expect(answer.sections.goals).toEqual({ status: "ok" });
+      expect(await lastLog()).toMatchObject({
+        op: "work.graph",
+        project_id: P,
+      });
+    } finally {
+      await q(`delete from focus_sessions where id = $1`, [SESSION]);
+      await q(`delete from links where from_id = $1`, [GOAL]);
+      await q(`delete from project_tracks where id in ($1,$2)`, [GOAL, PARENT]);
+    }
+  });
+
   it("a map of a project the viewer cannot see: 403, nothing read", async () => {
-    for (const op of ["engine.map", "data.kinds"]) {
+    for (const op of [
+      "engine.map",
+      "data.kinds",
+      "graph.skeleton",
+      "work.graph",
+    ]) {
       const res = await read({
         surface,
         op,

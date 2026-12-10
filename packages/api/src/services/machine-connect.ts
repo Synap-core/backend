@@ -62,6 +62,7 @@ import {
   apiKeys,
   deviceAuthRequests,
   devices,
+  hostJobs,
   installationBindings,
   installations,
   podSettings,
@@ -1295,7 +1296,7 @@ export async function setMachineKeyTtlDays(keyTtlDays: number): Promise<void> {
  * approver chose, applied as is (`agentPostureOfWriteMode`: normal = no
  * override, the pod default acts); none chosen = {@link postureFirst}.
  */
-async function agentPostureAtConnect(
+export async function agentPostureAtConnect(
   agentUserId: string,
   by: string,
   mode: AgentWriteMode | null
@@ -1849,6 +1850,12 @@ export async function revokeMachine(args: {
     revokedBy: args.by,
     reason: args.reason ?? "Computer revoked",
   });
+  // An agent add waiting for this computer never runs now: it ends.
+  const { closeOpenAgentAdds } = await import("./host-jobs/host-jobs.js");
+  await closeOpenAgentAdds(
+    eq(hostJobs.machineUserId, args.machineUserId),
+    "The computer was revoked."
+  );
   // A revoked computer no longer answers: its device is retired with it, and
   // a reconnect brings it back (`ensureComputerDevice`).
   await db

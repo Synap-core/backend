@@ -86,6 +86,8 @@ const HIDDEN = randomUUID(); // Bob's person in WB
 const PB = randomUUID();
 const PB_BOB = randomUUID();
 const AU = randomUUID();
+const AU_EV = randomUUID(); // reacts to an event (frame contract 25)
+const PB_HAND = randomUUID(); // no automation starts it: a person does
 const TOOL = randomUUID();
 const TOOL_BOB = randomUUID();
 
@@ -147,6 +149,20 @@ beforeAll(async () => {
     [PB, ALICE, W, PB_BOB, BOB, WB]
   );
   await q(
+    `insert into playbooks (id, created_by, workspace_id, name, goal_template, status, stages) values
+       ($1,$2,$3,'Repurpose','r','active',$4::jsonb)`,
+    [
+      PB_HAND,
+      ALICE,
+      W,
+      JSON.stringify([
+        { key: "draft", name: "Draft the posts", goal: "goal-secret" },
+        { key: "review", name: "Review", gate: { kind: "human" } },
+        { key: "check", name: "Check it", gate: { kind: "check" } },
+      ]),
+    ]
+  );
+  await q(
     `insert into automations (id, created_by, workspace_id, name, trigger_type, trigger_config, flow_definition, status) values
        ($1,$2,$3,'Nightly','cron','{"expression":"0 2 * * *"}'::jsonb,$4::jsonb,'active')`,
     [
@@ -160,6 +176,39 @@ beforeAll(async () => {
             id: "n2",
             type: "capability",
             data: { verbId: "messaging.send", parameters: { to: "ops@x" } },
+          },
+        ],
+        edges: [],
+      }),
+    ]
+  );
+  await q(
+    `insert into automations (id, created_by, workspace_id, name, trigger_type, trigger_config, flow_definition, status, run_count, failure_count) values
+       ($1,$2,$3,'On a lead','event',$4::jsonb,$5::jsonb,'error',7,2)`,
+    [
+      AU_EV,
+      ALICE,
+      W,
+      JSON.stringify({
+        eventPattern: "entity.create.completed",
+        filters: { profileSlug: "lead", apiKey: "k-secret" },
+      }),
+      JSON.stringify({
+        nodes: [
+          { id: "t", type: "trigger", data: { label: "When" } },
+          {
+            id: "c",
+            type: "condition",
+            data: { label: "Has an owner", expression: "e-secret" },
+          },
+          {
+            id: "o",
+            type: "output",
+            data: {
+              label: "Write a note",
+              outputType: "entity_create",
+              config: { profileSlug: "note", body: "b-secret" },
+            },
           },
         ],
         edges: [],
@@ -231,8 +280,13 @@ describe("engine.map", () => {
     const map = (await read("engine.map")) as EngineMapAnswer;
     expect(map.nodes.map((n) => [n.type, n.id]).sort()).toEqual(
       [
+        ["event", "when:schedule:night"],
+        ["event", "when:event:entity.create.completed:lead:*"],
+        ["event", "when:person"],
         ["automation", AU],
+        ["automation", AU_EV],
         ["playbook", PB],
+        ["playbook", PB_HAND],
         ["tool", TOOL],
         ["tool", "step:capability:messaging.send"],
       ].sort()
@@ -242,14 +296,53 @@ describe("engine.map", () => {
         `grants:${PB}:${TOOL}`,
         `runs:${AU}:${PB}`,
         `uses:${AU}:step:capability:messaging.send`,
+        `reacts_to:when:schedule:night:${AU}`,
+        `reacts_to:when:event:entity.create.completed:lead:*:${AU_EV}`,
+        `starts:when:person:${PB_HAND}`,
       ].sort()
     );
     const text = JSON.stringify(map);
     expect(text).not.toContain(PB_BOB);
     expect(text).not.toContain(TOOL_BOB);
-    expect(text).not.toContain("0 2 * * *");
     // The step's settings stay on the server: only what it calls crosses.
     expect(text).not.toContain("ops@x");
+  });
+
+  // Frame contract 25: the When column and the panel's read, projected on
+  // the server (a filter's other keys, a condition's expression, an
+  // output's payload and a stage's goal never cross).
+  it("reads each automation's trigger, if, steps, writes and runs, and each process's stages", async () => {
+    const map = (await read("engine.map")) as EngineMapAnswer;
+    const by = (id: string) => map.nodes.find((n) => n.id === id)!;
+    expect(by(AU).trigger).toMatchObject({
+      type: "schedule",
+      schedule: "0 2 * * *",
+      every: "night",
+    });
+    const ev = by(AU_EV);
+    expect(ev.trigger).toMatchObject({
+      type: "event",
+      event: "entity.create.completed",
+      kind: "lead",
+    });
+    expect(ev.condition).toBe("Has an owner");
+    expect(ev.steps.map((s) => s.label)).toEqual([
+      "Has an owner",
+      "Write a note",
+    ]);
+    expect(ev.writes).toEqual(["note"]);
+    expect(ev.runs).toMatchObject({ total: 7, failed: 2 });
+    expect(ev.health).toBe("error");
+    expect(by(PB).startedBy).toBe("automation");
+    expect(by(PB_HAND).startedBy).toBe("person");
+    expect(by(PB_HAND).stages).toEqual([
+      { label: "Draft the posts", who: "agent" },
+      { label: "Review", who: "person" },
+      { label: "Check it", who: "agent" },
+    ]);
+    const text = JSON.stringify(map);
+    for (const secret of ["k-secret", "e-secret", "b-secret", "goal-secret"])
+      expect(text).not.toContain(secret);
   });
 });
 

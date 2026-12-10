@@ -182,3 +182,60 @@ describe("entities.create — the body document is stamped like its entity", () 
     expect(doc.agent_user_id).toBeNull();
   });
 });
+
+// An entity body files no question (`ask-definition-guard.ts`, the interim
+// contract until decision D2 files it at approval): an agent's body holding a
+// question DEFINITION, as `content` or as the inline `properties.content`, is
+// refused with the fix and NO entity row is written. A person's keeps its bytes.
+describe("entities.create — an agent's unfiled question definition", () => {
+  const DEFINITION = [
+    ":::synap-ask",
+    "```json",
+    '{"key":"ship","ask":{"mode":"confirm"}}',
+    "```",
+    "",
+    "Ship it?",
+    ":::",
+  ].join("\n");
+  const rows = async (title: string) =>
+    (
+      await q(`select count(*)::int as n from entities where title = $1`, [
+        title,
+      ])
+    ).rows[0] as { n: number };
+
+  it("as `content`: refused with the body fix, no entity row", async () => {
+    await expect(
+      caller().create({
+        profileSlug: "note",
+        title: "Agent ask content",
+        content: `Plan.\n\n${DEFINITION}\n`,
+        agentUserId: AGENT,
+      } as never)
+    ).rejects.toThrow(
+      /does not file questions.*synap_create_document\(\{entityId\}\)/
+    );
+    expect(await rows("Agent ask content")).toEqual({ n: 0 });
+  });
+
+  it("as the inline `properties.content`: refused, no entity row", async () => {
+    await expect(
+      caller().create({
+        profileSlug: "note",
+        title: "Agent ask inline",
+        properties: { content: DEFINITION },
+        agentUserId: AGENT,
+      } as never)
+    ).rejects.toThrow(/does not file questions/);
+    expect(await rows("Agent ask inline")).toEqual({ n: 0 });
+  });
+
+  it("a person's body with the same block is written", async () => {
+    await caller().create({
+      profileSlug: "note",
+      title: "Person ask content",
+      content: `Plan.\n\n${DEFINITION}\n`,
+    } as never);
+    expect(await rows("Person ask content")).toEqual({ n: 1 });
+  });
+});

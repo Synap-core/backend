@@ -48,8 +48,9 @@ import {
 // pg-boss-backed `emitSideEffects`, and a mock replaces the WHOLE module, so a
 // barrel import of a pure constant table makes four unrelated suites fail at
 // IMPORT time with "No `getEventCatalog` export is defined on the mock". The
-// sub-path is not mocked, and `event-types.ts` pulls in nothing (its only
-// import is the pure `generator.ts`), so this costs no runtime weight.
+// sub-path is not mocked, and `event-types.ts` pulls in nothing impure (the
+// pure `generator.ts`, its logged half and the zod payload schemas of
+// `@synap-core/types/fact-catalog`), so this costs no runtime weight.
 import { getEventCatalog } from "@synap/events/event-types";
 // Vocabulary door — the ONE place machine tokens become human words. Trigger
 // events use PAST mood ("A task was created"); actions use IMPERATIVE mood
@@ -3609,6 +3610,8 @@ export const automationsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const database = await getDb();
       const { getBoss } = await import("@synap/jobs");
+      const { rootRunCause, startAutomationRun } =
+        await import("@synap/jobs/utils/automation-start.js");
 
       const existing = await database.query.automations.findFirst({
         where: eq(automations.id, input.id),
@@ -3764,22 +3767,18 @@ export const automationsRouter = router({
         })
         .returning({ id: automationRuns.id });
 
-      const boss = getBoss();
-      await boss.send("automation-execute", {
+      // Through the one starter: a person's "run now" roots its own chain.
+      await startAutomationRun(getBoss(), {
         runId: run.id,
         automationId: existing.id,
         workspaceId: existing.workspaceId,
-        automationContext: {
-          automationRunId: run.id,
-          automationId: existing.id,
-          chainDepth: 0,
-          rootRunId: run.id,
-          chainAutomationIds: [existing.id],
-          // An agent asked for this run (its own rules let the request
-          // through): the run stays under the automation's agent's rules
-          // even when a person approved its flow (`resolveAutomationPrincipal`).
-          ...(agentUserId ? { requestedByAgentUserId: agentUserId } : {}),
-        },
+        cause: rootRunCause(run.id, existing.id),
+        // An agent asked for this run (its own rules let the request
+        // through): the run stays under the automation's agent's rules
+        // even when a person approved its steps (`resolveAutomationPrincipal`).
+        ...(agentUserId
+          ? { runContext: { requestedByAgentUserId: agentUserId } }
+          : {}),
       });
 
       // The run's focus session is opened by the WORKER (`automation-execute`,

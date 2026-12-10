@@ -13,6 +13,7 @@ import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import type { DocumentContent } from "./document-model";
 import { EmbedHostContext, type EmbedHost } from "./embed-context";
 import { HtmlPageBody, HtmlPageSection } from "./html-frame";
+import type { FitSize } from "./fit-height";
 import { useCellInstance } from "./use-cell-instance";
 import { useEmbedAsk } from "./use-embed-ask";
 import { useEmbedCell } from "./use-embed-cell";
@@ -204,6 +205,7 @@ export function DocumentContentSection({
   onRetry,
   onShowSource,
   frameTitle,
+  fit,
 }: {
   /** The section's title; omit for the bare body of the document's own page. */
   title?: string;
@@ -217,6 +219,8 @@ export function DocumentContentSection({
   onRetry?: () => void;
   /** Bare only: show the source (the page's switch), from a page that cannot run. */
   onShowSource?: () => void;
+  /** Titled only: a page's frame takes its page's height (`HtmlFrame`'s `fit`). */
+  fit?: boolean | FitSize;
 }) {
   if (content?.kind === "page" && title === undefined) {
     return (
@@ -252,6 +256,7 @@ export function DocumentContentSection({
         bytes={content.bytes}
         tooLarge={content.tooLarge}
         workspaceId={content.workspaceId}
+        fit={fit}
         anchor={
           content.documentId
             ? { kind: "document", id: content.documentId }

@@ -7,26 +7,33 @@
  * one resolution answers for its `home` subject (a cell, a page or a bento
  * bound as its start page), else an INVITATION to make one (decision
  * 544dfb81: nothing is drawn by default). "Change Home" in the header opens
- * the same choices. Then Overview · Members · API Keys · Connections ·
- * Governance. The Map tab left (decision 573c6a88): the space's Data and
- * Engine, from its sidebar, are its maps now, and an old map link
- * (`?layer=`, `?tab=map`) lands there (`mapLinkDestination`).
+ * the same choices. The space map sits under it on the Home (the
+ * `space-map` cell of the pod's renderer bundle, `SpaceMap`, as the Map tab
+ * drew it before #1755; founder, 9 Dec 2026: "I really wanted to back the
+ * map view"); `?layer=` focuses one layer, and an old `?tab=map` link lands
+ * on the Home (`spaceTabShown`). Then Overview · Members · API Keys ·
+ * Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
  * the default (`SPACE_TABS`). The Home reads at the project page's width,
  * the other tabs at the console's (`spacePageWidth`).
+ *
+ * The way back is the sidebar's "Your pod" (scope nav), never a button of
+ * the page. When the Home is a cell, "All projects" in the header narrows it
+ * to one project of this space (`?project=<id>`, `space-project-filter`);
+ * the space map under it is not filtered and says so.
  *
  * States: loading (the header's and tabs' skeletons), not found (no Retry:
  * the link is stale), failed (Retry), then the space and its tabs. Every
  * word through `SPACE_MAP_CATALOGS`.
  */
 
-import { ArrowLeft } from "lucide-react";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, type ReactNode } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
 import { formatRelative } from "@synap-core/types/value-format";
+import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { openIn } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
 import { OverviewTab } from "./_lib/overview-tab";
@@ -37,20 +44,32 @@ import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { mapLinkDestination } from "../../components/scope-nav/scope";
+import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import {
   ChangeHomeButton,
   HomePicker,
   ScopeHome,
+  useHomeControl,
   useHomeState,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
+import { IdentityMark } from "../../../_lib/identity-mark/identity-mark";
+import { ProjectFilterMenu } from "../../../_lib/space-project-filter/project-filter-menu";
+import { useSpaceProjects } from "../../../_lib/space-project-filter/use-space-projects";
+import {
+  PROJECT_PARAM,
+  filterApplies,
+  selectedProject,
+  withProjectParam,
+} from "../../../_lib/space-project-filter/model";
+import { settingsIdentity } from "../../../_lib/identity-mark/identity-mark-model";
 import {
   SPACE_TABS,
   spacePageWidth,
+  spaceTabShown,
   spaceReadMissing,
 } from "./_lib/space-tabs";
 
@@ -66,6 +85,9 @@ type Workspace = {
   subscriptionTier: string | null;
   subscriptionStatus: string | null;
   memberCount: number;
+  /** The Home the INSTALLED template declared (the pod computes it), else null. */
+  declaredHome?:
+    { kind: "view"; viewId: string } | { kind: "cell"; cellKey: string } | null;
   createdAt: Date | string;
   updatedAt: Date | string;
   archivedAt?: Date | string | null;
@@ -110,18 +132,6 @@ function deriveStatus(ws: Workspace): {
   return { kind: "unknown", mark: "idle" };
 }
 
-function workspaceInitial(ws: Workspace): string {
-  const t = (ws.name ?? "").trim();
-  return t.length > 0 ? t[0].toUpperCase() : "?";
-}
-
-function colorForWorkspace(ws: Workspace): string {
-  let hash = 0;
-  for (let i = 0; i < ws.id.length; i++)
-    hash = (hash + ws.id.charCodeAt(i)) | 0;
-  return `hsl(${Math.abs(hash) % 360}, 60%, 45%)`;
-}
-
 // ─── Page shell ───────────────────────────────────────────────────────
 
 export default function WorkspaceDetailPage() {
@@ -134,22 +144,13 @@ export default function WorkspaceDetailPage() {
 
 function WorkspaceDetailInner() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   const searchParams = useSearchParams();
-  // An old map link: the Map tab left, its section is the space's map now.
-  const mapLink = mapLinkDestination(
-    { kind: "workspace", id },
-    parseMapLayer(searchParams.get("layer")),
-    searchParams.get("tab")
-  );
-  useEffect(() => {
-    if (mapLink) router.replace(mapLink);
-  }, [mapLink, router]);
-  const width = spacePageWidth(searchParams.get("tab"));
+  const layer = parseMapLayer(searchParams.get("layer"));
+  const tab = searchParams.get("tab");
+  const width = spacePageWidth(tab);
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
   const locale = useConsoleLocale();
-  const [picking, setPicking] = useState(false);
 
   const wsQuery = trpc.workspaces.adminGet.useQuery(
     { id },
@@ -164,10 +165,33 @@ function WorkspaceDetailInner() {
     workspaceId: id,
   };
   const home = useHomeState(homeScope);
+  const homeControl = useHomeControl(homeScope);
   // Change Home is offered once a Home is drawn. With none, the invitation is
   // already the page's first section; with one pod admin cannot draw, the
   // Home's own EXPLAIN carries "Choose another Home" (one door, not two).
   const homeIsSet = home.state === "cell" || home.state === "surface";
+  // The project filter (`?project=`): a cell Home on the Home tab only.
+  const replaceParams = useReplaceParams();
+  const projects = useSpaceProjects(id);
+  const rawProject = searchParams.get(PROJECT_PARAM);
+  const filterOn = filterApplies(spaceTabShown(tab), home.state);
+  const picked =
+    projects.state === "ready"
+      ? selectedProject(rawProject, projects.projects)
+      : null;
+  // Ready: only a project of this space. Failed: the pod validates what the
+  // link names. Loading: held (the skeleton), never the unfiltered cell.
+  const projectFilter = !filterOn
+    ? null
+    : projects.state === "ready"
+      ? (picked?.id ?? null)
+      : projects.state === "failed"
+        ? rawProject
+        : null;
+  const holdForFilter =
+    filterOn && projects.state === "loading" && Boolean(rawProject);
+  const setProject = (next: string | null) =>
+    replaceParams((params) => withProjectParam(params, next));
   const status = ws ? deriveStatus(ws) : null;
   const markLabel = {
     archived: t("space.mark.archived"),
@@ -183,7 +207,38 @@ function WorkspaceDetailInner() {
       label: th("home.tab"),
       content: body(
         ws && (
-          <ScopeHome scope={homeScope} onChooseHome={() => setPicking(true)} />
+          <div className="flex flex-col gap-6">
+            <ScopeHome
+              scope={homeScope}
+              control={homeControl}
+              projectFilter={projectFilter}
+              holdForFilter={holdForFilter}
+              onShowAll={() => setProject(null)}
+            />
+            <section
+              aria-labelledby="scope-home-map"
+              className="flex flex-col gap-2"
+            >
+              <h2
+                id="scope-home-map"
+                className="text-small font-medium text-foreground"
+              >
+                {t("map.tab")}
+              </h2>
+              {picked && (
+                <p className="text-tiny text-foreground/65">
+                  {th("home.filter.mapNote", { project: picked.name })}
+                </p>
+              )}
+              <SpaceMap
+                anchor={{ kind: "workspace", id: ws.id }}
+                workspaceId={ws.id}
+                name={ws.name}
+                layer={layer}
+                door={<DesktopExit workspaceId={ws.id} />}
+              />
+            </section>
+          </div>
         )
       ),
     },
@@ -214,24 +269,12 @@ function WorkspaceDetailInner() {
     },
   };
 
-  const back = (
-    <button
-      type="button"
-      onClick={() => router.push("/workspaces")}
-      className="mb-5 flex items-center gap-1.5 text-[12.5px] text-foreground/65 hover:text-foreground transition-colors"
-    >
-      <ArrowLeft className="h-3.5 w-3.5" />
-      {t("space.back")}
-    </button>
-  );
-
   if (!ws && !wsQuery.isLoading) {
     // A read that answered nothing is not found; a failed read says so with
     // Retry: never one for the other (the project page's states).
     const missing = spaceReadMissing(wsQuery.error);
     return (
       <PageShell>
-        {back}
         <ResourceRowError
           message={missing ? t("space.notFound") : t("space.loadFailed")}
           hint={
@@ -249,19 +292,17 @@ function WorkspaceDetailInner() {
 
   return (
     <PageShell width={width}>
-      {back}
-
       {/* Header */}
       <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex items-center gap-3">
           {ws ? (
-            <span
-              aria-hidden
-              className="glass-icon flex h-10 w-10 shrink-0 items-center justify-center text-[15px] font-semibold text-white"
-              style={{ background: colorForWorkspace(ws) }}
-            >
-              {workspaceInitial(ws)}
-            </span>
+            <IdentityMark
+              place={{
+                id: ws.id,
+                name: ws.name,
+                ...settingsIdentity(ws.settings),
+              }}
+            />
           ) : (
             <div className="h-10 w-10 shrink-0 rounded-xl bg-foreground/[0.08] shimmer-pulse" />
           )}
@@ -300,7 +341,16 @@ function WorkspaceDetailInner() {
                 live in the app. That is a `synap://` link, which does
                 nothing at all when the app is not installed — so the download
                 fallback sits right beside it. */}
-            {homeIsSet && <ChangeHomeButton onPress={() => setPicking(true)} />}
+            {filterOn && (
+              <ProjectFilterMenu
+                read={projects}
+                selected={picked}
+                onSelect={setProject}
+              />
+            )}
+            {homeIsSet && (
+              <ChangeHomeButton scope={homeScope} control={homeControl} />
+            )}
             <DesktopExit workspaceId={ws.id} />
           </div>
         ) : null}
@@ -308,8 +358,8 @@ function WorkspaceDetailInner() {
       {ws && (
         <HomePicker
           scope={homeScope}
-          isOpen={picking}
-          onClose={() => setPicking(false)}
+          control={homeControl}
+          declaredHome={ws.declaredHome ?? null}
         />
       )}
 

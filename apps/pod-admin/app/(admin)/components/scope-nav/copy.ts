@@ -2,7 +2,9 @@
  * The words of a space's or a project's own sidebar (plan c3968cb8 §4), as
  * catalogs (`@synap-core/types/i18n`): English is the source and the type.
  * Kind names are NOT here: they come from the vocabulary door through
- * `spaceNav`. DRAFT French ("vous"), awaiting the founder's review.
+ * `spaceNav`; Display, Data, Engine and their pages are the pod sidebar's
+ * own words (`components/copy.ts`, `nav.section.*`, `nav.page.*`). DRAFT
+ * French ("vous"), awaiting the founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
@@ -14,11 +16,6 @@ export const en = {
   "scope.open.aria": "Open the menu",
   "scope.row.home": "Home",
   "scope.row.settings": "Settings",
-  "scope.row.display": "Display",
-  "scope.row.data": "Data",
-  "scope.row.engine": "Engine",
-  "scope.hide": "Hide {group} from this menu",
-  "scope.show": "Show {group}",
   "scope.group.goals": "Goals",
   "scope.group.spaces": "Spaces",
   "scope.group.chats": "Chats",
@@ -43,11 +40,6 @@ export const fr: Catalog<typeof en> = {
   "scope.open.aria": "Ouvrir le menu",
   "scope.row.home": "Accueil",
   "scope.row.settings": "Réglages",
-  "scope.row.display": "Apparence",
-  "scope.row.data": "Données",
-  "scope.row.engine": "Moteur",
-  "scope.hide": "Masquer « {group} » de ce menu",
-  "scope.show": "Afficher « {group} »",
   "scope.group.goals": "Objectifs",
   "scope.group.spaces": "Espaces",
   "scope.group.chats": "Discussions",

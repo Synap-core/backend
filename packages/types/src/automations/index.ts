@@ -102,6 +102,16 @@ export interface CreateAutomationInput {
  */
 export const MAX_AUTOMATION_CHAIN_DEPTH = 3;
 
+/**
+ * NESTING, not the chain (decision f1834397): how deep a `sub_automation`
+ * step may run another automation inside its own run. Its own limit, as in
+ * comparable products, and not derived from the chain cap. A nested run is
+ * still one link deeper in its chain, so its writes count toward
+ * {@link MAX_AUTOMATION_CHAIN_DEPTH}: nesting never bypasses loop protection.
+ * The executor refuses a step whose run already stands this deep.
+ */
+export const MAX_AUTOMATION_NESTING = 5;
+
 // ── Rule run policy: THEN mode, daily cap, skip reasons ─────────────────────
 export {
   PLAYBOOK_RUN_MODES,
@@ -111,6 +121,8 @@ export {
   MAX_RUNS_PER_DAY_CEILING,
   readMaxRunsPerDay,
   DAILY_CAP_WINDOW_MS,
+  MAX_CAUSED_RUNS_PER_OBJECT,
+  CAUSED_RUN_RATE_WINDOW_MS,
   AUTOMATION_SKIP_REASONS,
   AUTOMATION_AUDIENCE_KEY,
   AUTOMATION_AUDIENCES,

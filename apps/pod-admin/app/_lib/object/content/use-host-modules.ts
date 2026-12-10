@@ -309,7 +309,7 @@ export function kitLayersReadRefusal(
 }
 
 /**
- * The kit layers to read for a cell (frame contract 20): the ones its code
+ * The kit layers to read for a cell (frame contract 26): the ones its code
  * names, and every one the base kit or a layer already read imports, by the
  * frame's own rule (`cellModuleFrameKit`). A layer that imports another is
  * known only once it is read.
@@ -350,7 +350,7 @@ export function kitLayersReached(
 
 /**
  * The installed set's host modules, with every kit layer the cell's `code`
- * reaches (frame contract 20: the ones it names, and the ones its kit and
+ * reaches (frame contract 26: the ones it names, and the ones its kit and
  * those layers import). `enabled: false` reads nothing (a cell that needs no
  * frame). The manifest is read once per page life; each module comes from the
  * page's shared downloads, started after the render that first needs it, the

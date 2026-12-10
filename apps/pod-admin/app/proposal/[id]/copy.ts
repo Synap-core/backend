@@ -25,6 +25,9 @@ export const en = {
   "session.goal": "Files it into the goal",
   "session.progress": "Progress",
   "session.progressValue": "{n}%",
+  // A hand-off (`assign_agent`) and its other half (`remove_agent`).
+  "session.handTo": "Hands it to",
+  "session.takeOff": "Takes off",
   "session.unchanged":
     "{n, plural, one {# check unchanged} other {# checks unchanged}}",
   "session.added": "Added",
@@ -298,6 +301,8 @@ export const fr: Catalog<typeof en> = {
   "session.goal": "La classe dans l’objectif",
   "session.progress": "Avancement",
   "session.progressValue": "{n} %",
+  "session.handTo": "La confie à",
+  "session.takeOff": "En retire",
   "session.unchanged":
     "{n, plural, one {# contrôle inchangé} other {# contrôles inchangés}}",
   "session.added": "Ajouté",

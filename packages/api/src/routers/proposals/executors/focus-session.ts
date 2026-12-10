@@ -45,6 +45,7 @@ import { resolveTrackStatusLabel } from "@synap-core/types/vocabulary";
 import {
   registerProposalExecutor,
   type ProposalEffect,
+  type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 import {
@@ -103,6 +104,54 @@ import type { Hold } from "@synap-core/types/lifecycle";
  * ⇒ null (the payload predates a door that would have refused it; writing it
  * would throw on the varchar, and a clipped name is a claim nobody made).
  */
+/**
+ * Approving an agent's removal of ANOTHER agent (`gateAgentRemoval`): the
+ * named agent is detached through the ONE detach door, floored on the
+ * session's own owner. No route question: taking work away needs no fit.
+ */
+async function approveAgentRemoval({
+  proposal,
+  userId,
+  input,
+  deps,
+}: Pick<ProposalExecutorArgs, "proposal" | "userId" | "input" | "deps">) {
+  const innerData = ((proposal.data as Record<string, unknown>)?.data ??
+    {}) as Record<string, unknown>;
+  const sessionId = proposal.targetId;
+  const agentId =
+    typeof innerData.removeAgentId === "string" ? innerData.removeAgentId : "";
+  if (agentId.trim() === "") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Removal proposal ${input.proposalId} names no agent`,
+    });
+  }
+  const [owner] = await db
+    .select({ userId: focusSessions.userId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  const { detachSessionAgent } =
+    await import("../../../services/focus-sessions/attach-session-agent.js");
+  const detached = owner
+    ? await detachSessionAgent({ sessionId, agentId, userId: owner.userId })
+    : ({ status: "not_found" } as const);
+  if (detached.status === "not_found") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Focus session ${sessionId} not found`,
+    });
+  }
+  reportApproved(deps, proposal, input.proposalId);
+  deps.emitProposalReviewed(
+    input.proposalId,
+    proposal.workspaceId,
+    "approved",
+    userId
+  );
+  return { success: true, agentIds: detached.agentIds };
+}
+
 function storedTitle(value: unknown): string | null {
   const title = normalizeSessionTitle(typeof value === "string" ? value : null);
   return title && title.length <= SESSION_TITLE_MAX ? title : null;
@@ -1414,6 +1463,24 @@ export function registerFocusSessionExecutors(): void {
     },
   });
 
+  // ── focus_session / remove_agent ────────────────────────────────────────────
+  // The other half of the roster (`gateAgentRemoval`): an agent taking ANOTHER
+  // agent off the session, approved by a person. Its own door, so a rule that
+  // lets an agent hand work on never lets it take work away.
+  registerProposalExecutor({
+    key: "focus_session/remove_agent",
+    async execute(ctx) {
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, ctx.input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+      return approveAgentRemoval(ctx);
+    },
+  });
+
   // ── focus_session / assign_agent ────────────────────────────────────────────
   // An agent handing a session to ANOTHER agent (`agent-hand-off.ts`) lands here
   // once a person approves it: the named agent is appended through the ONE
@@ -1437,38 +1504,10 @@ export function registerFocusSessionExecutors(): void {
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
 
-      // The other half of the roster (`gateAgentRemoval`): an agent taking
-      // ANOTHER agent off the session. Detached through the ONE detach door,
-      // floored on the session's own owner; no route question.
+      // A removal filed under this door before it had its own
+      // (`focus_session/remove_agent`): approved the same way.
       if (typeof innerData.removeAgentId === "string") {
-        const [owner] = await db
-          .select({ userId: focusSessions.userId })
-          .from(focusSessions)
-          .where(eq(focusSessions.id, sessionId))
-          .limit(1);
-        const { detachSessionAgent } =
-          await import("../../../services/focus-sessions/attach-session-agent.js");
-        const detached = owner
-          ? await detachSessionAgent({
-              sessionId,
-              agentId: innerData.removeAgentId,
-              userId: owner.userId,
-            })
-          : ({ status: "not_found" } as const);
-        if (detached.status === "not_found") {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: `Focus session ${sessionId} not found`,
-          });
-        }
-        reportApproved(deps, proposal, input.proposalId);
-        deps.emitProposalReviewed(
-          input.proposalId,
-          proposal.workspaceId,
-          "approved",
-          userId
-        );
-        return { success: true, agentIds: detached.agentIds };
+        return approveAgentRemoval({ proposal, userId, input, deps });
       }
 
       const agentId =

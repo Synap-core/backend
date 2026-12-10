@@ -69,6 +69,17 @@
  *          for a home, nothing: a Home is never drawn by default (decision
  *          544dfb81), the host invites the person to choose one. A FAILED
  *          read gives the host's fallback, marked `readFailed`.
+ *   - host-slot (frame contract 22, founder 7 Dec 2026): a slot of the HOST
+ *     itself, not an object's page; today the command bar ⌘K opens. Its look
+ *     is a whole-kind binding (`renderer_bindings`, subject kind = the slot,
+ *     slot `detail`, read with `profileSlug` = the slot and no `subjectId`),
+ *     at the pod and overridden per space, project or person like any look.
+ *     A bound cell draws it only when it is installed, runs in a frame and is
+ *     made for the slot (its contentKind is the slot's name): the host opens
+ *     it in an overlay, so a cell made for anything else would be an empty
+ *     bar. Otherwise the host's fallback: pod admin's is the bundle's
+ *     `defaults.<slot>` cell when installed, else its own built-in bar. A
+ *     FAILED read gives the host's fallback, marked `readFailed`.
  */
 
 /** A stored renderer reference (a `RendererTarget` of synap-app headless): a cell, or another kind the host dispatches. */
@@ -97,6 +108,23 @@ export type EngineObjectKind = (typeof ENGINE_OBJECT_KINDS)[number];
 /** What has a Home: a workspace (a space) or a project. */
 export const HOME_OWNER_KINDS = ["workspace", "project"] as const;
 export type HomeOwnerKind = (typeof HOME_OWNER_KINDS)[number];
+
+/**
+ * The host's own slots (frame contract 22): what a host draws on its own,
+ * resolved like a look. `command-bar`: the bar ⌘K opens, everywhere. The
+ * slot's name is also the contentKind of the cells made for it and its
+ * bundle default key (`HOST_SLOT_DEFAULT_SLOTS` of the bundle check).
+ */
+export const HOST_SLOTS = ["command-bar"] as const;
+export type HostSlot = (typeof HOST_SLOTS)[number];
+
+/** True for a host slot's name (`command-bar`): a binding's subject kind that is no profile. */
+export function isHostSlot(value: unknown): value is HostSlot {
+  return (
+    typeof value === "string" &&
+    (HOST_SLOTS as readonly string[]).includes(value)
+  );
+}
 
 /** What is being drawn. */
 export type RendererSubject =
@@ -138,6 +166,14 @@ export type RendererSubject =
       kind: "home";
       of: HomeOwnerKind;
       id: string;
+    }
+  | {
+      /**
+       * A slot of the host itself (the command bar): a whole-kind binding the
+       * host reads with `profileSlug` = `slot` and no `subjectId`.
+       */
+      kind: "host-slot";
+      slot: HostSlot;
     };
 
 /**
@@ -556,6 +592,43 @@ function resolveObjectPage(
   return fallback(false);
 }
 
+/**
+ * A host slot (the command bar): its binding when it names a frame cell made
+ * for the slot, then the host's fallback (the header of this module).
+ */
+function resolveHostSlot(
+  input: ResolveObjectRendererInput,
+  self: ReadonlySet<string>,
+  slot: HostSlot
+): RendererResolution {
+  const { subject, installed, host } = input;
+  if (input.effective?.state === "failed") {
+    const shown = host.localFallback(subject);
+    return fromFallback(shown ?? "builtin", true);
+  }
+  const result =
+    input.effective?.state === "ok" ? input.effective.result : undefined;
+  const typed = result as EffectiveRenderersResult | undefined;
+  const bound = typed?.[PAGE_SLOT] as RendererCellRef | null | undefined;
+  const source = typed?.sources?.[PAGE_SLOT];
+  // `default` is the pod's hardcoded entity fallback: nothing is bound.
+  if (
+    bound &&
+    source &&
+    source !== "default" &&
+    bound.kind === "cell" &&
+    typeof bound.cellKey === "string" &&
+    bound.cellKey.length > 0 &&
+    !self.has(bound.cellKey)
+  ) {
+    const cell = installed(bound.cellKey);
+    if (cell && cell.runtime === "frame" && cell.contentKind === slot) {
+      return { kind: "cell", ref: bound, via: "binding", readFailed: false };
+    }
+  }
+  return fromFallback(host.localFallback(subject), false);
+}
+
 /** Which renderer draws `subject`, and how it was chosen. */
 export function resolveObjectRenderer(
   input: ResolveObjectRendererInput
@@ -590,6 +663,10 @@ export function resolveObjectRenderer(
 
   if (subject.kind === "engine" || subject.kind === "home") {
     return resolveObjectPage(input, self);
+  }
+
+  if (subject.kind === "host-slot") {
+    return resolveHostSlot(input, self, subject.slot);
   }
 
   const failed = input.effective?.state === "failed";
@@ -886,6 +963,16 @@ const home = (of: HomeOwnerKind): RendererSubject => ({
   of,
   id: of === "workspace" ? SPACE : PROJECT,
 });
+/** The command bar, the host slot every host resolves (contract 22). */
+const commandBar: RendererSubject = { kind: "host-slot", slot: "command-bar" };
+const barCell: InstalledRenderer = {
+  key: "cell:acme:command-bar",
+  runtime: "frame",
+  contentKind: "command-bar",
+  viewTypes: [],
+};
+/** The bundle's default bar (pod admin: `defaults["command-bar"]`). */
+const bundleBar = cellRef("cell:synap-renderers:command-bar");
 /** A page answer: the object's binding under `entity-detail`, and its looks. */
 const pageAnswer = (input: {
   bound?: { ref: RendererCellRef; source: string };
@@ -1684,5 +1771,128 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       via: "attached-surface",
       readFailed: false,
     },
+  },
+  {
+    name: "command bar: a bound bar cell draws it (a space's choice beats the pod's default)",
+    input: {
+      subject: commandBar,
+      effective: pageAnswer({
+        bound: { ref: cellRef(barCell.key), source: "workspace" },
+      }),
+      installed: [barCell],
+      localFallback: bundleBar,
+    },
+    expected: {
+      kind: "cell",
+      ref: cellRef(barCell.key),
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "command bar: nothing bound, the bundle's default bar",
+    input: {
+      subject: commandBar,
+      effective: pageAnswer({
+        bound: { ref: cellRef("__entity-detail"), source: "default" },
+      }),
+      installed: [barCell],
+      localFallback: bundleBar,
+    },
+    expected: {
+      kind: "cell",
+      ref: bundleBar,
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "command bar: no bundle bar, the host's own built-in",
+    input: {
+      subject: commandBar,
+      effective: pageAnswer({}),
+      installed: [],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
+  {
+    name: "command bar: a bound cell that is not installed falls back",
+    input: {
+      subject: commandBar,
+      effective: pageAnswer({
+        bound: { ref: cellRef("cell:gone:command-bar"), source: "workspace" },
+      }),
+      installed: [barCell],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
+  {
+    name: "command bar: a bound cell made for another slot is never an empty bar",
+    input: {
+      subject: commandBar,
+      effective: pageAnswer({
+        bound: { ref: cellRef(pageCell.key), source: "workspace" },
+      }),
+      installed: [pageCell, barCell],
+      localFallback: bundleBar,
+    },
+    expected: {
+      kind: "cell",
+      ref: bundleBar,
+      via: "host-fallback",
+      readFailed: false,
+    },
+  },
+  {
+    name: "command bar: a bound bar that runs outside a frame falls back",
+    input: {
+      subject: commandBar,
+      effective: pageAnswer({
+        bound: { ref: cellRef(barCell.key), source: "workspace" },
+      }),
+      installed: [{ ...barCell, runtime: "direct" }],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
+  {
+    name: "command bar: a binding to the host itself is ignored",
+    input: {
+      subject: commandBar,
+      effective: pageAnswer({
+        bound: { ref: cellRef(barCell.key), source: "workspace" },
+      }),
+      installed: [barCell],
+      selfKeys: [barCell.key],
+      localFallback: "builtin",
+    },
+    expected: { kind: "builtin", readFailed: false },
+  },
+  {
+    name: "command bar: a failed read still opens a bar, marked",
+    input: {
+      subject: commandBar,
+      effective: { state: "failed" },
+      installed: [barCell],
+      localFallback: bundleBar,
+    },
+    expected: {
+      kind: "cell",
+      ref: bundleBar,
+      via: "host-fallback",
+      readFailed: true,
+    },
+  },
+  {
+    name: "command bar: a failed read with no bundle bar opens the built-in",
+    input: {
+      subject: commandBar,
+      effective: { state: "failed" },
+      installed: [],
+      localFallback: null,
+    },
+    expected: { kind: "builtin", readFailed: true },
   },
 ];

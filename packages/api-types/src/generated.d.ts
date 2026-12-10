@@ -2,6 +2,7 @@
 
 import { Column, SQL } from 'drizzle-orm';
 import { z } from 'zod';
+import { z as z$1 } from 'zod/v4';
 
 declare const WAIT_KINDS: readonly [
 	"answer",
@@ -603,6 +604,31 @@ export interface SecretDetailBundle {
 	grants: SecretGrantView[];
 	recentActivity: SecretActivityEvent[];
 }
+/**
+ * The event that answers a question without the person: EXACTLY a hold's
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
+ * form a hold spells as `until.date`: `date:<ISO>`.
+ */
+export interface AskResolvesWhen {
+	moves: string;
+	to?: string;
+}
+declare const ASK_ON_LAPSE: readonly [
+	"recommended",
+	"drop"
+];
+export type AskOnLapse = (typeof ASK_ON_LAPSE)[number];
+declare const AskResolvedBySchema: z.ZodObject<{
+	at: z.ZodString;
+	eventId: z.ZodString;
+	ref: z.ZodString;
+}, z.core.$strict>;
+export type AskResolvedBy = z.infer<typeof AskResolvedBySchema>;
+declare const AskMergedIntoSchema: z.ZodObject<{
+	key: z.ZodString;
+	sessionId: z.ZodString;
+}, z.core.$strict>;
+export type AskMergedInto = z.infer<typeof AskMergedIntoSchema>;
 /** One option as a decision page draws it, both marks resolved. */
 export interface DecisionRecordOption {
 	key: string;
@@ -610,6 +636,33 @@ export interface DecisionRecordOption {
 	description: string | null;
 	recommended: boolean;
 	chosen: boolean;
+}
+export type StoredAskSlot = Record<string, unknown>;
+/**
+ * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
+ * contract 23): the session's title and status, the viewer's role, the asker
+ * and the ONE slot the reference names, its key stamped, in the shape
+ * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
+ * this instead of the whole session; `askEmbedRead` over it says what it
+ * says over the whole session (the seam test). `session` is the viewer's own
+ * `focusSessions` read (owner floored server-side); `null` when the reference
+ * names no slot, or several (never a guess): the door answers that as an
+ * error, never as an empty question.
+ */
+export interface AskSlotAnswer {
+	title: string | null;
+	status: string | null;
+	/** `owner` | `member`: only the owner answers. */
+	viewerRole: string | null;
+	/** The asking agent only, when the session names it. */
+	participants: Array<{
+		id: string;
+		name: string;
+	}>;
+	/** The one slot, as stored, with its key. */
+	expectedOutputs: [
+		StoredAskSlot
+	];
 }
 declare const AskSecretPurposeSchema: z.ZodObject<{
 	action: z.ZodOptional<z.ZodString>;
@@ -634,6 +687,303 @@ declare const AskCauseSchema: z.ZodObject<{
 	}, z.core.$strip>>;
 }, z.core.$strip>;
 export type AskCause = z.infer<typeof AskCauseSchema>;
+declare const AskSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"confirm">;
+		no: z.ZodOptional<z.ZodObject<{
+			description: z.ZodOptional<z.ZodString>;
+			label: z.ZodOptional<z.ZodString>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+		}, z.core.$strip>>;
+		prompt: z.ZodOptional<z.ZodString>;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+		yes: z.ZodOptional<z.ZodObject<{
+			description: z.ZodOptional<z.ZodString>;
+			label: z.ZodOptional<z.ZodString>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+		}, z.core.$strip>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		allowOther: z.ZodOptional<z.ZodBoolean>;
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"choose">;
+		options: z.ZodArray<z.ZodObject<{
+			caution: z.ZodOptional<z.ZodString>;
+			description: z.ZodOptional<z.ZodString>;
+			followUp: z.ZodOptional<z.ZodObject<{
+				options: z.ZodArray<z.ZodObject<{
+					caution: z.ZodOptional<z.ZodString>;
+					description: z.ZodOptional<z.ZodString>;
+					icon: z.ZodOptional<z.ZodString>;
+					label: z.ZodString;
+					media: z.ZodOptional<z.ZodObject<{
+						alt: z.ZodOptional<z.ZodString>;
+						kind: z.ZodEnum<{
+							audio: "audio";
+							image: "image";
+							video: "video";
+						}>;
+						ref: z.ZodUnion<readonly [
+							z.ZodObject<{
+								url: z.ZodString;
+							}, z.core.$strict>,
+							z.ZodObject<{
+								assetId: z.ZodString;
+							}, z.core.$strict>,
+							z.ZodObject<{
+								entityId: z.ZodString;
+							}, z.core.$strict>
+						]>;
+					}, z.core.$strip>>;
+					recommended: z.ZodOptional<z.ZodBoolean>;
+					value: z.ZodOptional<z.ZodString>;
+				}, z.core.$strict>>;
+				prompt: z.ZodString;
+			}, z.core.$strip>>;
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodString;
+			media: z.ZodOptional<z.ZodObject<{
+				alt: z.ZodOptional<z.ZodString>;
+				kind: z.ZodEnum<{
+					audio: "audio";
+					image: "image";
+					video: "video";
+				}>;
+				ref: z.ZodUnion<readonly [
+					z.ZodObject<{
+						url: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						assetId: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						entityId: z.ZodString;
+					}, z.core.$strict>
+				]>;
+			}, z.core.$strip>>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+			value: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>>;
+		presentation: z.ZodOptional<z.ZodEnum<{
+			recommendation: "recommendation";
+		}>>;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		form: z.ZodObject<{
+			fields: z.ZodPipe<z.ZodArray<z.ZodObject<{
+				constraints: z.ZodOptional<z.ZodObject<{
+					enum: z.ZodOptional<z.ZodArray<z.ZodString>>;
+					max: z.ZodOptional<z.ZodNumber>;
+					min: z.ZodOptional<z.ZodNumber>;
+					pattern: z.ZodOptional<z.ZodString>;
+				}, z.core.$strip>>;
+				help: z.ZodOptional<z.ZodString>;
+				key: z.ZodString;
+				label: z.ZodString;
+				required: z.ZodOptional<z.ZodBoolean>;
+				type: z.ZodString;
+			}, z.core.$strip>>, z.ZodTransform<{
+				constraints?: {
+					enum?: string[] | undefined;
+					max?: number | undefined;
+					min?: number | undefined;
+					pattern?: string | undefined;
+				} | undefined;
+				help?: string | undefined;
+				key: string;
+				label: string;
+				required?: boolean | undefined;
+				type: string;
+			}[], {
+				constraints?: {
+					enum?: string[] | undefined;
+					max?: number | undefined;
+					min?: number | undefined;
+					pattern?: string | undefined;
+				} | undefined;
+				help?: string | undefined;
+				key: string;
+				label: string;
+				required?: boolean | undefined;
+				type: string;
+			}[]>>;
+			note: z.ZodOptional<z.ZodString>;
+			title: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"form">;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"act">;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		steps: z.ZodOptional<z.ZodArray<z.ZodString>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+		url: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
+		consequence: z.ZodOptional<z.ZodString>;
+		dedupeKey: z.ZodOptional<z.ZodString>;
+		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
+		mode: z.ZodLiteral<"provide">;
+		provide: z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				kind: z.ZodLiteral<"connection">;
+				service: z.ZodString;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				accept: z.ZodOptional<z.ZodArray<z.ZodString>>;
+				kind: z.ZodLiteral<"file">;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				kind: z.ZodLiteral<"secret">;
+				name: z.ZodString;
+				purpose: z.ZodOptional<z.ZodObject<{
+					action: z.ZodOptional<z.ZodString>;
+					for: z.ZodString;
+					on: z.ZodOptional<z.ZodString>;
+					tool: z.ZodString;
+				}, z.core.$strip>>;
+				uses: z.ZodOptional<z.ZodEnum<{
+					once: "once";
+					session: "session";
+				}>>;
+			}, z.core.$strip>
+		], "kind">;
+		reversible: z.ZodOptional<z.ZodBoolean>;
+		risk: z.ZodOptional<z.ZodEnum<{
+			high: "high";
+			low: "low";
+			medium: "medium";
+		}>>;
+		stakes: z.ZodOptional<z.ZodEnum<{
+			commitment: "commitment";
+			routine: "routine";
+		}>>;
+		urgency: z.ZodOptional<z.ZodEnum<{
+			now: "now";
+			today: "today";
+			whenever: "whenever";
+		}>>;
+	}, z.core.$strip>
+], "mode">;
+export type Ask = z.infer<typeof AskSchema>;
 /**
  *   `expires`          — an ephemeral ask with a lifetime: lapses at
  *                        `expiresAt`. `orSessionEnd` when it is bound to a
@@ -875,11 +1225,13 @@ export interface TransitionCause {
 	 * stored before R1 was a reaction's. Only a reaction's cause names a rule
 	 * the reactions guards look up (`causedBy`, `not_chained`).
 	 */
-	by?: "automation" | "reaction";
+	by?: "automation" | "reaction" | "wait";
 	/** The reaction that fired (`by` reaction). */
 	reactionId?: string;
 	/** The automation that fired (`by: "automation"`). */
 	automationId?: string;
+	/** The Wait that fired (`by: "wait"`, Waits plan W1): one row of `waits`. */
+	waitId?: string;
 	/** What fired it: a move's transition, or the automation run that wrote. */
 	transitionId: string;
 	/** The chain's first link: the first move's transition, or the root run. */
@@ -2444,192 +2796,56 @@ export interface UnitStateView {
 	glyph: UnitGlyph;
 	rail: UnitRail;
 }
-declare const AGENT_HARNESSES: readonly [
-	{
-		readonly cliTarget: "claude-code";
-		readonly doors: readonly [
-			"account",
-			"pod"
-		];
-		readonly label: "Claude Code";
-		readonly launch: {
-			readonly modelFlag: "--model";
-			readonly program: "claude";
-		};
-		readonly reopen: {
-			readonly command: (id: string) => string;
-			readonly idPattern: RegExp;
-		};
-		readonly slug: "claude-code";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "claude-desktop";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Claude Desktop";
-		readonly slug: "claude-desktop";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "cursor";
-		readonly doors: readonly [
-			"account",
-			"pod"
-		];
-		readonly label: "Cursor";
-		readonly slug: "cursor";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "raycast";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Raycast";
-		readonly slug: "raycast";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "codex";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Codex";
-		readonly launch: {
-			readonly modelFlag: "--model";
-			readonly program: "codex";
-		};
-		readonly slug: "codex";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "openwebui";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Open WebUI";
-		readonly slug: "openwebui";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: null;
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Discord";
-		readonly slug: "discord";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: null;
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Proton";
-		readonly slug: "proton";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "generic";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Generic";
-		readonly slug: "generic";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "chatgpt";
-		readonly doors: readonly [
-			"account",
-			"pod"
-		];
-		readonly label: "ChatGPT";
-		readonly slug: "chatgpt";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "opencode";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "OpenCode";
-		readonly slug: "opencode";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "windsurf";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Windsurf";
-		readonly slug: "windsurf";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "goose";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Goose";
-		readonly slug: "goose";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "zed";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Zed";
-		readonly slug: "zed";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "vscode";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "VS Code";
-		readonly slug: "vscode";
-		readonly surface: true;
-	},
-	{
-		readonly cliTarget: "grok";
-		readonly doors: readonly [
-			"pod"
-		];
-		readonly label: "Grok";
-		readonly slug: "grok";
-		readonly surface: true;
-	}
-];
-/** Harnesses whose conversation id we can turn into a reopen door (the registry's `reopen`). */
-export type AgentConversationHarness = Extract<(typeof AGENT_HARNESSES)[number], {
-	reopen: unknown;
-}>["slug"];
+declare const agentWakeSchema: z.ZodObject<{
+	args: z.ZodArray<z.ZodString>;
+	env: z.ZodOptional<z.ZodObject<{
+		strip: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	}, z.core.$strict>>;
+	params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{
+		required: z.ZodOptional<z.ZodBoolean>;
+		type: z.ZodEnum<{
+			model: "model";
+			path: "path";
+			text: "text";
+		}>;
+	}, z.core.$strict>>>;
+	program: z.ZodString;
+}, z.core.$strict>;
+export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
+declare const agentRunSchema: z.ZodObject<{
+	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	output: z.ZodEnum<{
+		"stream-json": "stream-json";
+		text: "text";
+	}>;
+	resumeArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	sessionArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
+	verdict: z.ZodEnum<{
+		"exit-code": "exit-code";
+		"worker-result-line": "worker-result-line";
+	}>;
+}, z.core.$strict>;
+export type AgentTemplateRun = z.infer<typeof agentRunSchema>;
 export interface AgentConversationRef {
-	harness: AgentConversationHarness;
+	/** The harness slug whose reopen template built the command. */
+	harness: string;
 	/** The harness's own conversation id (Claude Code: the session UUID). */
 	conversationId: string;
 	/** Where it ran, when its client said so. Display only. */
 	cwd: string | null;
 	/**
 	 * The shell command that reopens it, on the computer it ran on. Built only
-	 * from a validated id, so it is safe to show and copy as-is.
+	 * from a validated id and template data, each word quoted when it is not
+	 * plain, so it is safe to show and copy as-is.
 	 */
 	resumeCommand: string;
 }
-/** Harnesses a person can start with a command (the registry's `launch`). */
-export type AgentLaunchHarness = Extract<(typeof AGENT_HARNESSES)[number], {
-	launch: unknown;
-}>["slug"];
 export interface AgentLaunchRef {
-	harness: AgentLaunchHarness;
+	/** The harness slug whose launch template built the command. */
+	harness: string;
 	/**
 	 * The shell command that opens a new conversation, on the agent's computer.
-	 * Rendered by the pod from the registry's template and validated values
+	 * Rendered by the pod from the template's launch data and validated values
 	 * only, so it is safe to show and copy as-is.
 	 */
 	command: string;
@@ -2722,36 +2938,6 @@ export interface SessionPostRef {
 	/** For `slot`: the slot's declared label. */
 	label?: string;
 }
-declare const agentWakeSchema: z.ZodObject<{
-	args: z.ZodArray<z.ZodString>;
-	env: z.ZodOptional<z.ZodObject<{
-		strip: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	}, z.core.$strict>>;
-	params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodObject<{
-		required: z.ZodOptional<z.ZodBoolean>;
-		type: z.ZodEnum<{
-			model: "model";
-			path: "path";
-			text: "text";
-		}>;
-	}, z.core.$strict>>>;
-	program: z.ZodString;
-}, z.core.$strict>;
-export type AgentTemplateWake = z.infer<typeof agentWakeSchema>;
-declare const agentRunSchema: z.ZodObject<{
-	mcpArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	output: z.ZodEnum<{
-		"stream-json": "stream-json";
-		text: "text";
-	}>;
-	resumeArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	sessionArgs: z.ZodOptional<z.ZodArray<z.ZodString>>;
-	verdict: z.ZodEnum<{
-		"exit-code": "exit-code";
-		"worker-result-line": "worker-result-line";
-	}>;
-}, z.core.$strict>;
-export type AgentTemplateRun = z.infer<typeof agentRunSchema>;
 declare const AGENT_WAKE_STATES: readonly [
 	"awake",
 	"can_wake",
@@ -2794,13 +2980,13 @@ export interface AgentTemplateRef {
 	/**
 	 * How a computer starts it on handed work, as the INSTALLED template holds
 	 * it (`agent_templates.wake`): the pod is the one source a runner reads.
-	 * `null` = the installed template carries none, or the template is built in
-	 * (the pod holds no wake block for it).
+	 * Built in (`version: null`): the official template's, as the catalog
+	 * publishes it (the harness floor). `null` = the template carries none.
 	 */
 	wake: AgentTemplateWake | null;
 	/**
-	 * How a run of that wake is read (`agent_templates.run`), as installed;
-	 * `null` = the installed template declares none, or it is built in.
+	 * How a run of that wake is read (`agent_templates.run`), as installed, or
+	 * the official template's when built in; `null` = it declares none.
 	 */
 	run: AgentTemplateRun | null;
 }
@@ -3808,6 +3994,10 @@ export interface StatusOfWorkNextMove {
 	proposalId?: string;
 	sessionId?: string;
 	url?: string;
+	/** A `step` move: the status its next step moves the thing to. */
+	to?: string;
+	/** A `step` move only a person may take (`humanOnly`): the reader takes it in place. */
+	personOnly?: boolean;
 }
 /**
  * A criterion that checks a declared output (it names it by `outputKey`, the
@@ -4099,6 +4289,12 @@ export interface ObjectNext {
 	proposalId?: string;
 	/** A thing's or a session's next move, in the status read's words. */
 	label?: string;
+	/**
+	 * A thing's next step only a person may take (its next status is
+	 * `humanOnly`): the status it moves to, taken in place through the governed
+	 * status door. Absent on every other step.
+	 */
+	moveTo?: string;
 }
 /**
  * The kind of object on one end of a relation edge.
@@ -7593,6 +7789,10 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 ];
 export type CompositeViewType = (typeof COMPOSITE_VIEW_TYPES)[number];
 declare const CELL_BRIDGE_READ_OPS: {
+	readonly "ask.answer": readonly [
+		"query",
+		"limit"
+	];
 	readonly "attention.count": readonly [
 		"profileSlug",
 		"trackId"
@@ -7624,6 +7824,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "commands.list": readonly [
+		"limit"
+	];
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
@@ -7649,6 +7852,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"offset"
 	];
+	readonly "entities.recent": readonly [
+		"profileSlug",
+		"limit"
+	];
+	readonly "find.things": readonly [
+		"query",
+		"catalogs",
+		"limit"
+	];
 	readonly "flow.of": readonly [
 		"profileSlug",
 		"profileSlugs",
@@ -7663,6 +7875,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"type",
 		"limit",
 		"offset"
+	];
+	readonly "graph.skeleton": readonly [
+		"version"
 	];
 	readonly "kinds.map": readonly [
 	];
@@ -7706,7 +7921,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "playbooks.list": readonly [
 		"status",
 		"limit",
-		"cursor"
+		"cursor",
+		"params"
 	];
 	readonly "pod.forecasts": readonly [
 	];
@@ -7722,6 +7938,17 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "propertyDefs.list": readonly [
 		"profileId"
+	];
+	readonly "search.records": readonly [
+		"query",
+		"collections",
+		"entityTypes",
+		"limit",
+		"prefix"
+	];
+	readonly "sessions.ask": readonly [
+		"id",
+		"slot"
 	];
 	readonly "sessions.get": readonly [
 		"id"
@@ -7752,6 +7979,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"profileSlug",
 		"limit",
 		"offset"
+	];
+	readonly "work.graph": readonly [
+		"trackId"
 	];
 };
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
@@ -7818,6 +8048,12 @@ export interface PodForecastsAnswer {
 	forecasts: PodForecast[];
 }
 declare const CELL_BRIDGE_WRITE_OPS: {
+	readonly act: {
+		readonly action: "slug64!";
+		readonly fingerprint: "string!";
+		readonly input: "object!";
+		readonly subjectId: "uuid!";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -7830,6 +8066,14 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
+	};
+	readonly run_capability: {
+		readonly params: "object";
+		readonly verbId: "string!";
+	};
+	readonly run_playbook: {
+		readonly params: "object";
+		readonly playbookId: "uuid!";
 	};
 	readonly update_entity: {
 		readonly expectedStatus: "string|null";
@@ -10174,6 +10418,12 @@ export type ToolVerbCatalogEntry = {
 	/** read = pull · write/action = push. */
 	kind: "action" | "read" | "write";
 	label: string;
+	/**
+	 * The ways to connect of this tool that may serve this verb, by key
+	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+	 * the dispatcher's pick; the verb's governance does not change with it.
+	 */
+	methods?: string[];
 };
 declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	columns: {
@@ -11297,44 +11547,33 @@ declare const capabilities: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	schema: undefined;
 }>;
 export type CapabilityRow = typeof capabilities.$inferSelect;
-/**
- * Links Schema — the config/runtime graph edges
- *
- * A polymorphic edge between CONFIGURATION/RUNTIME objects (playbook · tool ·
- * skill · command · session · source) and, where useful, entity DATA. This is
- * the deliberate mirror of the entity `relations` table — `relations` is the
- * graph for entity DATA; `links` is the graph for everything else — keeping the
- * data/config separation clean while still letting config point at data.
- *
- * ONE table powers every detail page's "related" panel and the capability graph:
- * `SELECT * FROM links WHERE (from_type,from_id)=$ OR (to_type,to_id)=$`.
- *
- * Edge semantics (linkType):
- *   playbook            --grants-->            tool | skill | command
- *   skill               --requires-->          tool
- *   command             --requires-->          tool        (command tool deps)
- *   session             --instantiated_from--> playbook
- *   session             --used-->              tool | skill (run provenance)
- *   session             --targets-->           entity       (e.g. a linked task)
- *   session             --produced-->          entity       (run output)
- *   session             --promoted_to-->       playbook     (promotion lineage)
- *   source              --feeds-->             playbook     (input-strategy source)
- *   tool                --provided_by-->       source       (tool backed by a provider)
- *   participant|channel --member_of-->         session      (room participants)
- *   project             --uses-->              workspace    (INDEX of domains an engagement runs through; NOT an ACL; metadata.purpose)
- *   track               --advances-->          workspace    (the goal moves that pillar of its project; metadata.primary)
- *   participant(agent)  --dispatched_via-->    tool         (BINDING: how the pod hands this agent work — tools.config.agentBinding)
- *   participant(agent)  --assigned_to-->       playbook|profile|project|workspace (who takes that work by default — route())
- *   capability(add-on)  --extends-->           capability (base)  (an add-on's base, written by the applier)
- *   entity(knowledge)   --about-->             tool | skill (knowledge↔config bridge)
- *   entity(knowledge)   --documents-->         tool | skill (knowledge↔config bridge)
- *   entity(knowledge)   --concerns-->          playbook|... (knowledge↔config bridge)
- *   entity|profile|workspace|project|track|playbook|session
- *                       --attaches-->          view | document | cell_instance
- *                                              (an ATTACHED surface)
- *
- * Design doc: team/platform/playbooks-capability-substrate.mdx
- */
+/** What became of a blocker — see the table at the top of this module. */
+export type DependencyOutcome = "delivered" | "dropped" | "open";
+export interface DependencyNodeRef {
+	kind: string;
+	id: string;
+}
+export interface OpenBlocker extends DependencyNodeRef {
+	/** The blocker as declared, when the open one is its replacement. */
+	replaces?: DependencyNodeRef;
+	hidden: boolean;
+	/**
+	 * It ENDED without delivering (cancelled, failed, archived, lost, closed
+	 * with required work open) and still holds the dependent: the work it
+	 * waited on never happened, so the dependent re-plans — remove the edge,
+	 * or link a replacement.
+	 */
+	dropped: boolean;
+	/**
+	 * With `dropped`: the step is an arm of this decision that was NOT taken
+	 * (P5). It holds until the pod closes the step as skipped.
+	 */
+	notTaken?: true;
+	/** Its own raw status, when the reader may see it. */
+	status?: string | null;
+	/** Its display name, when the reader may see it. */
+	title?: string | null;
+}
 /**
  * The kind of object on either end of a link edge.
  * `participant` = a user-id OR agent-user-id (both live in the `users` table).
@@ -11494,6 +11733,19 @@ export type LinkType = "about" | "activates" | "concerns" | "documents" | "feeds
  * Hub REST links door lists and refuses it: `POST /surfaces/attach` writes it.
  */
  | "attaches";
+/**
+ * The settle snapshot (`links.settled`): what the TARGET's status log said
+ * when the link settled, saved once (first verdict wins, the worker-target
+ * pattern of `utils/worker-target-result.ts`). `outcome` is the target's
+ * outcome (never `open`: an open target has not settled). `at` is an ISO
+ * timestamp; `transitionEventId` the transition that settled it, when there
+ * was one. Null = not settled. No writer yet (plan L3).
+ */
+export interface LinkSettled {
+	outcome: Exclude<DependencyOutcome, "open">;
+	at: string;
+	transitionEventId: string | null;
+}
 /** Which "hands" ran this. Mirrors @synap/playbooks ExecutorRef. */
 export type PlaybookRunExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
 /** The normalized state of an external agent's task (the `status` verb). */
@@ -12047,150 +12299,27 @@ export interface GuidelineValue {
 	text: string;
 	posture?: "auto" | "propose";
 }
-/**
- * EventRecord - Database representation of an event
- *
- * This is the format returned from the database.
- * It maps directly to the events table structure.
- */
-export interface EventRecord {
-	id: string;
-	timestamp: Date;
-	subjectId: string;
-	subjectType: string;
-	eventType: string;
-	userId: string;
-	data: Record<string, unknown>;
-	metadata?: Record<string, unknown>;
-	version: number;
-	causationId?: string;
-	correlationId?: string;
-	source: string;
-	isAgent?: boolean;
-	agentUserId?: string;
-	agentType?: string;
-	model?: string;
-	provider?: string;
-	costUsd?: number | null;
-	tokensIn?: number;
-	tokensOut?: number;
-	tokensTotal?: number;
-	latencyMs?: number;
-	toolCount?: number;
-	runStatus?: string;
-	finishReason?: string;
-	workspaceId?: string;
-	proposalId?: string;
-	sessionId?: string;
-	appId?: string;
-	ceilingExempt?: boolean;
-}
-/**
- * One bucket of agent-run spend — a UTC day, or the whole window (`total`).
- *
- * `costUsd === null` means NOT "$0": it means no run in the bucket carried a
- * known price. Read it together with `costedRunCount` / `uncostedRunCount`
- * before rendering any currency. Same contract for `tokensIn` / `tokensOut`.
- */
-export interface AgentSpendBucket {
-	/** SUM of the known prices. null = nothing in this bucket had a known price. */
-	costUsd: number | null;
-	tokensIn: number | null;
-	tokensOut: number | null;
-	/** All runs in the bucket, priced or not. */
-	runCount: number;
-	/** Runs with `run_status = 'failed'`. */
-	failedCount: number;
-	/** Runs the provider DID report a price for — the denominator of `costUsd`. */
-	costedRunCount: number;
-	/** Runs with NO reported price. `> 0` means `costUsd` is a FLOOR, not a total. */
-	uncostedRunCount: number;
-}
-/** A single UTC calendar day of the window. */
-export interface AgentSpendDay extends AgentSpendBucket {
-	/** UTC calendar day, ISO `YYYY-MM-DD`. */
-	day: string;
-}
-export interface AgentSpendSummary {
-	/** Every UTC day in the window, oldest → newest, gaps filled with empties. */
-	days: AgentSpendDay[];
-	/** The whole window, aggregated in the SAME SQL pass as `days`. */
-	total: AgentSpendBucket;
-	/** Inclusive window bounds as UTC calendar days (ISO `YYYY-MM-DD`). */
-	windowStart: string;
-	windowEnd: string;
-}
-declare const EVENT_ACTIONS: readonly [
-	"create",
-	"update",
-	"delete",
-	"archive",
-	"restore"
+declare const PROMOTE_TO_BODY_REFUSALS: readonly [
+	"not_body_property",
+	"empty_value",
+	"body_exists",
+	"agent_caller"
 ];
-export type EventAction = (typeof EVENT_ACTIONS)[number];
-/** Minimal message fields for list/preview */
-export interface LinkedMessagePreview {
-	id: string;
-	channelId: string;
-	role: string;
-	content: string;
-	timestamp: Date;
-	userId: string;
-}
-export interface LinkedMessageItem {
-	link: MessageLink;
-	message: LinkedMessagePreview;
-}
+export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
+declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
+	"edited_since",
+	"not_promoted"
+];
+export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
 /**
- * A property key the caller wrote that the profile does not model.
- * Reported, never rejected — see `ValidationResult.unmodeled`.
- */
-export interface UnmodeledProperty {
-	key: string;
-	/** Closest VALID property slug, when one is close enough to be a likely typo. */
-	didYouMean?: string;
-	/** The kind's status field the value was moved to (a batch create). */
-	movedTo?: string;
-}
-/**
- * One field a profile MODELS, as a writer needs it before the write: the key,
- * its type and the constraints `validateConstraints` below enforces. Without
- * it an agent told "`price` is unmodeled" could only guess what IS modelled
- * (fb1020: `offer` reported `price`/`description` unmodeled; a decision
- * `summary` over its 500-char limit rejected a whole 8-entity capture).
- * Flags are present only when true / set, so the list stays short.
- */
-export interface ModeledField {
-	key: string;
-	/** valueType: string | number | boolean | date | entity_id | array | object | secret */
-	type: string;
-	required?: true;
-	/** The closed set of admissible values (the one option resolver). */
-	options?: string[];
-	maxLength?: number;
-	minLength?: number;
-	min?: number;
-	max?: number;
-	format?: string;
-	/** This field is the kind's lifecycle: it moves through the status door. */
-	lifecycle?: true;
-}
-/**
- * One property a write cannot carry as it stands, in a shape a repair reads.
+ * Field errors of a refused input: dotted input path (`items.0.title`) →
+ * the messages for that field; `""` is the input as a whole.
  *
- *  - `not_in_options`: a value outside the field's closed set (`options` on
- *    its {@link ModeledField}); `rejected` holds the values refused, and
- *    `didYouMean` the allowed one a single typo away, when there is one.
- *  - `required`: a required field with no value and no default.
- *  - `invalid`: any other refusal (type, length, range); `message` says which.
+ * The pod sends it as tRPC `error.data.fieldErrors` and as `fieldErrors` on a
+ * Hub REST 400, built from the Zod refusal (messages only, never the values
+ * the caller sent). Absent when the refusal is not a validation one.
  */
-export interface PropertyIssue {
-	key: string;
-	kind: "invalid" | "not_in_options" | "required";
-	message: string;
-	rejected?: string[];
-	didYouMean?: string;
-}
+export type FieldErrors = Record<string, string[]>;
 declare const VIEW_FILTER_OPERATORS: readonly [
 	"equals",
 	"not_equals",
@@ -12256,315 +12385,14 @@ export interface EntityQuery {
 	/** Group by field (for kanban, timeline) */
 	groupBy?: string;
 }
-/**
- * Column definition for views
- */
-export interface ViewColumn {
-	id: string;
-	field: string;
-	title?: string;
-	valueType?: string;
-	indexed?: boolean;
-	visible?: boolean;
-	width?: number;
-}
-export interface BackfillTeamPersonBridgeResult {
-	scanned: number;
-	created: number;
-	linked: number;
-	updated: number;
-	skipped: number;
-	errors: number;
-}
-export interface ProjectDedupCandidate {
-	id: string;
-	name: string;
-	/** Token-set overlap score with the requested name. */
-	score: number;
-}
-/**
- * The transition, as the event carries it (`entity.transition.completed`) —
- * the entity half of the ONE transition shape (`@synap-core/types/lifecycle`;
- * goals and sessions write the same base, `work-unit-transition.ts`).
- */
-export type StatusTransition = LifecycleTransitionPayload;
-export type ApplyStatusMoveResult = {
-	status: "moved";
-	transition: StatusTransition;
-} | {
-	current: string;
-	status: "unchanged";
-} | {
-	actual: string | null;
-	expectedFrom: string | null;
-	status: "conflict";
-} | {
-	code: "UNKNOWN_OPTION" | Extract<MoveHoldDecision, {
-		ok: false;
-	}>["code"];
-	reason: string;
-	status: "refused";
-};
-declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
-	"document",
-	"entity"
+declare const EVENT_ACTIONS: readonly [
+	"create",
+	"update",
+	"delete",
+	"archive",
+	"restore"
 ];
-export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
-/**
- * What ONE key may touch: the UNION of its active grant scopes. A request is
- * permitted when ANY scope permits it on its own — scopes never combine, so an
- * app approved for "create People in Sales" and "read Notes in Finance" holds
- * two scopes and can NOT create People in Finance (one flattened scope would
- * have been the cross product). Never empty: a revoked/expired grant arrives as
- * one deny-all scope (`permissions: []`).
- */
-export interface KeyGrant {
-	readonly scopes: readonly GrantScope[];
-	/**
-	 * The APPLICATION this credential acts as (`grants.client_id` = the app's
-	 * `public_id`), or null for a bare key. Attribution, and never a widening:
-	 * the one place it is enforced TIGHTENS — an app's run of an outward verb
-	 * always proposes (`@synap/capability-gate`, decision 4A).
-	 */
-	readonly clientId: string | null;
-}
-/**
- * What a key may touch, as a key list shows it:
- *   - `ungranted` — it never had a grant: it may touch NOTHING (P5);
- *   - `granted`   — `grants` holds every live one (a key holds a SET);
- *   - `ended`     — it had grants and none is live: it may touch NOTHING.
- */
-export type KeyAccess = "ended" | "granted" | "ungranted";
-declare const COMPUTER_BELONGS_TO: readonly [
-	"person",
-	"agent",
-	"shared"
-];
-export type ComputerBelongsTo = (typeof COMPUTER_BELONGS_TO)[number];
-/**
- * Where a run ran, DERIVED at read time from what already exists (a box run's
- * lease, a session's runner row, an agent's computer, an agent's reach), never
- * stored beside `executor`. Where CODE runs stays `skills.execution_mode`.
- *   - `pod`: the pod itself ran it (automations, captures, chat, a sync skill,
- *     an agent the pod runs);
- *   - `computer`: a computer ran it — `computer` names it;
- *   - `outside`: an agent outside the pod with no computer of record.
- * `null` on the run = nothing records where (a box run still queued, a session
- * nobody worked yet): unknown, never "the pod".
- */
-export type RunWhereKind = "computer" | "outside" | "pod";
-export interface RunWhere {
-	kind: RunWhereKind;
-	/** Set when `kind` is `computer`. */
-	computer: {
-		belongsTo: ComputerBelongsTo | null;
-		id: string;
-		name: string;
-	} | null;
-}
-declare const CONNECTION_NOTIFY_LEVELS: readonly [
-	"everything",
-	"problems",
-	"nothing"
-];
-export type ConnectionNotifyLevel = (typeof CONNECTION_NOTIFY_LEVELS)[number];
-/**
- * One of an app's keys, as the detail surface shows it. Carries no secret:
- * `api_keys` holds a bcrypt hash only. `keyPrefix` is the SCHEME
- * (`synap_hub_live_` …), not the key's own opening characters — those are not
- * stored anywhere and cannot be recovered.
- */
-export interface AppKeySummary {
-	id: string;
-	keyName: string;
-	keyPrefix: string;
-	createdAt: Date;
-	lastUsedAt: Date | null;
-	usageCount: number;
-	isActive: boolean;
-	revokedAt: Date | null;
-	/** `null` = never expires. What "Key expired" is read from. */
-	expiresAt: Date | null;
-}
-/**
- * A user's own explicit choice for one kind's content, read from their
- * binding HISTORY, revoked rows included:
- *   - `"source"` — their latest binding is live and opens the source app;
- *   - `"synap"`  — their latest binding is live and renders in Synap, or they
- *     unbound it (a tombstone with nothing newer: rebinding always inserts a
- *     newer row, so a revoked latest row is an explicit unbind);
- *   - `null`     — they never bound this kind.
- *
- * Resolution sources cannot answer this: after an unbind the ladder falls to
- * the profile or default rung exactly as for someone who never chose.
- */
-export type UserRendererChoice = "source" | "synap" | null;
-export type ResolutionRung = 1 | 2 | 3 | 4 | 5 | 6;
-export interface WorkspaceCandidate {
-	id: string;
-	name: string;
-}
-export interface WorkspacePlacement {
-	/** The resolved lens — `null` means pod-wide (visible in every workspace). */
-	workspaceId: string | null;
-	/** Which rung decided (for telemetry + explainability, invariant I6). */
-	rung: ResolutionRung;
-	/** Code-generated, auditable reason. Never references a non-member workspace. */
-	reason: string;
-	/** 1.0 for deterministic rungs (1–4, 6); the hint's confidence for rung 5. */
-	confidence: number;
-	/**
-	 * The reduced set surfaced when a rung couldn't pick a single winner.
-	 * When `ask` is true, `candidates[0]` IS the suggested workspace.
-	 */
-	candidates: WorkspaceCandidate[];
-	/**
-	 * A suggestion the caller must confirm before moving. Set by EVERY rung-5
-	 * resolution (a rung-5 AI guess proposes, it never acts), regardless of
-	 * routing mode. `workspaceId` stays on the ambient workspace when this is
-	 * true, so ignoring it is safe — it means "didn't move", never "didn't write".
-	 */
-	ask: boolean;
-}
-/**
- * 3.5 is deliberately fractional: the declared-focus rung was inserted BETWEEN
- * the channel and relational rungs, and renumbering 4 → 5 would silently move
- * every existing assertion and telemetry value that already means "relational
- * gravity".
- */
-export type ProjectResolutionRung = 1 | 2 | 3 | 3.5 | 4;
-export type BackupHealth = "failed" | "never" | "ok" | "stale" | "suspect";
-/** What a run used: recorded in the run's definition snapshot. */
-export interface GuidanceUsed {
-	ref: string;
-	label: string;
-	/** Content hash of the item (its declaration and current rows). */
-	hash: string;
-	rows: Array<{
-		id: string;
-		replaces?: string;
-		version: string | null;
-	}>;
-}
-export interface GuidanceLeftOut {
-	ref: string;
-	label: string;
-	/** Over the budget: how the agent loads it. Not available: why. */
-	reason: string;
-}
-export interface RenderedGuidance {
-	/** The section; "" when the playbook declares no guidance. */
-	text: string;
-	/** cyrb53 of `text`; `null` when there is no section. */
-	hash: string | null;
-	/** The items rendered in full, in declared order. */
-	used: GuidanceUsed[];
-	/** Items left out to stay within the budget (named in the section). */
-	demoted: Array<GuidanceLeftOut & {
-		hash: string;
-	}>;
-	/** Items with no current version (named in the section). */
-	missing: GuidanceLeftOut[];
-	/** Estimated tokens of the heading plus the rendered items. */
-	tokens: number;
-}
-/** What a run records in its definition snapshot under `guidance`. */
-export type GuidanceSnapshot = {
-	demoted: RenderedGuidance["demoted"];
-	hash: string | null;
-	missing: GuidanceLeftOut[];
-	status: "ok";
-	used: GuidanceUsed[];
-} | {
-	error: string;
-	status: "unavailable";
-};
-/**
- * Write-free preview of what `createWorkspaceFromDefinition` WOULD do to the pod
- * catalog — computed by running the REAL create-path resolver
- * (`resolveProfileForApply`) with `dryRun:true`, so a template author (notably
- * an AI that can't dogfood) sees profileKind conflicts and other resolution
- * failures at install time BEFORE anything is written.
- *
- * The shape mirrors `ReconcileReport` where the two overlap — the resolver is
- * the ONE shared door, so `create`/`reused`/`conflicts`/`deferred` mean exactly
- * what the create loop and the reconcile loop do with the same `resolution`.
- */
-export interface WorkspacePreflightReport {
-	dryRun: true;
-	/**
-	 * `true` when the apply would complete with NO skips/orphans: no structural
-	 * validation errors, no profileKind conflicts, no unresolved entityLinks, no
-	 * scope-orphaned views. `deferred` and `scopeConflicts` are ADVISORY (the
-	 * apply still succeeds) and do NOT flip this false.
-	 */
-	ok: boolean;
-	/** Structural / cross-reference errors (same set the create door throws on). */
-	validationErrors: string[];
-	profiles: {
-		/**
-		 * Declared slug matches an existing profile of a DIFFERENT profileKind
-		 * (kind vs role). The create door SKIPS these entirely — never overlaid,
-		 * never mutated. The load-bearing thing a template author must see.
-		 */
-		conflicts: Array<{
-			declaredKind: string;
-			existingKind: string;
-			slug: string;
-		}>;
-		/** Slugs that don't exist pod-wide → a fresh profile would be CREATED. */
-		create: string[];
-		/**
-		 * A same-slug profile exists but could not be safely promoted to shared
-		 * (another user's private row, or the pod-wide seat is held by a
-		 * soft-deleted shared row), so a DUPLICATE workspace-scoped profile would be
-		 * created. Advisory — the apply still succeeds.
-		 */
-		deferred: Array<{
-			reason: string;
-			slug: string;
-		}>;
-		/** Slugs resolving to an existing pod profile (grant / promote-and-share). */
-		reused: string[];
-		/**
-		 * Declared `scope`/`entityScope` on a REUSED slug diverges from the live
-		 * row. Advisory: the row is reused untouched, the declared scope NOT applied
-		 * (the first creator owns placement/visibility).
-		 */
-		scopeConflicts: Array<{
-			declaredEntityScope: "pod" | "workspace" | null;
-			declaredScope: string;
-			existingEntityScope: string;
-			existingScope: string;
-			slug: string;
-		}>;
-	};
-	/**
-	 * entityLinks whose source or target profile would NOT resolve (because that
-	 * profile is a kind CONFLICT and gets skipped) — the relation would be
-	 * silently dropped at apply. `"source → target (type)"`.
-	 */
-	entityLinks: {
-		unresolved: string[];
-	};
-	/**
-	 * Structured views that declare a `scopeProfileSlug(s)` where NONE resolve
-	 * (the scoping profile is a skipped conflict) — the view would be created
-	 * scope-less (orphaned). View name.
-	 */
-	views: {
-		wouldOrphan: string[];
-	};
-}
-export type PackageDependencyKind = "automation" | "capability" | "cell" | "skill" | "view" | "workflow" | "workspace";
-export type PackageDependencyRelation = "compose" | "require";
-export type RecordSessionSpawnResult = {
-	linked: true;
-	suspendedIntentRecorded: boolean;
-} | {
-	linked: false;
-	reason: "parent_not_found" | "self_parent";
-};
+export type EventAction = (typeof EVENT_ACTIONS)[number];
 /**
  * REACH — what something that acts on its own can touch outside the pod, and
  * the ONE set of words every surface says it with.
@@ -14230,439 +14058,753 @@ export interface ProposalMaterializedRecord {
 		winnerId: string;
 	};
 }
-declare const FLOOR_CLASS_PATTERNS: readonly [
-	"@agent-defines-kinds",
-	"@agent-builds-structure"
+declare enum MessageLinkTargetType {
+	ENTITY = "entity",
+	DOCUMENT = "document",
+	PROPOSAL = "proposal",
+	MESSAGE = "message",
+	EVENT = "event",
+	USER = "user",
+	WORKSPACE = "workspace",
+	VIEW = "view",
+	RELATION = "relation",
+	PROJECT = "project",
+	TAG = "tag",
+	ROLE = "role",
+	API_KEY = "apiKey",
+	SKILL = "skill",
+	AGENT = "agent",
+	CHAT_THREAD = "chatThread",
+	TEMPLATE = "template",
+	INBOX_ITEM = "inboxItem"
+}
+declare enum MessageLinkRelationshipType {
+	CREATED = "created",// Message created this object
+	UPDATED = "updated",// Message updated this object
+	REFERENCES = "references",// Message references/mentions this object
+	APPROVES = "approves",// Message approves this proposal
+	REJECTS = "rejects",// Message rejects this proposal
+	COMMENTS = "comments",// Message is a comment on this object
+	REVIEWS = "reviews",// Message reviews this object
+	RESPONDS_TO = "responds_to",// Message responds to another message
+	QUOTES = "quotes",// Message quotes this object
+	CONTEXT = "context"
+}
+export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
+export interface SentenceAction {
+	type: ActionType | null;
+	config: Record<string, unknown>;
+}
+declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
+	"entity",
+	"document",
+	"proposal",
+	"relation",
+	"link",
+	"role",
+	"project",
+	"workspace",
+	"view",
+	"skill",
+	"template",
+	"tool",
+	"apiKey",
+	"focus_session",
+	"command",
+	"capture",
+	"notification",
+	"proactive",
+	"feed",
+	"hydration",
+	"connector_sync",
+	"channel_message",
+	"external_message",
+	"external_webhook",
+	"messaging_account",
+	"inbox_item"
 ];
-export type FloorClassPattern = (typeof FLOOR_CLASS_PATTERNS)[number];
-export interface ReversibleDefaultState {
-	enabled: boolean;
-	/** The active row, so a surface can open it; null when off. */
-	ruleId: string | null;
+export type TriggerSubjectCategory = (typeof TRIGGER_SUBJECT_CATEGORIES)[number];
+export type ActionVerb = "approved" | "closed" | "completed" | "created" | "deleted" | "received" | "rejected" | "transitioned" | "updated";
+export type ConditionOperator = "changed_to" | "contains" | "greater_than" | "is" | "is_false" | "is_not" | "is_true" | "is_within" | "less_than" | "starts_with";
+export interface ConditionRow {
+	id: string;
+	key: string;
+	operator: ConditionOperator;
+	value: string;
 }
-declare const POD_NUMBER_SETTINGS: {
-	readonly "governance.own_work_fresh_hours": {
-		readonly default: 24;
-		readonly max: 168;
-		readonly min: 1;
-		readonly parameterOf: "@own-organise";
-	};
-	readonly "governance.project_evidence_min": {
-		readonly default: 5;
-		readonly max: 50;
-		readonly min: 0;
-	};
-};
-export type PodNumberSettingKey = keyof typeof POD_NUMBER_SETTINGS;
-declare const POD_CHOICE_SETTINGS: {
-	readonly "governance.read_recipe_trust": {
-		readonly default: "official";
-		readonly options: readonly [
-			"official",
-			"official_and_mine"
-		];
-	};
-};
-export type PodChoiceSettingKey = keyof typeof POD_CHOICE_SETTINGS;
-declare const LIBRARY_STORAGES: readonly [
-	"pod",
-	"computer",
-	"provider"
-];
-export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
-declare const APP_KIND: "app";
-declare const APP_TYPES: readonly [
-	"site",
-	"private-app",
-	"landing"
-];
-export type AppType = (typeof APP_TYPES)[number];
-declare const APP_MADE_BY: readonly [
-	"website-factory",
-	"playbook"
-];
-export type AppMadeBy = (typeof APP_MADE_BY)[number];
-declare const APP_READ_SCOPES: readonly [
-	"space",
-	"pod"
-];
-export type AppReadScope = (typeof APP_READ_SCOPES)[number];
-/** One kind the app reads (`reads`): kinds, never entity ids. */
-export interface AppRead {
-	kind: string;
-	scope: AppReadScope;
-}
-/** Why a declared `relation` was not written to `relation_def_id`. */
-export type PropertyRelationRefusedReason = 
-/** The owning profile never entered `profileMap` (kind conflict → skipped). */
-"owner-profile-unresolved"
-/** No relation_def with this slug resolves in this workspace's lens. */
- | "relation-def-not-found"
-/** No profile-owned property-def with this slug exists on the owning profile. */
- | "property-def-not-found"
-/** The live def is not an `entity_id`: no value of it can be linked. */
- | "property-not-entity-id"
-/** `visible_to` / `belongs_to_project` are exposure relations: they have their own doors. */
- | "exposure-relation"
-/** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
- | "shared-property-def"
-/** Another property of the SAME kind already declares the same relation. */
- | "duplicate-relation"
-/** Reading the live defs failed (transient) — retried on the next reconcile. */
- | "read-failed"
-/** The UPDATE failed — retried on the next reconcile. */
- | "write-failed";
-export interface PropertyRelationEntry {
-	profile: string;
-	slug: string;
-	relation: string;
-}
-export interface PropertyRelationResolutionReport {
-	/** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
-	set: Array<PropertyRelationEntry & {
-		replaced?: true;
-	}>;
-	/** Declarations not applied, each with why. Never silent. */
-	refused: Array<PropertyRelationEntry & {
-		message: string;
-		reason: PropertyRelationRefusedReason;
-	}>;
-}
-declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
-	"purpose",
-	"goal",
-	"framing",
-	"expertise",
-	"collect",
-	"openingQuestions",
-	"doneWhen",
-	"anchors",
-	"fetch",
-	"intents"
-];
-export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
-export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
-export interface BriefFieldConflict {
-	field: SpaceBriefSeededField;
-	/** `edited` = the user changed a value the template since changed too;
-	 *  `unstamped` = a value written before the stamp existed differs from the
-	 *  template, so this pass cannot tell template from user. */
-	reason: "edited" | "unstamped";
-}
-export interface SpaceBriefConvergence {
-	/** The brief to store; `null` when nothing changes (no write needed). */
-	next: WorkspaceSpaceBrief | null;
-	/** The marker to store alongside `next` (or alone, when only stamps move). */
-	nextSeed: SpaceBriefSeed | null;
-	outcomes: Partial<Record<SpaceBriefSeededField, BriefFieldOutcome>>;
-	conflicts: BriefFieldConflict[];
-}
-/** Why a declared `targetProfileSlug` did not become a `target_profile_id`. */
-export type PropertyTargetUnresolvedReason = 
-/** The owning profile never entered `profileMap` (kind conflict → skipped). */
-"owner-profile-unresolved"
-/** The target slug resolves to no profile visible in this workspace's lens. */
- | "target-profile-unresolved"
-/** No property-def with this slug exists on the owning profile. */
- | "property-def-not-found"
-/** The live def is not an `entity_id` — a target would be meaningless. */
- | "property-not-entity-id"
-/** Reading the live def failed (transient) — retried on the next reconcile. */
- | "read-failed"
-/** The def resolved but the UPDATE failed — retried on the next reconcile. */
- | "write-failed";
-export interface PropertyTargetEntry {
-	profile: string;
-	slug: string;
-	targetProfileSlug: string;
-}
-export interface PropertyTargetResolutionReport {
-	/** Defs whose NULL `target_profile_id` was filled in by this pass. */
-	set: PropertyTargetEntry[];
-	/** Declared targets left NULL — non-fatal, surfaced rather than swallowed. */
-	unresolved: Array<PropertyTargetEntry & {
-		reason: PropertyTargetUnresolvedReason;
-	}>;
+export type CronFrequency = "custom" | "daily" | "hourly" | "monthly" | "weekdays" | "weekly";
+export interface SentenceTrigger {
+	triggerType: "cron" | "event";
+	subjectCategory?: TriggerSubjectCategory;
+	profileSlug?: string;
+	/**
+	 * `"role"` when an ENTITY trigger's `profileSlug` names a ROLE (Kind +
+	 * Facets). Only `created` reads it: a role is never created, it is
+	 * ATTACHED, so "a lead is created" compiles to the facet-attach event
+	 * (`entity_facet.attach.completed`, see {@link buildEventPattern}).
+	 * Absent = a kind — every rule written before roles could be subjects.
+	 */
+	profileKind?: "kind" | "role";
+	actionVerb?: ActionVerb;
+	conditions?: ConditionRow[];
+	cronFrequency?: CronFrequency;
+	cronTime?: string;
+	cronDays?: number[];
+	cronDayOfMonth?: number;
+	cronTimezone?: string;
 }
 /**
- * INSTALL LAYER — one axis of "did this install fully land?".
- *
- * Prior art is K8s `status.conditions[]`: a LIST of typed axes, not a boolean,
- * so an object can honestly report "the workspace exists and is usable, but
- * this layer is degraded". dpkg's `iF` half-configured state and Terraform's
- * partially-updated state are the same idea — record the partial, name it, and
- * give the caller a read door, rather than rolling back or claiming success.
- *
- * WHY THIS EXISTS. A workspace install has two layers:
- *   1. `template-reconcile` — profiles / property-defs / views / entity links
- *      (`reconcileWorkspaceFromDefinition`).
- *   2. `post-workspace` — capabilities / playbooks / automations / loops / cells
- *      / action placements (`applyPackagePostWorkspace`).
- * Layer 2 failing does NOT make the workspace unusable, so `createFromDefinition`
- * deliberately does not throw — but it also had nowhere to SAY so, and therefore
- * returned a clean report for an install whose living layers all failed. The
- * applier already stamps the durable half of this truth into
- * `workspace.settings` (`provisioningStatus:"failed"`, `failedStep`,
- * `failedStepError`, projected by Hub `GET /workspaces`); this is the
- * response-shaped half, for the caller that is holding the install result right
- * now.
- *
- * OPTIONAL BY CONTRACT. Both UI consumers derive their type via
- * `RouterOutputs[...]`, so an optional field keeps them compiling and lets each
- * surface opt in to rendering it. ABSENT means "no layer reported a failure",
- * never "unknown".
+ * The whole sentence a rule editor edits: a trigger (null until chosen), the
+ * WHERE conditions, and the ordered THEN actions. This is the canonical shape
+ * both editor lineages hold in state and pass through the converters below.
  */
-export interface InstallLayerReport {
-	/** Which install layer this axis describes. */
-	layer: "post-workspace" | "template-reconcile";
-	/** `applied` = the layer ran to completion. `failed` = it threw; the workspace
-	 *  itself still exists and the install is resumable (re-run to resume). */
-	status: "applied" | "failed";
-	/** Operator-facing failure detail. Present only for `failed`. */
-	message?: string;
+export interface RuleSentenceValue {
+	trigger: SentenceTrigger | null;
+	conditions: ConditionRow[];
+	actions: SentenceAction[];
 }
-export interface ReconcileReport {
-	workspaceId: string;
-	dryRun: boolean;
-	settings: {
-		merged: string[];
+/** A narrowing the text asked for, before any property is resolved. */
+export interface ParsedClause {
+	/** The property words exactly as typed — `"deadline"`, `"total amount"`. */
+	field: string;
+	operator: ConditionOperator;
+	/** A window key, a literal, or `''` for a valueless operator. */
+	value: string;
+}
+declare const IMPORT_PHASES: readonly [
+	"collecting",
+	"curating",
+	"building",
+	"done"
+];
+export type ImportPhase = (typeof IMPORT_PHASES)[number];
+declare const IMPORT_CONTENT_STATUSES: readonly [
+	"readable",
+	"captions",
+	"file",
+	"needs_file",
+	"title_only"
+];
+export type ImportContentStatus = (typeof IMPORT_CONTENT_STATUSES)[number];
+declare const IMPORT_ITEM_DECISIONS: readonly [
+	"keep",
+	"later",
+	"exclude"
+];
+export type ImportItemDecision = (typeof IMPORT_ITEM_DECISIONS)[number];
+declare const IMPORT_GROUP_OUTPUTS: readonly [
+	"things",
+	"list",
+	"project",
+	"tool",
+	"template",
+	"rule"
+];
+export type ImportGroupOutput = (typeof IMPORT_GROUP_OUTPUTS)[number];
+declare const IMPORT_PLATFORMS: readonly [
+	"youtube",
+	"instagram",
+	"tiktok",
+	"x",
+	"linkedin",
+	"github",
+	"web"
+];
+export type ImportPlatform = (typeof IMPORT_PLATFORMS)[number];
+/** A preview card, read from oEmbed / OpenGraph / the upload — never the body. */
+export interface ImportItemCard {
+	title?: string;
+	description?: string;
+	imageUrl?: string;
+	authorName?: string;
+	siteName?: string;
+	durationSeconds?: number;
+}
+export interface ImportItemSource {
+	kind: "file" | "text" | "url";
+	url?: string;
+	host?: string;
+	platform?: ImportPlatform;
+	filename?: string;
+	mimeType?: string;
+	sizeBytes?: number;
+	/**
+	 * The document holding the item's bytes when they are not on the item's own
+	 * row — a file the person attached later to a `needs_file` link.
+	 */
+	documentId?: string;
+}
+export interface ImportGroup {
+	/** Stable within the import (slug-like). */
+	key: string;
+	name: string;
+	/** The person's instruction for the whole group; every item inherits it. */
+	note?: string;
+	/** Who made the group: the AI, the person, or the deterministic fallback (`rule` — by platform / host / file type, no AI). */
+	origin: "ai" | "rule" | "user";
+	/** What Build should propose for this group. */
+	outputs: ImportGroupOutput[];
+	/** One line: why the AI grouped these (shown behind "Why these"). */
+	reason?: string;
+	/** Set while a Build holds the group (cleared when it lands or fails). */
+	buildingAt?: string;
+	/** Set once the group was built. */
+	builtAt?: string;
+	buildProposalId?: string;
+}
+/** One staged item as every client reads it (`imports.get`). */
+export interface ImportItemView {
+	/** The staged source document's id. */
+	id: string;
+	title: string;
+	source: ImportItemSource;
+	card?: ImportItemCard;
+	contentStatus: ImportContentStatus;
+	decision: ImportItemDecision;
+	note?: string;
+	groupKeys: string[];
+	stagedAt: string;
+}
+export interface ImportView {
+	sessionId: string;
+	title: string;
+	phase: ImportPhase;
+	origin?: string;
+	groups: ImportGroup[];
+	items: ImportItemView[];
+	counts: ImportCounts;
+	/** Opaque cursor when more items exist (`imports.get({ cursor })`). */
+	nextCursor?: string | null;
+}
+export interface ImportCounts {
+	items: number;
+	keep: number;
+	later: number;
+	excluded: number;
+	groups: number;
+	groupsWithNote: number;
+	ungrouped: number;
+}
+/**
+ * Why one item was not read by Build. `unreadable`: its content could not be
+ * read or structured (no captions reader, the page did not answer, the AI
+ * failed on it) — it was filed from its title and card only.
+ */
+export type ImportBuildSkipReason = "excluded" | "later" | "needs_file" | "unreadable";
+/** Result of `imports.build`. `proposed` is success: the bundle awaits review. */
+export interface ImportBuildResult {
+	status: "applied" | "proposed" | "refused";
+	proposalId?: string;
+	reason?: string;
+	read: number;
+	skipped: Array<{
+		itemId: string;
+		reason: ImportBuildSkipReason;
+	}>;
+	/** Existing Templates / Rules the group matched — reused, not proposed again. */
+	matched?: Array<{
+		id: string;
+		kind: "rule" | "template";
+		name: string;
+	}>;
+	/** The Tools/Templates/Rules were written from the note alone (the AI did not answer). */
+	infrastructureDegraded?: boolean;
+}
+/** Result of `import.stage`. A refused item keeps its input index so the door can say which one. */
+export interface ImportStageResult {
+	sessionId: string;
+	staged: Array<{
+		deduplicated: boolean;
+		itemId: string;
+	}>;
+	refused: Array<{
+		index: number;
+		reason: string;
+	}>;
+}
+/** One open import in `import.list` (newest first). */
+export interface ImportListEntry {
+	sessionId: string;
+	title: string;
+	phase: ImportPhase;
+	origin?: string;
+	counts: ImportCounts;
+	updatedAt: string;
+}
+/** Result of `import.group`: the view, plus whether the AI pass fell back to the deterministic one. */
+export type ImportGroupResult = ImportView & {
+	groupingDegraded?: boolean;
+};
+declare const URL_READ_BLOCK_REASONS: readonly [
+	"login_wall",
+	"paywall",
+	"challenge",
+	"ip_reputation",
+	"not_found",
+	"private",
+	"unsupported",
+	"needs_reader"
+];
+export type UrlReadBlockReason = (typeof URL_READ_BLOCK_REASONS)[number];
+declare const URL_READ_NEXT_STEPS: readonly [
+	"open_in_my_browser",
+	"attach_file",
+	"install_reader",
+	"enable_reader",
+	"connect_reader",
+	"retry_later"
+];
+export type UrlReadNextStep = (typeof URL_READ_NEXT_STEPS)[number];
+declare const URL_READ_FAILURE_CLASSES: readonly [
+	"rate_limited",
+	"unavailable",
+	"network",
+	"extract_busy",
+	"extract_timeout",
+	"extract_failed",
+	"auth",
+	"refused",
+	"bad_output",
+	"unknown"
+];
+export type UrlReadFailureClass = (typeof URL_READ_FAILURE_CLASSES)[number];
+/** Who read it. Stamped by the door that ran the reader — a reader never self-stamps. */
+export interface ReaderStamp {
+	/**
+	 * `builtin:<rung>` — `builtin:article` (the pod fetched the page),
+	 * `builtin:page` (the page the person's browser sent), `builtin:policy`
+	 * (refused before any request), `builtin:adapter:<site>` (a site adapter,
+	 * e.g. `builtin:adapter:youtube` for its oEmbed) — or a reader verb id.
+	 */
+	id: string;
+	name: string;
+	capabilityId?: string;
+	verbId?: string;
+	contentHash?: string;
+	correlationId?: string;
+	/** true when the read ran on the person's paid account */
+	billed: boolean;
+	/** ISO timestamp */
+	readAt: string;
+}
+declare const READER_OFFER_STATES: readonly [
+	"ready",
+	"enable",
+	"connect",
+	"install",
+	"unavailable"
+];
+export type ReaderOfferState = (typeof READER_OFFER_STATES)[number];
+/** One reader the Library can offer for an item. Computed live, never stored. */
+export interface UrlReaderOffer {
+	readerId: string;
+	name: string;
+	/** a `@synap-core/types/service-marks` id */
+	serviceId?: string;
+	verbId?: string;
+	capabilityId?: string;
+	/**
+	 * The `skills` row backing the verb (installed readers only): the id
+	 * `capabilities.setToolEnabled({ skillId, enabled: true })` turns on for an
+	 * `enable` offer. Absent when no backing skill row is visible to the person
+	 * (open the capability's page instead) and on install / built-in offers.
+	 */
+	skillId?: string;
+	installSlug?: string;
+	/** `account` = runs on the person's paid account */
+	billing: "account" | "none";
+	state: ReaderOfferState;
+	hint?: string;
+	proposalId?: string;
+	/** the reader that produced the item's current read */
+	current?: boolean;
+	/**
+	 * Per-tap choices this reader DECLARES (its verb takes the matching
+	 * parameter), e.g. `["withVideo"]`. Absent = none. A choice the reader does
+	 * not declare is never sent to it (`library.readWith` drops it).
+	 */
+	options?: ReaderOption[];
+}
+declare const READER_OPTIONS: readonly [
+	"withVideo"
+];
+export type ReaderOption = (typeof READER_OPTIONS)[number];
+declare const LIBRARY_READ_STATUSES: readonly [
+	"read",
+	"not_read",
+	"over_budget",
+	"unreadable",
+	"needs_file",
+	"title_only"
+];
+export type LibraryReadStatus = (typeof LIBRARY_READ_STATUSES)[number];
+declare const LIBRARY_ACTION_KINDS: readonly [
+	"date",
+	"receipt",
+	"contact",
+	"task"
+];
+export type LibraryActionKind = (typeof LIBRARY_ACTION_KINDS)[number];
+export interface LibraryAction {
+	/** Stable within the item (`date-0`, `receipt-0`, …). */
+	id: string;
+	kind: LibraryActionKind;
+	/** The chip's words (`libraryActionLabel`: "Add to calendar", "Add expense", "Add person", "Add task"). Chips stored before 2026-10-13 may carry older words; render `libraryActionLabel(kind)`. */
+	label: string;
+	/** What the chip would file (date, amount + merchant, email, task title…). */
+	value: Record<string, unknown>;
+	/** 0..1. */
+	confidence: number;
+	/** `rule` = a deterministic detector; `ai` = the light read's AI pass. */
+	source: "ai" | "rule";
+	/** Set once the chip was run: the ONE governed proposal it filed. */
+	proposalId?: string;
+}
+/** `documents.metadata.importRead` — written by the light read only. */
+export interface LibraryItemRead {
+	status: LibraryReadStatus;
+	/** A short summary (a few sentences) when `status === "read"`. */
+	summary?: string;
+	/** Characters of body text read. */
+	chars?: number;
+	readAt?: string;
+	suggestedActions: LibraryAction[];
+	/** Who produced this read (the reader door stamps it; a reader never self-stamps). */
+	reader?: ReaderStamp;
+	/**
+	 * Why the reader could not read the link (a blocked read): kept on
+	 * `needs_file` (no reader yet) and `unreadable` (login wall, paywall,
+	 * challenge…) so a client can say WHY and offer the next step.
+	 */
+	blocked?: LibraryReadBlocked;
+	/**
+	 * The read text carries a transcript (labelled in the text): `platform` =
+	 * the site's own captions; `stt` = speech-to-text of the stored video (AI).
+	 */
+	transcript?: {
+		lang?: string;
+		source: "platform" | "stt";
 	};
 	/**
-	 * The space brief's three-way convergence (`settings.onboarding`). Absent
-	 * when this reconcile does not own the brief (no identity: a compose
-	 * overlay or the base-defaults pass). `conflicts` are fields the user edited
-	 * while the template moved too — left alone, reported here.
+	 * Why the last try did not read, as a class — set while a read waits to be
+	 * tried again (`not_read`), on an `unreadable` item, and on a `needs_file`
+	 * item a billed reader gave up on. Absent = the last try did not fail.
 	 */
-	brief?: {
-		conflicts: SpaceBriefConvergence["conflicts"];
-		outcomes: SpaceBriefConvergence["outcomes"];
-		/** A concurrent brief write won the compare-and-set; retried next pass. */
-		raced?: true;
-	};
-	profiles: {
-		added: string[];
-		/**
-		 * Declared slug matched an existing profile of a DIFFERENT profileKind
-		 * (kind vs role). The merge was SKIPPED and the existing row left untouched
-		 * — the caller decides (never a silent kind flip).
-		 */
-		conflicts: Array<{
-			declaredKind: string;
-			existingKind: string;
-			slug: string;
-		}>;
-		/**
-		 * Slugs where an existing same-slug profile was found but could NOT be
-		 * safely promoted (another user's private row, or the pod-wide slug seat is
-		 * held by a soft-deleted shared row), so a DUPLICATE workspace-scoped
-		 * profile was created instead. This is the one branch where the dedup
-		 * keystone knowingly fails to dedup — surfaced, never silent.
-		 */
-		deferred: string[];
-		/**
-		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
-		 * through `setProfilePresentation`. Absent when none moved.
-		 */
-		presentations?: string[];
-		/** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
-		promoted: string[];
-		reused: string[];
-		/**
-		 * Declared `scope`/`entityScope` on a REUSED slug diverged from the live
-		 * row. ADVISORY (unlike `conflicts`, which skips): the profile was still
-		 * reused and the live row left untouched — the declared scope was NOT
-		 * applied. Surfaced so `market install`/reconcile callers can decide whether
-		 * to escalate; the first creator owns placement/visibility.
-		 */
-		scopeConflicts: Array<{
-			declaredEntityScope: "pod" | "workspace" | null;
-			declaredScope: string;
-			existingEntityScope: string;
-			existingScope: string;
-			slug: string;
-		}>;
-	};
-	properties: {
-		/** New overlay/base property-defs added. */
-		added: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/** Template type differs from the live type — NOT changed; needs a decision. */
-		conflicts: Array<{
-			liveType: string;
-			profile: string;
-			slug: string;
-			templateType: string;
-		}>;
-		/** Existing property whose enum options were synced to the template (values added). */
-		enumsUpdated: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/**
-		 * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
-		 * NULL) with this slug, so the template's declaration was NOT applied: a
-		 * global def is shared by every kind that links it, and one template's
-		 * enum/constraints must never narrow it for all of them (the 2026-10-12
-		 * `source` incident). Rename the template's property to claim it. Optional
-		 * so older report fixtures stay valid.
-		 */
-		globalsKept?: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/**
-		 * Lifecycle declarations (0319, work model L1): `declared` = the profile's
-		 * lifecycle link was set (or already was — `unchanged` is not listed);
-		 * `refused` = the template's declaration could not be applied, with why.
-		 * Optional so pre-0319 report fixtures stay valid.
-		 */
-		lifecycles?: {
-			declared: Array<{
-				profile: string;
-				property: string;
-			}>;
-			/** The template's `initialStatus`, filled on a lifecycle that had none. */
-			initial?: Array<{
-				profile: string;
-				status: string;
-			}>;
-			refused: Array<{
-				profile: string;
-				reason: string;
-			}>;
-		};
-		/**
-		 * `entity_id` properties whose declared `relation` (a relation_def slug)
-		 * was written to `property_defs.relation_def_id`, so their values link
-		 * through the property sync; `refused` says why a declaration was not
-		 * applied. Optional so older report fixtures stay valid. See
-		 * `resolve-property-relation-defs.ts`.
-		 */
-		relations?: PropertyRelationResolutionReport;
-		/** Already present (same slug, same type) — left as-is. */
-		skipped: Array<{
-			profile: string;
-			slug: string;
-		}>;
-		/**
-		 * `entity_id` properties whose declared `targetProfileSlug` was resolved to
-		 * a live profile and written to `property_defs.target_profile_id` — the key
-		 * the entity picker constrains on. `set` covers defs this run created AND
-		 * pre-existing defs that were still NULL (the backfill); `unresolved` is
-		 * non-fatal, mirroring `entityLinks.unresolved`. See
-		 * `resolve-property-target-profiles.ts`.
-		 */
-		targets: PropertyTargetResolutionReport;
-	};
-	views: {
-		added: string[];
-		deferred: string[];
-		skipped: string[];
-	};
+	failure?: LibraryReadFailure;
 	/**
-	 * Template documents (`utils/template-documents.ts`, the installer the create
-	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
-	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
-	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 * The person's "Read with X" waits on this item (its read was over today's
+	 * budget, or failed and waits for its retry): the reader they chose and when
+	 * that consent ENDS. Also on a `read` item: a re-read (or "Get the
+	 * pictures") waiting BESIDE its read — the status stays `read`. Projected by
+	 * the pod's item views (`library.list` / `group` / `search`), never by
+	 * {@link readLibraryItemRead} (the end depends on the pod's setting). After
+	 * `expiresAt` the pod never runs it: the item goes back to waiting for a
+	 * reader (a read item keeps its read) and the choice is forgotten.
+	 * `library.cancelReadWith` ends it at once. Absent = no remembered choice
+	 * (or it already ended).
 	 */
-	documents: {
-		added: string[];
-		skipped: string[];
-	};
+	consent?: LibraryReadConsent;
+}
+/** A remembered "Read with X" that waits to run (see {@link LibraryItemRead.consent}). */
+export interface LibraryReadConsent {
+	/** The reader id the person chose (`library.readers` offer id). */
+	readerId: string;
+	/** When the person tapped (ISO). */
+	givenAt: string;
+	/** When the consent ends (ISO): `givenAt` + the pod's consent days. */
+	expiresAt: string;
 	/**
-	 * Schema-level links between entity types (relation_defs + profile_relations).
-	 * `added` = a (source, target, type) edge that did not exist and was created.
-	 * `updated` = already present, and its `required` mark was rewritten to
-	 * what the template declares now (`withRequiredLinkMark`).
-	 * `skipped` = already present (idempotent no-op).
-	 * `unresolved` = a source/target profile slug could not be resolved to a live
-	 * profile in this workspace — left untouched, non-fatal.
+	 * The person also chose "with video" (`ReaderOption` `withVideo`) on that
+	 * tap: the waiting read downloads the video too. Absent = without.
 	 */
-	entityLinks: {
-		added: string[];
-		skipped: string[];
-		unresolved: string[];
-		updated: string[];
-	};
+	withVideo?: true;
+}
+/** A failed read's class, as kept on the item. */
+export interface LibraryReadFailure {
+	class: UrlReadFailureClass;
 	/**
-	 * Home bento dashboard merge (an overlay's `bentoLayout` widgets +
-	 * `bentoViewBlocks` views). ADDITIVE: an overlay never overwrites the base's
-	 * dashboard.
-	 *   `created`   = the workspace had no home view yet, so one was created from
-	 *                 the overlay's bento (mirrors the create path).
-	 *   `blocksAdded` = block ids appended below the base blocks (see the merge
-	 *                 semantics in the step-5 comment).
-	 *   `skipped`   = overlay declared no bento, or an existing home view already
-	 *                 rendered every declared view block (nothing to append).
+	 * The failure was temporary (`isTransientUrlReadFailure`: the site, the
+	 * vendor or the pod's AI was down, busy or rate limiting) — a later try may
+	 * read it, so never say "could not be read" for it.
 	 */
-	home: {
-		blocksAdded: string[];
-		created: boolean;
-		skipped: boolean;
-	};
+	transient: boolean;
 	/**
-	 * Sidebar layout merge (an overlay's `layoutConfig.sidebarItems`). Base items
-	 * kept, overlay items appended, deduped by a stable per-kind key. `added` =
-	 * the dedup keys of overlay items appended to the workspace's sidebar.
-	 *
-	 * `primarySurfaceChanged` follows the replacement contract: absent preserves
-	 * the live value, null clears to workspace home, and a descriptor replaces it.
+	 * When the pod tries again BY ITSELF (ISO). Absent = it will not: the
+	 * person's "Read again" / "Read with X" is the way on.
 	 */
-	layout: {
-		primarySurfaceChanged: boolean;
-		sidebarItemsAdded: string[];
-	};
+	nextAttemptAt?: string;
+}
+/** A blocked read's reason, as kept on the item. */
+export interface LibraryReadBlocked {
+	reason: UrlReadBlockReason;
+	nextStep?: UrlReadNextStep;
+	detail?: string;
+}
+declare const LIBRARY_MEDIA_FAILURE_REASONS: readonly [
+	"blocked",
+	"expired",
+	"http_4xx",
+	"http_retry_later",
+	"http_5xx",
+	"too_large",
+	"not_image",
+	"not_video",
+	"empty",
+	"timeout",
+	"fetch_failed",
+	"store_failed",
+	"store_unavailable"
+];
+export type LibraryMediaFailureReason = (typeof LIBRARY_MEDIA_FAILURE_REASONS)[number];
+/**
+ * One media file of an item the pod copied into itself (images, video), in
+ * reading order. Stored on `documents.metadata.importMedia` (an array, written
+ * by the media copy only); failed copies are counted on
+ * `documents.metadata.importMediaFailed`. Read back with {@link readLibraryItemMedia}.
+ */
+export type LibraryItemMedia = EntityMediaCopy & {
+	kind: "image" | "video";
+	order: number;
+	role?: "cover" | "slide";
+};
+export interface LibraryItemView extends ImportItemView {
+	read: LibraryItemRead;
+	/** Library groups (ids of `library_groups`) the item belongs to. */
+	groupIds: string[];
+	/** Groups the AI suggested and the person has not accepted or dismissed. */
+	suggestedGroupIds: string[];
+	/** The import run (focus session) that staged the item — the undo unit. */
+	runId: string;
+	/** Set when the item was archived (by hand or quietly after N days unseen). Still searchable. */
+	archivedAt?: string;
+	/** Set once a Build of one of its groups read it. */
+	builtAt?: string;
+	/** The capture holding the note typed at share time, linked to the item. */
+	captureNoteId?: string;
+	/** Media copied into the pod for this item, in order (absent when none). */
+	media?: LibraryItemMedia[];
+	/** Media files whose copy failed (absent when none) — shown, never silent. */
+	mediaFailed?: number;
 	/**
-	 * Flow automations reconciled version-aware (keyed on `(workspaceId, name)`).
-	 *   `created` = no row for that name → inserted.
-	 *   `updated` = a row existed but its stored `metadata.seedVersion` (content
-	 *               hash, or a legacy int) differed from the definition's hash →
-	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
-	 *               `automations.version` bumped.
-	 *   `skipped` = stored hash equals the definition hash → no-op.
-	 * Values are automation names.
+	 * Why they failed, each reason once (absent when none failed). When every
+	 * reason `isPermanentLibraryMediaFailure` (an expired CDN link…), "Try
+	 * again" cannot succeed: do not offer it.
 	 */
-	automations: {
-		created: string[];
-		/** Flows refused by `opts.validateFlow` — not stored; `error` says why. */
-		rejected?: Array<{
-			error: string;
-			name: string;
-		}>;
-		skipped: string[];
-		updated: string[];
-	};
+	mediaFailedReasons?: LibraryMediaFailureReason[];
 	/**
-	 * Default intelligence commands seeded create-if-missing (keyed on `title`).
-	 * `created` = title absent → inserted; `skipped` = title already present
-	 * (left untouched — a seeded command is owned by the user after first seed).
+	 * When the newest failed copy was last tried (absent when none failed). A
+	 * `library.retryMedia` landed when this moved: tried again, kept or not.
 	 */
-	commands: {
-		created: string[];
-		skipped: string[];
-	};
+	mediaFailedAt?: string;
 	/**
-	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
-	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
-	 * which reuses the def that resolves for a slug and creates one only when
-	 * nothing does.
-	 * `created` = slug absent → inserted; `skipped` = slug already present
-	 * (workspace-scoped or pod-wide) → left untouched.
+	 * A reader OTHER than the one that produced the read can serve this item's
+	 * link (installed: ready / enable / connect, or one to install from the
+	 * catalog) — the row's "Needs a reader" without asking `library.readers`
+	 * per row. Set only on a weak read (needs_file / title_only / unreadable)
+	 * by the person's doors (`library.list` / `group` / `search`); absent =
+	 * not a weak read, or not known (the lookup failed — never guessed false).
 	 */
-	relationDefs: {
-		created: string[];
-		skipped: string[];
-	};
+	readerAvailable?: boolean;
 	/**
-	 * PER-LAYER install health — see `InstallLayerReport`. OPTIONAL and additive:
-	 * absent means no layer reported a failure. Populated by the callers that own
-	 * the multi-layer install (`createFromDefinition`), not by this reconciler
-	 * itself — layer 2 is not the reconciler's business, but the report is the
-	 * only channel the caller has back to the installer.
+	 * The item's picture was never kept because its signed CDN link (old
+	 * Instagram / TikTok posts) had already EXPIRED: the pod skipped it quietly
+	 * — no failure, no error mark; draw the platform tile. Re-reading the post
+	 * with a reader brings fresh pictures (`library.readWith` with
+	 * `missingMedia: true`, or this item's id). Absent = not skipped.
 	 */
-	layers?: InstallLayerReport[];
+	mediaExpired?: true;
+}
+export interface LibraryGroupView {
+	id: string;
+	/** Stable slug-like key (unique per person). */
+	key: string;
+	name: string;
+	/** The person's instruction for the whole group; every item inherits it. */
+	note?: string;
+	/** Who made it: the AI, the person, or the deterministic fallback. */
+	origin: "ai" | "rule" | "user";
+	outputs: ImportGroupOutput[];
+	/** The collection entity Build minted (or reused); rebuilds update it. */
+	containerEntityId?: string;
+	builtAt?: string;
+	/** Set while a Build holds the group. */
+	buildingAt?: string;
+	/**
+	 * The group's newest bundle while it still waits for review: a rebuild is
+	 * refused until it is decided (`previous_build_pending`). "Open the review".
+	 */
+	pendingBuildProposalId?: string;
+	counts: {
+		/** Suggested chips not run yet, over the group's unarchived items. */
+		actions: number;
+		items: number;
+		needsFile: number;
+		/** Kept items staged after `builtAt` (all items when never built). */
+		newSinceBuilt: number;
+		notRead: number;
+		read: number;
+	};
+	workspaceId?: string;
+	archivedAt?: string;
+	updatedAt: string;
+}
+/** Library health for orient's `StartHere.library`. No inbox counters in UI. */
+export interface LibraryHealth {
+	/** Items not read yet (`not_read` + `over_budget`), archived excluded. */
+	unread: number;
+	/** Unarchived groups with items never built (or new since built). */
+	groupsWaiting: number;
+	/** Age in days of the oldest such waiting item, null when none waits. */
+	oldestWaitDays: number | null;
+}
+/** Result of `library.propose`: always a proposal for an agent — nothing changed yet. */
+export interface LibraryProposeResult {
+	status: "proposed";
+	proposalId: string;
+	reviewUrl?: string;
+}
+export interface LibraryAddResult {
+	runId: string;
+	staged: Array<{
+		deduplicated: boolean;
+		itemId: string;
+	}>;
+	refused: Array<{
+		index: number;
+		reason: string;
+	}>;
+	captureNoteId?: string;
+	readNowProposalId?: string;
+	/** Read now was asked and did not file a bundle: why (the item is kept regardless). */
+	readNowFailed?: string;
+}
+export interface LibraryListResult {
+	items: LibraryItemView[];
+	nextCursor?: string;
+}
+export interface LibraryGroupsResult {
+	groups: LibraryGroupView[];
+	/** Unarchived items in no group. */
+	ungrouped: number;
+	/** Archived items. */
+	archived: number;
+}
+/**
+ * One reader offer for an item, a group or the whole Library's waiting items
+ * (`library.readers`). For many items, `count` = how many of the WAITING
+ * items (needs a reader / title only / could not be read) this reader reads.
+ */
+export type LibraryReaderOffer = UrlReaderOffer & {
+	count?: number;
+};
+/** Result of `library.readers` — live, never stored. */
+export interface LibraryReadersResult {
+	offers: LibraryReaderOffer[];
+	/**
+	 * The items with a link that were looked at: a group's or the whole
+	 * Library's WAITING items (`groupId` / `waiting`), or the items missing
+	 * their pictures (`missingMedia`); at most 1 000, oldest first. Absent for
+	 * one item.
+	 */
+	waiting?: number;
+	/**
+	 * `missingMedia` only: those items by the platform of their link (a
+	 * `@synap-core/types/service-marks` id: `instagram`, `tiktok`), most first —
+	 * the "<platform>" of "Get pictures for N old <platform> posts". Items of
+	 * another site are counted in `waiting`, not here.
+	 */
+	platforms?: Array<{
+		count: number;
+		serviceId: string;
+	}>;
+	/**
+	 * `groupId` / `waiting` only: the items of that scope (the group's, or the
+	 * whole Library's; archived excluded) that hold a LIVE "Read with X" consent
+	 * — waiting for tomorrow's budget or a retry, each showing `read.consent`.
+	 * What `library.cancelReadWith` with the same scope ends: "Cancel 37
+	 * waiting reads". 0 when none.
+	 */
+	consented?: number;
+}
+/** Result of `library.cancelReadWith`. */
+export interface LibraryCancelReadWithResult {
+	/** Items whose waiting consent was ended (0 = none held one). */
+	cancelled: number;
+}
+/** Result of `library.retryMedia`: the failed copies queued to be tried again (0 = none failed). */
+export interface LibraryRetryMediaResult {
+	queued: number;
+}
+/** Result of `library.readWith`. */
+export interface LibraryReadWithResult {
+	/** Reads queued (one job per item). */
+	queued: number;
+	/**
+	 * Items not read now: this reader bills your account and today's read
+	 * budget is spent. They wait (`over_budget`, the reader remembered) and are
+	 * read with it once the budget has room; an item already read keeps its read.
+	 */
+	overBudget: number;
+	/** Items this reader cannot read now (no link, not a link it reads, not ready, gone). */
+	skipped: number;
+	/**
+	 * When `overBudget > 0`: when the consent the tap gave for those waiting
+	 * items ends (ISO) — "waits for tomorrow's reading budget, until <date>".
+	 */
+	consentExpiresAt?: string;
+}
+export interface LibraryRunActionResult {
+	proposalId: string;
+	status: "applied" | "proposed";
+}
+/** Result of `library.curate`: what changed, so a client can reconcile its optimistic state. */
+export interface LibraryCurateResult {
+	/** Ids of groups made by `group.create` ops, in op order. */
+	createdGroupIds: string[];
+	changedGroupIds: string[];
+	changedItemIds: string[];
+	/** The created and changed groups as they now read (archived ones included). */
+	groups: LibraryGroupView[];
+}
+/** Result of `library.group`: one group and the first page of its items. */
+export interface LibraryGroupResult {
+	group: LibraryGroupView;
+	items: LibraryItemView[];
+	nextCursor?: string;
+}
+/** One of the person's captures (their own words) found by `library.search`. */
+export interface LibraryCaptureHit {
+	/** The capture's source document id (`captures.get`). */
+	id: string;
+	title: string;
+	createdAt: string;
+}
+/** Result of `library.search`: ONE search over Capture (your words) and the Library. */
+export interface LibrarySearchResult {
+	captures: LibraryCaptureHit[];
+	items: LibraryItemView[];
+	/**
+	 * Whether the search over items' READ TEXT ran: `"down"` = the index could
+	 * not be asked, so items found only by their read text may be missing —
+	 * say so, never present the list as complete. Absent = not reported.
+	 */
+	readTextSearch?: "down" | "ok";
+}
+export interface ImportModelingSuggestion {
+	profileSlug: string;
+	profileLabel: string;
+	confidence: number;
+	suggestedProperties: Array<{
+		label: string;
+		reason?: string;
+		slug: string;
+		valueType: "array" | "boolean" | "date" | "entity_id" | "number" | "object" | "string";
+	}>;
+	suggestedViews: Array<{
+		reason?: string;
+		title: string;
+		type: "calendar" | "kanban" | "list" | "table";
+	}>;
 }
 /**
  * SESSION RECALL — the ONE reader of what recall left on a session.
@@ -15747,6 +15889,950 @@ declare const WORK_GRAPH_EDGE_KINDS: readonly [
 	"replaces"
 ];
 export type WorkGraphEdgeKind = (typeof WORK_GRAPH_EDGE_KINDS)[number];
+/**
+ * Capture routing — the ONE mapping from a `capture.structure` result to the
+ * routing hints `capture.execute` takes.
+ *
+ * Every capture door (MCP, hub REST, the shared app capture pipeline, intake
+ * UI, relay, CLI) forwards the structure step's placement advice to execute.
+ * Each door used to hand-copy a different subset of fields, so the same
+ * capture recorded different data depending on where it came from (only MCP
+ * forwarded the decision distribution). Doors call `captureExecuteRoutingHints`
+ * instead, so what reaches execute — and what the route decision event stores
+ * — is identical everywhere.
+ *
+ * These are ADVISORY hints: execute's placement ladder decides (an AI pick
+ * proposes a move, it never moves data). A user's deliberate choice is NOT a
+ * hint — doors pass it as execute's `targetWorkspaceId` / `projectId`.
+ *
+ * Pure, dependency-free: safe in browser, Electron, React Native, Node, CLI.
+ */
+/**
+ * The distribution behind an AI workspace pick, as the IS decision door
+ * reported it: which decider answered (`jev` = the TypeSafe decision model,
+ * `llm` = the cascade fallback), the model, the probability per candidate
+ * workspace id (+ `none` for the decision model's abstain outcome) and the
+ * candidate set it was asked over.
+ */
+export interface WorkspaceDecisionRecord {
+	decider: "jev" | "llm";
+	model?: string;
+	probabilities?: Record<string, number>;
+	candidates?: Array<{
+		id: string;
+		name: string;
+	}>;
+}
+/**
+ * Where a capture will land, as `capture.structure` resolved it — the honest
+ * replacement for reading the AI's pick out of `targetWorkspaceId`.
+ */
+export interface CapturePlacement {
+	/**
+	 * Where the capture lands if no suggestion is applied: a deterministic
+	 * placement (explicit pin, ontology, focus session, relational), or the
+	 * ambient workspace. `null` = pod-wide.
+	 */
+	workspaceId: string | null;
+	workspaceName: string | null;
+	/** A deterministic rung placed it — never an AI guess. */
+	deterministic: boolean;
+	/** The AI's suggestion — present only when it differs from `workspaceId`. */
+	suggestion?: {
+		/**
+		 * Ranked options for the "Why?" disclosure, suggestion first, at most 3.
+		 * `weight` (0..1) sizes a bar; it is never rendered as a number.
+		 * Empty when the decider reported no distribution.
+		 */
+		alternatives: Array<{
+			weight: number;
+			workspaceId: string;
+			workspaceName: string;
+		}>;
+		reason: string | null;
+		workspaceId: string;
+		workspaceName: string;
+	};
+}
+/**
+ * EventRecord - Database representation of an event
+ *
+ * This is the format returned from the database.
+ * It maps directly to the events table structure.
+ */
+export interface EventRecord {
+	id: string;
+	timestamp: Date;
+	subjectId: string;
+	subjectType: string;
+	eventType: string;
+	userId: string;
+	data: Record<string, unknown>;
+	metadata?: Record<string, unknown>;
+	version: number;
+	causationId?: string;
+	correlationId?: string;
+	source: string;
+	isAgent?: boolean;
+	agentUserId?: string;
+	agentType?: string;
+	model?: string;
+	provider?: string;
+	costUsd?: number | null;
+	tokensIn?: number;
+	tokensOut?: number;
+	tokensTotal?: number;
+	latencyMs?: number;
+	toolCount?: number;
+	runStatus?: string;
+	finishReason?: string;
+	workspaceId?: string;
+	proposalId?: string;
+	sessionId?: string;
+	appId?: string;
+	ceilingExempt?: boolean;
+}
+/**
+ * One bucket of agent-run spend — a UTC day, or the whole window (`total`).
+ *
+ * `costUsd === null` means NOT "$0": it means no run in the bucket carried a
+ * known price. Read it together with `costedRunCount` / `uncostedRunCount`
+ * before rendering any currency. Same contract for `tokensIn` / `tokensOut`.
+ */
+export interface AgentSpendBucket {
+	/** SUM of the known prices. null = nothing in this bucket had a known price. */
+	costUsd: number | null;
+	tokensIn: number | null;
+	tokensOut: number | null;
+	/** All runs in the bucket, priced or not. */
+	runCount: number;
+	/** Runs with `run_status = 'failed'`. */
+	failedCount: number;
+	/** Runs the provider DID report a price for — the denominator of `costUsd`. */
+	costedRunCount: number;
+	/** Runs with NO reported price. `> 0` means `costUsd` is a FLOOR, not a total. */
+	uncostedRunCount: number;
+}
+/** A single UTC calendar day of the window. */
+export interface AgentSpendDay extends AgentSpendBucket {
+	/** UTC calendar day, ISO `YYYY-MM-DD`. */
+	day: string;
+}
+export interface AgentSpendSummary {
+	/** Every UTC day in the window, oldest → newest, gaps filled with empties. */
+	days: AgentSpendDay[];
+	/** The whole window, aggregated in the SAME SQL pass as `days`. */
+	total: AgentSpendBucket;
+	/** Inclusive window bounds as UTC calendar days (ISO `YYYY-MM-DD`). */
+	windowStart: string;
+	windowEnd: string;
+}
+/** Minimal message fields for list/preview */
+export interface LinkedMessagePreview {
+	id: string;
+	channelId: string;
+	role: string;
+	content: string;
+	timestamp: Date;
+	userId: string;
+}
+export interface LinkedMessageItem {
+	link: MessageLink;
+	message: LinkedMessagePreview;
+}
+/**
+ * A property key the caller wrote that the profile does not model.
+ * Reported, never rejected — see `ValidationResult.unmodeled`.
+ */
+export interface UnmodeledProperty {
+	key: string;
+	/** Closest VALID property slug, when one is close enough to be a likely typo. */
+	didYouMean?: string;
+	/** The kind's status field the value was moved to (a batch create). */
+	movedTo?: string;
+}
+/**
+ * One field a profile MODELS, as a writer needs it before the write: the key,
+ * its type and the constraints `validateConstraints` below enforces. Without
+ * it an agent told "`price` is unmodeled" could only guess what IS modelled
+ * (fb1020: `offer` reported `price`/`description` unmodeled; a decision
+ * `summary` over its 500-char limit rejected a whole 8-entity capture).
+ * Flags are present only when true / set, so the list stays short.
+ */
+export interface ModeledField {
+	key: string;
+	/** valueType: string | number | boolean | date | entity_id | array | object | secret */
+	type: string;
+	required?: true;
+	/** The closed set of admissible values (the one option resolver). */
+	options?: string[];
+	maxLength?: number;
+	minLength?: number;
+	min?: number;
+	max?: number;
+	format?: string;
+	/** This field is the kind's lifecycle: it moves through the status door. */
+	lifecycle?: true;
+}
+/**
+ * One property a write cannot carry as it stands, in a shape a repair reads.
+ *
+ *  - `not_in_options`: a value outside the field's closed set (`options` on
+ *    its {@link ModeledField}); `rejected` holds the values refused, and
+ *    `didYouMean` the allowed one a single typo away, when there is one.
+ *  - `required`: a required field with no value and no default.
+ *  - `invalid`: any other refusal (type, length, range); `message` says which.
+ */
+export interface PropertyIssue {
+	key: string;
+	kind: "invalid" | "not_in_options" | "required";
+	message: string;
+	rejected?: string[];
+	didYouMean?: string;
+}
+/**
+ * Column definition for views
+ */
+export interface ViewColumn {
+	id: string;
+	field: string;
+	title?: string;
+	valueType?: string;
+	indexed?: boolean;
+	visible?: boolean;
+	width?: number;
+}
+export interface BackfillTeamPersonBridgeResult {
+	scanned: number;
+	created: number;
+	linked: number;
+	updated: number;
+	skipped: number;
+	errors: number;
+}
+export interface ProjectDedupCandidate {
+	id: string;
+	name: string;
+	/** Token-set overlap score with the requested name. */
+	score: number;
+}
+/**
+ * The transition, as the event carries it (`entity.transition.completed`) —
+ * the entity half of the ONE transition shape (`@synap-core/types/lifecycle`;
+ * goals and sessions write the same base, `work-unit-transition.ts`).
+ */
+export type StatusTransition = LifecycleTransitionPayload;
+export type ApplyStatusMoveResult = {
+	status: "moved";
+	transition: StatusTransition;
+} | {
+	current: string;
+	status: "unchanged";
+} | {
+	actual: string | null;
+	expectedFrom: string | null;
+	status: "conflict";
+} | {
+	code: "UNKNOWN_OPTION" | Extract<MoveHoldDecision, {
+		ok: false;
+	}>["code"];
+	reason: string;
+	status: "refused";
+};
+declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
+	"document",
+	"entity"
+];
+export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
+/**
+ * What ONE key may touch: the UNION of its active grant scopes. A request is
+ * permitted when ANY scope permits it on its own — scopes never combine, so an
+ * app approved for "create People in Sales" and "read Notes in Finance" holds
+ * two scopes and can NOT create People in Finance (one flattened scope would
+ * have been the cross product). Never empty: a revoked/expired grant arrives as
+ * one deny-all scope (`permissions: []`).
+ */
+export interface KeyGrant {
+	readonly scopes: readonly GrantScope[];
+	/**
+	 * The APPLICATION this credential acts as (`grants.client_id` = the app's
+	 * `public_id`), or null for a bare key. Attribution, and never a widening:
+	 * the one place it is enforced TIGHTENS — an app's run of an outward verb
+	 * always proposes (`@synap/capability-gate`, decision 4A).
+	 */
+	readonly clientId: string | null;
+}
+/**
+ * What a key may touch, as a key list shows it:
+ *   - `ungranted` — it never had a grant: it may touch NOTHING (P5);
+ *   - `granted`   — `grants` holds every live one (a key holds a SET);
+ *   - `ended`     — it had grants and none is live: it may touch NOTHING.
+ */
+export type KeyAccess = "ended" | "granted" | "ungranted";
+declare const COMPUTER_BELONGS_TO: readonly [
+	"person",
+	"agent",
+	"shared"
+];
+export type ComputerBelongsTo = (typeof COMPUTER_BELONGS_TO)[number];
+/**
+ * Where a run ran, DERIVED at read time from what already exists (a box run's
+ * lease, a session's runner row, an agent's computer, an agent's reach), never
+ * stored beside `executor`. Where CODE runs stays `skills.execution_mode`.
+ *   - `pod`: the pod itself ran it (automations, captures, chat, a sync skill,
+ *     an agent the pod runs);
+ *   - `computer`: a computer ran it — `computer` names it;
+ *   - `outside`: an agent outside the pod with no computer of record.
+ * `null` on the run = nothing records where (a box run still queued, a session
+ * nobody worked yet): unknown, never "the pod".
+ */
+export type RunWhereKind = "computer" | "outside" | "pod";
+export interface RunWhere {
+	kind: RunWhereKind;
+	/** Set when `kind` is `computer`. */
+	computer: {
+		belongsTo: ComputerBelongsTo | null;
+		id: string;
+		name: string;
+	} | null;
+}
+declare const CONNECTION_NOTIFY_LEVELS: readonly [
+	"everything",
+	"problems",
+	"nothing"
+];
+export type ConnectionNotifyLevel = (typeof CONNECTION_NOTIFY_LEVELS)[number];
+/**
+ * One of an app's keys, as the detail surface shows it. Carries no secret:
+ * `api_keys` holds a bcrypt hash only. `keyPrefix` is the SCHEME
+ * (`synap_hub_live_` …), not the key's own opening characters — those are not
+ * stored anywhere and cannot be recovered.
+ */
+export interface AppKeySummary {
+	id: string;
+	keyName: string;
+	keyPrefix: string;
+	createdAt: Date;
+	lastUsedAt: Date | null;
+	usageCount: number;
+	isActive: boolean;
+	revokedAt: Date | null;
+	/** `null` = never expires. What "Key expired" is read from. */
+	expiresAt: Date | null;
+}
+/**
+ * A user's own explicit choice for one kind's content, read from their
+ * binding HISTORY, revoked rows included:
+ *   - `"source"` — their latest binding is live and opens the source app;
+ *   - `"synap"`  — their latest binding is live and renders in Synap, or they
+ *     unbound it (a tombstone with nothing newer: rebinding always inserts a
+ *     newer row, so a revoked latest row is an explicit unbind);
+ *   - `null`     — they never bound this kind.
+ *
+ * Resolution sources cannot answer this: after an unbind the ladder falls to
+ * the profile or default rung exactly as for someone who never chose.
+ */
+export type UserRendererChoice = "source" | "synap" | null;
+export type ResolutionRung = 1 | 2 | 3 | 4 | 5 | 6;
+export interface WorkspaceCandidate {
+	id: string;
+	name: string;
+}
+export interface WorkspacePlacement {
+	/** The resolved lens — `null` means pod-wide (visible in every workspace). */
+	workspaceId: string | null;
+	/** Which rung decided (for telemetry + explainability, invariant I6). */
+	rung: ResolutionRung;
+	/** Code-generated, auditable reason. Never references a non-member workspace. */
+	reason: string;
+	/** 1.0 for deterministic rungs (1–4, 6); the hint's confidence for rung 5. */
+	confidence: number;
+	/**
+	 * The reduced set surfaced when a rung couldn't pick a single winner.
+	 * When `ask` is true, `candidates[0]` IS the suggested workspace.
+	 */
+	candidates: WorkspaceCandidate[];
+	/**
+	 * A suggestion the caller must confirm before moving. Set by EVERY rung-5
+	 * resolution (a rung-5 AI guess proposes, it never acts), regardless of
+	 * routing mode. `workspaceId` stays on the ambient workspace when this is
+	 * true, so ignoring it is safe — it means "didn't move", never "didn't write".
+	 */
+	ask: boolean;
+}
+/**
+ * 3.5 is deliberately fractional: the declared-focus rung was inserted BETWEEN
+ * the channel and relational rungs, and renumbering 4 → 5 would silently move
+ * every existing assertion and telemetry value that already means "relational
+ * gravity".
+ */
+export type ProjectResolutionRung = 1 | 2 | 3 | 3.5 | 4;
+export type BackupHealth = "failed" | "never" | "ok" | "stale" | "suspect";
+/** What a run used: recorded in the run's definition snapshot. */
+export interface GuidanceUsed {
+	ref: string;
+	label: string;
+	/** Content hash of the item (its declaration and current rows). */
+	hash: string;
+	rows: Array<{
+		id: string;
+		replaces?: string;
+		version: string | null;
+	}>;
+}
+export interface GuidanceLeftOut {
+	ref: string;
+	label: string;
+	/** Over the budget: how the agent loads it. Not available: why. */
+	reason: string;
+}
+export interface RenderedGuidance {
+	/** The section; "" when the playbook declares no guidance. */
+	text: string;
+	/** cyrb53 of `text`; `null` when there is no section. */
+	hash: string | null;
+	/** The items rendered in full, in declared order. */
+	used: GuidanceUsed[];
+	/** Items left out to stay within the budget (named in the section). */
+	demoted: Array<GuidanceLeftOut & {
+		hash: string;
+	}>;
+	/** Items with no current version (named in the section). */
+	missing: GuidanceLeftOut[];
+	/** Estimated tokens of the heading plus the rendered items. */
+	tokens: number;
+}
+/** What a run records in its definition snapshot under `guidance`. */
+export type GuidanceSnapshot = {
+	demoted: RenderedGuidance["demoted"];
+	hash: string | null;
+	missing: GuidanceLeftOut[];
+	status: "ok";
+	used: GuidanceUsed[];
+} | {
+	error: string;
+	status: "unavailable";
+};
+/**
+ * Write-free preview of what `createWorkspaceFromDefinition` WOULD do to the pod
+ * catalog — computed by running the REAL create-path resolver
+ * (`resolveProfileForApply`) with `dryRun:true`, so a template author (notably
+ * an AI that can't dogfood) sees profileKind conflicts and other resolution
+ * failures at install time BEFORE anything is written.
+ *
+ * The shape mirrors `ReconcileReport` where the two overlap — the resolver is
+ * the ONE shared door, so `create`/`reused`/`conflicts`/`deferred` mean exactly
+ * what the create loop and the reconcile loop do with the same `resolution`.
+ */
+export interface WorkspacePreflightReport {
+	dryRun: true;
+	/**
+	 * `true` when the apply would complete with NO skips/orphans: no structural
+	 * validation errors, no profileKind conflicts, no unresolved entityLinks, no
+	 * scope-orphaned views. `deferred` and `scopeConflicts` are ADVISORY (the
+	 * apply still succeeds) and do NOT flip this false.
+	 */
+	ok: boolean;
+	/** Structural / cross-reference errors (same set the create door throws on). */
+	validationErrors: string[];
+	profiles: {
+		/**
+		 * Declared slug matches an existing profile of a DIFFERENT profileKind
+		 * (kind vs role). The create door SKIPS these entirely — never overlaid,
+		 * never mutated. The load-bearing thing a template author must see.
+		 */
+		conflicts: Array<{
+			declaredKind: string;
+			existingKind: string;
+			slug: string;
+		}>;
+		/** Slugs that don't exist pod-wide → a fresh profile would be CREATED. */
+		create: string[];
+		/**
+		 * A same-slug profile exists but could not be safely promoted to shared
+		 * (another user's private row, or the pod-wide seat is held by a
+		 * soft-deleted shared row), so a DUPLICATE workspace-scoped profile would be
+		 * created. Advisory — the apply still succeeds.
+		 */
+		deferred: Array<{
+			reason: string;
+			slug: string;
+		}>;
+		/** Slugs resolving to an existing pod profile (grant / promote-and-share). */
+		reused: string[];
+		/**
+		 * Declared `scope`/`entityScope` on a REUSED slug diverges from the live
+		 * row. Advisory: the row is reused untouched, the declared scope NOT applied
+		 * (the first creator owns placement/visibility).
+		 */
+		scopeConflicts: Array<{
+			declaredEntityScope: "pod" | "workspace" | null;
+			declaredScope: string;
+			existingEntityScope: string;
+			existingScope: string;
+			slug: string;
+		}>;
+	};
+	/**
+	 * entityLinks whose source or target profile would NOT resolve (because that
+	 * profile is a kind CONFLICT and gets skipped) — the relation would be
+	 * silently dropped at apply. `"source → target (type)"`.
+	 */
+	entityLinks: {
+		unresolved: string[];
+	};
+	/**
+	 * Structured views that declare a `scopeProfileSlug(s)` where NONE resolve
+	 * (the scoping profile is a skipped conflict) — the view would be created
+	 * scope-less (orphaned). View name.
+	 */
+	views: {
+		wouldOrphan: string[];
+	};
+}
+export type PackageDependencyKind = "automation" | "capability" | "cell" | "skill" | "view" | "workflow" | "workspace";
+export type PackageDependencyRelation = "compose" | "require";
+export type RecordSessionSpawnResult = {
+	linked: true;
+	suspendedIntentRecorded: boolean;
+} | {
+	linked: false;
+	reason: "parent_not_found" | "self_parent";
+};
+declare const FLOOR_CLASS_PATTERNS: readonly [
+	"@agent-defines-kinds",
+	"@agent-builds-structure"
+];
+export type FloorClassPattern = (typeof FLOOR_CLASS_PATTERNS)[number];
+export interface ReversibleDefaultState {
+	enabled: boolean;
+	/** The active row, so a surface can open it; null when off. */
+	ruleId: string | null;
+}
+declare const POD_NUMBER_SETTINGS: {
+	readonly "governance.own_work_fresh_hours": {
+		readonly default: 24;
+		readonly max: 168;
+		readonly min: 1;
+		readonly parameterOf: "@own-organise";
+	};
+	readonly "governance.project_evidence_min": {
+		readonly default: 5;
+		readonly max: 50;
+		readonly min: 0;
+	};
+};
+export type PodNumberSettingKey = keyof typeof POD_NUMBER_SETTINGS;
+declare const POD_CHOICE_SETTINGS: {
+	readonly "governance.read_recipe_trust": {
+		readonly default: "official";
+		readonly options: readonly [
+			"official",
+			"official_and_mine"
+		];
+	};
+};
+export type PodChoiceSettingKey = keyof typeof POD_CHOICE_SETTINGS;
+declare const LIBRARY_STORAGES: readonly [
+	"pod",
+	"computer",
+	"provider"
+];
+export type LibraryStorage = (typeof LIBRARY_STORAGES)[number];
+declare const APP_KIND: "app";
+declare const APP_TYPES: readonly [
+	"site",
+	"private-app",
+	"landing"
+];
+export type AppType = (typeof APP_TYPES)[number];
+declare const APP_MADE_BY: readonly [
+	"website-factory",
+	"playbook"
+];
+export type AppMadeBy = (typeof APP_MADE_BY)[number];
+declare const APP_READ_SCOPES: readonly [
+	"space",
+	"pod"
+];
+export type AppReadScope = (typeof APP_READ_SCOPES)[number];
+/** One kind the app reads (`reads`): kinds, never entity ids. */
+export interface AppRead {
+	kind: string;
+	scope: AppReadScope;
+}
+/** Why a declared `relation` was not written to `relation_def_id`. */
+export type PropertyRelationRefusedReason = 
+/** The owning profile never entered `profileMap` (kind conflict → skipped). */
+"owner-profile-unresolved"
+/** No relation_def with this slug resolves in this workspace's lens. */
+ | "relation-def-not-found"
+/** No profile-owned property-def with this slug exists on the owning profile. */
+ | "property-def-not-found"
+/** The live def is not an `entity_id`: no value of it can be linked. */
+ | "property-not-entity-id"
+/** `visible_to` / `belongs_to_project` are exposure relations: they have their own doors. */
+ | "exposure-relation"
+/** The def is a pod-wide base def other spaces share; a space-local relation must not re-point it. */
+ | "shared-property-def"
+/** Another property of the SAME kind already declares the same relation. */
+ | "duplicate-relation"
+/** Reading the live defs failed (transient) — retried on the next reconcile. */
+ | "read-failed"
+/** The UPDATE failed — retried on the next reconcile. */
+ | "write-failed";
+export interface PropertyRelationEntry {
+	profile: string;
+	slug: string;
+	relation: string;
+}
+export interface PropertyRelationResolutionReport {
+	/** Defs whose `relation_def_id` this pass wrote; `replaced` = it held another def. */
+	set: Array<PropertyRelationEntry & {
+		replaced?: true;
+	}>;
+	/** Declarations not applied, each with why. Never silent. */
+	refused: Array<PropertyRelationEntry & {
+		message: string;
+		reason: PropertyRelationRefusedReason;
+	}>;
+}
+declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
+	"purpose",
+	"goal",
+	"framing",
+	"expertise",
+	"collect",
+	"openingQuestions",
+	"doneWhen",
+	"anchors",
+	"fetch",
+	"intents"
+];
+export type SpaceBriefSeededField = (typeof SPACE_BRIEF_SEEDED_FIELDS)[number];
+export type BriefFieldOutcome = "adopted" | "kept" | "removed" | "updated" | "written";
+export interface BriefFieldConflict {
+	field: SpaceBriefSeededField;
+	/** `edited` = the user changed a value the template since changed too;
+	 *  `unstamped` = a value written before the stamp existed differs from the
+	 *  template, so this pass cannot tell template from user. */
+	reason: "edited" | "unstamped";
+}
+export interface SpaceBriefConvergence {
+	/** The brief to store; `null` when nothing changes (no write needed). */
+	next: WorkspaceSpaceBrief | null;
+	/** The marker to store alongside `next` (or alone, when only stamps move). */
+	nextSeed: SpaceBriefSeed | null;
+	outcomes: Partial<Record<SpaceBriefSeededField, BriefFieldOutcome>>;
+	conflicts: BriefFieldConflict[];
+}
+/** Why a declared `targetProfileSlug` did not become a `target_profile_id`. */
+export type PropertyTargetUnresolvedReason = 
+/** The owning profile never entered `profileMap` (kind conflict → skipped). */
+"owner-profile-unresolved"
+/** The target slug resolves to no profile visible in this workspace's lens. */
+ | "target-profile-unresolved"
+/** No property-def with this slug exists on the owning profile. */
+ | "property-def-not-found"
+/** The live def is not an `entity_id` — a target would be meaningless. */
+ | "property-not-entity-id"
+/** Reading the live def failed (transient) — retried on the next reconcile. */
+ | "read-failed"
+/** The def resolved but the UPDATE failed — retried on the next reconcile. */
+ | "write-failed";
+export interface PropertyTargetEntry {
+	profile: string;
+	slug: string;
+	targetProfileSlug: string;
+}
+export interface PropertyTargetResolutionReport {
+	/** Defs whose NULL `target_profile_id` was filled in by this pass. */
+	set: PropertyTargetEntry[];
+	/** Declared targets left NULL — non-fatal, surfaced rather than swallowed. */
+	unresolved: Array<PropertyTargetEntry & {
+		reason: PropertyTargetUnresolvedReason;
+	}>;
+}
+/**
+ * INSTALL LAYER — one axis of "did this install fully land?".
+ *
+ * Prior art is K8s `status.conditions[]`: a LIST of typed axes, not a boolean,
+ * so an object can honestly report "the workspace exists and is usable, but
+ * this layer is degraded". dpkg's `iF` half-configured state and Terraform's
+ * partially-updated state are the same idea — record the partial, name it, and
+ * give the caller a read door, rather than rolling back or claiming success.
+ *
+ * WHY THIS EXISTS. A workspace install has two layers:
+ *   1. `template-reconcile` — profiles / property-defs / views / entity links
+ *      (`reconcileWorkspaceFromDefinition`).
+ *   2. `post-workspace` — capabilities / playbooks / automations / loops / cells
+ *      / action placements (`applyPackagePostWorkspace`).
+ * Layer 2 failing does NOT make the workspace unusable, so `createFromDefinition`
+ * deliberately does not throw — but it also had nowhere to SAY so, and therefore
+ * returned a clean report for an install whose living layers all failed. The
+ * applier already stamps the durable half of this truth into
+ * `workspace.settings` (`provisioningStatus:"failed"`, `failedStep`,
+ * `failedStepError`, projected by Hub `GET /workspaces`); this is the
+ * response-shaped half, for the caller that is holding the install result right
+ * now.
+ *
+ * OPTIONAL BY CONTRACT. Both UI consumers derive their type via
+ * `RouterOutputs[...]`, so an optional field keeps them compiling and lets each
+ * surface opt in to rendering it. ABSENT means "no layer reported a failure",
+ * never "unknown".
+ */
+export interface InstallLayerReport {
+	/** Which install layer this axis describes. */
+	layer: "post-workspace" | "template-reconcile";
+	/** `applied` = the layer ran to completion. `failed` = it threw; the workspace
+	 *  itself still exists and the install is resumable (re-run to resume). */
+	status: "applied" | "failed";
+	/** Operator-facing failure detail. Present only for `failed`. */
+	message?: string;
+}
+export interface ReconcileReport {
+	workspaceId: string;
+	dryRun: boolean;
+	settings: {
+		merged: string[];
+	};
+	/**
+	 * The space brief's three-way convergence (`settings.onboarding`). Absent
+	 * when this reconcile does not own the brief (no identity: a compose
+	 * overlay or the base-defaults pass). `conflicts` are fields the user edited
+	 * while the template moved too — left alone, reported here.
+	 */
+	brief?: {
+		conflicts: SpaceBriefConvergence["conflicts"];
+		outcomes: SpaceBriefConvergence["outcomes"];
+		/** A concurrent brief write won the compare-and-set; retried next pass. */
+		raced?: true;
+	};
+	profiles: {
+		added: string[];
+		/**
+		 * Declared slug matched an existing profile of a DIFFERENT profileKind
+		 * (kind vs role). The merge was SKIPPED and the existing row left untouched
+		 * — the caller decides (never a silent kind flip).
+		 */
+		conflicts: Array<{
+			declaredKind: string;
+			existingKind: string;
+			slug: string;
+		}>;
+		/**
+		 * Slugs where an existing same-slug profile was found but could NOT be
+		 * safely promoted (another user's private row, or the pod-wide slug seat is
+		 * held by a soft-deleted shared row), so a DUPLICATE workspace-scoped
+		 * profile was created instead. This is the one branch where the dedup
+		 * keystone knowingly fails to dedup — surfaced, never silent.
+		 */
+		deferred: string[];
+		/**
+		 * Profiles whose `uiHints.presentation` this run wrote (new or changed),
+		 * through `setProfilePresentation`. Absent when none moved.
+		 */
+		presentations?: string[];
+		/** Existing workspace-scoped profiles promoted to shared to resolve-and-share. */
+		promoted: string[];
+		reused: string[];
+		/**
+		 * Declared `scope`/`entityScope` on a REUSED slug diverged from the live
+		 * row. ADVISORY (unlike `conflicts`, which skips): the profile was still
+		 * reused and the live row left untouched — the declared scope was NOT
+		 * applied. Surfaced so `market install`/reconcile callers can decide whether
+		 * to escalate; the first creator owns placement/visibility.
+		 */
+		scopeConflicts: Array<{
+			declaredEntityScope: "pod" | "workspace" | null;
+			declaredScope: string;
+			existingEntityScope: string;
+			existingScope: string;
+			slug: string;
+		}>;
+	};
+	properties: {
+		/** New overlay/base property-defs added. */
+		added: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/** Template type differs from the live type — NOT changed; needs a decision. */
+		conflicts: Array<{
+			liveType: string;
+			profile: string;
+			slug: string;
+			templateType: string;
+		}>;
+		/** Existing property whose enum options were synced to the template (values added). */
+		enumsUpdated: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/**
+		 * The profile already links a POD-WIDE GLOBAL def (profile_id + workspace_id
+		 * NULL) with this slug, so the template's declaration was NOT applied: a
+		 * global def is shared by every kind that links it, and one template's
+		 * enum/constraints must never narrow it for all of them (the 2026-10-12
+		 * `source` incident). Rename the template's property to claim it. Optional
+		 * so older report fixtures stay valid.
+		 */
+		globalsKept?: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/**
+		 * Lifecycle declarations (0319, work model L1): `declared` = the profile's
+		 * lifecycle link was set (or already was — `unchanged` is not listed);
+		 * `refused` = the template's declaration could not be applied, with why.
+		 * Optional so pre-0319 report fixtures stay valid.
+		 */
+		lifecycles?: {
+			declared: Array<{
+				profile: string;
+				property: string;
+			}>;
+			/** The template's `initialStatus`, filled on a lifecycle that had none. */
+			initial?: Array<{
+				profile: string;
+				status: string;
+			}>;
+			refused: Array<{
+				profile: string;
+				reason: string;
+			}>;
+		};
+		/**
+		 * `entity_id` properties whose declared `relation` (a relation_def slug)
+		 * was written to `property_defs.relation_def_id`, so their values link
+		 * through the property sync; `refused` says why a declaration was not
+		 * applied. Optional so older report fixtures stay valid. See
+		 * `resolve-property-relation-defs.ts`.
+		 */
+		relations?: PropertyRelationResolutionReport;
+		/** Already present (same slug, same type) — left as-is. */
+		skipped: Array<{
+			profile: string;
+			slug: string;
+		}>;
+		/**
+		 * `entity_id` properties whose declared `targetProfileSlug` was resolved to
+		 * a live profile and written to `property_defs.target_profile_id` — the key
+		 * the entity picker constrains on. `set` covers defs this run created AND
+		 * pre-existing defs that were still NULL (the backfill); `unresolved` is
+		 * non-fatal, mirroring `entityLinks.unresolved`. See
+		 * `resolve-property-target-profiles.ts`.
+		 */
+		targets: PropertyTargetResolutionReport;
+	};
+	views: {
+		added: string[];
+		deferred: string[];
+		skipped: string[];
+	};
+	/**
+	 * Template documents (`utils/template-documents.ts`, the installer the create
+	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
+	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
+	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 */
+	documents: {
+		added: string[];
+		skipped: string[];
+	};
+	/**
+	 * Schema-level links between entity types (relation_defs + profile_relations).
+	 * `added` = a (source, target, type) edge that did not exist and was created.
+	 * `updated` = already present, and its `required` mark was rewritten to
+	 * what the template declares now (`withRequiredLinkMark`).
+	 * `skipped` = already present (idempotent no-op).
+	 * `unresolved` = a source/target profile slug could not be resolved to a live
+	 * profile in this workspace — left untouched, non-fatal.
+	 */
+	entityLinks: {
+		added: string[];
+		skipped: string[];
+		unresolved: string[];
+		updated: string[];
+	};
+	/**
+	 * Home bento dashboard merge (an overlay's `bentoLayout` widgets +
+	 * `bentoViewBlocks` views). ADDITIVE: an overlay never overwrites the base's
+	 * dashboard.
+	 *   `created`   = the workspace had no home view yet, so one was created from
+	 *                 the overlay's bento (mirrors the create path).
+	 *   `blocksAdded` = block ids appended below the base blocks (see the merge
+	 *                 semantics in the step-5 comment).
+	 *   `skipped`   = overlay declared no bento, or an existing home view already
+	 *                 rendered every declared view block (nothing to append).
+	 */
+	home: {
+		blocksAdded: string[];
+		created: boolean;
+		skipped: boolean;
+	};
+	/**
+	 * Sidebar layout merge (an overlay's `layoutConfig.sidebarItems`). Base items
+	 * kept, overlay items appended, deduped by a stable per-kind key. `added` =
+	 * the dedup keys of overlay items appended to the workspace's sidebar.
+	 *
+	 * `primarySurfaceChanged` follows the replacement contract: absent preserves
+	 * the live value, null clears to workspace home, and a descriptor replaces it.
+	 */
+	layout: {
+		primarySurfaceChanged: boolean;
+		sidebarItemsAdded: string[];
+	};
+	/**
+	 * Flow automations reconciled version-aware (keyed on `(workspaceId, name)`).
+	 *   `created` = no row for that name → inserted.
+	 *   `updated` = a row existed but its stored `metadata.seedVersion` (content
+	 *               hash, or a legacy int) differed from the definition's hash →
+	 *               `flowDefinition`+`description` overwritten, hash re-stamped,
+	 *               `automations.version` bumped.
+	 *   `skipped` = stored hash equals the definition hash → no-op.
+	 * Values are automation names.
+	 */
+	automations: {
+		created: string[];
+		/** Flows refused by `opts.validateFlow` — not stored; `error` says why. */
+		rejected?: Array<{
+			error: string;
+			name: string;
+		}>;
+		skipped: string[];
+		updated: string[];
+	};
+	/**
+	 * Default intelligence commands seeded create-if-missing (keyed on `title`).
+	 * `created` = title absent → inserted; `skipped` = title already present
+	 * (left untouched — a seeded command is owned by the user after first seed).
+	 */
+	commands: {
+		created: string[];
+		skipped: string[];
+	};
+	/**
+	 * Relation defs seeded create-if-missing (keyed on `slug`), carrying full
+	 * metadata (description/isDirectional/uiHints). DISTINCT from `entityLinks`,
+	 * which reuses the def that resolves for a slug and creates one only when
+	 * nothing does.
+	 * `created` = slug absent → inserted; `skipped` = slug already present
+	 * (workspace-scoped or pod-wide) → left untouched.
+	 */
+	relationDefs: {
+		created: string[];
+		skipped: string[];
+	};
+	/**
+	 * PER-LAYER install health — see `InstallLayerReport`. OPTIONAL and additive:
+	 * absent means no layer reported a failure. Populated by the callers that own
+	 * the multi-layer install (`createFromDefinition`), not by this reconciler
+	 * itself — layer 2 is not the reconciler's business, but the report is the
+	 * only channel the caller has back to the installer.
+	 */
+	layers?: InstallLayerReport[];
+}
 declare const REACTION_OUTCOMES: readonly [
 	"applied",
 	"proposed",
@@ -15990,840 +17076,6 @@ export interface RevertSkip {
 export interface RevertPass {
 	startedAt: Date;
 	entityIds: Set<string>;
-}
-declare const PROMOTE_TO_BODY_REFUSALS: readonly [
-	"not_body_property",
-	"empty_value",
-	"body_exists",
-	"agent_caller"
-];
-export type PromoteToBodyRefusal = (typeof PROMOTE_TO_BODY_REFUSALS)[number];
-declare const UNDO_PROMOTE_TO_BODY_REFUSALS: readonly [
-	"edited_since",
-	"not_promoted"
-];
-export type UndoPromoteToBodyRefusal = (typeof UNDO_PROMOTE_TO_BODY_REFUSALS)[number];
-/**
- * Field errors of a refused input: dotted input path (`items.0.title`) →
- * the messages for that field; `""` is the input as a whole.
- *
- * The pod sends it as tRPC `error.data.fieldErrors` and as `fieldErrors` on a
- * Hub REST 400, built from the Zod refusal (messages only, never the values
- * the caller sent). Absent when the refusal is not a validation one.
- */
-export type FieldErrors = Record<string, string[]>;
-declare enum MessageLinkTargetType {
-	ENTITY = "entity",
-	DOCUMENT = "document",
-	PROPOSAL = "proposal",
-	MESSAGE = "message",
-	EVENT = "event",
-	USER = "user",
-	WORKSPACE = "workspace",
-	VIEW = "view",
-	RELATION = "relation",
-	PROJECT = "project",
-	TAG = "tag",
-	ROLE = "role",
-	API_KEY = "apiKey",
-	SKILL = "skill",
-	AGENT = "agent",
-	CHAT_THREAD = "chatThread",
-	TEMPLATE = "template",
-	INBOX_ITEM = "inboxItem"
-}
-declare enum MessageLinkRelationshipType {
-	CREATED = "created",// Message created this object
-	UPDATED = "updated",// Message updated this object
-	REFERENCES = "references",// Message references/mentions this object
-	APPROVES = "approves",// Message approves this proposal
-	REJECTS = "rejects",// Message rejects this proposal
-	COMMENTS = "comments",// Message is a comment on this object
-	REVIEWS = "reviews",// Message reviews this object
-	RESPONDS_TO = "responds_to",// Message responds to another message
-	QUOTES = "quotes",// Message quotes this object
-	CONTEXT = "context"
-}
-export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
-export interface SentenceAction {
-	type: ActionType | null;
-	config: Record<string, unknown>;
-}
-declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
-	"entity",
-	"document",
-	"proposal",
-	"relation",
-	"link",
-	"role",
-	"project",
-	"workspace",
-	"view",
-	"skill",
-	"template",
-	"tool",
-	"apiKey",
-	"focus_session",
-	"command",
-	"capture",
-	"notification",
-	"proactive",
-	"feed",
-	"hydration",
-	"connector_sync",
-	"channel_message",
-	"external_message",
-	"external_webhook",
-	"messaging_account",
-	"inbox_item"
-];
-export type TriggerSubjectCategory = (typeof TRIGGER_SUBJECT_CATEGORIES)[number];
-export type ActionVerb = "approved" | "closed" | "completed" | "created" | "deleted" | "received" | "rejected" | "transitioned" | "updated";
-export type ConditionOperator = "changed_to" | "contains" | "greater_than" | "is" | "is_false" | "is_not" | "is_true" | "is_within" | "less_than" | "starts_with";
-export interface ConditionRow {
-	id: string;
-	key: string;
-	operator: ConditionOperator;
-	value: string;
-}
-export type CronFrequency = "custom" | "daily" | "hourly" | "monthly" | "weekdays" | "weekly";
-export interface SentenceTrigger {
-	triggerType: "cron" | "event";
-	subjectCategory?: TriggerSubjectCategory;
-	profileSlug?: string;
-	/**
-	 * `"role"` when an ENTITY trigger's `profileSlug` names a ROLE (Kind +
-	 * Facets). Only `created` reads it: a role is never created, it is
-	 * ATTACHED, so "a lead is created" compiles to the facet-attach event
-	 * (`entity_facet.attach.completed`, see {@link buildEventPattern}).
-	 * Absent = a kind — every rule written before roles could be subjects.
-	 */
-	profileKind?: "kind" | "role";
-	actionVerb?: ActionVerb;
-	conditions?: ConditionRow[];
-	cronFrequency?: CronFrequency;
-	cronTime?: string;
-	cronDays?: number[];
-	cronDayOfMonth?: number;
-	cronTimezone?: string;
-}
-/**
- * The whole sentence a rule editor edits: a trigger (null until chosen), the
- * WHERE conditions, and the ordered THEN actions. This is the canonical shape
- * both editor lineages hold in state and pass through the converters below.
- */
-export interface RuleSentenceValue {
-	trigger: SentenceTrigger | null;
-	conditions: ConditionRow[];
-	actions: SentenceAction[];
-}
-/** A narrowing the text asked for, before any property is resolved. */
-export interface ParsedClause {
-	/** The property words exactly as typed — `"deadline"`, `"total amount"`. */
-	field: string;
-	operator: ConditionOperator;
-	/** A window key, a literal, or `''` for a valueless operator. */
-	value: string;
-}
-declare const IMPORT_PHASES: readonly [
-	"collecting",
-	"curating",
-	"building",
-	"done"
-];
-export type ImportPhase = (typeof IMPORT_PHASES)[number];
-declare const IMPORT_CONTENT_STATUSES: readonly [
-	"readable",
-	"captions",
-	"file",
-	"needs_file",
-	"title_only"
-];
-export type ImportContentStatus = (typeof IMPORT_CONTENT_STATUSES)[number];
-declare const IMPORT_ITEM_DECISIONS: readonly [
-	"keep",
-	"later",
-	"exclude"
-];
-export type ImportItemDecision = (typeof IMPORT_ITEM_DECISIONS)[number];
-declare const IMPORT_GROUP_OUTPUTS: readonly [
-	"things",
-	"list",
-	"project",
-	"tool",
-	"template",
-	"rule"
-];
-export type ImportGroupOutput = (typeof IMPORT_GROUP_OUTPUTS)[number];
-declare const IMPORT_PLATFORMS: readonly [
-	"youtube",
-	"instagram",
-	"tiktok",
-	"x",
-	"linkedin",
-	"github",
-	"web"
-];
-export type ImportPlatform = (typeof IMPORT_PLATFORMS)[number];
-/** A preview card, read from oEmbed / OpenGraph / the upload — never the body. */
-export interface ImportItemCard {
-	title?: string;
-	description?: string;
-	imageUrl?: string;
-	authorName?: string;
-	siteName?: string;
-	durationSeconds?: number;
-}
-export interface ImportItemSource {
-	kind: "file" | "text" | "url";
-	url?: string;
-	host?: string;
-	platform?: ImportPlatform;
-	filename?: string;
-	mimeType?: string;
-	sizeBytes?: number;
-	/**
-	 * The document holding the item's bytes when they are not on the item's own
-	 * row — a file the person attached later to a `needs_file` link.
-	 */
-	documentId?: string;
-}
-export interface ImportGroup {
-	/** Stable within the import (slug-like). */
-	key: string;
-	name: string;
-	/** The person's instruction for the whole group; every item inherits it. */
-	note?: string;
-	/** Who made the group: the AI, the person, or the deterministic fallback (`rule` — by platform / host / file type, no AI). */
-	origin: "ai" | "rule" | "user";
-	/** What Build should propose for this group. */
-	outputs: ImportGroupOutput[];
-	/** One line: why the AI grouped these (shown behind "Why these"). */
-	reason?: string;
-	/** Set while a Build holds the group (cleared when it lands or fails). */
-	buildingAt?: string;
-	/** Set once the group was built. */
-	builtAt?: string;
-	buildProposalId?: string;
-}
-/** One staged item as every client reads it (`imports.get`). */
-export interface ImportItemView {
-	/** The staged source document's id. */
-	id: string;
-	title: string;
-	source: ImportItemSource;
-	card?: ImportItemCard;
-	contentStatus: ImportContentStatus;
-	decision: ImportItemDecision;
-	note?: string;
-	groupKeys: string[];
-	stagedAt: string;
-}
-export interface ImportView {
-	sessionId: string;
-	title: string;
-	phase: ImportPhase;
-	origin?: string;
-	groups: ImportGroup[];
-	items: ImportItemView[];
-	counts: ImportCounts;
-	/** Opaque cursor when more items exist (`imports.get({ cursor })`). */
-	nextCursor?: string | null;
-}
-export interface ImportCounts {
-	items: number;
-	keep: number;
-	later: number;
-	excluded: number;
-	groups: number;
-	groupsWithNote: number;
-	ungrouped: number;
-}
-/**
- * Why one item was not read by Build. `unreadable`: its content could not be
- * read or structured (no captions reader, the page did not answer, the AI
- * failed on it) — it was filed from its title and card only.
- */
-export type ImportBuildSkipReason = "excluded" | "later" | "needs_file" | "unreadable";
-/** Result of `imports.build`. `proposed` is success: the bundle awaits review. */
-export interface ImportBuildResult {
-	status: "applied" | "proposed" | "refused";
-	proposalId?: string;
-	reason?: string;
-	read: number;
-	skipped: Array<{
-		itemId: string;
-		reason: ImportBuildSkipReason;
-	}>;
-	/** Existing Templates / Rules the group matched — reused, not proposed again. */
-	matched?: Array<{
-		id: string;
-		kind: "rule" | "template";
-		name: string;
-	}>;
-	/** The Tools/Templates/Rules were written from the note alone (the AI did not answer). */
-	infrastructureDegraded?: boolean;
-}
-/** Result of `import.stage`. A refused item keeps its input index so the door can say which one. */
-export interface ImportStageResult {
-	sessionId: string;
-	staged: Array<{
-		deduplicated: boolean;
-		itemId: string;
-	}>;
-	refused: Array<{
-		index: number;
-		reason: string;
-	}>;
-}
-/** One open import in `import.list` (newest first). */
-export interface ImportListEntry {
-	sessionId: string;
-	title: string;
-	phase: ImportPhase;
-	origin?: string;
-	counts: ImportCounts;
-	updatedAt: string;
-}
-/** Result of `import.group`: the view, plus whether the AI pass fell back to the deterministic one. */
-export type ImportGroupResult = ImportView & {
-	groupingDegraded?: boolean;
-};
-declare const URL_READ_BLOCK_REASONS: readonly [
-	"login_wall",
-	"paywall",
-	"challenge",
-	"ip_reputation",
-	"not_found",
-	"private",
-	"unsupported",
-	"needs_reader"
-];
-export type UrlReadBlockReason = (typeof URL_READ_BLOCK_REASONS)[number];
-declare const URL_READ_NEXT_STEPS: readonly [
-	"open_in_my_browser",
-	"attach_file",
-	"install_reader",
-	"enable_reader",
-	"connect_reader",
-	"retry_later"
-];
-export type UrlReadNextStep = (typeof URL_READ_NEXT_STEPS)[number];
-declare const URL_READ_FAILURE_CLASSES: readonly [
-	"rate_limited",
-	"unavailable",
-	"network",
-	"extract_busy",
-	"extract_timeout",
-	"extract_failed",
-	"auth",
-	"refused",
-	"bad_output",
-	"unknown"
-];
-export type UrlReadFailureClass = (typeof URL_READ_FAILURE_CLASSES)[number];
-/** Who read it. Stamped by the door that ran the reader — a reader never self-stamps. */
-export interface ReaderStamp {
-	/**
-	 * `builtin:<rung>` — `builtin:article` (the pod fetched the page),
-	 * `builtin:page` (the page the person's browser sent), `builtin:policy`
-	 * (refused before any request), `builtin:adapter:<site>` (a site adapter,
-	 * e.g. `builtin:adapter:youtube` for its oEmbed) — or a reader verb id.
-	 */
-	id: string;
-	name: string;
-	capabilityId?: string;
-	verbId?: string;
-	contentHash?: string;
-	correlationId?: string;
-	/** true when the read ran on the person's paid account */
-	billed: boolean;
-	/** ISO timestamp */
-	readAt: string;
-}
-declare const READER_OFFER_STATES: readonly [
-	"ready",
-	"enable",
-	"connect",
-	"install",
-	"unavailable"
-];
-export type ReaderOfferState = (typeof READER_OFFER_STATES)[number];
-/** One reader the Library can offer for an item. Computed live, never stored. */
-export interface UrlReaderOffer {
-	readerId: string;
-	name: string;
-	/** a `@synap-core/types/service-marks` id */
-	serviceId?: string;
-	verbId?: string;
-	capabilityId?: string;
-	/**
-	 * The `skills` row backing the verb (installed readers only): the id
-	 * `capabilities.setToolEnabled({ skillId, enabled: true })` turns on for an
-	 * `enable` offer. Absent when no backing skill row is visible to the person
-	 * (open the capability's page instead) and on install / built-in offers.
-	 */
-	skillId?: string;
-	installSlug?: string;
-	/** `account` = runs on the person's paid account */
-	billing: "account" | "none";
-	state: ReaderOfferState;
-	hint?: string;
-	proposalId?: string;
-	/** the reader that produced the item's current read */
-	current?: boolean;
-	/**
-	 * Per-tap choices this reader DECLARES (its verb takes the matching
-	 * parameter), e.g. `["withVideo"]`. Absent = none. A choice the reader does
-	 * not declare is never sent to it (`library.readWith` drops it).
-	 */
-	options?: ReaderOption[];
-}
-declare const READER_OPTIONS: readonly [
-	"withVideo"
-];
-export type ReaderOption = (typeof READER_OPTIONS)[number];
-declare const LIBRARY_READ_STATUSES: readonly [
-	"read",
-	"not_read",
-	"over_budget",
-	"unreadable",
-	"needs_file",
-	"title_only"
-];
-export type LibraryReadStatus = (typeof LIBRARY_READ_STATUSES)[number];
-declare const LIBRARY_ACTION_KINDS: readonly [
-	"date",
-	"receipt",
-	"contact",
-	"task"
-];
-export type LibraryActionKind = (typeof LIBRARY_ACTION_KINDS)[number];
-export interface LibraryAction {
-	/** Stable within the item (`date-0`, `receipt-0`, …). */
-	id: string;
-	kind: LibraryActionKind;
-	/** The chip's words (`libraryActionLabel`: "Add to calendar", "Add expense", "Add person", "Add task"). Chips stored before 2026-10-13 may carry older words; render `libraryActionLabel(kind)`. */
-	label: string;
-	/** What the chip would file (date, amount + merchant, email, task title…). */
-	value: Record<string, unknown>;
-	/** 0..1. */
-	confidence: number;
-	/** `rule` = a deterministic detector; `ai` = the light read's AI pass. */
-	source: "ai" | "rule";
-	/** Set once the chip was run: the ONE governed proposal it filed. */
-	proposalId?: string;
-}
-/** `documents.metadata.importRead` — written by the light read only. */
-export interface LibraryItemRead {
-	status: LibraryReadStatus;
-	/** A short summary (a few sentences) when `status === "read"`. */
-	summary?: string;
-	/** Characters of body text read. */
-	chars?: number;
-	readAt?: string;
-	suggestedActions: LibraryAction[];
-	/** Who produced this read (the reader door stamps it; a reader never self-stamps). */
-	reader?: ReaderStamp;
-	/**
-	 * Why the reader could not read the link (a blocked read): kept on
-	 * `needs_file` (no reader yet) and `unreadable` (login wall, paywall,
-	 * challenge…) so a client can say WHY and offer the next step.
-	 */
-	blocked?: LibraryReadBlocked;
-	/**
-	 * The read text carries a transcript (labelled in the text): `platform` =
-	 * the site's own captions; `stt` = speech-to-text of the stored video (AI).
-	 */
-	transcript?: {
-		lang?: string;
-		source: "platform" | "stt";
-	};
-	/**
-	 * Why the last try did not read, as a class — set while a read waits to be
-	 * tried again (`not_read`), on an `unreadable` item, and on a `needs_file`
-	 * item a billed reader gave up on. Absent = the last try did not fail.
-	 */
-	failure?: LibraryReadFailure;
-	/**
-	 * The person's "Read with X" waits on this item (its read was over today's
-	 * budget, or failed and waits for its retry): the reader they chose and when
-	 * that consent ENDS. Also on a `read` item: a re-read (or "Get the
-	 * pictures") waiting BESIDE its read — the status stays `read`. Projected by
-	 * the pod's item views (`library.list` / `group` / `search`), never by
-	 * {@link readLibraryItemRead} (the end depends on the pod's setting). After
-	 * `expiresAt` the pod never runs it: the item goes back to waiting for a
-	 * reader (a read item keeps its read) and the choice is forgotten.
-	 * `library.cancelReadWith` ends it at once. Absent = no remembered choice
-	 * (or it already ended).
-	 */
-	consent?: LibraryReadConsent;
-}
-/** A remembered "Read with X" that waits to run (see {@link LibraryItemRead.consent}). */
-export interface LibraryReadConsent {
-	/** The reader id the person chose (`library.readers` offer id). */
-	readerId: string;
-	/** When the person tapped (ISO). */
-	givenAt: string;
-	/** When the consent ends (ISO): `givenAt` + the pod's consent days. */
-	expiresAt: string;
-	/**
-	 * The person also chose "with video" (`ReaderOption` `withVideo`) on that
-	 * tap: the waiting read downloads the video too. Absent = without.
-	 */
-	withVideo?: true;
-}
-/** A failed read's class, as kept on the item. */
-export interface LibraryReadFailure {
-	class: UrlReadFailureClass;
-	/**
-	 * The failure was temporary (`isTransientUrlReadFailure`: the site, the
-	 * vendor or the pod's AI was down, busy or rate limiting) — a later try may
-	 * read it, so never say "could not be read" for it.
-	 */
-	transient: boolean;
-	/**
-	 * When the pod tries again BY ITSELF (ISO). Absent = it will not: the
-	 * person's "Read again" / "Read with X" is the way on.
-	 */
-	nextAttemptAt?: string;
-}
-/** A blocked read's reason, as kept on the item. */
-export interface LibraryReadBlocked {
-	reason: UrlReadBlockReason;
-	nextStep?: UrlReadNextStep;
-	detail?: string;
-}
-declare const LIBRARY_MEDIA_FAILURE_REASONS: readonly [
-	"blocked",
-	"expired",
-	"http_4xx",
-	"http_retry_later",
-	"http_5xx",
-	"too_large",
-	"not_image",
-	"not_video",
-	"empty",
-	"timeout",
-	"fetch_failed",
-	"store_failed",
-	"store_unavailable"
-];
-export type LibraryMediaFailureReason = (typeof LIBRARY_MEDIA_FAILURE_REASONS)[number];
-/**
- * One media file of an item the pod copied into itself (images, video), in
- * reading order. Stored on `documents.metadata.importMedia` (an array, written
- * by the media copy only); failed copies are counted on
- * `documents.metadata.importMediaFailed`. Read back with {@link readLibraryItemMedia}.
- */
-export type LibraryItemMedia = EntityMediaCopy & {
-	kind: "image" | "video";
-	order: number;
-	role?: "cover" | "slide";
-};
-export interface LibraryItemView extends ImportItemView {
-	read: LibraryItemRead;
-	/** Library groups (ids of `library_groups`) the item belongs to. */
-	groupIds: string[];
-	/** Groups the AI suggested and the person has not accepted or dismissed. */
-	suggestedGroupIds: string[];
-	/** The import run (focus session) that staged the item — the undo unit. */
-	runId: string;
-	/** Set when the item was archived (by hand or quietly after N days unseen). Still searchable. */
-	archivedAt?: string;
-	/** Set once a Build of one of its groups read it. */
-	builtAt?: string;
-	/** The capture holding the note typed at share time, linked to the item. */
-	captureNoteId?: string;
-	/** Media copied into the pod for this item, in order (absent when none). */
-	media?: LibraryItemMedia[];
-	/** Media files whose copy failed (absent when none) — shown, never silent. */
-	mediaFailed?: number;
-	/**
-	 * Why they failed, each reason once (absent when none failed). When every
-	 * reason `isPermanentLibraryMediaFailure` (an expired CDN link…), "Try
-	 * again" cannot succeed: do not offer it.
-	 */
-	mediaFailedReasons?: LibraryMediaFailureReason[];
-	/**
-	 * When the newest failed copy was last tried (absent when none failed). A
-	 * `library.retryMedia` landed when this moved: tried again, kept or not.
-	 */
-	mediaFailedAt?: string;
-	/**
-	 * A reader OTHER than the one that produced the read can serve this item's
-	 * link (installed: ready / enable / connect, or one to install from the
-	 * catalog) — the row's "Needs a reader" without asking `library.readers`
-	 * per row. Set only on a weak read (needs_file / title_only / unreadable)
-	 * by the person's doors (`library.list` / `group` / `search`); absent =
-	 * not a weak read, or not known (the lookup failed — never guessed false).
-	 */
-	readerAvailable?: boolean;
-	/**
-	 * The item's picture was never kept because its signed CDN link (old
-	 * Instagram / TikTok posts) had already EXPIRED: the pod skipped it quietly
-	 * — no failure, no error mark; draw the platform tile. Re-reading the post
-	 * with a reader brings fresh pictures (`library.readWith` with
-	 * `missingMedia: true`, or this item's id). Absent = not skipped.
-	 */
-	mediaExpired?: true;
-}
-export interface LibraryGroupView {
-	id: string;
-	/** Stable slug-like key (unique per person). */
-	key: string;
-	name: string;
-	/** The person's instruction for the whole group; every item inherits it. */
-	note?: string;
-	/** Who made it: the AI, the person, or the deterministic fallback. */
-	origin: "ai" | "rule" | "user";
-	outputs: ImportGroupOutput[];
-	/** The collection entity Build minted (or reused); rebuilds update it. */
-	containerEntityId?: string;
-	builtAt?: string;
-	/** Set while a Build holds the group. */
-	buildingAt?: string;
-	/**
-	 * The group's newest bundle while it still waits for review: a rebuild is
-	 * refused until it is decided (`previous_build_pending`). "Open the review".
-	 */
-	pendingBuildProposalId?: string;
-	counts: {
-		/** Suggested chips not run yet, over the group's unarchived items. */
-		actions: number;
-		items: number;
-		needsFile: number;
-		/** Kept items staged after `builtAt` (all items when never built). */
-		newSinceBuilt: number;
-		notRead: number;
-		read: number;
-	};
-	workspaceId?: string;
-	archivedAt?: string;
-	updatedAt: string;
-}
-/** Library health for orient's `StartHere.library`. No inbox counters in UI. */
-export interface LibraryHealth {
-	/** Items not read yet (`not_read` + `over_budget`), archived excluded. */
-	unread: number;
-	/** Unarchived groups with items never built (or new since built). */
-	groupsWaiting: number;
-	/** Age in days of the oldest such waiting item, null when none waits. */
-	oldestWaitDays: number | null;
-}
-/** Result of `library.propose`: always a proposal for an agent — nothing changed yet. */
-export interface LibraryProposeResult {
-	status: "proposed";
-	proposalId: string;
-	reviewUrl?: string;
-}
-export interface LibraryAddResult {
-	runId: string;
-	staged: Array<{
-		deduplicated: boolean;
-		itemId: string;
-	}>;
-	refused: Array<{
-		index: number;
-		reason: string;
-	}>;
-	captureNoteId?: string;
-	readNowProposalId?: string;
-	/** Read now was asked and did not file a bundle: why (the item is kept regardless). */
-	readNowFailed?: string;
-}
-export interface LibraryListResult {
-	items: LibraryItemView[];
-	nextCursor?: string;
-}
-export interface LibraryGroupsResult {
-	groups: LibraryGroupView[];
-	/** Unarchived items in no group. */
-	ungrouped: number;
-	/** Archived items. */
-	archived: number;
-}
-/**
- * One reader offer for an item, a group or the whole Library's waiting items
- * (`library.readers`). For many items, `count` = how many of the WAITING
- * items (needs a reader / title only / could not be read) this reader reads.
- */
-export type LibraryReaderOffer = UrlReaderOffer & {
-	count?: number;
-};
-/** Result of `library.readers` — live, never stored. */
-export interface LibraryReadersResult {
-	offers: LibraryReaderOffer[];
-	/**
-	 * The items with a link that were looked at: a group's or the whole
-	 * Library's WAITING items (`groupId` / `waiting`), or the items missing
-	 * their pictures (`missingMedia`); at most 1 000, oldest first. Absent for
-	 * one item.
-	 */
-	waiting?: number;
-	/**
-	 * `missingMedia` only: those items by the platform of their link (a
-	 * `@synap-core/types/service-marks` id: `instagram`, `tiktok`), most first —
-	 * the "<platform>" of "Get pictures for N old <platform> posts". Items of
-	 * another site are counted in `waiting`, not here.
-	 */
-	platforms?: Array<{
-		count: number;
-		serviceId: string;
-	}>;
-	/**
-	 * `groupId` / `waiting` only: the items of that scope (the group's, or the
-	 * whole Library's; archived excluded) that hold a LIVE "Read with X" consent
-	 * — waiting for tomorrow's budget or a retry, each showing `read.consent`.
-	 * What `library.cancelReadWith` with the same scope ends: "Cancel 37
-	 * waiting reads". 0 when none.
-	 */
-	consented?: number;
-}
-/** Result of `library.cancelReadWith`. */
-export interface LibraryCancelReadWithResult {
-	/** Items whose waiting consent was ended (0 = none held one). */
-	cancelled: number;
-}
-/** Result of `library.retryMedia`: the failed copies queued to be tried again (0 = none failed). */
-export interface LibraryRetryMediaResult {
-	queued: number;
-}
-/** Result of `library.readWith`. */
-export interface LibraryReadWithResult {
-	/** Reads queued (one job per item). */
-	queued: number;
-	/**
-	 * Items not read now: this reader bills your account and today's read
-	 * budget is spent. They wait (`over_budget`, the reader remembered) and are
-	 * read with it once the budget has room; an item already read keeps its read.
-	 */
-	overBudget: number;
-	/** Items this reader cannot read now (no link, not a link it reads, not ready, gone). */
-	skipped: number;
-	/**
-	 * When `overBudget > 0`: when the consent the tap gave for those waiting
-	 * items ends (ISO) — "waits for tomorrow's reading budget, until <date>".
-	 */
-	consentExpiresAt?: string;
-}
-export interface LibraryRunActionResult {
-	proposalId: string;
-	status: "applied" | "proposed";
-}
-/** Result of `library.curate`: what changed, so a client can reconcile its optimistic state. */
-export interface LibraryCurateResult {
-	/** Ids of groups made by `group.create` ops, in op order. */
-	createdGroupIds: string[];
-	changedGroupIds: string[];
-	changedItemIds: string[];
-	/** The created and changed groups as they now read (archived ones included). */
-	groups: LibraryGroupView[];
-}
-/** Result of `library.group`: one group and the first page of its items. */
-export interface LibraryGroupResult {
-	group: LibraryGroupView;
-	items: LibraryItemView[];
-	nextCursor?: string;
-}
-/** One of the person's captures (their own words) found by `library.search`. */
-export interface LibraryCaptureHit {
-	/** The capture's source document id (`captures.get`). */
-	id: string;
-	title: string;
-	createdAt: string;
-}
-/** Result of `library.search`: ONE search over Capture (your words) and the Library. */
-export interface LibrarySearchResult {
-	captures: LibraryCaptureHit[];
-	items: LibraryItemView[];
-	/**
-	 * Whether the search over items' READ TEXT ran: `"down"` = the index could
-	 * not be asked, so items found only by their read text may be missing —
-	 * say so, never present the list as complete. Absent = not reported.
-	 */
-	readTextSearch?: "down" | "ok";
-}
-export interface ImportModelingSuggestion {
-	profileSlug: string;
-	profileLabel: string;
-	confidence: number;
-	suggestedProperties: Array<{
-		label: string;
-		reason?: string;
-		slug: string;
-		valueType: "array" | "boolean" | "date" | "entity_id" | "number" | "object" | "string";
-	}>;
-	suggestedViews: Array<{
-		reason?: string;
-		title: string;
-		type: "calendar" | "kanban" | "list" | "table";
-	}>;
-}
-/**
- * Capture routing — the ONE mapping from a `capture.structure` result to the
- * routing hints `capture.execute` takes.
- *
- * Every capture door (MCP, hub REST, the shared app capture pipeline, intake
- * UI, relay, CLI) forwards the structure step's placement advice to execute.
- * Each door used to hand-copy a different subset of fields, so the same
- * capture recorded different data depending on where it came from (only MCP
- * forwarded the decision distribution). Doors call `captureExecuteRoutingHints`
- * instead, so what reaches execute — and what the route decision event stores
- * — is identical everywhere.
- *
- * These are ADVISORY hints: execute's placement ladder decides (an AI pick
- * proposes a move, it never moves data). A user's deliberate choice is NOT a
- * hint — doors pass it as execute's `targetWorkspaceId` / `projectId`.
- *
- * Pure, dependency-free: safe in browser, Electron, React Native, Node, CLI.
- */
-/**
- * The distribution behind an AI workspace pick, as the IS decision door
- * reported it: which decider answered (`jev` = the TypeSafe decision model,
- * `llm` = the cascade fallback), the model, the probability per candidate
- * workspace id (+ `none` for the decision model's abstain outcome) and the
- * candidate set it was asked over.
- */
-export interface WorkspaceDecisionRecord {
-	decider: "jev" | "llm";
-	model?: string;
-	probabilities?: Record<string, number>;
-	candidates?: Array<{
-		id: string;
-		name: string;
-	}>;
-}
-/**
- * Where a capture will land, as `capture.structure` resolved it — the honest
- * replacement for reading the AI's pick out of `targetWorkspaceId`.
- */
-export interface CapturePlacement {
-	/**
-	 * Where the capture lands if no suggestion is applied: a deterministic
-	 * placement (explicit pin, ontology, focus session, relational), or the
-	 * ambient workspace. `null` = pod-wide.
-	 */
-	workspaceId: string | null;
-	workspaceName: string | null;
-	/** A deterministic rung placed it — never an AI guess. */
-	deterministic: boolean;
-	/** The AI's suggestion — present only when it differs from `workspaceId`. */
-	suggestion?: {
-		/**
-		 * Ranked options for the "Why?" disclosure, suggestion first, at most 3.
-		 * `weight` (0..1) sizes a bar; it is never rendered as a number.
-		 * Empty when the decider reported no distribution.
-		 */
-		alternatives: Array<{
-			weight: number;
-			workspaceId: string;
-			workspaceName: string;
-		}>;
-		reason: string | null;
-		workspaceId: string;
-		workspaceName: string;
-	};
 }
 /**
  * Who the viewer is TO this session — the field read doors expose so a UI can
@@ -18471,6 +18723,11 @@ kind?: string): {
 	targetWorkspaceId: string | null;
 };
 export type MoveStatusResult = ApplyStatusMoveResult | {
+	/**
+	 * The same move (same thing, same destination) was already pending: it
+	 * was folded into that open proposal, whose id is `proposalId`.
+	 */
+	deduped?: true;
 	proposalId: string;
 	proposalType: string;
 	reviewUrl?: string;
@@ -18618,22 +18875,6 @@ export interface TimeWindowResult {
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
 }
-/**
- * @synap/playbooks — Playbooks & Capability Substrate contracts
- *
- * The pure, I/O-free DOMAIN contracts for the autonomous-capability spine:
- * Tool · Skill(ref) · Playbook · Link · Executor · PlaybookRun.
- *
- * Contains NO database / event / proposal side effects — ONLY types + the
- * Executor interface. Persistence ROW types live in @synap/database/schema
- * (tools / playbooks / links); the interfaces here describe the behavioral
- * shapes the loosely-typed JSONB columns conform to, applied at the domain/API
- * boundary. Small string-unions are intentionally re-declared here (rather than
- * imported from @synap/database) so this package stays dependency-free — they
- * must stay in lock-step with the `.$type<>()` unions in the schema files.
- *
- * Design doc: team/platform/playbooks-capability-substrate.mdx
- */
 /** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
 export type ExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
 /**
@@ -18679,6 +18920,12 @@ export interface ToolVerb {
 	 * is a later row). It is `string`, never a closed union, for that reason.
 	 */
 	intent?: string;
+	/**
+	 * The ways to connect of this tool that may serve this verb, by key
+	 * (design 26e884d9: a tool with `methods[]`). Absent: every way. Read by
+	 * the dispatcher's pick; the verb's governance does not change with it.
+	 */
+	methods?: string[];
 }
 /** A credential a Tool/Skill needs at run time — mirrors the vault taxonomy. */
 export interface CredentialRequirement {
@@ -18715,7 +18962,12 @@ declare const OUTPUT_RETIRED_REASONS: readonly [
 	"withdrawn",
 	"session_ended",
 	"not_asked",
-	"param_supplied"
+	"param_supplied",
+	"lapsed",
+	"resolved",
+	"merged",
+	"answered_elsewhere",
+	"dropped"
 ];
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
 /**
@@ -19123,7 +19375,7 @@ export interface ExpectedOutput {
 	 * the slot is handed back (`stampUnblocked`) — the ask was the person's to
 	 * answer; the answer's `question` keeps what was asked.
 	 */
-	ask?: SlotAsk | null;
+	ask?: SlotAskRead | null;
 	/**
 	 * WHO asked — the agent user that handed this slot to the person (or posed
 	 * its current ask). SERVER-STAMPED from the acting door's verified auth
@@ -19190,6 +19442,25 @@ export interface ExpectedOutput {
 	blockerKey?: string;
 	/** What clears it — see {@link SlotClearedBy}. DECLARED, like `blocks`. */
 	clearedBy?: SlotClearedBy;
+	/**
+	 * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
+	 * the same question in another session is found. Optional for an agent,
+	 * derived when missing, required for a system producer (O6).
+	 */
+	subjectKey?: string;
+	/**
+	 * The event that answers the question without the person: the hold
+	 * `until` grammar (`{moves, to?}`) plus `date:<ISO>`.
+	 */
+	resolvesWhen?: AskResolvesWhen;
+	/** ISO — when the question stops being owed (14 days after filing by default). */
+	lapsesAt?: string;
+	/** What happens when it lapses: take the recommended answer, or drop it (P12). */
+	onLapse?: AskOnLapse;
+	/** RECEIPT of the event that closed it (`retiredReason: 'resolved'`). */
+	resolvedBy?: AskResolvedBy;
+	/** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
+	mergedInto?: AskMergedInto;
 }
 /** See {@link ExpectedOutput.lands}. */
 export interface OutputLanding {
@@ -19312,71 +19583,19 @@ export interface PlaybookActivator {
 	};
 }
 /**
- * The ASK on a human-owned slot — HOW to answer it.
- *
- * STRUCTURAL MIRROR of `Ask` in `@synap-core/types/ask` (the zod schema, its
- * limits, and the validation rule live there). Duplicated as a TYPE because
- * this package is dependency-free by design — the `OUTPUT_REF_KINDS`
- * precedent. The duplication is not left to trust: api's
- * `expectedOutputWireSchema` parses `ask` with the types-leaf schema and is
- * `satisfies z.ZodType<ExpectedOutput, ExpectedOutput>`, and
- * `services/focus-sessions/update-session.ts` asserts the two types are
- * MUTUALLY assignable at compile time — a drift on either side stops the build.
+ * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
+ * `@synap-core/types/ask`, where the schema, its limits and its rules live.
  */
-export type SlotAsk = ({
-	mode: "confirm";
-	no?: SlotAskConfirmAnswer;
-	prompt?: string;
-	yes?: SlotAskConfirmAnswer;
-} | {
-	allowOther?: boolean;
-	mode: "choose";
-	options: SlotAskChooseOption[];
-} | {
-	form: SlotAskFormSpec;
-	mode: "form";
-} | {
-	mode: "act";
-	steps?: string[];
-	url?: string;
-} | {
-	mode: "provide";
-	provide: SlotAskProvide;
-}) & {
-	answerBy?: string;
-	consequence?: string;
-	dedupeKey?: string;
-	/**
-	 * "What I looked at" (trust ladder rung 1, a PREPARED question): at most 8
-	 * objects the agent read before asking. Stored as `{kind, id}` — the agent's
-	 * own `title` is stripped at the parse — and floored at the declaring door
-	 * like `ref`. `title` is filled ONLY by the owed-slot read, resolved through
-	 * the viewer's access floor; a ref the viewer cannot see is dropped there.
-	 */
+export type SlotAsk = Ask;
+/**
+ * The ask as a READER sees it: the owed read stamps a server-resolved `title`
+ * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
+ * the union stays a union. The write path keeps {@link SlotAsk}.
+ */
+export type SlotAskRead = Ask extends infer A ? A extends unknown ? Omit<A, "lookedAt"> & {
 	lookedAt?: SlotAskLookedAt[];
-	reversible?: boolean;
-	/** How much is at stake: high and medium draw a mark, low draws nothing. */
-	risk?: "high" | "low" | "medium";
-	/**
-	 * What answering COMMITS the person to — mirrors `AskStakes`
-	 * (`@synap-core/types/ask`). Absent reads `routine`. The pod only ever
-	 * RAISES it (`effectiveAskStakes`): a relayed answer to a `commitment`
-	 * waits for the person's tap.
-	 */
-	stakes?: SlotAskStakes;
-	/**
-	 * The TICKET fields (mirror of `ticketFields`, `@synap-core/types/ask`):
-	 * the asker's urgency HINT (it only lowers the pod-derived priority), the
-	 * instant the answer is needed by (ISO-8601 with offset), what the answer
-	 * does and whether that can be undone, and the asker's own dedupe handle
-	 * (same asker + same key = the same open ask, updated).
-	 */
-	urgency?: SlotAskUrgency;
-};
-/** Mirrors `ASK_URGENCIES` (@synap-core/types/ask). */
-export type SlotAskUrgency = "today" | "whenever";
-/** Mirrors `ASK_STAKES` (@synap-core/types/ask). */
-export type SlotAskStakes = "commitment" | "routine";
+} : never : never;
 /** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
 export interface SlotAskLookedAt {
 	kind: SlotAskLookedAtKind;
@@ -19402,12 +19621,6 @@ export interface SlotAskCause {
 	at?: string;
 }
 export type SlotAskCauseKind = "criterion" | "decision" | "external_approval" | "gate" | "param" | "run";
-/** One side of a confirm — mirror of `AskConfirmAnswer`. At most ONE recommended. */
-export interface SlotAskConfirmAnswer {
-	label?: string;
-	description?: string;
-	recommended?: boolean;
-}
 export interface SlotAskOption {
 	label: string;
 	/** Absent ⇒ the label IS the value. */
@@ -19432,55 +19645,10 @@ export interface SlotAskOption {
 		};
 	};
 }
-/** The question a choose option opens once picked: ONE level, 2–4 options. */
-export interface SlotAskFollowUp {
-	prompt: string;
-	options: SlotAskOption[];
-}
-/** A choose ask's option: may open ONE follow-up. Mirrors `AskChooseOption`. */
-export type SlotAskChooseOption = SlotAskOption & {
-	followUp?: SlotAskFollowUp;
-};
-/** A FLAT form (no nested fields). */
-export interface SlotAskFormSpec {
-	title?: string;
-	note?: string;
-	fields: Array<{
-		constraints?: {
-			enum?: string[];
-			max?: number;
-			min?: number;
-			pattern?: string;
-		};
-		help?: string;
-		key: string;
-		label: string;
-		required?: boolean;
-		type: string;
-	}>;
-}
-/** What a `provide` ask hands over — vault-first, through its own door. */
-export type SlotAskProvide = {
-	kind: "connection";
-	service: string;
-} | {
-	accept?: string[];
-	kind: "file";
-} | {
-	kind: "secret";
-	name: string;
-	/** What it is for, declared. Mirrors `AskSecretPurpose` (@synap-core/types/ask). */
-	purpose?: SlotAskSecretPurpose;
-	/** One read, or until the job closes (the default). Mirrors `PROVIDE_SECRET_USES`. */
-	uses?: "once" | "session";
-};
-/** Mirrors `AskSecretPurpose` (@synap-core/types/ask): short words, never the secret. */
-export interface SlotAskSecretPurpose {
-	for: string;
-	tool: string;
-	action?: string;
-	on?: string;
-}
+/** A choose ask's option: may open ONE follow-up. Derived from {@link SlotAsk}. */
+export type SlotAskChooseOption = Extract<SlotAsk, {
+	mode: "choose";
+}>["options"][number];
 /** A `provide` answer stores a REFERENCE, never the value. */
 export type SlotProvideRef = {
 	kind: "secret";
@@ -20674,6 +20842,9 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 			}, z.core.$strict>,
 			z.ZodObject<{
 				fields: z.ZodArray<z.ZodObject<{
+					choicesFrom: z.ZodOptional<z.ZodObject<{
+						recipe: z.ZodString;
+					}, z.core.$strict>>;
 					default: z.ZodOptional<z.ZodUnknown>;
 					description: z.ZodOptional<z.ZodString>;
 					integer: z.ZodOptional<z.ZodBoolean>;
@@ -20684,10 +20855,16 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 					options: z.ZodOptional<z.ZodArray<z.ZodObject<{
 						icon: z.ZodOptional<z.ZodString>;
 						label: z.ZodOptional<z.ZodString>;
+						tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
 						value: z.ZodString;
 					}, z.core.$strict>>>;
 					required: z.ZodOptional<z.ZodBoolean>;
+					showWhen: z.ZodOptional<z.ZodObject<{
+						field: z.ZodString;
+						tag: z.ZodString;
+					}, z.core.$strict>>;
 					type: z.ZodEnum<{
+						app: "app";
 						boolean: "boolean";
 						choice: "choice";
 						number: "number";
@@ -20705,6 +20882,7 @@ declare const settingsDeclarationSchema: z.ZodObject<{
 		options: z.ZodOptional<z.ZodArray<z.ZodObject<{
 			icon: z.ZodOptional<z.ZodString>;
 			label: z.ZodOptional<z.ZodString>;
+			tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
 			value: z.ZodString;
 		}, z.core.$strict>>>;
 		required: z.ZodOptional<z.ZodBoolean>;
@@ -21812,13 +21990,43 @@ export interface RevertPackItemResult {
 	outcome: "reverted";
 	revertedAt: string;
 }
+declare const FACT_CLASSES: readonly [
+	"fact",
+	"projection-signal"
+];
+export type FactClass = (typeof FACT_CLASSES)[number];
+declare const FACT_REACHES: readonly [
+	"fan-out",
+	"log"
+];
+export type FactReach = (typeof FACT_REACHES)[number];
+/**
+ * Who produces the fact:
+ * - `pod`: a door of this pod (a router, a service, a worker);
+ * - `connector:<provider>`: an outside system through a connection
+ *   (`connector:*` when any provider can);
+ * - `observation:<namespace>`: the observations door (`dev`, `ci`);
+ * - `satellite:<repo>`: another Synap program (the intelligence service, the
+ *   control plane, the CLI).
+ */
+export type FactSource = "pod" | `connector:${string}` | `observation:${string}` | `satellite:${string}`;
+/** What an event is about: its `subjectType`, and what its `subjectId` names. */
+export interface FactSubject {
+	/** The `events.subject_type` the doors write. */
+	type: string;
+	/** What `subjectId` names, in words (an id, or how it is built). */
+	id: string;
+}
+/** A payload schema: the zod schema of an event's `data`. */
+export type FactPayloadSchema = z$1.ZodType;
 declare const SystemEventTypes: {
 	readonly WEBHOOK_DELIVERY: "webhooks.deliver.requested";
 };
 export type SystemEventType = (typeof SystemEventTypes)[keyof typeof SystemEventTypes];
 /**
  * Metadata carried by every event catalog entry.
- * Used by automation trigger pickers in the frontend.
+ * Used by automation trigger pickers in the frontend, the AI's catalog read
+ * and the reference docs.
  */
 export interface EventDefinition {
 	type: string;
@@ -21832,19 +22040,414 @@ export interface EventDefinition {
 	label: string;
 	domain: string;
 	description: string;
+	/**
+	 * Data keys callers may pass for trigger filtering. Declared by hand on the
+	 * entries that predate the payload schemas (some name a key the matcher
+	 * handles itself, e.g. `feedMinRelevanceScore`); absent, it is DERIVED from
+	 * `payload` when served (`filterKeysOf`).
+	 */
 	filterKeys?: string[];
+	/** What the event is about: `subjectType`, and what `subjectId` names. */
+	subject: FactSubject;
+	/** The zod schema of its `data` (`@synap-core/types/fact-catalog`). */
+	payload: FactPayloadSchema;
+	/** Who produces it: `pod`, `connector:<provider>`, `observation:<ns>`, `satellite:<repo>`. */
+	source: FactSource;
+	/** A fact, or a projection signal (a refresh hint, never a Wait's condition). */
+	class: FactClass;
+	/** `fan-out` = reactions and automations receive it today; `log` = logged only. */
+	reach: FactReach;
+	/**
+	 * `false` = a `fan-out` type that NEVER reaches the automation matcher:
+	 * every door emits it with no `workspaceId`, and `automation-trigger-match`
+	 * (`side-effects.ts`) takes only workspace-scoped events (plus
+	 * `external_message` and a pod-wide `entity_facet.attach`). Reactions and
+	 * webhooks still receive it; a trigger on it would never fire, so no
+	 * picker offers it. Absent = reaches the matcher. The tripwire
+	 * `emitted-types-catalogued` derives the set from the emit sites.
+	 */
+	reachesMatcher?: false;
+	/**
+	 * Reserved for event-keyed Waits (Waits plan): the type is a `fact` that
+	 * reaches the `fan-out`, so a Wait MAY key on it once the event-keyed form
+	 * exists. Today a Wait keys on a status move, a dev fact, an answer or a
+	 * proposal (`@synap-core/types/waits`), not on a catalogued event.
+	 */
+	waitable: boolean;
+}
+/**
+ * An entry as the catalog SERVES it (tRPC, the AI read, the docs): the zod
+ * payload replaced by its JSON Schema, `value` and `filterKeys` filled in.
+ */
+export interface ServedEventDefinition extends Omit<EventDefinition, "filterKeys" | "payload" | "reachesMatcher" | "value"> {
+	value: string;
+	filterKeys: string[];
+	/** `true` when an automation trigger on it can fire (see `EventDefinition.reachesMatcher`). */
+	reachesMatcher: boolean;
+	/** JSON Schema of the event's `data`. */
+	payloadSchema: Record<string, unknown>;
 }
 declare const OperationalEventTypes: {
+	readonly AGENT_ADD_QUEUED: {
+		readonly class: "fact";
+		readonly description: "Adding an agent from a template to a computer was queued as a host job (data.kind agent_add_queued).";
+		readonly domain: "Agents";
+		readonly label: "Agent add queued";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent's user";
+			readonly type: "user";
+		};
+		readonly type: "user.create.completed";
+		readonly waitable: false;
+	};
+	readonly AGENT_DUTY_CREATED: {
+		readonly class: "fact";
+		readonly description: "An agent was given a duty.";
+		readonly domain: "Agents";
+		readonly label: "Agent duty created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the duty";
+			readonly type: "agent_duty";
+		};
+		readonly type: "agent_duty.create.completed";
+		readonly waitable: false;
+	};
+	readonly AGENT_RUN_RECORDED: {
+		readonly class: "fact";
+		readonly description: "An agent run's cost and outcome were recorded.";
+		readonly domain: "Agents";
+		readonly label: "Agent run recorded";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent run";
+			readonly type: "agentRun";
+		};
+		readonly type: "agentRun.create.completed";
+		readonly waitable: false;
+	};
+	readonly AGENT_USER_APPROVED: {
+		readonly class: "fact";
+		readonly description: "A person approved an agent.";
+		readonly domain: "Agents";
+		readonly label: "Agent approved";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent";
+			readonly type: "agent_user";
+		};
+		readonly type: "agent_user.approve.completed";
+		readonly waitable: false;
+	};
+	readonly AGENT_USER_CREATED: {
+		readonly class: "fact";
+		readonly description: "An agent was created.";
+		readonly domain: "Agents";
+		readonly label: "Agent created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent";
+			readonly type: "agent_user";
+		};
+		readonly type: "agent_user.create.completed";
+		readonly waitable: false;
+	};
+	readonly AGENT_USER_DELETED: {
+		readonly class: "fact";
+		readonly description: "An agent was deleted.";
+		readonly domain: "Agents";
+		readonly label: "Agent deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent";
+			readonly type: "agent_user";
+		};
+		readonly type: "agent_user.delete.completed";
+		readonly waitable: false;
+	};
+	readonly AGENT_USER_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An agent's settings changed.";
+		readonly domain: "Agents";
+		readonly label: "Agent updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the agent";
+			readonly type: "agent_user";
+		};
+		readonly type: "agent_user.update.completed";
+		readonly waitable: false;
+	};
+	readonly AI_NUDGE_POSTED: {
+		readonly class: "fact";
+		readonly description: "The intelligence service posted a nudge through the proactive door.";
+		readonly domain: "Intelligence";
+		readonly label: "AI nudge posted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the nudge";
+			readonly type: "ai";
+		};
+		readonly type: "ai.nudge.posted";
+		readonly waitable: false;
+	};
+	readonly AI_SUGGESTION_ACCEPTED: {
+		readonly class: "fact";
+		readonly description: "A person accepted an AI suggestion on a thing.";
+		readonly domain: "Intelligence";
+		readonly label: "AI suggestion accepted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity the suggestion was about";
+			readonly type: "ai_confirmation";
+		};
+		readonly type: "ai_confirmation.accept_suggestion.completed";
+		readonly waitable: false;
+	};
+	readonly API_KEY_CREATED: {
+		readonly class: "fact";
+		readonly description: "An API key was issued (a person's, an agent's, an app's or a machine's).";
+		readonly domain: "Keys";
+		readonly label: "Key created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the key";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.create.completed";
+		readonly waitable: false;
+	};
+	readonly API_KEY_DELETED: {
+		readonly class: "fact";
+		readonly description: "An API key was deleted.";
+		readonly domain: "Keys";
+		readonly label: "Key deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the key";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.delete.completed";
+		readonly waitable: false;
+	};
+	readonly API_KEY_REQUEST_APPROVED: {
+		readonly class: "fact";
+		readonly description: "A request for a key (an app, a device) was approved.";
+		readonly domain: "Keys";
+		readonly label: "Key request approved";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the key request";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.create.approved";
+		readonly waitable: false;
+	};
+	readonly API_KEY_REQUEST_FAILED: {
+		readonly class: "fact";
+		readonly description: "A request for a key could not be completed.";
+		readonly domain: "Keys";
+		readonly label: "Key request failed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the key request";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.create.failed";
+		readonly waitable: false;
+	};
+	readonly API_KEY_REQUEST_REJECTED: {
+		readonly class: "fact";
+		readonly description: "A request for a key was rejected.";
+		readonly domain: "Keys";
+		readonly label: "Key request rejected";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the key request";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.create.rejected";
+		readonly waitable: false;
+	};
+	readonly API_KEY_REVOKED: {
+		readonly class: "fact";
+		readonly description: "An API key was revoked.";
+		readonly domain: "Keys";
+		readonly label: "Key revoked";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the key";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.revoke.completed";
+		readonly waitable: false;
+	};
+	readonly API_KEY_ROTATED: {
+		readonly class: "fact";
+		readonly description: "An API key was replaced by a new one.";
+		readonly domain: "Keys";
+		readonly label: "Key rotated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the new key";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.rotate.completed";
+		readonly waitable: false;
+	};
+	readonly API_KEY_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An API key's grants changed.";
+		readonly domain: "Keys";
+		readonly label: "Key updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the key";
+			readonly type: "apiKey";
+		};
+		readonly type: "apiKey.update.completed";
+		readonly waitable: false;
+	};
+	readonly APP_APPROVED: {
+		readonly class: "fact";
+		readonly description: "A person approved an app's access request.";
+		readonly domain: "Apps";
+		readonly label: "App access approved";
+		readonly payload: import("zod").ZodObject<{
+			access: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			mode: import("zod").ZodOptional<import("zod").ZodString>;
+			name: import("zod").ZodOptional<import("zod").ZodString>;
+			proposalId: import("zod").ZodOptional<import("zod").ZodString>;
+			publicId: import("zod").ZodOptional<import("zod").ZodString>;
+			rederivedKeys: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			requests: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			via: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the app (its public id is `appId`)";
+			readonly type: "app";
+		};
+		readonly type: "app.approve.completed";
+		readonly waitable: false;
+	};
+	readonly APP_CLIENT_REVOKED: {
+		readonly class: "fact";
+		readonly description: "An app's client access was revoked.";
+		readonly domain: "Keys";
+		readonly label: "App access revoked";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the app's client id";
+			readonly type: "api_keys";
+		};
+		readonly type: "api_keys.revoke.completed";
+		readonly waitable: false;
+	};
+	readonly APP_REQUESTED: {
+		readonly class: "fact";
+		readonly description: "An app asked for access to the pod (a connect request, pending review).";
+		readonly domain: "Apps";
+		readonly label: "App access requested";
+		readonly payload: import("zod").ZodObject<{
+			access: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			mode: import("zod").ZodOptional<import("zod").ZodString>;
+			name: import("zod").ZodOptional<import("zod").ZodString>;
+			proposalId: import("zod").ZodOptional<import("zod").ZodString>;
+			publicId: import("zod").ZodOptional<import("zod").ZodString>;
+			rederivedKeys: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			requests: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			via: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the app (its public id is `appId`)";
+			readonly type: "app";
+		};
+		readonly type: "app.request.completed";
+		readonly waitable: false;
+	};
+	readonly CAPABILITY_GRANT_REVOKED: {
+		readonly class: "fact";
+		readonly description: "A grant on a capability was revoked.";
+		readonly domain: "Access";
+		readonly label: "Capability grant revoked";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the granted object";
+			readonly type: "capability_grant";
+		};
+		readonly type: "capability_grant.revoke.completed";
+		readonly waitable: false;
+	};
 	readonly CAPTURE_COMPLETE: {
+		readonly class: "fact";
 		readonly description: "A capture finished processing.";
 		readonly domain: "Capture";
 		readonly filterKeys: [
-			"profileSlug"
+			"profileSlugs"
 		];
 		readonly label: "Capture completed";
+		readonly payload: import("zod").ZodObject<{
+			entityCount: import("zod").ZodNumber;
+			entityIds: import("zod").ZodArray<import("zod").ZodString>;
+			linkedCount: import("zod").ZodNumber;
+			profileSlugs: import("zod").ZodArray<import("zod").ZodString>;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the capture run's own id";
+			readonly type: "capture";
+		};
 		readonly type: "capture.complete.completed";
+		readonly waitable: true;
 	};
 	readonly CHANNEL_MESSAGE_CREATED: {
+		readonly class: "fact";
 		readonly description: "A new message was posted into a Synap channel.";
 		readonly domain: "Messaging";
 		readonly filterKeys: [
@@ -21852,18 +22455,110 @@ declare const OperationalEventTypes: {
 			"messageRole"
 		];
 		readonly label: "Channel message created";
+		readonly payload: import("zod").ZodObject<{
+			channelId: import("zod").ZodString;
+			messageRole: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the message";
+			readonly type: "channel_message";
+		};
 		readonly type: "channel_message.created.completed";
+		readonly waitable: true;
+	};
+	readonly CHANNEL_MESSAGE_DELETED: {
+		readonly class: "fact";
+		readonly description: "A message in a Synap channel was deleted.";
+		readonly domain: "Messaging";
+		readonly label: "Channel message deleted";
+		readonly payload: import("zod").ZodObject<{
+			channelId: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the message";
+			readonly type: "channel_message";
+		};
+		readonly type: "channel_message.delete.completed";
+		readonly waitable: false;
+	};
+	readonly CHANNEL_MESSAGE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A message in a Synap channel was edited.";
+		readonly domain: "Messaging";
+		readonly label: "Channel message edited";
+		readonly payload: import("zod").ZodObject<{
+			channelId: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the message";
+			readonly type: "channel_message";
+		};
+		readonly type: "channel_message.update.completed";
+		readonly waitable: false;
 	};
 	readonly COMMAND_EXECUTED: {
+		readonly class: "fact";
 		readonly description: "Fires after a command finishes execution.";
 		readonly domain: "Commands";
 		readonly filterKeys: [
-			"commandSlug"
+			"command"
 		];
 		readonly label: "Command executed";
+		readonly payload: import("zod").ZodObject<{
+			approvedExecution: import("zod").ZodOptional<import("zod").ZodBoolean>;
+			command: import("zod").ZodString;
+			exitCode: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodNumber>>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			stdoutPreview: import("zod").ZodOptional<import("zod").ZodString>;
+			workingDir: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the command run (`cmd-<time>` when it has no id)";
+			readonly type: "command";
+		};
 		readonly type: "command.execute.completed";
+		readonly waitable: true;
+	};
+	readonly CONNECTION_SYNC_PROGRESS: {
+		readonly class: "projection-signal";
+		readonly description: "A connection's sync moved on for one kind of data.";
+		readonly domain: "Connectors";
+		readonly label: "Sync progress";
+		readonly payload: import("zod").ZodObject<{
+			counts: import("zod").ZodOptional<import("zod").ZodObject<{
+				created: import("zod").ZodOptional<import("zod").ZodNumber>;
+				fetched: import("zod").ZodOptional<import("zod").ZodNumber>;
+				merged: import("zod").ZodOptional<import("zod").ZodNumber>;
+				skipped: import("zod").ZodOptional<import("zod").ZodNumber>;
+			}, import("zod/v4/core").$loose>>;
+			error: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			failure: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			kind: import("zod").ZodString;
+			phase: import("zod").ZodOptional<import("zod").ZodString>;
+			proposalId: import("zod").ZodOptional<import("zod").ZodString>;
+			provider: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "connector:*";
+		readonly subject: {
+			readonly id: "the connection";
+			readonly type: "connection_sync";
+		};
+		readonly type: "connection_sync.progress.completed";
+		readonly waitable: false;
 	};
 	readonly CONNECTOR_SYNC_COMPLETE: {
+		readonly class: "fact";
 		readonly description: "A connection finished a sync run \u2014 once per connection per run. Data: provider, connectionId, syncStatus ('success' | 'error'), kinds (phase per kind), counts {fetched, created, merged, skipped}, proposalIds when the run filed an import for review.";
 		readonly domain: "Connectors";
 		readonly filterKeys: [
@@ -21871,45 +22566,240 @@ declare const OperationalEventTypes: {
 			"syncStatus"
 		];
 		readonly label: "Connector synced";
+		readonly payload: import("zod").ZodObject<{
+			connectionId: import("zod").ZodOptional<import("zod").ZodString>;
+			counts: import("zod").ZodOptional<import("zod").ZodObject<{
+				created: import("zod").ZodOptional<import("zod").ZodNumber>;
+				fetched: import("zod").ZodOptional<import("zod").ZodNumber>;
+				merged: import("zod").ZodOptional<import("zod").ZodNumber>;
+				skipped: import("zod").ZodOptional<import("zod").ZodNumber>;
+			}, import("zod/v4/core").$loose>>;
+			failures: import("zod").ZodOptional<import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodUnknown>>;
+			kinds: import("zod").ZodOptional<import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>>;
+			proposalIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			provider: import("zod").ZodString;
+			syncStatus: import("zod").ZodEnum<{
+				error: "error";
+				success: "success";
+			}>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "connector:*";
+		readonly subject: {
+			readonly id: "the connection (a bulk import: its sync run)";
+			readonly type: "connector_sync";
+		};
 		readonly type: "connector_sync.complete.completed";
+		readonly waitable: true;
 	};
 	readonly DOCUMENT_CREATED: {
+		readonly class: "fact";
 		readonly description: "Fires after a document is created.";
 		readonly domain: "Documents";
-		readonly filterKeys: [
-			"profileSlug"
-		];
 		readonly label: "Document created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the document";
+			readonly type: "document";
+		};
 		readonly type: "document.create.completed";
+		readonly waitable: true;
+	};
+	readonly DOCUMENT_DELETED: {
+		readonly class: "fact";
+		readonly description: "Fires after a document is deleted.";
+		readonly domain: "Documents";
+		readonly label: "Document deleted";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodOptional<import("zod").ZodString>;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the document";
+			readonly type: "document";
+		};
+		readonly type: "document.delete.completed";
+		readonly waitable: true;
 	};
 	readonly DOCUMENT_UPDATED: {
+		readonly class: "fact";
 		readonly description: "Fires after a document is updated.";
 		readonly domain: "Documents";
-		readonly filterKeys: [
-			"profileSlug"
-		];
 		readonly label: "Document updated";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodOptional<import("zod").ZodString>;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the document";
+			readonly type: "document";
+		};
 		readonly type: "document.update.completed";
+		readonly waitable: true;
 	};
 	readonly ENTITY_CREATED: {
+		readonly class: "fact";
 		readonly description: "Fires after any entity is successfully created.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
 			"profileSlug"
 		];
 		readonly label: "Entity created";
+		readonly payload: import("zod").ZodObject<{
+			createdProperties: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			source: import("zod").ZodOptional<import("zod").ZodString>;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
 		readonly type: "entity.create.completed";
+		readonly waitable: true;
 	};
 	readonly ENTITY_DELETED: {
+		readonly class: "fact";
 		readonly description: "Fires after an entity is permanently deleted.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
 			"profileSlug"
 		];
 		readonly label: "Entity deleted";
+		readonly payload: import("zod").ZodObject<{
+			permanent: import("zod").ZodOptional<import("zod").ZodBoolean>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			winnerId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
 		readonly type: "entity.delete.completed";
+		readonly waitable: true;
+	};
+	readonly ENTITY_FACET_ATTACHED: {
+		readonly class: "fact";
+		readonly description: "A role was attached to a thing (a person became a lead\u2026).";
+		readonly domain: "Entity";
+		readonly label: "Role attached";
+		readonly payload: import("zod").ZodObject<{
+			batchId: import("zod").ZodOptional<import("zod").ZodString>;
+			changedKeys: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			contextEntityTitle: import("zod").ZodOptional<import("zod").ZodString>;
+			entityId: import("zod").ZodOptional<import("zod").ZodString>;
+			entityTitle: import("zod").ZodOptional<import("zod").ZodString>;
+			facetId: import("zod").ZodOptional<import("zod").ZodString>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			status: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the role (facet row)";
+			readonly type: "entity_facet";
+		};
+		readonly type: "entity_facet.attach.completed";
+		readonly waitable: true;
+	};
+	readonly ENTITY_FACET_DETACHED: {
+		readonly class: "fact";
+		readonly description: "A role was taken off a thing.";
+		readonly domain: "Entity";
+		readonly label: "Role detached";
+		readonly payload: import("zod").ZodObject<{
+			batchId: import("zod").ZodOptional<import("zod").ZodString>;
+			changedKeys: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			contextEntityTitle: import("zod").ZodOptional<import("zod").ZodString>;
+			entityId: import("zod").ZodOptional<import("zod").ZodString>;
+			entityTitle: import("zod").ZodOptional<import("zod").ZodString>;
+			facetId: import("zod").ZodOptional<import("zod").ZodString>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			status: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the role (facet row)";
+			readonly type: "entity_facet";
+		};
+		readonly type: "entity_facet.detach.completed";
+		readonly waitable: true;
+	};
+	readonly ENTITY_FACET_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A role's fields changed on a thing.";
+		readonly domain: "Entity";
+		readonly label: "Role updated";
+		readonly payload: import("zod").ZodObject<{
+			batchId: import("zod").ZodOptional<import("zod").ZodString>;
+			changedKeys: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			contextEntityTitle: import("zod").ZodOptional<import("zod").ZodString>;
+			entityId: import("zod").ZodOptional<import("zod").ZodString>;
+			entityTitle: import("zod").ZodOptional<import("zod").ZodString>;
+			facetId: import("zod").ZodOptional<import("zod").ZodString>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			status: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the role (facet row)";
+			readonly type: "entity_facet";
+		};
+		readonly type: "entity_facet.update.completed";
+		readonly waitable: true;
+	};
+	readonly ENTITY_MOVED: {
+		readonly class: "fact";
+		readonly description: "A thing moved to another space.";
+		readonly domain: "Entity";
+		readonly label: "Entity moved";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.move.completed";
+		readonly waitable: false;
+	};
+	readonly ENTITY_RESTORED: {
+		readonly class: "fact";
+		readonly description: "Fires when a deleted entity comes back (restored from the bin, or an unmerge).";
+		readonly domain: "Entity";
+		readonly label: "Entity restored";
+		readonly payload: import("zod").ZodObject<{
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			winnerId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
+		readonly type: "entity.restore.completed";
+		readonly waitable: true;
 	};
 	readonly ENTITY_SIGNALED: {
+		readonly class: "fact";
 		readonly description: "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
@@ -21924,9 +22814,34 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Needs a look";
+		readonly payload: import("zod").ZodObject<{
+			beganAt: import("zod").ZodOptional<import("zod").ZodString>;
+			category: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			detail: import("zod").ZodOptional<import("zod").ZodString>;
+			facetId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			headline: import("zod").ZodOptional<import("zod").ZodString>;
+			lifecycleProfile: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			ownerId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			projectId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			role: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			signal: import("zod").ZodString;
+			status: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			trackId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
 		readonly type: "entity.signal.completed";
+		readonly waitable: true;
 	};
 	readonly ENTITY_TRANSITIONED: {
+		readonly class: "fact";
 		readonly description: "Fires when a thing's lifecycle status moves (the kind's own, or a role's), through the one moveStatus door.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
@@ -21941,9 +22856,70 @@ declare const OperationalEventTypes: {
 			"actorKind"
 		];
 		readonly label: "Status changed";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			entityId: import("zod").ZodString;
+			facetId: import("zod").ZodNullable<import("zod").ZodString>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			lifecycleProfile: import("zod").ZodNullable<import("zod").ZodString>;
+			occurredAt: import("zod").ZodString;
+			profileSlug: import("zod").ZodNullable<import("zod").ZodString>;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			role: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			staleExpected: import("zod").ZodBoolean;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity (a role's move: the entity that holds the role)";
+			readonly type: "entity";
+		};
 		readonly type: "entity.transition.completed";
+		readonly waitable: true;
 	};
 	readonly ENTITY_UPDATED: {
+		readonly class: "fact";
 		readonly description: "Fires after any entity field or property is updated.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
@@ -21954,9 +22930,30 @@ declare const OperationalEventTypes: {
 			"<fieldName>"
 		];
 		readonly label: "Entity updated";
+		readonly payload: import("zod").ZodObject<{
+			changedKeys: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			entityTitle: import("zod").ZodOptional<import("zod").ZodString>;
+			facetAction: import("zod").ZodOptional<import("zod").ZodString>;
+			facetChange: import("zod").ZodOptional<import("zod").ZodBoolean>;
+			facetId: import("zod").ZodOptional<import("zod").ZodString>;
+			homeWorkspaceId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			loserId: import("zod").ZodOptional<import("zod").ZodString>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			titleChanged: import("zod").ZodOptional<import("zod").ZodBoolean>;
+			updatedProperties: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity";
+			readonly type: "entity";
+		};
 		readonly type: "entity.update.completed";
+		readonly waitable: true;
 	};
 	readonly EXTERNAL_MESSAGE_RECEIVED: {
+		readonly class: "fact";
 		readonly description: "An inbound message arrived on a connected external channel.";
 		readonly domain: "Messaging";
 		readonly filterKeys: [
@@ -21964,9 +22961,112 @@ declare const OperationalEventTypes: {
 			"channelId"
 		];
 		readonly label: "External message received";
+		readonly payload: import("zod").ZodObject<{
+			attachments: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodObject<{
+				type: import("zod").ZodString;
+				url: import("zod").ZodOptional<import("zod").ZodString>;
+			}, import("zod/v4/core").$strip>>>;
+			channelId: import("zod").ZodString;
+			content: import("zod").ZodOptional<import("zod").ZodString>;
+			entityId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			isReply: import("zod").ZodOptional<import("zod").ZodBoolean>;
+			lastOutboundAt: import("zod").ZodOptional<import("zod").ZodString>;
+			messageId: import("zod").ZodString;
+			messagePreview: import("zod").ZodOptional<import("zod").ZodString>;
+			participantName: import("zod").ZodOptional<import("zod").ZodString>;
+			provider: import("zod").ZodString;
+			repliesToMessageId: import("zod").ZodOptional<import("zod").ZodString>;
+			threadId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "connector:*";
+		readonly subject: {
+			readonly id: "the conversation's context object, else the channel";
+			readonly type: "external_message";
+		};
 		readonly type: "external_message.received.completed";
+		readonly waitable: true;
+	};
+	readonly EXTERNAL_MESSAGE_SENT: {
+		readonly class: "fact";
+		readonly description: "A message went out on a connected external channel: sent through the pod, or seen on the provider's side.";
+		readonly domain: "Messaging";
+		readonly label: "External message sent";
+		readonly payload: import("zod").ZodObject<{
+			channelId: import("zod").ZodString;
+			content: import("zod").ZodOptional<import("zod").ZodString>;
+			entityId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			externalMessageId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			first: import("zod").ZodBoolean;
+			messageId: import("zod").ZodString;
+			messagePreview: import("zod").ZodOptional<import("zod").ZodString>;
+			proposalId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			provider: import("zod").ZodString;
+			source: import("zod").ZodEnum<{
+				pod: "pod";
+				provider: "provider";
+			}>;
+			threadId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "connector:*";
+		readonly subject: {
+			readonly id: "the conversation's context object (or the person), else the channel";
+			readonly type: "external_message";
+		};
+		readonly type: "external_message.sent.completed";
+		readonly waitable: true;
+	};
+	readonly EXTERNAL_WEBHOOK_RECEIVED: {
+		readonly class: "fact";
+		readonly description: "An outside service called one of the pod's inbound webhook sources: a stored delivery, fanned out once.";
+		readonly domain: "Webhooks";
+		readonly filterKeys: [
+			"event"
+		];
+		readonly label: "Webhook received";
+		readonly payload: import("zod").ZodObject<{
+			deliveryId: import("zod").ZodOptional<import("zod").ZodString>;
+			event: import("zod").ZodOptional<import("zod").ZodString>;
+			inboundDeliveryId: import("zod").ZodString;
+			payload: import("zod").ZodUnknown;
+			subscriptionId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "connector:*";
+		readonly subject: {
+			readonly id: "the source subscription, else the stored delivery";
+			readonly type: "external_webhook";
+		};
+		readonly type: "external_webhook.received.completed";
+		readonly waitable: true;
+	};
+	readonly FEED_ENTITY_EXTRACTED: {
+		readonly class: "fact";
+		readonly description: "A feed subscription was read: items received, deduplicated, classified and created.";
+		readonly domain: "Feed";
+		readonly label: "Feed read";
+		readonly payload: import("zod").ZodObject<{
+			durationMs: import("zod").ZodNumber;
+			feedId: import("zod").ZodString;
+			itemsClassified: import("zod").ZodNumber;
+			itemsCreated: import("zod").ZodNumber;
+			itemsDeduped: import("zod").ZodNumber;
+			itemsFiltered: import("zod").ZodNumber;
+			itemsReceived: import("zod").ZodNumber;
+			subscriptionId: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the extraction job run";
+			readonly type: "feed";
+		};
+		readonly type: "feed.entity_extract.completed";
+		readonly waitable: false;
 	};
 	readonly FEED_NEW_ITEM: {
+		readonly class: "fact";
 		readonly description: "A new item appeared in the intelligence feed.";
 		readonly domain: "Feed";
 		readonly filterKeys: [
@@ -21974,9 +23074,167 @@ declare const OperationalEventTypes: {
 			"feedMinRelevanceScore"
 		];
 		readonly label: "Feed new item";
+		readonly payload: import("zod").ZodObject<{
+			entityId: import("zod").ZodString;
+			feedArchetype: import("zod").ZodOptional<import("zod").ZodString>;
+			feedId: import("zod").ZodString;
+			feedType: import("zod").ZodOptional<import("zod").ZodString>;
+			relevanceScore: import("zod").ZodNumber;
+			subscriptionId: import("zod").ZodString;
+			title: import("zod").ZodString;
+			topics: import("zod").ZodArray<import("zod").ZodString>;
+			url: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity made from the item";
+			readonly type: "feed";
+		};
 		readonly type: "feed.new_item.completed";
+		readonly waitable: false;
+	};
+	readonly FILE_SENT: {
+		readonly class: "fact";
+		readonly description: "A file was sent through a capability.";
+		readonly domain: "Messaging";
+		readonly label: "File sent";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the file";
+			readonly type: "file";
+		};
+		readonly type: "file.sent";
+		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_CAPABILITY_GRANTED: {
+		readonly class: "fact";
+		readonly description: "A capability was granted to a session.";
+		readonly domain: "Focus sessions";
+		readonly label: "Capability granted to a session";
+		readonly payload: import("zod").ZodObject<{
+			capabilityId: import("zod").ZodString;
+			capabilityKind: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.grant_capability.completed";
+		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_CLOSED: {
+		readonly class: "fact";
+		readonly description: "A work session was closed (done, not done, cancelled), through its one close door.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session closed";
+		readonly payload: import("zod").ZodObject<{
+			attached: import("zod").ZodBoolean;
+			closedAs: import("zod").ZodString;
+			closedNotDone: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			goal: import("zod").ZodNullable<import("zod").ZodString>;
+			origin: import("zod").ZodNullable<import("zod").ZodString>;
+			playbookId: import("zod").ZodNullable<import("zod").ZodString>;
+			projectId: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			status: import("zod").ZodString;
+			subjectId: import("zod").ZodNullable<import("zod").ZodString>;
+			summary: import("zod").ZodOptional<import("zod").ZodString>;
+			userId: import("zod").ZodString;
+			verdict: import("zod").ZodUnknown;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.closed.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_CONVERSION_REVERTED: {
+		readonly class: "fact";
+		readonly description: "A session's conversion into a project or a playbook was undone inside its window.";
+		readonly domain: "Focus sessions";
+		readonly label: "Conversion undone";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.conversion_reverted.completed";
+		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_PROMOTED_PLAYBOOK: {
+		readonly class: "fact";
+		readonly description: "A session was turned into a playbook.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session became a playbook";
+		readonly payload: import("zod").ZodObject<{
+			goal: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			playbookId: import("zod").ZodString;
+			playbookName: import("zod").ZodString;
+			renamedFrom: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			reused: import("zod").ZodBoolean;
+			sessionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.promoted_playbook.completed";
+		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_QUESTION_WITHDRAWN: {
+		readonly class: "fact";
+		readonly description: "An agent withdrew a question it had asked the person.";
+		readonly domain: "Focus sessions";
+		readonly label: "Question withdrawn";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.question_withdrawn.completed";
+		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_RELAY_CORRECTED: {
+		readonly class: "fact";
+		readonly description: "The person said \"Not what I said\" about an answer an agent relayed: the question is theirs again.";
+		readonly domain: "Focus sessions";
+		readonly label: "Relayed answer corrected";
+		readonly payload: import("zod").ZodObject<{
+			correctedAt: import("zod").ZodString;
+			dropped: import("zod").ZodUnknown;
+			expectedLabel: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			questionId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			relayedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			sessionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.relay_corrected.completed";
+		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_SIGNALED: {
+		readonly class: "fact";
 		readonly description: "Runs once when a paused session is ready to be reviewed.";
 		readonly domain: "Focus sessions";
 		readonly filterKeys: [
@@ -21988,9 +23246,133 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Needs a look";
+		readonly payload: import("zod").ZodObject<{
+			beganAt: import("zod").ZodOptional<import("zod").ZodString>;
+			category: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			detail: import("zod").ZodOptional<import("zod").ZodString>;
+			facetId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			headline: import("zod").ZodOptional<import("zod").ZodString>;
+			lifecycleProfile: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			ownerId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			projectId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			role: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			signal: import("zod").ZodString;
+			status: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			trackId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
 		readonly type: "focus_session.signal.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_SLOT_ANSWERED: {
+		readonly class: "fact";
+		readonly description: "The person answered what an agent asked about one of a session's slots.";
+		readonly domain: "Focus sessions";
+		readonly label: "Question answered";
+		readonly payload: import("zod").ZodObject<{
+			answeredAt: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			answeredBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			askSnapshot: import("zod").ZodUnknown;
+			confirmedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			decisionId: import("zod").ZodOptional<import("zod").ZodString>;
+			expectedLabel: import("zod").ZodString;
+			handedBack: import("zod").ZodBoolean;
+			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			messageId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			relayedBy: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			unblocksTarget: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			value: import("zod").ZodUnknown;
+			via: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.slot_answered.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_SLOT_ASKED: {
+		readonly class: "fact";
+		readonly description: "An agent asked the person something about one of a session's slots.";
+		readonly domain: "Focus sessions";
+		readonly label: "Question asked";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.slot_asked.completed";
+		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_SLOT_ATTESTED: {
+		readonly class: "fact";
+		readonly description: "The person said they did a slot they owed (\"I did this\"): the slot is done.";
+		readonly domain: "Focus sessions";
+		readonly label: "Marked as done by you";
+		readonly payload: import("zod").ZodObject<{
+			askMode: import("zod").ZodNullable<import("zod").ZodString>;
+			attestedAt: import("zod").ZodString;
+			attestedBy: import("zod").ZodString;
+			blockedReason: import("zod").ZodNullable<import("zod").ZodString>;
+			expectedLabel: import("zod").ZodString;
+			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			sessionId: import("zod").ZodString;
+			unblocksTarget: import("zod").ZodOptional<import("zod").ZodUnknown>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.slot_attested.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_SLOT_HANDED_BACK: {
+		readonly class: "fact";
+		readonly description: "The person said \"Not mine\" about a slot an agent handed them.";
+		readonly domain: "Focus sessions";
+		readonly label: "Handed back";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.slot_handed_back.completed";
+		readonly waitable: false;
+	};
+	readonly FOCUS_SESSION_SPAWNED_PROJECT: {
+		readonly class: "fact";
+		readonly description: "A session was turned into a project.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session became a project";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.spawned_project.completed";
+		readonly waitable: false;
 	};
 	readonly FOCUS_SESSION_STAGE_CHANGED: {
+		readonly class: "fact";
 		readonly description: "Fires when a focus session advances to a different playbook stage.";
 		readonly domain: "Focus sessions";
 		readonly filterKeys: [
@@ -21999,9 +23381,28 @@ declare const OperationalEventTypes: {
 			"playbookId"
 		];
 		readonly label: "Playbook stage changed";
+		readonly payload: import("zod").ZodObject<{
+			fromStage: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			playbookId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			projectId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			subjectId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			toStage: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			trackId: import("zod").ZodOptional<import("zod").ZodString>;
+			userId: import("zod").ZodOptional<import("zod").ZodString>;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
 		readonly type: "focus_session.stage_changed.completed";
+		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_TRANSITIONED: {
+		readonly class: "fact";
 		readonly description: "Fires when a focus session's status moves (active, paused, stale, closed\u2026).";
 		readonly domain: "Focus sessions";
 		readonly filterKeys: [
@@ -22014,27 +23415,227 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Session status changed";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			occurredAt: import("zod").ZodString;
+			projectId: import("zod").ZodNullable<import("zod").ZodString>;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			staleExpected: import("zod").ZodBoolean;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			trackId: import("zod").ZodNullable<import("zod").ZodString>;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
 		readonly type: "focus_session.transition.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_TRIAGE_ACCEPTED: {
+		readonly class: "fact";
+		readonly description: "The person took a session an agent or automation started out of triage.";
+		readonly domain: "Focus sessions";
+		readonly label: "Session accepted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.triage_accepted.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_TRIAGE_DISCARDED: {
+		readonly class: "fact";
+		readonly description: "The person threw away a session from triage (it is cancelled, not deleted).";
+		readonly domain: "Focus sessions";
+		readonly label: "Session discarded";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.triage_discarded.completed";
+		readonly waitable: true;
+	};
+	readonly FOCUS_SESSION_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A session's fields changed (title, goal, outputs\u2026).";
+		readonly domain: "Focus sessions";
+		readonly label: "Session updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.update.completed";
+		readonly waitable: false;
+	};
+	readonly HUB_ACCESS_LOGGED: {
+		readonly class: "fact";
+		readonly description: "A satellite read or wrote through the Hub Protocol.";
+		readonly domain: "Access";
+		readonly label: "Hub access logged";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the hub request";
+			readonly type: "accessLogs";
+		};
+		readonly type: "accessLogs.create";
+		readonly waitable: false;
+	};
+	readonly HYDRATION_IMPORTED: {
+		readonly class: "fact";
+		readonly description: "An import was reviewed and its records written.";
+		readonly domain: "Capture";
+		readonly label: "Import reviewed";
+		readonly payload: import("zod").ZodObject<{
+			entitiesByProfile: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodUnknown>;
+			propertiesCreated: import("zod").ZodUnknown;
+			sourcesSummary: import("zod").ZodUnknown;
+			totalCreated: import("zod").ZodNumber;
+			totalMatched: import("zod").ZodNumber;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "a fresh id per import (no stored row)";
+			readonly type: "hydration";
+		};
+		readonly type: "hydration.imported.completed";
+		readonly waitable: false;
 	};
 	readonly INBOX_ITEM_ANALYZED: {
+		readonly class: "fact";
 		readonly description: "An inbox item was analyzed by the intelligence service.";
 		readonly domain: "Inbox";
-		readonly filterKeys: [
-			"sourceType"
-		];
 		readonly label: "Inbox item analyzed";
+		readonly payload: import("zod").ZodObject<{
+			analysis: import("zod").ZodUnknown;
+			requestId: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "satellite:intelligence-service";
+		readonly subject: {
+			readonly id: "the inbox item";
+			readonly type: "inbox_item";
+		};
 		readonly type: "inbox_item.analyzed.completed";
+		readonly waitable: true;
 	};
 	readonly INBOX_ITEM_RECEIVED: {
+		readonly class: "fact";
 		readonly description: "A new item arrived from an external integration.";
 		readonly domain: "Inbox";
 		readonly filterKeys: [
-			"sourceType"
+			"provider",
+			"type"
 		];
 		readonly label: "Inbox item received";
+		readonly payload: import("zod").ZodObject<{
+			account: import("zod").ZodOptional<import("zod").ZodString>;
+			deepLink: import("zod").ZodOptional<import("zod").ZodString>;
+			externalId: import("zod").ZodString;
+			inboundDeliveryId: import("zod").ZodOptional<import("zod").ZodString>;
+			preview: import("zod").ZodOptional<import("zod").ZodString>;
+			provider: import("zod").ZodString;
+			rawData: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			timestamp: import("zod").ZodOptional<import("zod").ZodString>;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+			type: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "connector:n8n";
+		readonly subject: {
+			readonly id: "the stored delivery (`inbound_deliveries.id`, also `inboundDeliveryId`), stable across retries";
+			readonly type: "inbox_item";
+		};
 		readonly type: "inbox_item.received.completed";
+		readonly waitable: true;
+	};
+	readonly INVITE_DELETED: {
+		readonly class: "fact";
+		readonly description: "An invitation was withdrawn.";
+		readonly domain: "Members";
+		readonly label: "Invitation deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the invitation";
+			readonly type: "invite";
+		};
+		readonly type: "invite.delete.completed";
+		readonly waitable: false;
+	};
+	readonly INVITE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An invitation changed.";
+		readonly domain: "Members";
+		readonly label: "Invitation updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the invitation";
+			readonly type: "invite";
+		};
+		readonly type: "invite.update.completed";
+		readonly waitable: false;
 	};
 	readonly LINK_CREATED: {
+		readonly class: "fact";
 		readonly description: "A unit of work was marked as blocked by (or replacing) another.";
 		readonly domain: "Links";
 		readonly filterKeys: [
@@ -22043,9 +23644,24 @@ declare const OperationalEventTypes: {
 			"toType"
 		];
 		readonly label: "Dependency declared";
+		readonly payload: import("zod").ZodObject<{
+			fromId: import("zod").ZodString;
+			fromType: import("zod").ZodString;
+			linkType: import("zod").ZodString;
+			toId: import("zod").ZodString;
+			toType: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the `links` row (the edge)";
+			readonly type: "link";
+		};
 		readonly type: "link.create.completed";
+		readonly waitable: true;
 	};
 	readonly LINK_DELETED: {
+		readonly class: "fact";
 		readonly description: "A blocked-by (or replaces) edge was removed.";
 		readonly domain: "Links";
 		readonly filterKeys: [
@@ -22054,36 +23670,166 @@ declare const OperationalEventTypes: {
 			"toType"
 		];
 		readonly label: "Dependency removed";
+		readonly payload: import("zod").ZodObject<{
+			fromId: import("zod").ZodString;
+			fromType: import("zod").ZodString;
+			linkType: import("zod").ZodString;
+			toId: import("zod").ZodString;
+			toType: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the `links` row (the edge)";
+			readonly type: "link";
+		};
 		readonly type: "link.delete.completed";
+		readonly waitable: true;
+	};
+	readonly MESSAGES_DELETED: {
+		readonly class: "fact";
+		readonly description: "A stored message was deleted (repository echo).";
+		readonly domain: "Messaging";
+		readonly label: "Message deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the message";
+			readonly type: "messages";
+		};
+		readonly type: "messages.delete.completed";
+		readonly waitable: false;
+	};
+	readonly MESSAGE_RECEIVED: {
+		readonly class: "fact";
+		readonly description: "A message arrived in a channel (the message log).";
+		readonly domain: "Messaging";
+		readonly label: "Message received";
+		readonly payload: import("zod").ZodObject<{
+			channelId: import("zod").ZodString;
+			entityId: import("zod").ZodOptional<import("zod").ZodString>;
+			messageId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the channel";
+			readonly type: "channel";
+		};
+		readonly type: "message.received";
+		readonly waitable: false;
+	};
+	readonly MESSAGE_SENT: {
+		readonly class: "fact";
+		readonly description: "A message was sent in a channel (the message log).";
+		readonly domain: "Messaging";
+		readonly label: "Message sent";
+		readonly payload: import("zod").ZodObject<{
+			channelId: import("zod").ZodString;
+			entityId: import("zod").ZodOptional<import("zod").ZodString>;
+			messageId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the channel";
+			readonly type: "channel";
+		};
+		readonly type: "message.sent";
+		readonly waitable: false;
 	};
 	readonly MESSAGING_ACCOUNT_CREATED: {
+		readonly class: "fact";
 		readonly description: "A messaging account was connected.";
 		readonly domain: "Messaging";
 		readonly filterKeys: [
 			"provider"
 		];
 		readonly label: "Messaging account connected";
+		readonly payload: import("zod").ZodObject<{
+			displayName: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			externalId: import("zod").ZodOptional<import("zod").ZodString>;
+			provider: import("zod").ZodString;
+			status: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the messaging account";
+			readonly type: "messaging_account";
+		};
 		readonly type: "messaging_account.created.completed";
+		readonly waitable: false;
 	};
 	readonly MESSAGING_ACCOUNT_DISCONNECTED: {
+		readonly class: "fact";
 		readonly description: "A messaging account was disconnected.";
 		readonly domain: "Messaging";
 		readonly filterKeys: [
 			"provider"
 		];
 		readonly label: "Messaging account disconnected";
+		readonly payload: import("zod").ZodObject<{
+			displayName: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			externalId: import("zod").ZodOptional<import("zod").ZodString>;
+			provider: import("zod").ZodString;
+			status: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the messaging account";
+			readonly type: "messaging_account";
+		};
 		readonly type: "messaging_account.disconnected.completed";
+		readonly waitable: true;
 	};
 	readonly MESSAGING_ACCOUNT_RECONNECTION_REQUIRED: {
+		readonly class: "fact";
 		readonly description: "A messaging account requires reconnection.";
 		readonly domain: "Messaging";
 		readonly filterKeys: [
 			"provider"
 		];
 		readonly label: "Messaging account needs reconnection";
+		readonly payload: import("zod").ZodObject<{
+			displayName: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			externalId: import("zod").ZodOptional<import("zod").ZodString>;
+			provider: import("zod").ZodString;
+			status: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the messaging account";
+			readonly type: "messaging_account";
+		};
 		readonly type: "messaging_account.reconnection_required.completed";
+		readonly waitable: true;
+	};
+	readonly MESSAGING_ACCOUNT_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A messaging account (or a device's push registration) changed.";
+		readonly domain: "Messaging";
+		readonly label: "Messaging account updated";
+		readonly payload: import("zod").ZodObject<{
+			displayName: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			externalId: import("zod").ZodOptional<import("zod").ZodString>;
+			provider: import("zod").ZodString;
+			status: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the messaging account";
+			readonly type: "messaging_account";
+		};
+		readonly type: "messaging_account.updated.completed";
+		readonly waitable: false;
 	};
 	readonly NOTIFICATION_CREATED: {
+		readonly class: "fact";
 		readonly description: "A notification was raised.";
 		readonly domain: "Notifications";
 		readonly filterKeys: [
@@ -22091,9 +23837,97 @@ declare const OperationalEventTypes: {
 			"category"
 		];
 		readonly label: "Notification created";
+		readonly payload: import("zod").ZodObject<{
+			category: import("zod").ZodString;
+			notificationId: import("zod").ZodString;
+			notificationType: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the notification";
+			readonly type: "notification";
+		};
 		readonly type: "notification.created.completed";
+		readonly waitable: false;
+	};
+	readonly PACKAGE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An installed package took an update.";
+		readonly domain: "Packages";
+		readonly label: "Package updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the installed package";
+			readonly type: "package";
+		};
+		readonly type: "package.updated";
+		readonly waitable: false;
+	};
+	readonly PACKAGE_UPDATES_PAUSED: {
+		readonly class: "fact";
+		readonly description: "Automatic updates of an installed package were paused.";
+		readonly domain: "Packages";
+		readonly label: "Package updates paused";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the installed package";
+			readonly type: "package";
+		};
+		readonly type: "package.updates_paused";
+		readonly waitable: false;
+	};
+	readonly PACKAGE_UPDATES_RESUMED: {
+		readonly class: "fact";
+		readonly description: "Automatic updates of an installed package were resumed.";
+		readonly domain: "Packages";
+		readonly label: "Package updates resumed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the installed package";
+			readonly type: "package";
+		};
+		readonly type: "package.updates_resumed";
+		readonly waitable: false;
+	};
+	readonly PACKAGE_UPDATE_UNDONE: {
+		readonly class: "fact";
+		readonly description: "An installed package's update was undone.";
+		readonly domain: "Packages";
+		readonly label: "Package update undone";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the installed package";
+			readonly type: "package";
+		};
+		readonly type: "package.update_undone";
+		readonly waitable: false;
+	};
+	readonly PERSON_DEVICE_REVOKED: {
+		readonly class: "fact";
+		readonly description: "One of the person's devices was revoked.";
+		readonly domain: "Presence";
+		readonly label: "Device revoked";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the device";
+			readonly type: "person_device";
+		};
+		readonly type: "person_device.revoke.completed";
+		readonly waitable: false;
 	};
 	readonly PLAYBOOK_RUN_TRANSITIONED: {
+		readonly class: "fact";
 		readonly description: "Fires when a playbook run's status moves (running, waiting on you, completed, failed\u2026).";
 		readonly domain: "Playbook runs";
 		readonly filterKeys: [
@@ -22108,28 +23942,444 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Run status changed";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			occurredAt: import("zod").ZodString;
+			playbookId: import("zod").ZodString;
+			projectId: import("zod").ZodNullable<import("zod").ZodString>;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			staleExpected: import("zod").ZodBoolean;
+			stopReason: import("zod").ZodNullable<import("zod").ZodString>;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			trackId: import("zod").ZodNullable<import("zod").ZodString>;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the run";
+			readonly type: "playbook_run";
+		};
 		readonly type: "playbook_run.transition.completed";
+		readonly waitable: true;
+	};
+	readonly PRESENCE_DEVICE_KEY_ENROLLED: {
+		readonly class: "fact";
+		readonly description: "A device key was enrolled for presence checks.";
+		readonly domain: "Presence";
+		readonly label: "Device key enrolled";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the device key";
+			readonly type: "presence_device_key";
+		};
+		readonly type: "presence_device_key.enroll.completed";
+		readonly waitable: false;
+	};
+	readonly PRESENCE_DEVICE_KEY_REVOKED: {
+		readonly class: "fact";
+		readonly description: "A device key was revoked.";
+		readonly domain: "Presence";
+		readonly label: "Device key revoked";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the device key";
+			readonly type: "presence_device_key";
+		};
+		readonly type: "presence_device_key.revoke.completed";
+		readonly waitable: false;
+	};
+	readonly PRESENCE_MODE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "The person's presence mode changed.";
+		readonly domain: "Presence";
+		readonly label: "Presence mode changed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the constant `presence_mode`";
+			readonly type: "presence_mode";
+		};
+		readonly type: "presence_mode.update.completed";
+		readonly waitable: false;
+	};
+	readonly PRESENCE_SENSITIVITY_UPDATED: {
+		readonly class: "fact";
+		readonly description: "The person's presence sensitivity changed.";
+		readonly domain: "Presence";
+		readonly label: "Presence sensitivity changed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the constant `presence_sensitivity`";
+			readonly type: "presence_sensitivity";
+		};
+		readonly type: "presence_sensitivity.update.completed";
+		readonly waitable: false;
+	};
+	readonly PRESENCE_TOTP_ENROLLED: {
+		readonly class: "fact";
+		readonly description: "An authenticator app was added.";
+		readonly domain: "Presence";
+		readonly label: "Authenticator added";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the authenticator";
+			readonly type: "presence_totp_factor";
+		};
+		readonly type: "presence_totp_factor.enroll.completed";
+		readonly waitable: false;
+	};
+	readonly PRESENCE_TOTP_REVOKED: {
+		readonly class: "fact";
+		readonly description: "An authenticator app was removed.";
+		readonly domain: "Presence";
+		readonly label: "Authenticator removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the authenticator";
+			readonly type: "presence_totp_factor";
+		};
+		readonly type: "presence_totp_factor.revoke.completed";
+		readonly waitable: false;
 	};
 	readonly PROACTIVE_POST: {
+		readonly class: "fact";
 		readonly description: "The proactive AI posted a message into your channel.";
 		readonly domain: "Intelligence";
 		readonly filterKeys: [
 			"proactiveType"
 		];
 		readonly label: "Proactive post";
+		readonly payload: import("zod").ZodObject<{
+			messageId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			proactiveType: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the posted message";
+			readonly type: "proactive";
+		};
 		readonly type: "proactive.post.completed";
+		readonly waitable: false;
+	};
+	readonly PROFILE_CREATED: {
+		readonly class: "fact";
+		readonly description: "A kind (entity profile) was defined.";
+		readonly domain: "Profiles";
+		readonly label: "Kind created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the profile";
+			readonly type: "profile";
+		};
+		readonly type: "profile.create.completed";
+		readonly waitable: false;
+	};
+	readonly PROFILE_LIFECYCLE_DECLARED: {
+		readonly class: "fact";
+		readonly description: "A kind or role got its lifecycle (its statuses).";
+		readonly domain: "Profiles";
+		readonly label: "Lifecycle declared";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the profile";
+			readonly type: "profile";
+		};
+		readonly type: "profile.declare_lifecycle.completed";
+		readonly waitable: false;
+	};
+	readonly PROFILE_RELATION_CREATED: {
+		readonly class: "fact";
+		readonly description: "A relation between two kinds was declared.";
+		readonly domain: "Profiles";
+		readonly label: "Kind relation added";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "`<source profile>:<target profile>:<relation>`";
+			readonly type: "profile_relation";
+		};
+		readonly type: "profile_relation.create.completed";
+		readonly waitable: false;
+	};
+	readonly PROFILE_RELATION_DELETED: {
+		readonly class: "fact";
+		readonly description: "A relation between two kinds was removed.";
+		readonly domain: "Profiles";
+		readonly label: "Kind relation removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "`<source profile>:<target profile>:<relation>`";
+			readonly type: "profile_relation";
+		};
+		readonly type: "profile_relation.delete.completed";
+		readonly waitable: false;
+	};
+	readonly PROFILE_RETIRED: {
+		readonly class: "fact";
+		readonly description: "A kind (entity profile) was retired.";
+		readonly domain: "Profiles";
+		readonly label: "Kind retired";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the profile";
+			readonly type: "profile";
+		};
+		readonly type: "profile.retire.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_CREATED: {
+		readonly class: "fact";
+		readonly description: "A project was created.";
+		readonly domain: "Projects";
+		readonly label: "Project created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the project";
+			readonly type: "project";
+		};
+		readonly type: "project.create.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_DELETED: {
+		readonly class: "fact";
+		readonly description: "A project was deleted.";
+		readonly domain: "Projects";
+		readonly label: "Project deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the project";
+			readonly type: "project";
+		};
+		readonly type: "project.delete.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_MEMBERS_ADDED: {
+		readonly class: "fact";
+		readonly description: "Repository echo of a project member added.";
+		readonly domain: "Members";
+		readonly label: "Project member added (echo)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "projectMembers";
+		};
+		readonly type: "projectMembers.add.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_MEMBERS_REMOVED: {
+		readonly class: "fact";
+		readonly description: "Repository echo of a project member removed.";
+		readonly domain: "Members";
+		readonly label: "Project member removed (echo)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "projectMembers";
+		};
+		readonly type: "projectMembers.remove.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_MEMBERS_ROLE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "Repository echo of a project member's role change.";
+		readonly domain: "Members";
+		readonly label: "Project member role changed (echo)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "projectMembers";
+		};
+		readonly type: "projectMembers.updateRole.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_MEMBER_ADDED: {
+		readonly class: "fact";
+		readonly description: "A person was added to a project.";
+		readonly domain: "Members";
+		readonly label: "Project member added";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "projectMember";
+		};
+		readonly type: "projectMember.create.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_MEMBER_REMOVED: {
+		readonly class: "fact";
+		readonly description: "A person was removed from a project.";
+		readonly domain: "Members";
+		readonly label: "Project member removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the person";
+			readonly type: "projectMember";
+		};
+		readonly type: "projectMember.delete.completed";
+		readonly waitable: false;
+	};
+	readonly PROJECT_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A project changed.";
+		readonly domain: "Projects";
+		readonly label: "Project updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the project";
+			readonly type: "project";
+		};
+		readonly type: "project.update.completed";
+		readonly waitable: false;
+	};
+	readonly PROPERTY_DEF_LIFECYCLE_CHANGED: {
+		readonly class: "fact";
+		readonly description: "A lifecycle's status options changed.";
+		readonly domain: "Profiles";
+		readonly label: "Status options changed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the field";
+			readonly type: "property_def";
+		};
+		readonly type: "property_def.change_lifecycle_options.completed";
+		readonly waitable: false;
+	};
+	readonly PROPERTY_DEF_RETIRED: {
+		readonly class: "fact";
+		readonly description: "A field (property definition) was retired.";
+		readonly domain: "Profiles";
+		readonly label: "Field retired";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the field";
+			readonly type: "property_def";
+		};
+		readonly type: "property_def.retire.completed";
+		readonly waitable: false;
 	};
 	readonly PROPOSAL_APPROVED: {
+		readonly class: "fact";
 		readonly description: "An AI proposal was approved and applied.";
 		readonly domain: "Proposals";
 		readonly filterKeys: [
-			"proposalStatus",
-			"targetType"
+			"proposalStatus"
 		];
 		readonly label: "Proposal approved";
+		readonly payload: import("zod").ZodObject<{
+			proposalStatus: import("zod").ZodEnum<{
+				approved: "approved";
+				rejected: "rejected";
+			}>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
 		readonly type: "proposal.approved.completed";
+		readonly waitable: true;
+	};
+	readonly PROPOSAL_AUTO_APPLY_ATTEMPTED: {
+		readonly class: "fact";
+		readonly description: "An auto-approved proposal was applied, or failed to.";
+		readonly domain: "Proposals";
+		readonly label: "Auto-apply attempted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
+		readonly type: "proposal.auto_apply.attempted";
+		readonly waitable: false;
 	};
 	readonly PROPOSAL_CREATED: {
+		readonly class: "fact";
 		readonly description: "A new AI proposal is pending review.";
 		readonly domain: "Proposals";
 		readonly filterKeys: [
@@ -22138,19 +24388,91 @@ declare const OperationalEventTypes: {
 			"changeType"
 		];
 		readonly label: "Proposal created";
+		readonly payload: import("zod").ZodObject<{
+			changeType: import("zod").ZodOptional<import("zod").ZodString>;
+			correlationId: import("zod").ZodOptional<import("zod").ZodString>;
+			proposalStatus: import("zod").ZodOptional<import("zod").ZodLiteral<"created">>;
+			targetType: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
 		readonly type: "proposal.created.completed";
+		readonly waitable: true;
+	};
+	readonly PROPOSAL_DELETED: {
+		readonly class: "fact";
+		readonly description: "A proposal was reverted: what it created was deleted.";
+		readonly domain: "Proposals";
+		readonly label: "Proposal reverted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
+		readonly type: "proposal.delete.completed";
+		readonly waitable: false;
+	};
+	readonly PROPOSAL_FAILURE_HANDLED: {
+		readonly class: "fact";
+		readonly description: "A proposal that failed to apply was handed back to its author.";
+		readonly domain: "Proposals";
+		readonly label: "Failed proposal handed back";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
+		readonly type: "proposal.failure_handled.completed";
+		readonly waitable: false;
 	};
 	readonly PROPOSAL_REJECTED: {
+		readonly class: "fact";
 		readonly description: "An AI proposal was rejected.";
 		readonly domain: "Proposals";
 		readonly filterKeys: [
-			"proposalStatus",
-			"targetType"
+			"proposalStatus"
 		];
 		readonly label: "Proposal rejected";
+		readonly payload: import("zod").ZodObject<{
+			proposalStatus: import("zod").ZodEnum<{
+				approved: "approved";
+				rejected: "rejected";
+			}>;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
 		readonly type: "proposal.rejected.completed";
+		readonly waitable: true;
+	};
+	readonly PROPOSAL_RESTORED: {
+		readonly class: "fact";
+		readonly description: "A proposal was reverted: what it deleted was restored.";
+		readonly domain: "Proposals";
+		readonly label: "Proposal reverted (restored)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
+		readonly type: "proposal.restore.completed";
+		readonly waitable: false;
 	};
 	readonly PROPOSAL_TRANSITIONED: {
+		readonly class: "fact";
 		readonly description: "Fires when a proposal's status moves (approved, rejected, expired, withdrawn, failed\u2026).";
 		readonly domain: "Proposals";
 		readonly filterKeys: [
@@ -22163,27 +24485,333 @@ declare const OperationalEventTypes: {
 			"targetType"
 		];
 		readonly label: "Proposal status changed";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			occurredAt: import("zod").ZodString;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			proposalType: import("zod").ZodString;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			section: import("zod").ZodNullable<import("zod").ZodObject<{
+				documentId: import("zod").ZodString;
+				sectionIds: import("zod").ZodArray<import("zod").ZodString>;
+			}, import("zod/v4/core").$strip>>;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			staleExpected: import("zod").ZodBoolean;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			targetId: import("zod").ZodString;
+			targetType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the proposal";
+			readonly type: "proposal";
+		};
 		readonly type: "proposal.transition.completed";
+		readonly waitable: true;
 	};
 	readonly RELATION_CREATED: {
+		readonly class: "fact";
 		readonly description: "Two entities were linked.";
 		readonly domain: "Relations";
 		readonly filterKeys: [
 			"relationType"
 		];
 		readonly label: "Relation created";
+		readonly payload: import("zod").ZodObject<{
+			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the relation";
+			readonly type: "relation";
+		};
 		readonly type: "relation.create.completed";
+		readonly waitable: true;
+	};
+	readonly RELATION_DEF_CREATED: {
+		readonly class: "fact";
+		readonly description: "A relation type was defined.";
+		readonly domain: "Profiles";
+		readonly label: "Relation type created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the relation type";
+			readonly type: "relation_def";
+		};
+		readonly type: "relation_def.create.completed";
+		readonly waitable: false;
+	};
+	readonly RELATION_DEF_DELETED: {
+		readonly class: "fact";
+		readonly description: "A relation type was deleted.";
+		readonly domain: "Profiles";
+		readonly label: "Relation type deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the relation type";
+			readonly type: "relation_def";
+		};
+		readonly type: "relation_def.delete.completed";
+		readonly waitable: false;
+	};
+	readonly RELATION_DEF_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A relation type changed.";
+		readonly domain: "Profiles";
+		readonly label: "Relation type updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the relation type";
+			readonly type: "relation_def";
+		};
+		readonly type: "relation_def.update.completed";
+		readonly waitable: false;
 	};
 	readonly RELATION_DELETED: {
+		readonly class: "fact";
 		readonly description: "A relation between entities was removed.";
 		readonly domain: "Relations";
 		readonly filterKeys: [
 			"relationType"
 		];
 		readonly label: "Relation deleted";
+		readonly payload: import("zod").ZodObject<{
+			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the relation";
+			readonly type: "relation";
+		};
 		readonly type: "relation.delete.completed";
+		readonly waitable: true;
+	};
+	readonly RELATION_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A relation between entities changed.";
+		readonly domain: "Relations";
+		readonly label: "Relation updated";
+		readonly payload: import("zod").ZodObject<{
+			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the relation";
+			readonly type: "relation";
+		};
+		readonly type: "relation.update.completed";
+		readonly waitable: true;
+	};
+	readonly ROLE_CREATED: {
+		readonly class: "fact";
+		readonly description: "A custom access role was created.";
+		readonly domain: "Access";
+		readonly label: "Access role created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the access role";
+			readonly type: "role";
+		};
+		readonly type: "role.create.completed";
+		readonly waitable: false;
+	};
+	readonly ROLE_DELETED: {
+		readonly class: "fact";
+		readonly description: "A custom access role was deleted.";
+		readonly domain: "Access";
+		readonly label: "Access role deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the access role";
+			readonly type: "role";
+		};
+		readonly type: "role.delete.completed";
+		readonly waitable: false;
+	};
+	readonly ROLE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A custom access role changed.";
+		readonly domain: "Access";
+		readonly label: "Access role updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the access role";
+			readonly type: "role";
+		};
+		readonly type: "role.update.completed";
+		readonly waitable: false;
+	};
+	readonly SECRET_DELETED: {
+		readonly class: "fact";
+		readonly description: "A stored secret was deleted.";
+		readonly domain: "Secrets";
+		readonly label: "Secret deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the secret";
+			readonly type: "secret";
+		};
+		readonly type: "secret.delete.completed";
+		readonly waitable: false;
+	};
+	readonly SHARING_CREATED: {
+		readonly class: "fact";
+		readonly description: "Something was shared or published.";
+		readonly domain: "Sharing";
+		readonly label: "Shared";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the share (or the shared object)";
+			readonly type: "sharing";
+		};
+		readonly type: "sharing.create.completed";
+		readonly waitable: false;
+	};
+	readonly SHARING_DELETED: {
+		readonly class: "fact";
+		readonly description: "A share or a published site was removed.";
+		readonly domain: "Sharing";
+		readonly label: "Share removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the share, the site or the shared object";
+			readonly type: "sharing";
+		};
+		readonly type: "sharing.delete.completed";
+		readonly waitable: false;
+	};
+	readonly SHARING_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A share or a published site changed.";
+		readonly domain: "Sharing";
+		readonly label: "Share updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the share, the site or the space";
+			readonly type: "sharing";
+		};
+		readonly type: "sharing.update.completed";
+		readonly waitable: false;
+	};
+	readonly SKILL_CREATED: {
+		readonly class: "fact";
+		readonly description: "A skill (an instruction or a capability) was created.";
+		readonly domain: "Skills";
+		readonly label: "Skill created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the skill";
+			readonly type: "skill";
+		};
+		readonly type: "skill.create.completed";
+		readonly waitable: false;
+	};
+	readonly SKILL_DELETED: {
+		readonly class: "fact";
+		readonly description: "A skill was deleted.";
+		readonly domain: "Skills";
+		readonly label: "Skill deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the skill";
+			readonly type: "skill";
+		};
+		readonly type: "skill.delete.completed";
+		readonly waitable: false;
+	};
+	readonly SKILL_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A skill changed.";
+		readonly domain: "Skills";
+		readonly label: "Skill updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the skill";
+			readonly type: "skill";
+		};
+		readonly type: "skill.update.completed";
+		readonly waitable: false;
 	};
 	readonly SLOT_TRANSITIONED: {
+		readonly class: "fact";
 		readonly description: "Fires when a session's ask or declared output changes state (owed by you, answered, done, retired).";
 		readonly domain: "Focus sessions";
 		readonly filterKeys: [
@@ -22197,9 +24825,193 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Ask or output changed";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			occurredAt: import("zod").ZodString;
+			projectId: import("zod").ZodNullable<import("zod").ZodString>;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			slotKey: import("zod").ZodString;
+			staleExpected: import("zod").ZodBoolean;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			trackId: import("zod").ZodNullable<import("zod").ZodString>;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "`<session id>/<slot key>`";
+			readonly type: "slot";
+		};
 		readonly type: "slot.transition.completed";
+		readonly waitable: true;
+	};
+	readonly TEMPLATE_CREATED: {
+		readonly class: "fact";
+		readonly description: "An entity template was created.";
+		readonly domain: "Templates";
+		readonly label: "Template created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the template";
+			readonly type: "template";
+		};
+		readonly type: "template.create.completed";
+		readonly waitable: false;
+	};
+	readonly TEMPLATE_DELETED: {
+		readonly class: "fact";
+		readonly description: "An entity template was deleted.";
+		readonly domain: "Templates";
+		readonly label: "Template deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the template";
+			readonly type: "template";
+		};
+		readonly type: "template.delete.completed";
+		readonly waitable: false;
+	};
+	readonly TEMPLATE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An entity template changed.";
+		readonly domain: "Templates";
+		readonly label: "Template updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the template";
+			readonly type: "template";
+		};
+		readonly type: "template.update.completed";
+		readonly waitable: false;
+	};
+	readonly TOOL_AUTH_BINDING_SET: {
+		readonly class: "fact";
+		readonly description: "A tool was bound to a connection.";
+		readonly domain: "Tools";
+		readonly label: "Tool connection set";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the tool";
+			readonly type: "tool";
+		};
+		readonly type: "tool.setAuthBinding.completed";
+		readonly waitable: false;
+	};
+	readonly TOOL_CREATED: {
+		readonly class: "fact";
+		readonly description: "A tool was created.";
+		readonly domain: "Tools";
+		readonly label: "Tool created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the tool";
+			readonly type: "tool";
+		};
+		readonly type: "tool.create.completed";
+		readonly waitable: false;
+	};
+	readonly TOOL_DELETED: {
+		readonly class: "fact";
+		readonly description: "A tool was deleted.";
+		readonly domain: "Tools";
+		readonly label: "Tool deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the tool";
+			readonly type: "tool";
+		};
+		readonly type: "tool.delete.completed";
+		readonly waitable: false;
+	};
+	readonly TOOL_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A tool changed.";
+		readonly domain: "Tools";
+		readonly label: "Tool updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the tool";
+			readonly type: "tool";
+		};
+		readonly type: "tool.update.completed";
+		readonly waitable: false;
+	};
+	readonly TRACK_CREATED: {
+		readonly class: "fact";
+		readonly description: "A goal (track) was started in a project.";
+		readonly domain: "Tracks";
+		readonly label: "Goal created";
+		readonly payload: import("zod").ZodObject<{
+			methodVersion: import("zod").ZodUnknown;
+			playbookId: import("zod").ZodNullable<import("zod").ZodString>;
+			projectId: import("zod").ZodString;
+			trackId: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the goal (track)";
+			readonly type: "track";
+		};
+		readonly type: "track.create.completed";
+		readonly waitable: true;
 	};
 	readonly TRACK_SIGNALED: {
+		readonly class: "fact";
 		readonly description: "Runs once when a paused goal is ready to be reviewed.";
 		readonly domain: "Tracks";
 		readonly filterKeys: [
@@ -22211,9 +25023,34 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Needs a look";
+		readonly payload: import("zod").ZodObject<{
+			beganAt: import("zod").ZodOptional<import("zod").ZodString>;
+			category: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			detail: import("zod").ZodOptional<import("zod").ZodString>;
+			facetId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			headline: import("zod").ZodOptional<import("zod").ZodString>;
+			lifecycleProfile: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			ownerId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			projectId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			role: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			signal: import("zod").ZodString;
+			status: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			trackId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the goal (track)";
+			readonly type: "track";
+		};
 		readonly type: "track.signal.completed";
+		readonly waitable: true;
 	};
 	readonly TRACK_STAGE_CHANGED: {
+		readonly class: "fact";
 		readonly description: "Fires when a project's track (a method it runs) moves to a different stage.";
 		readonly domain: "Tracks";
 		readonly filterKeys: [
@@ -22224,9 +25061,28 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Track stage changed";
+		readonly payload: import("zod").ZodObject<{
+			fromStage: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			playbookId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			projectId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			subjectId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			toStage: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			trackId: import("zod").ZodOptional<import("zod").ZodString>;
+			userId: import("zod").ZodOptional<import("zod").ZodString>;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the goal (track)";
+			readonly type: "track";
+		};
 		readonly type: "track.stage_changed.completed";
+		readonly waitable: true;
 	};
 	readonly TRACK_TRANSITIONED: {
+		readonly class: "fact";
 		readonly description: "Fires when a project's goal (a track) moves status (active, paused, completed\u2026).";
 		readonly domain: "Tracks";
 		readonly filterKeys: [
@@ -22239,15 +25095,630 @@ declare const OperationalEventTypes: {
 			"trackId"
 		];
 		readonly label: "Goal status changed";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			occurredAt: import("zod").ZodString;
+			projectId: import("zod").ZodNullable<import("zod").ZodString>;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			staleExpected: import("zod").ZodBoolean;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			trackId: import("zod").ZodNullable<import("zod").ZodString>;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the goal (track)";
+			readonly type: "track";
+		};
 		readonly type: "track.transition.completed";
+		readonly waitable: true;
+	};
+	readonly TRACK_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A goal (track) changed: its status, its verdict or its loop.";
+		readonly domain: "Tracks";
+		readonly label: "Goal updated";
+		readonly payload: import("zod").ZodObject<{
+			fromStatus: import("zod").ZodOptional<import("zod").ZodString>;
+			loop: import("zod").ZodOptional<import("zod").ZodString>;
+			projectId: import("zod").ZodNullable<import("zod").ZodString>;
+			toStatus: import("zod").ZodOptional<import("zod").ZodString>;
+			trackId: import("zod").ZodString;
+			verdict: import("zod").ZodOptional<import("zod").ZodUnknown>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the goal (track)";
+			readonly type: "track";
+		};
+		readonly type: "track.update.completed";
+		readonly waitable: true;
+	};
+	readonly USERS_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A user row was written by the materializer.";
+		readonly domain: "Identity";
+		readonly label: "Account updated (materializer)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the user";
+			readonly type: "users";
+		};
+		readonly type: "users.update.completed";
+		readonly waitable: false;
+	};
+	readonly USER_SETTINGS_UPDATED: {
+		readonly class: "fact";
+		readonly description: "An account (a machine's user) changed.";
+		readonly domain: "Identity";
+		readonly label: "Account updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the user";
+			readonly type: "user";
+		};
+		readonly type: "user.update.completed";
+		readonly waitable: false;
 	};
 	readonly USER_UPDATED: {
+		readonly class: "fact";
 		readonly description: "A user identity was updated.";
 		readonly domain: "Identity";
 		readonly filterKeys: [
 		];
 		readonly label: "User updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly reachesMatcher: false;
+		readonly source: "connector:kratos";
+		readonly subject: {
+			readonly id: "the person's identity (Kratos id)";
+			readonly type: "user";
+		};
 		readonly type: "user.updated.completed";
+		readonly waitable: false;
+	};
+	readonly VAULT_SECRET_AI_GRANTED: {
+		readonly class: "fact";
+		readonly description: "AI access to a secret was granted.";
+		readonly domain: "Secrets";
+		readonly label: "Secret shared with AI";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the secret";
+			readonly type: "vault_secret";
+		};
+		readonly type: "vault_secret.grant_ai_access.completed";
+		readonly waitable: false;
+	};
+	readonly VAULT_SECRET_AI_REVOKED: {
+		readonly class: "fact";
+		readonly description: "AI access to a secret was revoked.";
+		readonly domain: "Secrets";
+		readonly label: "Secret withdrawn from AI";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the secret";
+			readonly type: "vault_secret";
+		};
+		readonly type: "vault_secret.revoke_ai_access.completed";
+		readonly waitable: false;
+	};
+	readonly VIEW_CREATED: {
+		readonly class: "fact";
+		readonly description: "A saved view was created.";
+		readonly domain: "Views";
+		readonly label: "View created";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodString;
+			name: import("zod").ZodOptional<import("zod").ZodString>;
+			type: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the view";
+			readonly type: "view";
+		};
+		readonly type: "view.create.completed";
+		readonly waitable: false;
+	};
+	readonly VIEW_DELETED: {
+		readonly class: "fact";
+		readonly description: "A saved view was deleted.";
+		readonly domain: "Views";
+		readonly label: "View deleted";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodString;
+			name: import("zod").ZodOptional<import("zod").ZodString>;
+			type: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the view";
+			readonly type: "view";
+		};
+		readonly type: "view.delete.completed";
+		readonly waitable: false;
+	};
+	readonly VIEW_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A saved view changed.";
+		readonly domain: "Views";
+		readonly label: "View updated";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodString;
+			name: import("zod").ZodOptional<import("zod").ZodString>;
+			type: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the view";
+			readonly type: "view";
+		};
+		readonly type: "view.update.completed";
+		readonly waitable: false;
+	};
+	readonly WAIT_CANCELLED: {
+		readonly class: "fact";
+		readonly description: "A Wait was stopped by its owner or by the door that made it.";
+		readonly domain: "Waits";
+		readonly label: "Wait cancelled";
+		readonly payload: import("zod").ZodObject<{
+			cause: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			origin: import("zod").ZodString;
+			outcomeCode: import("zod").ZodNullable<import("zod").ZodString>;
+			settledEventId: import("zod").ZodNullable<import("zod").ZodString>;
+			state: import("zod").ZodEnum<{
+				cancelled: "cancelled";
+				fired: "fired";
+				lapsed: "lapsed";
+				superseded: "superseded";
+				waiting: "waiting";
+			}>;
+			subjectId: import("zod").ZodString;
+			subjectPart: import("zod").ZodNullable<import("zod").ZodString>;
+			subjectType: import("zod").ZodString;
+			untilRef: import("zod").ZodString;
+			untilTo: import("zod").ZodNullable<import("zod").ZodString>;
+			waitId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the Wait";
+			readonly type: "wait";
+		};
+		readonly type: "wait.cancelled";
+		readonly waitable: false;
+	};
+	readonly WAIT_CREATED: {
+		readonly class: "fact";
+		readonly description: "A Wait was made: a subject started waiting for one thing.";
+		readonly domain: "Waits";
+		readonly label: "Wait created";
+		readonly payload: import("zod").ZodObject<{
+			cause: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			origin: import("zod").ZodString;
+			outcomeCode: import("zod").ZodNullable<import("zod").ZodString>;
+			settledEventId: import("zod").ZodNullable<import("zod").ZodString>;
+			state: import("zod").ZodEnum<{
+				cancelled: "cancelled";
+				fired: "fired";
+				lapsed: "lapsed";
+				superseded: "superseded";
+				waiting: "waiting";
+			}>;
+			subjectId: import("zod").ZodString;
+			subjectPart: import("zod").ZodNullable<import("zod").ZodString>;
+			subjectType: import("zod").ZodString;
+			untilRef: import("zod").ZodString;
+			untilTo: import("zod").ZodNullable<import("zod").ZodString>;
+			waitId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the Wait";
+			readonly type: "wait";
+		};
+		readonly type: "wait.created";
+		readonly waitable: false;
+	};
+	readonly WAIT_FIRED: {
+		readonly class: "fact";
+		readonly description: "What a Wait waited for came: it ended, and its effect is the door's to run.";
+		readonly domain: "Waits";
+		readonly label: "Wait fired";
+		readonly payload: import("zod").ZodObject<{
+			cause: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			origin: import("zod").ZodString;
+			outcomeCode: import("zod").ZodNullable<import("zod").ZodString>;
+			settledEventId: import("zod").ZodNullable<import("zod").ZodString>;
+			state: import("zod").ZodEnum<{
+				cancelled: "cancelled";
+				fired: "fired";
+				lapsed: "lapsed";
+				superseded: "superseded";
+				waiting: "waiting";
+			}>;
+			subjectId: import("zod").ZodString;
+			subjectPart: import("zod").ZodNullable<import("zod").ZodString>;
+			subjectType: import("zod").ZodString;
+			untilRef: import("zod").ZodString;
+			untilTo: import("zod").ZodNullable<import("zod").ZodString>;
+			waitId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the Wait";
+			readonly type: "wait";
+		};
+		readonly type: "wait.fired";
+		readonly waitable: false;
+	};
+	readonly WAIT_LAPSED: {
+		readonly class: "fact";
+		readonly description: "A Wait reached its lapse time before what it waited for came.";
+		readonly domain: "Waits";
+		readonly label: "Wait lapsed";
+		readonly payload: import("zod").ZodObject<{
+			cause: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			origin: import("zod").ZodString;
+			outcomeCode: import("zod").ZodNullable<import("zod").ZodString>;
+			settledEventId: import("zod").ZodNullable<import("zod").ZodString>;
+			state: import("zod").ZodEnum<{
+				cancelled: "cancelled";
+				fired: "fired";
+				lapsed: "lapsed";
+				superseded: "superseded";
+				waiting: "waiting";
+			}>;
+			subjectId: import("zod").ZodString;
+			subjectPart: import("zod").ZodNullable<import("zod").ZodString>;
+			subjectType: import("zod").ZodString;
+			untilRef: import("zod").ZodString;
+			untilTo: import("zod").ZodNullable<import("zod").ZodString>;
+			waitId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the Wait";
+			readonly type: "wait";
+		};
+		readonly type: "wait.lapsed";
+		readonly waitable: false;
+	};
+	readonly WAIT_SUPERSEDED: {
+		readonly class: "fact";
+		readonly description: "A person moved the subject first, so the Wait ended (a visible line, no notice).";
+		readonly domain: "Waits";
+		readonly label: "Wait superseded";
+		readonly payload: import("zod").ZodObject<{
+			cause: import("zod").ZodOptional<import("zod").ZodUnknown>;
+			origin: import("zod").ZodString;
+			outcomeCode: import("zod").ZodNullable<import("zod").ZodString>;
+			settledEventId: import("zod").ZodNullable<import("zod").ZodString>;
+			state: import("zod").ZodEnum<{
+				cancelled: "cancelled";
+				fired: "fired";
+				lapsed: "lapsed";
+				superseded: "superseded";
+				waiting: "waiting";
+			}>;
+			subjectId: import("zod").ZodString;
+			subjectPart: import("zod").ZodNullable<import("zod").ZodString>;
+			subjectType: import("zod").ZodString;
+			untilRef: import("zod").ZodString;
+			untilTo: import("zod").ZodNullable<import("zod").ZodString>;
+			waitId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the Wait";
+			readonly type: "wait";
+		};
+		readonly type: "wait.superseded";
+		readonly waitable: false;
+	};
+	readonly WORKSPACES_ADMIN_DELETED: {
+		readonly class: "fact";
+		readonly description: "A pod admin deleted a space.";
+		readonly domain: "Workspaces";
+		readonly label: "Space deleted by an admin";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspaces";
+		};
+		readonly type: "workspaces.admin_delete.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACES_ARCHIVED: {
+		readonly class: "fact";
+		readonly description: "A space was archived.";
+		readonly domain: "Workspaces";
+		readonly label: "Space archived";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspaces";
+		};
+		readonly type: "workspaces.archive.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACES_CREATED: {
+		readonly class: "fact";
+		readonly description: "Audit row of a space created.";
+		readonly domain: "Workspaces";
+		readonly label: "Space created (audit)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspaces";
+		};
+		readonly type: "workspaces.create.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACES_DELETED: {
+		readonly class: "fact";
+		readonly description: "Audit row of a space deleted.";
+		readonly domain: "Workspaces";
+		readonly label: "Space deleted (audit)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspaces";
+		};
+		readonly type: "workspaces.delete.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACES_UNARCHIVED: {
+		readonly class: "fact";
+		readonly description: "An archived space was brought back.";
+		readonly domain: "Workspaces";
+		readonly label: "Space unarchived";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspaces";
+		};
+		readonly type: "workspaces.unarchive.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACES_UPDATED: {
+		readonly class: "fact";
+		readonly description: "Audit row of a space changed.";
+		readonly domain: "Workspaces";
+		readonly label: "Space updated (audit)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspaces";
+		};
+		readonly type: "workspaces.update.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_CREATED: {
+		readonly class: "fact";
+		readonly description: "A space (workspace) was created, from scratch or a template.";
+		readonly domain: "Workspaces";
+		readonly label: "Space created";
+		readonly payload: import("zod").ZodObject<{
+			createdBy: import("zod").ZodOptional<import("zod").ZodString>;
+			id: import("zod").ZodOptional<import("zod").ZodString>;
+			packageSlug: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspace";
+		};
+		readonly type: "workspace.create.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_DELETED: {
+		readonly class: "fact";
+		readonly description: "A space was deleted.";
+		readonly domain: "Workspaces";
+		readonly label: "Space deleted";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspace";
+		};
+		readonly type: "workspace.delete.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_MEMBERS_ADDED: {
+		readonly class: "fact";
+		readonly description: "Repository echo of a space member added.";
+		readonly domain: "Members";
+		readonly label: "Member added (echo)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "workspaceMembers";
+		};
+		readonly type: "workspaceMembers.add.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_MEMBERS_REMOVED: {
+		readonly class: "fact";
+		readonly description: "Repository echo of a space member removed.";
+		readonly domain: "Members";
+		readonly label: "Member removed (echo)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "workspaceMembers";
+		};
+		readonly type: "workspaceMembers.remove.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_MEMBERS_ROLE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "Repository echo of a space member's role change.";
+		readonly domain: "Members";
+		readonly label: "Member role changed (echo)";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "workspaceMembers";
+		};
+		readonly type: "workspaceMembers.updateRole.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_MEMBER_ADDED: {
+		readonly class: "fact";
+		readonly description: "A person was added to a space.";
+		readonly domain: "Members";
+		readonly label: "Member added";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "workspaceMember";
+		};
+		readonly type: "workspaceMember.add.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_MEMBER_REMOVED: {
+		readonly class: "fact";
+		readonly description: "A person was removed from a space.";
+		readonly domain: "Members";
+		readonly label: "Member removed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "`<space id>-<user id>`";
+			readonly type: "workspaceMember";
+		};
+		readonly type: "workspaceMember.remove.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_MEMBER_REMOVED_FROM_POD: {
+		readonly class: "fact";
+		readonly description: "A person was removed from every space of the pod.";
+		readonly domain: "Members";
+		readonly label: "Member removed from the pod";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the person";
+			readonly type: "workspaceMember";
+		};
+		readonly type: "workspaceMember.removeFromPod.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_MEMBER_ROLE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A space member's role changed.";
+		readonly domain: "Members";
+		readonly label: "Member role changed";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the membership";
+			readonly type: "workspaceMember";
+		};
+		readonly type: "workspaceMember.updateRole.completed";
+		readonly waitable: false;
+	};
+	readonly WORKSPACE_UPDATED: {
+		readonly class: "fact";
+		readonly description: "A space's settings changed.";
+		readonly domain: "Workspaces";
+		readonly label: "Space updated";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the space";
+			readonly type: "workspace";
+		};
+		readonly type: "workspace.update.completed";
+		readonly waitable: false;
 	};
 };
 export type OperationalEventType = (typeof OperationalEventTypes)[keyof typeof OperationalEventTypes]["type"];
@@ -23153,6 +26624,27 @@ export interface InboundWebhookSource {
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
 }
+export type PdfEngineState = "down" | "off" | "ok";
+/** What a page shows after "PDF on the pod". */
+export type DocumentPdfExportAnswer = {
+	fileEntityId: string;
+	status: "created";
+	title: string;
+} | {
+	proposalId: string | null;
+	reviewUrl: string | null;
+	status: "proposed";
+} | {
+	/**
+	 * The refusal's machine code (`PDF_ENGINE_OFF`, `DOCUMENT_NOT_READABLE`,
+	 * `NOT_A_TEXT_DOCUMENT`, …) for the page's own words; `null` when the
+	 * failure carried none.
+	 */
+	code: string | null;
+	/** The door's own sentence: a detail, never the headline. */
+	detail: string;
+	status: "failed";
+};
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -23617,7 +27109,7 @@ export interface OwedSlot {
 	 * at") arrives with each ref's `title` resolved through the READER's access
 	 * floor; a ref the reader cannot see is dropped (`looked-at.ts`).
 	 */
-	ask?: SlotAsk;
+	ask?: SlotAskRead;
 	/**
 	 * A relayed answer waiting for the person's tap (`ExpectedOutput.
 	 * pendingRelay`, a `commitment` an agent relayed from a chat) — carried so
@@ -23895,31 +27387,6 @@ export interface SessionPlaybookCandidates {
 	candidates: PlaybookCandidate[];
 	/** How to skip matching entirely on the next start. */
 	optOut: typeof TEMPLATE_OPT_OUT;
-}
-export interface DependencyNodeRef {
-	kind: string;
-	id: string;
-}
-export interface OpenBlocker extends DependencyNodeRef {
-	/** The blocker as declared, when the open one is its replacement. */
-	replaces?: DependencyNodeRef;
-	hidden: boolean;
-	/**
-	 * It ENDED without delivering (cancelled, failed, archived, lost, closed
-	 * with required work open) and still holds the dependent: the work it
-	 * waited on never happened, so the dependent re-plans — remove the edge,
-	 * or link a replacement.
-	 */
-	dropped: boolean;
-	/**
-	 * With `dropped`: the step is an arm of this decision that was NOT taken
-	 * (P5). It holds until the pod closes the step as skipped.
-	 */
-	notTaken?: true;
-	/** Its own raw status, when the reader may see it. */
-	status?: string | null;
-	/** Its display name, when the reader may see it. */
-	title?: string | null;
 }
 export interface CriterionScore {
 	key: string;
@@ -24872,6 +28339,12 @@ export interface ContinuationNextMove {
 	 * between it and (plan e7f753db §9), so a board keeps the next column.
 	 */
 	to?: string;
+	/**
+	 * On a `step` move: only a person may move the thing to `to` (its option
+	 * is `humanOnly`), so the person reading takes it in place, through the
+	 * governed status door (pod admin's next step offers the move).
+	 */
+	personOnly?: boolean;
 	/**
 	 * What kind of wait it is (`WAIT_KINDS`), on a move read off a waiting-on
 	 * ref (a thing's or a goal's): its ball says whose move it is.
@@ -26044,6 +29517,14 @@ export interface MachineView {
 	waker: ComputerWaker | null;
 	/** "Installs from the pod" is on: the computer installs software on itself. */
 	hostsServices: boolean;
+	/**
+	 * One of its live keys carries `host.runner` (`liveKeyCarriesHostRunner`):
+	 * what the host-job door reads. The switch on with this false = installs
+	 * wait (the key predates the switch; a switch toggle or a reconnect fixes it).
+	 */
+	hostRunnerKey: boolean;
+	/** When its host runner last leased (`hostRunnerSeenAt`); null = never. */
+	hostRunnerSeenAt: Date | null;
 	/** Whose computer it is (0388). Null only on a row written before it. */
 	belongsTo: ComputerBelongsTo | null;
 	agents: HostedAgentView[];
@@ -26114,7 +29595,30 @@ export interface InstallationView {
 		since: string | null;
 		state: "paused" | "running" | "stopped";
 	} | null;
+	/**
+	 * Why a planned installation has not started, derived at read
+	 * (`installationWaiting`); null when it is not planned, or a job of it is
+	 * already leased or running.
+	 */
+	waiting: InstallationWaiting | null;
 	updatedAt: string;
+}
+declare const INSTALLATION_WAITING_REASONS: readonly [
+	"INSTALLS_OFF",
+	"INSTALLS_KEY_MISSING",
+	"PREREQUISITE",
+	"NOT_QUEUED",
+	"RUNNER_NEVER_SEEN",
+	"RUNNER_QUIET",
+	"QUEUED"
+];
+export type InstallationWaitingReason = (typeof INSTALLATION_WAITING_REASONS)[number];
+export interface InstallationWaiting {
+	reason: InstallationWaitingReason;
+	/** One plain sentence for the person. */
+	text: string;
+	/** For RUNNER_QUIET: when the computer last asked for work. */
+	since: string | null;
 }
 /** A computer as an agent chooses among them. */
 export interface ComputerChoice {
@@ -26153,7 +29657,9 @@ export interface CatalogPlacement {
 	 */
 	settingsProblem?: string;
 }
-export type CannotInstallReason = "INSTALLS_FROM_POD_OFF" | "RUNS_ON_COMPUTER" | "RUNS_ON_POD" | "UNSUPPORTED_COMPUTER";
+export type CannotInstallReason = "INSTALLS_FROM_POD_OFF"
+/** The switch is on, but no live key of the computer carries `host.runner`. */
+ | "INSTALLS_KEY_MISSING" | "RUNS_ON_COMPUTER" | "RUNS_ON_POD" | "UNSUPPORTED_COMPUTER";
 export type InstallationAsk = {
 	installationId: string;
 	jobId: string | null;
@@ -28740,6 +32246,14 @@ export interface ArchivedAutomationRef {
 	id: string;
 	name: string;
 }
+/** A template's suggested Home, as the picker can draw it. */
+export type DeclaredHome = {
+	kind: "view";
+	viewId: string;
+} | {
+	cellKey: string;
+	kind: "cell";
+} | null;
 export interface AdminSpaceLinkedProject {
 	id: string;
 	name: string;
@@ -29664,7 +33178,8 @@ export interface HandoffAgent {
 	nobodyRuns: boolean | null;
 	/**
 	 * The command that opens this agent on its `computer`, rendered by the pod
-	 * from its harness's launch template (`resolveAgentLaunch`); `null` when
+	 * from its harness's launch template, the installed template's over the
+	 * floor's (`resolveAgentLaunch`); `null` when
 	 * its harness has none. Never a command an agent wrote.
 	 */
 	open: AgentLaunchRef | null;
@@ -29745,6 +33260,17 @@ export interface AgentMoveTargets {
 		id: string;
 		name: string;
 	}>;
+}
+/** The click's answer. */
+export interface AgentAddQueued {
+	status: "queued";
+	jobId: string;
+	agentUserId: string;
+	agentType: string;
+	/** The template the queued add installs (the one waiting, when it already was). */
+	templateSlug: string;
+	/** true: an add for this agent was already waiting; it is that one. */
+	alreadyQueued: boolean;
 }
 /** A folder's last known state on one computer, for a form. */
 export interface KnownFolder {
@@ -31477,6 +35003,14 @@ export interface WorkGraphGoal {
 	currentStage: string | null;
 	/** The method's stages in order, each placed against `currentStage`; `[]` = stageless. */
 	stages: WorkGraphGoalStage[];
+	/**
+	 * The goal it sits under: its PRIMARY parent (`goal --serves--> parent`,
+	 * `readGoalPlacements`), when the reader may see that goal. `null` = a root
+	 * of the project, or a parent the reader cannot see (its id is never
+	 * named). One hop: the parent itself is in `goals` only when the read holds
+	 * it for its own reason (a session filed in it, the far end of an edge).
+	 */
+	parentGoalId: string | null;
 }
 /**
  * A `decision` entity a node waits on (`blocked_by`) or is about (its
@@ -32718,6 +36252,9 @@ export interface ProjectAutomation {
 	triggerType: string;
 	status: string | null;
 }
+declare const PILLARS_UNAVAILABLE: {
+	readonly status: "unavailable";
+};
 export interface AdminProjectRef {
 	id: string;
 	name: string;
@@ -32744,6 +36281,13 @@ export interface AdminProjectCard {
 	goalCount: number;
 	/** Spaces this project uses, oldest link first. */
 	usedWorkspaces: AdminProjectRef[];
+	/**
+	 * Where the project stands across its pillars (the spaces in
+	 * `usedWorkspaces`): the worst pillar, and how many are moving. The same
+	 * rule as `projects.get`'s `rootHealth`, over the spaces and goals this
+	 * list shows. `{ status: "unavailable" }` = the goals were not read.
+	 */
+	rootHealth: ProjectRootHealth | typeof PILLARS_UNAVAILABLE;
 }
 /** One thing the project's work produced. */
 export interface ProjectOutputItem {
@@ -39605,6 +43149,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skillId?: string | undefined;
 				sourceMessageId?: string | undefined;
 				verbId: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId: string;
 			};
 			meta: object;
@@ -44604,6 +48152,20 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		exportPdf: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: DocumentPdfExportAnswer;
+		}>;
+		exportStatus: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				pdfEngine: PdfEngineState;
+			};
+		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -46001,6 +49563,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reviewUrl: string | undefined;
 				status: string;
 				statusMove: {
+					deduped?: true;
 					proposalId: string;
 					proposalType: string;
 					reviewUrl?: string;
@@ -46099,6 +49662,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reviewUrl: string | undefined;
 				status: "proposed";
 				statusMove: {
+					deduped?: true;
 					proposalId: string;
 					proposalType: string;
 					reviewUrl?: string;
@@ -46930,6 +50494,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expectedLabel?: string | undefined;
 				questionId?: string | undefined;
 				rejectRelayed?: true | undefined;
+				requireOpen?: true | undefined;
 				secretUses?: "once" | "session" | undefined;
 				sessionId: string;
 				text?: string | undefined;
@@ -47077,6 +50642,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionId: string;
 			};
 		}>;
+		askSlot: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				id: string;
+				slot: string;
+			};
+			meta: object;
+			output: AskSlotAnswer;
+		}>;
 		attachAgent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentId: string;
@@ -47159,7 +50732,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 					yes?: {
 						description?: string | undefined;
 						label?: string | undefined;
@@ -47220,7 +50793,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 				} | {
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
@@ -47250,7 +50823,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 				} | {
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
@@ -47264,7 +50837,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
 					steps?: string[] | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 					url?: string | undefined;
 				} | {
 					answerBy?: string | undefined;
@@ -47295,7 +50868,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					stakes?: "commitment" | "routine" | undefined;
-					urgency?: "today" | "whenever" | undefined;
+					urgency?: "now" | "today" | "whenever" | undefined;
 				} | null | undefined;
 				blockedReason: "capability" | "credential" | "decision" | "permission" | "physical" | "policy";
 				expectedLabel: string;
@@ -47797,7 +51370,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -47858,7 +51431,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -47888,7 +51461,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -47902,7 +51475,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -47933,7 +51506,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
@@ -47980,7 +51553,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						section: string;
 						target: "subject_document_section";
 					} | undefined;
+					lapsesAt?: string | undefined;
 					laterUntil?: string | undefined;
+					mergedInto?: {
+						key: string;
+						sessionId: string;
+					} | undefined;
+					onLapse?: "drop" | "recommended" | undefined;
 					optional?: boolean | undefined;
 					outputKey?: string | undefined;
 					owedSince?: string | undefined;
@@ -48065,8 +51644,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						url: string;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
+					resolvedBy?: {
+						at: string;
+						eventId: string;
+						ref: string;
+					} | undefined;
+					resolvesWhen?: {
+						moves: string;
+						to?: string | undefined;
+					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -48085,6 +51673,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						relationType: string;
 						status: "linked" | "proposed" | "skipped";
 					} | undefined;
+					subjectKey?: string | undefined;
 					unblocks?: string | undefined;
 					unblocksTarget?: {
 						output: string;
@@ -48619,8 +52208,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						id: string;
 						linkType: LinkType;
 						metadata: unknown;
+						releaseReason: string | null;
+						releasedAt: Date | null;
+						releasedBy: string | null;
+						replacedByLinkId: string | null;
+						settled: LinkSettled | null;
+						state: "active" | "released" | "voided";
 						toId: string;
 						toType: LinkEndpointType;
+						updatedAt: Date | null;
+						validFrom: Date | null;
 						workspaceId: string | null;
 					}[];
 					grouped: Record<string, {
@@ -48631,8 +52228,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						id: string;
 						linkType: LinkType;
 						metadata: unknown;
+						releaseReason: string | null;
+						releasedAt: Date | null;
+						releasedBy: string | null;
+						replacedByLinkId: string | null;
+						settled: LinkSettled | null;
+						state: "active" | "released" | "voided";
 						toId: string;
 						toType: LinkEndpointType;
+						updatedAt: Date | null;
+						validFrom: Date | null;
 						workspaceId: string | null;
 					}[]>;
 				};
@@ -49206,7 +52811,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -49267,7 +52872,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -49297,7 +52902,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -49311,7 +52916,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -49342,7 +52947,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					askCause?: {
 						at?: string | undefined;
@@ -49389,7 +52994,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						section: string;
 						target: "subject_document_section";
 					} | undefined;
+					lapsesAt?: string | undefined;
 					laterUntil?: string | undefined;
+					mergedInto?: {
+						key: string;
+						sessionId: string;
+					} | undefined;
+					onLapse?: "drop" | "recommended" | undefined;
 					optional?: boolean | undefined;
 					outputKey?: string | undefined;
 					owedSince?: string | undefined;
@@ -49474,8 +53085,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						url: string;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
+					resolvedBy?: {
+						at: string;
+						eventId: string;
+						ref: string;
+					} | undefined;
+					resolvesWhen?: {
+						moves: string;
+						to?: string | undefined;
+					} | undefined;
 					retiredAt?: string | undefined;
-					retiredReason?: "decision_resolved" | "not_asked" | "param_supplied" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
+					retiredReason?: "answered_elsewhere" | "decision_resolved" | "dropped" | "lapsed" | "merged" | "not_asked" | "param_supplied" | "resolved" | "session_cancelled" | "session_ended" | "withdrawn" | undefined;
 					returnedAt?: string | undefined;
 					returnedReason?: string | undefined;
 					satisfiedByEvidence?: {
@@ -49494,6 +53114,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						relationType: string;
 						status: "linked" | "proposed" | "skipped";
 					} | undefined;
+					subjectKey?: string | undefined;
 					unblocks?: string | undefined;
 					unblocksTarget?: {
 						output: string;
@@ -49560,7 +53181,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -49621,7 +53242,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49651,7 +53272,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49665,7 +53286,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -49696,7 +53317,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
 						relationToSubject?: string | undefined;
 						optional?: boolean | undefined;
@@ -49768,7 +53389,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -49829,7 +53450,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49859,7 +53480,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -49873,7 +53494,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -49904,7 +53525,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						};
 						label: string;
 						optionsFrom?: {
@@ -52215,6 +55836,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							type: "app";
 						} | {
 							fields: {
+								choicesFrom?: {
+									recipe: string;
+								} | undefined;
 								default?: unknown;
 								description?: string | undefined;
 								integer?: boolean | undefined;
@@ -52225,10 +55849,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								options?: {
 									icon?: string | undefined;
 									label?: string | undefined;
+									tags?: string[] | undefined;
 									value: string;
 								}[] | undefined;
 								required?: boolean | undefined;
-								type: "boolean" | "choice" | "number" | "text";
+								showWhen?: {
+									field: string;
+									tag: string;
+								} | undefined;
+								type: "app" | "boolean" | "choice" | "number" | "text";
 							}[];
 							type: "object";
 						} | undefined;
@@ -52240,6 +55869,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						options?: {
 							icon?: string | undefined;
 							label?: string | undefined;
+							tags?: string[] | undefined;
 							value: string;
 						}[] | undefined;
 						required?: boolean | undefined;
@@ -52285,6 +55915,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				updatedAt: string;
 				verifiedAt: string | null;
+				waiting: InstallationWaiting | null;
 			}[];
 		}>;
 		maintain: import("@trpc/server").TRPCMutationProcedure<{
@@ -54328,6 +57959,46 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		addAgent: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				machineId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				role?: string | null | undefined;
+				templateSlug: string;
+				writeMode?: "ask-first" | "create-with-undo" | "pod-default" | null | undefined;
+			};
+			meta: object;
+			output: AgentAddQueued;
+		}>;
 		adminList: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -57202,7 +60873,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -57263,7 +60934,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -57293,7 +60964,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -57307,7 +60978,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -57338,7 +61009,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					optional?: boolean | undefined;
@@ -57418,7 +61089,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -57479,7 +61150,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57509,7 +61180,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57523,7 +61194,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -57554,7 +61225,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
 						relationToSubject?: string | undefined;
 						optional?: boolean | undefined;
@@ -57626,7 +61297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -57687,7 +61358,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57717,7 +61388,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -57731,7 +61402,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -57762,7 +61433,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						};
 						label: string;
 						optionsFrom?: {
@@ -58031,8 +61702,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					id: string;
 					linkType: LinkType;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
+					settled: LinkSettled | null;
+					state: "active" | "released" | "voided";
 					toId: string;
 					toType: LinkEndpointType;
+					updatedAt: Date | null;
+					validFrom: Date | null;
 					workspaceId: string | null;
 				}[];
 			}>;
@@ -58318,6 +61997,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				trackStage?: string | undefined;
 				trial?: {
 					guidanceOverride: Record<string, string>;
+				} | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
 				} | undefined;
 				workspaceId?: string | undefined;
 			};
@@ -58629,7 +62312,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
 							description?: string | undefined;
 							label?: string | undefined;
@@ -58690,7 +62373,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -58720,7 +62403,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
@@ -58734,7 +62417,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 						url?: string | undefined;
 					} | {
 						answerBy?: string | undefined;
@@ -58765,7 +62448,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						stakes?: "commitment" | "routine" | undefined;
-						urgency?: "today" | "whenever" | undefined;
+						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
 					relationToSubject?: string | undefined;
 					optional?: boolean | undefined;
@@ -58845,7 +62528,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -58906,7 +62589,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -58936,7 +62619,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -58950,7 +62633,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -58981,7 +62664,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
 						relationToSubject?: string | undefined;
 						optional?: boolean | undefined;
@@ -59053,7 +62736,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
 								description?: string | undefined;
 								label?: string | undefined;
@@ -59114,7 +62797,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -59144,7 +62827,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
@@ -59158,7 +62841,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 							url?: string | undefined;
 						} | {
 							answerBy?: string | undefined;
@@ -59189,7 +62872,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							stakes?: "commitment" | "routine" | undefined;
-							urgency?: "today" | "whenever" | undefined;
+							urgency?: "now" | "today" | "whenever" | undefined;
 						};
 						label: string;
 						optionsFrom?: {
@@ -59879,7 +63562,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setWakesAgents" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -61865,9 +65548,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					readonly status: "unavailable";
 				} | null | undefined;
 				phaseCategory: PlaybookStageCategory;
-				pillars?: {
+				pillars?: Pillar[] | {
 					readonly status: "unavailable";
-				} | Pillar[] | undefined;
+				} | undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -61887,9 +65570,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				};
-				rootHealth?: {
+				rootHealth?: ProjectRootHealth | {
 					readonly status: "unavailable";
-				} | ProjectRootHealth | undefined;
+				} | undefined;
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
@@ -63676,8 +67359,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					id: string;
 					linkType: LinkType;
 					metadata: unknown;
+					releaseReason: string | null;
+					releasedAt: Date | null;
+					releasedBy: string | null;
+					replacedByLinkId: string | null;
+					settled: LinkSettled | null;
+					state: "active" | "released" | "voided";
 					toId: string;
 					toType: LinkEndpointType;
+					updatedAt: Date | null;
+					validFrom: Date | null;
 					workspaceId: string | null;
 				}[];
 				entities: {
@@ -67392,7 +71083,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				events: EventDefinition[];
+				events: ServedEventDefinition[];
 				observationNamespaces: ("ci" | "dev")[];
 				reservedPhases: (".completed" | ".failed" | ".validated")[];
 			};
@@ -68961,6 +72652,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		adminList: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				hideEmptyAutoBoards?: boolean | undefined;
 				layouts?: {
 					render: unknown;
 					type: string;
@@ -70230,6 +73922,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				archivedAt: Date | null;
 				createdAt: Date;
+				declaredHome: DeclaredHome;
 				description: string | null;
 				domain: string | null;
 				id: string;
@@ -70743,7 +74436,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 								yes?: {
 									description?: string | undefined;
 									label?: string | undefined;
@@ -70804,7 +74497,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 							} | {
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
@@ -70834,7 +74527,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 							} | {
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
@@ -70848,7 +74541,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
 								steps?: string[] | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 								url?: string | undefined;
 							} | {
 								answerBy?: string | undefined;
@@ -70879,7 +74572,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								stakes?: "commitment" | "routine" | undefined;
-								urgency?: "today" | "whenever" | undefined;
+								urgency?: "now" | "today" | "whenever" | undefined;
 							} | null | undefined;
 							relationToSubject?: string | undefined;
 							optional?: boolean | undefined;
@@ -70960,7 +74653,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									yes?: {
 										description?: string | undefined;
 										label?: string | undefined;
@@ -71021,7 +74714,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71051,7 +74744,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71065,7 +74758,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									steps?: string[] | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									url?: string | undefined;
 								} | {
 									answerBy?: string | undefined;
@@ -71096,7 +74789,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | null | undefined;
 								relationToSubject?: string | undefined;
 								optional?: boolean | undefined;
@@ -71168,7 +74861,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									yes?: {
 										description?: string | undefined;
 										label?: string | undefined;
@@ -71229,7 +74922,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71259,7 +74952,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
@@ -71273,7 +74966,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									steps?: string[] | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 									url?: string | undefined;
 								} | {
 									answerBy?: string | undefined;
@@ -71304,7 +74997,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									stakes?: "commitment" | "routine" | undefined;
-									urgency?: "today" | "whenever" | undefined;
+									urgency?: "now" | "today" | "whenever" | undefined;
 								};
 								label: string;
 								optionsFrom?: {

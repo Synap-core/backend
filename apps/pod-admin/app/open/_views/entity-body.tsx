@@ -82,6 +82,7 @@ import {
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { SurfacesSection } from "../../_lib/object/surfaces-section";
+import { FIT_PAGE } from "../../_lib/object/content/fit-height";
 import type { StatusKind } from "../../(admin)/components/status-pill";
 
 /** The slice of `entities.get({ includeProfile: true })` the page reads. */
@@ -91,6 +92,8 @@ export type EntityPayload = {
     title?: string | null;
     type?: string | null;
     profileSlug?: string | null;
+    /** Its lifecycle status (the projected status column). */
+    status?: string | null;
     preview?: string | null;
     description?: string | null;
     workspaceId?: string | null;
@@ -257,8 +260,29 @@ function AttachedPageLook({
       content={page.content}
       openInApp={openInApp}
       onRetry={page.retry}
+      // The whole design, never cut under a scroll of its own: the frame
+      // takes the page's height (founder review e870b7f6).
+      fit={FIT_PAGE}
     />
   );
+}
+
+/**
+ * The body document this record's page reads as text (its "Content"), or
+ * null: none, or its body IS its media (a file, a picture). What the
+ * header's Export menu exports, so the two never disagree.
+ */
+export function entityBodyDocumentId(
+  id: string,
+  entity: LoadedEntity,
+  data: EntityPayload
+): string | null {
+  if (!entity.documentId) return null;
+  const { bodyIsMedia } = entityPageMedia(
+    { ...entity, id },
+    data.profile?.uiHints
+  );
+  return bodyIsMedia ? null : entity.documentId;
 }
 
 export function EntityBody({
@@ -279,16 +303,14 @@ export function EntityBody({
    */
   statusInHeader?: boolean;
 }) {
-  const { media, bodyIsMedia } = entityPageMedia(
-    { ...entity, id },
-    data.profile?.uiHints
-  );
-  const body = useDocumentContent(bodyIsMedia ? null : entity.documentId);
+  const { media } = entityPageMedia({ ...entity, id }, data.profile?.uiHints);
+  const bodyDocumentId = entityBodyDocumentId(id, entity, data);
+  const body = useDocumentContent(bodyDocumentId);
   const { title, profileSlug, summary, plan, prose, proseKeys, properties } =
     entityPageOf(entity, data);
   const roles = roleSlugs(data);
   const openInApp = <OpenInAppLink type="entity" id={id} />;
-  const hasBody = Boolean(entity.documentId) && !bodyIsMedia;
+  const hasBody = bodyDocumentId !== null;
   const headerStatus = statusInHeader ? lifecycleStatusOf(plan) : null;
   const facts = (
     <FieldList
@@ -312,7 +334,11 @@ export function EntityBody({
   return (
     <>
       <NextStepBlock
-        step={nextStepOf({ kind: "entity", id }, next, "itsPage")}
+        step={nextStepOf(
+          { kind: "entity", id, profileSlug, status: entity.status ?? null },
+          next,
+          "itsPage"
+        )}
         mark={!statusInHeader}
       />
       {media && (

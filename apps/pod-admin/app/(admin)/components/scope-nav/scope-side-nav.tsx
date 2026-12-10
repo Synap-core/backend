@@ -11,13 +11,17 @@
  *   <name>
  *   Home
  *   Goals ›  Spaces ›  (a project; empty ones omitted)
- *   Display  Data  Engine   the pod's sections, filtered to the scope
- *   Chats ›  ×         (a space; the person may hide them, "Show chats"
- *                       at the foot brings them back)
+ *   Display ›  Data ›  Engine ›   the pod's sections, filtered to the scope
+ *   Chats ›            (a space; always shown)
  *   Settings           (a space)
  *
- * (decision 573c6a88, 9 Dec 2026: the kinds live on Data's map, the
- * processes under Engine, the views under Display.)
+ * Display, Data and Engine ARE the pod sidebar's sections (founder, 9 Dec
+ * 2026: "reuse the same capabilities already done by the main product
+ * sidebar"): the same section views (`sectionFor`, console-nav), the same
+ * row and arrow (`SidebarSection`, `DrawerSection`), the same words and
+ * the same open lists, every door carrying the scope (`scopedSectionView`).
+ * Chats cannot be hidden (founder, 9 Dec 2026: "The chat part should be
+ * kept"); the per-browser hide #1755 kept is forgotten on mount.
  *
  * Widths: ≥ md a 224px column; < md the same rows in a left drawer (a
  * sheet) opened from the top bar's menu button, with 44px rows. States:
@@ -43,39 +47,60 @@ import type {
 import {
   Building2,
   ChevronLeft,
-  Cog,
-  Database,
   House,
-  LayoutDashboard,
   MessagesSquare,
   PanelRight,
   PanelRightDashed,
   Settings,
   Target,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import {
+  activeNavId,
+  activeSectionId,
+  navSection,
+  sectionFor,
+  type NavSectionView,
+} from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useBeside } from "../../../_lib/beside/beside-host";
 import { CATALOGS as BESIDE_CATALOGS } from "../../../_lib/beside/copy";
+import {
+  DrawerSection,
+  SidebarSection,
+  useNavWords,
+  useOpenSections,
+} from "../side-nav";
+import { useConsoleRole } from "../side-nav-role";
+import { NAV_ICONS } from "../nav-icons";
 import { SCOPE_NAV_CATALOGS } from "./copy";
 import {
-  readGroupHidden,
-  writeGroupHidden,
-  type GroupStorage,
-} from "./hidden-groups";
-import { activeRowKey, scopeHref } from "./scope";
+  activeRowKey,
+  scopeGoalsHref,
+  scopeHref,
+  scopedSectionView,
+} from "./scope";
 import { useScopeNav, type ScopeNavState } from "./use-scope-nav";
 
-/** The sections' icons are the pod sidebar's own (`console-nav` NAV_GROUPS). */
-const SECTION_ICONS: Record<SpaceNavSection, LucideIcon> = {
-  display: LayoutDashboard,
-  data: Database,
-  engine: Cog,
-};
+/**
+ * Where #1755 kept a hidden Chats group, per browser. Never read again:
+ * Chats always show, and the key is removed so nothing is left behind.
+ */
+export const RETIRED_HIDDEN_CHATS_KEY = "pod-console.scope-nav.hidden.chats";
+
+/** Forget the retired hide (a storage that throws keeps nothing anyway). */
+export function forgetHiddenChats(
+  storage: Pick<Storage, "removeItem"> | null | undefined
+): void {
+  try {
+    storage?.removeItem(RETIRED_HIDDEN_CHATS_KEY);
+  } catch {
+    // Nothing to forget in a storage that cannot be reached.
+  }
+}
 
 function iconOf(target: SpaceNavTarget): LucideIcon {
   switch (target.kind) {
@@ -84,7 +109,8 @@ function iconOf(target: SpaceNavTarget): LucideIcon {
     case "settings":
       return Settings;
     case "section":
-      return SECTION_ICONS[target.section];
+      // The pod sidebar's own icon (console-nav NAV_GROUPS).
+      return NAV_ICONS[navSection(target.section).icon];
     case "goal":
       return Target;
     case "chat":
@@ -102,40 +128,6 @@ const GROUP_WORD: Record<
   spaces: "scope.group.spaces",
   chats: "scope.group.chats",
 };
-
-function browserStorage(): GroupStorage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The groups the person hid (a space's chats), read after mount so the
- * server render and the first client render agree.
- */
-function useHiddenGroups(): {
-  hidden: ReadonlySet<SpaceNavGroupKey>;
-  setHidden: (group: SpaceNavGroupKey, hide: boolean) => void;
-} {
-  const [hidden, setSet] = useState<ReadonlySet<SpaceNavGroupKey>>(new Set());
-  useEffect(() => {
-    if (readGroupHidden(browserStorage(), "chats")) setSet(new Set(["chats"]));
-  }, []);
-  return {
-    hidden,
-    setHidden: (group, hide) => {
-      writeGroupHidden(browserStorage(), group, hide);
-      setSet((prev) => {
-        const next = new Set(prev);
-        if (hide) next.add(group);
-        else next.delete(group);
-        return next;
-      });
-    },
-  };
-}
 
 type Size = "column" | "sheet";
 
@@ -312,6 +304,7 @@ export function ScopeNavView({
           nav={state.nav}
           retry={state.retry}
           size={size}
+          pathname={pathname}
           active={activeRowKey(state.nav, pathname, search)}
           onNavigate={onNavigate}
         />
@@ -325,6 +318,7 @@ function ReadyNav({
   nav,
   retry,
   size,
+  pathname,
   active,
   onNavigate,
 }: {
@@ -332,11 +326,18 @@ function ReadyNav({
   nav: SpaceNav;
   retry: () => void;
   size: Size;
+  pathname: string;
   active: string | null;
   onNavigate?: () => void;
 }) {
   const t = useT(SCOPE_NAV_CATALOGS);
-  const { hidden, setHidden } = useHiddenGroups();
+  useEffect(() => {
+    try {
+      forgetHiddenChats(window.localStorage);
+    } catch {
+      // No storage: nothing was kept.
+    }
+  }, []);
   const word = (row: SpaceNavRow): string => {
     if (row.label) return row.label;
     switch (row.target.kind) {
@@ -344,8 +345,6 @@ function ReadyNav({
         return t("scope.row.home");
       case "settings":
         return t("scope.row.settings");
-      case "section":
-        return t(`scope.row.${row.target.section}`);
       default:
         return "";
     }
@@ -361,27 +360,20 @@ function ReadyNav({
       onNavigate={onNavigate}
     />
   );
-  const group = (g: SpaceNavGroup) =>
-    hidden.has(g.key) ? null : (
-      <NavGroup
-        key={g.key}
-        title={t(GROUP_WORD[g.key])}
-        rows={g.rows}
-        cap={g.cap}
-        activeKey={active}
-        renderRow={(r) => <li key={r.key}>{row(r)}</li>}
-        size={size}
-        onHide={
-          g.hideable
-            ? {
-                label: t("scope.hide", { group: t(GROUP_WORD[g.key]) }),
-                hide: () => setHidden(g.key, true),
-              }
-            : undefined
-        }
-      />
-    );
-  const hiddenGroups = nav.after.filter((g) => hidden.has(g.key));
+  const group = (g: SpaceNavGroup) => (
+    <NavGroup
+      key={g.key}
+      title={t(GROUP_WORD[g.key])}
+      // A project's Goals heading is the door to its goals map.
+      titleHref={g.key === "goals" ? scopeGoalsHref(nav.scope) : null}
+      onNavigate={onNavigate}
+      rows={g.rows}
+      cap={g.cap}
+      activeKey={active}
+      renderRow={(r) => <li key={r.key}>{row(r)}</li>}
+      size={size}
+    />
+  );
 
   return (
     <>
@@ -403,11 +395,13 @@ function ReadyNav({
       {nav.before.map(group)}
 
       <div className="h-2" aria-hidden />
-      <ul className="flex flex-col gap-px">
-        {nav.sections.map((r) => (
-          <li key={r.key}>{row(r)}</li>
-        ))}
-      </ul>
+      <ScopeSections
+        scope={nav.scope}
+        sections={nav.sections}
+        pathname={pathname}
+        size={size}
+        onNavigate={onNavigate}
+      />
 
       {nav.after.map(group)}
 
@@ -421,22 +415,6 @@ function ReadyNav({
       )}
 
       <div className="mt-auto flex flex-col gap-px pt-3">
-        {/* The way back to a group the person hid: one quiet row each. */}
-        {hiddenGroups.map((g) => (
-          <button
-            key={g.key}
-            type="button"
-            onClick={() => setHidden(g.key, false)}
-            className={[
-              "flex w-full items-center rounded-lg text-left text-foreground/65",
-              CHILD_ROW[size],
-              FOCUS,
-              "hover:bg-content2/50 hover:text-foreground",
-            ].join(" ")}
-          >
-            {t("scope.show", { group: t(GROUP_WORD[g.key]) })}
-          </button>
-        ))}
         {nav.settings && (
           <ul className="flex flex-col gap-px">
             <li>{row(nav.settings)}</li>
@@ -448,23 +426,89 @@ function ReadyNav({
   );
 }
 
+/**
+ * Display, Data and Engine as the pod's sidebar draws them: its section
+ * views for this viewer (`sectionFor`: a section they cannot open is not
+ * drawn), its row and arrow, its words, its open lists (one memory for both
+ * sidebars), each door opened inside the scope. Lit by the pod sidebar's
+ * own reading of the path. No badge: the pod's counts are pod-wide, not the
+ * scope's.
+ */
+function ScopeSections({
+  scope,
+  sections,
+  pathname,
+  size,
+  onNavigate,
+}: {
+  scope: SpaceNavScope;
+  sections: SpaceNavRow[];
+  pathname: string;
+  size: Size;
+  onNavigate?: () => void;
+}) {
+  const role = useConsoleRole();
+  const words = useNavWords();
+  const activeSection = activeSectionId(pathname);
+  const activePage = activeNavId(pathname);
+  const [listOpen, toggle] = useOpenSections(activeSection);
+  const views = sections
+    .map((r) => (r.target.kind === "section" ? r.target.section : null))
+    .filter((id): id is SpaceNavSection => id !== null)
+    .map((id) => sectionFor(navSection(id), role))
+    .filter((v): v is NavSectionView => v !== null)
+    .map((v) => scopedSectionView(scope, v));
+  return (
+    <ul className="flex flex-col gap-px">
+      {views.map((view) => {
+        const id = view.section.id;
+        const label = words.section(view.section);
+        const shared = {
+          view,
+          label,
+          pageLabel: words.page,
+          toggleLabel: words.toggle(listOpen(id), label),
+          activeSection,
+          activePage,
+          badge: undefined,
+          open: listOpen(id),
+          onToggle: () => toggle(id),
+        };
+        return (
+          <li key={id} data-scope-section={id}>
+            {size === "sheet" ? (
+              <DrawerSection {...shared} onNavigate={onNavigate ?? noop} />
+            ) : (
+              <SidebarSection {...shared} rail={false} fit="wide" />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const noop = () => {};
+
 function NavGroup({
   title,
+  titleHref,
+  onNavigate,
   rows,
   cap,
   activeKey,
   renderRow,
   size,
-  onHide,
 }: {
   title: string;
+  /** The group's own page, when it has one: the heading is its door. */
+  titleHref?: string | null;
+  onNavigate?: () => void;
   rows: SpaceNavRow[];
   cap: number;
   activeKey: string | null;
   renderRow: (r: SpaceNavRow) => ReactNode;
   size: Size;
-  /** The group can be hidden: its heading carries the close. */
-  onHide?: { label: string; hide: () => void };
 }) {
   const t = useT(SCOPE_NAV_CATALOGS);
   // The row you are on is never hidden behind "Show more".
@@ -474,29 +518,19 @@ function NavGroup({
   const hidden = rows.length - cap;
   return (
     <div>
-      <div className="flex items-center justify-between pr-1">
-        <p className={HEADING}>{title}</p>
-        {onHide && (
-          <Tooltip
-            content={onHide.label}
-            placement="right"
-            delay={300}
-            closeDelay={0}
+      {titleHref ? (
+        <p className={HEADING}>
+          <Link
+            href={titleHref}
+            onClick={onNavigate}
+            className={["rounded-sm hover:text-foreground", FOCUS].join(" ")}
           >
-            <button
-              type="button"
-              onClick={onHide.hide}
-              aria-label={onHide.label}
-              className={[
-                "mt-2 flex h-6 w-6 items-center justify-center rounded-md text-foreground/50 hover:bg-content2/50 hover:text-foreground",
-                FOCUS,
-              ].join(" ")}
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+            {title}
+          </Link>
+        </p>
+      ) : (
+        <p className={HEADING}>{title}</p>
+      )}
       <ul className="flex flex-col gap-px">
         {shown.map(renderRow)}
         {hidden > 0 && (

@@ -27,7 +27,8 @@
  *   list      → choices: tags (`enum`/`options`/`choicesFrom`, `maxItems`);
  *               apps: app with `multiple`; objects: NOT drawn (the form is
  *               flat by construction): the key is in `unmapped`, the surface
- *               says so and keeps the value as it is
+ *               draws its sub-fields itself; its initial value has each
+ *               bare-string item read as an object (`objectListItems`)
  *   size      → size (bytes; unit, min, max, boundBy)
  *   duration  → duration (seconds; unit, min, max)
  *   app       → app (options with icons, or choicesFrom)
@@ -43,7 +44,11 @@ import type {
   FormFieldOption,
   FormSpec,
 } from "../form-spec/index.js";
-import type { SettingField, SettingsDeclaration } from "./settings.js";
+import {
+  objectListItems,
+  type SettingField,
+  type SettingsDeclaration,
+} from "./settings.js";
 
 /** The display unit a size or a duration takes when it declares none. */
 export const DEFAULT_SIZE_UNIT = "GB";
@@ -164,7 +169,9 @@ export function settingsToFormSpec(
   for (const f of decl?.fields ?? []) {
     const kept =
       current && Object.hasOwn(current, f.key) ? current[f.key] : undefined;
-    const value = kept ?? f.default;
+    // A list of objects starts from object items: a bare string kept from
+    // an older declaration reads as its first choice or app (`objectListItems`).
+    const value = objectListItems(f, kept ?? f.default);
     if (value !== undefined) initial[f.key] = value;
     const field = settingFormField(f);
     if (field) fields.push(field);

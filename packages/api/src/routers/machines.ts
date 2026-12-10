@@ -5,6 +5,7 @@
  * `/device`. This router is the person's view of THEIR computers (and, for a
  * pod admin, `adminList` — everyone's) and the acts on one: rename, set its
  * key lifetime, "Runs scripts", "Installs from the pod", whose computer it is,
+ * add an agent from a template (`addAgent`, the computer picks it up),
  * revoke (which revokes the keys of every agent it hosts and of every
  * installation on it — `revokeMachine`, the one door).
  *
@@ -33,7 +34,12 @@ import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { COMPUTER_BELONGS_TO } from "@synap-core/types/computers";
-import { WORK_PROTOCOLS } from "@synap-core/types/agents";
+import {
+  AGENT_TEMPLATE_SLUG,
+  AGENT_WRITE_MODES,
+  WORK_PROTOCOLS,
+} from "@synap-core/types/agents";
+import { addAgentToComputer } from "../services/agent-add.js";
 import {
   revokeMachine,
   setMachineBelongsTo,
@@ -51,6 +57,13 @@ import {
 } from "../services/machine-roster.js";
 
 const MANAGE_COMPUTER_SIGNED_IN = "Manage a computer while signed in.";
+
+/**
+ * What a key is told when it tries to add an agent: an AI never adds one
+ * here, it asks through `agent/connect` (decision 810fc5ef).
+ */
+export const ADD_AGENT_SIGNED_IN =
+  "Adding an agent to a computer is a person's act, signed in. An AI asks for one through an agent/connect request (POST /api/hub/setup/agent, `synap agents add`), which the person approves.";
 
 const MachineIdShape = z.string().min(1).max(200);
 
@@ -302,6 +315,36 @@ export const machinesRouter = router({
         },
       });
       return { status: "updated" as const, hostsServices: input.enabled };
+    }),
+
+  /**
+   * Add an agent from a template to this computer (founder decision 6d3306dd:
+   * no terminal). The person's click IS the approval: the agent is made on the
+   * computer and ONE `agent_add` host job is queued; the computer collects the
+   * agent's key once while it runs it (`POST /host-jobs/:id/agent-key`). A
+   * second click while the job waits returns it. Signed in, with proof of
+   * presence (it makes a credential); a key is refused, the `agent/connect`
+   * path named. Their own computer only, a pod admin included.
+   */
+  addAgent: credentialProcedure
+    .input(presenceInput)
+    .input(
+      z.object({
+        machineId: MachineIdShape,
+        templateSlug: z.string().regex(AGENT_TEMPLATE_SLUG).max(100),
+        role: z.string().trim().min(1).max(100).nullish(),
+        writeMode: z.enum(AGENT_WRITE_MODES).nullish(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(ctx, ADD_AGENT_SIGNED_IN);
+      return addAgentToComputer({
+        personId: ctx.userId,
+        machineId: input.machineId,
+        templateSlug: input.templateSlug,
+        role: input.role ?? null,
+        writeMode: input.writeMode ?? null,
+      });
     }),
 
   /**

@@ -88,11 +88,11 @@ export function getAgentWaker(): AgentWaker | null {
  * THE HOLE: an agent's Hub writes carry a focus session but NO
  * `automationContext`, so the chain would restart at depth 0 across the agent
  * boundary and loop unbounded. The matcher's own F2 fix already closes that —
- * `deriveSessionChainContext` re-derives the chain from
+ * `sessionChainCause` (`run-session-chain.ts`) re-derives the chain from
  * `focus_sessions.metadata.automationChainContext` when an event has a session
- * and no explicit context — but TODAY only `run-playbook.ts` ever writes that
- * stamp (verified: `rg automationChainContext` hits run-playbook.ts and the
- * matcher, nothing else). An automation-run session carries no stamp.
+ * and no explicit cause. When this module was written only `run-playbook.ts`
+ * wrote that stamp; since R2 the executor stamps an automation run's own
+ * session too (`run-session-chain.ts` names every writer).
  *
  * So this module does NOT add a second counter. It (1) writes the stamp the
  * EXISTING guard already reads, so the depth cap + the cycle guard become
@@ -276,7 +276,7 @@ async function chainStartedAt(chain: AgentWakeChain): Promise<Date | null> {
 
 /**
  * Stamp the causal chain onto the focus session the agent will run in, in the
- * EXACT shape `deriveSessionChainContext` (automation-trigger-matcher.ts) reads.
+ * EXACT shape `sessionChainCause` (`run-session-chain.ts`) reads.
  * This is what makes the existing depth cap + self-cycle guards survive
  * the agent boundary instead of resetting to depth 0.
  *

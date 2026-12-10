@@ -60,7 +60,6 @@ import { openLink } from "../../utils/deep-links.js";
 import { isHttpUrl } from "@synap/shared-utils";
 import {
   ASK_ANSWER_BY_PAST_MESSAGE,
-  ASK_LIMITS,
   ASK_LOOKED_AT_KINDS,
   AnswerProvenanceSchema,
   AskAnswerValueSchema,
@@ -72,22 +71,19 @@ import {
   askFingerprint,
   effectiveSlotAsk,
   type AnswerProvenance,
-  type Ask,
   type AskAnswerValue,
   type AskCause,
   type AskSnapshot,
-  type AskUrgency,
   type PendingRelayedAnswer,
 } from "@synap-core/types/ask";
+import { AskSlotWireFieldsSchema } from "@synap-core/types/ask/envelope";
 import type {
   OutputRefKind,
   SlotAnswerProvenance,
   SlotAnswerValue,
-  SlotAsk,
   SlotAskCause,
   SlotAskLookedAtKind,
   SlotAskSnapshot,
-  SlotAskUrgency,
   SlotBlocks,
   SlotClearedBy,
   SlotPendingRelay,
@@ -170,8 +166,9 @@ import {
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
-  gateAgentRemoval,
   handedOffAgentIds,
+  removeSessionAgent,
+  sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { archivedAnswerHistory } from "./answer-history.js";
@@ -287,8 +284,9 @@ export interface UpdateFocusSessionParams {
    * Take ONE agent off the session roster, through the ONE detach door
    * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
    * and an agent removing ITSELF (a worker refusing a session), apply at once;
-   * an agent removing ANOTHER agent is governed like a hand-off
-   * (`gateAgentRemoval`). Decided before the rest of the patch, as its own act.
+   * an agent removing ANOTHER agent asks its own door
+   * (`focus_session/remove_agent`, `gateAgentRemoval`). Decided before the
+   * rest of the patch, as its own act.
    */
   removeAgentId?: string;
   expectedOutputs?: ExpectedOutput[];
@@ -683,18 +681,6 @@ export const slotClearedByWireSchema = z.union([
   z.object({ capability: z.string().trim().min(1).max(120) }).strict(),
 ]);
 
-/**
- * `unblocksTarget` on the wire (`SlotUnblocksTarget`): exactly ONE key of the
- * same session — an output or a criterion. Whether that key exists is read
- * when the answer re-checks it, never at the parse: an output can be declared
- * after the ask.
- */
-const targetKeySchema = z.string().trim().min(1).max(80);
-export const unblocksTargetWireSchema = z.union([
-  z.object({ output: targetKeySchema }).strict(),
-  z.object({ criterion: targetKeySchema }).strict(),
-]);
-
 export const expectedOutputWireSchema = z.object({
   kind: z.string(),
   label: z.string(),
@@ -733,21 +719,10 @@ export const expectedOutputWireSchema = z.object({
   // half and would reject writes the merge is designed to accept.
   owner: z.enum(["human", "agent"]).optional(),
   blockedReason: z.enum(BLOCKED_REASONS).optional(),
-  why: z.string().max(500).optional(),
-  // WHAT MOVES on the person's answer — the agent's declaration, like `why`
-  // (decision E). Required when an agent hands a slot over
-  // (`slotsMissingUnblocks`), not at the parse: a wholesale patch may carry a
-  // stored slot that predates it.
-  unblocks: z
-    .string()
-    .trim()
-    .min(1)
-    .max(ASK_LIMITS.unblocksMaxChars)
-    .optional(),
-  // The same, as data: the ONE output or criterion of this session the
-  // answer re-checks (`SlotUnblocksTarget`, work-model W5). Optional; the prose
-  // line above is what the person reads.
-  unblocksTarget: unblocksTargetWireSchema.optional(),
+  // The question's fields (why, unblocks, unblocksTarget, subjectKey,
+  // resolvesWhen, lapses, receipts), defined once in `@synap-core/types/ask/
+  // envelope`; shape only, no clock. Who may write each: SERVER_STAMPED below.
+  ...AskSlotWireFieldsSchema.shape,
   // Server-stamped alongside `owner: 'human'` (see `reconcileOwedSince`). It is
   // ON the wire only so a caller round-tripping a stored slot does not lose it
   // at the parse — never so a client can author a time it did not observe; the
@@ -835,15 +810,15 @@ export const expectedOutputWireSchema = z.object({
 }) satisfies z.ZodType<ExpectedOutput, ExpectedOutput>;
 
 /**
- * COMPILE-TIME PARITY between the dependency-free structural mirror in
- * `@synap/playbooks` (`SlotAsk`, `SlotAnswerValue`) and the zod-inferred types
- * of the ONE schema in `@synap-core/types/ask`. MUTUAL assignability: a field
- * added, removed or retyped on either side makes one direction fail, the alias
- * resolves to `never`, and the build stops. (The wire's `satisfies` above only
- * checks one direction per io.)
+ * COMPILE-TIME PARITY between the structural mirrors in `@synap/playbooks`
+ * (`SlotAnswerValue`, `SlotAskSnapshot`…) and the zod-inferred types of the
+ * ONE schema in `@synap-core/types/ask`. MUTUAL assignability: a REQUIRED
+ * field added, removed or retyped on either side makes one direction fail, the
+ * alias resolves to `never`, and the build stops. (The wire's `satisfies`
+ * above only checks one direction per io.) It cannot see an OPTIONAL field
+ * present on one side only: that assigns both ways.
  */
 type _Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const _askParity: _Mutual<SlotAsk, Ask> = true;
 const _answerValueParity: _Mutual<SlotAnswerValue, AskAnswerValue> = true;
 const _askSnapshotParity: _Mutual<SlotAskSnapshot, AskSnapshot> = true;
 const _provenanceParity: _Mutual<SlotAnswerProvenance, AnswerProvenance> = true;
@@ -851,12 +826,8 @@ const _pendingRelayParity: _Mutual<SlotPendingRelay, PendingRelayedAnswer> =
   true;
 const _askCauseParity: _Mutual<SlotAskCause, AskCause> = true;
 void _askCauseParity;
-// The ask's urgency hint, mirrored by hand in `@synap/playbooks`.
-const _urgencyParity: _Mutual<SlotAskUrgency, AskUrgency> = true;
-void _urgencyParity;
 void _provenanceParity;
 void _pendingRelayParity;
-void _askParity;
 void _answerValueParity;
 void _askSnapshotParity;
 // "What I looked at" cites only kinds the ref floor can adjudicate: the leaf's
@@ -1037,6 +1008,22 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The output → subject edge receipt (`satisfy-expected-output.ts`). An agent
   // that could author it would claim a link nobody wrote.
   "subjectEdge",
+  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable,
+  // until the question door (`fileAsk`, A3) is their one writer: it checks an
+  // envelope first (a key's format, a wait on the asker's OWN session, a lapse
+  // at most 14 days out), which a wholesale patch would skip. An agent that
+  // could author them through a patch would keep its question alive past its
+  // lapse, close it on an event of another person's session, or file it under
+  // another question's subject.
+  "subjectKey",
+  "resolvesWhen",
+  "lapsesAt",
+  "onLapse",
+  // The two receipts of a question that closed without an answer. An agent
+  // that could author them would retire its own question as "resolved" or
+  // "merged" with no event and no question behind it.
+  "resolvedBy",
+  "mergedInto",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
@@ -3258,6 +3245,18 @@ export async function updateFocusSession(
   // from this patch (the proposal carries it; approval attaches it) and,
   // when nothing else was asked for, the proposal IS the answer.
   let handOff: AgentHandOffDecision | undefined;
+  if (params.addAgentId !== undefined && !agentUserId) {
+    // A PERSON's own add asks no governance, but THE route's refusal for the
+    // session, as the person's tRPC door does (`sessionHandOffRefusal`): an
+    // agent that does not take the session's work is refused by name, never
+    // put on to read as "agent not running".
+    const refused = await sessionHandOffRefusal({
+      ownerId: userId,
+      sessionId,
+      agentId: params.addAgentId.trim(),
+    });
+    if (refused) return { status: "denied", reason: refused.line };
+  }
   if (params.addAgentId !== undefined) {
     const [handedTo] = handedOffAgentIds(agentUserId, [params.addAgentId]);
     if (handedTo && agentUserId) {
@@ -3292,36 +3291,23 @@ export async function updateFocusSession(
   // ROSTER REMOVAL — one agent off the roster (`removeAgentId`), decided and
   // applied here as its own act, so it never rides the update membrane: a
   // person, or an agent removing ITSELF (a worker refusing the session),
-  // applies at once; an agent removing ANOTHER agent asks the hand-off's
-  // governance (`gateAgentRemoval`: propose unless a rule says auto). When
-  // nothing else was asked for, its outcome IS the answer.
+  // applies at once; an agent removing ANOTHER agent asks its own door
+  // (`focus_session/remove_agent`: propose unless a rule for it says auto).
+  // One path with the Hub PATCH door (`removeSessionAgent`). When nothing
+  // else was asked for, its outcome IS the answer.
   let removal: AgentHandOffDecision | undefined;
   if (params.removeAgentId !== undefined) {
-    const removing = params.removeAgentId.trim();
+    const removed = await removeSessionAgent({
+      userId,
+      agentUserId,
+      session: existing,
+      agentId: params.removeAgentId,
+    });
     params = { ...params, removeAgentId: undefined };
-    let roster = Array.isArray(existing.agentIds) ? existing.agentIds : [];
-    if (agentUserId && removing !== agentUserId) {
-      removal = await gateAgentRemoval({
-        userId,
-        agentUserId,
-        workspaceId: existing.workspaceId,
-        sessionId,
-        goal: existing.goal,
-        title: existing.title,
-        agentId: removing,
-      });
-      if (removal.status === "denied") {
-        return { status: "denied", reason: removal.reason };
-      }
-    }
-    if (!removal || removal.status === "granted") {
-      const { detachSessionAgent } = await import("./attach-session-agent.js");
-      const detached = await detachSessionAgent({
-        sessionId,
-        agentId: removing,
-        userId,
-      });
-      if (detached.status === "detached") roster = detached.agentIds;
+    removal = removed.removal;
+    const roster = removed.agentIds;
+    if (removal?.status === "denied") {
+      return { status: "denied", reason: removal.reason };
     }
     if (!patchAsksForMore(params, criteriaChange)) {
       if (removal?.status === "proposed") {

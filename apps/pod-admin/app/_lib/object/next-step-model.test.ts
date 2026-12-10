@@ -13,6 +13,35 @@ const rule = { kind: "automation", id: ID };
 const thing = { kind: "entity", id: ID };
 
 describe("nextStepOf — the mark and the one act pod admin offers", () => {
+  it("a step only a person takes is a move in place, from the status the page read (founder review e870b7f6)", () => {
+    const next = objectNextOf("entity", {
+      nextMove: {
+        kind: "step",
+        actor: "user",
+        label: "Your move: Approved",
+        reason: "r",
+        to: "approved",
+        personOnly: true,
+      },
+    });
+    const design = {
+      ...thing,
+      profileSlug: "ui-design",
+      status: "in-review",
+    };
+    for (const where of ["itsPage", "row"] as const) {
+      expect(nextStepOf(design, next, where)?.act).toEqual({
+        kind: "move",
+        entityId: ID,
+        profileSlug: "ui-design",
+        from: "in-review",
+        to: "approved",
+      });
+    }
+    // Without the status it was read in, nothing is moved blind.
+    expect(nextStepOf(thing, next, "itsPage")?.act).toBeNull();
+  });
+
   it("nothing next draws nothing; not read draws an unmeasured mark, no act", () => {
     expect(nextStepOf(rule, null, "row")).toBeNull();
     const unread = nextStepOf(rule, undefined, "row");

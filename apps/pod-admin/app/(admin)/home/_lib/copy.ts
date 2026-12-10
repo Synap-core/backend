@@ -14,8 +14,6 @@ import {
 
 export const en = {
   title: "Home",
-  "description.admin":
-    "What your AIs did, what waits for you, and how it runs.",
   "description.member": "What your AIs did and what waits for you.",
   "brief.title": "Morning brief",
   "brief.hint": "From your AIs, {when}",
@@ -79,8 +77,6 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   title: "Accueil",
-  "description.admin":
-    "Ce que vos IA ont fait, ce qui vous attend, et l’état du service.",
   "description.member": "Ce que vos IA ont fait et ce qui vous attend.",
   "brief.title": "Le point du matin",
   "brief.hint": "De vos IA, {when}",

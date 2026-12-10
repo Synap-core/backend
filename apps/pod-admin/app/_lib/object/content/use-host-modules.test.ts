@@ -261,7 +261,7 @@ describe("withKitLayers — a cell's kit layers, read on demand", () => {
   });
 });
 
-describe("kitLayersToRead — the layers a cell reaches (frame contract 20)", () => {
+describe("kitLayersToRead — the layers a cell reaches (frame contract 26)", () => {
   const KIT =
     'import { Icon } from "@synap/kit/shared";\nexport const Card = Icon;';
   const BOARD = 'import { Card } from "@synap/kit";\nexport default Card;';

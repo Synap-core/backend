@@ -362,7 +362,7 @@ describe("a plan that is rolled back keeps its domain, and says so", () => {
       workspaceId: WS,
       workspaceRole: "owner",
       entityCaller: { update: async () => ({}) },
-      proposal: { id: PROPOSAL, sessionId: null },
+      proposal: { id: PROPOSAL, sessionId: null, agentUserId: null },
     }).compensate(applied);
     expect(
       report.notCompensated.map((r) => `${r.kind}:${r.id}`).sort()

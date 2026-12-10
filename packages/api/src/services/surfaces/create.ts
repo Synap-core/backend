@@ -34,8 +34,11 @@ import { checkLinkEndpointVisible } from "../../routers/hub-protocol/rest/link-e
 import type { Context } from "../../context.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertCellBindable } from "../renderers/renderer-target-checks.js";
-import { materializeApprovedDocument } from "../proposals/materialize-approved-document.js";
-import { checkHtmlPage } from "@synap/database";
+import {
+  draftingAgentOf,
+  materializeApprovedDocument,
+} from "../proposals/materialize-approved-document.js";
+import { checkHtmlPage, unfiledAskDefinitionRefusal } from "@synap/database";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import {
@@ -173,6 +176,14 @@ export async function createSurface(
   const spec = input.spec ?? {};
   const specProblem = surfaceSpecProblem(input.body, spec);
   if (specProblem) return refuse(400, specProblem);
+  // This door does not file questions: an agent's markdown holding a question
+  // DEFINITION is refused here, before the gate, never carried raw by the
+  // proposal (`ask-definition-guard.ts`; document 73ea9b5d was stored so).
+  const unfiled =
+    input.body === "document" && typeof spec.content === "string"
+      ? unfiledAskDefinitionRefusal([spec.content], actor.agentUserId)
+      : null;
+  if (unfiled) return refuse(400, unfiled);
   const metaProblem = attachmentMetaProblem(input);
   if (metaProblem) return refuse(400, metaProblem);
   const pageWarnings = htmlPageWarnings(input.body, spec);
@@ -460,6 +471,9 @@ async function makeBody(input: {
           userId: owner,
           workspaceId,
           sourceProposalId: input.proposalId,
+          // The agent's words: a proposal filed before the door's refusal
+          // that still holds a question definition is refused at approval.
+          draftedByAgentUserId: draftingAgentOf(input.agentUserId, owner),
           ...("reads" in page && page.reads
             ? { metadata: { reads: page.reads } }
             : {}),

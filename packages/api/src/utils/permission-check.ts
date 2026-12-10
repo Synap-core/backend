@@ -335,9 +335,10 @@ function isFocusSessionCriteriaUpdate(
  * the stamp here and force the write to a PROPOSAL (decideAgentPolicy rung 2.1)
  * even when the action would otherwise auto-approve.
  *
- * Mirrors the F2 depth-floor's `deriveSessionChainContext` (automation-trigger-
- * matcher.ts): a session-keyed governance property the write-side gate re-derives
- * from the session because the agent's Hub call cannot carry it explicitly.
+ * Mirrors the F2 depth-floor's `sessionChainCause` (@synap/jobs
+ * run-session-chain.ts): a session-keyed governance property the write-side
+ * gate re-derives from the session because the agent's Hub call cannot carry
+ * it explicitly.
  *
  * Best-effort: a lookup failure degrades to `false` (no forced proposal) rather
  * than blocking the write — the caller's own `forcePropose` and the rest of the
@@ -3655,15 +3656,20 @@ export function buildProposalSummary(
   }
   // focus_session HAND-OFF — an agent putting another agent on the roster
   // (`services/focus-sessions/agent-hand-off.ts`). Names who gets the work.
-  if (subjectType === "focus_session" && action === "assign_agent") {
+  // Its other half, `remove_agent` (`gateAgentRemoval`), names who is taken
+  // off; an `assign_agent` filed before that door existed carries
+  // `removeAgentId` and reads the same.
+  if (
+    subjectType === "focus_session" &&
+    (action === "assign_agent" || action === "remove_agent")
+  ) {
     const name = sessionLabelOf(data);
     const agent =
       typeof data.agentName === "string" && data.agentName.trim()
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
-    // The other half of the roster (`gateAgentRemoval`): taking one agent off.
-    if (typeof data.removeAgentId === "string") {
+    if (action === "remove_agent" || typeof data.removeAgentId === "string") {
       return name
         ? `Take ${agent} off ${noun} "${name}"`
         : `Take ${agent} off a ${noun}`;

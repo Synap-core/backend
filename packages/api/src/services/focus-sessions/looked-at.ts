@@ -20,7 +20,7 @@ import {
   automations,
   playbooks,
 } from "@synap/database/schema";
-import type { SlotAsk, SlotAskLookedAt } from "@synap/playbooks";
+import type { SlotAskLookedAt, SlotAskRead } from "@synap/playbooks";
 // The BARREL: importing it runs `registry.ts`'s registrations, without which
 // `scopedDb` throws on every table.
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -72,7 +72,7 @@ async function visibleNames(
  * none has any.
  */
 export async function resolveLookedAtForReader<
-  T extends { ask?: SlotAsk | null },
+  T extends { ask?: SlotAskRead | null },
 >(userId: string, items: T[]): Promise<T[]> {
   const all = items.flatMap((i) => i.ask?.lookedAt ?? []);
   if (all.length === 0) return items;

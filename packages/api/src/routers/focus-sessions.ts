@@ -121,6 +121,7 @@ import {
   ASK_INVALID_PREFIX,
   PROVIDE_SECRET_USES,
   SLOT_MOVED_ON_PHRASES,
+  askSlotAnswer,
 } from "@synap-core/types/ask";
 import { SLOT_ANSWER_TEXT_MAX } from "../services/focus-sessions/answer-slot.js";
 import {
@@ -349,6 +350,14 @@ const AnswerOutputInputSchema = z
     rejectRelayed: z.literal(true).optional(),
     /** With `rejectRelayed`: a slotless room question (its message id). */
     questionId: z.string().uuid().optional(),
+    /**
+     * Answer only a question that is still OPEN (the person's, not answered,
+     * no relay waiting), checked under the answer's lock: an answer given
+     * meanwhile refuses this one (CONFLICT, nothing written), never written
+     * over it. A block's action sends it (`@synap-core/types/actions`
+     * `answer-ask`); absent, a re-answer archives the first as before.
+     */
+    requireOpen: z.literal(true).optional(),
   })
   .superRefine((v, ctx) => {
     const issue = answerDoorInputIssue(v);
@@ -1915,6 +1924,52 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
+   * contract 23): the stored slot (its answer included), the asker and the
+   * viewer's role, what `getLean` leaves out and an ask card draws from
+   * (`askEmbedRead`). The same floor and the same role as `get`
+   * (`sessionReadableWhere`, `withViewerRole`), the same participants
+   * (`withSessionParticipants`), folded by `askSlotAnswer` so nothing else
+   * of the session crosses. A session the viewer cannot read, or a slot it
+   * does not name (or names twice), is NOT_FOUND: an error, never an empty
+   * question.
+   */
+  askSlot: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        slot: z.string().trim().min(1).max(500),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      const row = await db.query.focusSessions.findFirst({
+        where: and(
+          eq(focusSessions.id, input.id),
+          sessionReadableWhere({ userId, roster: rosterReadFor(ctx) })
+        ),
+      });
+      if (!row) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.id} not found`,
+        });
+      }
+      const staffed = await withSessionParticipants(row, userId);
+      const answer = askSlotAnswer(
+        { ...staffed, viewerRole: withViewerRole(row, userId).viewerRole },
+        input.slot
+      );
+      if (!answer) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.id} has no one question "${input.slot}"`,
+        });
+      }
+      return answer;
+    }),
+
+  /**
    * The deploys a person approved on any of the owner's sessions, by commit
    * (C8): the gate read that `getLean` leaves out. Same read as Hub
    * `?detail=deploys` and MCP `detail:'deploys'`.
@@ -2246,7 +2301,8 @@ export const focusSessionsRouter = router({
    * THE route's refusal first (`sessionHandOffRefusal`, the rule every hand-off
    * door asks): a paused agent, one that does not act for the person, or one
    * whose template and computer do not take this session's work
-   * (`wrong_work`) is refused by name and nothing is written.
+   * (`wrong_work`) is refused by name, its reason as `data.reasonCode`, and
+   * nothing is written.
    *
    * `removeAgentId` HANDS OVER: the agent it replaces (the one nobody runs)
    * comes off the roster in the same act, through the ONE detach door
@@ -2284,7 +2340,14 @@ export const focusSessionsRouter = router({
         agentId: input.agentId,
       });
       if (refused) {
-        throw new TRPCError({ code: "PRECONDITION_FAILED", message: refused });
+        // The typed reason rides `data.reasonCode` (init-trpc.ts), so a
+        // person's surface words it (`resolveRouteRefusalLine`, en + fr);
+        // the message stays the agent-facing sentence for other callers.
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: refused.line,
+          cause: { reasonCode: refused.reason },
+        });
       }
       const { attachSessionAgent, detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
@@ -3575,6 +3638,7 @@ export const focusSessionsRouter = router({
         expectedGranteeId: input.expectedGranteeId,
         secretUses: input.secretUses,
         confirmRelayed: input.confirmRelayed,
+        ...(input.requireOpen ? { requireOpenAsk: true } : {}),
       });
       if (result.status === "answered") return { ok: true as const, ...result };
       throw new TRPCError(

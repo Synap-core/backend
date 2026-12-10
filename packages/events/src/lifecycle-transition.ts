@@ -94,9 +94,10 @@ import {
   settleTransitionOutbox,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import type {
-  AnyTransitionPayload,
-  TransitionSubjectType,
+import {
+  chainCauseOf,
+  type AnyTransitionPayload,
+  type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
 
@@ -148,6 +149,11 @@ export function isDualEmittedStatusUpdate(
 
 /** The emit options a mover passes; stored on the outbox row and replayed. */
 export interface TransitionEmitContext {
+  /**
+   * The older carrier of an automation's chain, READ for one release: outbox
+   * rows owed before R2 still hold it. Since R2 the move carries its chain
+   * itself (`transition.cause`), and nothing writes this.
+   */
   automationContext?: SideEffectPayload["automationContext"];
   correlationId?: string;
 }
@@ -240,6 +246,13 @@ export async function emitLifecycleTransition(
     }
   }
 
+  // ONE CHAIN (reactions plan R2): the move's own cause (a reaction's, or an
+  // automation's since R2), else the chain an outbox row owed before R2
+  // stored beside it. The matcher counts the same depth the reactions engine
+  // counts, whichever engine made the move.
+  const cause = t.cause ?? chainCauseOf(opts);
+  const chain = cause ? { cause } : {};
+
   const delivered = [...progress.delivered];
   const failures: string[] = [];
   const fanOut = async (prefix: string, payload: SideEffectPayload) => {
@@ -263,7 +276,7 @@ export async function emitLifecycleTransition(
       workspaceId: t.workspaceId,
       sessionId: t.sessionId,
       eventId,
-      automationContext: opts.automationContext,
+      ...chain,
       // `data` is an untyped record, so the catalog-declared filter key is
       // named HERE, at the emit, where the tripwire
       // `entity-emits-carry-declared-filter-keys` can see it — the entity's
@@ -279,7 +292,7 @@ export async function emitLifecycleTransition(
         userId: actorId,
         workspaceId: t.workspaceId,
         sessionId: t.sessionId,
-        automationContext: opts.automationContext,
+        ...chain,
         data: {
           profileSlug: t.profileSlug ?? undefined,
           // The matcher's fingerprint names it: two identical A→S moves are
@@ -307,7 +320,7 @@ export async function emitLifecycleTransition(
       workspaceId: t.workspaceId,
       sessionId: t.sessionId,
       eventId,
-      automationContext: opts.automationContext,
+      ...chain,
       data,
     } as SideEffectPayload);
   }

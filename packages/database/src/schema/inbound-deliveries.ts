@@ -2,7 +2,8 @@
  * Inbound webhook DELIVERIES (0372, pipeline-health plan 12d8dab9 W1).
  *
  * One row per authenticated delivery to the generic inbound door
- * (`POST /api/webhooks/inbound/:subscriptionId`), written BEFORE the door
+ * (`POST /api/webhooks/inbound/:subscriptionId`), or to a door with no
+ * inbound source (`source`, 0500: the n8n inbox), written BEFORE the door
  * answers 200. The automation event is fanned out FROM the row
  * (`dispatchInboundDelivery`, @synap/events); a fan-out that does not reach
  * the queue leaves the row owed with a backoff and the sweeper delivers it.
@@ -27,9 +28,16 @@ export const inboundDeliveries = pgTable(
   "inbound_deliveries",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    subscriptionId: uuid("subscription_id")
-      .notNull()
-      .references(() => webhookSubscriptions.id, { onDelete: "cascade" }),
+    /**
+     * The inbound source it was posted to (the generic door). NULL = a door
+     * with no source, named by `source` (0500); exactly one of the two is set.
+     */
+    subscriptionId: uuid("subscription_id").references(
+      () => webhookSubscriptions.id,
+      { onDelete: "cascade" }
+    ),
+    /** The door, when there is no inbound source: `n8n` (0500). */
+    source: text("source"),
     /** The subscription's owner: the event's actor, and the read floor. */
     userId: text("user_id").notNull(),
     /** The subscription's space when it was received (NULL = none: nothing can fire). */
@@ -61,6 +69,11 @@ export const inboundDeliveries = pgTable(
     deliveryUq: uniqueIndex("inbound_deliveries_delivery_uq")
       .on(table.subscriptionId, table.deliveryId)
       .where(sql`${table.deliveryId} IS NOT NULL`),
+    sourceDeliveryUq: uniqueIndex("inbound_deliveries_source_delivery_uq")
+      .on(table.source, table.userId, table.deliveryId)
+      .where(
+        sql`${table.subscriptionId} IS NULL AND ${table.deliveryId} IS NOT NULL`
+      ),
     pendingIdx: index("inbound_deliveries_pending_idx")
       .on(table.receivedAt)
       .where(sql`${table.dispatchedAt} IS NULL`),

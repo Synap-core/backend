@@ -8,13 +8,16 @@
  * 9 Dec 2026, decision 573c6a88, replacing the kind / process / view rows
  * of plan c3968cb8 S1):
  *
- *   a space    Home · Display · Data · Engine · Chats (the person may hide
- *              them) · Settings
+ *   a space    Home · Display · Data · Engine · Chats · Settings
  *   a project  Home · Goals · Spaces · Display · Data · Engine
  *
- * Display, Data and Engine open the pages of the pod's sidebar filtered to
- * the scope: the kinds live on Data's map, the processes under Engine, the
- * views under Display. A project has no settings page in pod admin yet, so
+ * Chats always show (founder, 9 Dec 2026: "The chat part should be kept";
+ * the per-browser hide of #1755 left no way back, and is gone).
+ *
+ * Display, Data and Engine open the pages of the pod's sidebar inside the
+ * scope (each host filters what its pages can; the rest open whole, the
+ * scope's sidebar kept): the kinds live on Data's map, the processes under
+ * Engine, the views under Display. A project has no settings page in pod admin yet, so
  * it lists none (a door to nothing is worse than none).
  *
  * The output names TARGETS, never URLs: each host maps a target to its own
@@ -76,12 +79,6 @@ export interface SpaceNavGroup {
   rows: SpaceNavRow[];
   /** How many rows show before "Show all". */
   cap: number;
-  /**
-   * The person may hide this group from the sidebar (a space's chats,
-   * founder's answer of 9 Dec 2026). The host keeps the choice and offers
-   * the way back.
-   */
-  hideable: boolean;
 }
 
 /** The parts `spaceNav` reads; a failed one is named in `unavailable`. */
@@ -129,7 +126,7 @@ export function spaceNav(
   const after: SpaceNavGroup[] = [];
 
   if (space) {
-    // ── Chats: doors to their pages (decision fca43968), hideable ─────
+    // ── Chats: doors to their pages (decision fca43968), always shown ─
     const chats = (shape.chats ?? [])
       .filter((c) => (c.title ?? "").trim().length > 0)
       .map((c): SpaceNavRow => ({
@@ -142,7 +139,6 @@ export function spaceNav(
         key: "chats",
         rows: chats,
         cap: SPACE_NAV_CAP,
-        hideable: true,
       });
   } else {
     // ── A project: its goals, the spaces it uses ─────────────────────
@@ -156,7 +152,6 @@ export function spaceNav(
         key: "goals",
         rows: goals,
         cap: SPACE_NAV_CAP,
-        hideable: false,
       });
     const spaces = [...(shape.spaces ?? [])]
       .sort(byName)
@@ -170,7 +165,6 @@ export function spaceNav(
         key: "spaces",
         rows: spaces,
         cap: SPACE_NAV_CAP,
-        hideable: false,
       });
   }
 

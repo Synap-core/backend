@@ -273,7 +273,10 @@ export function restingControls(
  * The rows folded behind "more settings": none while the form fits its
  * budget; over it, every row the tool sets by itself (a declared default,
  * not required). What needs the person (required, no default) stays in
- * view; the form also keeps in view a folded row the pod refused. Read once
+ * view, and so do a list of rows and a location: what the tool works on
+ * (the recorder's apps) and where its data lives are the person's choice,
+ * never a tuning knob, even with a default. The form also keeps in view a
+ * folded row the pod refused. Read once
  * when the form opens (the form latches it), so a row never vanishes while
  * the person types.
  */
@@ -287,12 +290,9 @@ export function foldedKeys(
   if (total <= FORM_CONTROL_BUDGET) return new Set();
   const out = new Set<string>();
   for (const r of rows) {
-    const key = r.kind === "field" ? r.field.key : r.setting.key;
-    const required =
-      r.kind === "field"
-        ? r.field.required === true
-        : r.setting.required === true;
-    if (Object.hasOwn(defaults, key) && !required) out.add(key);
+    if (r.kind === "objectList" || r.field.type === "computer-folder") continue;
+    const { key, required } = r.field;
+    if (Object.hasOwn(defaults, key) && required !== true) out.add(key);
   }
   return out;
 }
@@ -407,6 +407,39 @@ export function initialDraft(
       r.kind === "field" ? fieldDraft(r.field, v) : objectRows(r.setting, v);
   }
   return draft;
+}
+
+type ObjectSubField = Extract<
+  NonNullable<SettingField["items"]>,
+  { type: "object" }
+>["fields"][number];
+
+/**
+ * Is this sub-field drawn for this row? DISPLAY ONLY (`showWhen`, the pod
+ * never refuses a value for it): shown when its sibling's chosen option is
+ * known and carries the tag. When it cannot tell (nothing chosen yet, or the
+ * sibling's choices are not known here: a `choicesFrom` sibling is typed in
+ * this form), shown only when the row already holds a value for it, so a
+ * kept value stays visible and editable without the field showing on every
+ * row (the recorder's title filter on Claude and Mail).
+ */
+export function subFieldShown(
+  sub: ObjectSubField,
+  row: Record<string, string | boolean>,
+  subs: readonly ObjectSubField[]
+): boolean {
+  const when = sub.showWhen;
+  if (!when) return true;
+  const sibling = subs.find((s) => s.key === when.field);
+  const chosen = row[when.field];
+  const held = row[sub.key];
+  const holdsValue = held !== undefined && held !== "" && held !== false;
+  const option =
+    sibling?.options && typeof chosen === "string" && chosen !== ""
+      ? sibling.options.find((o) => o.value === chosen)
+      : undefined;
+  if (!option) return holdsValue;
+  return (option.tags ?? []).includes(when.tag);
 }
 
 /** A blank sub-field row for a list of objects (each sub-field's default). */
@@ -659,7 +692,8 @@ export function consentFor(
 // ── An installation's marks ─────────────────────────────────────────────────
 
 /**
- * What an installation row says, in order of what a person acts on: the
+ * What an installation row says, in order of what a person acts on: why a
+ * planned one has not started (`waiting`), the
  * pod's word on a pod-filed ask that needs them (`statusDetail`), then why it
  * is not healthy (`healthDetail`), then the tool's own state when it is not
  * simply running, then a broken post-install block. Each is a fact the pod
@@ -668,12 +702,16 @@ export function consentFor(
 export function installationNotes(
   row: InstallationRow
 ): Array<
+  | { kind: "waiting"; text: string }
   | { kind: "statusDetail"; text: string }
   | { kind: "health"; text: string }
   | { kind: "tool"; state: "paused" | "stopped"; reason: string | null }
   | { kind: "postInstallProblem"; text: string }
 > {
   const out: ReturnType<typeof installationNotes> = [];
+  // A planned install that has not started says why, first (the pod derives
+  // it: the switch, the key, the computer's runner, or queued).
+  if (row.waiting) out.push({ kind: "waiting", text: row.waiting.text });
   if (row.statusDetail)
     out.push({ kind: "statusDetail", text: row.statusDetail });
   // A stopped tool's reason IS the degraded health's detail: said once.

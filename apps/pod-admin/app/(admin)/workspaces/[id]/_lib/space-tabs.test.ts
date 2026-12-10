@@ -1,10 +1,11 @@
 /**
  * The space page opens on its Home (wave eb60e1fd lane H: what is bound, else
  * the invitation to make one): the first tab is the default `UrlTabs` lands
- * on. Its Map tab left (decision 573c6a88: the space's Data and Engine are
- * its maps, and an old map link lands there); every other tab stays. The
- * page builds its tabs in this order, reads at the project page's width on
- * its Home, tells a missing space from a failed read, and says every word
+ * on. The space map is drawn on the Home, under it (founder, 9 Dec 2026:
+ * "I really wanted to back the map view"), so there is no Map tab and an
+ * old `?tab=map` link shows the Home; every other tab stays. The page
+ * builds its tabs in this order, reads at the project page's width on its
+ * Home, tells a missing space from a failed read, and says every word
  * through its catalog.
  */
 import { readFileSync } from "node:fs";
@@ -12,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { catalogProblems, createT } from "@synap-core/types/i18n";
 import { SPACE_MAP_CATALOGS } from "../../../../_lib/space-map/copy";
+
 import {
   SPACE_TABS,
   spacePageWidth,
@@ -19,6 +21,8 @@ import {
   spaceTabHref,
   spaceTabShown,
 } from "./space-tabs";
+
+const { en, fr } = SPACE_MAP_CATALOGS;
 
 const source = (path: string) =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
@@ -36,20 +40,32 @@ describe("the space page's tabs", () => {
     ]);
   });
 
-  it("are the order the page draws; an old map link goes to the space's section", () => {
+  it("are the order the page draws; the Home holds the space map under it", () => {
     const page = readFileSync(
       fileURLToPath(new URL("../page.tsx", import.meta.url)),
       "utf8"
     );
     expect(page).toContain("tabs={SPACE_TABS.map((key) => tabsByKey[key])}");
-    expect(page).not.toContain("<SpaceMap");
-    expect(page).toMatch(/mapLinkDestination\(\s*\{ kind: "workspace", id \}/);
-    expect(page).toContain("router.replace(mapLink)");
-    // The Home is mounted on the page's scope, with the picker as its door
-    // (an undrawable Home's "Choose another Home"; lane H3).
-    expect(page).toMatch(
-      /<ScopeHome\s+scope=\{homeScope\}\s+onChooseHome=\{\(\) => setPicking\(true\)\}\s*\/>/
+    const home = page.slice(
+      page.indexOf('key: "home"'),
+      page.indexOf('key: "overview"')
     );
+    // The Home is mounted on the page's scope, with its picker control
+    // (the invitation's and an undrawable Home's door; lane H3).
+    expect(home).toMatch(
+      /<ScopeHome\s+scope=\{homeScope\}\s+control=\{homeControl\}\s+projectFilter=\{projectFilter\}\s+holdForFilter=\{holdForFilter\}\s+onShowAll=\{\(\) => setProject\(null\)\}\s*\/>/
+    );
+    // The map the Map tab drew before #1755, the same cell, under the Home,
+    // focused by the link's ?layer=.
+    expect(home).toMatch(
+      /<SpaceMap\s+anchor=\{\{ kind: "workspace", id: ws\.id \}\}/
+    );
+    expect(home.indexOf("<ScopeHome")).toBeLessThan(home.indexOf("<SpaceMap"));
+    expect(home).toContain("layer={layer}");
+    expect(page).toContain('parseMapLayer(searchParams.get("layer"))');
+    // An old map link stays on this page (no redirect to Data any more).
+    expect(page).not.toContain("router.replace(");
+    expect(page.match(/<SpaceMap\b/g)).toHaveLength(1);
   });
 
   it("never prints the space's raw id under its title (finding d63cb782)", () => {
@@ -77,7 +93,8 @@ describe("the space page's width follows the tab shown", () => {
 
   it("the page's shell takes that width", () => {
     const page = source("../page.tsx");
-    expect(page).toContain('spacePageWidth(searchParams.get("tab"))');
+    expect(page).toContain("spacePageWidth(tab)");
+    expect(page).toContain('const tab = searchParams.get("tab")');
     expect(page).toContain("<PageShell width={width}>");
   });
 });
@@ -154,10 +171,39 @@ describe("the space page says every word through its catalog", () => {
       "space.tab.apiKeys",
       "space.tab.connections",
       "space.tab.governance",
-      "space.back",
       "space.tabs.label",
     ]) {
       expect(page).toContain(`t("${key}")`);
     }
+  });
+
+  it("the page draws no back button of its own: the sidebar's Your pod is the way back", () => {
+    const page = source("../page.tsx");
+    for (const gone of [
+      "space.back",
+      "ArrowLeft",
+      "router.push",
+      "useRouter",
+    ]) {
+      expect(page).not.toContain(gone);
+    }
+    // The catalogs lost the key with the button.
+    expect(en).not.toHaveProperty("space.back");
+    expect(fr).not.toHaveProperty("space.back");
+  });
+
+  it("the header mark is the shared one, read from settings.identity", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain("<IdentityMark");
+    expect(page).toContain("settingsIdentity(ws.settings)");
+    expect(page).not.toContain("colorForWorkspace");
+    expect(page).not.toContain("workspaceInitial");
+  });
+
+  it("the project filter is the page's ?project=, offered on the Home tab only", () => {
+    const page = source("../page.tsx");
+    expect(page).toContain("PROJECT_PARAM");
+    expect(page).toContain("filterApplies(spaceTabShown(tab), home.state)");
+    expect(page).toContain("projectFilter={projectFilter}");
   });
 });

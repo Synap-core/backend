@@ -122,6 +122,7 @@ vi.mock(
                 os: "darwin",
                 arch: "arm64",
                 installsFromPod: true,
+                hostRunnerKey: true,
               },
             ]
           : [],

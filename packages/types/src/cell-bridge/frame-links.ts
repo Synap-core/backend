@@ -197,6 +197,12 @@ export const FRAME_OPEN_KINDS = [
   "track",
   "proposal",
   "workspace",
+  // The machinery's own pages (frame contract 24): a command bar opens the
+  // capability, tool or skill behind an action, or an automation.
+  "capability",
+  "tool",
+  "skill",
+  "automation",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];
 

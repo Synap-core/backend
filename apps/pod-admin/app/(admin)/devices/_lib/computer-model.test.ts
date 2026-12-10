@@ -434,19 +434,21 @@ describe("Takes — the work a computer takes", () => {
     ]);
   });
 
-  it("says what it takes and what that refuses", () => {
+  it("says what it takes, in plain words", () => {
     expect(takesLine({ name: "devbox", takes: null })).toBe(
-      "devbox takes all work handed to its agents."
+      "devbox takes every kind of work."
     );
     expect(takesLine({ name: "devbox", takes: ["code"] })).toBe(
-      "devbox takes code work only. A hand-off of other work to its agents is refused."
+      "devbox takes code work only."
     );
     expect(takesLine({ name: "devbox", takes: [] })).toBe(
-      "devbox takes no work: a hand-off to its agents is refused."
+      "devbox takes no work."
     );
     expect(takesSavedLine("devbox", ["work-folder"])).toBe(
       "devbox now takes playbook runs over pod data only"
     );
-    expect(takesSavedLine("devbox", null)).toBe("devbox takes all work again");
+    expect(takesSavedLine("devbox", null)).toBe(
+      "devbox takes every kind of work again"
+    );
   });
 });

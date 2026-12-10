@@ -14,6 +14,7 @@ import { settingsToFormSpec } from "@synap-core/types/capability-manifest";
 import {
   afterAnswer,
   choicesNote,
+  foldedKeys,
   consentFor,
   folderAccessOf,
   folderHolding,
@@ -26,6 +27,7 @@ import {
   sameSetting,
   settingsToSend,
   sizeCeiling,
+  subFieldShown,
   type InstallConsent,
   type LocationTarget,
 } from "./model";
@@ -532,6 +534,23 @@ describe("an installation's notes and mark", () => {
       "postInstallProblem",
     ]);
   });
+
+  // Rules out: a planned install sitting with nothing explaining it (the
+  // founder's first screen-recorder install, 9 Dec 2026).
+  it("a planned install that waits: the pod's why comes first", () => {
+    const text =
+      "Installs from the pod is on for Studio Mac, but its key does not carry it yet: turn the switch off and on again in pod admin › Computers, or reconnect the computer.";
+    const r = row({
+      status: "planned",
+      health: null,
+      statusDetail: "screen-recorder needs settings",
+      waiting: { reason: "INSTALLS_KEY_MISSING", text, since: null },
+    });
+    expect(installationNotes(r)).toEqual([
+      { kind: "waiting", text },
+      { kind: "statusDetail", text: "screen-recorder needs settings" },
+    ]);
+  });
 });
 
 describe("afterAnswer — what an install answer reloads and says", () => {
@@ -579,5 +598,74 @@ describe("afterAnswer — what an install answer reloads and says", () => {
         addedToPod: true,
       } as never).reload
     ).toEqual(["installations", "marketplace", "capabilities"]);
+  });
+});
+
+// Rules out: the recorder's Apps list (what it records, a privacy choice)
+// hidden behind "more settings" with fps because it has a default.
+describe("foldedKeys keeps what the tool works on in view", () => {
+  it("over budget, a list of rows and a location stay; scalars with a default fold", () => {
+    const decl: SettingsDeclaration = {
+      version: 2,
+      fields: DECL.fields.map((f) =>
+        f.key === "rules" ? { ...f, default: [{ app: "com.apple.mail" }] } : f
+      ),
+    };
+    const rows = formRows(decl);
+    const draft = initialDraft(decl, null);
+    const defaults = settingsToFormSpec(decl).initial;
+    expect(defaults).toHaveProperty("rules");
+    const folded = foldedKeys(
+      rows,
+      draft,
+      freeSpaceFor(rows, draft, [], null),
+      defaults
+    );
+    expect(folded.has("mode")).toBe(true);
+    expect(folded.has("rules")).toBe(false);
+    expect(folded.has("storeOn")).toBe(false);
+  });
+});
+
+// Rules out: the title filter drawn on every row (Claude, Mail) while the
+// app's choices are not known, and a kept title hidden.
+describe("subFieldShown (showWhen, display only)", () => {
+  const subs = [
+    {
+      key: "app",
+      label: "App",
+      type: "app" as const,
+      options: [
+        { value: "com.apple.mail" },
+        { value: "com.google.Chrome", tags: ["browser"] },
+      ],
+    },
+    {
+      key: "titleEndsWith",
+      label: "Title ends with",
+      type: "text" as const,
+      showWhen: { field: "app", tag: "browser" },
+    },
+  ];
+  // The app sub-field as pod admin draws a `choicesFrom` one: typed, no options.
+  const { options: _known, ...appTyped } = subs[0]!;
+  const typed = [appTyped, subs[1]!];
+  const title = subs[1]!;
+
+  it("a known option: shown only when it carries the tag", () => {
+    expect(subFieldShown(title, { app: "com.google.Chrome" }, subs)).toBe(true);
+    expect(subFieldShown(title, { app: "com.apple.mail" }, subs)).toBe(false);
+  });
+
+  it("choices not known: shown only for a row that already holds a title", () => {
+    expect(subFieldShown(title, { app: "com.apple.mail" }, typed)).toBe(false);
+    expect(subFieldShown(title, { app: "" }, typed)).toBe(false);
+    expect(
+      subFieldShown(
+        title,
+        { app: "default-browser", titleEndsWith: "Gmail" },
+        typed
+      )
+    ).toBe(true);
   });
 });

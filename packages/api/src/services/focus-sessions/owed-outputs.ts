@@ -100,7 +100,7 @@ import {
 import type {
   ExpectedOutput,
   OutputRef,
-  SlotAsk,
+  SlotAskRead,
   SlotBlocks,
   SlotClearedBy,
   SlotPendingRelay,
@@ -266,7 +266,7 @@ export interface OwedSlot {
    * at") arrives with each ref's `title` resolved through the READER's access
    * floor; a ref the reader cannot see is dropped (`looked-at.ts`).
    */
-  ask?: SlotAsk;
+  ask?: SlotAskRead;
   /**
    * A relayed answer waiting for the person's tap (`ExpectedOutput.
    * pendingRelay`, a `commitment` an agent relayed from a chat) — carried so
@@ -1106,14 +1106,17 @@ export async function listBlockingSlots(params: {
       expectedOutputs: focusSessions.expectedOutputs,
       isDraft: drizzleSql<boolean>`(${triagePendingWhere()})`,
       // The asked things the session is ON (its subject, the things it
-      // targets as a worker) — what a slot naming no thing blocks.
+      // targets as a worker) — what a slot naming no thing blocks. The
+      // session's id is spelled qualified: in this single-table select drizzle
+      // prints `${focusSessions.id}` as a bare `"id"`, which inside the links
+      // subquery is `bl.id` and matched no worker's targets link.
       onThings: drizzleSql<string[]>`ARRAY(
         SELECT x FROM unnest(ARRAY[${idList}]::text[]) AS x
         WHERE x = ${focusSessions.subjectEntityId}::text
            OR EXISTS (
              SELECT 1 FROM ${links} bl
              WHERE bl.from_type = 'session'
-               AND bl.from_id = ${focusSessions.id}::text
+               AND bl.from_id = ${focusSessions}.${drizzleSql.identifier(focusSessions.id.name)}::text
                AND bl.to_type = 'entity'
                AND bl.link_type = 'targets'
                AND bl.metadata->>'role' = ${WORKER_TARGET_LINK_ROLE}

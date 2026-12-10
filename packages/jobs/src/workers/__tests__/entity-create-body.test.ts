@@ -271,6 +271,34 @@ describe("entity_create — optional long-form body", () => {
     expect(mocks.materializeEntity).not.toHaveBeenCalled();
   });
 
+  // An agent's body holding an unfiled question definition is refused by the
+  // body door (`ask-definition-guard.ts`). That refusal can never succeed on a
+  // retry, so the step turns it into a policy block, which `decideStepRetry`
+  // never retries; no entity is created (rules out "retried into the
+  // dead-letter queue" and "the entity written bodyless").
+  it("(g) an unfiled question refusal fails the step ONCE (policy block, never retried), no entity", async () => {
+    const { UnfiledAskDefinitionError } = await import("@synap/database");
+    const { PolicyBlockedError } =
+      await import("../../utils/automation-governance.js");
+    const { decideStepRetry } = await import("../retry-safety.js");
+    mocks.setBody.mockRejectedValue(
+      new UnfiledAskDefinitionError("refused: question definition")
+    );
+
+    const err = await runEntityCreate(
+      { profileSlug: "report", title: "AI Report", body: LONG_BODY },
+      AGENT
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(PolicyBlockedError);
+    expect((err as Error).message).toBe("refused: question definition");
+    expect(decideStepRetry(err, 1, 3)).toEqual({
+      retry: false,
+      reason: "non-retryable",
+    });
+    expect(mocks.materializeEntity).not.toHaveBeenCalled();
+  });
+
   // ── Run provenance on the ENTITY (not just the document) ──────────────────
   // The document has carried `correlationId: rootRunId` since the body wave;
   // the entity's provenance dropped it, so "which run produced this entity?"

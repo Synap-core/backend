@@ -36,6 +36,7 @@ import {
   desc,
   drizzleSql,
   type CreateDocumentInput,
+  holdsAskDefinition,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { auditLog } from "../../utils/audit-log.js";
@@ -64,10 +65,7 @@ import {
   loadPatchDocument,
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
-import {
-  holdsAskDefinition,
-  materializeAskDefinitions,
-} from "../../services/document-patch/materialize-asks.js";
+import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
 import { askNudgeFor } from "../../services/document-patch/ask-nudge.js";
 import {
   podDocumentScopeFloor,

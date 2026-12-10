@@ -22,8 +22,10 @@ export const PDF_COPY_EN = {
   "pdf.title.redact": "{source} (redacted)",
   "pdf.title.to_pdf": "{source} (PDF)",
   "pdf.title.to_markdown": "{source} (Markdown)",
+  "pdf.title.from_document": "{source} (PDF)",
 
   "pdf.untitled_source": "Untitled file",
+  "pdf.untitled_document": "Untitled document",
 
   "pdf.note.split_zip":
     "The pages come back as one ZIP of PDF files, stored as one file.",
@@ -54,8 +56,10 @@ export const PDF_COPY_EN = {
     "“{file}” is not a PDF ({mime}). Turn it into one first with pdf.to_pdf.",
   "pdf.refusal.unsupported_type":
     "“{file}” ({mime}) is not a file pdf.to_pdf can turn into a PDF: it takes an Office document, an image, HTML or Markdown.",
-  "pdf.refusal.no_space":
-    "There is no space to file the new file in: run the verb in a space (workspaceId).",
+  "pdf.refusal.document_not_readable":
+    "The document {documentId} was not found, or it is not one you can read, so nothing was sent.",
+  "pdf.refusal.not_a_text_document":
+    "“{document}” is a {type} document, not text: pdf.from_document prints Markdown or plain text. A stored file goes through pdf.to_pdf with its file id.",
   "pdf.refusal.not_kept":
     "The engine made the file, but the pod did not keep it: {why}.",
 } as const;

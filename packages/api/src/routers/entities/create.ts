@@ -40,6 +40,7 @@ import {
   type LinkType,
   linkEntityToProject,
   stampProvenance,
+  assertNoUnfiledAskDefinition,
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
@@ -60,7 +61,7 @@ import {
   pickUnderlyingKind,
   promoteMultiKindRoleCreate,
   isProfileKindTwinError,
-  expirePendingCreatesOfLandedRecord,
+  retireProposalsSatisfiedBy,
 } from "@synap/database";
 import { reconcileKindWithPlacement } from "./kind-placement.js";
 import {
@@ -341,6 +342,19 @@ export const createProcs = {
         sourceProposalId: ctx.governanceProposalId,
         correlationId,
       });
+      // An entity body files no question: an agent's `content` holding a
+      // question DEFINITION is refused here, before dedup and the gate, so no
+      // proposal carries it raw (at approval, a proposal filed before this
+      // is refused the same way). `ask-definition-guard.ts`.
+      // `properties.content` is the inline body: guarded the same way.
+      const inlineBody = (input.properties as { content?: unknown } | undefined)
+        ?.content;
+      assertNoUnfiledAskDefinition(
+        [input.content ?? "", typeof inlineBody === "string" ? inlineBody : ""],
+        actingAgentUserId ?? null,
+        ctx.governanceProposalId ? "approval" : "write",
+        "body"
+      );
       const governanceWorkspaceId =
         input.targetWorkspaceId ?? ctx.workspaceId ?? null;
 
@@ -2037,8 +2051,9 @@ export const createProcs = {
       // this record's minted id (the proposal being approved right now) is never
       // matched. Best-effort: the entity already landed.
       try {
-        const expired = await expirePendingCreatesOfLandedRecord(
+        const expired = await retireProposalsSatisfiedBy(
           {
+            kind: "record_landed",
             record: gateRecord,
             entityId: createdEntity.id,
             ownerUserId: ctx.userId,

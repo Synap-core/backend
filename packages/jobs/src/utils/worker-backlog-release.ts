@@ -44,6 +44,7 @@ import {
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { getBoss } from "@synap/events";
+import { rootRunCause, startAutomationRun } from "./automation-start.js";
 import {
   limitWithOwnValue,
   resolveCeiling,
@@ -168,16 +169,13 @@ export async function releaseHeldWorkerRuns(
           .where(eq(automationRuns.id, run!.id));
         continue;
       }
-      await getBoss().send("automation-execute", {
+      // Through the one starter: a released fire roots its own chain.
+      await startAutomationRun(getBoss(), {
         runId: run!.id,
         automationId,
         workspaceId,
-        automationContext: {
-          automationRunId: run!.id,
-          automationId,
-          chainDepth: 0,
-          rootRunId: run!.id,
-          chainAutomationIds: [automationId],
+        cause: rootRunCause(run!.id, automationId),
+        runContext: {
           ...(h.triggerEventId ? { triggerEventId: h.triggerEventId } : {}),
           // The agent that asked for the held run keeps its rules (0466).
           ...(h.requestedByAgentUserId

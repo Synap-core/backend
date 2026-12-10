@@ -137,7 +137,6 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "facet/attach": FIELD_DIFF,
   "facet/detach": FIELD_DIFF,
   "facet/update": FIELD_DIFF,
-  "focus_session/assign_agent": FIELD_DIFF,
   "focus_session/create": FIELD_DIFF,
   "focus_session/dev.plan_approval": FIELD_DIFF,
   "focus_session/grant_capability": FIELD_DIFF,
@@ -241,7 +240,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
 };
 
 /** The ratchet: the size of the list above. It may only ever be LOWERED. */
-const GENERIC_CEILING = 159;
+const GENERIC_CEILING = 158;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),

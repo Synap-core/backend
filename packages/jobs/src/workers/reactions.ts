@@ -10,8 +10,9 @@
  *   2. the job reads the move from the transition log (the truth, not the
  *      event copy), lists the rules (`listReactions`, built-in and declared)
  *      that match it, and has each one's effect PLAN its writes (read only);
- *   3. the guards decide (`decideReactionWrites`): paused, chaining, depth,
- *      order, conflicts, and D3 (done/lost is proposed);
+ *   3. the guards decide (`decideDispatch`, the one dispatcher the
+ *      automation matcher shares): paused, chaining, depth, order,
+ *      conflicts, and D3 (done/lost is proposed);
  *   4. each write goes through the TARGET's own door as the `system`, with a
  *      `cause` (`{reactionId, transitionId, chainId, depth}`), so the
  *      target's history says "moved because X moved"; a compare-and-set that
@@ -53,7 +54,7 @@ import {
 import {
   BUILT_IN_REACTIONS,
   bornReceiptTransition,
-  decideReactionWrites,
+  decideDispatch,
   declaredSubjectTypes,
   listReactions,
   reactionMatches,
@@ -241,11 +242,11 @@ export async function handleReactions(
   const ruleId =
     t.cause && isReactionCause(t.cause) ? t.cause.reactionId : undefined;
   const causedBy = ruleId ? (all.find((r) => r.id === ruleId) ?? null) : null;
-  const { decided, skipped } = decideReactionWrites({
-    source: t,
-    planned,
-    causedBy,
-  });
+  // THE dispatcher, shared with the automation matcher (R2).
+  const { decided, skipped } = decideDispatch({
+    cause: t.cause ?? null,
+    reactions: { source: t, planned, causedBy },
+  }).reactions;
   for (const s of skipped) {
     log.push(logEntry(t, s, "skipped", s.code, s.reason, s.detail));
   }

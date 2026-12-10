@@ -15,11 +15,15 @@
  * there is no reactions table (a rules table was rejected, api
  * `services/rules/index.ts`).
  *
- * THE GUARDS ({@link decideReactionWrites}, pure), from the prior art:
+ * THE GUARDS ({@link decideDispatch}, pure, shared with the automation
+ * matcher since R2), from the prior art:
  *   - chaining is off by default: a move a reaction made fires further
  *     reactions only when THAT reaction declares `chains: true` (Jira's
  *     opt-in), and never deeper than {@link MAX_REACTION_DEPTH} (the depth
- *     rides `cause.depth`, so the stop is attributable);
+ *     rides `cause.depth`, so the stop is attributable). The chain is ONE
+ *     across both engines: an automation's move carries its cause, and a
+ *     reaction's move reaches the matcher with its own, so a loop through
+ *     reactions and automations stops at the same cap;
  *   - one fixed order per move (`order`, then `id`);
  *   - two reactions writing the same target with DIFFERENT values is a
  *     conflict: logged, nothing applied to that target (DMN UNIQUE);
@@ -424,16 +428,158 @@ export function reactionReason(
   }
 }
 
-/** The cause a reaction's move carries, one link deeper than the move that fired it. */
+/**
+ * The cause a reaction's move carries, one link deeper than the move that
+ * fired it, in the same chain. The automations already in that chain stay in
+ * it (R2): an automation the chain already ran never fires again through a
+ * reaction's move.
+ */
 export function nextCause(
   reactionId: string,
   source: Pick<AnyTransitionPayload, "transitionId" | "cause">
 ): TransitionCause {
+  const seen = source.cause?.seenAutomationIds ?? [];
   return {
     reactionId,
     transitionId: source.transitionId,
     chainId: source.cause?.chainId ?? source.transitionId,
-    depth: (source.cause?.depth ?? 0) + 1,
+    depth: nextLinkDepth(source.cause),
+    ...(seen.length > 0 ? { seenAutomationIds: [...seen] } : {}),
+  };
+}
+
+// ── THE DISPATCHER: one event, both engines (reactions plan R2) ───────────
+
+/**
+ * How deep the next link of a chain would be: one deeper than what `cause`
+ * caused. A move or an event nothing caused is link 0.
+ */
+export function nextLinkDepth(
+  cause: Pick<TransitionCause, "depth"> | null | undefined
+): number {
+  return (cause?.depth ?? 0) + 1;
+}
+
+/**
+ * THE depth gate, one rule for both engines: may this chain make one more
+ * link? A reaction's move and an automation's run are each a link, and the
+ * chain carries its depth across both (the cause record), so a loop through
+ * both engines stops at {@link MAX_AUTOMATION_CHAIN_DEPTH} like a loop
+ * through one.
+ */
+export function chainAllowsNextLink(
+  cause: Pick<TransitionCause, "depth"> | null | undefined
+): boolean {
+  return nextLinkDepth(cause) <= MAX_AUTOMATION_CHAIN_DEPTH;
+}
+
+/**
+ * An automation the event could start, with its trigger decision read only
+ * once the chain gates pass (the matcher's own order). `match` is
+ * `matchingTriggerView` (`automation-trigger-matcher.ts`: origin, pattern,
+ * filters, trigger-specific filters, rule scope, in that order), or the fixed
+ * reading of a subscription-bound one. `null` = no match.
+ */
+export interface AutomationCandidate<V> {
+  id: string;
+  match: () => V | null;
+}
+
+/** Why an automation does not run for this event. */
+export type AutomationSkipCode =
+  /** The chain would go deeper than the cap. */
+  | "chain_depth"
+  /** This automation already ran in this chain (the self-cycle list). */
+  | "cycle"
+  /** Its trigger does not match the event. */
+  | "no_match";
+
+/** The reading of the event a candidate's trigger matched. */
+export type MatchedView<C extends AutomationCandidate<unknown>> = NonNullable<
+  ReturnType<C["match"]>
+>;
+
+export interface DecidedRun<C extends AutomationCandidate<unknown>> {
+  candidate: C;
+  view: MatchedView<C>;
+}
+
+export interface SkippedRun<C> {
+  candidate: C;
+  code: AutomationSkipCode;
+  detail: string;
+}
+
+/**
+ * THE ONE DISPATCHER (reactions plan R2): an event and what could react to it
+ * in, decisions out, for both engines. Pure.
+ *
+ * The gates, in order, are one list:
+ *   reactions   paused → not chained → chain depth → conflict / same write
+ *               → done or lost is proposed (D3);
+ *   automations chain depth → self-cycle → trigger match.
+ * The chain depth is the same gate for both ({@link chainAllowsNextLink}),
+ * read off the same cause record. What is NOT here are facts about the run
+ * ledger, read at fire time by the matcher (`fireAutomation`): the
+ * exactly-once claim, the daily cap and the caused-runs rate guard.
+ *
+ * `reactions`: every matching rule with the writes its effect planned, and
+ * the rule that made the source move when one did (`causedBy`). Only a
+ * reaction's cause is "made by a rule" here: a move an automation caused
+ * (`by: "automation"`) fires its reactions, one link deeper in its chain.
+ * `automations`: the event's candidates, in the order they are tried.
+ */
+export function decideDispatch<
+  C extends AutomationCandidate<unknown> = AutomationCandidate<unknown>,
+>(input: {
+  cause: TransitionCause | null;
+  reactions?: {
+    source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
+    planned: ReadonlyArray<{
+      reaction: ReactionDeclaration;
+      writes: readonly PlannedWrite[];
+    }>;
+    causedBy: ReactionDeclaration | null;
+  };
+  automations?: readonly C[];
+}): {
+  reactions: { decided: DecidedWrite[]; skipped: SkippedWrite[] };
+  runs: Array<DecidedRun<C>>;
+  skippedRuns: Array<SkippedRun<C>>;
+} {
+  const runs: Array<DecidedRun<C>> = [];
+  const skippedRuns: Array<SkippedRun<C>> = [];
+  const seen = new Set(input.cause?.seenAutomationIds ?? []);
+  for (const candidate of input.automations ?? []) {
+    if (!chainAllowsNextLink(input.cause)) {
+      skippedRuns.push({
+        candidate,
+        code: "chain_depth",
+        detail: `depth ${nextLinkDepth(input.cause)} > ${MAX_AUTOMATION_CHAIN_DEPTH}, chain ${input.cause?.chainId ?? "-"}`,
+      });
+      continue;
+    }
+    if (seen.has(candidate.id)) {
+      skippedRuns.push({
+        candidate,
+        code: "cycle",
+        detail: `already in chain ${input.cause?.chainId ?? "-"}`,
+      });
+      continue;
+    }
+    const view = candidate.match() as MatchedView<C> | null;
+    if (view === null || view === undefined) {
+      skippedRuns.push({ candidate, code: "no_match", detail: "trigger" });
+      continue;
+    }
+    runs.push({ candidate, view });
+  }
+  return {
+    reactions: input.reactions
+      ? decideReactions({ ...input.reactions, cause: input.cause })
+      : { decided: [], skipped: [] },
+    runs,
+    skippedRuns,
   };
 }
 
@@ -441,15 +587,32 @@ const targetKey = (w: PlannedWrite) =>
   `${w.target.subjectType}:${w.target.subjectId}`;
 
 /**
- * THE GUARDS, pure: which planned writes apply, which are proposed, which are
- * skipped and why. `planned` is every matching rule with the writes its
- * effect planned (an empty list: nothing to do, nothing logged).
- * `causedBy` is the rule that made the source move, when one did. Only a
- * reaction's cause is "made by a rule" here: a move an automation caused
- * (`by: "automation"`) fires its reactions, one link deeper in its chain.
+ * The reactions half of {@link decideDispatch}, for a caller that has only
+ * rules to decide (its tests). Same decisions, same order.
  */
-export function decideReactionWrites(input: {
+export function decideReactionWrites(
+  input: Omit<Parameters<typeof decideReactions>[0], "cause">
+): { decided: DecidedWrite[]; skipped: SkippedWrite[] } {
+  return decideDispatch({
+    cause: input.source.cause ?? null,
+    reactions: input,
+  }).reactions;
+}
+
+/**
+ * THE REACTION GUARDS, pure: which planned writes apply, which are proposed,
+ * which are skipped and why. `planned` is every matching rule with the
+ * writes its effect planned (an empty list: nothing to do, nothing logged).
+ *
+ * `cause` is the ONE cause the dispatcher was given (`decideDispatch`
+ * `input.cause`), read for every guard and every write's next link: the
+ * source move's own cause today, and a caller that knows the chain another
+ * way (a session's stamp, a wait's cause) hands it here without the source
+ * move being rewritten. The move's `transitionId` still names the link.
+ */
+function decideReactions(input: {
   source: Pick<AnyTransitionPayload, "transitionId" | "cause">;
+  cause: TransitionCause | null;
   planned: ReadonlyArray<{
     reaction: ReactionDeclaration;
     writes: readonly PlannedWrite[];
@@ -458,7 +621,11 @@ export function decideReactionWrites(input: {
 }): { decided: DecidedWrite[]; skipped: SkippedWrite[] } {
   const decided: DecidedWrite[] = [];
   const skipped: SkippedWrite[] = [];
-  const sourceCause = input.source.cause ?? null;
+  const sourceCause = input.cause;
+  const link = {
+    transitionId: input.source.transitionId,
+    cause: sourceCause ?? undefined,
+  };
   const ruleCause =
     sourceCause && isReactionCause(sourceCause) ? sourceCause : null;
   const live: Array<{
@@ -470,7 +637,7 @@ export function decideReactionWrites(input: {
     byReactionOrder(a.reaction, b.reaction)
   );
   for (const { reaction, writes } of ordered) {
-    const cause = nextCause(reaction.id, input.source);
+    const cause = nextCause(reaction.id, link);
     const skipAll = (code: ReactionSkipCode, detail: string) => {
       for (const write of writes) {
         skipped.push({
@@ -494,7 +661,7 @@ export function decideReactionWrites(input: {
       );
       continue;
     }
-    if (cause.depth > MAX_REACTION_DEPTH) {
+    if (!chainAllowsNextLink(sourceCause)) {
       skipAll(
         "chain_depth",
         `depth ${cause.depth} > ${MAX_REACTION_DEPTH}, chain ${cause.chainId}`

@@ -66,7 +66,7 @@ export const RENDERER_BUNDLE_KIT_BUDGET_BYTES = Math.floor(3.9 * 1024 * 1024);
  */
 export const RENDERER_BUNDLE_KIT_LAYER = /^kit:([a-z][a-z0-9-]{0,31})$/;
 /**
- * The most kit layers one bundle carries. 12 from frame contract 20 (6 before; 4 before 13):
+ * The most kit layers one bundle carries. 12 from frame contract 26 (6 before; 4 before 13):
  * a library the kit and the layers share goes in a layer of its own, grouped
  * by the modules that use it (kit+editor, editor+whiteboard, all three…), so
  * a frame never loads a library it does not use (founder default, 3 Dec
@@ -121,7 +121,7 @@ export const RENDERER_BUNDLE_KIT_LAYER_BUDGET_BYTES = Math.floor(
  * An import of the base kit or of a kit layer: the quoted specifier right
  * after `from`, after a bare `import`, or in `import(` (minified or not). A
  * quoted "@synap/kit/x" anywhere else (an error message, a comment) is not an
- * import: frame contract 20 reads the kit's and the layers' sources too
+ * import: frame contract 26 reads the kit's and the layers' sources too
  * (`cellModuleFrameKit`), and a published module may hold such a string.
  */
 const IMPORT_OF = String.raw`(?:\bfrom|\bimport)\s*\(?\s*`;
@@ -241,6 +241,11 @@ export interface RendererBundleDefaults {
   playbook?: string;
   automation?: string;
   run?: string;
+  /**
+   * The command bar (`HOST_SLOT_DEFAULT_SLOTS`, contract v22): a cell whose
+   * contentKind is `command-bar`, opened by the host on ⌘K.
+   */
+  "command-bar"?: string;
 }
 
 /**
@@ -254,6 +259,14 @@ export const ENGINE_PAGE_DEFAULT_SLOTS = [
   "automation",
   "run",
 ] as const;
+
+/**
+ * The defaults keys of the HOST's own slots (contract 22): what the host
+ * draws on its own, not an object's page. Each names a cell of the bundle
+ * whose contentKind is the slot's own name (`command-bar`: the bar ⌘K opens,
+ * founder 7 Dec 2026). Part of the frame contract's shape.
+ */
+export const HOST_SLOT_DEFAULT_SLOTS = ["command-bar"] as const;
 
 /**
  * What a bundle needs from the pod that runs it: the bundle is built against
@@ -654,7 +667,12 @@ export function validateRendererBundleDefinition(
       if (!cell) add(path, `"${String(key)}" is not a cell of this bundle.`);
       else if (!draws(cell)) add(path, `"${key}" does not draw ${slot}.`);
     };
-    for (const slot of ["entity-card", "entity-detail", "document"] as const)
+    for (const slot of [
+      "entity-card",
+      "entity-detail",
+      "document",
+      ...HOST_SLOT_DEFAULT_SLOTS,
+    ] as const)
       names(
         defaults[slot],
         `defaults.${slot}`,
@@ -690,6 +708,7 @@ export function validateRendererBundleDefinition(
           "views",
           "document",
           ...ENGINE_PAGE_DEFAULT_SLOTS,
+          ...HOST_SLOT_DEFAULT_SLOTS,
         ].includes(name)
       )
         add(`defaults.${name}`, `"${name}" is not a default slot.`);
