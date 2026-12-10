@@ -81,7 +81,7 @@ const WRITERS: Writer[] = [
     from: ["running"],
     to: ["skipped"],
   },
-  ...[0, 1].map((): Writer => ({
+  ...[0, 1, 2].map((): Writer => ({
     machine: "automationRun",
     file: `${AR}/workers/automation-trigger-matcher.ts`,
     from: ["running"],

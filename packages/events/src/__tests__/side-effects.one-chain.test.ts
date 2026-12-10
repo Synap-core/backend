@@ -12,17 +12,29 @@ vi.mock("../boss.js", () => ({ getBoss: () => ({ send }) }));
 vi.mock("../outbound-webhook-subscribers.js", () => ({
   hasOutboundWebhookSubscriber: async () => false,
 }));
-// TOTAL mock: the real `@synap-core/core` validates the pod config at load
-// (see side-effects.sync-origin.test.ts). side-effects.ts reads two names.
-vi.mock("@synap-core/core", () => ({
-  createLogger: () => ({
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    debug: vi.fn(),
-  }),
-  config: { server: { vectorSearchEnabled: true } },
-}));
+// The real core (no wholesale mock: scripts/ci/database-mock-wholesale
+// tripwire). It validates its config at import, which needs a database URL;
+// nothing here connects. side-effects.ts reads two names: the logger and
+// `config.server.vectorSearchEnabled`.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://u:p@127.0.0.1:1/none";
+});
+vi.mock("@synap-core/core", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@synap-core/core")>();
+  return {
+    ...real,
+    createLogger: () => ({
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    }),
+    config: {
+      ...real.config,
+      server: { ...real.config.server, vectorSearchEnabled: true },
+    },
+  };
+});
 
 const { emitSideEffects } = await import("../side-effects.js");
 
