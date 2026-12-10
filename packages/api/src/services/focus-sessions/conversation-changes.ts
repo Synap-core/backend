@@ -49,10 +49,16 @@ import {
   inArray,
   or,
   drizzleSql,
+  clientKeyConversationSql,
 } from "@synap/database";
-import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
+  isWakeWorthy,
+  resolveSessionTitle,
+} from "@synap-core/types/focus-sessions";
+import {
+  DEV_FACT_KINDS,
   listSessionChanges,
+  readSessionDevFacts,
   type SessionChangeEvent,
   type SessionChangeKind,
 } from "./session-changes.js";
@@ -104,9 +110,19 @@ export function namedConversationOf(
  * `focus_sessions`: those it STARTED (`metadata.clientKey` names it) ∪ those
  * it holds a LIVE runner on. `conversation` is `<harness>:<id>`. The owner
  * floor is the caller's; this adds no floor of its own.
+ *
+ * Both arms are index probes, so Postgres ORs two bitmaps instead of walking
+ * every session of the person (54k on the founder's pod: 80 ms a read, the
+ * feed's 10.6% of database time before 0502):
+ *   - started: the key's conversation, `clientKeyConversationSql` (the
+ *     expression index 0502 holds; everything after the FIRST `|conv:`, the
+ *     split `parseRunnerClientKey` makes);
+ *   - works now: `id = ANY(ARRAY(<live runner session ids>))`, computed once
+ *     per query (an InitPlan) and probed on the primary key. Not `EXISTS` or
+ *     `IN (subquery)`: under an OR both stay a per-row filter, which is what
+ *     forced the walk.
  */
 export function conversationSessionsWhere(conversation: string, now?: Date) {
-  const suffix = `|conv:${conversation}`;
   const colon = conversation.indexOf(":");
   const harness = conversation.slice(0, colon);
   const conversationId = conversation.slice(colon + 1);
@@ -114,12 +130,9 @@ export function conversationSessionsWhere(conversation: string, now?: Date) {
     (now ?? new Date()).getTime() - RUNNER_LIVE_WINDOW_SECONDS * 1000
   );
   return or(
-    // `right(…) = suffix`, not LIKE: a conversation id may hold `%` or `_`.
-    drizzleSql`right(${focusSessions.metadata} ->> 'clientKey', ${suffix.length}) = ${suffix}`,
-    // A live runner of this conversation (the runner primary key leads with
-    // the session id, so this is one index probe per candidate).
+    drizzleSql`${clientKeyConversationSql(focusSessions.metadata)} = ${conversation}`,
     colon > 0
-      ? drizzleSql`EXISTS (SELECT 1 FROM ${sessionRunners} WHERE ${sessionRunners.sessionId} = ${focusSessions.id} AND ${sessionRunners.harness} = ${harness} AND ${sessionRunners.conversationId} = ${conversationId} AND ${sessionRunners.lastSeenAt} > ${liveSince.toISOString()}::timestamptz AND ${sessionRunners.state} IS DISTINCT FROM 'ended')`
+      ? drizzleSql`${focusSessions.id} = ANY(ARRAY(SELECT ${sessionRunners.sessionId} FROM ${sessionRunners} WHERE ${sessionRunners.harness} = ${harness} AND ${sessionRunners.conversationId} = ${conversationId} AND ${sessionRunners.lastSeenAt} > ${liveSince.toISOString()}::timestamptz AND ${sessionRunners.state} IS DISTINCT FROM 'ended'))`
       : drizzleSql`false`
   );
 }
@@ -130,6 +143,21 @@ export async function listConversationSessions(p: {
   conversation: string;
   now?: Date;
 }): Promise<Array<{ id: string; title: string; status: string }>> {
+  return (await readConversationSessions(p)).map(({ id, title, status }) => ({
+    id,
+    title,
+    status,
+  }));
+}
+
+/** {@link listConversationSessions} plus the outputs (their declared PRs). */
+async function readConversationSessions(p: {
+  userId: string;
+  conversation: string;
+  now?: Date;
+}): Promise<
+  Array<{ id: string; title: string; status: string; expectedOutputs: unknown }>
+> {
   const graceStart = new Date(
     (p.now ?? new Date()).getTime() -
       CONVERSATION_CLOSED_GRACE_HOURS * 3_600_000
@@ -140,6 +168,7 @@ export async function listConversationSessions(p: {
       title: focusSessions.title,
       goal: focusSessions.goal,
       status: focusSessions.status,
+      expectedOutputs: focusSessions.expectedOutputs,
     })
     .from(focusSessions)
     .where(
@@ -159,6 +188,7 @@ export async function listConversationSessions(p: {
     id: r.id,
     title: resolveSessionTitle(r),
     status: r.status,
+    expectedOutputs: r.expectedOutputs,
   }));
 }
 
@@ -181,10 +211,11 @@ export async function listConversationChanges(p: {
     ? ["stage_moved"]
     : [];
   const kinds = new Set([...p.kinds].filter((k) => k !== "stage_moved"));
-  const sessions = await listConversationSessions({
+  const set = await readConversationSessions({
     userId: p.userId,
     conversation: p.conversation,
   });
+  const sessions = set.map(({ id, title, status }) => ({ id, title, status }));
   p.onSessions?.(sessions.map((s) => s.id));
   const since = p.since ? p.since.toISOString() : null;
   const floor = since ?? (p.floor ? p.floor.toISOString() : null);
@@ -203,24 +234,10 @@ export async function listConversationChanges(p: {
   // One read per session, each cursored on the same `since`: `at` is one axis
   // (millisecond ISO) for every session, so the merged page keeps the same
   // exclusive-cursor contract — every unreturned event is newer than the
-  // merged page's last `at`, because each session's page is its oldest.
-  const pages = await Promise.all(
-    sessions.map((s) =>
-      listSessionChanges({
-        sessionId: s.id,
-        userId: p.userId,
-        kinds,
-        since: p.since ?? null,
-        floor: p.floor ?? null,
-        ...(p.skipPickedUp !== undefined
-          ? { skipPickedUp: p.skipPickedUp }
-          : {}),
-        ...(p.roomSince !== undefined ? { roomSince: p.roomSince } : {}),
-        limit: p.limit,
-        viewerAgentUserId: p.viewerAgentUserId ?? null,
-      }).then((page) => ({ s, page }))
-    )
-  );
+  // merged page's last `at`, because each session's page is its oldest. The
+  // dev facts are the exception: ONE read for the whole set
+  // (`readSessionDevFacts`; per session it was the feed's costliest read,
+  // the same day of facts walked once per session).
   const limit = Math.max(
     1,
     Math.min(
@@ -228,6 +245,37 @@ export async function listConversationChanges(p: {
       SESSION_ANSWERS_MAX_LIMIT
     )
   );
+  const perSession = new Set(
+    [...kinds].filter((k) => !(DEV_FACT_KINDS as readonly string[]).includes(k))
+  );
+  const [pages, devFacts] = await Promise.all([
+    perSession.size === 0
+      ? []
+      : Promise.all(
+          sessions.map((s) =>
+            listSessionChanges({
+              sessionId: s.id,
+              userId: p.userId,
+              kinds: perSession,
+              since: p.since ?? null,
+              floor: p.floor ?? null,
+              ...(p.skipPickedUp !== undefined
+                ? { skipPickedUp: p.skipPickedUp }
+                : {}),
+              ...(p.roomSince !== undefined ? { roomSince: p.roomSince } : {}),
+              limit: p.limit,
+              viewerAgentUserId: p.viewerAgentUserId ?? null,
+            }).then((page) => ({ s, page }))
+          )
+        ),
+    readSessionDevFacts({
+      sessions: set,
+      userId: p.userId,
+      kinds,
+      floor,
+      limit,
+    }),
+  ]);
   let sourceHasMore = false;
   const merged: ConversationChangeEvent[] = [];
   for (const { s, page } of pages) {
@@ -241,6 +289,17 @@ export async function listConversationChanges(p: {
     for (const e of page.events) {
       merged.push({ ...e, session: { id: s.id, title: s.title } });
     }
+  }
+  const titleOf = new Map(sessions.map((s) => [s.id, s.title]));
+  const viewer = { agentUserId: p.viewerAgentUserId ?? null };
+  sourceHasMore ||= devFacts.hasMore;
+  for (const f of devFacts.events) {
+    merged.push({
+      ...f.event,
+      // THE wake rule, as `listSessionChanges` stamps it on its own events.
+      wake: isWakeWorthy(f.event, viewer),
+      session: { id: f.sessionId, title: titleOf.get(f.sessionId) ?? "" },
+    });
   }
   merged.sort((x, y) =>
     x.at < y.at ? -1 : x.at > y.at ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0
