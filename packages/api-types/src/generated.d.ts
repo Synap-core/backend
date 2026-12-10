@@ -34380,6 +34380,12 @@ export interface BackupScopePlan {
 	 * "none": the host then keeps doing what `.env` says.
 	 */
 	destinations: string[] | null;
+	/**
+	 * Ids of ADDED destinations this scope copies to (W2b: a place a pod admin
+	 * added on Backups › Add a destination, `BackupAddedDestination.id`).
+	 * Always known: the pod holds them, the host only follows them.
+	 */
+	added: string[];
 }
 export interface BackupPlan {
 	version: 1;
@@ -34408,8 +34414,51 @@ export interface BackupBase {
 	sampledAt: string;
 	destinations: BackupDestination[];
 }
+/**
+ * A place a pod admin added (W2b, design 427051bd §1.2): a restic repository
+ * and a vault reference to its credentials. Stored under
+ * `pod_settings.settings.backupDestinations`, never in the plan a page sends
+ * back, and never with a secret in it.
+ */
+export interface BackupAddedDestination {
+	id: string;
+	/** `s3`: any S3-compatible provider; `rest`: the person's restic REST server. */
+	kind: "rest" | "s3";
+	/** The one name Backups, Settings and the add flow show (`destinationName`). */
+	name: string;
+	/** The restic repository URL, never with a user:password in it. */
+	repository: string;
+	/** `vault://<id>`: its credentials in the pod's secrets vault. */
+	credentialRef: string;
+	/** The pod admin who added it: whose vault access resolves the credential. */
+	addedBy: string;
+	addedAt: string;
+}
+/** What a page may see of an added destination (no credential reference). */
+export type BackupAddedDestinationView = Omit<BackupAddedDestination, "addedBy" | "credentialRef">;
 /** A move that weakens what is copied (decision D2): each needs a fresh sign-in. */
 export type WeakeningMove = "backups_off" | "database_last_offsite_removed" | "database_off" | "files_last_offsite_removed" | "files_off";
+/** One destination's last push, as the backup loop wrote it (results.json). */
+export interface DestinationResult {
+	at: string;
+	status: "failed" | "ok";
+	snapshot: string | null;
+	detail: string | null;
+}
+export type TestStep = "delete" | "reach" | "read" | "write";
+export interface TestStepResult {
+	step: TestStep;
+	ok: boolean;
+	/** What the place answered, when it refused (its own words). */
+	detail: string | null;
+}
+export interface DestinationTest {
+	/** Reached, wrote and read back: copies can go there. */
+	passed: boolean;
+	/** The key could also delete (the warning). */
+	canDelete: boolean;
+	steps: TestStepResult[];
+}
 export interface PlanView {
 	plan: BackupPlan;
 	/** `default`: nothing saved yet, this is what the host does by default. */
@@ -34422,6 +34471,13 @@ export interface PlanView {
 	base: BackupBase | null;
 	/** false with `base: null`: the page says the places are not known yet. */
 	placesKnown: boolean;
+	/** The places a pod admin added (W2b), without their credential refs. */
+	added: BackupAddedDestinationView[];
+	/**
+	 * Each added destination's last push (`results.json`); `{}` before any,
+	 * null when the file could not be read (said, never "no copy yet").
+	 */
+	results: Record<string, DestinationResult> | null;
 }
 /**
  * Broker trust diagnostics — WHY a Control-Plane-brokered pod can or cannot
@@ -42571,6 +42627,36 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		addDestination: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				destination: {
+					accessKeyId: string;
+					bucket: string;
+					endpoint: string;
+					kind: "s3";
+					prefix?: string | undefined;
+					region?: string | null | undefined;
+					secretAccessKey: string;
+				} | {
+					kind: "rest";
+					password: string;
+					url: string;
+					username: string;
+				};
+				name: string;
+			};
+			meta: object;
+			output: PlanView & {
+				id: string;
+			};
+		}>;
+		copyNow: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				requestedAt: string;
+			};
+		}>;
 		getPlan: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -42581,6 +42667,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				confirmed?: boolean | undefined;
 				plan: {
 					database: {
+						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
 						everyMinutes: 60 | 15 | 1440 | 360;
@@ -42590,6 +42677,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					enabled: boolean;
 					files: {
+						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
 					};
@@ -42598,11 +42686,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				added: BackupAddedDestinationView[];
 				base: BackupBase | null;
 				moves: WeakeningMove[];
 				placesKnown: boolean;
 				plan: BackupPlan;
 				reauth?: undefined;
+				results: Record<string, DestinationResult> | null;
 				source: "default" | "saved";
 				status: "saved";
 			} | {
@@ -42614,6 +42704,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reauth?: undefined;
 				status: "reauth_required";
 			};
+		}>;
+		testDestination: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				accessKeyId: string;
+				bucket: string;
+				endpoint: string;
+				kind: "s3";
+				prefix?: string | undefined;
+				region?: string | null | undefined;
+				secretAccessKey: string;
+			} | {
+				kind: "rest";
+				password: string;
+				url: string;
+				username: string;
+			};
+			meta: object;
+			output: DestinationTest;
 		}>;
 	}>>;
 	brand: import("@trpc/server").TRPCBuiltRouter<{
