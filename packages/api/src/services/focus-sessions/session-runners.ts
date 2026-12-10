@@ -94,6 +94,7 @@ import {
   lte,
   or,
   RUNNER_STATES,
+  runnerLiveSql,
   type RunnerState,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -118,13 +119,6 @@ const logger = createLogger({ module: "session-runners" });
 
 /** The most often a runner row is written (per session × client key). */
 export const RUNNER_STAMP_INTERVAL_SECONDS = 60;
-
-/**
- * How long after its last stamp a runner still reads as live. A watcher that
- * keeps re-waiting is stamped every {@link RUNNER_STAMP_INTERVAL_SECONDS}; one
- * 90-second wait (the max) plus the gap before the next fits inside this.
- */
-export const RUNNER_LIVE_WINDOW_SECONDS = 150;
 
 /** `key:<uuid>|conv:<conversation>` — the client key a key-auth door sets. */
 const CLIENT_KEY_RE = /^key:([0-9a-f-]{36})\|conv:(.+)$/i;
@@ -500,11 +494,10 @@ export async function reportRunnerState(
         and(
           eq(sessionRunners.clientKey, clientKey),
           eq(sessionRunners.processKey, processKey),
-          // A live row moves; an END is recorded however long the run was
-          // quiet (0497): its row left the window, its end is still news.
-          ended
-            ? undefined
-            : drizzleSql`${sessionRunners.lastSeenAt} > now() - make_interval(secs => ${RUNNER_LIVE_WINDOW_SECONDS})`,
+          // A live row moves (THE runner rule); an END is recorded however
+          // long the run was quiet (0497): its row left the window, its end
+          // is still news.
+          ended ? undefined : runnerLiveSql(),
           ended && endSaid
             ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text)`
             : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
@@ -700,7 +693,7 @@ export async function loadSessionRunnersFor(
   const ids = [...new Set(sessionIds)];
   const out = new Map<string, SessionRunner[]>(ids.map((id) => [id, []]));
   if (ids.length === 0) return out;
-  const now = (opts.now ?? new Date()).getTime();
+  const now = opts.now ?? new Date();
   const limit = Math.max(1, Math.min(opts.limit ?? 20, 100));
   const database = opts.database ?? db;
   // Each session's newest `limit` rows (rows are never deleted: a session's
@@ -709,6 +702,7 @@ export async function loadSessionRunnersFor(
     .select({
       sessionId: sessionRunners.sessionId,
       clientKey: sessionRunners.clientKey,
+      apiKeyId: sessionRunners.apiKeyId,
       harness: sessionRunners.harness,
       conversationId: sessionRunners.conversationId,
       cwd: sessionRunners.cwd,
@@ -725,6 +719,7 @@ export async function loadSessionRunnersFor(
       lastSeenAt: sessionRunners.lastSeenAt,
       exitCode: sessionRunners.exitCode,
       verdict: sessionRunners.verdict,
+      live: runnerLiveSql("session_runners", { now }).as("runner_live"),
       rank: drizzleSql<number>`row_number() OVER (PARTITION BY ${sessionRunners.sessionId} ORDER BY ${sessionRunners.lastSeenAt} DESC)`.as(
         "runner_rank"
       ),
@@ -744,18 +739,18 @@ export async function loadSessionRunnersFor(
       ? []
       : (opts.templates ?? (await loadInstalledAgentTemplates(database)));
   const bySession = new Map<string, SessionRunner[]>();
+  // The key each row came in on, for the twin read only (never served).
+  const keyOf = new Map<SessionRunner, string | null>();
   for (const r of rows) {
     const lastSeenAt = asDate(r.lastSeenAt);
     const said = parseStoredState(r.state);
-    const live =
-      said !== "ended" &&
-      now - lastSeenAt.getTime() <= RUNNER_LIVE_WINDOW_SECONDS * 1000;
+    const live = r.live === true;
     const stateSince = r.stateSince ? asDate(r.stateSince) : null;
     const processStartedAt = r.processStartedAt
       ? asDate(r.processStartedAt)
       : null;
     const list = bySession.get(r.sessionId) ?? [];
-    list.push({
+    const runner: SessionRunner = {
       harness: r.harness,
       conversationId: r.conversationId,
       cwd: r.cwd,
@@ -782,11 +777,16 @@ export async function loadSessionRunnersFor(
         { clientKey: r.clientKey, conversationCwd: r.cwd },
         templates
       ),
-    });
+    };
+    keyOf.set(runner, r.apiKeyId ?? null);
+    list.push(runner);
     bySession.set(r.sessionId, list);
   }
   for (const [sessionId, list] of bySession) {
-    out.set(sessionId, markTwins(list));
+    out.set(
+      sessionId,
+      markTwins(list, (r) => keyOf.get(r) ?? null)
+    );
   }
   return out;
 }
@@ -836,22 +836,34 @@ export function foldRunnerState(
 
 /**
  * Mark a twin: two LIVE runners of one conversation (same harness and id, case
- * folded) whose processes differ. A runner with no process (`processId ''`: a
- * legacy client, or a row from before 0373) never counts — it cannot be told
- * apart from the copy that sent the header. A stale copy is history, not a
- * twin. Pure; the rows come back with `twin` filled.
+ * folded) whose processes differ. A worker's run that named no conversation
+ * (0497: harness and id `''`) is one only with another run on the SAME key
+ * (`apiKeyOf`): two keys' runs share no conversation. A runner with no
+ * process (`processId ''`: a legacy client, or a row from before 0373) never
+ * counts — it cannot be told apart from the copy that sent the header. A
+ * stale copy is history, not a twin. Pure; the rows come back with `twin`
+ * filled.
  */
-export function markTwins(runners: SessionRunner[]): SessionRunner[] {
+export function markTwins(
+  runners: SessionRunner[],
+  apiKeyOf: (r: SessionRunner) => string | null = () => null
+): SessionRunner[] {
+  const twinKey = (r: SessionRunner): string | null => {
+    if (!r.live || r.processId === "") return null;
+    if (r.harness !== "" || r.conversationId !== "")
+      return `${r.harness}:${r.conversationId.toLowerCase()}`;
+    const key = apiKeyOf(r);
+    return key ? `key:${key.toLowerCase()}` : null;
+  };
   const groups = new Map<string, SessionRunner[]>();
   for (const r of runners) {
-    if (!r.live || r.processId === "") continue;
-    const k = `${r.harness}:${r.conversationId.toLowerCase()}`;
-    groups.set(k, [...(groups.get(k) ?? []), r]);
+    const k = twinKey(r);
+    if (k !== null) groups.set(k, [...(groups.get(k) ?? []), r]);
   }
   return runners.map((r) => {
-    if (!r.live || r.processId === "") return r;
-    const group =
-      groups.get(`${r.harness}:${r.conversationId.toLowerCase()}`) ?? [];
+    const k = twinKey(r);
+    if (k === null) return r;
+    const group = groups.get(k) ?? [];
     const others = group.filter((o) => o.processId !== r.processId);
     return others.length === 0
       ? r
