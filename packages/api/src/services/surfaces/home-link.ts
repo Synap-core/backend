@@ -44,7 +44,8 @@ export interface HomeLinkChoice {
 type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** The deep link a native desktop app's Home is stored under. */
-export const nativeAppUrl = (appId: string): string => `synap://app/${appId}`;
+export const nativeAppUrl = (appId: string): string =>
+  `synap://app/${encodeURIComponent(appId)}`;
 
 /** The address stored for a link Home; throws when there is none to store. */
 export function homeLinkUrl(choice: HomeLinkChoice): string {
@@ -75,18 +76,23 @@ function metadataOf(
 
 /**
  * The link document already serving as this scope's Home link for this
- * address (idempotent by anchor + url), or null. Not the Home itself: whether
+ * address (idempotent by anchor + url, in the space it lives in: a project
+ * with no space reuses only a document with none), or null. Not the Home itself: whether
  * it is attached is `replaceSlot`'s business.
  */
 export async function findHomeLinkDocument(
   anchor: SurfaceAnchor,
-  url: string
+  url: string,
+  workspaceId: string | null
 ): Promise<string | null> {
   const [row] = await db
     .select({ id: documents.id })
     .from(documents)
     .where(
       and(
+        workspaceId
+          ? eq(documents.workspaceId, workspaceId)
+          : isNull(documents.workspaceId),
         eq(documents.storageUrl, url),
         isNull(documents.deletedAt),
         drizzleSql`${documents.metadata}->>'homeLink' = 'true'`,

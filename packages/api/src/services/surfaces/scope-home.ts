@@ -142,7 +142,7 @@ export async function setScopeHome(
     // address) and attached as THE Home. It lives in the scope's space, or is
     // the person's own when a project has none.
     const url = homeLinkUrl(choice);
-    const reuseId = await findHomeLinkDocument(anchor, url);
+    const reuseId = await findHomeLinkDocument(anchor, url, workspaceId);
     const surface: SurfaceRef = {
       type: "document",
       id: reuseId ?? newHomeLinkDocumentId(),
