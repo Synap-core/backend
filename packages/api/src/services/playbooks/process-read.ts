@@ -48,7 +48,7 @@ import {
   isNull,
   ne,
   notInArray,
-  or,
+  drizzleSql,
   automations,
   playbookAutomations,
   playbooks,
@@ -114,6 +114,11 @@ import { listEnabledWorkers } from "./workers.js";
 import { readPlaybookSkills } from "./playbook-skills.js";
 import { requiresOf } from "./requires-of.js";
 import { readPreApprovedVersion } from "./pre-approved-run.js";
+import {
+  filterUsedInSpace,
+  spaceAutomationCandidatesWhere,
+  SPACE_AUTOMATION_SCAN_CAP,
+} from "../automations/space-relevance.js";
 
 const logger = createLogger({ module: "process-read" });
 
@@ -486,7 +491,10 @@ async function readAutomations(
 /**
  * The automations the reader can see that belong to NO live process: no
  * `playbook_automations` row to a playbook that is not archived. Archived
- * automations are left out. Same space narrowing as the cards. THROWS on a
+ * automations are left out. Inside a space: the ones that space USES
+ * (`filterUsedInSpace`, THE rule `reactionUsedIn`: its own, and a pod-level
+ * one only when it watches a kind the space declares or is scoped to a thing
+ * homed there). Every space (`all`) or none (`null`): unchanged. THROWS on a
  * failed read (the caller names it unavailable, never an empty list).
  */
 async function readAutomationsOutside(
@@ -503,15 +511,13 @@ async function readAutomationsOutside(
     .from(playbookAutomations)
     .innerJoin(playbooks, eq(playbooks.id, playbookAutomations.playbookId))
     .where(and(access.predicate(playbooks), ne(playbooks.status, "archived")));
+  const inSpace = narrowSpace !== "all" && narrowSpace !== null;
   const space =
     narrowSpace === "all"
       ? undefined
       : narrowSpace === null
         ? isNull(automations.workspaceId)
-        : or(
-            isNull(automations.workspaceId),
-            eq(automations.workspaceId, narrowSpace)
-          );
+        : spaceAutomationCandidatesWhere(narrowSpace);
   const rows = await db
     .select({
       id: automations.id,
@@ -519,6 +525,9 @@ async function readAutomationsOutside(
       triggerType: automations.triggerType,
       status: automations.status,
       workspaceId: automations.workspaceId,
+      // What the space rule reads: the trigger only, never the flow's steps.
+      triggerConfig: automations.triggerConfig,
+      flowTriggerConfig: drizzleSql<unknown>`${automations.flowDefinition} -> 'triggerConfig'`,
     })
     .from(automations)
     .where(
@@ -530,8 +539,14 @@ async function readAutomationsOutside(
       )
     )
     .orderBy(asc(automations.name))
-    .limit(LIST_LIMIT);
-  return rows.map((r) => ({
+    .limit(inSpace ? SPACE_AUTOMATION_SCAN_CAP : LIST_LIMIT);
+  const listed = inSpace
+    ? (await filterUsedInSpace(reader, narrowSpace, rows)).used.slice(
+        0,
+        LIST_LIMIT
+      )
+    : rows;
+  return listed.map((r) => ({
     id: r.id,
     name: r.name,
     triggerType: r.triggerType,
