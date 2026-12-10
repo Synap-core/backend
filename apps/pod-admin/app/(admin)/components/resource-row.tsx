@@ -29,7 +29,7 @@
 import type { LucideIcon } from "lucide-react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@heroui/react";
-import type { ReactNode, MouseEvent } from "react";
+import { useId, type ReactNode, type MouseEvent } from "react";
 import type { StatusKind } from "./status-pill";
 import { StatusPill } from "./status-pill";
 import { useT } from "../../../lib/i18n/locale-provider";
@@ -71,17 +71,15 @@ export function ResourceRow({
   wrap = false,
 }: ResourceRowProps) {
   const interactive = !!onSelect;
+  // The primary button is described by the row's subline and its mark, so
+  // a screen reader hears the whole row on the one control.
+  const id = useId();
+  const subId = secondary ? `${id}-sub` : null;
+  const statusId = status ? `${id}-status` : null;
+  const describedBy = [subId, statusId].filter(Boolean).join(" ") || undefined;
 
-  // A pointer click on the row's body selects it; a click on a control of
-  // its own (the primary button, a link in the subline, the actions slot)
-  // is that control's.
   const handleClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (!interactive) return;
-    const control = (e.target as HTMLElement).closest(
-      "a,button,input,select,textarea,[role=button],[role=link]"
-    );
-    if (control && control !== e.currentTarget) return;
-    onSelect?.();
+    if (interactive && rowClickSelects(e.target, e.currentTarget)) onSelect?.();
   };
 
   return (
@@ -106,6 +104,7 @@ export function ResourceRow({
         {interactive ? (
           <button
             type="button"
+            aria-describedby={describedBy}
             onClick={(e) => {
               e.stopPropagation();
               onSelect?.();
@@ -126,7 +125,10 @@ export function ResourceRow({
           </span>
         )}
         {secondary && (
-          <span className="truncate text-[11.5px] text-foreground/65">
+          <span
+            id={subId ?? undefined}
+            className="truncate text-[11.5px] text-foreground/65"
+          >
             {secondary}
           </span>
         )}
@@ -140,7 +142,10 @@ export function ResourceRow({
       </div>
 
       {status && (
-        <div className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}>
+        <div
+          id={statusId ?? undefined}
+          className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}
+        >
           <StatusPill kind={status.kind} label={status.label} />
         </div>
       )}
@@ -165,6 +170,24 @@ export function ResourceRow({
       )}
     </div>
   );
+}
+
+/** The controls of a row's own (a link in the subline, a button in the slot). */
+const ROW_CONTROLS =
+  "a,button,input,select,textarea,[role=button],[role=link],[role=switch],[role=menuitem]";
+
+/**
+ * Whether a pointer click on a row selects it: a click on the row's body
+ * does; a click on a control of its own (the primary button, a link in the
+ * subline, the actions slot) is that control's.
+ */
+export function rowClickSelects(
+  target: EventTarget | null,
+  row: EventTarget | null
+): boolean {
+  const el = target as { closest?: (sel: string) => unknown } | null;
+  const control = el?.closest?.(ROW_CONTROLS) ?? null;
+  return !control || control === row;
 }
 
 // ─── Standardized states ────────────────────────────────────────────

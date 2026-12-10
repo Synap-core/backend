@@ -340,7 +340,7 @@ export type WakeFixDoorKind = "move" | "marketplace" | "computer";
  * the sentence): no_template → the Marketplace; no_computer (the agent is on
  * no computer) → its agent page's "Computer" section, where it is moved onto
  * one (`#computer`); no_waker, computer_offline, wakes_off → its computer's
- * "Starts its agents" card (`#wakes-agents`). paused has no page: it is
+ * "Starts its agents" card (`#start-agents`). paused has no page: it is
  * resumed in place (`notRunningActs`). No page fits the rest
  * (binding_broken: the roster names no connector; no_template_wake: nothing
  * starts it) → null, no act. A page needs no door to itself: on the agent's
@@ -368,7 +368,7 @@ export function wakeFixDoor(
       return at.computerId
         ? {
             kind: "computer",
-            href: `${at.computerHref(at.computerId)}#${WAKES_AGENTS_ANCHOR}`,
+            href: `${at.computerHref(at.computerId)}#${START_AGENTS_ANCHOR}`,
           }
         : null;
     default:
@@ -377,7 +377,7 @@ export function wakeFixDoor(
 }
 
 /** The computer page's anchors a fix lands on (focused on arrival). */
-export const WAKES_AGENTS_ANCHOR = "wakes-agents";
+export const START_AGENTS_ANCHOR = "start-agents";
 export const TAKES_ANCHOR = "takes";
 /** The agent page's "Computer" section, where it is moved onto one. */
 export const MOVE_ANCHOR = "computer";

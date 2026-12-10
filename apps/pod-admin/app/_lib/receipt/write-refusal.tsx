@@ -12,6 +12,7 @@
  */
 
 import { CircleAlert } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { receiptT } from "./copy";
 import { typedDetail, type DecisionError } from "./decision-receipt";
 
@@ -23,14 +24,26 @@ export function writeRefusalDetail(err: DecisionError): string {
 export function WriteRefusal({
   title,
   detail,
+  focus = false,
 }: {
   title: string;
   detail?: string | null;
+  /**
+   * Take focus when it appears: for an act whose busy button was disabled,
+   * so the reader is put on the refusal, never left on nothing.
+   */
+  focus?: boolean;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus) ref.current?.focus();
+  }, [focus]);
   return (
     <div
+      ref={ref}
+      tabIndex={-1}
       role="alert"
-      className="flex items-start gap-2 rounded-lg bg-status-down/10 px-3 py-2.5 text-[12.5px] ring-1 ring-inset ring-status-down/25"
+      className="flex items-start gap-2 rounded-lg bg-status-down/10 px-3 py-2.5 text-[12.5px] ring-1 ring-inset ring-status-down/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       data-write-refusal=""
     >
       <CircleAlert

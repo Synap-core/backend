@@ -359,7 +359,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     expect(at(null)).toMatchObject({ setup: null });
     // THE map (`wakeFixDoor`): its computer's Starts its agents card.
     expect(mac.kind === "known" && mac.fixHref).toBe(
-      "/devices/c1#wakes-agents"
+      "/devices/c1#start-agents"
     );
     expect(mac.kind === "known" && mac.fix).not.toMatch(/waker/i);
   });
@@ -374,7 +374,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     );
     expect(v).toMatchObject({ kind: "known", setup: null });
     expect(v.kind === "known" && v.fixHref).toBe(
-      `${hostComputerHref(row({ hostComputer: { id: "c1", name: "mac" } }))}#wakes-agents`
+      `${hostComputerHref(row({ hostComputer: { id: "c1", name: "mac" } }))}#start-agents`
     );
   });
 
@@ -409,7 +409,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       fix: null,
       setup: null,
     });
-    expect(agentWakeLine(v)).toBe("Claude Code · Online");
+    expect(agentWakeLine(v)).toBe("Claude Code · Ready");
   });
 
   it("a pod's own agent with no template reads its state only, never 'No agent template'", () => {
@@ -423,7 +423,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
         },
       ])
     );
-    expect(agentWakeLine(v)).toBe("Online");
+    expect(agentWakeLine(v)).toBe("Ready");
   });
 
   it("a failed read is unavailable, never can't wake; loading or unlisted is unknown", () => {

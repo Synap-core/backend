@@ -324,6 +324,21 @@ export function scriptsOwnerWords(
 }
 
 /**
+ * Whose scripts and tools a computer takes, as a catalog `select`: the
+ * viewer's own (`you`), a named owner's, or an owner the console does not
+ * know (`other`). The words are the catalog's, in each language.
+ */
+export function ownerSelect(
+  c: Pick<ComputerLike, "owner">,
+  viewerId: string | null
+): { who: "you" | "named" | "other"; owner: string } {
+  const owner = ownerWords(c, viewerId);
+  if (owner === "you") return { who: "you", owner: "" };
+  if (owner) return { who: "named", owner };
+  return { who: "other", owner: "" };
+}
+
+/**
  * The header's one sentence: "Runs 3 agents for Antoine. Seen 4m ago." The
  * seen part is the shared rule's (`seenLine`: "Seen …" or "Not seen yet").
  * `relative` is the console's `formatRelative`, injected so this stays pure.
@@ -444,14 +459,14 @@ export function activityLine(
   }
 }
 
-/** "revokes 4 keys and disconnects 3 agents" — the danger row's line. */
+/** "Revokes 4 keys and disconnects 3 agents." — the danger row's line. */
 export function revokeLine(c: ComputerLike): string {
+  const t = computersT();
   const { liveKeys, agents } = revokeImpact(c);
-  if (liveKeys === 0) return "Nothing on it can reach the pod now.";
-  const keys = `${liveKeys} key${liveKeys === 1 ? "" : "s"}`;
+  if (liveKeys === 0) return t("revoke.line.nothing");
   return agents > 0
-    ? `Revokes ${keys} and disconnects ${agents} agent${agents === 1 ? "" : "s"}.`
-    : `Revokes ${keys}.`;
+    ? t("revoke.line.keysAgents", { keys: liveKeys, agents })
+    : t("revoke.line.keys", { keys: liveKeys });
 }
 
 // ─── "Starts its agents": the card, and the one command a computer runs ─
@@ -572,21 +587,28 @@ export function startAgentsCard(c: ComputerLike): StartAgentsCard {
 
 /**
  * The computer page's next move, its header's one primary: reconnect a
- * computer whose key is gone, else set up one whose agents nothing can start
- * (it never answered, or it stopped answering); otherwise none (its settings
- * are one step away, never a header button).
+ * computer whose key is gone; else set up one whose agents nothing starts
+ * (`set_up`: never set up; `check`: set up, not answering); else repair
+ * installs that wait because its key lacks the permission (the switch is on,
+ * `hostRunnerKey` false: a broken state never sits silent one tab away);
+ * otherwise none (its settings are one step away, never a header button).
  */
-export type ComputerNextMove = "reconnect" | "set_up" | null;
+export type ComputerNextMove =
+  "reconnect" | "set_up" | "check" | "repair_installs" | null;
 
 export function computerNextMove(c: ComputerLike): ComputerNextMove {
   const state = computerKeyState(c);
   if (state === "revoked" || state === "expired") return "reconnect";
-  if (c.agents.length > 0 && !c.waker?.online) return "set_up";
+  if (c.agents.length > 0 && !c.waker?.online)
+    return c.waker ? "check" : "set_up";
+  if (c.hostsServices === true && c.hostRunnerKey === false)
+    return "repair_installs";
   return null;
 }
 
 /** The page's anchors its next move lands on (focused on arrival). */
 export const RECONNECT_ANCHOR = "reconnect";
+export const INSTALLS_ANCHOR = "installs";
 
 // ─── Takes (decision a47cab7b) ───────────────────────────────────────
 

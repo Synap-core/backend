@@ -47,6 +47,7 @@ vi.mock("../../../../lib/trpc", () => {
             h.mutations.add(path);
             return {
               mutate: vi.fn(),
+              reset: vi.fn(),
               isPending: false,
               error: null,
               ...h.settled.get(path),
@@ -66,6 +67,8 @@ vi.mock("next/navigation", () => ({
 import { SessionRunSection, runLineRefetchMs } from "./session-run";
 import { AgentLiveRuns } from "./agent-live-runs";
 import { sessionRunView } from "../agent-runs";
+import { catalogProblems } from "@synap-core/types/i18n";
+import { en, fr } from "./copy";
 
 const SESSION = "5e551011-0000-4000-8000-000000000001";
 const A = "a0000000-0000-4000-8000-00000000000a";
@@ -238,17 +241,15 @@ describe("SessionRunSection", () => {
     expect(page).toContain("Computer offline");
     // ONE line: the mark, why its agent can't start, the agent; never a
     // second mark stacked under it.
-    const line = html.slice(
-      html.indexOf('<p role="status"'),
-      html.indexOf("</p>", html.indexOf('<p role="status"'))
-    );
+    const at = html.indexOf('data-run="not-running-line"');
+    const line = html.slice(at, html.indexOf("</p>", at));
     expect(text(line)).toMatch(/Agent not running · Computer offline · Claude/);
     expect(html.match(/rounded-full/g)).toHaveLength(1);
     expect(page).toContain(
       "Its computer is offline. Turn it on, or start Synap on it."
     );
     expect(page).toContain("Open its computer");
-    expect(html).toContain(`/${PC}#wakes-agents"`);
+    expect(html).toContain(`/${PC}#start-agents"`);
     expect(filled(html)).toBe(1);
     const filledAt = html.search(/<(button|a)[^>]*bg-primary/);
     expect(
@@ -463,5 +464,11 @@ describe("AgentLiveRuns", () => {
       "What it is doing couldn’t be read."
     );
     h.failing.delete("focusSessions.list");
+  });
+});
+
+describe("the object views' catalogs", () => {
+  it("translates every English key, with the same arguments", () => {
+    expect(catalogProblems({ en, fr })).toEqual([]);
   });
 });

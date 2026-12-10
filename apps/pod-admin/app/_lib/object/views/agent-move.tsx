@@ -26,6 +26,7 @@ import { agentHref } from "../../../../lib/console-nav";
 import { DutyPicker } from "../../duty-picker";
 import { MOVE_ANCHOR } from "../agent-runs";
 import { FixAnchor } from "../fix-anchor";
+import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectViewsT } from "./copy";
 
 const LINK =
@@ -70,17 +71,23 @@ export function AgentMove({
   const takenError = move.error?.data?.reasonCode === "AGENT_MOVE_TAKEN";
   // The duty it was given is held there too: said in the page's words. A
   // held place the list already names needs no second line.
-  const errorLine =
-    takenError && move.variables?.role && selected
-      ? t("move.takenJob", { computer: selected.name })
-      : takenError && holder
-        ? null
-        : (move.error?.message ?? null);
-  const errorNode = errorLine ? (
-    <p role="alert" className="text-small text-danger">
-      {errorLine}
-    </p>
-  ) : null;
+  // Any other refusal: our title, the pod's sentence only when typed
+  // (`WriteRefusal`), never a raw exception.
+  const errorNode = !move.error ? null : takenError &&
+    move.variables?.role &&
+    selected ? (
+    <WriteRefusal
+      focus
+      title={t("move.failed.title")}
+      detail={t("move.takenJob", { computer: selected.name })}
+    />
+  ) : takenError && holder ? null : (
+    <WriteRefusal
+      focus
+      title={t("move.failed.title")}
+      detail={writeRefusalDetail(move.error)}
+    />
+  );
   // The anchor a "Move it to a computer" fix lands on (`wakeFixDoor`).
   return (
     <FixAnchor id={MOVE_ANCHOR}>

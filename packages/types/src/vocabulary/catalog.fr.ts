@@ -650,7 +650,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "stepRunner.ai": "Un agent",
   "stepRunner.automatic": "S’exécute tout seul",
   // ── Agent wake: `agentWake.state.<state>`, `agentWake.refusal.<why>` and its fix ──
-  "agentWake.state.awake": "En ligne",
+  "agentWake.state.awake": "Prêt",
   "agentWake.state.can_wake": "Peut démarrer",
   "agentWake.state.cant_wake": "Ne peut pas démarrer",
   "agentWake.refusal.paused": "En pause",

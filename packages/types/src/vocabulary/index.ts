@@ -4492,7 +4492,7 @@ export function resolveAgentReachLabel(
  * "woken" (founder decision e324f1be: no sleep metaphor).
  */
 export const AGENT_WAKE_STATE_LABELS = {
-  awake: "Online",
+  awake: "Ready",
   can_wake: "Can start",
   cant_wake: "Can’t start",
 } as const;

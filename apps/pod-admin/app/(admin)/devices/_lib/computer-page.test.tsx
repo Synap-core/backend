@@ -158,7 +158,7 @@ describe("/devices/[id] — the Starts its agents card", () => {
   // From the anchor's own tag's end (its id is not a word anyone reads).
   const card = (html: string) =>
     html.slice(
-      html.indexOf(">", html.indexOf('id="wakes-agents"')) + 1,
+      html.indexOf(">", html.indexOf('id="start-agents"')) + 1,
       html.indexOf("Keys on this computer")
     );
 
@@ -208,7 +208,8 @@ describe("/devices/[id] — the Starts its agents card", () => {
     const c = card(html);
     expect(switchOf(c)).toMatchObject({ tag: expect.any(String), on: false });
     expect(text(c)).toContain("Let Build box start its agents");
-    expect(text(c)).toContain("Off");
+    // Off says itself on the switch: no second mark.
+    expect(text(c)).not.toContain("Not set up");
     expect(page).not.toContain("Wake agents here");
     expect(page).not.toContain("Stop waking agents");
     const on = card(
@@ -282,6 +283,31 @@ describe("/devices/[id] — one focus: the next move, settings one step away", (
     expect(filledIn(head)).toBe(1);
     expect(text(head)).not.toContain("Rename");
     expect(head).toContain('aria-label="More for Build box"');
+  });
+
+  it("set up but not answering: Check it leads, never Set it up", () => {
+    h.answers.set("machines.adminList", [
+      computer({
+        key: KEY,
+        agents: [AGENT],
+        waker: { online: false, wakesAgents: true },
+      }),
+    ]);
+    const head = text(header(renderToStaticMarkup(<ComputerPage />)));
+    expect(head).toContain("Check it");
+    expect(head).not.toContain("Set it up");
+  });
+
+  // Review of #1808: installs waiting on a key without the permission sat
+  // silent in the Settings tab. The header leads to Repair.
+  it("installs that wait on a key without the permission: Repair installs leads to the Settings card", () => {
+    h.answers.set("machines.adminList", [
+      computer({ key: KEY, hostsServices: true, hostRunnerKey: false }),
+    ]);
+    const head = header(renderToStaticMarkup(<ComputerPage />));
+    expect(text(head)).toContain("Repair installs");
+    expect(filledIn(head)).toBe(1);
+    expect(onTab("settings")).toContain('id="installs"');
   });
 
   it("a revoked computer: Reconnect leads, and its command is on the Overview", () => {
@@ -475,7 +501,7 @@ describe("/devices/[id] — the Installs from the pod card (Settings)", () => {
       render({ hostsServices: true, hostRunnerKey: false }).html
     );
     expect(page).toContain(
-      "The switch is on, but Build box's key does not have the permission to install yet"
+      "The switch is on, but Build box’s key does not have the permission to install yet"
     );
     expect(page).toContain("Repair");
     expect(h.mutations).toContain("machines.setHostsServices");
@@ -545,7 +571,7 @@ describe("/devices/[id] — the work it takes, in its Agents card", () => {
 
   it("the Starts its agents card is the anchor its start fixes land on", () => {
     const { html } = render({});
-    expect(html).toContain('id="wakes-agents"');
+    expect(html).toContain('id="start-agents"');
   });
 });
 

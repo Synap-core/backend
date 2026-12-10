@@ -118,6 +118,62 @@ export const en = {
   "tab.agents": "Agents ({n})",
   "tab.settings": "Settings",
   "tab.activity": "Activity",
+  "obj.check": "Check it",
+  "obj.repairInstalls": "Repair installs",
+  "fact.hostname": "Hostname",
+  "fact.platform": "Platform",
+  "fact.owner": "Owner",
+  "fact.whose": "Whose it is",
+  "fact.created": "Created",
+  "fact.keyLifetime": "Key lifetime",
+  "agents.none":
+    "No agent runs on it. Agents set up with this computer appear here.",
+  "scripts.title": "Runs scripts",
+  "scripts.on":
+    "{computer} picks up the scripts {who, select, you {you approve} named {{owner} approves} other {its owner approves}} and runs each one in a fresh box, with no access to the pod. Their logs and files come back on the run.",
+  "scripts.off":
+    "Let {computer} run the scripts {who, select, you {you approve} named {{owner} approves} other {its owner approves}} (Python or Node with packages), each in a fresh box with no access to the pod.",
+  "installs.title": "Installs from the pod",
+  "installs.on":
+    "{computer} installs, updates and removes the tools {who, select, you {you approve} named {{owner} approves} other {its owner approves}} for it.",
+  "installs.off":
+    "Let {computer} install, update and remove the tools {who, select, you {you approve} named {{owner} approves} other {its owner approves}} for it.",
+  "installs.keyMissing":
+    "The switch is on, but {computer}’s key does not have the permission to install yet, so its installs wait. Repair gives it the permission again; if they still wait, reconnect {computer}.",
+  "whose.title": "Whose computer it is",
+  "keys.title": "Keys on this computer",
+  "keys.count": "{n, plural, one {# key} other {# keys}}",
+  "keys.none": "It holds no key.",
+  "keys.own": "Computer key",
+  "keys.expires": "expires {date}",
+  "keys.noExpiry": "no expiry",
+  "reconnect.title": "Reconnect or rotate keys",
+  "reconnect.titleRevoked": "Connect it again",
+  "reconnect.revoked":
+    "Run this on {computer} to connect it again. You approve it in the browser.",
+  "reconnect.rotate":
+    "Run this on {computer} to replace its keys. Its agents keep running; the old keys stop working once the new ones are in use.",
+  "reconnect.lifetime":
+    "{n, plural, one {New keys last # day.} other {New keys last # days.}}",
+  "revoke.label": "Revoke this computer",
+  "revoke.confirm": "Revoke computer",
+  "revoke.impact":
+    "{keys, plural, =0 {{computer} holds no live key, so nothing stops working now,} one {Every key on {computer} stops working now (# live, its own and its agents’),} other {Every key on {computer} stops working now (# live, its own and its agents’),}} and {agents, plural, =0 {no agent on it is connected.} one {# agent running on it is disconnected.} other {# agents running on it are disconnected.}}",
+  "revoke.stays":
+    "The computer and its agents stay listed with their history. Running this on it connects it again:",
+  "revoke.review":
+    "If revoking needs a review on this pod, it waits for one and nothing is revoked until it is approved.",
+  "revoke.proposed": "Sent for review",
+  "revoke.proposedHint": "Nothing is revoked until it is approved.",
+  "revoke.done": "Computer revoked",
+  "revoke.doneKeys":
+    "{n, plural, one {# key stopped working.} other {# keys stopped working.}}",
+  "revoke.failed": "Couldn’t revoke this computer",
+  "revoke.line.nothing": "Nothing on it can reach the pod now.",
+  "revoke.line.keys":
+    "{keys, plural, one {Revokes # key.} other {Revokes # keys.}}",
+  "revoke.line.keysAgents":
+    "{keys, plural, one {Revokes # key} other {Revokes # keys}} and {agents, plural, one {disconnects # agent.} other {disconnects # agents.}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -201,7 +257,7 @@ export const fr: Catalog<typeof en> = {
   "start.switch": "Laisser {computer} démarrer ses agents",
   "start.mark.ready": "Prêt",
   "start.mark.off": "Désactivé",
-  "start.mark.notRunning": "Ne répond pas",
+  "start.mark.notRunning": "Ne tourne pas",
   "start.mark.notSetUp": "Pas configuré",
   "start.ready":
     "{computer} démarre ses agents quand du travail leur est confié.",
@@ -231,6 +287,62 @@ export const fr: Catalog<typeof en> = {
   "tab.agents": "Agents ({n})",
   "tab.settings": "Réglages",
   "tab.activity": "Activité",
+  "obj.check": "Le vérifier",
+  "obj.repairInstalls": "Réparer les installations",
+  "fact.hostname": "Nom d’hôte",
+  "fact.platform": "Système",
+  "fact.owner": "Propriétaire",
+  "fact.whose": "À qui",
+  "fact.created": "Créé",
+  "fact.keyLifetime": "Durée de la clé",
+  "agents.none":
+    "Aucun agent ne tourne dessus. Les agents configurés avec cet ordinateur apparaissent ici.",
+  "scripts.title": "Exécute des scripts",
+  "scripts.on":
+    "{computer} récupère les scripts {who, select, you {que vous approuvez} named {que {owner} approuve} other {que son propriétaire approuve}} et exécute chacun dans un environnement neuf, sans accès au pod. Leurs journaux et fichiers reviennent avec l’exécution.",
+  "scripts.off":
+    "Laissez {computer} exécuter les scripts {who, select, you {que vous approuvez} named {que {owner} approuve} other {que son propriétaire approuve}} (Python ou Node avec des paquets), chacun dans un environnement neuf, sans accès au pod.",
+  "installs.title": "Installe depuis le pod",
+  "installs.on":
+    "{computer} installe, met à jour et retire les outils {who, select, you {que vous approuvez} named {que {owner} approuve} other {que son propriétaire approuve}} pour lui.",
+  "installs.off":
+    "Laissez {computer} installer, mettre à jour et retirer les outils {who, select, you {que vous approuvez} named {que {owner} approuve} other {que son propriétaire approuve}} pour lui.",
+  "installs.keyMissing":
+    "L’interrupteur est activé, mais la clé de {computer} n’a pas encore la permission d’installer : ses installations attendent. Réparer lui redonne la permission ; si elles attendent encore, reconnectez {computer}.",
+  "whose.title": "À qui est cet ordinateur",
+  "keys.title": "Clés sur cet ordinateur",
+  "keys.count": "{n, plural, one {# clé} other {# clés}}",
+  "keys.none": "Il ne détient aucune clé.",
+  "keys.own": "Clé de l’ordinateur",
+  "keys.expires": "expire le {date}",
+  "keys.noExpiry": "sans expiration",
+  "reconnect.title": "Reconnecter ou renouveler les clés",
+  "reconnect.titleRevoked": "Le connecter de nouveau",
+  "reconnect.revoked":
+    "Exécutez ceci sur {computer} pour le connecter de nouveau. Vous l’approuvez dans le navigateur.",
+  "reconnect.rotate":
+    "Exécutez ceci sur {computer} pour remplacer ses clés. Ses agents continuent de tourner ; les anciennes clés cessent de fonctionner dès que les nouvelles servent.",
+  "reconnect.lifetime":
+    "{n, plural, one {Les nouvelles clés durent # jour.} other {Les nouvelles clés durent # jours.}}",
+  "revoke.label": "Révoquer cet ordinateur",
+  "revoke.confirm": "Révoquer l’ordinateur",
+  "revoke.impact":
+    "{keys, plural, =0 {{computer} ne détient aucune clé active : rien ne cesse de fonctionner maintenant,} one {Chaque clé de {computer} cesse de fonctionner maintenant (# active, la sienne et celles de ses agents),} other {Chaque clé de {computer} cesse de fonctionner maintenant (# actives, la sienne et celles de ses agents),}} et {agents, plural, =0 {aucun agent dessus n’est connecté.} one {# agent qui tourne dessus est déconnecté.} other {# agents qui tournent dessus sont déconnectés.}}",
+  "revoke.stays":
+    "L’ordinateur et ses agents restent listés avec leur historique. Exécuter ceci dessus le connecte de nouveau :",
+  "revoke.review":
+    "Si la révocation demande une revue sur ce pod, elle l’attend et rien n’est révoqué avant son approbation.",
+  "revoke.proposed": "Envoyé en revue",
+  "revoke.proposedHint": "Rien n’est révoqué avant l’approbation.",
+  "revoke.done": "Ordinateur révoqué",
+  "revoke.doneKeys":
+    "{n, plural, one {# clé a cessé de fonctionner.} other {# clés ont cessé de fonctionner.}}",
+  "revoke.failed": "Impossible de révoquer cet ordinateur",
+  "revoke.line.nothing": "Plus rien dessus ne peut joindre le pod.",
+  "revoke.line.keys":
+    "{keys, plural, one {Révoque # clé.} other {Révoque # clés.}}",
+  "revoke.line.keysAgents":
+    "{keys, plural, one {Révoque # clé} other {Révoque # clés}} et {agents, plural, one {déconnecte # agent.} other {déconnecte # agents.}}",
 };
 
 /** The words' translator, in the ambient catalog locale. */

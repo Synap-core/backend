@@ -71,6 +71,8 @@ import { AgentJob } from "./agent-job";
 import { AgentMove } from "./agent-move";
 import { AgentLiveRuns } from "./agent-live-runs";
 import { RunMark } from "./session-run";
+import { MOVE_ANCHOR } from "../agent-runs";
+import { focusAnchor } from "../fix-anchor";
 import { CommandLine } from "../../command-line";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { AccessPanel } from "../../access/access-panel";
@@ -269,13 +271,70 @@ function AgentCantStartMark({ wake }: { wake: AgentWakeView }) {
 function AgentStartFix({
   wake,
   filled,
+  agentUserId,
+  agentName,
+  mayResume,
+  mayMove,
 }: {
   wake: AgentWakeView;
   /** The page's one filled button, when its header has no primary. */
   filled: boolean;
+  agentUserId: string;
+  agentName: string;
+  /** The viewer may pause or resume it (its owner or a pod admin). */
+  mayResume: boolean;
+  /** This page draws its "Computer" section (where it is moved onto one). */
+  mayMove: boolean;
 }) {
   const t = objectViewsT();
+  const utils = trpc.useUtils();
+  const resume = trpc.agentUsers.setPaused.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.agentUsers.list.invalidate(),
+        utils.agentUsers.roster.invalidate(),
+      ]);
+    },
+    onError: (err) => {
+      redirectToLoginIfUnauthorized(err);
+    },
+  });
   if (wake.kind !== "known" || !wake.cantWake || !wake.fix) return null;
+  const style = {
+    size: "sm" as const,
+    radius: "md" as const,
+    color: filled ? ("primary" as const) : ("default" as const),
+    variant: filled ? ("solid" as const) : ("flat" as const),
+    className: "self-start",
+  };
+  // The act that fixes it, here: resume it in place; put the reader on its
+  // Computer section; else the page the fix names. None the viewer can't do.
+  let act: ReactNode = null;
+  if (wake.reason === "paused") {
+    act = mayResume ? (
+      <Button
+        {...style}
+        isLoading={resume.isPending}
+        onPress={() => resume.mutate({ agentUserId, paused: false })}
+      >
+        {t("run.resume", { agent: agentName })}
+      </Button>
+    ) : null;
+  } else if (wake.reason === "no_computer") {
+    act = mayMove ? (
+      <Button {...style} onPress={() => focusAnchor(MOVE_ANCHOR)}>
+        {t("run.door.move")}
+      </Button>
+    ) : null;
+  } else if (wake.fixHref) {
+    act = (
+      <Button as={Link} href={wake.fixHref} {...style}>
+        {wake.fixKind === "marketplace"
+          ? t("run.door.marketplace")
+          : t("run.door.computer")}
+      </Button>
+    );
+  }
   return (
     <Section title={t("agent.start.title")}>
       <p className="text-[12.5px] text-foreground/75">{wake.fix}</p>
@@ -290,23 +349,14 @@ function AgentStartFix({
           )}
         </>
       )}
-      {wake.fixHref && (
-        <Button
-          as={Link}
-          href={wake.fixHref}
-          size="sm"
-          radius="md"
-          color={filled ? "primary" : "default"}
-          variant={filled ? "solid" : "flat"}
-          className="self-start"
-        >
-          {wake.fixKind === "marketplace"
-            ? t("run.door.marketplace")
-            : wake.fixKind === "move"
-              ? t("run.door.move")
-              : t("run.door.computer")}
-        </Button>
+      {resume.error && (
+        <WriteRefusal
+          focus
+          title={t("run.resumeFailed", { agent: agentName })}
+          detail={writeRefusalDetail(resume.error)}
+        />
       )}
+      {act}
     </Section>
   );
 }
@@ -699,7 +749,8 @@ export function AgentPause({
       )}
       {set.error && (
         <WriteRefusal
-          title="Couldn’t change this"
+          focus
+          title={objectViewsT()("agent.pause.failed")}
           detail={writeRefusalDetail(set.error)}
         />
       )}
@@ -1020,6 +1071,14 @@ export function AgentObject({
   const row = view.row;
   const tv = objectViewsT();
   const wake = agentWakeView(row, agentWakeSource(rosterRead), hostPlatform);
+  // Its "Computer" section (moving it onto one): its owner or a pod admin;
+  // never the pod's own agent, nor one reached through the Synap account
+  // (it runs on no computer by design).
+  const mayMove =
+    view.mark.kind !== "builtIn" &&
+    !synapAi &&
+    !viaSynapAccount(row) &&
+    (view.ownedByViewer || viewerIsPodAdmin);
   // Synap AI is named by what it is, never by its generated address.
   const title = synapAi
     ? tv("agent.synapAi.title")
@@ -1063,7 +1122,14 @@ export function AgentObject({
     children: (
       <div className="flex flex-col gap-5">
         {/* What drives it first: when it can't start, what gets it working. */}
-        <AgentStartFix wake={wake} filled={!view.needsReview} />
+        <AgentStartFix
+          wake={wake}
+          filled={!view.needsReview}
+          agentUserId={row.id}
+          agentName={title}
+          mayResume={row.viewerCanDisconnect === true}
+          mayMove={mayMove}
+        />
         {/* What it is doing now, before what it is (Object template). */}
         <AgentLiveRuns agentId={row.id} />
         <AgentScorecard
@@ -1103,12 +1169,9 @@ export function AgentObject({
             or a pod admin (a duty with the move: its owner only). Never the
             pod's own agent, nor one reached through the Synap account (it
             runs on no computer by design). */}
-        {view.mark.kind !== "builtIn" &&
-          !synapAi &&
-          !viaSynapAccount(row) &&
-          (view.ownedByViewer || viewerIsPodAdmin) && (
-            <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
-          )}
+        {mayMove && (
+          <AgentMove agentUserId={row.id} mayGiveJob={view.ownedByViewer} />
+        )}
         {/* Synap AI is the pod's own AI, on no computer: it has no duty to
             give, no computer to move to and nothing to disconnect (its
             pod-held key only carries what it may do). Pause stops it. */}

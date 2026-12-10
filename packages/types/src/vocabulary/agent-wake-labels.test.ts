@@ -21,7 +21,7 @@ import {
 
 describe("agent wake state words", () => {
   it.each([
-    ["awake", "Online"],
+    ["awake", "Ready"],
     ["can_wake", "Can start"],
     ["cant_wake", "Can’t start"],
   ])("%s → %s", (state, words) => {
@@ -29,7 +29,7 @@ describe("agent wake state words", () => {
   });
 
   it.each([
-    ["awake", "En ligne"],
+    ["awake", "Prêt"],
     ["can_wake", "Peut démarrer"],
     ["cant_wake", "Ne peut pas démarrer"],
   ])("%s → %s in French", (state, words) => {

@@ -327,11 +327,13 @@ export type AgentWakeView =
       kind: "known";
       /** The template's name, or `null` when its type names none. */
       template: string | null;
-      /** "Online" · "Can start" · "Can’t start" (the vocabulary's words). */
+      /** "Ready" · "Can start" · "Can’t start" (the vocabulary's words). */
       state: string;
       cantWake: boolean;
       /** Why not, in a few words; only when it can't wake. */
       why: string | null;
+      /** Why not, as the pod's token (`wake.why`): which act fixes it. */
+      reason: string | null;
       /** What to do about it, one sentence; only when it can't wake. */
       fix: string | null;
       /**
@@ -391,6 +393,7 @@ export function agentWakeView(
     state: resolveAgentWakeStateLabel(read.wake.state),
     cantWake,
     why: why ? resolveAgentWakeRefusalLabel(why) : null,
+    reason: why,
     fix: why ? resolveAgentWakeRefusalFix(why) : null,
     setup:
       why === "no_waker" && hostPlatform ? setupCommandFor(hostPlatform) : null,

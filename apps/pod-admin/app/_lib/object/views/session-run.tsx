@@ -184,11 +184,15 @@ export function SessionRunSection({
   );
 }
 
-/** The run line: a live region, so a change of state is announced. */
+/**
+ * The run line. A line that moves on its own (live, starting) is a live
+ * region, so a change of state is announced; a settled one is not.
+ */
 function Line({ children, data }: { children: ReactNode; data?: string }) {
+  const moves = data === "live" || data === "starting";
   return (
     <p
-      role="status"
+      role={moves ? "status" : undefined}
       className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-foreground/80"
       {...(data ? { "data-run": data } : {})}
     >
@@ -212,7 +216,7 @@ function NotRunningLine({
   locale: Locale;
 }) {
   return (
-    <Line>
+    <Line data="not-running-line">
       <RunMark tone={view.tone} label={view.label} />
       {why && (
         <>
@@ -409,7 +413,14 @@ function NotRunning({
     candidates: candidates.length,
   });
 
-  const handOver = (to: RosterAgentLike) =>
+  // A failed act leaves its button busy then gone: put the reader on the
+  // section, where the refusal is said.
+  const focusSection = () =>
+    document.getElementById(sectionId(sessionId))?.focus();
+
+  const handOver = (to: RosterAgentLike) => {
+    // One refusal at a time: the other act's is answered by this one.
+    resume.reset();
     attach.mutate(handOverInput(sessionId, to.agentUserId, agent.id), {
       onSuccess: async () => {
         const key = addToast({
@@ -429,11 +440,14 @@ function NotRunning({
         document.getElementById(sectionId(sessionId))?.focus();
       },
       onError: (err) => {
-        redirectToLoginIfUnauthorized(err);
+        if (redirectToLoginIfUnauthorized(err)) return;
+        focusSection();
       },
     });
+  };
 
-  const resumeAgent = () =>
+  const resumeAgent = () => {
+    attach.reset();
     resume.mutate(
       { agentUserId: agent.id, paused: false },
       {
@@ -458,10 +472,12 @@ function NotRunning({
           document.getElementById(sectionId(sessionId))?.focus();
         },
         onError: (err) => {
-          redirectToLoginIfUnauthorized(err);
+          if (redirectToLoginIfUnauthorized(err)) return;
+          focusSection();
         },
       }
     );
+  };
 
   // The last act's refusal, kept on the section until the next act (a new
   // `mutate` clears it).

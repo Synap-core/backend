@@ -72,7 +72,7 @@ import {
 } from "../../../_lib/presence/use-sensitive-actions";
 import {
   TAKES_ANCHOR,
-  WAKES_AGENTS_ANCHOR,
+  START_AGENTS_ANCHOR,
   runningByAgent,
   type LiveRun,
 } from "../../../_lib/object/agent-runs";
@@ -104,6 +104,7 @@ import { InstalledHere } from "../../../_lib/tool-install/installed-here";
 import { agentModeOnComputer } from "./computer-writes";
 import { computersT, en, fr } from "./copy";
 import {
+  INSTALLS_ANCHOR,
   RECONNECT_ANCHOR,
   RECONNECT_COMMAND,
   activityLine,
@@ -112,11 +113,11 @@ import {
   belongsToMark,
   computerNextMove,
   computerSummary,
-  days,
   keyLifetimeLine,
   keyStatus,
   keysOnComputer,
   leaveAgentsConfirm,
+  ownerSelect,
   ownerWords,
   platformLabel,
   revokeImpact,
@@ -224,7 +225,12 @@ export function ComputerObject({
       }
       await utils.machines.invalidate();
     },
-    onError: onSwitchFailed,
+    onError: (err) => {
+      onSwitchFailed(err);
+      // Its Change button was busy (disabled): put the reader back on the
+      // card where the refusal is said.
+      focusAnchor(TAKES_ANCHOR);
+    },
   });
   // With the proof of presence (W3 slice 3): a sensitive action.
   const runsScripts = useSetMachineRunsScripts({
@@ -272,6 +278,7 @@ export function ComputerObject({
   const c = computer;
   const owner = ownerWords(c, viewerId);
   const words = scriptsOwnerWords(c, viewerId);
+  const who = ownerSelect(c, viewerId);
   const revoked = c.key?.state === "revoked";
   const start = startAgentsCard(c);
   // The header's one primary: the next move its state names, else none.
@@ -290,30 +297,24 @@ export function ComputerObject({
     : [
         {
           key: "revoke",
-          label: "Revoke this computer",
+          label: tc("revoke.label"),
           description: revokeLine(c),
-          confirmLabel: "Revoke computer",
+          confirmLabel: tc("revoke.confirm"),
           isPending: revoking,
           consequence: (
             <>
               <p>
-                {impact.liveKeys > 0
-                  ? `Every key on ${c.name} stops working now — ${impact.liveKeys} live (its own and its agents'),`
-                  : `${c.name} holds no live key, so nothing stops working now,`}{" "}
-                and{" "}
-                {impact.agents > 0
-                  ? `${impact.agents} agent${impact.agents === 1 ? "" : "s"} running on it ${impact.agents === 1 ? "is" : "are"} disconnected.`
-                  : "no agent on it is connected."}
+                {tc("revoke.impact", {
+                  computer: c.name,
+                  keys: impact.liveKeys,
+                  agents: impact.agents,
+                })}
               </p>
-              <p className="mt-2">
-                The computer and its agents stay listed with their history.
-                Running <code className="font-mono">{RECONNECT_COMMAND}</code>{" "}
-                on it connects it again.
-              </p>
-              <p className="mt-2">
-                If revoking needs a review on this pod, it waits for one and
-                nothing is revoked until it is approved.
-              </p>
+              <p className="mt-2">{tc("revoke.stays")}</p>
+              <div className="mt-1">
+                <CommandLine command={RECONNECT_COMMAND} />
+              </div>
+              <p className="mt-2">{tc("revoke.review")}</p>
             </>
           ),
           onConfirm: async () => {
@@ -327,49 +328,58 @@ export function ComputerObject({
             if (res.status === "proposed") {
               setProposalId(res.proposalId);
               addToast({
-                title: "Sent for review",
-                description: "Nothing is revoked until it is approved.",
+                title: tc("revoke.proposed"),
+                description: tc("revoke.proposedHint"),
                 color: "default",
               });
               return;
             }
             addToast({
-              title: "Computer revoked",
-              description: `${res.revokedKeys} key${res.revokedKeys === 1 ? "" : "s"} stopped working.`,
+              title: tc("revoke.done"),
+              description: tc("revoke.doneKeys", { n: res.revokedKeys }),
               color: "default",
             });
           },
         },
       ];
 
-  // The next move lands on its card: on the Overview, focused (another tab
-  // opens the Overview on the anchor, and `FixAnchor` focuses it there).
-  const goTo = (anchor: string) => {
-    if (!focusAnchor(anchor)) router.push(`${pathname}#${anchor}`);
+  // The next move lands on its card, focused: on this tab at once, else the
+  // tab that holds it opens on the anchor and `FixAnchor` focuses it there.
+  const goTo = (anchor: string, tab: "settings" | null) => {
+    if (focusAnchor(anchor)) return;
+    router.push(`${pathname}${tab ? `?tab=${tab}` : ""}#${anchor}`);
   };
-  const nextAnchor =
+  const nextDoor =
     next === "reconnect"
-      ? RECONNECT_ANCHOR
+      ? { anchor: RECONNECT_ANCHOR, tab: null, label: tc("obj.reconnect") }
       : next === "set_up"
-        ? WAKES_AGENTS_ANCHOR
-        : null;
+        ? { anchor: START_AGENTS_ANCHOR, tab: null, label: tc("obj.setUp") }
+        : next === "check"
+          ? { anchor: START_AGENTS_ANCHOR, tab: null, label: tc("obj.check") }
+          : next === "repair_installs"
+            ? {
+                anchor: INSTALLS_ANCHOR,
+                tab: "settings" as const,
+                label: tc("obj.repairInstalls"),
+              }
+            : null;
 
   // Reconnect sits on the Overview when it is the next move, else it is a
   // setting (rotate the keys) one step away.
   const reconnectCard = (
     <FixAnchor id={RECONNECT_ANCHOR}>
       <SectionCard
-        title={revoked ? "Connect it again" : "Reconnect or rotate keys"}
+        title={tc(revoked ? "reconnect.titleRevoked" : "reconnect.title")}
       >
         <div className="flex flex-col gap-2">
           <p className="text-[12.5px] leading-relaxed text-foreground/65">
-            {revoked
-              ? `Run this on ${c.name} to connect it again. You approve it in the browser.`
-              : `Run this on ${c.name} to replace its keys. Its agents keep running; the old keys stop working once the new ones are in use.`}
+            {tc(revoked ? "reconnect.revoked" : "reconnect.rotate", {
+              computer: c.name,
+            })}
           </p>
           <CommandLine command={RECONNECT_COMMAND} />
           <p className="text-[12px] text-foreground/65">
-            New keys last {days(c.effectiveKeyTtlDays)}.
+            {tc("reconnect.lifetime", { n: c.effectiveKeyTtlDays })}
           </p>
         </div>
       </SectionCard>
@@ -385,17 +395,16 @@ export function ComputerObject({
           summary: computerSummary(c, viewerId, (d) => formatRelative(d)),
           status: keyStatus(c.key, Date.now(), { withDetail: true }),
           breadcrumb: frame.breadcrumb?.(c.name),
-          primaryAction:
-            next && nextAnchor ? (
-              <Button
-                size="sm"
-                radius="md"
-                color="primary"
-                onPress={() => goTo(nextAnchor)}
-              >
-                {next === "reconnect" ? tc("obj.reconnect") : tc("obj.setUp")}
-              </Button>
-            ) : undefined,
+          primaryAction: nextDoor ? (
+            <Button
+              size="sm"
+              radius="md"
+              color="primary"
+              onPress={() => goTo(nextDoor.anchor, nextDoor.tab)}
+            >
+              {nextDoor.label}
+            </Button>
+          ) : undefined,
           // Configuration is one step away: Rename and the key lifetime.
           overflow: (
             <Dropdown>
@@ -432,15 +441,20 @@ export function ComputerObject({
         },
         facts: [
           ...(c.hostname
-            ? [{ label: "Hostname", value: c.hostname, mono: true }]
+            ? [{ label: tc("fact.hostname"), value: c.hostname, mono: true }]
             : []),
           ...(platformLabel(c.platform)
-            ? [{ label: "Platform", value: platformLabel(c.platform) }]
+            ? [
+                {
+                  label: tc("fact.platform"),
+                  value: platformLabel(c.platform),
+                },
+              ]
             : []),
           ...(owner
             ? [
                 {
-                  label: "Owner",
+                  label: tc("fact.owner"),
                   value:
                     c.owner && links.ownerHref ? (
                       <Link
@@ -455,9 +469,9 @@ export function ComputerObject({
                 },
               ]
             : []),
-          ...(whose ? [{ label: "Whose it is", value: whose }] : []),
-          { label: "Created", value: formatDate(c.createdAt) },
-          { label: "Key lifetime", value: keyLifetimeLine(c) },
+          ...(whose ? [{ label: tc("fact.whose"), value: whose }] : []),
+          { label: tc("fact.created"), value: formatDate(c.createdAt) },
+          { label: tc("fact.keyLifetime"), value: keyLifetimeLine(c) },
         ],
         factColumns: 3,
         children: proposalId ? (
@@ -510,13 +524,18 @@ export function ComputerObject({
                   )}
                 </SectionCard>
                 {!revoked && (
-                  <FixAnchor id={WAKES_AGENTS_ANCHOR}>
+                  <FixAnchor id={START_AGENTS_ANCHOR}>
                     <SwitchCard
                       title={tc("start.title")}
-                      mark={{
-                        kind: START_MARK_PILL[start.mark],
-                        label: start.markLabel,
-                      }}
+                      // Off says itself on the switch: no second mark.
+                      mark={
+                        start.mark === "off"
+                          ? undefined
+                          : {
+                              kind: START_MARK_PILL[start.mark],
+                              label: start.markLabel,
+                            }
+                      }
                       switchLabel={tc("start.switch", { computer: c.name })}
                       on={c.wakesAgents === true}
                       mutation={wakesAgents}
@@ -543,28 +562,37 @@ export function ComputerObject({
                     </SwitchCard>
                   </FixAnchor>
                 )}
+                {/* What is installed on it: what it holds, not a setting. */}
+                {!revoked && (
+                  <InstalledHere
+                    computer={c}
+                    isOwn={ownerWords(c, viewerId) === "you"}
+                  />
+                )}
                 <SectionCard
-                  title="Keys on this computer"
+                  title={tc("keys.title")}
                   hint={
                     keys.length > 0
-                      ? `${keys.length} key${keys.length === 1 ? "" : "s"}`
+                      ? tc("keys.count", { n: keys.length })
                       : undefined
                   }
                 >
                   {keys.length === 0 ? (
-                    <ResourceRowEmpty message="It holds no key." />
+                    <ResourceRowEmpty message={tc("keys.none")} />
                   ) : (
                     <div className="-mx-2 divide-y divide-foreground/[0.05]">
                       {keys.map((k) => (
                         <ResourceRow
                           key={k.key.id}
                           Icon={KeyRound}
-                          primary={k.own ? "Computer key" : k.holderName}
+                          primary={k.own ? tc("keys.own") : k.holderName}
                           secondary={[
                             shortId(k.key.id),
                             k.key.expiresAt
-                              ? `expires ${formatDate(k.key.expiresAt)}`
-                              : "no expiry",
+                              ? tc("keys.expires", {
+                                  date: formatDate(k.key.expiresAt),
+                                })
+                              : tc("keys.noExpiry"),
                           ].join(" · ")}
                           status={keyStatus(k.key)}
                           onSelect={
@@ -601,7 +629,7 @@ export function ComputerObject({
                 {!revoked && <ComputerWrites computer={c} />}
                 {!revoked && (
                   <SwitchCard
-                    title="Runs scripts"
+                    title={tc("scripts.title")}
                     switchLabel={tc("scripts.switch")}
                     on={c.runsScripts === true}
                     mutation={runsScripts}
@@ -610,75 +638,77 @@ export function ComputerObject({
                     }
                   >
                     <p className="text-[12.5px] text-foreground/75">
-                      {c.runsScripts
-                        ? `${c.name} picks up the scripts ${words.approves} and runs each one in a fresh box, with no access to the pod. Their logs and files come back on the run.`
-                        : `Let ${c.name} run the scripts ${words.approves} (Python or Node with packages), each in a fresh box with no access to the pod. Its runner must be installed on it.`}
+                      {tc(c.runsScripts ? "scripts.on" : "scripts.off", {
+                        computer: c.name,
+                        ...who,
+                      })}
                     </p>
                   </SwitchCard>
                 )}
                 {!revoked && (
-                  <SwitchCard
-                    title="Installs from the pod"
-                    switchLabel={tc("installs.switch")}
-                    on={c.hostsServices === true}
-                    mutation={hostsServices}
-                    onChange={(enabled) =>
-                      hostsServices.mutate({ machineId: c.id, enabled })
-                    }
-                  >
-                    {keyMissing ? (
-                      <div className="flex flex-wrap items-center gap-3">
-                        <p
-                          role="status"
-                          className="min-w-0 flex-1 text-[12.5px] text-status-down"
-                        >
-                          {`The switch is on, but ${c.name}'s key does not have the permission to install yet, so its installs wait. Repair gives it the permission again; if they still wait, reconnect ${c.name}.`}
+                  <FixAnchor id={INSTALLS_ANCHOR}>
+                    <SwitchCard
+                      title={tc("installs.title")}
+                      switchLabel={tc("installs.switch")}
+                      on={c.hostsServices === true}
+                      mutation={hostsServices}
+                      onChange={(enabled) =>
+                        hostsServices.mutate({ machineId: c.id, enabled })
+                      }
+                    >
+                      {keyMissing ? (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <p
+                            role="status"
+                            className="min-w-0 flex-1 text-[12.5px] text-status-down"
+                          >
+                            {tc("installs.keyMissing", { computer: c.name })}
+                          </p>
+                          <Button
+                            size="sm"
+                            radius="md"
+                            color="primary"
+                            isLoading={hostsServices.isPending}
+                            onPress={() =>
+                              hostsServices.mutate({
+                                machineId: c.id,
+                                enabled: true,
+                              })
+                            }
+                          >
+                            {tc("installs.repair")}
+                          </Button>
+                        </div>
+                      ) : (
+                        <p className="text-[12.5px] text-foreground/75">
+                          {tc(
+                            c.hostsServices ? "installs.on" : "installs.off",
+                            {
+                              computer: c.name,
+                              ...who,
+                            }
+                          )}
                         </p>
-                        <Button
-                          size="sm"
-                          radius="md"
-                          color="primary"
-                          isLoading={hostsServices.isPending}
-                          onPress={() =>
-                            hostsServices.mutate({
-                              machineId: c.id,
-                              enabled: true,
-                            })
-                          }
-                        >
-                          {tc("installs.repair")}
-                        </Button>
-                      </div>
-                    ) : (
-                      <p className="text-[12.5px] text-foreground/75">
-                        {c.hostsServices
-                          ? `${c.name} installs, updates and removes the tools ${words.approves} for it.`
-                          : `Let ${c.name} install, update and remove the tools ${words.approves} for it.`}
-                      </p>
-                    )}
-                  </SwitchCard>
-                )}
-                {!revoked && (
-                  <InstalledHere
-                    computer={c}
-                    isOwn={ownerWords(c, viewerId) === "you"}
-                  />
+                      )}
+                    </SwitchCard>
+                  </FixAnchor>
                 )}
                 {/* 0388: set at approval, changed only here. A row from
                     before it (no `belongsTo`) shows the choices with none
                     selected: never a guessed answer, never a hidden door. */}
                 {!revoked && (
-                  <SectionCard title="Whose computer it is">
+                  <SectionCard title={tc("whose.title")}>
                     {!c.belongsTo && (
                       <p className="mb-2 text-[12.5px] text-foreground/65">
                         {tc("obj.belongsUnset")}
                       </p>
                     )}
                     <RadioGroup
-                      aria-label="Whose computer it is"
+                      aria-label={tc("whose.title")}
                       size="sm"
                       value={c.belongsTo ?? null}
-                      isDisabled={belongsTo.isPending}
+                      // Read-only while it saves, never disabled: focus stays.
+                      isReadOnly={belongsTo.isPending}
                       onValueChange={(v) => {
                         if (!isComputerBelongsTo(v) || v === c.belongsTo)
                           return;
@@ -858,7 +888,9 @@ function SwitchCard({
         <Switch
           size="sm"
           isSelected={on}
-          isDisabled={mutation.isPending}
+          // Read-only while it saves, never disabled: a disabled control
+          // drops focus, and a refusal then lands with the reader lost.
+          isReadOnly={mutation.isPending}
           onValueChange={onChange}
         >
           <span className="text-[12.5px] text-foreground">{switchLabel}</span>
@@ -898,9 +930,7 @@ function AgentRows({
         : t("agent.mode.podDefault", { mode: label });
   };
   if (computer.agents.length === 0)
-    return (
-      <ResourceRowEmpty message="No agent runs on it. Agents set up with this computer appear here." />
-    );
+    return <ResourceRowEmpty message={t("agents.none")} />;
   const shown =
     limit === undefined ? computer.agents : computer.agents.slice(0, limit);
   return (

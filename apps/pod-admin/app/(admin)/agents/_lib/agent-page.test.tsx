@@ -449,7 +449,7 @@ describe("/agents/[id] — an agent that can't start", () => {
       expect(html).toContain(">npx @synap-core/cli waker</code>");
       expect(html).not.toContain("synap waker install");
       expect(html).toContain('aria-label="Copy npx @synap-core/cli waker"');
-      expect(html).toContain(`href="/devices/${COMPUTER}#wakes-agents"`);
+      expect(html).toContain(`href="/devices/${COMPUTER}#start-agents"`);
       // The fix is not a fact any more, and never a bare <code> there.
       expect(html).not.toContain("bg-content2 px-1.5 py-0.5 font-mono");
       // The fix comes before what it is doing now (what drives it first).
@@ -468,9 +468,54 @@ describe("/agents/[id] — an agent that can't start", () => {
     try {
       const html = renderToStaticMarkup(<AgentPage />);
       expect(html).not.toContain("@synap-core/cli waker");
-      expect(html).toContain(`href="/devices/${COMPUTER}#wakes-agents"`);
+      expect(html).toContain(`href="/devices/${COMPUTER}#start-agents"`);
     } finally {
       h.answers.delete("agentUsers.roster");
+    }
+  });
+
+  // Review of #1808: the fix section offers the act, in place, only to a
+  // viewer who can do it.
+  it("paused: Resume it right here, for a viewer who may; none for one who may not", () => {
+    answer();
+    wake("paused");
+    try {
+      const mine = (
+        h.answers.get("agentUsers.list") as Array<Record<string, unknown>>
+      )[0]!;
+      mine.viewerCanDisconnect = true;
+      mine.pausedAt = "2026-12-01T00:00:00.000Z";
+      let page = text(renderToStaticMarkup(<AgentPage />));
+      expect(page).toContain("To start it");
+      expect(page).toContain("Resume Build worker");
+      mine.viewerCanDisconnect = false;
+      page = text(renderToStaticMarkup(<AgentPage />));
+      expect(page).toContain("To start it");
+      expect(page).not.toContain("Resume Build worker");
+    } finally {
+      h.answers.delete("agentUsers.roster");
+    }
+  });
+
+  it("on no computer: the fix moves it, from its Computer section, with no command", () => {
+    answer();
+    wake("no_computer");
+    h.answers.set("agentUsers.moveTargets", {
+      current: null,
+      computers: [{ id: COMPUTER, name: "Build box" }],
+    });
+    try {
+      const html = renderToStaticMarkup(<AgentPage />);
+      const page = text(html);
+      expect(page).toContain(
+        "It is on no computer. Move it onto the computer that has its program."
+      );
+      expect(page).toContain("Move it to a computer");
+      expect(html).toContain('id="computer"');
+      expect(html).not.toContain("@synap-core/cli");
+    } finally {
+      h.answers.delete("agentUsers.roster");
+      h.answers.delete("agentUsers.moveTargets");
     }
   });
 

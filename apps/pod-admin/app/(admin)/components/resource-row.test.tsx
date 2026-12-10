@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Gauge } from "lucide-react";
-import { ResourceRow } from "./resource-row";
+import { ResourceRow, rowClickSelects } from "./resource-row";
 
 const row = (wrap: boolean) =>
   renderToStaticMarkup(
@@ -47,41 +47,52 @@ describe("ResourceRow state mark", () => {
   });
 });
 
-// Rules out (review of backend#1765): Enter on a link in the actions slot
-// (a computer row's "Working · <session>") bubbling to the row's role=button,
-// which then opened the agent instead of the session.
-describe("ResourceRow actions slot", () => {
-  type El = { props?: Record<string, unknown> & { children?: unknown } };
-  const find = (node: unknown, hit: (el: El) => boolean): El | null => {
-    if (!node || typeof node !== "object") return null;
-    if (Array.isArray(node)) {
-      for (const n of node) {
-        const f = find(n, hit);
-        if (f) return f;
-      }
-      return null;
-    }
-    const el = node as El;
-    if (hit(el)) return el;
-    return find(el.props?.children, hit);
-  };
+// Rules out (review of backend#1765, audit MUST 3): a link in the row (a
+// computer row's "Working · <session>") inside a `role="button"` row, which
+// a screen reader reads as plain text and a key on it opened the agent.
+describe("ResourceRow selection", () => {
+  const selectable = () =>
+    renderToStaticMarkup(
+      <ResourceRow
+        Icon={Gauge}
+        primary="Claude"
+        secondary={<a href="/open/agent/a">Ada</a>}
+        status={{ kind: "healthy", label: "Active" }}
+        onSelect={() => undefined}
+        actions={<a href="/open/session/x">Working</a>}
+      />
+    );
 
-  it("keeps its keys: a key pressed in the slot never reaches the row", () => {
-    const action = <a href="/open/session/x">Working</a>;
-    const tree = ResourceRow({
-      Icon: Gauge,
-      primary: "Claude",
-      onSelect: () => undefined,
-      actions: action,
-    });
-    const slot = find(tree, (el) => el.props?.children === action);
-    expect(slot).not.toBeNull();
-    let stopped = false;
-    (slot!.props!.onKeyDown as (e: unknown) => void)({
-      stopPropagation: () => {
-        stopped = true;
-      },
-    });
-    expect(stopped).toBe(true);
+  it("the row is not a button: no role, no tab stop; its primary line is a real button", () => {
+    const html = selectable();
+    expect(html).not.toContain('role="button"');
+    expect(html).not.toMatch(/tabindex/i);
+    expect(html).toMatch(/<button type="button"[^>]*>(<span[^>]*>)?Claude</);
+    // The row's other doors stay reachable, outside any button.
+    expect(html).toContain('href="/open/session/x"');
+    expect(html).toContain('href="/open/agent/a"');
+  });
+
+  it("the primary button is described by the subline and the mark", () => {
+    const html = selectable();
+    const ids = html.match(/aria-describedby="([^"]+)"/)?.[1].split(" ") ?? [];
+    expect(ids).toHaveLength(2);
+    for (const id of ids) expect(html).toContain(`id="${id}"`);
+  });
+
+  it("a click on a link in the row is the link's; a click on its body selects it", () => {
+    const row = {};
+    const link = {};
+    const inLink = { closest: () => link };
+    const onBody = { closest: () => null };
+    const onRowItself = { closest: () => row };
+    expect(rowClickSelects(inLink as never, row as never)).toBe(false);
+    expect(rowClickSelects(onBody as never, row as never)).toBe(true);
+    expect(rowClickSelects(onRowItself as never, row as never)).toBe(true);
+    expect(rowClickSelects(null, row as never)).toBe(true);
+  });
+
+  it("a row with nothing to open draws no button", () => {
+    expect(row(false)).not.toContain('<button type="button" aria-describedby');
   });
 });

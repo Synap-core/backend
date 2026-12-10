@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_CONNECT_COMMAND } from "@synap-core/types/agents";
 import { NEVER_SEEN_LABEL } from "@synap-core/types/computers";
+import { catalogProblems, createT } from "@synap-core/types/i18n";
+import { en, fr } from "./copy";
 import {
   RECONNECT_COMMAND,
   activityLine,
@@ -573,7 +575,7 @@ describe("computerNextMove — the header's one primary, from its state", () => 
       "reconnect"
     );
   });
-  it("agents nothing can start: set it up", () => {
+  it("agents nothing can start: set it up, or check it when it stopped answering", () => {
     expect(computerNextMove(computer({ agents: [A], waker: null }))).toBe(
       "set_up"
     );
@@ -581,7 +583,20 @@ describe("computerNextMove — the header's one primary, from its state", () => 
       computerNextMove(
         computer({ agents: [A], waker: { online: false, wakesAgents: true } })
       )
-    ).toBe("set_up");
+    ).toBe("check");
+  });
+  // Review of #1808: installs waiting on a key without the permission sat
+  // silent in the Settings tab.
+  it("installs that wait on a key without the permission: repair them", () => {
+    expect(
+      computerNextMove(computer({ hostsServices: true, hostRunnerKey: false }))
+    ).toBe("repair_installs");
+    expect(
+      computerNextMove(computer({ hostsServices: true, hostRunnerKey: true }))
+    ).toBeNull();
+    expect(
+      computerNextMove(computer({ hostsServices: false, hostRunnerKey: false }))
+    ).toBeNull();
   });
   it("nothing owed (no agent, or it answers): no primary, never Rename", () => {
     expect(computerNextMove(computer({ agents: [], waker: null }))).toBeNull();
@@ -590,5 +605,29 @@ describe("computerNextMove — the header's one primary, from its state", () => 
         computer({ agents: [A], waker: { online: true, wakesAgents: true } })
       )
     ).toBeNull();
+  });
+});
+
+// The computer page's words, en + fr (founder decision e324f1be; audit
+// MUST 4): every key translated with the same arguments, and the French
+// says "accepte" for the work a computer takes.
+describe("the computer page's catalogs", () => {
+  it("translates every English key, with the same arguments", () => {
+    expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+  it("speaks French for its owner's scripts and tools", () => {
+    const t = createT("fr", { en, fr });
+    expect(
+      t("installs.off", { computer: "devbox", who: "named", owner: "Marie" })
+    ).toBe(
+      "Laissez devbox installer, mettre à jour et retirer les outils que Marie approuve pour lui."
+    );
+    expect(t("takes.failed")).toBe("Impossible de changer ce qu’il accepte");
+  });
+  it("names no machinery in any language", () => {
+    for (const catalog of [en, fr])
+      for (const [key, words] of Object.entries(catalog))
+        if (key.startsWith("start.") || key.startsWith("obj."))
+          expect(words).not.toMatch(/waker|wake|réveil|protocol/i);
   });
 });

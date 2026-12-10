@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from "react";
 
 /**
  * A card a fix lands on (`wakeFixDoor`, `noTakerDoor`, a page's next move:
- * `#wakes-agents`, `#takes`, `#reconnect`, `#computer`): an anchor that takes
+ * `#start-agents`, `#takes`, `#reconnect`, `#computer`): an anchor that takes
  * focus when the page opens on it, so the reader is put where the fix is
  * made, not only scrolled near it.
  */
