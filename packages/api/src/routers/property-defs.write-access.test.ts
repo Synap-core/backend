@@ -344,3 +344,42 @@ describe("propertyDefs.update guards a declared lifecycle (arch F1)", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });
+
+describe("a choice option's tone is a palette tone (decision 2a), refused at the door otherwise", () => {
+  const options = (tone: string) => ({
+    enum: ["vip", "standard"],
+    enumOptions: [{ key: "vip", tone }, { key: "standard" }],
+  });
+
+  it("create: a declared choice tone is stored; a word no surface can draw is refused, nothing written", async () => {
+    await propertyDefsRouter.createCaller(ctx("editor-b", WS_B)).create({
+      slug: "tier",
+      valueType: "string",
+      profileId: P_B,
+      constraints: options("success"),
+    });
+    expect(h.writes).toEqual(["create"]);
+
+    await expect(
+      propertyDefsRouter.createCaller(ctx("editor-b", WS_B)).create({
+        slug: "tier",
+        valueType: "string",
+        profileId: P_B,
+        constraints: options("purple"),
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/'vip' declares tone 'purple'/),
+    });
+    expect(h.writes).toEqual(["create"]);
+  });
+
+  it("update: `ai` (reserved for AI provenance) is refused before anything is written", async () => {
+    await expect(
+      propertyDefsRouter
+        .createCaller(ctx("editor-b", WS_B))
+        .update({ id: DEF_BASE_ON_B, constraints: options("ai") })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.writes).toEqual([]);
+  });
+});
