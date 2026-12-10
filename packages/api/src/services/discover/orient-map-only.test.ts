@@ -224,7 +224,7 @@ describe("orient, map only (briefing off)", () => {
       brief: 1,
     });
     expect(Object.keys(out)[0]).toBe("startHere");
-    expect((out as Record<string, unknown>).briefing).toBeUndefined();
+    expect("briefing" in out).toBe(false);
     expect(out.pendingReview).toEqual({
       count: 2,
       oldestDays: 3,
