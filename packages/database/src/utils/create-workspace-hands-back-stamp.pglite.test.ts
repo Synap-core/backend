@@ -200,3 +200,46 @@ describe("the create/resume core hands the stamp back", () => {
     });
   });
 });
+
+describe("the create core hands the start page back and never writes the mirror", () => {
+  it("(4) a crm-shaped url start page is returned as `startPage`; settings.layout.primarySurface is absent", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: {
+        workspaceName: "Start page crm",
+        layoutConfig: {
+          sidebarItems: [],
+          primarySurface: {
+            kind: "url",
+            url: "https://crm.example.com",
+            title: "CRM",
+          },
+        },
+      },
+      userId: USER,
+      packageSlug: "start-page-crm",
+      createdBy: "provisioning",
+    });
+    expect(r.startPage).toEqual({
+      kind: "url",
+      url: "https://crm.example.com",
+      title: "CRM",
+    });
+    const s = await settingsOf(r.workspaceId);
+    expect(
+      (s.layout as Record<string, unknown> | undefined)?.primarySurface
+    ).toBeUndefined();
+    expect(
+      Object.prototype.hasOwnProperty.call(s.layout ?? {}, "primarySurface")
+    ).toBe(false);
+  });
+
+  it("(5) a definition with no primarySurface returns no startPage", async () => {
+    const r = await createWorkspaceFromDefinition({
+      definition: { workspaceName: "Start page none" },
+      userId: USER,
+      packageSlug: "start-page-none",
+      createdBy: "provisioning",
+    });
+    expect(r.startPage).toBeUndefined();
+  });
+});
