@@ -492,6 +492,17 @@ export {
   type ApplyStatusMoveResult,
 } from "./services/lifecycle/apply-status-move.js";
 export {
+  defineOutboxStore,
+  claimOutboxRow,
+  settleOutboxRow,
+  listDueOutboxRows,
+  outboxBackoffSql,
+  OUTBOX_LEASE_SECONDS,
+  OUTBOX_MAX_BACKOFF_SECONDS,
+  OUTBOX_SWEEP_GRACE_SECONDS,
+  type OutboxStore,
+} from "./services/outbox/engine.js";
+export {
   insertTransitionOutbox,
   claimTransitionOutbox,
   settleTransitionOutbox,
