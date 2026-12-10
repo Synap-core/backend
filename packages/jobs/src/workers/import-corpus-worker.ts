@@ -11,7 +11,13 @@
  * layer fills the slot at boot (see apps/api/src/index.ts → registerAllWorkers).
  * The worker just invokes whatever handler was registered.
  *
- * Queue: "import-corpus"
+ * Queue: "import-corpus". A long, non-idempotent walk: created with
+ * retryLimit 0 and its own expiry (LONG_WALK_QUEUES in ./index.ts), and every
+ * send sets both too, so a run still executing is never redelivered. A manual
+ * re-run of the same corpus lands on the first run's pending proposal through
+ * the import.graph content key (`findPriorImportGraphProposal`) when it yields
+ * the same graph: always on the deterministic default; on the AI path only if
+ * the model returns the same entities.
  */
 
 import type PgBoss from "pg-boss";
@@ -20,6 +26,26 @@ import { createLogger } from "@synap-core/core";
 const logger = createLogger({ module: "import-corpus-worker" });
 
 export const IMPORT_CORPUS_QUEUE = "import-corpus";
+
+/**
+ * How long one run may hold the queue before pg-boss expires it (it is never
+ * retried). pg-boss's 15-minute default expired a long analyze while it still
+ * ran and redelivered it, so the same corpus was structured twice at once.
+ * Four hours, like the store-first import, covers a corpus at the schema's
+ * ceiling (4,000 items) on the chunked AI path.
+ */
+export const IMPORT_CORPUS_EXPIRE_SECONDS = 4 * 60 * 60;
+
+/**
+ * The send options every enqueue of this queue passes: no retry, its own
+ * expiry. The queue policy says the same (index.ts), and pg-boss reads a
+ * job's own options first, so a send that sets them holds even where the
+ * queue policy has not been updated yet.
+ */
+export const IMPORT_CORPUS_SEND_OPTIONS = {
+  retryLimit: 0,
+  expireInSeconds: IMPORT_CORPUS_EXPIRE_SECONDS,
+} as const;
 
 export interface ImportCorpusPayload {
   userId: string;
@@ -89,7 +115,16 @@ export interface ImportCorpusResult {
   findings?: ImportCorpusFinding[];
 }
 
-type Handler = (p: ImportCorpusPayload) => Promise<ImportCorpusResult | void>;
+/** What the worker knows about the delivery besides its payload. */
+export interface ImportCorpusJobMeta {
+  /** The pg-boss job id: keys the run's room notices, one per job. */
+  jobId: string;
+}
+
+type Handler = (
+  p: ImportCorpusPayload,
+  meta: ImportCorpusJobMeta
+) => Promise<ImportCorpusResult | void>;
 
 /**
  * Module-level handler slot. Filled by the api layer at boot via
@@ -126,7 +161,7 @@ export async function handleImportCorpus(
   }
 
   try {
-    const result = (await handler(job.data)) ?? null;
+    const result = (await handler(job.data, { jobId: job.id })) ?? null;
     logger.info(
       {
         source,
