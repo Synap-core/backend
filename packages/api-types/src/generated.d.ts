@@ -75755,6 +75755,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "updated";
 			};
 		}>;
+		setIdentityIcon: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				icon: string | null;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
+				status: "updated";
+			};
+		}>;
 		setIntelligenceService: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				serviceId: string | null;
