@@ -6,25 +6,22 @@
  * Which fixes the pod offers, which of them can be named and what a press
  * does are the shared model (`readMemberFixes`, `memberFixAct`,
  * `@synap-core/types/proposals/readings`, moved there in wave 7 slice 6a).
- * This turns them into pod admin's buttons: the label from the page's
- * catalog, and connecting a service as a link to the connections settings.
+ * This turns them into pod admin's buttons, labelled from the page's
+ * catalog. Connecting a service has no button: pod admin has no page that
+ * connects one for a filing yet, and a button must not lead nowhere.
  */
 
 import {
   memberFixAct,
   type MemberFixView,
 } from "@synap-core/types/proposals/readings";
-import { resolveServiceName } from "@synap-core/types/service-marks";
-import { openIn } from "../../../lib/open-in";
 import type { proposalPageT } from "./copy";
 
-/** What a press does: the pod fixes it, or a page opens. */
-export type FixAct =
-  | {
-      fix: "share_kind" | "file_elsewhere" | "create_kind";
-      spaceId?: string;
-    }
-  | { href: string };
+/** What a press does: the pod fixes it. */
+export interface FixAct {
+  fix: "share_kind" | "file_elsewhere" | "create_kind";
+  spaceId?: string;
+}
 
 export interface FixButton {
   key: string;
@@ -41,23 +38,17 @@ export function fixButtons(fixes: MemberFixView[], t: T): FixButton[] {
   const buttons: FixButton[] = [];
   for (const fix of fixes) {
     const shared = memberFixAct(fix);
-    if (!shared) continue;
+    if (!shared || "connect" in shared) continue;
     const label =
       fix.kind === "share_kind"
         ? t("fix.shareKind", { kind: fix.kindName!, space: fix.spaceName! })
         : fix.kind === "file_elsewhere"
           ? t("fix.fileElsewhere", { space: fix.spaceName! })
-          : fix.kind === "create_kind"
-            ? t("fix.createKind", { kind: fix.kindName! })
-            : t("fix.connect", { service: resolveServiceName(fix.provider!) });
-    const act: FixAct =
-      "connect" in shared
-        ? { href: openIn({ kind: "settings", section: "connectors" }).href }
-        : shared;
+          : t("fix.createKind", { kind: fix.kindName! });
     buttons.push({
-      key: `${fix.kind}:${fix.spaceId ?? fix.provider ?? ""}`,
+      key: `${fix.kind}:${fix.spaceId ?? ""}`,
       label,
-      act,
+      act: shared,
       primary: buttons.length === 0,
     });
   }

@@ -21,7 +21,10 @@
  *    an id (an API key: the Hub door; a Synap app's device token: it opens
  *    the room with its own token);
  *  - `ROOM_TICKET_CELL_UNDECLARED`: `forCell` is not a `synap` renderer
- *    bundle cell declaring `document.room` (`cellMayOpenRoom`).
+ *    bundle cell declaring `document.room` (`cellMayOpenRoom`);
+ *  - `ROOM_TICKET_LOCAL_CELL_NOT_ADMIN`: `forCell` is a local pack's cell
+ *    (`local:<slug>:<key>`) and the person is not a pod admin: only an
+ *    admin's own session opens a room for code from their computer.
  * A document the person cannot read is NOT_FOUND. 60 tickets a minute per
  * person (a reconnecting editor asks one per attempt). The mutation's input
  * is logged by the audit middleware; the issue by the line below, as the Hub
@@ -150,6 +153,12 @@ export const realtimeRouter = router({
         forCell: input.forCell,
         access: input.access,
       });
+      if (!out.ok && out.reason === "local_cell_not_admin") {
+        refuse(
+          "ROOM_TICKET_LOCAL_CELL_NOT_ADMIN",
+          "Only a pod admin can let a local renderer edit a live document."
+        );
+      }
       if (!out.ok && out.reason === "cell_undeclared") {
         refuse(
           "ROOM_TICKET_CELL_UNDECLARED",

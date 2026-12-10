@@ -22,7 +22,11 @@
  */
 
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { canReachLine, existingConnections } from "@synap-core/types/proposals";
+import {
+  canReachLine,
+  existingConnections,
+  joinNames,
+} from "@synap-core/types/proposals";
 
 export interface MarketRisks {
   /** Names of the parts that carry code (a cell's renderer, a code skill). */
@@ -93,15 +97,46 @@ function hostOf(value: string): string | null {
   }
 }
 
-/** Walk a definition and collect what it brings. Pure; bounded. */
-export function assessMarketRisks(definition: unknown): MarketRisks {
+/**
+ * What a `credentialRef` asks to connect, in a person's words, or null when
+ * another list already says it: a `nango://` ref is the existing-connection
+ * list's (`connections`), a bare ref names one of the package's own `vault[]`
+ * entries (listed as `secret: <name>`). Never the internal ref itself.
+ */
+function credentialRefWords(ref: string): string | null {
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(ref);
+  if (!scheme) return null;
+  const [, kind, target] = scheme;
+  switch (kind!.toLowerCase()) {
+    case "nango":
+      return null;
+    case "vault":
+      return "a key already in your vault";
+    case "mcp":
+      return `MCP server: ${target}`;
+    default:
+      return ref;
+  }
+}
+
+/** The risk walk, plus the provider keys behind each existing connection's name. */
+function walkMarketRisks(definition: unknown): {
+  risks: MarketRisks;
+  providers: Map<string, Set<string>>;
+} {
   const code = new Set<string>();
   const hosts = new Set<string>();
   const connectors = new Set<string>();
   const connections = new Set<string>();
+  const providers = new Map<string, Set<string>>();
   const addConnection = (provider: string) => {
-    const name = resolveServiceName(provider.trim());
-    if (name) connections.add(name);
+    const key = provider.trim();
+    const name = resolveServiceName(key);
+    if (!name) return;
+    connections.add(name);
+    const keys = providers.get(name) ?? new Set<string>();
+    keys.add(key);
+    providers.set(name, keys);
   };
   let nodes = 0;
   let incomplete = false;
@@ -136,6 +171,13 @@ export function assessMarketRisks(definition: unknown): MarketRisks {
         }
         continue;
       } else if (
+        key === "credentialRef" &&
+        typeof child === "string" &&
+        child.trim()
+      ) {
+        const words = credentialRefWords(child.trim());
+        if (words) connectors.add(words);
+      } else if (
         CONNECTOR_KEYS.has(key) &&
         typeof child === "string" &&
         child.trim()
@@ -162,11 +204,49 @@ export function assessMarketRisks(definition: unknown): MarketRisks {
 
   walk(definition, 0);
   return {
-    code: [...code].sort(),
-    networkHosts: [...hosts].sort(),
-    connectors: [...connectors].sort(),
-    connections: [...connections].sort(),
-    ...(incomplete ? { incomplete: true as const } : {}),
+    risks: {
+      code: [...code].sort(),
+      networkHosts: [...hosts].sort(),
+      connectors: [...connectors].sort(),
+      connections: [...connections].sort(),
+      ...(incomplete ? { incomplete: true as const } : {}),
+    },
+    providers,
+  };
+}
+
+/** Walk a definition and collect what it brings. Pure; bounded. */
+export function assessMarketRisks(definition: unknown): MarketRisks {
+  return walkMarketRisks(definition).risks;
+}
+
+/**
+ * The existing connections a preview may name, read against the person's live
+ * connections: `connections` keeps only the services connected now (so "Uses
+ * your existing GitHub connection" is never said of one that does not exist)
+ * and `notice` says which to connect after install. An unread connection list
+ * (`connected: null`) changes nothing: "could not tell" is not "not connected".
+ * The confirms (`requiredAcknowledgements`) stay on the full list: the package
+ * uses the connection once it is made.
+ */
+export function connectionsAsTheyStand(
+  definition: unknown,
+  risks: MarketRisks,
+  connected: ReadonlySet<string> | null
+): { connections: string[]; notice: string | null } {
+  if (connected === null || risks.connections.length === 0) {
+    return { connections: risks.connections, notice: null };
+  }
+  const { providers } = walkMarketRisks(definition);
+  const isConnected = (name: string) =>
+    [...(providers.get(name) ?? [])].some((k) => connected.has(k));
+  const missing = risks.connections.filter((n) => !isConnected(n));
+  return {
+    connections: risks.connections.filter(isConnected),
+    notice:
+      missing.length > 0
+        ? `Connect ${joinNames(missing)} after install: ${missing.length === 1 ? "it is" : "they are"} not connected yet.`
+        : null,
   };
 }
 

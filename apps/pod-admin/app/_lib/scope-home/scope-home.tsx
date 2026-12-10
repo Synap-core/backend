@@ -155,7 +155,7 @@ export function ScopeHome({
   /** Opens the picker: the ONE act of the invitation and of an undrawable Home. */
   control: HomeControl;
   /**
-   * A space's project filter (frame contract 16): a cell Home reads this
+   * A space's project filter (frame contract 18): a cell Home reads this
    * space, only what is filed in this project. Another project is another
    * frame (the cell is keyed on it). It applies to a cell only: a view or a
    * page ignores it.

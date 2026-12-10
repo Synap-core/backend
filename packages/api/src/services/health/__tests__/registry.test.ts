@@ -5,7 +5,7 @@
  * never counts) and an empty section is attention, never ok.
  */
 import { describe, expect, it } from "vitest";
-import { readMetric, sectionMark } from "../metrics/registry.js";
+import { readMetric, sectionMark, sectionTrend } from "../metrics/registry.js";
 import type { MetricReading } from "../metrics/types.js";
 import { fakeMetric } from "./fakes.js";
 
@@ -113,5 +113,76 @@ describe("sectionMark", () => {
       status: "attention",
       reason: "Nothing is measured here yet.",
     });
+  });
+
+  // R7 (pod health W3): an unmeasured metric is `neutral` (work/stuck.ts), so
+  // a section where nothing has a value read "All good" before this rule.
+  it("readings that all have no value are attention, never ok", () => {
+    expect(
+      sectionMark([
+        reading({ mark: "neutral", value: null }),
+        reading({ mark: "neutral", value: null }),
+      ])
+    ).toEqual({
+      status: "attention",
+      reason: "Nothing is measured here yet.",
+    });
+  });
+
+  it("with nothing measured, a failed read keeps its own reason; one value is enough to judge", () => {
+    expect(
+      sectionMark([
+        reading({ mark: "neutral", value: null }),
+        reading({
+          mark: "attention",
+          value: null,
+          reason: "X could not be read.",
+        }),
+      ])
+    ).toEqual({ status: "attention", reason: "X could not be read." });
+    expect(
+      sectionMark([
+        reading({ mark: "neutral", value: null }),
+        reading({ mark: "neutral", value: 0 }),
+      ]).status
+    ).toBe("ok");
+  });
+});
+
+describe("sectionTrend", () => {
+  const point = (
+    day: string,
+    mark: MetricReading["mark"],
+    value: number | null = 1
+  ) => ({ day, value, mark });
+
+  it("is the last N UTC days ending today, oldest first; a day with no reading is null", () => {
+    const trend = sectionTrend([[point("2026-12-03", "ok")]], NOW, 3);
+    expect(trend).toEqual([
+      { day: "2026-12-02", mark: null },
+      { day: "2026-12-03", mark: "ok" },
+      { day: "2026-12-04", mark: null },
+    ]);
+    expect(sectionTrend([], NOW, 14)).toHaveLength(14);
+  });
+
+  it("judges each day by the section's own rule: the worst judged mark, and nothing measured is attention", () => {
+    const trend = sectionTrend(
+      [
+        [
+          point("2026-12-02", "ok"),
+          point("2026-12-03", "degraded"),
+          point("2026-12-04", "neutral", null),
+        ],
+        [
+          point("2026-12-02", "neutral"),
+          point("2026-12-03", "attention"),
+          point("2026-12-04", "neutral", null),
+        ],
+      ],
+      NOW,
+      3
+    );
+    expect(trend.map((d) => d.mark)).toEqual(["ok", "degraded", "attention"]);
   });
 });

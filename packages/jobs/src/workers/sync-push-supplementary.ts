@@ -27,6 +27,8 @@ import {
   gt,
   drizzleSql,
   openSyncPeerToken,
+  screenSupplementaryRowsForPeer,
+  type SyncRowKind,
 } from "@synap/database";
 import {
   intelligenceServices,
@@ -51,7 +53,9 @@ const SOURCE_POD_ID =
 
 /** Tables to sync and their timestamp column for cursor-based pagination */
 interface SupplementaryTableConfig {
-  name: string;
+  /** A row kind of the ONE scope screen (sync-row-spaces.ts): a new table
+   *  cannot ship without saying where its rows' spaces come from. */
+  name: SyncRowKind;
   queryFn: (cursor: Date) => Promise<{
     rows: Record<string, unknown>[];
     lastTimestamp: string | null;
@@ -353,7 +357,12 @@ function serializeRow(row: Record<string, unknown>): Record<string, unknown> {
  * Push supplementary data for a single table to a single peer.
  */
 async function pushTableToPeer(
-  peer: { id: string; peerPodUrl: string; authToken: string | null },
+  peer: {
+    id: string;
+    peerPodUrl: string;
+    authToken: string | null;
+    workspaceIds: string[] | null;
+  },
   stateId: string,
   currentCursors: Record<string, string>,
   tableConfig: SupplementaryTableConfig
@@ -367,8 +376,31 @@ async function pushTableToPeer(
     return; // Nothing new for this table
   }
 
+  // The ONE screen, as on receive (sync-row-spaces.ts): a scoped peer never
+  // gets a space-less (pod-wide, personal, an intelligence service) row or a
+  // row of a space it was not granted. The cursor still covers every fetched
+  // row, so a withheld one is never sent later. Whole-pod peer: no read.
+  const { admitted } = await screenSupplementaryRowsForPeer(
+    tableConfig.name,
+    rows,
+    peer.workspaceIds
+  );
+  if (admitted.length === 0) {
+    await db
+      .update(syncState)
+      .set({
+        supplementaryCursors: {
+          ...currentCursors,
+          [tableConfig.name]: lastTimestamp,
+        },
+        updatedAt: new Date(),
+      })
+      .where(eq(syncState.id, stateId));
+    return;
+  }
+
   // Serialize rows for transport
-  const serializedRows = rows.map(serializeRow);
+  const serializedRows = admitted.map(serializeRow);
 
   const url = `${peer.peerPodUrl.replace(/\/+$/, "")}/api/sync/receive-supplementary`;
   const headers: Record<string, string> = {
@@ -418,7 +450,8 @@ async function pushTableToPeer(
     {
       peerId: peer.id,
       table: tableConfig.name,
-      rowsSent: rows.length,
+      rowsSent: admitted.length,
+      withheld: rows.length - admitted.length,
       cursor: lastTimestamp,
     },
     "Supplementary sync batch sent"
@@ -432,6 +465,7 @@ async function pushToPeer(peer: {
   id: string;
   peerPodUrl: string;
   authToken: string | null;
+  workspaceIds: string[] | null;
 }): Promise<void> {
   // Ensure sync_state row exists for this peer
   let state = await db.query.syncState.findFirst({

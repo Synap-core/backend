@@ -57,11 +57,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
 import { CommandLine } from "../../../_lib/command-line";
 import type { DangerAction } from "../../../_lib/object/danger-zone";
-import {
-  loadFailure,
-  notFound,
-  type FailureWording,
-} from "../../../_lib/object/load-failure";
+import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { SubjectActivity } from "../../../_lib/object/subject-activity";
 import {
   useSetMachineBelongsTo,
@@ -138,12 +134,6 @@ const CATALOGS = { en, fr };
 
 /** Agents the Overview previews before "Show all N agents". */
 const AGENTS_PREVIEW = 3;
-
-/**
- * A computer has no page in the Synap app — this one is the only one — so a
- * failed read never offers to open it there.
- */
-const NOT_IN_APP: FailureWording = { inApp: false };
 
 /** What the viewer may follow from this page (admin pages link out more). */
 export interface ComputerLinks {
@@ -268,10 +258,7 @@ export function ComputerObject({
     return frame.failure({
       kind: "machine",
       id,
-      failure:
-        loadFailure(error, "Computer", NOT_IN_APP) ??
-        notFound("Computer", NOT_IN_APP),
-      openIn: false,
+      failure: loadFailure(error, "Computer") ?? notFound("Computer"),
     });
   }
 

@@ -12,10 +12,6 @@
  * Lifecycle verbs that only a pod admin has (create, archive/restore, delete)
  * live in the card's action menu.
  *
- * It cannot show a space's *contents* — the app owns that. The exit is
- * resolved by `openIn()` (`lib/open-in.ts`) and, being a `synap://` link,
- * always renders its download fallback beside it.
- *
  * Data source: `workspaces.adminOverview` (podAdmin only): identity, counts,
  * linked projects and source edges in one read of four queries.
  */
@@ -39,7 +35,6 @@ import {
 } from "@heroui/react";
 import {
   ArchiveRestore,
-  ArrowUpRight,
   MoreHorizontal,
   Plus,
   Settings2,
@@ -71,12 +66,6 @@ import { ConfirmModal } from "../components/confirm-modal";
 import { IdentityMark } from "../../_lib/identity-mark/identity-mark";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { readableError } from "../../../lib/format";
-import { openIn } from "../../../lib/open-in";
-import {
-  ExitFallback,
-  useAppOpenAttempt,
-  usePlacedExit,
-} from "../../../lib/exit-link";
 import { SPACES_GRID_CATALOGS } from "./_lib/copy";
 import {
   filterSpaces,
@@ -328,17 +317,6 @@ function WorkspaceRowActions({
   const utils = trpc.useUtils();
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const desktopExit = openIn({
-    kind: "object",
-    objectKind: "workspace",
-    id: ws.id,
-  });
-  // `null` on a phone: the console does not hand spaces to the mobile app —
-  // its space screen hides system and agent spaces, which this list holds.
-  // The line beneath says so and links this space's own page instead.
-  const appPlaced = usePlacedExit(desktopExit);
-  const appOpen = useAppOpenAttempt(appPlaced);
-  const appHref = appPlaced.href;
 
   const deleteMutation = trpc.workspaces.adminDelete.useMutation({
     onSuccess: (data) => {
@@ -408,30 +386,6 @@ function WorkspaceRowActions({
         </PopoverTrigger>
         <PopoverContent className="min-w-[220px] max-w-[280px] p-1">
           <div className="flex w-full flex-col">
-            {/* The workspace's contents live in the desktop app. `synap://`
-                does nothing at all when the app is not installed, so a click
-                that opened nothing offers the download right underneath —
-                never a click with no way out. */}
-            {appHref !== null && (
-              <Button
-                as="a"
-                href={appHref}
-                onPress={appOpen.onOpen}
-                variant="light"
-                size="sm"
-                radius="sm"
-                className="justify-start text-[12.5px]"
-                startContent={
-                  <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-                }
-              >
-                Open in app
-              </Button>
-            )}
-            <span className="px-3 pb-1 empty:hidden">
-              <ExitFallback exit={desktopExit} />
-              {appOpen.offer}
-            </span>
             {/* Members, API keys, connections and governance are pod-admin's
                 own surfaces — internal navigation, not an exit. */}
             <Button

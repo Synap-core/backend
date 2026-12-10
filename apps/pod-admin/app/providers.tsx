@@ -28,6 +28,8 @@ import {
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
 import { CommandBarProvider } from "./_lib/command-bar/command-bar";
+import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-provider";
+import { LocalPackBanner } from "./_lib/object/content/local-pack/local-pack-banner";
 import type { ConsoleRole } from "../lib/route-policy";
 
 export function Providers({
@@ -157,7 +159,15 @@ export function Providers({
                   signedIn={identityId !== null}
                   role={consoleRole}
                 >
-                  {children}
+                  {/* A local pack drawing in this tab (pod admins only):
+                      its one line on every page, the console and `/open`. */}
+                  <LocalPackProvider
+                    signedIn={identityId !== null}
+                    isAdmin={consoleRole === "admin"}
+                  >
+                    <LocalPackBanner />
+                    {children}
+                  </LocalPackProvider>
                 </CommandBarProvider>
               </ConsoleLocaleProvider>
             </PresenceProvider>

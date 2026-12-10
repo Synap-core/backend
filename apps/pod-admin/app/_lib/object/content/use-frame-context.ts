@@ -127,7 +127,7 @@ export function frameLensFor(
   workspaceId: string | null,
   state: FrameContextState,
   /**
-   * The host's project FILTER (frame contract 16): this space, only what is
+   * The host's project FILTER (frame contract 18): this space, only what is
    * filed in this project. Only a frame in a space that is not itself on a
    * project carries it; the host stamps it, never the frame's params.
    */

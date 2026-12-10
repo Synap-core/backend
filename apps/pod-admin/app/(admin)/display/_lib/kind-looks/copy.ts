@@ -47,11 +47,10 @@ export const en = {
   "draws.chosen": "Who chose it",
   "preview.part": "{part} · {name}",
   "preview.default": "Drawn by Synap’s default look",
-  "preview.appDraws":
-    "Drawn by {name} in the Synap app. Pod admin can’t draw this cell here.",
+  "preview.appDraws": "Drawn by {name}. Pod admin can’t draw this cell here.",
   "default.title": "Drawn by Synap’s default look",
   "default.body":
-    "{parts, select, both {The Synap app draws its card and its detail with its default look.} card {The Synap app draws its card with its default look.} other {The Synap app draws its detail with its default look.}} Pod admin can’t draw it here: choose a cell to give it a look of its own.",
+    "{parts, select, both {Synap’s default look draws its card and its detail.} card {Synap’s default look draws its card.} other {Synap’s default look draws its detail.}} Pod admin can’t draw it here: choose a cell to give it a look of its own.",
   "default.choose": "Choose a cell",
   "defaults.line":
     "{n, plural, one {# kind uses Synap’s default look} other {# kinds use Synap’s default look}}",
@@ -70,8 +69,7 @@ export const en = {
   "applies.failed": "Couldn’t read this kind’s records.",
   "change.part.card": "Card",
   "change.part.detail": "Detail",
-  "change.noCells":
-    "No cell is made for this part yet. Make one in the app, then choose it here.",
+  "change.noCells": "No cell is made for this part yet.",
   "change.cellsFailed": "Couldn't read the pod's cells.",
   "change.noSpace":
     "You are not in any space, so the change cannot be sent. Join a space first.",
@@ -196,10 +194,10 @@ export const fr: Catalog<typeof en> = {
   "preview.part": "{part} · {name}",
   "preview.default": "Dessiné par l’apparence par défaut de Synap",
   "preview.appDraws":
-    "Dessiné par {name} dans l’app Synap. Pod admin ne peut pas dessiner cette cellule ici.",
+    "Dessiné par {name}. Pod admin ne peut pas dessiner cette cellule ici.",
   "default.title": "Dessiné par l’apparence par défaut de Synap",
   "default.body":
-    "{parts, select, both {L’app Synap dessine sa carte et son détail avec son apparence par défaut.} card {L’app Synap dessine sa carte avec son apparence par défaut.} other {L’app Synap dessine son détail avec son apparence par défaut.}} Pod admin ne peut pas la dessiner ici : choisissez une cellule pour lui donner sa propre apparence.",
+    "{parts, select, both {L’apparence par défaut de Synap dessine sa carte et son détail.} card {L’apparence par défaut de Synap dessine sa carte.} other {L’apparence par défaut de Synap dessine son détail.}} Pod admin ne peut pas la dessiner ici : choisissez une cellule pour lui donner sa propre apparence.",
   "default.choose": "Choisir une cellule",
   "defaults.line":
     "{n, plural, one {# type utilise l’apparence par défaut de Synap} other {# types utilisent l’apparence par défaut de Synap}}",
@@ -219,8 +217,7 @@ export const fr: Catalog<typeof en> = {
   "applies.failed": "Impossible de lire les enregistrements de ce type.",
   "change.part.card": "Carte",
   "change.part.detail": "Détail",
-  "change.noCells":
-    "Aucune cellule n’est faite pour cette partie. Créez-en une dans l’app, puis choisissez-la ici.",
+  "change.noCells": "Aucune cellule n’est faite pour cette partie.",
   "change.cellsFailed": "Impossible de lire les cellules du pod.",
   "change.noSpace":
     "Vous n’êtes dans aucun espace : le changement ne peut pas être envoyé. Rejoignez d’abord un espace.",

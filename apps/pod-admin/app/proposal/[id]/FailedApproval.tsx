@@ -209,33 +209,19 @@ export function StoppedGraph({
                   )}
                   {buttons.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {buttons.map((b) =>
-                        "href" in b.act ? (
-                          <Button
-                            key={b.key}
-                            as="a"
-                            href={b.act.href}
-                            size="sm"
-                            color={b.primary ? "primary" : "default"}
-                            variant={b.primary ? "solid" : "flat"}
-                            data-member-fix={b.key}
-                          >
-                            {b.label}
-                          </Button>
-                        ) : (
-                          <Button
-                            key={b.key}
-                            size="sm"
-                            color={b.primary ? "primary" : "default"}
-                            variant={b.primary ? "solid" : "flat"}
-                            isDisabled={busy || !onFix}
-                            data-member-fix={b.key}
-                            onPress={() => onFix?.(item.key, b.act)}
-                          >
-                            {b.label}
-                          </Button>
-                        )
-                      )}
+                      {buttons.map((b) => (
+                        <Button
+                          key={b.key}
+                          size="sm"
+                          color={b.primary ? "primary" : "default"}
+                          variant={b.primary ? "solid" : "flat"}
+                          isDisabled={busy || !onFix}
+                          data-member-fix={b.key}
+                          onPress={() => onFix?.(item.key, b.act)}
+                        >
+                          {b.label}
+                        </Button>
+                      ))}
                     </div>
                   )}
                   {waiting.length > 0 && (
@@ -442,7 +428,6 @@ export function FailedApproval({
   });
   const memberFixes = readMemberFixes(options.data);
   const onFix = (key: string, act: FixAct) => {
-    if ("href" in act) return;
     fixMember.mutate(
       memberRepairInput({
         proposalId,

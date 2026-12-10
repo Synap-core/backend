@@ -55,9 +55,11 @@ import {
   type RoomTicketHolder,
 } from "@synap/database/realtime-room-tickets";
 import { getViewCategory } from "@synap-core/types/views";
+import { readLocalPackCellKey } from "@synap-core/types/renderables";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
 import { rowsOf } from "../../utils/execute-rows.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 
 export type RoomTicketAccess = "read" | "edit";
 
@@ -269,7 +271,9 @@ export interface SessionRoomTicketRequest {
 }
 
 export type SessionRoomTicketResult =
-  RoomTicketResult | { ok: false; reason: "cell_undeclared" };
+  | RoomTicketResult
+  | { ok: false; reason: "cell_undeclared" }
+  | { ok: false; reason: "local_cell_not_admin" };
 
 /**
  * A ticket for a signed-in session's host to relay ONE document's live room
@@ -281,7 +285,18 @@ export type SessionRoomTicketResult =
 export async function issueSessionRoomTicket(
   req: SessionRoomTicketRequest
 ): Promise<SessionRoomTicketResult> {
-  if (!(await cellMayOpenRoom(req.forCell))) {
+  // A LOCAL PACK's cell (`local:<slug>:<key>`, `@synap-core/types/renderables`
+  // `local-pack.ts`): code from the person's own computer, drawn in their one
+  // browser tab after they turned its writes on there (pod admin's Local pack
+  // card). The pod cannot judge that code, so only a POD ADMIN's own session
+  // may open a room for it, and the ticket names the local cell, never the
+  // installed cell of the same name (founder, 10 Dec 2026: a local editor
+  // joins under its own name, never the official one's).
+  if (readLocalPackCellKey(req.forCell) !== null) {
+    if (!(await isPodAdmin(req.userId))) {
+      return { ok: false, reason: "local_cell_not_admin" };
+    }
+  } else if (!(await cellMayOpenRoom(req.forCell))) {
     return { ok: false, reason: "cell_undeclared" };
   }
   return issueRoomTicket({

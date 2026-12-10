@@ -18,8 +18,7 @@ export const en = {
   "links.none": "Uses no space yet",
   "links.more": "+{n} more",
   "state.failed": "Couldn’t load the projects.",
-  "state.none":
-    "No projects on this pod yet. A project cuts across spaces: start one in the app.",
+  "state.none": "No projects on this pod yet. A project cuts across spaces.",
   "state.noneHere": "No project has this status.",
 } as const;
 
@@ -37,7 +36,7 @@ export const fr: Catalog<typeof en> = {
   "links.more": "+{n} de plus",
   "state.failed": "Impossible de charger les projets.",
   "state.none":
-    "Aucun projet sur ce pod pour l’instant. Un projet traverse les espaces : lancez-en un dans l’app.",
+    "Aucun projet sur ce pod pour l’instant. Un projet traverse les espaces.",
   "state.noneHere": "Aucun projet n’a ce statut.",
 };
 

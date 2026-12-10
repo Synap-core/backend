@@ -59,7 +59,7 @@ export const frameReadInput = z.object({
    */
   projectId: z.string().uuid().nullable().optional(),
   /**
-   * The host's PROJECT FILTER (frame contract 16): "this space, only what is
+   * The host's PROJECT FILTER (frame contract 18): "this space, only what is
    * filed in this project". A CELL with a `workspaceId` only; distinct from
    * `projectId` (which runs a space op in every space of a project): giving
    * both is a 400. How each op answers is `CELL_BRIDGE_PROJECT_FILTER_OPS`.

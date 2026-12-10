@@ -179,6 +179,17 @@ export async function readEngineMap(
     ) with ordinality as t(step, ord)
     where jsonb_typeof(step) = 'object' and step->>'type' <> 'trigger'
   )`;
+  // The words its author gave the trigger (its trigger step's label, frame
+  // contract 27): a catalog's own name for its event.
+  const triggerLabel = drizzleSql<string | null>`(
+    select step->'data'->>'label'
+    from jsonb_array_elements(
+      case when jsonb_typeof(${automations.flowDefinition}->'nodes') = 'array'
+        then ${automations.flowDefinition}->'nodes' else '[]'::jsonb end
+    ) as step
+    where jsonb_typeof(step) = 'object' and step->>'type' = 'trigger'
+    limit 1
+  )`;
   // The filters a person reads (`engineMapTriggerOf`): a literal or `$eq`.
   const filterKey = (
     key: "profileSlug" | "lifecycleProfile" | "to" | "toStatus" | "status"
@@ -250,6 +261,7 @@ export async function readEngineMap(
         steps: flowSteps,
         triggerType: automations.triggerType,
         triggerConfig,
+        triggerLabel,
         runCount: automations.runCount,
         failureCount: automations.failureCount,
         lastRunAt: automations.lastRunAt,

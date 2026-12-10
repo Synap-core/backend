@@ -16,25 +16,20 @@ describe("loadFailure", () => {
     expect(loadFailure(null, "Entity")).toBeNull();
   });
 
-  it("offers the Synap app by default", () => {
-    expect(loadFailure(err("NOT_FOUND"), "Rule")?.message).toMatch(/Synap app/);
-    expect(couldNotLoad("Rule").message).toMatch(/Synap app/);
-  });
-
-  it("never sends the reader to the Synap app for an object it has no page for", () => {
+  it("never sends the reader to another app", () => {
     for (const code of ["NOT_FOUND", "FORBIDDEN", "INTERNAL_SERVER_ERROR"]) {
-      expect(
-        loadFailure(err(code), "Computer", { inApp: false })?.message
-      ).not.toMatch(/Synap app/);
+      const message = loadFailure(err(code), "Rule")?.message;
+      expect(message).toBeTruthy();
+      expect(message).not.toMatch(/Synap app|in the app/);
     }
-    expect(notFound("Computer", { inApp: false }).message).not.toMatch(
-      /Synap app/
+    expect(notFound("Computer").message).not.toMatch(/Synap app|in the app/);
+    expect(couldNotLoad("Rule").message).toBe(
+      "Something went wrong while loading this rule. Try again."
     );
   });
 
   it("takes a page's own not-found and no-access sentences, keeping titles and chips", () => {
     const wording = {
-      inApp: false,
       notFound: "Every app still connected is on the Apps list.",
       forbidden: "An app's page is for pod admins.",
     };

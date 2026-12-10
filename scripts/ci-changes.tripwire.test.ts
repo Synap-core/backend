@@ -2002,19 +2002,19 @@ describe("ci-changes: holds never read as passed", () => {
       ).toBe(true);
     expect(ready.out).toEqual(expect.arrayContaining(["draft_hold=false"]));
     // An empty diff selects every tripwire, written to the file the shards
-    // and the judge read; a draft writes none. How MANY shards is the
-    // budget's answer, never pinned here: the tripwire floor sits AT one
-    // shard's budget and grows with every PR that adds a tripwire (the
-    // pod-admin render smoke's one file made it 2 shards, 10 Dec 2026; #1652
-    // fixed the same time bomb in the selection test). What must hold is that
-    // the outputs and the file agree on the count.
-    const n = ready.selection?.shards as number;
-    expect(n).toBeGreaterThanOrEqual(1);
+    // and the judge read; a draft writes none. The outputs carry THAT plan's
+    // shard count, whatever it is: the tripwire floor sits at the per-shard
+    // budget (one more tripwire makes it 2 shards), and how many shards a
+    // selection gets is pinned above, at a stated budget ("a selection comes
+    // with its shard plan").
+    const planned = ready.selection?.shards ?? 0;
+    expect(planned).toBeGreaterThanOrEqual(1);
+    const matrix = Array.from({ length: planned }, (_, i) => i + 1);
     expect(ready.out).toEqual(
       expect.arrayContaining([
         "scope=selected",
-        `shards=${JSON.stringify(Array.from({ length: n }, (_, i) => i + 1))}`,
-        `shard_count=${n}`,
+        `shards=${JSON.stringify(matrix)}`,
+        `shard_count=${planned}`,
         "select=true",
       ])
     );

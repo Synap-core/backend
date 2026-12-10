@@ -51,7 +51,7 @@ export function RoomMessages({
       title="Latest messages"
       hint={
         messages.data?.hasMore
-          ? `The latest ${TRANSCRIPT_LIMIT}. Open in app for the whole conversation.`
+          ? `The latest ${TRANSCRIPT_LIMIT} messages of this conversation.`
           : undefined
       }
     >
@@ -61,7 +61,7 @@ export function RoomMessages({
         </div>
       ) : messages.error ? (
         <ResourceRowError
-          message="The messages couldn’t be loaded. Try again, or open it in the app."
+          message="The messages couldn’t be loaded. Try again."
           onRetry={() => void messages.refetch()}
         />
       ) : transcript.length === 0 ? (
@@ -98,7 +98,7 @@ function TranscriptRow({ message }: { message: TranscriptMessage }) {
       <ContentBody prepared={prepared} />
       {prepared.truncated && (
         <p className="text-[12px] text-foreground/65">
-          This message is longer. Open in app to read all of it.
+          This message is longer than what is shown here.
         </p>
       )}
     </li>

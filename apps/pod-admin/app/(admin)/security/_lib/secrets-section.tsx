@@ -25,16 +25,14 @@
  * `trpc.podSecrets.*` router nobody had written, and a CTA to a relative
  * fluid-web vault path on pod-admin's own origin — no such route, no rewrite:
  * a hard 404. Per the ratified front-desk scope, `podSecrets` is not being
- * built; the exit is now resolved through `openIn()`, the one door, and
- * rendered by `HandoffCard`, which always pairs a desktop-scheme link with its
- * web fallback.
+ * built: the tab says what a vault guarantees and links the reader's own
+ * vault (`/my-vault`), nothing else.
  */
 
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { ArrowRight, FileLock2 } from "lucide-react";
-import { openIn } from "../../../../lib/open-in";
-import { HandoffCard } from "../../components/handoff-card";
+import { StopNote } from "../../components/stop-note";
 import { SectionCard } from "../../components/section-card";
 
 export function SecretsSection() {
@@ -75,7 +73,7 @@ export function SecretsSection() {
             can render: `secretsVault.list` is scoped to `ctx.userId`, so
             /my-vault is safe for any signed-in member and needs no operator
             role. It is an inventory + delete surface only — it never reveals a
-            plaintext value, which is why the authoring hand-off below stays. */}
+            plaintext value. */}
         <div className="mb-4">
           <Button
             as={Link}
@@ -90,11 +88,9 @@ export function SecretsSection() {
           </Button>
         </div>
 
-        <HandoffCard
-          title="Personal vaults live in the desktop app"
+        <StopNote
+          title="Each person’s vault is their own"
           body="Every user on this pod has their own vault. Secrets are encrypted at rest with a key this pod holds — the pod can decrypt them, which is what lets an agent use a credential you granted it. What a vault guarantees is isolation: it is scoped to its owner, so no one else on this pod can read yours."
-          exit={openIn({ kind: "settings", section: "vault" })}
-          cta="Open Settings → Vault"
         />
       </SectionCard>
     </div>

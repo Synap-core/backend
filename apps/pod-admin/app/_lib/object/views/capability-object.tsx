@@ -70,8 +70,6 @@ import {
 } from "../../presence/use-request-doors";
 import { readableError } from "../../../../lib/format";
 import { readableDescription } from "../../../../lib/marketplace";
-import { ExitLink } from "../../../../lib/exit-link";
-import { openIn } from "../../../../lib/open-in";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import {
   ResourceRow,
@@ -462,11 +460,6 @@ export function CapabilityObject({
   };
   const approvalsHref = `${navHref("approvals")}?tool=${encodeURIComponent(id)}`;
   const next = card?.nextAction;
-  const appExit = openIn({
-    kind: "objectInApp",
-    objectKind: "capability",
-    id,
-  });
   const accessOff = card?.toolsOff ?? [];
   // At most one confirmation's worth (`PRESENCE_BATCH_MAX`); the rest on the next press.
   const offSkillIds = verbs
@@ -560,17 +553,11 @@ export function CapabilityObject({
             }),
       breadcrumb: frame.breadcrumb?.(card?.name ?? cap.name),
       // The next move when its account is not connected: a provider account
-      // is connected here; any other credential still in the app.
+      // is connected here.
       primaryAction:
         providerConnect && connectActionOf(providerConnect.view) ? (
           <ConnectProviderButton connect={providerConnect} />
-        ) : !providerConnect && next?.kind === "connect" ? (
-          <ExitLink exit={appExit} label={objectViewsT()("cap.connect")} />
         ) : undefined,
-      secondaryActions:
-        !providerConnect && next?.kind === "connect" ? undefined : (
-          <ExitLink exit={appExit} label={objectViewsT()("cap.openApp")} />
-        ),
     },
     facts: [
       ...(parent

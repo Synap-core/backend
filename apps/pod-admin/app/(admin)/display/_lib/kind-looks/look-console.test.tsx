@@ -137,7 +137,7 @@ describe("an open look's canvas", () => {
       .split('data-fallback="entity-card"')[1]!
       .split("data-fallback=")[0]!;
     const detail = out.split('data-fallback="entity-detail"')[1]!;
-    expect(card).toContain("Drawn by Account KPI card in the Synap app.");
+    expect(card).toContain("Drawn by Account KPI card. Pod admin can’t draw");
     expect(card).not.toContain(en["preview.default"]);
     expect(detail).toContain(en["preview.default"]);
   });
@@ -166,7 +166,7 @@ describe("an open look's canvas", () => {
     );
     const detail = out.split('data-fallback="entity-detail"')[1]!;
     expect(detail).toContain(en["preview.default"]);
-    expect(detail).not.toContain("in the Synap app");
+    expect(detail).not.toContain("Drawn by Synap default.");
   });
 
   it("says a kind with no record, and a failed read, never one as the other", () => {

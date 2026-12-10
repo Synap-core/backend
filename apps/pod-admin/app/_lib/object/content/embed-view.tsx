@@ -28,7 +28,7 @@
  *                   (`cellInstances.get`): its name and type, then the same
  *                   as a keyed cell
  *   chart-live, cell-builtin, unknown
- *                   a quiet chip naming it + the object's "Open in app"
+ *                   a quiet chip naming it
  *   broken          says the embed names nothing
  *
  * Code runs in exactly two frames, both from `@synap-core/types/cell-bridge`,
@@ -355,47 +355,22 @@ function EntityCard(props: EntityCardProps) {
 
 // ─── Cell ────────────────────────────────────────────────────────────────────
 
-/** A chip with the object's own "Open in app" beside it, for a block. */
-function ChipWithExit({
-  model,
-  words,
-  inline,
-}: {
-  model: EmbedModel;
-  words: EmbedWords;
-  inline: boolean;
-}) {
-  const host = useContext(EmbedHostContext);
-  return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <Chip model={model} words={words} />
-      {!inline && host?.openInApp}
-    </span>
-  );
-}
-
 type CellFrameModel = Extract<EmbedModel, { kind: "cell-frame" }>;
 
 /**
  * A cell the console does not run, as a door: the chip opens the cell's
- * `/open/cell/<key>` card, which hands it to the app. With no key (an
- * instance only the pod knows) the object's own "Open in app" stands beside.
+ * `/open/cell/<key>` card. With no key (an instance only the pod knows) the
+ * chip names it and opens nothing.
  */
 function CellDoor({
   model,
   words,
-  inline,
 }: {
   model: CellFrameModel;
   words: EmbedWords;
-  inline: boolean;
 }) {
   const href = model.cellKey ? objectPage("cell", model.cellKey) : null;
-  return href ? (
-    <Chip model={model} words={words} href={href} />
-  ) : (
-    <ChipWithExit model={model} words={words} inline={inline} />
-  );
+  return <Chip model={model} words={words} href={href ?? undefined} />;
 }
 
 function CellBusy({ noun }: { noun: string }) {
@@ -468,7 +443,7 @@ function CellFrameBody({
       // Neither its source nor which (gone / not yours): the pod answers
       // `null` for both.
       return ofVisibleInstance ? (
-        <CellDoor model={model} words={words} inline={false} />
+        <CellDoor model={model} words={words} />
       ) : (
         <CellHidden inline={false} />
       );
@@ -482,7 +457,7 @@ function CellFrameBody({
               This {noun} is {humanizeBytes(read.bytes)}. The console runs pages
               up to {humanizeBytes(CELL_FRAME_MAX_BYTES)}.
             </span>
-            <CellDoor model={model} words={words} inline={false} />
+            <CellDoor model={model} words={words} />
           </span>
         );
       }
@@ -494,9 +469,7 @@ function CellFrameBody({
           surface={
             model.cellKey ? { kind: "cell", typeKey: model.cellKey } : null
           }
-          refusedAction={
-            <CellDoor model={model} words={words} inline={false} />
-          }
+          refusedAction={<CellDoor model={model} words={words} />}
         />
       );
     case "module":
@@ -505,12 +478,12 @@ function CellFrameBody({
           source={read.source}
           identity={model.cellKey ? { typeKey: model.cellKey } : {}}
           title={words.label}
-          door={<CellDoor model={model} words={words} inline={false} />}
+          door={<CellDoor model={model} words={words} />}
         />
       );
     case "app":
     case "unresolved":
-      return <CellDoor model={model} words={words} inline={false} />;
+      return <CellDoor model={model} words={words} />;
   }
 }
 
@@ -567,7 +540,7 @@ function CellInstanceFrame({
       };
       const named = resolveCellInstanceWords(model, read.instance);
       if (inline || !host?.useCell) {
-        return <CellDoor model={keyed} words={named} inline={inline} />;
+        return <CellDoor model={keyed} words={named} />;
       }
       return (
         <CellFrameRead
@@ -609,7 +582,7 @@ function CellFrame({
     );
   }
   if (inline || !model.cellKey || !host?.useCell) {
-    return <CellDoor model={model} words={words} inline={inline} />;
+    return <CellDoor model={model} words={words} />;
   }
   return (
     <CellFrameRead
@@ -688,7 +661,7 @@ function Head({
     case "cell-frame":
       return <CellFrame model={model} words={words} inline={inline} />;
     default:
-      return <ChipWithExit model={model} words={words} inline={inline} />;
+      return <Chip model={model} words={words} />;
   }
 }
 
