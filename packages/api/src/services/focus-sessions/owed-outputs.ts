@@ -100,7 +100,7 @@ import {
 import type {
   ExpectedOutput,
   OutputRef,
-  SlotAsk,
+  SlotAskRead,
   SlotBlocks,
   SlotClearedBy,
   SlotPendingRelay,
@@ -266,7 +266,7 @@ export interface OwedSlot {
    * at") arrives with each ref's `title` resolved through the READER's access
    * floor; a ref the reader cannot see is dropped (`looked-at.ts`).
    */
-  ask?: SlotAsk;
+  ask?: SlotAskRead;
   /**
    * A relayed answer waiting for the person's tap (`ExpectedOutput.
    * pendingRelay`, a `commitment` an agent relayed from a chat) — carried so
